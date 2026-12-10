@@ -23,7 +23,7 @@ import { trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
 import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
-import { extern, fakeRead, fakeRun, fn, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
+import { extern, fakeRead, fakeRun, fn, pinnedLake, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
 import { needsLinks } from "./support/links.ts";
 import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
 import { writeStandIn } from "./support/stand-in.ts";
@@ -1345,7 +1345,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.deepEqual(await scratchLeft(), [], "whatever went wrong, the scratch files are gone");
 });
 
-test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, with only its own scratch copy there; every file reports and the lines keep the files' order, whatever jobs says", { skip: needsTypeScript }, async t => {
+test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, with only its own scratch copy there; every file reports and the lines keep the files' order, whatever jobs says; a run that throws stops the rest only after the runs started end", { skip: needsTypeScript }, async t => {
   const spots = (module: string) => [
     "import { clamp } from \"./clamp\";", `//@ lean-module ${module}`, "",
     "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
@@ -1397,6 +1397,27 @@ test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, 
     assert.deepEqual(side.scratch.map(names => names.length), [1, 1], `jobs ${jobs}: each lsc gen sees only its own scratch copy`);
   }
   assert.deepEqual((await readdir(join(root, "src"))).filter(name => name.includes("pdd-kit-refute")), [], "the scratch files are gone");
+
+  // When one file's run throws, no file's run starts after it, and the gate throws only once the runs already started
+  // have ended.
+  let active = 0;
+  const audited: string[] = [];
+  const crashing: Run = async (argv, cwd, env) => {
+    active++;
+    try {
+      const audit = argv[0] === pinnedLake() && argv[1] === "env";
+      if (audit) audited.push(argv.at(-1)!);
+      if (audit && argv.some(arg => arg.includes("first.test"))) throw new Error("the audit crashed");
+      // The other file's audit takes its time, so the crash comes while it runs.
+      if (audit) for (let turn = 0; turn < 50; turn++) await new Promise(done => setImmediate(done));
+      return await fake(argv, cwd, env);
+    } finally {
+      active--;
+    }
+  };
+  await assert.rejects(lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: crashing, jobs: 2 }), /the audit crashed/);
+  assert.equal(active, 0, "every run already started has ended");
+  assert.ok(!audited.some(module => module.includes("second.test")), `no file's run starts after the crash: ${audited.join(", ")}`);
 });
 
 test("LemmaScript: the refuted-SPOT check's copy changes only its //@ skip and //@ lean-module directive lines, so the pinned lsc extracts every clause byte for byte as the test file states it, a string holding the directive's text included; a //@ lean-module <name> anywhere else stops it", { skip: needsTypeScript }, async t => {

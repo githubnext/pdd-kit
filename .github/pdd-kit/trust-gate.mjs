@@ -1602,21 +1602,30 @@ function defaultJobs() {
 }
 /**
  * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
- * items' order. It throws unless every item's work finished, so no item is ever left out.
+ * items' order. When one item's work throws, no more start, and it throws that error once the work already started has
+ * ended, cleanup included. It throws unless every item's work finished, so no item is ever left out.
  */
 async function eachAtMost(items, jobs, work) {
     const limit = Number.isFinite(jobs) && jobs >= 1 ? Math.floor(jobs) : 1;
     const results = [];
     let next = 0;
     let finished = 0;
+    let failure;
     const worker = async () => {
-        while (next < items.length) {
+        while (failure === undefined && next < items.length) {
             const index = next++;
-            results[index] = await work(items[index]);
-            finished++;
+            try {
+                results[index] = await work(items[index]);
+                finished++;
+            }
+            catch (error) {
+                failure ??= { error };
+            }
         }
     };
     await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    if (failure !== undefined)
+        throw failure.error;
     if (finished !== items.length)
         throw new Error(`${finished} of ${items.length} files' accounts finished`);
     return results;
