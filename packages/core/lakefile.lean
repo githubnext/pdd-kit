@@ -26,6 +26,12 @@ lean_lib ProcessGroupRules where
   roots := #[`«process-group-rules.types», `«process-group-rules.def», `«process-group-rules.proof»,
     `«process-group-rules.test.types», `«process-group-rules.test.def», `«process-group-rules.test.proof»]
 
+-- src/backends/source-rules.ts and its tests
+lean_lib SourceRules where
+  srcDir := "src/backends"
+  roots := #[`«source-rules.types», `«source-rules.def», `«source-rules.proof», `«source-rules.test.types», `«source-rules.test.def»,
+    `«source-rules.test.proof»]
+
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"
@@ -41,6 +47,11 @@ lean_lib PromiseRules where
 lean_lib ToolMark where
   srcDir := "src/backends"
   roots := #[`«tool-mark.types», `«tool-mark.def», `«tool-mark.spec», `«tool-mark.proof», `«tool-mark.test.types», `«tool-mark.test.def», `«tool-mark.test.proof»]
+
+-- src/backends/lean-kit/marker-rules.ts and its tests
+lean_lib LeanMarkerRules where
+  srcDir := "src/backends/lean-kit"
+  roots := #[`«marker-rules.types», `«marker-rules.def», `«marker-rules.spec», `«marker-rules.proof», `«marker-rules.test.def»]
 
 -- src/backends/route-rules.ts and its tests
 lean_lib RouteRules where
@@ -87,14 +98,18 @@ lean_lib ScoreRules where
   srcDir := "src/workflows/lib"
   roots := #[`«score-rules.types», `«score-rules.def», `«score-rules.proof», `«score-rules.test.types», `«score-rules.test.def», `«score-rules.test.proof»]
 
--- src/backends/source-rules.ts and its tests
-lean_lib SourceRules where
-  srcDir := "src/backends"
-  roots := #[`«source-rules.types», `«source-rules.def», `«source-rules.proof», `«source-rules.test.types», `«source-rules.test.def»,
-    `«source-rules.test.proof»]
+-- src/workflows/lib/mutant-rules.ts and its tests
+lean_lib MutantRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«mutant-rules.types», `«mutant-rules.def», `«mutant-rules.proof», `«mutant-rules.test.types», `«mutant-rules.test.def», `«mutant-rules.test.proof»]
 
 -- src/plans/plan-verdict-rules.ts and its tests
 lean_lib PlanVerdictRules where
   srcDir := "src/plans"
   roots := #[`«plan-verdict-rules.types», `«plan-verdict-rules.def», `«plan-verdict-rules.proof»,
     `«plan-verdict-rules.test.types», `«plan-verdict-rules.test.def», `«plan-verdict-rules.test.proof»]
+
+-- src/backends/trust-kit/ledger-rules.ts and its tests
+lean_lib LedgerRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«ledger-rules.types», `«ledger-rules.def», `«ledger-rules.proof», `«ledger-rules.test.types», `«ledger-rules.test.def», `«ledger-rules.test.proof»]
