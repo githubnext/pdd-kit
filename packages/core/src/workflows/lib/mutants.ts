@@ -223,12 +223,11 @@ function rustNumber(text: string, at: number): number | undefined {
 /**
  * C's tokens and the offsets that are code, as the mutation scanner reads C's translation phases and c-lex-rules.ts
  * decides them ({@link spliceOffsets}, {@link cSegments}). Phase 2 comes first: each line that ends in a backslash is
- * joined to the next, so a splice can fall inside a name, inside the pair that opens or
- * closes a comment, or before an annotation's `(`, and a `//` comment goes on over it; the splices aren't code. Then a
- * `//` comment runs to its line's end, a block comment to its first close (they don't nest), and a string or char
- * literal stops just past its first unescaped matching quote or newline, or at the end: a backslash escapes the unit
- * after it, so a newline that splicing leaves after a backslash doesn't end it. Trigraphs aren't read, as C23 and GNU C
- * read none: a `??/` is no backslash.
+ * joined to the next, so a splice can fall inside a name, inside the pair that opens or closes a comment, or before an
+ * annotation's `(`, and a `//` comment goes on over it; the splices aren't code. Then a `//` comment runs to its line's
+ * end, a block comment to its first close (they don't nest), and a string or char literal stops just past its first
+ * unescaped matching quote or newline, or at the end: a backslash escapes the unit after it, so a newline that splicing
+ * leaves after a backslash doesn't end it. Trigraphs aren't read, as C23 and GNU C read none: a `??/` is no backslash.
  */
 function lexC(text: string): { code: boolean[]; tokens: Token[] } {
     const all = text.split("");

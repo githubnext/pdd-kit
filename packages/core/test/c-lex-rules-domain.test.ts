@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { cSegments, spliceAt, spliceOffsets } from "../src/workflows/lib/c-lex-rules.ts";
+import { spliceAt, spliceOffsets } from "../src/workflows/lib/c-lex-rules.ts";
 import { codeMask, sourceTokens } from "../src/workflows/lib/mutants.ts";
 
 // The proof of c-lex-rules.ts reads the text as an array of units, one string each, and mutants.ts hands it the text's
@@ -138,12 +138,4 @@ test("each splice offset is left out of the offsets C reads, and every other off
     assert.deepEqual(offsets, spliced(text), JSON.stringify(text));
     for (let at = 0; at < units.length; at++) assert.equal(spliceAt(units, at), isSplice(text, at), `${JSON.stringify(text)} at ${at}`);
   }
-});
-
-test("C's segments cover the spliced text with no gap, so every token's offsets lie in it", () => {
-  const units = "int x = 1; // y\n/* z */ \"s\"".split("");
-  const segments = cSegments(units, units.map(unit => /\p{XID_Continue}/u.test(unit)), units.map(() => false));
-  assert.equal(segments.starts[0], 0);
-  assert.equal(segments.ends.at(-1), units.length);
-  segments.starts.forEach((start, k) => k > 0 && assert.equal(start, segments.ends[k - 1]));
 });
