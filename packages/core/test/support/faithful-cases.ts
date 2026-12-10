@@ -304,6 +304,11 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         ],
         refuses: [
             [lines("//@ type nat", "type Index = number;", "export function f(start: Index, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
+            // Of two //@ type lines for a name, the last is the one lsc reads, as extract.ts's typeOverrideMap keeps it.
+            [lines("//@ type start nat", "export function f(start: number, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
+            [lines("export function f(start: number, xs: number[]): number {", "  //@ type start nat", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
+            // A function type's parameter names bind nothing at run time: an alias there bounds no value of that name.
+            [lines("//@ type nat", "type Index = number;", "export function f(cb: (i: Index) => number, xs: number[], i: number): number {", "  if (i < xs.length) return xs[i]!;", "  return 0;", "}"), "element-read"],
             // The other way round: a function type's parameter of an array type doesn't make a record's length a length.
             [lines("export interface R {", "  length: number;", "}", "export function f(unused: (r: number[]) => number, xs: number[], r: R): number {", "  //@ requires r.length < xs.length", "  return xs[r.length]!;", "}"), "element-read"],
             [lines("export function f(xs: number[]): number {", "  //@ requires xs.length === 0", "  //@ ensures \\result === 0", "  return xs[3]!;", "}"), "element-read"],
@@ -520,6 +525,10 @@ export const regressionRows: Record<string, Row> = {
     },
     "a parameter of a natural-number alias that a //@ type line makes an integer, read as an index": {
         source: lines("//@ type nat", "type Index = number;", "export function f(start: Index, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"),
+        call: ["f", [-1, [7]]], atPin: "diverges", refusedBy: "element-read",
+    },
+    "a name whose last //@ type line makes it an integer, read as an index": {
+        source: lines("export function f(start: number, xs: number[]): number {", "  //@ type start nat", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"),
         call: ["f", [-1, [7]]], atPin: "diverges", refusedBy: "element-read",
     },
     "an element read out of range": {

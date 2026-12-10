@@ -442,16 +442,14 @@ function factsAt(context, fn, node, query) {
   };
   // What the function's contract and types say: its parameters never change (the assignment rule), so these hold everywhere.
   for (const text of annotationLines(ts, fn, source, "requires")) facts.push(...requiresFacts(ts, text).filter(fact => ![...termsOf(fact)].flatMap(partsOf).some(term => all.some(change => change.name === rootOf(term) || change.name === term))));
-  for (const text of annotationLines(ts, fn, source, "type")) {
-    const match = /^(\S+)\s+nat\b/.exec(text);
-    if (match) facts.push({ a: "0", b: `v:${match[1]}`, c: 0 });
-  }
+  for (const name of typedNat(ts, fn)) facts.push({ a: "0", b: `v:${name}`, c: 0 });
   // A name a `//@ type nat` alias types is a Lean Nat too: a parameter of the function as callers give it, and a
   // binding whose every value the natural-number checks show is at least 0. A callback's parameter takes whatever
   // elements it is handed, whatever its annotation says, so it is none of these.
   const ownAliases = [];
   const walkOwn = at => {
-    if (at !== fn && (ts.isArrowFunction(at) || ts.isFunctionExpression(at) || ts.isFunctionDeclaration(at))) return;
+    // A type's parameter names (`(input: Index) => number`) bind nothing at run time, as declaredNames reads them.
+    if (ts.isTypeNode(at) || (at !== fn && (ts.isArrowFunction(at) || ts.isFunctionExpression(at) || ts.isFunctionDeclaration(at)))) return;
     if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natTyped(context, fn, at.name.text, at.type)) ownAliases.push(at.name.text);
     ts.forEachChild(at, walkOwn);
   };
@@ -1228,17 +1226,38 @@ function localLet(context, target) {
 function natNames(context, node) {
   const { ts, source } = context;
   const fn = context.outermostFunction(node);
-  return new Set(fn ? [...annotationLines(ts, fn, source, "type").map(text => /^(\S+)\s+nat\b/.exec(text)?.[1]).filter(name => name !== undefined), ...aliasNames(context, fn)] : []);
+  return new Set(fn ? [...typedNat(ts, fn), ...aliasNames(context, fn)] : []);
+}
+
+/**
+ * The type a `//@ type` line of `fn` gives `name`, as the pinned lsc's extract.ts reads them: of the function's
+ * annotations, then its first statement's, each `//@ type <name> <type>` of exactly two words whose type isn't
+ * parenthesized sets it, so the last one counts; nothing when there is none.
+ */
+function typeLineOf(ts, fn, name) {
+  let found;
+  for (const text of annotationLines(ts, fn, fn.getSourceFile(), "type")) {
+    const parts = text.split(/\s+/);
+    if (parts.length === 2 && parts[0] === name && !parts[1].startsWith("(")) found = parts[1];
+  }
+  return found;
+}
+
+/** The names whose last `//@ type` line in `fn` types them `nat`. */
+function typedNat(ts, fn) {
+  const names = new Set(annotationLines(ts, fn, fn.getSourceFile(), "type").map(text => text.split(/\s+/)[0]));
+  return [...names].filter(name => typeLineOf(ts, fn, name) === "nat");
 }
 
 /**
  * Whether lsc's Lean gives `name` of `fn` (a parameter, a binding, or `\\result`) a natural-number type: its `//@ type`
- * line when `fn` has one for it, which lsc reads first, and otherwise `type`, a `//@ type nat` alias (or not).
+ * line when `fn` has one for it (the last, as typeLineOf reads it), which lsc reads first, and otherwise `type`, a `//@
+ * type nat` alias (or not).
  */
 function natTyped(context, fn, name, type) {
   const { ts } = context;
-  const line = annotationLines(ts, fn, fn.getSourceFile(), "type").map(text => /^(\S+)\s+(.*)$/.exec(text)).find(match => match?.[1] === name);
-  if (line) return /^nat\b(?!\s*\[)/.test(line[2]);
+  const line = typeLineOf(ts, fn, name);
+  if (line !== undefined) return line === "nat";
   return natAliasOf(context, type) !== undefined;
 }
 
@@ -1250,6 +1269,7 @@ function aliasNames(context, fn) {
   const { ts } = context;
   const found = [];
   const walk = at => {
+    if (ts.isTypeNode(at)) return;
     if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natTyped(context, fn, at.name.text, at.type)) found.push(at.name.text);
     ts.forEachChild(at, walk);
   };

@@ -138,7 +138,7 @@ const pending: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/backends/verus/verus-result-rules.ts": { count: 1, rows: ["LF-C3"] },
     "packages/core/src/backends/verus/vir-rules.ts": { count: 3, rows: ["LF-C3"] },
     "packages/core/src/plans/commit-link-rules.ts": { count: 10, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/plans/contract-name-rules.ts": { count: 15, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/plans/contract-name-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/plans/outline-rules.ts": { count: 33, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/plans/plan-verdict-rules.test.ts": { count: 4, rows: ["LF-C2"] },
     "packages/core/src/plans/promise-rules.test.ts": { count: 9, rows: ["LF-C2"] },
