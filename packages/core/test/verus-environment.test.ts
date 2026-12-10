@@ -16,6 +16,7 @@ import { verusBundleName, verusInstallLines } from "../src/backends/verus/accoun
 import { findUnzipLines, unzipLine } from "../src/backends/verus/unzip.ts";
 import * as sharedUnzip from "../src/backends/unzip.ts";
 import { platformOf, type Artifact } from "../src/backends/install.ts";
+import { temporary } from "./support/hermetic.ts";
 import { shArgv, systemEnv, writeStandIn } from "./support/stand-in.ts";
 import { shell } from "./support/shell.ts";
 import { zip } from "./support/zip.ts";
@@ -160,14 +161,12 @@ test("every session puts the pinned Verus first on PATH from pdd-kit's tools fol
 });
 
 test("without the pinned Verus, a session reads no VERUS_Z3_PATH from the environment it is given", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-session-"));
-  try {
-    const env: NodeJS.ProcessEnv = { PDD_KIT_TOOLS_HOME: join(root, "tools") };
-    Object.defineProperty(env, "VERUS_Z3_PATH", { enumerable: true, get: () => { throw new Error("VERUS_Z3_PATH was read"); } });
-    const { pathPrepend, env: variables } = await sessionEnvironment({ cwd: root, env, home: join(root, "home") });
-    assert.deepEqual(pathPrepend, [join(import.meta.dirname, "..", "bin")]);
-    assert.deepEqual(variables, {});
-  } finally { rmSync(root, { recursive: true, force: true }); }
+  const root = temporary("pdd-kit-verus-session-");
+  const env: NodeJS.ProcessEnv = { PDD_KIT_TOOLS_HOME: join(root, "tools") };
+  Object.defineProperty(env, "VERUS_Z3_PATH", { enumerable: true, get: () => { throw new Error("VERUS_Z3_PATH was read"); } });
+  const { pathPrepend, env: variables } = await sessionEnvironment({ cwd: root, env, home: join(root, "home") });
+  assert.deepEqual(pathPrepend, [join(import.meta.dirname, "..", "bin")]);
+  assert.deepEqual(variables, {});
 });
 
 // The build's first task spent its attempts writing the crate by trial; and a fan-out's builds each wrote their own specs
