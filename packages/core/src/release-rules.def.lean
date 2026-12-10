@@ -364,22 +364,30 @@ method spotPipeInBoth  returns (res : Bool)
 method spotGrammarSourceLeftOut  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotGrammarSourceLeftOut
+    let mut answer : Bool := false
+    answer ← shippedPath "packages/natives/vendor/tree-sitter-rust/src/parser.c"
+    return answer
 
 method spotGrammarLicenseShips  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotGrammarLicenseShips
+    let mut answer : Bool := false
+    answer ← shippedPath "packages/natives/vendor/tree-sitter-rust/LICENSE-MIT"
+    return answer
 
 method spotLicenseFolderLeftOut  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLicenseFolderLeftOut
+    let mut answer : Bool := false
+    answer ← shippedPath "packages/natives/vendor/LICENSE/parser.c"
+    return answer
 
 method spotOtherFileShips  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotOtherFileShips
+    let mut answer : Bool := false
+    answer ← shippedPath "packages/core/src/cli.ts"
+    return answer
 
 method spotOneMarkerCount  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
@@ -419,54 +427,76 @@ method spotBothMarkersSecond  returns (res : String)
 method spotStableTag  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotStableTag
+    let mut answer : Bool := false
+    answer ← isReleaseTag "v0.2.0"
+    return answer
 
 method spotPrereleaseTag  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotPrereleaseTag
+    let mut answer : Bool := false
+    answer ← isReleaseTag "v0.2.0-rc.1"
+    return answer
 
 method spotTagWithoutV  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotTagWithoutV
+    let mut answer : Bool := false
+    answer ← isReleaseTag "0.2.0"
+    return answer
 
 method spotLeadingZero  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLeadingZero
+    let mut answer : Bool := false
+    answer ← isReleaseTag "v02.0.0"
+    return answer
 
 method spotTwoParts  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotTwoParts
+    let mut answer : Bool := false
+    answer ← isReleaseTag "v0.2"
+    return answer
 
 method spotDashInPrerelease  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotDashInPrerelease
+    let mut answer : Bool := false
+    answer ← isReleaseTag "v0.2.0-rc-1"
+    return answer
 
 method spotEmptyIdentifier  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotEmptyIdentifier
+    let mut answer : Bool := false
+    answer ← isReleaseTag "v0.2.0-rc..1"
+    return answer
 
 method spotBuildMetadata  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotBuildMetadata
+    let mut answer : Bool := false
+    answer ← isReleaseTag "v0.2.0+build.1"
+    return answer
 
 method spotPrereleaseTagOf  returns (res : String)
   ensures ensures_1: (res = "v0.2.0-rc.1" : Prop)
   do
-    return Pure.spotPrereleaseTagOf
+    let mut answer : String := ""
+    answer ← releaseTagOf "0.2.0-rc.1"
+    return answer
 
 method spotPrereleaseFlag  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotPrereleaseFlag
+    let mut answer : Bool := false
+    answer ← isPrerelease "0.2.0-rc.1"
+    return answer
 
 method spotStableFlag  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotStableFlag
+    let mut answer : Bool := false
+    answer ← isPrerelease "0.2.0"
+    return answer

@@ -404,7 +404,8 @@ export function isPrerelease(version: string): boolean {
 }
 
 // The spot functions: exact answers, each proved from the contracts above alone, and each run by
-// release-rules.test.ts. They sit here, beside the helpers the contracts name: lsc writes an imported function's
+// release-rules.test.ts. Each takes its rule's answer into a variable first, so its proof reads the rule's contract,
+// never the rule's body. They sit here, beside the helpers the contracts name: lsc writes an imported function's
 // contract into another module with those helpers unqualified and without their module, so a spot in
 // release-rules.test.ts can't build.
 
@@ -538,25 +539,33 @@ export function spotPipeInBoth(): boolean {
 // pdd_spot: a vendored grammar's source stays out of the archive.
 //@ ensures \result === false
 export function spotGrammarSourceLeftOut(): boolean {
-  return shippedPath("packages/natives/vendor/tree-sitter-rust/src/parser.c");
+  let answer: boolean = false;
+  answer = shippedPath("packages/natives/vendor/tree-sitter-rust/src/parser.c");
+  return answer;
 }
 
 // pdd_spot: a vendored grammar's license ships.
 //@ ensures \result === true
 export function spotGrammarLicenseShips(): boolean {
-  return shippedPath("packages/natives/vendor/tree-sitter-rust/LICENSE-MIT");
+  let answer: boolean = false;
+  answer = shippedPath("packages/natives/vendor/tree-sitter-rust/LICENSE-MIT");
+  return answer;
 }
 
 // pdd_spot: a file under a folder named like a license is still a grammar's source.
 //@ ensures \result === false
 export function spotLicenseFolderLeftOut(): boolean {
-  return shippedPath("packages/natives/vendor/LICENSE/parser.c");
+  let answer: boolean = false;
+  answer = shippedPath("packages/natives/vendor/LICENSE/parser.c");
+  return answer;
 }
 
 // pdd_spot: a file outside the vendored grammars ships.
 //@ ensures \result === true
 export function spotOtherFileShips(): boolean {
-  return shippedPath("packages/core/src/cli.ts");
+  let answer: boolean = false;
+  answer = shippedPath("packages/core/src/cli.ts");
+  return answer;
 }
 
 // pdd_spot: a text that names the stand-in for gh mentions one marker.
@@ -602,65 +611,87 @@ export function spotBothMarkersSecond(): string {
 // pdd_spot: a stable release's tag.
 //@ ensures \result === true
 export function spotStableTag(): boolean {
-  return isReleaseTag("v0.2.0");
+  let answer: boolean = false;
+  answer = isReleaseTag("v0.2.0");
+  return answer;
 }
 
 // pdd_spot: a prerelease's tag.
 //@ ensures \result === true
 export function spotPrereleaseTag(): boolean {
-  return isReleaseTag("v0.2.0-rc.1");
+  let answer: boolean = false;
+  answer = isReleaseTag("v0.2.0-rc.1");
+  return answer;
 }
 
 // pdd_spot: a tag without its v is no release tag.
 //@ ensures \result === false
 export function spotTagWithoutV(): boolean {
-  return isReleaseTag("0.2.0");
+  let answer: boolean = false;
+  answer = isReleaseTag("0.2.0");
+  return answer;
 }
 
 // pdd_spot: a leading 0 makes no release version.
 //@ ensures \result === false
 export function spotLeadingZero(): boolean {
-  return isReleaseTag("v02.0.0");
+  let answer: boolean = false;
+  answer = isReleaseTag("v02.0.0");
+  return answer;
 }
 
 // pdd_spot: a version with two parts is no release version.
 //@ ensures \result === false
 export function spotTwoParts(): boolean {
-  return isReleaseTag("v0.2");
+  let answer: boolean = false;
+  answer = isReleaseTag("v0.2");
+  return answer;
 }
 
 // pdd_spot: a prerelease identifier holds no dash.
 //@ ensures \result === false
 export function spotDashInPrerelease(): boolean {
-  return isReleaseTag("v0.2.0-rc-1");
+  let answer: boolean = false;
+  answer = isReleaseTag("v0.2.0-rc-1");
+  return answer;
 }
 
 // pdd_spot: a prerelease identifier is never empty.
 //@ ensures \result === false
 export function spotEmptyIdentifier(): boolean {
-  return isReleaseTag("v0.2.0-rc..1");
+  let answer: boolean = false;
+  answer = isReleaseTag("v0.2.0-rc..1");
+  return answer;
 }
 
 // pdd_spot: build metadata makes no release version.
 //@ ensures \result === false
 export function spotBuildMetadata(): boolean {
-  return isReleaseTag("v0.2.0+build.1");
+  let answer: boolean = false;
+  answer = isReleaseTag("v0.2.0+build.1");
+  return answer;
 }
 
 // pdd_spot: the tag of 0.2.0-rc.1 is v0.2.0-rc.1.
 //@ ensures \result === "v0.2.0-rc.1"
 export function spotPrereleaseTagOf(): string {
-  return releaseTagOf("0.2.0-rc.1");
+  let answer: string = "";
+  answer = releaseTagOf("0.2.0-rc.1");
+  return answer;
 }
 
 // pdd_spot: 0.2.0-rc.1 is a prerelease.
 //@ ensures \result === true
 export function spotPrereleaseFlag(): boolean {
-  return isPrerelease("0.2.0-rc.1");
+  let answer: boolean = false;
+  answer = isPrerelease("0.2.0-rc.1");
+  return answer;
 }
 
 // pdd_spot: 0.2.0 is no prerelease.
 //@ ensures \result === false
 export function spotStableFlag(): boolean {
-  return isPrerelease("0.2.0");
+  let answer: boolean = false;
+  answer = isPrerelease("0.2.0");
+  return answer;
 }

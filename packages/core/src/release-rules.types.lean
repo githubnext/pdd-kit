@@ -119,49 +119,4 @@ def releaseTagOf (version : String) : String :=
 def isPrerelease (version : String) : Bool :=
   JSString.indexOf version "-" ≥ 0
 
-def spotGrammarSourceLeftOut  : Bool :=
-  shippedPath "packages/natives/vendor/tree-sitter-rust/src/parser.c"
-
-def spotGrammarLicenseShips  : Bool :=
-  shippedPath "packages/natives/vendor/tree-sitter-rust/LICENSE-MIT"
-
-def spotLicenseFolderLeftOut  : Bool :=
-  shippedPath "packages/natives/vendor/LICENSE/parser.c"
-
-def spotOtherFileShips  : Bool :=
-  shippedPath "packages/core/src/cli.ts"
-
-def spotStableTag  : Bool :=
-  isReleaseTag "v0.2.0"
-
-def spotPrereleaseTag  : Bool :=
-  isReleaseTag "v0.2.0-rc.1"
-
-def spotTagWithoutV  : Bool :=
-  isReleaseTag "0.2.0"
-
-def spotLeadingZero  : Bool :=
-  isReleaseTag "v02.0.0"
-
-def spotTwoParts  : Bool :=
-  isReleaseTag "v0.2"
-
-def spotDashInPrerelease  : Bool :=
-  isReleaseTag "v0.2.0-rc-1"
-
-def spotEmptyIdentifier  : Bool :=
-  isReleaseTag "v0.2.0-rc..1"
-
-def spotBuildMetadata  : Bool :=
-  isReleaseTag "v0.2.0+build.1"
-
-def spotPrereleaseTagOf  : String :=
-  releaseTagOf "0.2.0-rc.1"
-
-def spotPrereleaseFlag  : Bool :=
-  isPrerelease "0.2.0-rc.1"
-
-def spotStableFlag  : Bool :=
-  isPrerelease "0.2.0"
-
 end Pure

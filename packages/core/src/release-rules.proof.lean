@@ -248,19 +248,19 @@ prove_correct spotPipeInBoth by
 
 prove_correct spotGrammarSourceLeftOut by
   velvet_vcgen [spotGrammarSourceLeftOut] with (expose_names; try finish)
-  all_goals simp (config := { decide := true }) [Pure.spotGrammarSourceLeftOut, Pure.shippedPath, Pure.baseNameOf]
+  all_goals (cases a <;> simp_all (config := { decide := true }) [Pure.baseNameOf])
 
 prove_correct spotGrammarLicenseShips by
   velvet_vcgen [spotGrammarLicenseShips] with (expose_names; try finish)
-  all_goals simp (config := { decide := true }) [Pure.spotGrammarLicenseShips, Pure.shippedPath, Pure.baseNameOf]
+  all_goals (cases a <;> simp_all (config := { decide := true }) [Pure.baseNameOf])
 
 prove_correct spotLicenseFolderLeftOut by
   velvet_vcgen [spotLicenseFolderLeftOut] with (expose_names; try finish)
-  all_goals simp (config := { decide := true }) [Pure.spotLicenseFolderLeftOut, Pure.shippedPath, Pure.baseNameOf]
+  all_goals (cases a <;> simp_all (config := { decide := true }) [Pure.baseNameOf])
 
 prove_correct spotOtherFileShips by
   velvet_vcgen [spotOtherFileShips] with (expose_names; try finish)
-  all_goals simp (config := { decide := true })
+  all_goals (cases a <;> simp_all (config := { decide := true }))
 
 prove_correct spotOneMarkerCount by
   velvet_vcgen [spotOneMarkerCount] with (expose_names; try finish)
@@ -307,44 +307,43 @@ prove_correct spotBothMarkersSecond by
 
 prove_correct spotStableTag by
   velvet_vcgen [spotStableTag] with (expose_names; try finish)
-  all_goals simp (config := { decide := true }) [Pure.spotStableTag, Pure.isReleaseTag, Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo]
+  all_goals (cases a <;> simp_all (config := { decide := true }) [Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo])
 
 prove_correct spotPrereleaseTag by
   velvet_vcgen [spotPrereleaseTag] with (expose_names; try finish)
-  all_goals simp (config := { decide := true }) [Pure.spotPrereleaseTag, Pure.isReleaseTag, Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo, Pure.identifiersFrom]
+  all_goals (cases a <;> simp_all (config := { decide := true }) [Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo, Pure.identifiersFrom])
 
 prove_correct spotTagWithoutV by
   velvet_vcgen [spotTagWithoutV] with (expose_names; try finish)
-  all_goals simp (config := { decide := true })
+  all_goals (cases a <;> simp_all (config := { decide := true }))
 
 prove_correct spotLeadingZero by
   velvet_vcgen [spotLeadingZero] with (expose_names; try finish)
-  all_goals simp (config := { decide := true }) [Pure.spotLeadingZero, Pure.isReleaseTag, Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo]
+  all_goals (cases a <;> simp_all (config := { decide := true }) [Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo])
 
 prove_correct spotTwoParts by
   velvet_vcgen [spotTwoParts] with (expose_names; try finish)
-  all_goals simp (config := { decide := true })
+  all_goals (cases a <;> simp_all (config := { decide := true }))
 
 prove_correct spotDashInPrerelease by
   velvet_vcgen [spotDashInPrerelease] with (expose_names; try finish)
-  all_goals simp (config := { decide := true }) [Pure.spotDashInPrerelease, Pure.isReleaseTag, Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo, Pure.identifiersFrom]
+  all_goals (cases a <;> simp_all (config := { decide := true }) [Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo, Pure.identifiersFrom])
 
 prove_correct spotEmptyIdentifier by
   velvet_vcgen [spotEmptyIdentifier] with (expose_names; try finish)
-  all_goals simp (config := { decide := true }) [Pure.spotEmptyIdentifier, Pure.isReleaseTag, Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo, Pure.identifiersFrom]
+  all_goals (cases a <;> simp_all (config := { decide := true }) [Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo, Pure.identifiersFrom])
 
 prove_correct spotBuildMetadata by
   velvet_vcgen [spotBuildMetadata] with (expose_names; try finish)
-  all_goals simp (config := { decide := true }) [Pure.spotBuildMetadata, Pure.isReleaseTag, Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo]
+  all_goals (cases a <;> simp_all (config := { decide := true }) [Pure.isReleaseVersion, Pure.isVersionNumber, Pure.allDigitsTo])
 
 prove_correct spotPrereleaseTagOf by
   velvet_vcgen [spotPrereleaseTagOf] with (expose_names; try finish)
-  all_goals simp (config := { decide := true })
 
 prove_correct spotPrereleaseFlag by
   velvet_vcgen [spotPrereleaseFlag] with (expose_names; try finish)
-  all_goals simp (config := { decide := true })
+  all_goals (cases a <;> simp_all (config := { decide := true }))
 
 prove_correct spotStableFlag by
   velvet_vcgen [spotStableFlag] with (expose_names; try finish)
-  all_goals simp (config := { decide := true })
+  all_goals (cases a <;> simp_all (config := { decide := true }))
