@@ -360,6 +360,7 @@ export function maskSpans(units: string[], language: string): MaskSpans {
   //@ ensures forall(k: nat, k < \result.hiddenStarts.length && specLineAt(units, \result.hiddenStarts[k], language) ==> exists(j: nat, j < \result.specStarts.length && \result.specStarts[j] === \result.hiddenStarts[k]))
   //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.specStarts.length && s === \result.specStarts[k] && e === \result.specEnds[k] && specLineAt(units, s, language) ==> (e === units.length || units[e] === "\n") && forall(p: nat, s <= p && p < e ==> units[p] !== "\n"))))
   //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.specStarts.length && s === \result.specStarts[k] && e === \result.specEnds[k] && !specLineAt(units, s, language) ==> forall(q: nat, s < q && q + 1 < e && backslashesBefore(units, s + 1, q) % 2 === 0 ==> !stopsAt(units, s, q)) && (e < units.length ==> s + 1 < e && stopsAt(units, s, e - 1) && backslashesBefore(units, s + 1, e - 1) % 2 === 0))))
+  //@ ensures forall(k: nat, forall(s: nat, forall(e: nat, k < \result.specStarts.length && s === \result.specStarts[k] && e === \result.specEnds[k] && !specLineAt(units, s, language) && e < units.length ==> exists(j: nat, j < \result.hiddenStarts.length && \result.hiddenStarts[j] <= e - 1 && e - 1 < \result.hiddenEnds[j]))))
   const hiddenStarts: number[] = [];
   const hiddenEnds: number[] = [];
   const specStarts: number[] = [];
@@ -390,6 +391,7 @@ export function maskSpans(units: string[], language: string): MaskSpans {
     //@ invariant 0 <= specStringEnd ==> language === "csharp" && (specStringEnd < units.length ==> unitIs(units, specStringEnd, "\"") || unitIs(units, specStringEnd, "\n"))
     //@ invariant 0 <= specStringEnd && specStringEnd < units.length ==> exists(j: nat, j < specStarts.length && specEnds[j] === specStringEnd + 1)
     //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < specStarts.length && s === specStarts[k] && e === specEnds[k] && !specLineAt(units, s, language) && at < e && e < units.length ==> specStringEnd === e - 1)))
+    //@ invariant forall(k: nat, forall(s: nat, forall(e: nat, k < specStarts.length && s === specStarts[k] && e === specEnds[k] && !specLineAt(units, s, language) && e < units.length && e <= at ==> exists(j: nat, j < hiddenStarts.length && hiddenStarts[j] <= e - 1 && e - 1 < hiddenEnds[j]))))
     //@ decreases units.length - at
     if (at === specStringEnd) {
       hiddenStarts.push(at);

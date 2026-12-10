@@ -230,6 +230,7 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
   ensures ensures_17: (∀ k : Nat, k < (res.hiddenStarts).size → Pure.specLineAt units res.hiddenStarts[k]! language → ∃ j : Nat, j < (res.specStarts).size ∧ res.specStarts[j]! = res.hiddenStarts[k]! : Prop)
   ensures ensures_18: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.specStarts).size → s = res.specStarts[k]! → e = res.specEnds[k]! → Pure.specLineAt units s language → (e = units.size ∨ units[e]! = "\n") ∧ (∀ p : Nat, s ≤ p → p < e → units[p]! ≠ "\n") : Prop)
   ensures ensures_19: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.specStarts).size → s = res.specStarts[k]! → e = res.specEnds[k]! → ¬(Pure.specLineAt units s language) → (∀ q : Nat, s < q → q + 1 < e → Int.tmod (Pure.backslashesBefore units (s + 1) q) 2 = 0 → ¬(Pure.stopsAt units s q)) ∧ (e < units.size → s + 1 < e ∧ Pure.stopsAt units s (e - 1) ∧ Int.tmod (Pure.backslashesBefore units (s + 1) (e - 1)) 2 = 0) : Prop)
+  ensures ensures_20: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < (res.specStarts).size → s = res.specStarts[k]! → e = res.specEnds[k]! → ¬(Pure.specLineAt units s language) → e < units.size → ∃ j : Nat, j < (res.hiddenStarts).size ∧ res.hiddenStarts[j]! ≤ e - 1 ∧ e - 1 < res.hiddenEnds[j]! : Prop)
   do
     let mut hiddenStarts : Array Int := #[]
     let mut hiddenEnds : Array Int := #[]
@@ -262,6 +263,7 @@ method maskSpans (units : Array String) (language : String) returns (res : MaskS
       invariant invariant_22: (0 ≤ specStringEnd → language = "csharp" ∧ (specStringEnd < units.size → Pure.unitIs units specStringEnd "\"" ∨ Pure.unitIs units specStringEnd "\n") : Prop)
       invariant invariant_23: (0 ≤ specStringEnd → specStringEnd < units.size → ∃ j : Nat, j < specStarts.size ∧ specEnds[j]! = specStringEnd + 1 : Prop)
       invariant invariant_24: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < specStarts.size → s = specStarts[k]! → e = specEnds[k]! → ¬(Pure.specLineAt units s language) → «at» < e → e < units.size → specStringEnd = e - 1 : Prop)
+      invariant invariant_25: (∀ k : Nat, ∀ s : Nat, ∀ e : Nat, k < specStarts.size → s = specStarts[k]! → e = specEnds[k]! → ¬(Pure.specLineAt units s language) → e < units.size → e ≤ «at» → ∃ j : Nat, j < hiddenStarts.size ∧ hiddenStarts[j]! ≤ e - 1 ∧ e - 1 < hiddenEnds[j]! : Prop)
       decreasing units.size - «at»
     do
       if «at» = specStringEnd then

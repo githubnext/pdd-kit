@@ -624,6 +624,20 @@ end MaskSpansProof
 
 open MaskSpansProof
 
+
+namespace MaskSpansProof
+
+theorem cover_step {H HE : Array Int} {x y c : Int} (hab : H.size = HE.size)
+    (h : ∃ j < H.size, H[j]! ≤ c ∧ c < HE[j]!) : ∃ j < (H.push x).size, (H.push x)[j]! ≤ c ∧ c < (HE.push y)[j]! := by
+  obtain ⟨j, hj, h1⟩ := h
+  exact ⟨j, by simp; omega, by rw [push_lt x hj, push_lt y (by omega)]; exact h1⟩
+
+theorem cover_new {H HE : Array Int} {x y c : Int} (hab : H.size = HE.size) (h1 : x ≤ c) (h2 : c < y) :
+    ∃ j < (H.push x).size, (H.push x)[j]! ≤ c ∧ c < (HE.push y)[j]! :=
+  ⟨H.size, by simp, by rw [push_at x rfl, push_at y (by omega)]; exact ⟨h1, h2⟩⟩
+
+end MaskSpansProof
+
 set_option hygiene false in
 /-- Where the span just pushed ends, past its start: each branch's own reason. -/
 macro "new_end_gt" : tactic => `(tactic| first
@@ -902,6 +916,30 @@ prove_correct maskSpans by
     have := end_gt this.1 (by rcases this.2.1 with h | h | h | h <;> rw [h] <;> decide) ensures_1_2 ensures_3
     omega)
   repeat (case require_1 => exact (triple_facts if_cond_4).1)
+  repeat (case invariant_25 =>
+    first
+      | (refine kse_push' invariant_3 invariant_25 (fun k s e hk hs he h h1 h2 h3 => ?_) (fun s e hs he => ?_)
+         · by_cases hle : e ≤ «at»
+           · exact cover_step invariant_2 (h h1 h2 hle)
+           · refine cover_new invariant_2 ?_ ?_ <;> omega
+         · new_intro
+           intro h1 h2 h3
+           first
+             | exact absurd if_cond_1 h1
+             | omega)
+      | (refine kse_mono' invariant_25 (fun k s e hk hs he h h1 h2 h3 => ?_)
+         by_cases hle : e ≤ «at»
+         · first
+             | exact h h1 h2 hle
+             | exact cover_step invariant_2 (h h1 h2 hle)
+         · first
+             | (refine cover_new invariant_2 ?_ ?_ <;> omega)
+             | (exfalso
+                have := invariant_24 k s e hk hs he h1 (by omega) h2
+                exact if_cond (by omega))))
+  case ensures_20 =>
+    intro k s e hk hs he h1 h2
+    exact invariant_25 k s e hk hs he h1 h2 (by omega)
   case ensures_3 =>
     intro k hk
     have h1 := invariant_4 k hk
