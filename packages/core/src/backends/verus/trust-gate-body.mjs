@@ -1,11 +1,12 @@
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { cp, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { homedir, tmpdir } from "node:os";
+import * as node_child_process from "node:child_process";
+import * as node_crypto from "node:crypto";
+import * as node_fs from "node:fs";
+import * as node_fs_promises from "node:fs/promises";
+import * as node_os from "node:os";
+import * as node_path from "node:path";
 
 // platform-rules.ts
+const module_backends_verus_platform_rules = (() => {
 /**
  * The rules system.ts applies to name a machine's platform and to choose a pinned tool's build for it, apart from asking
  * the machine, which Node's report and the sh lines in system.ts do: the name a platform gets, the one of a pin's builds
@@ -65,8 +66,11 @@ function platformLabel(platform) {
         return platform + " with glibc";
     return platform;
 }
+return { platformName, buildFor, rowFor, platformLabel };
+})();
 
 // system.ts
+const module_backends_verus_system = (() => {
 /**
  * The machine a tool's install runs on, as pdd-kit names it to choose the tool's build: Node's `<platform>-<arch>`
  * (`linux-x64`, `darwin-arm64`, `win32-x64`, ...), with `-musl` after it on a Linux whose C library is musl, such as
@@ -76,6 +80,7 @@ function platformLabel(platform) {
  * change. This module is ../system.ts as it is, kept here because trust-gate.mjs's Verus body is built from this
  * folder's modules alone; verus-environment.test.ts holds the two the same.
  */
+const { buildFor, platformLabel, platformName, rowFor } = module_backends_verus_platform_rules;
 let muslHost;
 /** Whether this process runs on a Linux whose C library is musl: Node's own report of the process names no glibc. */
 function onMusl() {
@@ -140,8 +145,11 @@ const buildHere = (platforms, here = hostPlatform()) => {
     const pick = buildFor([...platforms], here);
     return pick.found ? pick.build : undefined;
 };
+return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
+})();
 
 // unzip.ts
+const module_backends_verus_unzip = (() => {
 /**
  * The sh lines that find what unpacks a zip on this machine, for `unzipLine`: the system's own unzip where there is
  * one; else, under Git for Windows or MSYS2 (`MINGW*`, `MSYS*`), Windows' own tar.exe, a bsdtar that reads zips from
@@ -165,8 +173,11 @@ const findUnzipLines = [
  * bsdtar refuses an entry with one, and both take an absolute path as one inside `into`.
  */
 const unzipLine = (zip, into) => `if [ -n "$unzip_program" ]; then command -p unzip -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then command -p mkdir -p ${into}; "$unzip_tar" -xf "$(command -p cygpath -w ${zip})" -C "$(command -p cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+return { findUnzipLines, unzipLine };
+})();
 
 // rusttext.ts
+const module_backends_verus_rusttext = (() => {
 /**
  * Reading Rust source as rustc lexes it, enough for the checks that need to know where code, comments and strings are:
  * line and block comments (block comments nest), string, byte-string, C-string and raw-string literals (`r`, `br` and
@@ -330,8 +341,11 @@ function wordEndingAt(code, end) {
         start--;
     return code.slice(start + 1, end + 1);
 }
+return { maskRust, closingBracket, lineOf, verusBlocks, attributes, wordEndingAt };
+})();
 
 // derives.ts
+const module_backends_verus_derives = (() => {
 /**
  * Which macro rustc ran for each derive, read from rustc's own record of its macro expansions: the hygiene data that
  * `-Zunpretty=expanded,hygiene -Zverbose-internals` prints after the expanded crate. For each expansion it records the
@@ -341,6 +355,7 @@ function wordEndingAt(code, end) {
  * The record is rustc's debug output, read line by line by its indentation: anything else in it reads as no record, and
  * no derive is credited.
  */
+const { closingBracket, maskRust } = module_backends_verus_rusttext;
 /** `probe/src/lib.rs:6:14: 6:19 (#0)`, as rustc prints a span. */
 function readSpan(text) {
     const found = /^(.+):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\)$/.exec(text.trim());
@@ -619,8 +634,11 @@ function unmarkedOffset(marks) {
         return offset < end ? undefined : offset - before[last] - marks[last].length;
     };
 }
+return { readSpan, readHygiene, derivingExpansion, deriveEntries, aroundLookup, aroundIndex, rustTokens, recordFreeTokens, unmarkedOffset };
+})();
 
 // ascii.ts
+const module_backends_verus_ascii = (() => {
 /**
  * Verus's `--log vir` panics on an identifier that isn't ASCII, such as `fn 未验证`, and leaves a partial log. The vir tool
  * then reads a renamed copy of the crate instead: each non-ASCII identifier becomes an ASCII stand-in in the copy, and every
@@ -628,6 +646,7 @@ function unmarkedOffset(marks) {
  * renamed: a word in a char or string literal or a comment (`'é'`, `"café"`, `// café`) is text, not an identifier, and
  * the copy keeps it as the source writes it.
  */
+const { maskRust } = module_backends_verus_rusttext;
 const identifier = /[\p{ID_Start}_][\p{ID_Continue}]*/gu;
 const nonAscii = /[^\x00-\x7F]/;
 /** Each distinct identifier in the code of `texts` (see maskRust) that has a non-ASCII character, mapped to a stand-in no source uses. */
@@ -676,8 +695,11 @@ function fromStandIns(text, standIns) {
         out = out.replace(whole(standIn), name);
     return out;
 }
+return { asciiStandIns, toStandIns, fromStandIns };
+})();
 
 // vir.ts
+const module_backends_verus_vir = (() => {
 /**
  * Reader for the VIR log Verus writes with `--log vir`, `crate.vir` in the log directory: the crate Verus verifies, as
  * Verus itself elaborated it, after macro expansion and name resolution, merged with the crates it imports, pruned,
@@ -1126,8 +1148,12 @@ function ghostPaths(log) {
         ghost.delete(friendlyName(path));
     return ghost;
 }
+return { VirLogError, eachVirForm, parseVir, fieldsOf, atomText, parseSpan, readVirPath, rustName, lastRustSegment, parentPath, friendlyName, printNode, pathText, readVirLog, isVstdPath, readImplNames, ghostTraitPaths, ghostPaths };
+})();
 
 // trust.ts
+const module_backends_verus_trust = (() => {
+const { fieldsOf, friendlyName, isVstdPath, parentPath, printNode } = module_backends_verus_vir;
 /**
  * The `FunctionAttrs` flags that are proof strategy or Verus's modelling of the function, and never trust; and
  * `no_cheating_trusted`, which `#[verus::trusted]` sets to let `--no-cheating` accept the function's assumptions, each of
@@ -1292,8 +1318,11 @@ function compareTrust(items, expected, file) {
     lines.push(lines.length === 1 ? trustMatches(file) : `trust account: DIFFERS from ${file}`);
     return lines;
 }
+return { trustItems, describeTrustItems, trustMatches, compareTrust };
+})();
 
 // justify.ts
+const module_backends_verus_justify = (() => {
 /**
  * Whether every assumption a crate's proofs rest on carries its reason where it is written: a `// TRUSTED: <why>` comment
  * in the comments and attributes directly above it, the way Rust's `// SAFETY:` comment sits above an `unsafe` block.
@@ -1303,6 +1332,11 @@ function compareTrust(items, expected, file) {
  * `external_trait_specification`, each attribute the build alone applies, and each build script is read from the source.
  * Each trusted item has a TRUSTED line of its own, and a TRUSTED comment that sits on none of them is a mistake too.
  */
+const { existsSync, realpathSync } = node_fs;
+const { readFile } = node_fs_promises;
+const { basename, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { attributes, closingBracket, lineOf, maskRust, verusBlocks, wordEndingAt } = module_backends_verus_rusttext;
+const { friendlyName } = module_backends_verus_vir;
 async function readSource(path) {
     const text = await readFile(path, "utf8");
     const { code, comments } = maskRust(text);
@@ -1998,8 +2032,11 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
     }
     return { lines, missing, stray, elsewhere };
 }
+return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAttributes, listedBuildOnlyAttributes, buildOnlyModules, listedBuildOnlyModules, linkingAttributes, unmatchedLinking, realPathAsStored, resolveFile, justify };
+})();
 
 // expand.ts
+const module_backends_verus_expand = (() => {
 /**
  * Whether the verifier compiles what the build compiles. The crate is expanded twice with rustc's own
  * `-Zunpretty=expanded`: once as a plain build (`cargo rustc`), and once by Verus itself (`cargo verus verify -- -Zunpretty=expanded`),
@@ -2010,6 +2047,9 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
  * proof functions, specs of outside code), the `use` items of the spec module or of vstd, and the spec module itself,
  * which must hold nothing that runs.
  */
+const { readFile } = node_fs_promises;
+const { attributes, closingBracket, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { rustName } = module_backends_verus_vir;
 /** The attributes Verus writes or reads on an item, which a plain build doesn't have or ignores: `#[verus::…]`, `#[verifier::…]`, `#[verifier(…)]`. */
 const verusAttribute = /^#\s*\[\s*(?:verus\s*::|verifier\s*(?:::|\())/;
 /**
@@ -2838,8 +2878,11 @@ async function buildScriptProblem(path) {
     const match = lookingForVerus.exec(maskRust(text).code.replace(/\s+/g, " ") + text.replace(/\s+/g, " "));
     return match ? `BUILD SCRIPT ${path} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
 }
+return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, useTreePaths, expansionDifferences, macroDefinitions, itemHeads, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, implTrait, buildScriptProblem };
+})();
 
 // account.ts
+const module_backends_verus_account = (() => {
 /**
  * Verus's trust account of a crate compared with the plan's list of trusted pieces, as `pdd-kit tool verus trust` prints
  * it and as `node .github/pdd-kit/trust-gate.mjs verus`, the trust gate a project commits, runs it in CI. Both run this code: the
@@ -2862,6 +2905,21 @@ async function buildScriptProblem(path) {
  * `P.exe` in the current folder and then on PATH, cmd the same with PATHEXT's extensions, and PowerShell `P.ps1` too:
  * so every `P.<extension>` any of them may add, in the crate's folder or anywhere on PATH, is one such file.
  */
+const { spawn } = node_child_process;
+const { createHash, randomBytes } = node_crypto;
+const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } = node_fs;
+const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
+const { homedir, tmpdir } = node_os;
+const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
+const { hostPlatform, patternsOf, platformsText, systemLine } = module_backends_verus_system;
+const { findUnzipLines, unzipLine } = module_backends_verus_unzip;
+const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
+const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, itemHeads, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
+const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
+const { attributes, closingBracket, lineOf, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { compareTrust, describeTrustItems, trustItems, trustMatches } = module_backends_verus_trust;
+const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 const quickTimeoutMs = 120_000;
 const builtKinds = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
 const lastChars = (text, length) => text.length > length ? text.slice(-length) : text;
@@ -5798,3 +5856,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedTests, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustJustified, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+})();
+
+const { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedTests, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustJustified, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust } = module_backends_verus_account;
