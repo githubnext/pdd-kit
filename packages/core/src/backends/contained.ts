@@ -29,7 +29,13 @@ export async function identityOf(path: string): Promise<string> {
  * leads now. Undefined for a link that leads nowhere.
  */
 export async function observedIdentity(path: string, found: BigIntStats): Promise<string | undefined> {
-  return found.isSymbolicLink() ? await identityOf(path).catch(() => undefined) : `${found.dev}:${found.ino}`;
+  if (!found.isSymbolicLink()) return `${found.dev}:${found.ino}`;
+  // Only a link that leads nowhere is no folder; a link that can't be followed for another reason, such as a folder it
+  // may not read, stops the caller.
+  return await identityOf(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  });
 }
 
 /**

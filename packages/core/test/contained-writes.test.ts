@@ -517,7 +517,7 @@ test("a write is refused for a part that isn't one name before any folder on its
   // The native module itself: contained-writes.ts resolves each path first, and `resolve` removes a .. inside it.
   const addon = await loadNativeBinding();
   const found = await stat(root, { bigint: true });
-  const bound = await addon.containedOpen(root, `${found.dev}:${found.ino}`);
+  const bound = (await addon.containedOpen(root, `${found.dev}:${found.ino}`)).folder;
   try {
     await assert.rejects(addon.containedWriteNew(bound, ["made", "..", "lib.rs"], "text\n"), /"\.\." isn't one name in a folder/);
   } finally {
@@ -597,6 +597,18 @@ test("pdd-kit tool verus scaffold refuses, before it writes anything, when PDD K
   assert.equal(await readFile(join(crate, "src", "lib.rs"), "utf8"), "pub fn f() {}\n");
 });
 
+test("a link on the way to the folder the writes start from that can't be followed, as into a folder that can't be read, stops the binding: only a link that leads nowhere reads as missing", { skip: needsNativeAddon || (windows ? "Windows has no mode bits that lock a folder this way" : false) || (process.getuid?.() === 0 ? "root reads any folder" : false) }, async t => {
+  const root = await folder(t);
+  await mkdir(join(root, "locked", "inside"), { recursive: true });
+  await symlink(join(root, "locked", "inside"), join(root, "link"));
+  await chmod(join(root, "locked"), 0o000);
+  try {
+    await assert.rejects(containedWrites(join(root, "link", "new.txt")), { code: "EACCES" });
+  } finally {
+    await chmod(join(root, "locked"), 0o700);
+  }
+});
+
 test("a lookup the native module answers in another shape, as one built from older sources does, stops, naming what it gave and how to rebuild it, never the answer itself", native, async t => {
   const root = await folder(t);
   await writeFile(join(root, "notes.txt"), "private text\n");
@@ -605,8 +617,9 @@ test("a lookup the native module answers in another shape, as one built from old
     ["containedRead", "read", "() => \"private text\\n\"", "a string, where this PDD Kit takes a file's text and which file it is"],
     ["containedKind", "kind", "() => 1", "a number, where this PDD Kit takes one of missing, file, folder, other"],
     ["containedList", "list", "() => [{ name: \"notes.txt\" }]", "a list of another shape, where this PDD Kit takes a list of names, each with its kind"],
-    // A module built before the open checked the folder it binds answers at once, with the folder's number.
-    ["containedOpen", "read", "() => 1", "a number, where this PDD Kit takes a promise of a folder bound, checked to be the one found"],
+    // A module built before the open checked the folder it binds answers with the folder's number, at once or later.
+    ["containedOpen", "read", "() => 1", "a number, where this PDD Kit takes a folder bound, checked to be the one found"],
+    ["containedOpen", "read", "async () => 1", "a number, where this PDD Kit takes a folder bound, checked to be the one found"],
   ] as const;
   for (const [name, lookup, answer, said] of cases) {
     const older = join(root, `${name}.mjs`);

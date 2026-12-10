@@ -75,6 +75,15 @@ export interface AstGrepResult {
   filesWithMatches: number
 }
 
+/**
+ * A folder [`contained_open`] bound: the number the writes below it name it by, and the folder it checked it is, as
+ * `device:number`, the one it was given.
+ */
+export interface ContainedBound {
+  folder: number
+  checked: string
+}
+
 /** Lets bound folder `folder` go; a write below it after this fails. */
 export declare function containedClose(folder: number): void
 
@@ -125,9 +134,10 @@ export declare function containedList(folder: number, parts: Array<string>): Pro
 
 /**
  * Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the
- * writes below it name it by. `found` is the folder found there, as `device:number`: the folder opened must be it.
+ * writes below it name it by, with the folder it checked. `found` is the folder found there, as `device:number`: the
+ * folder opened must be it.
  */
-export declare function containedOpen(from: string, found: string): Promise<number>
+export declare function containedOpen(from: string, found: string): Promise<ContainedBound>
 
 /**
  * The UTF-8 text of the regular file `parts` names below bound folder `folder`, read through the same handles a write

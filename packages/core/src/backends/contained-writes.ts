@@ -137,14 +137,12 @@ async function bound(top: () => Promise<FoundFolder>): Promise<ContainedWrites> 
   const { path: from, identity } = await top();
   // The folder is bound by its path, after a wait for a thread: the open checks, on its own thread, that the handle is
   // still the folder that was found there, or a folder put at the path since would be the one every write walks from.
-  // A module built from older sources binds at once and never checks: it answers with a number, not a promise, and stops
-  // the caller, its folder let go.
-  const opening: unknown = native.containedOpen(from, identity);
-  if (!(opening instanceof Promise)) {
-    if (typeof opening === "number") native.containedClose(opening);
-    return taken("containedOpen", "a promise of a folder bound, checked to be the one found", opening, (_value): _value is never => false);
-  }
-  const folder = await opening as number;
+  // It answers with the folder it bound and the identity it checked; a module built from older sources, which never
+  // checks, answers with the folder's number alone, and stops the caller, the folder let go.
+  const opened: unknown = await native.containedOpen(from, identity);
+  if (typeof opened === "number") native.containedClose(opened);
+  const folder = taken("containedOpen", "a folder bound, checked to be the one found", opened, (value): value is { folder: number; checked: string } =>
+    isRecord(value) && typeof value.folder === "number" && value.checked === identity).folder;
   const parts = (path: string) => relative(from, resolve(path)).split(sep).filter(Boolean);
   return {
     writeNew: async (path, text) => native.containedWriteNew(folder, parts(path), text),
