@@ -92,6 +92,10 @@ jobs:
 
   fstar-source:
     needs: tag
+    # Not nightly while pal-csharp's F* moves to F*'s own package build: the recipe here is being replaced, so the
+    # nightly run doesn't spend hours on it. palcs, which uses this row, skips with it. A tag, a pull request and a
+    # manual run still build it.
+    if: github.event_name != 'schedule'
     uses: ./.github/workflows/tools-family.yml
     # A called workflow's jobs get at most what the calling job grants.
     permissions:
@@ -161,6 +165,9 @@ jobs:
 
   pal:
     needs: [fstar, verus]
+    # Not nightly while PAL moves to its own package build (FStarLang/pal's make package): the recipe here is being
+    # replaced, so the nightly run doesn't spend hours on it. A tag, a pull request and a manual run still build it.
+    if: github.event_name != 'schedule'
     uses: ./.github/workflows/tools-family.yml
     # A called workflow's jobs get at most what the calling job grants.
     permissions:
