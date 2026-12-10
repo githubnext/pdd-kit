@@ -888,7 +888,8 @@ function random(seed: string): () => number {
 export function mutantOrder(mutants: readonly Pick<Mutant, "operator">[], seed: string): number[] {
     const next = random(seed);
     const keys = mutants.map(() => next());
-    // The sort keeps this O(n log n) for a long list; keyOrder checks its result and sorts by itself if it ever isn't sorted.
+    // With mutantsOf's fixed set of operator kinds, the sort keeps this O(n log n) for a long list. keyOrder checks the
+    // sort's result and sorts by itself if it ever isn't sorted.
     const byKey = keys.map((_, index) => index).sort((left, right) => keys[left]! - keys[right]! || left - right);
     return keyOrder(mutants.map(mutant => mutant.operator), keys, byKey);
 }

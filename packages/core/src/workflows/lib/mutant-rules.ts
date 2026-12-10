@@ -2,7 +2,10 @@
 // text, the order a seed's keys put a run's mutants in, and the sample a --max takes from that order. mutants.ts finds
 // the mutants and draws the keys; this file only decides, so LemmaScript proves it (mutant-rules.proof.lean).
 
-/** `text` with the span from `start` to `end` replaced by `replacement`. */
+/**
+ * `text` with the span from `start` to `end` replaced by `replacement`. In Node, `start`, `end` and lengths count UTF-16
+ * code units, and the proof counts Lean characters; a span that splits a surrogate pair keeps the units, not the character.
+ */
 export function applied(text: string, start: number, end: number, replacement: string): string {
   //@ requires 0 <= start && start <= end && end <= text.length
   // Applying a mutant replaces exactly its span with its text and leaves every other character of the file as it was
@@ -194,9 +197,10 @@ export function keyOrder(operators: string[], keys: number[], byKey: number[]): 
 }
 
 /**
- * The indices, in file order, of the mutants a run of at most `max` tries, given `order`, the run's order of all of them:
- * every index when `max` allows, and otherwise those the first `max` of `order` list. A `max` with a fraction takes
- * the whole number below it, as `order.slice(0, max)` would.
+ * The indices, in file order, of the mutants a run of at most `max` tries, given `order`, a mutant order of all of them:
+ * every index when `max` allows, and otherwise those the first `max` of `order` list. The proof is for a whole-number
+ * `max`. In Node, tested and not proved, a fraction takes the whole number below it, a negative `max` or NaN takes none
+ * and Infinity takes all, as `order.slice(0, Math.max(0, max))` would.
  */
 export function sampledIndices(order: number[], max: number): number[] {
   // A sample of at most max mutants is every mutant when there are no more than max, and otherwise the first max the order lists, in file order
