@@ -17,7 +17,7 @@ export function isSpace(c: string): boolean {
 export function isLineBreak(c: string): boolean {
   // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
   //@ ensures \result === isLineBreak(c)
-  return c.length === 1 && "\n\r\u2028\u2029".indexOf(c) >= 0;
+  return c.length === 1 && "\r\n\u2028\u2029".indexOf(c) >= 0;
 }
 
 /** The first place from `from` up to `to` that isn't a space, or `to`: where a line trimmed starts. */
@@ -55,6 +55,14 @@ export function holdsAt(text: string, at: number, word: string): boolean {
   return text.slice(at, at + word.length) === word;
 }
 
+/** Whether `text` holds `word` at `at`, ending by `end`: a line from `at` to `end` starts with `word`. */
+//@ pure
+export function holdsWithin(text: string, at: number, end: number, word: string): boolean {
+  //@ type at nat
+  //@ type end nat
+  return at + word.length <= end && holdsAt(text, at, word);
+}
+
 /** The first place from `from` up to `to` that holds a line break, or `to`. */
 //@ pure
 export function lineBreakAt(text: string, from: number, to: number): number {
@@ -72,10 +80,10 @@ export function scenarioKeyword(text: string, start: number, end: number): numbe
   //@ type start nat
   //@ type end nat
   //@ type \result nat
-  if (holdsAt(text, start, "Scenario:") && start + 9 <= end) return 9;
-  if (holdsAt(text, start, "Scenario Outline:") && start + 17 <= end) return 17;
-  if (holdsAt(text, start, "Scenario Template:") && start + 18 <= end) return 18;
-  if (holdsAt(text, start, "Example:") && start + 8 <= end) return 8;
+  if (holdsWithin(text, start, end, "Scenario:")) return 9;
+  if (holdsWithin(text, start, end, "Scenario Outline:")) return 17;
+  if (holdsWithin(text, start, end, "Scenario Template:")) return 18;
+  if (holdsWithin(text, start, end, "Example:")) return 8;
   return 0;
 }
 
@@ -93,13 +101,13 @@ export function lineKind(text: string, start: number, end: number): string {
   // A Gherkin line is a comment when it starts with #, a tag line with @, a Feature with Feature:, and a scenario with its keyword and no line break after it.
   //@ ensures \result === "comment" <==> start < end && text.slice(start, start + 1) === "#"
   //@ ensures \result === "tags" <==> start < end && text.slice(start, start + 1) === "@"
-  //@ ensures \result === "feature" <==> holdsAt(text, start, "Feature:") && start + 8 <= end
-  //@ ensures \result === "scenario" <==> !holdsAt(text, start, "Feature:") && scenarioKeyword(text, start, end) > 0 && lineBreakAt(text, trimmedStart(text, start + scenarioKeyword(text, start, end), end), end) === end
+  //@ ensures \result === "feature" <==> holdsWithin(text, start, end, "Feature:")
+  //@ ensures \result === "scenario" <==> !holdsWithin(text, start, end, "Feature:") && scenarioKeyword(text, start, end) > 0 && lineBreakAt(text, trimmedStart(text, start + scenarioKeyword(text, start, end), end), end) === end
   if (start >= end) return "other";
   const first = text.slice(start, start + 1);
   if (first === "#") return "comment";
   if (first === "@") return "tags";
-  if (holdsAt(text, start, "Feature:") && start + 8 <= end) return "feature";
+  if (holdsWithin(text, start, end, "Feature:")) return "feature";
   const keyword = scenarioKeyword(text, start, end);
   if (keyword === 0 || lineBreakAt(text, trimmedStart(text, start + keyword, end), end) < end) return "other";
   return "scenario";
@@ -360,10 +368,16 @@ export function spotScenarioTags(): GherkinScenarios {
   return readScenarios("@f\nFeature: x\n@a @test\n# note\n\n  Scenario:  keeps  \n@b\nExample: two");
 }
 
-// pdd_spot: a line that isn't blank, a comment or a tag line drops the tags written above it.
+// pdd_spot: a line that isn't blank, a comment or a tag line drops the tags written above it: a step, or Scenario with no colon.
 //@ ensures \result.titles.length === 1 && \result.own[0].length === 0 && \result.tags[0].length === 0
 export function spotStepDropsTags(): GherkinScenarios {
-  return readScenarios("@a\nGiven x\nScenario: s");
+  return readScenarios("@a\nGiven a step\n@b\nScenario x\nScenario: s");
+}
+
+// pdd_spot: each scenario keyword with its colon is a scenario's line, its title empty when nothing follows, and Examples: isn't one.
+//@ ensures \result.titles.length === 4 && \result.titles[0] === "" && \result.titles[1] === "" && \result.titles[2] === "" && \result.titles[3] === ""
+export function spotKeywordLines(): GherkinScenarios {
+  return readScenarios("Scenario:\nScenario Outline:\nScenario Template:\nExample:\nExamples: y");
 }
 
 // pdd_spot: a scenario's line with a line break after its keyword, which a regular expression's . doesn't cross, names no scenario.
@@ -402,10 +416,10 @@ export function spotFeatureColon(): GherkinScenarios {
   return readScenarios("@a\nFeature:x\n@b\nFeature\nScenario: s");
 }
 
-// pdd_spot: a keyword needs its colon inside the line, and an empty line is no comment.
-//@ ensures \result.length === 4 && \result[0] === "other" && \result[1] === "other" && \result[2] === "other" && \result[3] === "scenario"
-export function spotKeywordBounds(): string[] {
-  return [lineKind("Scenario x", 0, 10), lineKind("Scenario:", 0, 8), lineKind("#x", 0, 0), lineKind("Scenario:", 0, 9)];
+// pdd_spot: a keyword needs its colon inside the line: a line that ends before it is another line.
+//@ ensures \result === "other"
+export function spotKeywordBounds(): string {
+  return lineKind("Example:", 0, 7);
 }
 
 // pdd_spot: a link's target stops at its first ), # or space, and a link with no target before one is none.

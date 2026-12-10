@@ -19,6 +19,9 @@ prove_correct trimmedEnd by
 prove_correct holdsAt by
   velvet_vcgen [holdsAt] with (expose_names; try finish)
 
+prove_correct holdsWithin by
+  velvet_vcgen [holdsWithin] with (expose_names; try finish)
+
 prove_correct lineBreakAt by
   velvet_vcgen [lineBreakAt] with (expose_names; try finish)
 
@@ -29,7 +32,7 @@ set_option maxHeartbeats 1000000 in
 prove_correct lineKind by
   velvet_vcgen [lineKind] with (expose_names; try finish)
   all_goals
-    have hF := ScenarioRules.feature_first text start
+    have hF := ScenarioRules.feature_first text start «end»
     have hK := ScenarioRules.keyword_first text start «end»
     have hKL := ScenarioRules.keyword_le text start «end»
     have hB := ScenarioRules.scenario_break_le text start «end»
@@ -38,8 +41,8 @@ prove_correct lineKind by
     · have h0' : ¬ «end» ≤ start := by omega
       simp only [h0', ite_false]
       by_cases h1 : JSString.slice text start (start + 1) = "#"
-      · have hf : Pure.holdsAt text start "Feature:" = false := by
-          cases h : Pure.holdsAt text start "Feature:"
+      · have hf : Pure.holdsWithin text start «end» "Feature:" = false := by
+          cases h : Pure.holdsWithin text start «end» "Feature:"
           · rfl
           · exact absurd (hF h) (by rw [h1]; decide)
         have hk : Pure.scenarioKeyword text start «end» = 0 := by
@@ -48,8 +51,8 @@ prove_correct lineKind by
           · rcases hK h with h' | h' <;> (rw [h1] at h'; exact absurd h' (by decide))
         simp_all
       · by_cases h2 : JSString.slice text start (start + 1) = "@"
-        · have hf : Pure.holdsAt text start "Feature:" = false := by
-            cases h : Pure.holdsAt text start "Feature:"
+        · have hf : Pure.holdsWithin text start «end» "Feature:" = false := by
+            cases h : Pure.holdsWithin text start «end» "Feature:"
             · rfl
             · exact absurd (hF h) (by rw [h2]; decide)
           have hk : Pure.scenarioKeyword text start «end» = 0 := by
@@ -57,7 +60,7 @@ prove_correct lineKind by
             · exact h
             · rcases hK h with h' | h' <;> (rw [h2] at h'; exact absurd h' (by decide))
           simp_all
-        · cases hf : Pure.holdsAt text start "Feature:"
+        · cases hf : Pure.holdsWithin text start «end» "Feature:"
           · by_cases hk : Pure.scenarioKeyword text start «end» = 0
             · simp_all
             · have hb := hB (by omega)
@@ -72,11 +75,17 @@ prove_correct lineKind by
                 rcases hK h with h' | h' <;> (rw [this] at h'; exact absurd h' (by decide))
             split_ifs <;> simp_all
     · have h0' : «end» ≤ start := by omega
+      have hfw : Pure.holdsWithin text start «end» "Feature:" = false := by
+        cases h : Pure.holdsWithin text start «end» "Feature:"
+        · rfl
+        · have := (ScenarioRules.holdsWithin_holds text _ start «end» h).2
+          rw [show ("Feature:" : String).length = 8 by decide] at this
+          omega
       have hk : Pure.scenarioKeyword text start «end» = 0 := by
         rcases Nat.eq_zero_or_pos (Pure.scenarioKeyword text start «end») with h | h
         · exact h
         · have := hKL h; omega
-      split_ifs <;> simp_all <;> omega
+      split_ifs <;> simp_all
 
 prove_correct titleOf by
   velvet_vcgen [titleOf] with (expose_names; try finish)
@@ -179,56 +188,121 @@ prove_correct linkTargetsOf by
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotScenarioTags by
-  velvet_vcgen [spotScenarioTags] with (expose_names; try finish)
-  all_goals (subst ensures_1; decide +kernel)
+  velvet_vcgen [spotScenarioTags]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  case ensures_1 => subst ensures_1; decide +kernel
+  case ensures_2 => subst ensures_1; decide +kernel
+  case ensures_3 => subst ensures_1; decide +kernel
+  case ensures_4 => subst ensures_1; decide +kernel
+  case ensures_5 => subst ensures_1; decide +kernel
+  case ensures_6 => subst ensures_1; decide +kernel
+  case ensures_7 => subst ensures_1; decide +kernel
+  case ensures_8 => subst ensures_1; decide +kernel
+  case ensures_9 => subst ensures_1; decide +kernel
+  case ensures_10 => subst ensures_1; decide +kernel
+  case ensures_11 => subst ensures_1; decide +kernel
+  case ensures_12 => subst ensures_1; decide +kernel
+  case ensures_13 => subst ensures_1; decide +kernel
+  case ensures_14 => subst ensures_1; decide +kernel
+  case ensures_15 => subst ensures_1; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotStepDropsTags by
-  velvet_vcgen [spotStepDropsTags] with (expose_names; try finish)
-  all_goals (subst ensures_1; decide +kernel)
+  velvet_vcgen [spotStepDropsTags]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  case ensures_1 => subst ensures_1; decide +kernel
+  case ensures_2 => subst ensures_1; decide +kernel
+  case ensures_3 => subst ensures_1; decide +kernel
+
+set_option maxHeartbeats 4000000 in
+prove_correct spotKeywordLines by
+  velvet_vcgen [spotKeywordLines]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  case ensures_1 => subst ensures_1; decide +kernel
+  case ensures_2 => subst ensures_1; decide +kernel
+  case ensures_3 => subst ensures_1; decide +kernel
+  case ensures_4 => subst ensures_1; decide +kernel
+  case ensures_5 => subst ensures_1; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotLineBreakInTitle by
-  velvet_vcgen [spotLineBreakInTitle] with (expose_names; try finish)
-  all_goals (subst ensures_1; decide +kernel)
+  velvet_vcgen [spotLineBreakInTitle]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  case ensures_1 => subst ensures_1; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotOutline by
-  velvet_vcgen [spotOutline] with (expose_names; try finish)
-  all_goals (subst ensures_1; decide +kernel)
+  velvet_vcgen [spotOutline]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  case ensures_1 => subst ensures_1; decide +kernel
+  case ensures_2 => subst ensures_1; decide +kernel
+  case ensures_3 => subst ensures_1; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotTagLine by
-  velvet_vcgen [spotTagLine] with (expose_names; try finish)
-  all_goals try decide
-  all_goals (subst ensures_1; decide +kernel)
+  velvet_vcgen [spotTagLine]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  case require_1 => decide
+  case require_2 => decide
+  case ensures_1 => subst ensures_1; decide +kernel
+  case ensures_2 => subst ensures_1; decide +kernel
+  case ensures_3 => subst ensures_1; decide +kernel
+  case ensures_4 => subst ensures_1; decide +kernel
+  case ensures_5 => subst ensures_1; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotTestNames by
-  velvet_vcgen [spotTestNames] with (expose_names; try finish)
-  all_goals (subst ensures_2; decide +kernel)
+  velvet_vcgen [spotTestNames]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  case ensures_1 => subst ensures_2; decide +kernel
+  case ensures_2 => subst ensures_2; decide +kernel
+  case ensures_3 => subst ensures_2; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotSecondFeature by
-  velvet_vcgen [spotSecondFeature] with (expose_names; try finish)
-  all_goals (subst ensures_1; decide +kernel)
+  velvet_vcgen [spotSecondFeature]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  case ensures_1 => subst ensures_1; decide +kernel
+  case ensures_2 => subst ensures_1; decide +kernel
+  case ensures_3 => subst ensures_1; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotFeatureColon by
-  velvet_vcgen [spotFeatureColon] with (expose_names; try finish)
-  all_goals (subst ensures_1; decide +kernel)
+  velvet_vcgen [spotFeatureColon]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  case ensures_1 => subst ensures_1; decide +kernel
+  case ensures_2 => subst ensures_1; decide +kernel
+  case ensures_3 => subst ensures_1; decide +kernel
+  case ensures_4 => subst ensures_1; decide +kernel
 
-set_option maxHeartbeats 4000000 in
 prove_correct spotKeywordBounds by
-  velvet_vcgen [spotKeywordBounds] with (expose_names; try finish)
-  all_goals (unfold Pure.spotKeywordBounds; decide +kernel)
+  velvet_vcgen [spotKeywordBounds]
+  case ensures_1 => unfold Pure.spotKeywordBounds; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotLinkTargets by
-  velvet_vcgen [spotLinkTargets] with (expose_names; try finish)
-  all_goals (subst ensures_1; decide +kernel)
+  velvet_vcgen [spotLinkTargets]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  case ensures_1 => subst ensures_1; decide +kernel
+  case ensures_2 => subst ensures_1; decide +kernel
+  case ensures_3 => subst ensures_1; decide +kernel
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotLinkTargetEdges by
-  velvet_vcgen [spotLinkTargetEdges] with (expose_names; try finish)
-  all_goals (subst ensures_1; decide +kernel)
+  velvet_vcgen [spotLinkTargetEdges]
+  all_goals expose_names
+  all_goals try exact termination_semantics
+  case ensures_1 => subst ensures_1; decide +kernel
+  case ensures_2 => subst ensures_1; decide +kernel
+  case ensures_3 => subst ensures_1; decide +kernel
+  case ensures_4 => subst ensures_1; decide +kernel

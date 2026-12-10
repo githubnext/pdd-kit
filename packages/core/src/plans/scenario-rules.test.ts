@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   spotFeatureColon,
   spotKeywordBounds,
+  spotKeywordLines,
   spotLineBreakInTitle,
   spotLinkTargetEdges,
   spotLinkTargets,
@@ -41,6 +42,7 @@ export function refuteTargetThroughHash(): string[] {
 
 test("spotScenarioTags", () => assert.deepEqual(spotScenarioTags(), { titles: ["keeps", "two"], tags: [["f", "a", "test"], ["f", "b"]], own: [["a", "test"], ["b"]] }));
 test("spotStepDropsTags", () => assert.deepEqual(spotStepDropsTags(), { titles: ["s"], tags: [[]], own: [[]] }));
+test("spotKeywordLines", () => assert.deepEqual(spotKeywordLines().titles, ["", "", "", ""]));
 test("spotLineBreakInTitle", () => assert.deepEqual(spotLineBreakInTitle(), { titles: [], tags: [], own: [] }));
 test("spotOutline", () => assert.deepEqual(spotOutline().titles, ["o", "t"]));
 test("spotTagLine", () => assert.deepEqual(spotTagLine(), ["a", "@b", "c", ""]));
@@ -49,4 +51,4 @@ test("spotLinkTargets", () => assert.deepEqual(spotLinkTargets(), ["x.ts", "y"])
 test("spotLinkTargetEdges", () => assert.deepEqual(spotLinkTargetEdges(), ["x](y", "x", "z.ts"]));
 test("spotSecondFeature", () => assert.deepEqual(spotSecondFeature(), { titles: ["s"], tags: [[]], own: [[]] }));
 test("spotFeatureColon", () => assert.deepEqual(spotFeatureColon(), { titles: ["s"], tags: [["a"]], own: [[]] }));
-test("spotKeywordBounds", () => assert.deepEqual(spotKeywordBounds(), ["other", "other", "other", "scenario"]));
+test("spotKeywordBounds", () => assert.equal(spotKeywordBounds(), "other"));

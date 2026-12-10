@@ -96,20 +96,27 @@ theorem holds_first (text w : String) (a : Nat) (h : Pure.holdsAt text a w = tru
   congr 1
   omega
 
+/-- A line that starts with a word holds it, and inside the line. -/
+theorem holdsWithin_holds (text w : String) (a e : Nat) (h : Pure.holdsWithin text a e w = true) :
+    Pure.holdsAt text a w = true ∧ a + w.length ≤ e := by
+  unfold Pure.holdsWithin at h
+  simp only [decide_eq_true_eq] at h
+  exact ⟨h.2, h.1⟩
+
 /-- A Feature line starts with F. -/
-theorem feature_first (text : String) (a : Nat) (h : Pure.holdsAt text a "Feature:" = true) :
+theorem feature_first (text : String) (a e : Nat) (h : Pure.holdsWithin text a e "Feature:" = true) :
     JSString.slice text a (a + 1) = "F" := by
-  rw [holds_first text "Feature:" a h (by decide)]; decide
+  rw [holds_first text "Feature:" a (holdsWithin_holds text _ a e h).1 (by decide)]; decide
 
 /-- A scenario's keyword starts with S or E. -/
 theorem keyword_first (text : String) (a e : Nat) (h : 0 < Pure.scenarioKeyword text a e) :
     JSString.slice text a (a + 1) = "S" ∨ JSString.slice text a (a + 1) = "E" := by
   unfold Pure.scenarioKeyword at h
   split_ifs at h with h1 h2 h3 h4
-  · exact Or.inl (by rw [holds_first text _ a h1.1 (by decide)]; decide)
-  · exact Or.inl (by rw [holds_first text _ a h2.1 (by decide)]; decide)
-  · exact Or.inl (by rw [holds_first text _ a h3.1 (by decide)]; decide)
-  · exact Or.inr (by rw [holds_first text _ a h4.1 (by decide)]; decide)
+  · exact Or.inl (by rw [holds_first text _ a (holdsWithin_holds text _ a e h1).1 (by decide)]; decide)
+  · exact Or.inl (by rw [holds_first text _ a (holdsWithin_holds text _ a e h2).1 (by decide)]; decide)
+  · exact Or.inl (by rw [holds_first text _ a (holdsWithin_holds text _ a e h3).1 (by decide)]; decide)
+  · exact Or.inr (by rw [holds_first text _ a (holdsWithin_holds text _ a e h4).1 (by decide)]; decide)
   · simp at h
 
 /-- Where a line break is first found: between where the search starts and where it ends. -/
@@ -133,7 +140,12 @@ theorem lineBreakAt_bounds (s : String) (n : Nat) : ∀ f t, t - f = n → f ≤
 theorem keyword_le (text : String) (a e : Nat) (h : 0 < Pure.scenarioKeyword text a e) :
     a + Pure.scenarioKeyword text a e ≤ e := by
   unfold Pure.scenarioKeyword at h ⊢
-  split_ifs at h ⊢ <;> simp_all
+  split_ifs at h ⊢ with h1 h2 h3 h4
+  · have := (holdsWithin_holds text _ a e h1).2; rw [show ("Scenario:" : String).length = 9 by decide] at this; exact this
+  · have := (holdsWithin_holds text _ a e h2).2; rw [show ("Scenario Outline:" : String).length = 17 by decide] at this; exact this
+  · have := (holdsWithin_holds text _ a e h3).2; rw [show ("Scenario Template:" : String).length = 18 by decide] at this; exact this
+  · have := (holdsWithin_holds text _ a e h4).2; rw [show ("Example:" : String).length = 8 by decide] at this; exact this
+  · simp at h
 
 /-- Where a scenario's title is searched for a line break, the search ends inside its line. -/
 theorem scenario_break_le (text : String) (a e : Nat) (h : 0 < Pure.scenarioKeyword text a e) :

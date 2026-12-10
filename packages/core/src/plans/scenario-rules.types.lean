@@ -16,7 +16,7 @@ def isSpace (c : String) : Bool :=
   c.length = 1 ∧ JSString.indexOf " 	\n                 　﻿" c ≥ 0
 
 def isLineBreak (c : String) : Bool :=
-  c.length = 1 ∧ JSString.indexOf "\n  " c ≥ 0
+  c.length = 1 ∧ JSString.indexOf "\n  " c ≥ 0
 
 def trimmedStart (text : String) («from» : Nat) («to» : Nat) : Nat :=
   if «from» ≥ «to» ∨ ¬(isSpace (JSString.slice text «from» («from» + 1))) then
@@ -35,6 +35,9 @@ termination_by «to»
 def holdsAt (text : String) («at» : Nat) (word : String) : Bool :=
   JSString.slice text «at» («at» + word.length) = word
 
+def holdsWithin (text : String) («at» : Nat) («end» : Nat) (word : String) : Bool :=
+  «at» + word.length ≤ «end» ∧ holdsAt text «at» word
+
 def lineBreakAt (text : String) («from» : Nat) («to» : Nat) : Nat :=
   if «from» ≥ «to» ∨ isLineBreak (JSString.slice text «from» («from» + 1)) then
     «from»
@@ -43,16 +46,16 @@ def lineBreakAt (text : String) («from» : Nat) («to» : Nat) : Nat :=
 termination_by «to» - «from»
 
 def scenarioKeyword (text : String) (start : Nat) («end» : Nat) : Nat :=
-  if holdsAt text start "Scenario:" ∧ start + 9 ≤ «end» then
+  if holdsWithin text start «end» "Scenario:" then
     9
   else
-    if holdsAt text start "Scenario Outline:" ∧ start + 17 ≤ «end» then
+    if holdsWithin text start «end» "Scenario Outline:" then
       17
     else
-      if holdsAt text start "Scenario Template:" ∧ start + 18 ≤ «end» then
+      if holdsWithin text start «end» "Scenario Template:" then
         18
       else
-        if holdsAt text start "Example:" ∧ start + 8 ≤ «end» then
+        if holdsWithin text start «end» "Example:" then
           8
         else
           0
@@ -68,7 +71,7 @@ def lineKind (text : String) (start : Nat) («end» : Nat) : String :=
       if first = "@" then
         "tags"
       else
-        if holdsAt text start "Feature:" ∧ start + 8 ≤ «end» then
+        if holdsWithin text start «end» "Feature:" then
           "feature"
         else
           let keyword := scenarioKeyword text start «end»
@@ -162,7 +165,7 @@ def targetsFrom (text : String) («at» : Nat) (found : Array String) : Array St
       targetsFrom text («at» + 1) found
 termination_by text.length - «at»
 
-def spotKeywordBounds  : Array String :=
-  #[lineKind "Scenario x" 0 10, lineKind "Scenario:" 0 8, lineKind "#x" 0 0, lineKind "Scenario:" 0 9]
+def spotKeywordBounds  : String :=
+  lineKind "Example:" 0 7
 
 end Pure
