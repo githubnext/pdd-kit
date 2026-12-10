@@ -1,7 +1,7 @@
 import { win32 } from "node:path";
 
-import { commandProgram, notOnPath, programAt, spawnProgram, spawnProgramSync, windowsFolder } from "../../program-launch.ts";
-import { stopChildProcessGroup } from "../../process-group.ts";
+import { commandProgram, notOnPath, programAt, spawnProgram, windowsFolder } from "../../program-launch.ts";
+import { isValidPositivePid, stopChildProcessGroup } from "../../process-group.ts";
 
 export { shellQuote } from "../../shell-lines.ts";
 
@@ -16,6 +16,8 @@ export type ProcessResult = {
   /** Set when stderr ran past what is kept: `stderr` holds only its last part. */
   stderr_truncated?: true;
   error?: string;
+  /** Set when the command was stopped but what it started may still run: on Windows, why taskkill didn't end its tree. */
+  left_running?: string;
 };
 
 export type ProcessOptions = {
@@ -46,16 +48,26 @@ const stderrKept = 8_000;
 const ownGroup = process.platform !== "win32";
 const outputGraceMs = 1_000;
 
+/** How long taskkill may take to end a command's tree before the command alone is ended. */
+const treeEndMs = 10_000;
+
 /**
  * On Windows, which has no process group to signal, ends the process `pid` and every process it started, and theirs:
  * Windows' own taskkill, by its path in System32, with /T for the tree and /F, since a process there takes no signal.
- * It is asked only while the command runs, so Node still holds the process and Windows hasn't given its pid to another.
- * A tree taskkill can't end is left to `child.kill`, which ends the command itself, as before.
+ * It runs as a process of its own, so nothing else waits on it, and `done` gets undefined once it ended the tree, or why
+ * it didn't. It is asked only while the command runs, so Node still holds the process and Windows hasn't given its pid
+ * to another.
  */
-function endTree(pid: number | undefined): void {
-  if (pid === undefined) return;
-  const taskkill = programAt(win32.join(windowsFolder(process.env), "taskkill.exe"), "win32");
-  spawnProgramSync(taskkill, ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 10_000 });
+function endTree(pid: number, done: (failure: string | undefined) => void): void {
+  let told = false;
+  const tell = (failure: string | undefined) => {
+    if (told) return;
+    told = true;
+    done(failure);
+  };
+  const taskkill = spawnProgram(programAt(win32.join(windowsFolder(process.env), "taskkill.exe"), "win32"), ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: treeEndMs });
+  taskkill.on("error", error => tell(`taskkill couldn't start: ${error.message}`));
+  taskkill.on("exit", (code, signal) => tell(code === 0 ? undefined : signal === null ? `taskkill exited ${code}` : `taskkill didn't end within ${treeEndMs / 1000} s`));
 }
 
 /**
@@ -94,9 +106,20 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
     let spawnError: string | undefined;
     let exitCode: number | null | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
+    let leftRunning: string | undefined;
+    // Once, whichever of the timeout, the abort and a failed gate comes first. On Windows the command's tree goes first,
+    // while the command still runs, and the command itself after it, whatever taskkill did; if taskkill failed, the
+    // result says what the command started may still run.
+    let killing = false;
     const kill = () => {
-      if (!ownGroup) endTree(child.pid);
-      stopChildProcessGroup(child, "SIGKILL", ownGroup);
+      if (killing) return;
+      killing = true;
+      const pid = child.pid;
+      if (ownGroup || !isValidPositivePid(pid)) return stopChildProcessGroup(child, "SIGKILL", ownGroup);
+      endTree(pid, failure => {
+        if (failure !== undefined) leftRunning = `what it started may still run: ${failure}`;
+        if (exitCode === undefined) stopChildProcessGroup(child, "SIGKILL", ownGroup);
+      });
     };
     const stopReading = () => {
       stdoutStream.destroy();
@@ -150,6 +173,7 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
         ...(stdoutTruncated ? { stdout_truncated: true as const } : {}),
         ...(stderrTruncated ? { stderr_truncated: true as const } : {}),
         ...(spawnError ? { error: spawnError } : {}),
+        ...(leftRunning ? { left_running: leftRunning } : {}),
       });
     }
     child.on("error", error => {
@@ -189,7 +213,7 @@ export function truncationNote(result: ProcessResult): string | undefined {
 /** The plain reason a command failed, or undefined when it exited 0 with all its output kept. */
 export function processFailure(result: ProcessResult, timeoutMs?: number): string | undefined {
   if (result.error) return `could not start: ${result.error}`;
-  if (result.timed_out) return `timed out after ${timeoutMs} ms`;
+  if (result.timed_out) return `timed out after ${timeoutMs} ms${result.left_running ? `, and ${result.left_running}` : ""}`;
   if (result.exit_code !== 0) {
     const stderr = result.stderr.trim();
     const shown = stderr.length > 500 || result.stderr_truncated ? ` (stderr cut to its last ${Math.min(stderr.length, 500)} characters)` : "";

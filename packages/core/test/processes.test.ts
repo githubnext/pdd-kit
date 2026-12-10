@@ -10,6 +10,7 @@ import { spawnRun } from "../src/backends/lemmascript/trust.ts";
 import { runCommand } from "../src/backends/pulse-c/build.ts";
 import { shProgram } from "../src/backends/sh.ts";
 import { spawnCommand } from "../src/backends/verus/account.ts";
+import { isValidPositivePid } from "../src/process-group.ts";
 import { processFailure, runProcess } from "../src/workflows/lib/processes.ts";
 import { eventually } from "./support/eventually.ts";
 import { temporary } from "./support/hermetic.ts";
@@ -61,15 +62,16 @@ test("a timeout ends the processes the command started, and theirs, on every sys
     ].join("\n");
     // The started Node's pid while it may still run, for the cleanup of a run that left it: never once it is seen gone,
     // when its pid may be another process's.
-    let running: number | undefined;
-    t.after(() => { if (running !== undefined) try { process.kill(running); } catch {} });
+    let running: number[] = [];
+    t.after(() => { for (const pid of running) if (isValidPositivePid(pid)) try { process.kill(pid); } catch {} });
     const ended = await runProcess([process.execPath, "-e", script], { cwd: dir, timeoutMs: 3_000, signal: t.signal });
     assert.equal(ended.timed_out, true);
     const grandchild = Number(await readFile(pidFile, "utf8"));
-    running = grandchild;
+    assert.ok(isValidPositivePid(grandchild), `the started Node wrote its pid: ${grandchild}`);
+    running = [grandchild];
     const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
     await eventually(() => !alive(grandchild), { signal: t.signal });
-    running = undefined;
+    running = [];
 });
 
 test("a command held at its start runs only once its gate opens, with its input after the gate's line; a gate that fails kills it before it runs anything", { skip: shProgram() === undefined ? "there is no sh" : false }, async () => {
