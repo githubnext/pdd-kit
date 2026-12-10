@@ -640,12 +640,12 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
    * file this gate checks, never in a file it doesn't, whose comments it doesn't read. It has none when any call of the
    * name is bound by something else there (a parameter, a local), which no import's comment speaks for.
    */
-  const provenanceOf = (ts: Ts, file: string, qualified: string): { from: string; name: string; topLevel: boolean; via: string; anchor?: { line: number; source: SourceText } } | undefined => {
+  const provenanceOf = (ts: Ts, file: string, qualified: string): { from: string; at: number; name: string; topLevel: boolean; via: string; anchor?: { line: number; source: SourceText } } | undefined => {
     const entries = declarationsOf(ts, file).get(qualified) ?? [];
     if (entries.length === 0 || !entries.every(entry => entry.file === entries[0]!.file && entry.at === entries[0]!.at)) return undefined;
     const own = resolve(file);
     const ordered = [...entries].sort((a, b) => (a.site === own ? -1 : b.site === own ? 1 : 0));
-    const declaration = { from: entries[0]!.file, name: entries[0]!.name, topLevel: entries[0]!.topLevel };
+    const declaration = { from: entries[0]!.file, at: entries[0]!.at, name: entries[0]!.name, topLevel: entries[0]!.topLevel };
     if (entries.some(entry => entry.importLine === undefined)) return { ...declaration, via: ordered[0]!.site };
     for (const entry of ordered) {
       const named = entry.site === own ? file : checked(entry.site) === entry.site ? entry.site : undefined;
@@ -741,7 +741,9 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       else {
         // One import carries one assumption: a core's import of an unproved function, which its test's Lean declares too,
         // is counted once for both files, so its one TRUSTED comment carries it.
-        const carriedAt = bound?.anchor === undefined ? undefined : `${bound.via}\u0000${bound.anchor.line}\u0000${extern.flat}\u0000${JSON.stringify([extern.requires, extern.ensures])}`;
+        // Counted once only for the same import line, extern, declaration and contract: two imports on one line, or two
+        // externs whose Lean names flatten alike (a_b and a.b), are two assumptions, each needing its own comment.
+        const carriedAt = bound?.anchor === undefined ? undefined : JSON.stringify([bound.via, bound.anchor.line, extern.qualified, bound.from, bound.at, extern.requires, extern.ensures]);
         if (carriedAt !== undefined && carried.has(carriedAt)) continue;
         if (carriedAt !== undefined) carried.add(carriedAt);
         sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });

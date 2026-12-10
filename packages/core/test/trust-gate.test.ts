@@ -1468,6 +1468,11 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
     "src/paired2.def.lean": "", "src/paired2.proof.lean": "", "src/paired2.types.lean": "",
     "src/paired.test.ts": "import { one } from \"./paired\";\nimport { two } from \"./paired2\";\n\n//@ ensures \\result >= 0\nexport function both(n: number): number {\n  return one(n) + two(n);\n}\n",
     "src/paired.test.def.lean": "", "src/paired.test.proof.lean": "", "src/paired.test.types.lean": "",
+    // Two imports on one line, with one TRUSTED comment, of externs whose Lean names flatten alike (a_b and a.b).
+    "src/m1.ts": "export function a_b(x: number): number {\n  return x;\n}\n",
+    "src/m2.ts": "export function b(x: number): number {\n  return x;\n}\n",
+    "src/oneline.ts": "// TRUSTED: both return their argument\nimport { a_b } from \"./m1\"; import * as a from \"./m2\";\n\n//@ ensures \\result === 2 * x\nexport function sum(x: number): number {\n  return a_b(x) + a.b(x);\n}\n",
+    "src/oneline.def.lean": "", "src/oneline.proof.lean": "", "src/oneline.types.lean": "",
     // A checked file lsc reads with a tsconfig.json of its own, imported by one it reads with none.
     "other/tsconfig.json": "{ \"compilerOptions\": { \"strict\": true, \"target\": \"ESNext\" }, \"include\": [\"*.ts\"] }\n",
     "other/sq.ts": "//@ ensures \\result >= 0\nexport function sq(x: number): number {\n  return x * x;\n}\n",
@@ -1577,6 +1582,14 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
   });
   assert.equal(pair.ok, false, pair.text);
   assert.match(pair.text, /^MISSING {4}imported x\.f, which no file this gate checks proves .* {2}\(no source this gate read holds it/m, "the test's x.f reaches two declarations, so no import carries it");
+
+  // Two assumptions on one import line need a TRUSTED comment each, however their Lean names flatten.
+  const oneLine = await lemmascriptTrust({
+    files: [join(root, "src/oneline.ts")], root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
+    run: fakeRun({ extract: { "oneline.ts": { functions: [fn("sum")], externs: [extern("a_b", []), extern("a.b", [])] } }, audit: { oneline: [...provedAudit("oneline", "sum", ["propext", "a_b_spec"]), axiom("oneline", "a_b")] } }),
+  });
+  assert.equal(oneLine.ok, false, oneLine.text);
+  assert.match(oneLine.text, /2 assumptions share the comments above it/, "each import on the line is an assumption of its own");
 
   // The definition is read with another tsconfig.json than the call, so its contract may name other declarations here.
   const elsewhere = await lemmascriptTrust({
