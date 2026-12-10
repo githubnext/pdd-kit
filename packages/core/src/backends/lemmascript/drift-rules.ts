@@ -169,13 +169,18 @@ export function spotTrimmedBlank(): string {
 }
 
 // pdd_spot: an indented warning and one after a byte order mark are reported, in order, with the text after the marker trimmed.
-//@ ensures \result.length === 2 && \result[0] === "=== on objects" && \result[1] === "x"
+//@ ensures \result.length === 2
+//@ ensures \result[0] === "=== on objects"
+//@ ensures \result[1] === "x"
 export function spotWarningsReported(): string[] {
   return markedTexts(["note: fine", "  WARNING:   === on objects  ", "\ufeffWARNING:x"], "WARNING:");
 }
 
 // pdd_spot: two warnings that say the same, with another between them, are each reported, in the order they came.
-//@ ensures \result.length === 3 && \result[0] === "a" && \result[1] === "b" && \result[2] === "a"
+//@ ensures \result.length === 3
+//@ ensures \result[0] === "a"
+//@ ensures \result[1] === "b"
+//@ ensures \result[2] === "a"
 export function spotWarningsInOrder(): string[] {
   return markedTexts(["WARNING: a", "note", "WARNING: b", "  WARNING:a "], "WARNING:");
 }
@@ -187,7 +192,8 @@ export function spotNotWarnings(): string[] {
 }
 
 // pdd_spot: a warning with nothing after the marker is still reported, as an empty text.
-//@ ensures \result.length === 1 && \result[0] === ""
+//@ ensures \result.length === 1
+//@ ensures \result[0] === ""
 export function spotEmptyWarning(): string[] {
   return markedTexts(["WARNING:   "], "WARNING:");
 }
@@ -211,7 +217,10 @@ export function spotReasonFallback(): string {
 }
 
 // pdd_spot: files the project lacks drift though their text is what was generated, an edited file drifts, a file held as generated doesn't, and two files with one name are both reported, in order.
-//@ ensures \result.length === 3 && \result[0] === "a.def.lean" && \result[1] === "a.types.lean" && \result[2] === "a.def.lean"
+//@ ensures \result.length === 3
+//@ ensures \result[0] === "a.def.lean"
+//@ ensures \result[1] === "a.types.lean"
+//@ ensures \result[2] === "a.def.lean"
 export function spotDrifted(): string[] {
   return driftedNames([
     { name: "a.def.lean", text: "x", committed: false, committedText: "x" },
