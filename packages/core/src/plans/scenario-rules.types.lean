@@ -165,6 +165,9 @@ def targetsFrom (text : String) («at» : Nat) (found : Array String) : Array St
       targetsFrom text («at» + 1) found
 termination_by text.length - «at»
 
+def spotEmptyLine  : String :=
+  lineKind "#x" 0 0
+
 def spotKeywordBounds  : String :=
   lineKind "Example:" 0 7
 

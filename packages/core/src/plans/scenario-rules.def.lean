@@ -301,6 +301,11 @@ method spotFeatureColon  returns (res : GherkinScenarios)
     let _t18 ← readScenarios "@a\nFeature:x\n@b\nFeature\nScenario: s"
     return _t18
 
+method spotEmptyLine  returns (res : String)
+  ensures ensures_1: (res = "other" : Prop)
+  do
+    return Pure.spotEmptyLine
+
 method spotKeywordBounds  returns (res : String)
   ensures ensures_1: (res = "other" : Prop)
   do

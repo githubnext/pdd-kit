@@ -284,6 +284,10 @@ prove_correct spotFeatureColon by
   case ensures_3 => subst ensures_1; decide +kernel
   case ensures_4 => subst ensures_1; decide +kernel
 
+prove_correct spotEmptyLine by
+  velvet_vcgen [spotEmptyLine]
+  case ensures_1 => unfold Pure.spotEmptyLine; decide +kernel
+
 prove_correct spotKeywordBounds by
   velvet_vcgen [spotKeywordBounds]
   case ensures_1 => unfold Pure.spotKeywordBounds; decide +kernel

@@ -416,6 +416,12 @@ export function spotFeatureColon(): GherkinScenarios {
   return readScenarios("@a\nFeature:x\n@b\nFeature\nScenario: s");
 }
 
+// pdd_spot: an empty line is another line, never a comment, whatever the text holds there.
+//@ ensures \result === "other"
+export function spotEmptyLine(): string {
+  return lineKind("#x", 0, 0);
+}
+
 // pdd_spot: a keyword needs its colon inside the line: a line that ends before it is another line.
 //@ ensures \result === "other"
 export function spotKeywordBounds(): string {
