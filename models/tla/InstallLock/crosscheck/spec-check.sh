@@ -15,12 +15,23 @@ mkdir -p "$work/home" "$work/tools" "$work/config" "$work/cache"
 HOME="$work/home" PDD_KIT_TOOLS_HOME="$work/tools" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache"
 export HOME PDD_KIT_TOOLS_HOME XDG_CONFIG_HOME XDG_CACHE_HOME
 cp "$here"/*.tla "$work"/
+# run <invariant or PASS> <cfg> <spec> <name>: ok when TLC's wrapper exits 0 and the first line it prints is PASS, or,
+# for an invariant, the counterexample to that invariant. What it prints on stderr goes to its own file.
 run() {
-  expected=$1 cfg=$2 spec=$3 name=$4
+  want=$1 cfg=$2 spec=$3 name=$4
   mkdir -p "$work/tmp-$name"
-  verdict=$(JAVA_TOOL_OPTIONS="-Xmx2g -Djava.io.tmpdir=$work/tmp-$name" node "$root/bin/pdd-kit.mjs" tool tla tlc --config "$cfg" "$work/$spec" -workers 2 2>&1 | head -n 1 | cut -d: -f1)
-  if [ "$verdict" = "$expected" ]; then echo "ok $name: $verdict" > "$work/result-$name"
-  else echo "FAIL $name: expected $expected, got $verdict" > "$work/result-$name"; fi
+  out=$(JAVA_TOOL_OPTIONS="-Xmx2g -Djava.io.tmpdir=$work/tmp-$name" node "$root/bin/pdd-kit.mjs" tool tla tlc --config "$cfg" "$work/$spec" -workers 2 2>"$work/err-$name")
+  code=$?
+  first=$(printf '%s\n' "$out" | head -n 1)
+  ok=false
+  if [ "$code" -eq 0 ]; then
+    case "$want" in
+      PASS) case "$first" in "PASS: "*) ok=true ;; esac ;;
+      *) case "$first" in "COUNTEREXAMPLE: invariant $want is violated,"*|"COUNTEREXAMPLE: invariant $want is violated by an initial state"*) ok=true ;; esac ;;
+    esac
+  fi
+  if [ "$ok" = true ]; then echo "ok $name: $first" | cut -c1-160 > "$work/result-$name"
+  else echo "FAIL $name: expected $want, got exit $code: $first" | cut -c1-300 > "$work/result-$name"; fi
 }
 running=0
 throttle() {
@@ -46,7 +57,7 @@ for windows in FALSE TRUE; do
     run_name="$name-windows-$windows"
     echo "$run_name" >> "$work/expected"
     printf 'CONSTANTS\n    Procs = {p1, p2, p3}\n    Windows = %s\n    KillOnClose = %s\nSPECIFICATION %s\nINVARIANT %s\nCHECK_DEADLOCK FALSE\n' "$windows" "$kill" "$spec" "$name" > "$work/$run_name.cfg"
-    run COUNTEREXAMPLE "$work/$run_name.cfg" InstallLockSpots.tla "$run_name" &
+    run "$name" "$work/$run_name.cfg" InstallLockSpots.tla "$run_name" &
     throttle
   done
 done
