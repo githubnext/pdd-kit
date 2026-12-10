@@ -232,7 +232,8 @@ read of `constructor` by any key whose type may name it, other than to read its 
 property-descriptor read by a key the check can't read, `Object.getOwnPropertyDescriptors`, `node:vm`, `node:inspector` or
 `node:repl`, or `this` in sloppy-mode code. Outside the unit, a key that may be any string, on an untyped value or a record, is assumed not to
 reach a built-in such as a `Math` member or `constructor`, and a module loaded by a computed name is assumed not to
-replace one. A `require` or `import()` in the unit's files, or in a file they import, or `Reflect` or `Object` taken
+replace one. Back that assumption in the project with lint rules such as ESLint's `no-new-func`, `no-extend-native`
+and `no-global-assign`, or equivalent checks; pdd-kit checks its own code the same way. A `require` or `import()` in the unit's files, or in a file they import, or `Reflect` or `Object` taken
 other than to call one of their members, makes no parameter a number.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
