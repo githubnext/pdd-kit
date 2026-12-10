@@ -15,6 +15,7 @@ import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import { toolsHome } from "./tools-home.ts";
 import type { Command } from "./types.ts";
 import { jobRecordOf, takeover, type JobRecord } from "./install-lock-rules.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 
 /**
  * A backend's tool couldn't be installed at the version pdd-kit pins, so nothing about the unit can be checked. Its
@@ -218,7 +219,7 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
   const table = tool.artifacts?.();
   const unpack = table === undefined ? [] : artifactInstall(tool, table);
   if (sessionOffline(process.env)) {
-    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed in ${dir}, and this session is offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing: ${tool.remedy ? "run this again online" : "install it with pdd-setup, or run online"}.`);
+    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed in ${printedPath(dir)}, and this session is offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing: ${tool.remedy ? "run this again online" : "install it with pdd-setup, or run online"}.`);
   }
   const made = await missingFolders(dirname(dir));
   // The folders a first install makes on the way to the tool's are the person's own: no one else reads or writes them.
@@ -243,7 +244,7 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     // touched.
     const record = tool.relocatable ? "none" : await installRecord(tool);
     if (record === "unknown") {
-      throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its install record ${installRecordPath(tool)} can't be read or holds what no PDD Kit install writes, so this install can't tell whether ${dir} is PDD Kit's, and it stopped. Remove that file, and the folder too if PDD Kit made it, then run this again.`);
+      throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its install record ${installRecordPath(tool)} can't be read or holds what no PDD Kit install writes, so this install can't tell whether ${printedPath(dir)} is PDD Kit's, and it stopped. Remove that file, and the folder too if PDD Kit made it, then run this again.`);
     }
     target = tool.relocatable ? `${dir}.installing-${randomBytes(6).toString("hex")}` : dir;
     let fresh = (await mkdir(target, { recursive: true })) !== undefined;
@@ -270,10 +271,10 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
       const { result, ended } = await lock.run(command.argv, { cwd: command.cwd ? resolve(target, command.cwd) : target, timeoutMs, signal, env: { ...process.env, ...tool.env?.(target) } });
       const failure = processFailure(result, timeoutMs) ?? (ended ? undefined : `exited, and a process it started still ran after ${timeoutMs} ms`);
       if (failure !== undefined) {
-        throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and installing it into ${dir} failed: \`${command.argv.map(shellQuote).join(" ")}\` ${failure}. ${how}`);
+        throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and installing it into ${printedPath(dir)} failed: \`${command.argv.map(shellQuote).join(" ")}\` ${failure}. ${how}`);
       }
     }
-    if (!await tool.installed(target, signal)) throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its install into ${dir} finished without it. ${how}`);
+    if (!await tool.installed(target, signal)) throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its install into ${printedPath(dir)} finished without it. ${how}`);
     lock.check();
     // `pdd-kit uninstall --purge` removes a tool's folder whole by this mark.
     if (owned) await writeFile(mark, markLine(tool.tool, tool.version, randomUUID()));
@@ -572,7 +573,7 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
         return "installed";
       }
       if (signal.aborted) {
-        throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: another install of it holds its lock ${path}, and this one stopped waiting for it. Run this again once that install has finished.`);
+        throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: another install of it holds its lock ${printedPath(path)}, and this one stopped waiting for it. Run this again once that install has finished.`);
       }
       await sleep(lockRetryMs, undefined, { signal }).catch(() => undefined);
     }
@@ -730,7 +731,7 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   }
   const check = () => {
     if (!atPath(fd, path)) {
-      throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its lock file ${path} was removed or replaced while this install ran, so another install may run beside it, and this one stopped. Run this again.`);
+      throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its lock file ${printedPath(path)} was removed or replaced while this install ran, so another install may run beside it, and this one stopped. Run this again.`);
     }
   };
   const gate = async (pid: number) => {

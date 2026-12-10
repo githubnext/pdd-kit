@@ -12,6 +12,7 @@ import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
 import { gateStanding, lineEndingsAside, looksRetired, servesBackend, type CommittedFile } from "./gate-file-rules.ts";
 import { trustGateUsages } from "./main.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** The backends the one committed trust gate serves, in the order its usage lists them. */
 export const gateBackends = ["lemmascript", "pulse-c", "pulse-csharp", "verus"] as const;
@@ -366,9 +367,9 @@ async function writeThrough(handles: ContainedWrites, folder: string, backend: G
   const gate = await stateThrough(handles, folder, backend);
   const path = join(folder, trustGateFile);
   const serving = [...gate.wanted].join(", ");
-  if (gate.state === "current") return { text: `${path} is the current trust gate for ${serving}.`, exitCode: 0 };
+  if (gate.state === "current") return { text: `${printedPath(path)} is the current trust gate for ${serving}.`, exitCode: 0 };
   if (check) return { text: trustGateAdvice(folder, backend, gate), exitCode: 1 };
-  if (gate.state === "leftover") return { text: `${path} is the current trust gate for ${serving}. ${retiredAdvice(folder, gate.wanted.has("verus"))}`, exitCode: 0 };
+  if (gate.state === "leftover") return { text: `${printedPath(path)} is the current trust gate for ${serving}. ${retiredAdvice(folder, gate.wanted.has("verus"))}`, exitCode: 0 };
   const files = await committed(gate.wanted);
   // Each file is replaced whole through the handles, making the folders on the way: no link committed there, or swapped in
   // while this writes, is followed, and a reader sees the old file or the new one, never part of either.

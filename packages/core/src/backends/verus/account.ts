@@ -256,7 +256,7 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
       const log = readVirLog(text);
       const own = log.functions.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName);
       lines.push(`--- ${own.length} function(s) Verus checked or trusts in ${crateName} (a function marked #[verifier::external], or outside verus!, is not in the log; a verified crate it depends on is audited on its own)`);
-      for (const fn of own) lines.push(`${fn.span.file}:${fn.span.line} ${fn.mode} ${friendlyName(fn.path)}`);
+      for (const fn of own) lines.push(`${printedPath(fn.span.file)}:${fn.span.line} ${fn.mode} ${friendlyName(fn.path)}`);
       const names = await readFile(join(logs, "crate.impl_names"), "utf8").then(names => readImplNames(names, log)).catch((error: unknown) => error instanceof VirLogError ? error : undefined);
       if (!(names instanceof Map)) lines.push(`Verus's impl names (--log impl-names) can't be read${names === undefined ? "" : `: ${names.message}`}, so no trait impl Verus ignores has a place for its TRUSTED comment`);
       const items = trustItems(log, { crate: crateName, ...names instanceof Map ? { implNames: names } : {} });
@@ -299,7 +299,7 @@ async function checkResolutions(text: string, log: VirLog, functions: readonly V
   if (!inferred.length) return { lines: [], problems: [] };
   const label = `${packageName} ${flags.join(" ")}`;
   const count = inferred.reduce((sum, fn) => sum + fn.resolutions.length, 0);
-  const problems = inferred.filter(fn => fn.attributes.get("no_cheating_trusted") === "true").map(fn => `TRUSTED RESOLUTION ${label}: ${friendlyName(fn.path)} (${fn.span.file}:${fn.span.line}) is #[verus::trusted], which lets --no-cheating accept its assumes, and holds an assume(has_resolved(…)) at ${fn.resolutions.map(at => `${at.file}:${at.line}`).join(", ")} that reads as Verus's own resolution inference, which a macro can write alike: take #[verus::trusted] off it`);
+  const problems = inferred.filter(fn => fn.attributes.get("no_cheating_trusted") === "true").map(fn => `TRUSTED RESOLUTION ${label}: ${friendlyName(fn.path)} (${printedPath(fn.span.file)}:${fn.span.line}) is #[verus::trusted], which lets --no-cheating accept its assumes, and holds an assume(has_resolved(…)) at ${fn.resolutions.map(at => `${at.file}:${at.line}`).join(", ")} that reads as Verus's own resolution inference, which a macro can write alike: take #[verus::trusted] off it`);
   const shown = functions.filter(fn => fn.attributes.get("no_cheating_trusted") !== "true").reduce((sum, fn) => sum + fn.assumptions.length, 0);
   const lines: string[] = [];
   const noCheating = async (where: string, shownAs: string) => {
@@ -609,7 +609,7 @@ async function copyBuild(build: BuildFolders): Promise<BuildCopy> {
   const root = realPath(await mkdtemp(join(tmpdir(), "pdd-kit-verus-copy-")));
   const at = (path: string) => {
     const place = relative(build.base, realPath(path));
-    if (place === ".." || place.startsWith(`..${sep}`) || isAbsolute(place)) throw new Error(`${path} isn't under ${build.base}, the folder a copy of the build is of`);
+    if (place === ".." || place.startsWith(`..${sep}`) || isAbsolute(place)) throw new Error(`${printedPath(path)} isn't under ${build.base}, the folder a copy of the build is of`);
     return join(root, place);
   };
   const copy: BuildCopy = { at, original: text => text.split(root).join(build.base), remove: () => rm(root, { recursive: true, force: true }) };
@@ -1560,7 +1560,7 @@ function writtenByBuiltin(record: HygieneRecord | undefined, copyCrate: string, 
     const entry = at === undefined || at.source !== site.source ? undefined : named.find(found => found.start === at.start && found.end === at.end);
     if (entry === undefined) return { refused: `rustc's record shows the derive ${producer.name} that wrote it isn't a #[derive(${writer.name})] the type's source writes${at?.root === false ? ", as a macro wrote it" : ""}` };
     if (!at!.root) return { refused: `rustc's record shows a macro wrote ${where(entry)}` };
-    if (producer.name !== entry.path || producer.macro?.identity !== writer.identity) return { refused: `rustc ran ${producer.macro === undefined ? "no macro it found" : producer.macro.path} for ${where(entry)}, not its built-in ${writer.path}` };
+    if (producer.name !== entry.path || producer.macro?.identity !== writer.identity) return { refused: `rustc ran ${producer.macro === undefined ? "no macro it found" : producer.macro.path} for ${where(entry)}, not its built-in ${printedPath(writer.path)}` };
     const attribute = producer.parent === undefined ? undefined : record?.expansions[producer.parent];
     const around = placeOf(attribute);
     if (attribute?.kind !== "Attr" || attribute.macro?.identity !== writer.attribute || around === undefined || !around.root || around.source !== site.source || around.start > entry.start || entry.end > around.end) {
@@ -1921,7 +1921,7 @@ export const refuteNameProblem = (name: string): string | undefined => /^[A-Za-z
 async function proofTests(crate: string, entry: CargoPackage, sources: readonly Source[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<{ lines: string[]; problems: string[]; items: TrustItem[]; complete: boolean }> {
   const packageName = entry.name;
   const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
-  const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
+  const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${printedPath(source.path)} ${line}`));
   const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
   const refutes = [...new Set(gated.map(item => item.name))].sort();
   if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text))) return { lines: [], problems: [], items: [], complete: true };
@@ -2142,7 +2142,7 @@ export function buildEnvironment(crate: string, verusVersion: string, env: Reado
     const beside = besideVerus(file).find(path => existsSync(path) && !isTrusted(realPath(path)));
     if (beside === undefined) return false;
     const real = realPath(beside);
-    const problem = `BUILD ENV PATH: verus is ${found}${found === file ? "" : ` (${file})`}, whose ${basename(beside)} beside it, ${real}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install Verus in pdd-kit's tools folder with its own ${basename(beside)}`;
+    const problem = `BUILD ENV PATH: verus is ${found}${found === file ? "" : ` (${file})`}, whose ${printedPath(basename(beside))} beside it, ${real}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install Verus in pdd-kit's tools folder with its own ${printedPath(basename(beside))}`;
     if (!problems.includes(problem)) problems.push(problem);
     return true;
   }).some(Boolean);
@@ -2899,8 +2899,8 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   const refusal = refusedTargets > 0 && failedTargets === 0 ? { refused: true as const } : {};
   if (expectFile !== undefined) {
     const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
-    if (expected === undefined) lines.push(`--- ${expectFile} can't be read, so nothing was compared`, `trust account: DIFFERS from ${expectFile}`);
-    else if (!complete) lines.push(`--- a VIR log above couldn't be read, so the trust account is incomplete`, `trust account: DIFFERS from ${expectFile}`);
+    if (expected === undefined) lines.push(`--- ${printedPath(expectFile)} can't be read, so nothing was compared`, `trust account: DIFFERS from ${printedPath(expectFile)}`);
+    else if (!complete) lines.push(`--- a VIR log above couldn't be read, so the trust account is incomplete`, `trust account: DIFFERS from ${printedPath(expectFile)}`);
     else {
       const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile);
       if (problems.length && compared.at(-1) === trustMatches(expectFile)) compared[compared.length - 1] = `trust account: DIFFERS from ${expectFile}`;
@@ -2927,7 +2927,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
     return !read.some(source => source === path || (path.endsWith(sep) && source.startsWith(path)));
   });
   const listed = read.filter(path => path.startsWith(`${resolve(crate)}${sep}`)).map(path => relative(crate, path).split(sep).join("/")).sort();
-  for (const file of unread) lines.push(`FILES      ${file} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`);
+  for (const file of unread) lines.push(`FILES      ${printedPath(file)} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`);
   const justified = justify(all, sources, resolve(crate), root, files === undefined ? undefined : absoluteFiles(crate, files), buildScripts, resolved, complete);
   lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines);
   const ok = complete && !problems.length && !unread.length && justified.missing === 0 && justified.stray === 0;

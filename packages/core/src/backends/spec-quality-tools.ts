@@ -22,6 +22,7 @@ import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
 import type { ArtifactRelation, BackendGate, BackendTool, CheckStep, ToolContext, ToolPin } from "./types.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 
 /**
  * The three tools every backend shares for judging a spec's quality: `mutate`, which runs a check on each small mutant
@@ -133,7 +134,7 @@ async function physicalPath(path: string): Promise<string> {
 
 /** Throws unless `folder`, which mutate made in --work and is about to write into, is a folder itself and not a link to one. */
 async function ownFolder(folder: string): Promise<void> {
-    if (!(await lstat(folder)).isDirectory()) throw new Error(`${basename(folder)}, which mutate made in --work, isn't a folder of its own, so mutate writes nothing into it: ${folder}.`);
+    if (!(await lstat(folder)).isDirectory()) throw new Error(`${printedPath(basename(folder))}, which mutate made in --work, isn't a folder of its own, so mutate writes nothing into it: ${printedPath(folder)}.`);
 }
 
 /** `folder` in --work made anew, empty and the user's own: one left there by an earlier run is removed, but never through a link or as a file. */
@@ -165,7 +166,7 @@ async function ownPddKit(folder: string): Promise<void> {
  * as two, so it is refused.
  */
 const withFirstOnPath = (env: NodeJS.ProcessEnv, folder: string): NodeJS.ProcessEnv => {
-    if (folder.includes(delimiter)) throw new Error(`${folder} holds ${delimiter}, PATH's separator, so it can't go on PATH: choose a --work whose path has none.`);
+    if (folder.includes(delimiter)) throw new Error(`${printedPath(folder)} holds ${delimiter}, PATH's separator, so it can't go on PATH: choose a --work whose path has none.`);
     if (process.platform !== "win32") return { ...env, PATH: env.PATH ? `${folder}${delimiter}${env.PATH}` : folder };
     const spellings = Object.keys(env).filter(key => key.toUpperCase() === "PATH");
     const path = spellings.map(key => env[key]).find(value => value !== undefined && value !== "");
@@ -280,7 +281,7 @@ async function projectGit(root: string, directory: string, git: string, env: Nod
     const run = (args: string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}) => runProcess([git, ...args], { cwd: root, env, signal, ...options });
     const ran = async (what: string, args: string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}) => {
         const result = await run(args, options);
-        if (result.exit_code !== 0 || result.stdout_truncated) throw new Error(`git can't ${what} for mutate's copies of ${root}: ${tail(`${result.stdout}${result.stderr}`, 2_000)}`);
+        if (result.exit_code !== 0 || result.stdout_truncated) throw new Error(`git can't ${what} for mutate's copies of ${printedPath(root)}: ${tail(`${result.stdout}${result.stderr}`, 2_000)}`);
         return result.stdout;
     };
     if ((await run(["rev-parse", "--is-inside-work-tree"])).stdout.trim() !== "true") return undefined;
@@ -288,12 +289,12 @@ async function projectGit(root: string, directory: string, git: string, env: Nod
     const format = (await ran("read the project's object format", ["rev-parse", "--show-object-format"])).trim();
     // Exit 1 is no such setting.
     const settings = await run(["config", "-z", "--get-regexp", "^core\\.(autocrlf|eol|safecrlf|ignorecase|precomposeunicode|symlinks|filemode)$"]);
-    if (settings.exit_code !== 0 && settings.exit_code !== 1) throw new Error(`git can't read the project's config for mutate's copies of ${root}: ${tail(settings.stderr, 2_000)}`);
+    if (settings.exit_code !== 0 && settings.exit_code !== 1) throw new Error(`git can't read the project's config for mutate's copies of ${printedPath(root)}: ${tail(settings.stderr, 2_000)}`);
     const branch = (await run(["symbolic-ref", "-q", "HEAD"])).stdout.trim();
     const commit = (await run(["rev-parse", "-q", "--verify", "HEAD"])).stdout.trim();
     // Its file monitor, a command the project's config may name, never runs for mutate's read of the index.
     const entries = await ran("read the project's index", ["-c", "core.fsmonitor=false", "ls-files", "-s", "-z"]);
-    if (!objects || !format || (!branch && !commit)) throw new Error(`git can't read the project's repository at ${root} for mutate's copies.`);
+    if (!objects || !format || (!branch && !commit)) throw new Error(`git can't read the project's repository at ${printedPath(root)} for mutate's copies.`);
     await rm(directory, { recursive: true, force: true });
     for (const folder of ["objects/info", "refs/heads", "refs/tags", "hooks"]) await mkdir(join(directory, folder), { recursive: true });
     const config = join(directory, "config");
@@ -585,8 +586,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const root = await realpath(named).catch(() => undefined);
         if (root === undefined || !(await lstat(root)).isDirectory()) throw new UsageError(`--root ${named} isn't a folder.\n${usage}`);
         const scratch = await physicalPath(resolve(work));
-        if (inside(root, scratch)) throw new UsageError(`--work ${scratch} is inside the project ${root}: put it outside, since mutate copies the project into it.\n${usage}`);
-        if (inside(scratch, root) && madeInWork.test(relative(scratch, root).split(sep)[0] ?? "")) throw new UsageError(`The project ${root} is where mutate makes its copies in --work ${scratch}: choose another --work.\n${usage}`);
+        if (inside(root, scratch)) throw new UsageError(`--work ${scratch} is inside the project ${printedPath(root)}: put it outside, since mutate copies the project into it.\n${usage}`);
+        if (inside(scratch, root) && madeInWork.test(relative(scratch, root).split(sep)[0] ?? "")) throw new UsageError(`The project ${printedPath(root)} is where mutate makes its copies in --work ${scratch}: choose another --work.\n${usage}`);
         const seed = optionValue(args, "--seed") ?? "pdd-kit";
         const max = wholeNumber(maxArgument) ?? specQualityThresholds.mutants[kind] * 3;
         const limit = seconds(optionValue(args, "--timeout"));
@@ -617,7 +618,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         if (outside.length) throw new UsageError(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${named}: name files inside it, or set --root.`);
         const names = placed.map(({ path }) => path!);
         for (const file of names) {
-            if (mutantLanguage(file) === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${file}'s language.`);
+            if (mutantLanguage(file) === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${printedPath(file)}'s language.`);
             const unsafe = await unsafeTarget(root, file);
             if (unsafe !== undefined) throw new UsageError(`${unsafe}.`);
         }
@@ -803,9 +804,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const runFiles: { file: string; text: string; language: MutantLanguage }[] = [];
         for (const file of relativeFiles) {
             const language = mutantLanguage(file);
-            if (language === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${file}'s language.`);
+            if (language === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${printedPath(file)}'s language.`);
             const text = await readFile(join(root, file), "utf8").catch(() => undefined);
-            if (text === undefined) throw new Error(`${file} can't be read in ${root}.`);
+            if (text === undefined) throw new Error(`${printedPath(file)} can't be read in ${printedPath(root)}.`);
             texts.set(file, text);
             runFiles.push({ file, text, language });
         }
@@ -1149,12 +1150,12 @@ const differential: BackendTool = {
         const root = resolve(optionValue(args, "--root") ?? process.cwd());
         const manifestPath = resolve(root, target.endsWith(".json") ? target : join(target, "manifest.json"));
         const manifestText = await readFile(manifestPath, "utf8").catch(() => undefined);
-        if (manifestText === undefined) throw new Error(`${manifestPath} can't be read.`);
+        if (manifestText === undefined) throw new Error(`${printedPath(manifestPath)} can't be read.`);
         let manifest: Manifest;
         try {
             manifest = JSON.parse(manifestText) as Manifest;
         } catch (error) {
-            throw new Error(`${manifestPath} isn't JSON: ${(error as Error).message}`);
+            throw new Error(`${printedPath(manifestPath)} isn't JSON: ${(error as Error).message}`);
         }
         const dir = dirname(manifestPath);
         // What the run reads, hashed as it starts, so the gate can tell when the code, the model or the harness changed.
@@ -1172,7 +1173,7 @@ const differential: BackendTool = {
         const model = manifest.run_model ?? manifest.run_extracted;
         const pairwise = isArgv(manifest.generate) && isArgv(manifest.run_original) && isArgv(model);
         if (!pairwise && !isArgv(manifest.replay)) {
-            throw new Error(`${manifestPath} follows neither differential protocol: name \`generate\`, \`run_original\` and \`run_model\` (or \`run_extracted\`) for a pairwise harness, or \`replay\` for a trace-replay one, each an argv array.`);
+            throw new Error(`${printedPath(manifestPath)} follows neither differential protocol: name \`generate\`, \`run_original\` and \`run_model\` (or \`run_extracted\`) for a pairwise harness, or \`replay\` for a trace-replay one, each an argv array.`);
         }
         const cases = Number(optionValue(args, "--cases") ?? (pairwise ? specQualityThresholds.differentialCases : specQualityThresholds.replayCases));
         const env = { ...process.env, PDD_SEED: seed, PDD_CASES: String(cases) };
@@ -1342,13 +1343,13 @@ const gate = (relation: ArtifactRelation["kind"]): BackendGate => ({
         let claims: { id: string; reason: string }[] = [];
         if (claimsPath !== undefined) {
             const value = await readFile(resolve(root, claimsPath), "utf8").then(text => JSON.parse(text) as unknown, () => undefined);
-            if (!Array.isArray(value) || !value.every(entry => typeof entry?.id === "string" && typeof entry?.reason === "string")) return refuse(`${claimsPath} isn't a JSON list of {"id", "reason"}.`);
+            if (!Array.isArray(value) || !value.every(entry => typeof entry?.id === "string" && typeof entry?.reason === "string")) return refuse(`${printedPath(claimsPath)} isn't a JSON list of {"id", "reason"}.`);
             claims = value as { id: string; reason: string }[];
         }
         const reviews: EquivalenceReview[] = [];
         for (const path of optionValues(args, "--review")) {
             const value = await readFile(resolve(root, path), "utf8").then(text => JSON.parse(text) as unknown, () => undefined);
-            if (!Check(equivalenceReviewSchema, value)) return refuse(`${path} isn't an equivalence review: {"decisions": [{"key", "decision", "input", "reason", "evidence"}]}.`);
+            if (!Check(equivalenceReviewSchema, value)) return refuse(`${printedPath(path)} isn't an equivalence review: {"decisions": [{"key", "decision", "input", "reason", "evidence"}]}.`);
             reviews.push(value);
         }
         const coverageNote = optionValue(args, "--coverage-note") ?? "";

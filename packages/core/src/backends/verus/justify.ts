@@ -16,6 +16,7 @@ import { closingBracket, lineOf, verusBlocks } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt, type RustComment } from "./rusttext.ts";
 import type { TrustItem } from "./trust.ts";
 import { friendlyName, type VirPathText } from "./vir.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /**
  * One source file, read once: its text, its code with comments and literals masked, its comments, where `verus!` is,
@@ -570,12 +571,12 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     if (item.assumption) {
       missing++;
       if (source !== undefined) for (const comment of trustedBetween(source, blockTop(source, item.line), item.line)) claimedByAssumptions.add(comment);
-      lines.push(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${item.file}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
+      lines.push(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${printedPath(item.file)}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
       continue;
     }
     if (source === undefined) {
       missing++;
-      lines.push(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
+      lines.push(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
       continue;
     }
     add({ label: `${item.id} ${friendlyName(item.path)}`, source, line: item.line, item: item.path });
@@ -610,7 +611,7 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     const source = byPath.get(script);
     if (source === undefined) {
       missing++;
-      lines.push(`MISSING    build script ${relative(crate, script).split(sep).join("/")}  (it can't be read, so its TRUSTED comment can't be checked)`);
+      lines.push(`MISSING    build script ${printedPath(relative(crate, script).split(sep).join("/"))}  (it can't be read, so its TRUSTED comment can't be checked)`);
     } else add({ label: `build script ${relative(crate, script).split(sep).join("/")}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
   }
   let elsewhere = 0;

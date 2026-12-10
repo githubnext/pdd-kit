@@ -7,6 +7,7 @@ import { leavesFolder, realPathWithin } from "../../leaves-folder.ts";
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** The symbol pal-csharp's intrinsics are conditional on: defined, every `Pal.*` call compiles into what ships. */
 export const palSymbol = "PAL";
@@ -92,7 +93,7 @@ export async function palDefinedIn(project: string, files: readonly string[], si
     }
     const lines: string[] = [];
     for (const csproj of projects.sort()) {
-        lines.push(`${relative(project, csproj)} (.NET SDK ${await projectSdk(dotnet, dirname(csproj))}): the SDK its own global.json selects, which evaluates it below`);
+        lines.push(`${printedPath(relative(project, csproj))} (.NET SDK ${await projectSdk(dotnet, dirname(csproj))}): the SDK its own global.json selects, which evaluates it below`);
         for (const configuration of ["Release", "Debug"]) {
             const run = await runProcess([dotnet, "msbuild", csproj, "-getProperty:DefineConstants", `-p:Configuration=${configuration}`, "-nologo"], { cwd: dirname(csproj), timeoutMs: 300_000, signal });
             const failure = processFailure(run, 300_000);

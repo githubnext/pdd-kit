@@ -18,6 +18,7 @@ import { systemProgramLine } from "../system.ts";
 import { driftedNames, markedTexts, reasonOf } from "./drift-rules.ts";
 import { lscHome, lscHomeSource, lscPackage, lscPackageScript } from "./lsc-package.ts";
 import { lscPin, lscTsMorph } from "./pins.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 export { lscPin, lscTsMorph };
 
@@ -86,7 +87,7 @@ export async function runLsc(args: readonly string[], cwd: string, signal: Abort
   const launcher = resolve(made);
   let result: Awaited<ReturnType<typeof runProcess>>;
   try {
-    if (launcher.includes(delimiter)) return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: `could not start: the temporary folder ${dirname(launcher)} holds PATH's separator, so no launcher of the pinned lsc can go on PATH`, warnings: [] };
+    if (launcher.includes(delimiter)) return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: `could not start: the temporary folder ${printedPath(dirname(launcher))} holds PATH's separator, so no launcher of the pinned lsc can go on PATH`, warnings: [] };
     await writeFile(join(made, "lsc"), `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(entry)} "$@"\n`, { mode: 0o755 });
     result = await runProcess([process.execPath, entry, ...args], { cwd, timeoutMs, signal, env: lscEnv(launcher) });
   } finally {

@@ -19,6 +19,7 @@ import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
 import { driftOf, generateLean, lscExtract, lscPin, pinnedLsc, runLsc } from "./lsc.ts";
 import { tsMarkers } from "./markers.ts";
 import { lakePackage } from "./trust.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 const read = (path: string) => readFile(path, "utf8").catch(() => undefined);
 
@@ -146,11 +147,11 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   const proof = await read(`${base}.proof.lean`);
   for (const part of ["spec", "proof"]) {
     const text = part === "proof" ? proof : await read(`${base}.${part}.lean`);
-    if (text === undefined) lines.push(`${basename(base)}.${part}.lean: not there`);
-    else for (const marker of leanMarkers(text)) lines.push(`Lean ${basename(base)}.${part}.lean:${marker.line}: ${marker.marker}: ${marker.text}`);
+    if (text === undefined) lines.push(`${printedPath(basename(base))}.${part}.lean: not there`);
+    else for (const marker of leanMarkers(text)) lines.push(`Lean ${printedPath(basename(base))}.${part}.lean:${marker.line}: ${marker.marker}: ${marker.text}`);
   }
   if (!("problem" in extracted)) {
-    for (const entry of extracted.report.functions) lines.push(proof !== undefined && hasProveCorrect(proof, entry.name) ? `${entry.name}: has a prove_correct` : `NO PROOF ${entry.name}: ${basename(base)}.proof.lean has no prove_correct ${entry.name}`);
+    for (const entry of extracted.report.functions) lines.push(proof !== undefined && hasProveCorrect(proof, entry.name) ? `${entry.name}: has a prove_correct` : `NO PROOF ${entry.name}: ${printedPath(basename(base))}.proof.lean has no prove_correct ${entry.name}`);
   }
   if (axioms) {
     const stem = basename(base);
