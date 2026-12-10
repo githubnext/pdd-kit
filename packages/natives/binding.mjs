@@ -169,9 +169,10 @@ export function missingModuleMessage({ platform = platformName(), directory = na
 export async function loadNativeBinding() {
 	try {
 		return await import(pathToFileURL(join(nativesDirectory, "index.js")).href);
-	} catch (failure) {
-		// The loader's own error stays on the error, as its cause, for a debugger; the message holds only the codes.
-		throw new Error(missingModuleMessage({ codes: loadErrorCodes() }), { cause: failure });
+	} catch {
+		// The loader's own error is left behind, not kept as a cause: whoever shows this error, ast_grep among them, shows
+		// its causes too, and the message holds only the codes.
+		throw new Error(missingModuleMessage({ codes: loadErrorCodes() }));
 	}
 }
 
