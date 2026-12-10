@@ -28,6 +28,14 @@ export type ProcessOptions = {
   maxStderrChars?: number;
   /** Told the command's process id once it has started, for a caller that measures what it uses. */
   onSpawn?: (pid: number) => void;
+  /** File descriptors of this process the command gets as well, as its descriptors 3, 4 and on. */
+  inherit?: readonly number[];
+  /**
+   * Run once the command has started and before it is sent anything: it gets one newline first on its stdin, then
+   * `input`, only once `gate` has resolved; when `gate` rejects, the command is killed and the call rejects with why.
+   * For a command that waits for that line before it does anything else.
+   */
+  gate?: (pid: number) => Promise<void>;
 };
 
 const defaultMaxStdoutBytes = 64 * 1024 * 1024;
@@ -52,10 +60,12 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
     const child = spawnProgram(file, args, {
       cwd: options.cwd,
       env: options.env ?? process.env,
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe", ...options.inherit ?? []],
       detached: ownGroup,
       windowsHide: true,
     });
+    // Its standard streams are pipes, the descriptors it is also given after them.
+    const [stdin, stdoutStream, stderrStream] = [child.stdin!, child.stdout!, child.stderr!];
     if (child.pid !== undefined) options.onSpawn?.(child.pid);
     const maxStdoutBytes = options.maxStdoutBytes ?? defaultMaxStdoutBytes;
     const maxStderrChars = Math.max(0, options.maxStderrChars ?? stderrKept);
@@ -72,20 +82,22 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
       stopChildProcessGroup(child, "SIGKILL", ownGroup);
     };
     const stopReading = () => {
-      child.stdout.destroy();
-      child.stderr.destroy();
+      stdoutStream.destroy();
+      stderrStream.destroy();
     };
     const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
       if (exitCode !== undefined) return finish();
       timedOut = true;
       kill();
     }, options.timeoutMs);
+    // The command's group is signalled only while the command, its leader, runs: once it has exited, its group's id
+    // may be another's.
     const onAbort = () => {
+      if (exitCode !== undefined) return finish();
       kill();
-      if (exitCode !== undefined) finish();
     };
     options.signal.addEventListener("abort", onAbort, { once: true });
-    child.stdout.on("data", (chunk: Buffer) => {
+    stdoutStream.on("data", (chunk: Buffer) => {
       const room = maxStdoutBytes - stdoutBytes;
       if (chunk.length > room) stdoutTruncated = true;
       if (room <= 0) return;
@@ -93,15 +105,16 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
       stdoutChunks.push(kept);
       stdoutBytes += kept.length;
     });
-    child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    stderrStream.setEncoding("utf8").on("data", (chunk: string) => {
       stderr += chunk;
       if (stderr.length > maxStderrChars) {
         stderr = maxStderrChars > 0 ? stderr.slice(-maxStderrChars) : "";
         stderrTruncated = true;
       }
     });
-    child.stdin.on("error", () => {});
+    stdin.on("error", () => {});
     let settled = false;
+    let gateFailure: { error: unknown } | undefined;
     function finish() {
       if (settled) return;
       settled = true;
@@ -109,6 +122,7 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
       clearTimeout(graceTimer);
       options.signal.removeEventListener("abort", onAbort);
       stopReading();
+      if (gateFailure) return reject(gateFailure.error);
       if (options.signal.aborted) return reject(options.signal.reason);
       const stdout = Buffer.concat(stdoutChunks).toString("utf8");
       resolve({
@@ -134,7 +148,15 @@ export function runProcess(command: readonly string[], options: ProcessOptions):
       exitCode = code;
       finish();
     });
-    child.stdin.end(options.input ?? "");
+    const gate = options.gate;
+    if (gate === undefined || child.pid === undefined) stdin.end(options.input ?? "");
+    else {
+      gate(child.pid).then(() => stdin.end(`\n${options.input ?? ""}`), (error: unknown) => {
+        gateFailure = { error };
+        if (exitCode === undefined) kill();
+        else finish();
+      });
+    }
   });
 }
 
