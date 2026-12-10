@@ -397,5 +397,12 @@
     "symbol": "<module>",
     "count": 1,
     "reason": "pdd-kit tool env prints sh lines quoted for eval, which is its documented use, as a person's session loads them"
+  },
+  {
+    "rule": "SL-4",
+    "file": "packages/core/test/hermetic.test.ts",
+    "symbol": "<module>",
+    "count": 1,
+    "reason": "starts bash as Node's default stdio does, on purpose: the test shows a home() from support/hermetic.ts keeps a person's start-up files from a shell that would read them"
   }
 ]
