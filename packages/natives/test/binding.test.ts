@@ -109,6 +109,14 @@ describe("missingModuleMessage", () => {
     assert.equal(loadErrorsLine(home, `in ${home}2 and ${home}`), "Load errors: in …/u2 and ~");
   });
 
+  test("keeps a relative path, a package's name and a CPU pair as they are, and shortens a path inside a call", () => {
+    const home = process.platform === "win32" ? "C:\\Users\\pat" : "/home/pat";
+    assert.equal(
+      loadErrorsLine(home, `Cannot find module './pdd-kit-natives.linux-x64-gnu.node' or '@githubnext/pdd-kit-natives-linux-x64-gnu' (have x86_64/arm64) dlopen(${join(home, "a", "b.node")}, 1)`),
+      "Load errors: Cannot find module './pdd-kit-natives.linux-x64-gnu.node' or '@githubnext/pdd-kit-natives-linux-x64-gnu' (have x86_64/arm64) dlopen(…/b.node, 1)",
+    );
+  });
+
   test("shows at most 500 characters of the load errors, cut between two characters", () => {
     const line = loadErrorsLine(homedir(), `${"a".repeat(498)}\u{1F600} ${"tail ".repeat(20)}`) ?? "";
     const shown = Array.from(line.slice("Load errors: ".length));

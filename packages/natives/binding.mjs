@@ -197,19 +197,19 @@ function withoutHome(text) {
 }
 
 /**
- * One word of the load errors as shown: a web address as its scheme and host, a name=value as name=***, and a path as
- * its last name, unless it starts with ./ or ../, as the loader names its own files.
+ * One word of the load errors as shown: a web address as its scheme and host, a name=value as name=***, and an absolute
+ * path, from its root, drive or ~, as its last name. A relative path, such as the loader's ./pdd-kit-natives.PLATFORM.node,
+ * or a package's @scope/name, stays.
  */
 function shownWord(word) {
 	const url = /([a-z][a-z0-9+.-]*):\/\/(?:[^@/?#]*@)?([^/?#@]*)/i.exec(word);
 	if (url) return `${word.slice(0, url.index)}${url[1]}://${url[2]}/…`;
 	const equals = word.indexOf("=");
 	if (equals >= 0) return `${word.slice(0, equals)}=***`;
+	const absolute = /(^|[^\w.~-])((?:[A-Za-z]:)?[\\/]|~[\\/])/.exec(word);
+	if (absolute === null) return word;
 	const last = Math.max(word.lastIndexOf("/"), word.lastIndexOf("\\"));
-	if (last < 0) return word;
-	const lead = /^[^\w.~\\/]*/.exec(word)[0];
-	if (/^\.\.?[\\/]/.test(word.slice(lead.length))) return word;
-	return `${lead}…/${word.slice(last + 1)}`;
+	return `${word.slice(0, absolute.index + absolute[1].length)}…/${word.slice(last + 1)}`;
 }
 
 /** What `failure` and its causes say, in one line, without napi-rs's reinstall advice or Node's require stacks. */
