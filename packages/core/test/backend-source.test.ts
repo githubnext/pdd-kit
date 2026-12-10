@@ -8,6 +8,7 @@ import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { temporary } from "./support/hermetic.ts";
 import { toolsHome } from "../src/backends/install.ts";
 import { leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
 import { leanToolchainSource, parseToolchain } from "../src/backends/lean-kit/toolchain.ts";
@@ -159,8 +160,7 @@ test("a checkout at another commit, or a broken folder, isn't taken for the pinn
 });
 
 test("the installed check reads a checkout's .git/config only when its HEAD is detached at the pinned commit", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-source-head-"));
-  t.after(() => rm(dir, { recursive: true, force: true }));
+  const dir = temporary("pdd-kit-source-head-");
   const repository = "https://example.org/widget.git";
   const commit = "0123456789abcdef0123456789abcdef01234567";
   await mkdir(join(dir, ".git"));
