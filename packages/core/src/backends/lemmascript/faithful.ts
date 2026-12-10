@@ -35,7 +35,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { clauseEvidenceProblems, clauseProblems, faithfulProblems, type FaithfulSubset } from "./faithful.mjs";
+import { clauseEvidenceProblems, clauseProblems, faithfulAssumptions, faithfulProblems, type FaithfulSubset } from "./faithful.mjs";
 import { lscHome } from "./lsc-package.ts";
 import { lscPin, runLsc, type lscExtract } from "./lsc.ts";
 import { lscMorph, lscProgram } from "./mutations.ts";
@@ -97,4 +97,23 @@ function clauseLine(lines: readonly string[], name: string, clause: string, read
     if (new RegExp(`^\\s*//@\\s*${clause}\\b`).test(lines[at]!) && (read === undefined || lines[at]!.includes(read))) return at + 1;
   }
   return start + 1;
+}
+
+/**
+ * The nodes of `file` the faithful subset admits only because a `//@` annotation holds, each with its line and the
+ * annotation: the verdict is faithful if the unit's proofs hold, which the trust gate checks. None when the check can't
+ * run, which faithfulProblemsIn reports.
+ */
+export function faithfulAssumptionsIn(file: string, folder = lscHome()): { line: number; detail: string }[] {
+  const morph = lscMorph(folder);
+  const path = resolve(file);
+  if (typeof morph === "string" || !existsSync(path)) return [];
+  try {
+    const program = lscProgram(morph, path);
+    const source = program.getSourceFile(path);
+    if (source === undefined) return [];
+    return faithfulAssumptions(morph.ts, program, source, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }).map(assumption => ({ line: assumption.line, detail: `${assumption.detail} (faithful subset: ${assumption.construct})` }));
+  } catch {
+    return [];
+  }
 }

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { Project, ts } from "ts-morph";
 
 import { faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
-import { clauseEvidenceProblems, clauseProblems, conjunctCount, faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
+import { clauseEvidenceProblems, clauseProblems, conjunctCount, faithfulAssumptions, faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { clauseCases, entryCases, families, handWritten, regressionRows } from "./support/faithful-cases.ts";
 
@@ -68,6 +68,32 @@ for (const [id, cases] of Object.entries(entryCases)) {
         }
     });
 }
+
+/** What faithful.mjs admits in `source` only because a `//@` annotation holds, as `line kind text`. */
+const assumptions = (source: string) => {
+    const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"], allowImportingTsExtensions: true, noEmit: true } });
+    project.createSourceFile("/case.ts", source);
+    const program = project.getProgram().compilerObject;
+    return faithfulAssumptions(ts, program, program.getSourceFile("/case.ts"), faithfulSubset, faithfulSubset.lsc).map(assumption => `${assumption.line} ${assumption.kind} ${assumption.text}`);
+};
+
+test("an admission that rests on a //@ requires or a callee's //@ ensures is an assumption that names it; one a guard shows is none", () => {
+    const viaRequires = "export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i && i < xs.length\n  return xs[i]!;\n}\n";
+    assert.deepEqual(problems(viaRequires), []);
+    assert.deepEqual(assumptions(viaRequires), ["3 requires 0 <= i && i < xs.length"]);
+    const viaEnsures = [
+        "function last(xs: number[]): number {", "  //@ ensures \\result < xs.length", "  //@ ensures \\result >= 0", "  return xs.length > 0 ? xs.length - 1 : 0;", "}",
+        "export function f(xs: number[]): number {", "  if (xs.length === 0) return 0;", "  const k = last(xs);", "  return xs[k]!;", "}", "",
+    ].join("\n");
+    assert.deepEqual(problems(viaEnsures), []);
+    assert.deepEqual(assumptions(viaEnsures), ["9 ensures \\result < xs.length", "9 ensures \\result >= 0"]);
+    const viaGuard = "export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i\n  if (i < xs.length) return xs[i]!;\n  return 0;\n}\n";
+    assert.deepEqual(problems(viaGuard), []);
+    assert.deepEqual(assumptions(viaGuard), ["3 requires 0 <= i"]);
+    const guardOnly = "export function f(xs: number[], i: number): number {\n  if (0 <= i && i < xs.length) return xs[i]!;\n  return 0;\n}\n";
+    assert.deepEqual(problems(guardOnly), []);
+    assert.deepEqual(assumptions(guardOnly), []);
+});
 
 test("every entry is needed: without it, what it admits is refused", () => {
     for (const [id, cases] of Object.entries(entryCases)) {
