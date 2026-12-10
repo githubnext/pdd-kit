@@ -276,6 +276,7 @@ prove_correct spotMatchedInOrder by
     | (rw [ensures_2 1 (by decide)]; simp (config := { decide := true }) [Pure.countIn]; done)
     | (rw [ensures_2 2 (by decide)]; simp (config := { decide := true }) [Pure.countIn]; done)
     | (rw [ensures_2 3 (by decide)]; simp (config := { decide := true }) [Pure.countIn]; done)
+    | (rw [ensures_2 4 (by decide)]; simp (config := { decide := true }) [Pure.countIn]; done)
 
 prove_correct spotCompiledOutCounts by
   velvet_vcgen [spotCompiledOutCounts] with (expose_names; try finish)
@@ -285,12 +286,14 @@ prove_correct spotCompiledOutCounts by
     | (rw [ensures_2 1 (by decide)]; simp (config := { decide := true }) [Pure.countIn]; done)
     | (rw [ensures_2 2 (by decide)]; simp (config := { decide := true }) [Pure.countIn]; done)
     | (rw [ensures_2 3 (by decide)]; simp (config := { decide := true }) [Pure.countIn]; done)
+    | (rw [ensures_2 4 (by decide)]; simp (config := { decide := true }) [Pure.countIn]; done)
 
 prove_correct spotVerifierSurplusZero by
   velvet_vcgen [spotVerifierSurplusZero] with (expose_names; try finish)
   all_goals first
     | (rw [ensures_1]; rfl)
     | (rw [ensures_2 0 (by decide)]; simp (config := { decide := true }) [Pure.countIn]; done)
+    | (rw [ensures_2 1 (by decide)]; simp (config := { decide := true }) [Pure.countIn]; done)
 
 prove_correct spotGlobImported by
   velvet_vcgen [spotGlobImported] with (expose_names; try finish)

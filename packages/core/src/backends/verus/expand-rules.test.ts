@@ -23,7 +23,7 @@ import {
 
 // pdd_refute: matched_past_the_builds_items
 //@ skip
-//@ ensures \result[2]
+//@ ensures \result[1]
 export function refuteMatchedInOrder(): boolean[] {
   return spotMatchedInOrder();
 }
@@ -113,9 +113,9 @@ export function refuteNotAtPlace(): number[] {
 }
 
 test("each spot gives the answer its contract states", () => {
-  assert.deepEqual(spotMatchedInOrder(), [true, true, false, false]);
-  assert.deepEqual(spotCompiledOutCounts(), [1, 1, 0, 1]);
-  assert.deepEqual(spotVerifierSurplusZero(), [0]);
+  assert.deepEqual(spotMatchedInOrder(), [true, false, true, false, true]);
+  assert.deepEqual(spotCompiledOutCounts(), [1, 0, 2, 0, 1]);
+  assert.deepEqual(spotVerifierSurplusZero(), [0, 1]);
   assert.equal(spotGlobImported(), true);
   assert.equal(spotRenamed(), true);
   assert.equal(spotLongerNameKept(), false);
@@ -123,7 +123,7 @@ test("each spot gives the answer its contract states", () => {
   assert.deepEqual(spotUseTreePaths(), ["a::b", "a::c::d", "a::c"]);
   assert.deepEqual(spotUseTreeEnds(), ["a"]);
   assert.deepEqual(spotItemHeads(), [0, 27]);
-  assert.deepEqual(spotQualifiedMacroHead(), [0]);
-  assert.deepEqual(spotConstItem(), [0]);
+  assert.deepEqual(spotQualifiedMacroHead(), [2]);
+  assert.deepEqual(spotConstItem(), [2]);
   assert.deepEqual(spotNotAtPlace(), []);
 });

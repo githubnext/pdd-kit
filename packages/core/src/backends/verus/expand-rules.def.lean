@@ -505,30 +505,33 @@ method itemHeads (code : String) returns (res : Array Offset)
     return heads
 
 method spotMatchedInOrder  returns (res : Array Bool)
-  ensures ensures_1: (res.size = 4 : Prop)
+  ensures ensures_1: (res.size = 5 : Prop)
   ensures ensures_2: (res[0]! : Prop)
-  ensures ensures_3: (res[1]! : Prop)
-  ensures ensures_4: (¬(res[2]!) : Prop)
+  ensures ensures_3: (¬(res[1]!) : Prop)
+  ensures ensures_4: (res[2]! : Prop)
   ensures ensures_5: (¬(res[3]!) : Prop)
+  ensures ensures_6: (res[4]! : Prop)
   do
-    let _t36 ← matchedInOrder #["a", "b", "a"] #["a", "a", "a", "c"]
+    let _t36 ← matchedInOrder #["a", "b", "d"] #["a", "a", "b", "c", "d"]
     return _t36
 
 method spotCompiledOutCounts  returns (res : Array Int)
-  ensures ensures_1: (res.size = 4 : Prop)
+  ensures ensures_1: (res.size = 5 : Prop)
   ensures ensures_2: (res[0]! = 1 : Prop)
-  ensures ensures_3: (res[1]! = 1 : Prop)
-  ensures ensures_4: (res[2]! = 0 : Prop)
-  ensures ensures_5: (res[3]! = 1 : Prop)
+  ensures ensures_3: (res[1]! = 0 : Prop)
+  ensures ensures_4: (res[2]! = 2 : Prop)
+  ensures ensures_5: (res[3]! = 0 : Prop)
+  ensures ensures_6: (res[4]! = 1 : Prop)
   do
-    let _t37 ← compiledOutCounts #["a", "b", "a", "c"] #["a"]
+    let _t37 ← compiledOutCounts #["a", "a", "b", "b", "c"] #["a"]
     return _t37
 
 method spotVerifierSurplusZero  returns (res : Array Int)
-  ensures ensures_1: (res.size = 1 : Prop)
+  ensures ensures_1: (res.size = 2 : Prop)
   ensures ensures_2: (res[0]! = 0 : Prop)
+  ensures ensures_3: (res[1]! = 1 : Prop)
   do
-    let _t38 ← compiledOutCounts #["a"] #["a", "a"]
+    let _t38 ← compiledOutCounts #["a", "b"] #["a", "a"]
     return _t38
 
 method spotGlobImported  returns (res : Bool)
@@ -581,16 +584,16 @@ method spotItemHeads  returns (res : Array Offset)
 
 method spotQualifiedMacroHead  returns (res : Array Offset)
   ensures ensures_1: (res.size = 1 : Prop)
-  ensures ensures_2: (res[0]! = 0 : Prop)
+  ensures ensures_2: (res[0]! = 2 : Prop)
   do
-    let _t46 ← itemHeads "a::b!{}"
+    let _t46 ← itemHeads "; a::b!{}"
     return _t46
 
 method spotConstItem  returns (res : Array Offset)
   ensures ensures_1: (res.size = 1 : Prop)
-  ensures ensures_2: (res[0]! = 0 : Prop)
+  ensures ensures_2: (res[0]! = 2 : Prop)
   do
-    let _t47 ← itemHeads "const X: u8 = 1;"
+    let _t47 ← itemHeads "; const X: u8 = 1;"
     return _t47
 
 method spotNotAtPlace  returns (res : Array Offset)

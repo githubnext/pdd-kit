@@ -6036,20 +6036,32 @@ function itemHeads(code) {
     }
     return heads;
 }
-// pdd_spot: the verifier's third item of a key the build has twice isn't the build's, nor is a key the build lacks.
-//@ ensures \result.length === 4 && \result[0] && \result[1] && !\result[2] && !\result[3]
+// pdd_spot: the verifier's second item of a key the build has once isn't the build's, nor is a key the build lacks.
+//@ ensures \result.length === 5
+//@ ensures \result[0]
+//@ ensures !\result[1]
+//@ ensures \result[2]
+//@ ensures !\result[3]
+//@ ensures \result[4]
 function spotMatchedInOrder() {
-    return matchedInOrder(["a", "b", "a"], ["a", "a", "a", "c"]);
+    return matchedInOrder(["a", "b", "d"], ["a", "a", "b", "c", "d"]);
 }
-// pdd_spot: a key the build has twice and the verifier once is compiled out once, at its first item, and a key only the build has once.
-//@ ensures \result.length === 4 && \result[0] === 1 && \result[1] === 1 && \result[2] === 0 && \result[3] === 1
+// pdd_spot: a key the build has twice and the verifier once is compiled out once, at its first item, and keys only the build has as often as it has them.
+//@ ensures \result.length === 5
+//@ ensures \result[0] === 1
+//@ ensures \result[1] === 0
+//@ ensures \result[2] === 2
+//@ ensures \result[3] === 0
+//@ ensures \result[4] === 1
 function spotCompiledOutCounts() {
-    return compiledOutCounts(["a", "b", "a", "c"], ["a"]);
+    return compiledOutCounts(["a", "a", "b", "b", "c"], ["a"]);
 }
 // pdd_spot: a key the verifier has more of than the build is compiled out no times.
-//@ ensures \result.length === 1 && \result[0] === 0
+//@ ensures \result.length === 2
+//@ ensures \result[0] === 0
+//@ ensures \result[1] === 1
 function spotVerifierSurplusZero() {
-    return compiledOutCounts(["a"], ["a", "a"]);
+    return compiledOutCounts(["a", "b"], ["a", "a"]);
 }
 // pdd_spot: a use that glob-imports a build-only module is refused.
 //@ ensures \result === true
@@ -6072,29 +6084,37 @@ function spotRenamedPathKept() {
     return globsOrRenames("use crate::routes as r::x;", "routes");
 }
 // pdd_spot: a nested use tree names each path in full, `self` as the path it is in.
-//@ ensures \result.length === 3 && \result[0] === "a::b" && \result[1] === "a::c::d" && \result[2] === "a::c"
+//@ ensures \result.length === 3
+//@ ensures \result[0] === "a::b"
+//@ ensures \result[1] === "a::c::d"
+//@ ensures \result[2] === "a::c"
 function spotUseTreePaths() {
     return useTreePaths("a::{b,c::{d,self}}");
 }
 // pdd_spot: a `}` with no brace open ends the use tree.
-//@ ensures \result.length === 1 && \result[0] === "a"
+//@ ensures \result.length === 1
+//@ ensures \result[0] === "a"
 function spotUseTreeEnds() {
     return useTreePaths("a}b");
 }
 // pdd_spot: an item's head is found past its visibility and qualifiers, and verus!'s call is no item.
-//@ ensures \result.length === 2 && \result[0] === 0 && \result[1] === 27
+//@ ensures \result.length === 2
+//@ ensures \result[0] === 0
+//@ ensures \result[1] === 27
 function spotItemHeads() {
     return itemHeads("pub(crate) unsafe fn f(){} x!(); verus!{}");
 }
 // pdd_spot: a macro called by a qualified path is an item's head.
-//@ ensures \result.length === 1 && \result[0] === 0
+//@ ensures \result.length === 1
+//@ ensures \result[0] === 2
 function spotQualifiedMacroHead() {
-    return itemHeads("a::b!{}");
+    return itemHeads("; a::b!{}");
 }
 // pdd_spot: a const no qualifier or keyword follows is the item's own keyword.
-//@ ensures \result.length === 1 && \result[0] === 0
+//@ ensures \result.length === 1
+//@ ensures \result[0] === 2
 function spotConstItem() {
-    return itemHeads("const X: u8 = 1;");
+    return itemHeads("; const X: u8 = 1;");
 }
 // pdd_spot: a keyword after a word is at no item's place.
 //@ ensures \result.length === 0
