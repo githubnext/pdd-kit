@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { decodedFrom, decodeEntities, readTag, tagOf, type TagReading } from "../src/plans/outline-rules.ts";
+import { decodedFrom, decodeEntities, inClass, readTag, tagOf, type TagReading } from "../src/plans/outline-rules.ts";
 import { openingTag, type OpeningTag } from "../src/plans/plan-outline.ts";
 
 // The proofs of outline-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The
@@ -104,6 +104,17 @@ function regexOpeningTag(line: string): OpeningTag | undefined {
   return undefined;
 }
 
+test("each character class is the regular expression it replaced, on every UTF-16 code unit", () => {
+  // The kinds, in inClass's order: hex digit, digit, letter, space, tag name, attribute name's first and later
+  // characters, unquoted value, and anything but each quote. Without the u flag, each reads one code unit.
+  const classes = [/[0-9a-f]/i, /\d/, /[A-Za-z]/, /\s/, /[\w-]/, /[A-Za-z_:]/, /[\w:.-]/, /[^\s/>]/, /[^"]/, /[^']/];
+  for (let unit = 0; unit <= 0xffff; unit++) {
+    const c = String.fromCharCode(unit);
+    classes.forEach((pattern, kind) => assert.equal(inClass(c, kind), pattern.test(c), `kind ${kind}, U+${unit.toString(16)}`));
+  }
+  for (const kind of classes.keys()) for (const text of ["", "ab", "\u{1F600}"]) assert.equal(inClass(text, kind), false);
+});
+
 test("each loop gives what its reader gives, on lines with astral characters and lone surrogates", () => {
   let surrogates = 0;
   let tags = 0;
@@ -121,6 +132,33 @@ test("decoding and the tag reading agree with the regular expressions they repla
   for (const line of generated) {
     assert.equal(outcome(() => decodeEntities(line)), outcome(() => regexDecode(line)), JSON.stringify(line));
     assert.deepEqual(outcome(() => shown(openingTag(line))), outcome(() => shown(regexOpeningTag(line))), JSON.stringify(line));
+  }
+});
+
+test("each name one letter off one of the six, short or long, reads as the old reader read it", () => {
+  const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  let checked = 0;
+  for (const word of ["quot", "amp", "lt", "gt", "apos", "nbsp"]) {
+    const near = new Set<string>();
+    for (let at = 0; at <= word.length; at++) {
+      if (at < word.length) near.add(word.slice(0, at) + word.slice(at + 1));
+      for (const letter of letters) {
+        near.add(word.slice(0, at) + letter + word.slice(at));
+        if (at < word.length) near.add(word.slice(0, at) + letter + word.slice(at + 1));
+      }
+    }
+    for (const name of near) {
+      const text = `&${name};`;
+      assert.equal(decodeEntities(text), regexDecode(text), text);
+      checked++;
+    }
+  }
+  assert.ok(checked > 1500, `${checked} names`);
+});
+
+test("a line that opens no tag reads as the one empty reading", () => {
+  for (const line of ["", "see <details>", "<details class=\"x>", "<1>", "<a b=\"c\"", "<a !>"]) {
+    assert.deepEqual(readTag(line), { ok: false, name: "", names: [], values: [], selfClosing: false, rest: "" }, line);
   }
 });
 
