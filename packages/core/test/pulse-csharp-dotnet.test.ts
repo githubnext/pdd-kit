@@ -10,7 +10,7 @@ import { test } from "node:test";
 
 import { absolutePathLines } from "../src/backends/path-program.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, dotnetSdkHome, projectSdk } from "../src/backends/pulse-csharp/dotnet.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsSdkPin, palcsSmoke, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsCheckout, palcsFStar, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkGlobalJson } from "../src/backends/pulse-csharp/setup.ts";
 import { posixSh } from "../src/backends/sh.ts";
 import { csharpProjectFiles, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
 
@@ -440,4 +440,52 @@ test("a tools folder whose --list-sdks holds a line that isn't an SDK runs palcs
   } finally {
     if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME; else process.env.PDD_KIT_TOOLS_HOME = saved;
   }
+});
+
+test("with pal-csharp's F* at the pin already in the checkout's folder, as CI restores it from its cache, the install makes the checkout around it and needs no OCaml", { skip: skipOnWindows }, async t => {
+  const root = temporary("pdd-kit-fstar-cache-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const gitEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@invalid" };
+  const git = (cwd: string, ...args: string[]) => {
+    const ran = spawnSync("git", args, { cwd, encoding: "utf8", env: gitEnv });
+    assert.equal(ran.status, 0, ran.stderr);
+    return ran.stdout.trim();
+  };
+  // pal-csharp's repository as a local one, whose pinned commit tracks a file in tools/ and ignores tools/fstar/.
+  const origin = join(root, "origin");
+  await mkdir(join(origin, "tools"), { recursive: true });
+  await writeFile(join(origin, ".gitignore"), "tools/fstar/\n");
+  await writeFile(join(origin, "tools", "fstar-source.txt"), "a pin\n");
+  git(origin, "init", "-q");
+  git(origin, "add", "-A");
+  git(origin, "commit", "-q", "-m", "pin");
+  const pin = git(origin, "rev-parse", "HEAD");
+  // The project with only tools/fstar in the checkout's folder, as a cache restores it before the install.
+  const project = join(root, "project");
+  const fstar = join(project, palcsCheckout, "tools", "fstar");
+  await mkdir(join(fstar, "bin"), { recursive: true });
+  await writeFile(join(fstar, "bin", "fstar.exe"), "#!/bin/sh\n");
+  await chmod(join(fstar, "bin", "fstar.exe"), 0o755);
+  await writeFile(join(fstar, "version.txt"), `${palcsFStar.commit}\n`);
+  // opam and make as stand-ins that record what they were asked.
+  const bin = join(root, "bin");
+  const log = join(root, "log");
+  await mkdir(bin);
+  for (const program of ["opam", "make"]) {
+    await writeFile(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\n`);
+    await chmod(join(bin, program), 0o755);
+  }
+  const ocaml = spawnSync(posixSh, ["-c", ocamlInstall.argv[2]!], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
+  assert.equal(ocaml.status, 0, ocaml.stderr);
+  assert.equal(existsSync(log), false, "OCaml's install does nothing, and opam never runs");
+  // palcsInstall's lines up to F*'s build, with pal-csharp's address and pin the local repository's.
+  const lines = palcsInstall.argv[2]!.split("\n");
+  const script = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" tools')) + 1).join("\n")
+    .replaceAll("https://github.com/FStarLang/pal-csharp", origin).replaceAll(palcsPin.version, pin);
+  const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.equal(git(join(project, palcsCheckout), "rev-parse", "HEAD"), pin, "the checkout is at the pin");
+  assert.equal(await readFile(join(project, palcsCheckout, "tools", "fstar-source.txt"), "utf8"), "a pin\n");
+  assert.equal(await readFile(join(fstar, "version.txt"), "utf8"), `${palcsFStar.commit}\n`, "around the F* the cache held");
+  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["make -C .pdd-kit/vendor/pal-csharp tools"], "make tools runs, and finds F* built; opam never runs");
 });

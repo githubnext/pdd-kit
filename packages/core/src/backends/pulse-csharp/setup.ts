@@ -1,5 +1,6 @@
 import { join } from "node:path";
 
+import { sh } from "../../shell-lines.ts";
 import { absolutePathLines } from "../path-program.ts";
 import { posixSh } from "../sh.ts";
 import { buildGuardLine, systemLine } from "../system.ts";
@@ -149,10 +150,26 @@ export const dotnetInstall: Command = {
     ].join("\n")],
 };
 
-/** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
+/**
+ * The lines, after `d` names pal-csharp's checkout, that define `fstar_built`, which succeeds when pal-csharp's F* at the
+ * pin is built there: its fstar.exe, and the commit install-fstar.sh recorded in tools/fstar/version.txt is palcsFStar's.
+ * Then `make tools` builds nothing (install-fstar.sh checks the same), so neither OCaml nor opam is needed: in another
+ * install in the same project, or in CI that restored tools/fstar from its cache (see index.ts's CI steps).
+ */
+const fstarBuiltLines = [
+    sh`fstar_built() { [ -x "$d/tools/fstar/bin/fstar.exe" ] && [ "$(cat "$d/tools/fstar/version.txt" 2>/dev/null)" = ${palcsFStar.commit} ]; }`.text,
+];
+
+/**
+ * opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build;
+ * nothing where pal-csharp's F* at the pin is already built (see fstarBuiltLines), which needs no OCaml.
+ */
 export const ocamlInstall: Command = {
     argv: [posixSh, "-c", [
         "set -eu",
+        sh`d=${palcsCheckout}`.text,
+        ...fstarBuiltLines,
+        "if fstar_built; then exit 0; fi",
         "command -v opam >/dev/null || { mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux -o \"$HOME/.local/bin/opam\" && chmod +x \"$HOME/.local/bin/opam\"; export PATH=\"$HOME/.local/bin:$PATH\"; }",
         "[ -d \"${OPAMROOT:-$HOME/.opam}\" ] || opam init --bare --yes --disable-sandboxing --no-setup",
         `opam switch list --short | grep -qx ${opamSwitch} || opam switch create ${opamSwitch} 5.3.0 --yes`,
@@ -161,7 +178,7 @@ export const ocamlInstall: Command = {
     ].join("\n")],
 };
 
-/** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about an hour cold), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
+/** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 export const palcsInstall: Command = {
     argv: [posixSh, "-c", [
         "set -eu",
@@ -170,10 +187,16 @@ export const palcsInstall: Command = {
         ...absolutePathLines,
         "unset CDPATH",
         `d=${palcsCheckout}`,
-        `[ -d "$d/.git" ] || git clone https://github.com/FStarLang/pal-csharp "$d"`,
+        // A repository made in place, not a clone, so a tools/fstar that CI restored from its cache into the folder first
+        // stays: git ignores it, and a clone refuses a folder that isn't empty.
+        `[ -d "$d/.git" ] || { git init --quiet "$d" && git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp; }`,
         `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
         `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
+        ...fstarBuiltLines,
+        // OCaml is needed only to build F*.
+        "if ! fstar_built; then",
         `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
+        "fi",
         // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
         ...absolutePathLines,
         // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
