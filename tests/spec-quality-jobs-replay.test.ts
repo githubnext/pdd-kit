@@ -94,7 +94,7 @@ test("the SpecQualityJobs replay refuses, before it runs, a worker count or case
 
 test("a saved run is replayed only with log entries of the shapes TraceSpecQualityJobs.tla reads, ending once with the run's end, and the script's constants", () => {
   const constants = { W: 2, N: 3, Planned: 3, Iterating: false, Budgeted: false, Cached: [] };
-  const expected = { N: 3, Planned: 3, Iterating: false, Budgeted: false };
+  const expected = { N: 3, Planned: 3, Iterating: false, Budgeted: false, jobs: 2 };
   const log = [
     { k: "start", w: 1, p: 0, late: false },
     { k: "cancel", late: false },
@@ -110,6 +110,14 @@ test("a saved run is replayed only with log entries of the shapes TraceSpecQuali
   assert.match(savedRunProblem({ constants: { ...constants, Iterating: true }, log }, expected), /Iterating isn't the script's/);
   assert.match(savedRunProblem({ constants: { ...constants, Cached: [{ position: 3, outcome: "killed" }] }, log }, expected), /constants/);
   assert.match(savedRunProblem(undefined, expected), /no log/);
+  assert.match(savedRunProblem({ constants: { ...constants, W: 3 }, log }, expected), /workers/, "the workers come from the script's jobs, never from the saved run");
+  assert.match(savedRunProblem({ constants: { ...constants, Cached: [{ position: 0, outcome: "killed" }] }, log }, expected), /full run/, "a full run never reads the cache");
+  const iterating = { ...expected, Iterating: true, jobs: 4 };
+  const reused = [{ position: 0, outcome: "killed" }, { position: 2, outcome: "survived" }];
+  assert.equal(savedRunProblem({ constants: { ...constants, Iterating: true, W: 1, Cached: reused }, log }, iterating), "", "4 jobs with 1 of 3 mutants left run one worker");
+  assert.match(savedRunProblem({ constants: { ...constants, Iterating: true, W: 1, Cached: [reused[0], reused[0]] }, log }, iterating), /two cached outcomes for one position/);
+  assert.equal(wellFormedEntry({ k: "toString" }), false, "an inherited name isn't a kind of entry");
+  assert.equal(wellFormedEntry({ k: "constructor", late: false }), false);
   assert.equal(wellFormedEntry({ k: "rerun", w: 1, p: 2, late: true }), true);
   assert.equal(wellFormedEntry({ k: "report", positions: [0], outcomes: ["passed"], stopped: "none", jobs: 1, late: false }), false);
   assert.throws(() => tlaEntry({ k: "end" }), /can't read/);

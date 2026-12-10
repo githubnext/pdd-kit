@@ -10,4 +10,4 @@ export function exitCodeOf(run: { recordOnly: boolean; verdicts: string[]; error
 export function summaryLine(run: { recordOnly: boolean; cases: number; edgeCases: number; recorded: number; verdicts: string[]; errors: number; examples: unknown[] }): string;
 export function wellFormedEntry(entry: unknown): boolean;
 export function tlaEntry(entry: unknown): string;
-export function savedRunProblem(saved: unknown, expected: { N: number; Planned: number; Iterating: boolean; Budgeted: boolean }): string;
+export function savedRunProblem(saved: unknown, expected: { N: number; Planned: number; Iterating: boolean; Budgeted: boolean; jobs: number }): string;

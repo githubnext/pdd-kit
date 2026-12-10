@@ -95,10 +95,15 @@ async function mutate(world, run) {
   const closed = new Promise(done => child.on("close", (code, signal) => done({ code, signal })));
   let ended = false;
   closed.then(() => (ended = true));
+  // SIGINT goes only once the unmutated check has run, so pdd-kit already handles it as a cancel: one sent while
+  // pdd-kit still starts up would end the process unhandled, which no run of mutate does. A wait in milliseconds counts
+  // from then.
   if (run.cancel !== undefined) {
+    let ready;
     while (!ended) {
+      ready ??= existsSync(join(trace, "ready")) ? Date.now() : undefined;
       const starts = readFileSync(join(trace, "log"), "utf8").split("\n").filter(line => line.includes(" start ")).length;
-      if (run.cancel.afterStarts !== undefined ? starts >= run.cancel.afterStarts : Date.now() - begun >= run.cancel.afterMs) {
+      if (ready !== undefined && (run.cancel.afterStarts !== undefined ? starts >= run.cancel.afterStarts : Date.now() - ready >= run.cancel.afterMs)) {
         appendFileSync(join(trace, "log"), `${Date.now()} cancel\n`);
         child.kill("SIGINT");
         break;
@@ -142,12 +147,14 @@ async function record(script) {
   const { N, Iterating } = expectedConstants(script);
   // Only an iteration run reads the cache.
   const reused = Iterating ? cached.filter(each => each.position < N) : [];
-  return { constants: { ...expectedConstants(script), W: workerCount(script.run.jobs, N, reused.length), Cached: reused }, log };
+  const { jobs: _jobs, ...fixed } = expectedConstants(script);
+  return { constants: { ...fixed, W: workerCount(script.run.jobs, N, reused.length), Cached: reused }, log };
 }
 
-/** The constants a script fixes: its tried and planned mutants, and whether it iterates or has a budget. */
+/** The constants a script fixes: its tried and planned mutants, whether it iterates or has a budget, and its jobs. */
 function expectedConstants(script) {
   return {
+    jobs: script.run.jobs,
     N: Math.min(script.run.max, script.run.sample ?? script.run.max),
     Planned: script.run.max,
     Iterating: script.run.sample !== undefined || script.run.budget !== undefined,

@@ -2,6 +2,7 @@
 // exit and the outcome line TLC's run of the trace spec printed, and decides each trace's verdict with traceVerdict,
 // the rule McpRoots' replay uses (a follow-up imports the shared proved rule once it lands). It also checks the
 // harness's settings, each saved run's shape, and the summary the differential reads.
+import { workerCount } from "../../../../packages/core/src/backends/mutate-job-rules.ts";
 
 /** The trace spec's invariant that the trace is unfinished: TLC reporting it violated means the model took every step. */
 export const traceEnd = "TraceUnfinished";
@@ -114,8 +115,9 @@ const schema = {
 
 /** Whether `entry` is a log entry of a kind TraceSpecQualityJobs.tla reads, with exactly that kind's fields, each of the right type. */
 export function wellFormedEntry(entry) {
-  const fields = schema[entry?.k];
-  return fields !== undefined && hasKeys(entry, ["k", ...Object.keys(fields)]) && Object.entries(fields).every(([key, ok]) => ok(entry[key]));
+  if (entry === null || typeof entry !== "object" || typeof entry.k !== "string" || !Object.hasOwn(schema, entry.k)) return false;
+  const fields = schema[entry.k];
+  return hasKeys(entry, ["k", ...Object.keys(fields)]) && Object.entries(fields).every(([key, ok]) => ok(entry[key]));
 }
 
 /** An entry as a TLA+ record, each of its kind's fields written explicitly: only from a well-formed entry. */
@@ -132,9 +134,10 @@ export function tlaEntry(entry) {
 }
 
 /**
- * Why a saved recording can't be replayed for `script`, or "": it must hold a log of well-formed entries that ends with
- * the run's report or its failure after SIGINT, and the constants of a run of that script: its workers, its tried and
- * planned mutants, whether it iterates or has a budget, and the outcomes it reused from the cache.
+ * Why a saved recording can't be replayed for a script, or "": it must hold a log of well-formed entries that ends with
+ * the run's report or its failure after SIGINT, and the constants of a run of that script, `expected`: its tried and
+ * planned mutants, whether it iterates or has a budget, outcomes reused from the cache only in an iteration run, each
+ * for its own position, and the workers workerCount gives for the script's jobs and those reused outcomes.
  */
 export function savedRunProblem(saved, expected) {
   if (!hasKeys(saved, ["constants", "log"]) || !Array.isArray(saved.log)) return "it holds no log of entries";
@@ -149,5 +152,8 @@ export function savedRunProblem(saved, expected) {
     return "its constants aren't a run's";
   }
   for (const key of ["N", "Planned", "Iterating", "Budgeted"]) if (c[key] !== expected[key]) return `its ${key} isn't the script's`;
+  if (!c.Iterating && c.Cached.length > 0) return "it reuses cached outcomes in a full run, which never reads the cache";
+  if (new Set(c.Cached.map(each => each.position)).size !== c.Cached.length) return "it reuses two cached outcomes for one position";
+  if (c.W !== workerCount(expected.jobs, c.N, c.Cached.length)) return "its workers aren't the ones the script's jobs and its cached outcomes give";
   return "";
 }
