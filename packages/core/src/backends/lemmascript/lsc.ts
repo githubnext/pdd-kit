@@ -18,7 +18,7 @@ import { systemProgramLine } from "../system.ts";
 import { trustGateFolder } from "../trust-kit/file.ts";
 import { lscHome, lscHomeSource, lscPackage, lscPackageScript } from "./lsc-package.ts";
 import { lscLockFile, lscLockName, lscLockScript } from "./lsc-lock.ts";
-import { lscLock, lscPin, lscTsMorph } from "./pins.ts";
+import { lscPin, lscTsMorph } from "./pins.ts";
 
 export { lscPin, lscTsMorph };
 
@@ -157,20 +157,18 @@ const lscStageScript = [
  * moveInto does: when a folder is there, it is renamed aside first. A rename never moves a folder into one that holds
  * anything (an empty one it replaces, as a rename does), so when another install puts its folder at `folder` meanwhile,
  * the rename fails and leaves that one alone. When the new folder can't be put in place, the old one is renamed back, so
- * the old install stays. When something else is there by then, the old one is removed only if that is an install of the
- * pin, which every reader takes (its package-lock.json hashes to the pinned lockfile's SHA-256, and its lemmascript is at
- * the pin); otherwise it is kept, and said. Once the new folder is in place the install has succeeded: an old folder that
+ * the old install stays. When something else is there by then, the old one is removed only if every reader takes that
+ * one, as the runner's own check (`lscPackageScript`) says; otherwise it is kept, and said. Once the new folder is in place the install has succeeded: an old folder that
  * can't be removed is said, and left.
  */
 const lscPublishScript = [
-  'const { createHash, randomBytes } = require("node:crypto");',
-  'const { readFileSync, renameSync, rmSync } = require("node:fs");',
-  'const { join } = require("node:path");',
+  'const { spawnSync } = require("node:child_process");',
+  'const { randomBytes } = require("node:crypto");',
+  'const { renameSync, rmSync } = require("node:fs");',
+  'const { dirname } = require("node:path");',
   "const [stage, home] = process.argv.slice(1);",
-  "const pinned = folder => {",
-  '  try { return createHash("sha256").update(readFileSync(join(folder, "package-lock.json"), "utf8").replace(/\\r\\n/g, "\\n")).digest("hex") === ' + JSON.stringify(lscLock.sha256)
-    + ' && JSON.parse(readFileSync(join(folder, "node_modules", "lemmascript", "package.json"), "utf8")).version === ' + JSON.stringify(lscPin.version) + "; } catch { return false; }",
-  "};",
+  // The runner's own check of the package in the tools folder that holds `folder` (<tools>/lemmascript/<version>).
+  `const pinned = folder => spawnSync(process.execPath, ["-e", ${JSON.stringify(lscPackageScript)}], { env: { ...process.env, PDD_KIT_TOOLS_HOME: dirname(dirname(folder)) }, stdio: "ignore" }).status === 0;`,
   "try { renameSync(stage, home); } catch {",
   '  const stale = home + ".stale-" + randomBytes(6).toString("hex");',
   "  let aside = false;",

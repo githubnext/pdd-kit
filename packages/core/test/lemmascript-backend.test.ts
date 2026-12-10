@@ -2302,8 +2302,9 @@ test("the install lines put the new install in place only once npm ci succeeds, 
         assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"]);
         assert.deepEqual(await readdir(join(root, "tools", "lemmascript", "0.6.6.new-1")), ["keep"]);
         // Another install that puts its folder in place right after this one moves the old folder aside: Node.js renames
-        // the old one, then makes the other's as `RACE` says, as that install would: a whole install of the pin, a folder
-        // with only part of one, or an empty folder. The new folder never goes into one that holds anything.
+        // the old one, then makes the other's as `RACE` says, as that install would: a whole install of the pin, which the
+        // runner takes; one with the pinned lockfile and lemmascript's package.json but no lsc command or ts-morph, which
+        // it refuses; or an empty folder. The new folder never goes into one that holds anything.
         await writeFile(join(root, "race.cjs"), [
             'const fs = require("node:fs");',
             "const rename = fs.renameSync;",
@@ -2313,9 +2314,13 @@ test("the install lines put the new install in place only once npm ci succeeds, 
             "  fs.mkdirSync(from);",
             '  if (process.env.RACE === "empty") return;',
             '  fs.writeFileSync(from + "/package-lock.json", fs.readFileSync(process.env.LOCK));',
-            '  if (process.env.RACE === "part") return;',
             '  fs.mkdirSync(from + "/node_modules/lemmascript", { recursive: true });',
-            '  fs.writeFileSync(from + "/node_modules/lemmascript/package.json", JSON.stringify({ name: "lemmascript", version: process.env.VERSION }));',
+            '  fs.writeFileSync(from + "/node_modules/lemmascript/package.json", JSON.stringify({ name: "lemmascript", version: process.env.VERSION, bin: { lsc: "lsc.js" } }));',
+            '  if (process.env.RACE === "part") return;',
+            '  fs.writeFileSync(from + "/node_modules/lemmascript/lsc.js", "");',
+            '  fs.mkdirSync(from + "/node_modules/ts-morph", { recursive: true });',
+            '  fs.writeFileSync(from + "/node_modules/ts-morph/package.json", JSON.stringify({ name: "ts-morph", main: "index.js" }));',
+            '  fs.writeFileSync(from + "/node_modules/ts-morph/index.js", "");',
             "};",
         ].join("\n"));
         const race = async (other: string) => {
@@ -2331,7 +2336,7 @@ test("the install lines put the new install in place only once npm ci succeeds, 
         assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"], "and this run's folders are gone, the old install with them, since the other is one of the pin");
         const partial = await race("part");
         assert.notEqual(partial.status, 0, partial.stderr);
-        assert.deepEqual(await readdir(home), ["package-lock.json"], "the other folder is as it put it");
+        assert.deepEqual((await readdir(home)).sort(), ["node_modules", "package-lock.json"], "the other folder is as it put it");
         assert.match(partial.stderr, /Another folder is at .*0\.6\.19 now, and isn't an install of the pin, so the old install is kept, renamed to .*0\.6\.19\.stale-[0-9a-f]{12}\./);
         const [kept] = await olds();
         assert.equal(await readFile(join(root, "tools", "lemmascript", kept!, "node_modules", "marker"), "utf8"), "old\n", "the old install is kept, since the other folder isn't one of the pin");
