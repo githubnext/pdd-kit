@@ -3,7 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -467,12 +467,13 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   await writeFile(join(fstar, "bin", "fstar.exe"), "#!/bin/sh\n");
   await chmod(join(fstar, "bin", "fstar.exe"), 0o755);
   await writeFile(join(fstar, "version.txt"), `${palcsFStar.commit}\n`);
-  // opam and make as stand-ins that record what they were asked.
+  // opam and make as stand-ins that record what they were asked; make also records the FSTAR_SRC it was given.
   const bin = join(root, "bin");
   const log = join(root, "log");
+  const makeEnv = join(root, "make-env");
   await mkdir(bin);
   for (const program of ["opam", "make"]) {
-    await writeFile(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\n`);
+    await writeFile(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\n${program === "make" ? `echo "FSTAR_SRC=\${FSTAR_SRC-unset}" >> "${makeEnv}"\n` : ""}`);
     await chmod(join(bin, program), 0o755);
   }
   const ocaml = spawnSync(posixSh, ["-c", ocamlInstall.argv[2]!], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
@@ -482,8 +483,9 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   const lines = palcsInstall.argv[2]!.split("\n");
   const script = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 2).join("\n")
     .replaceAll("https://github.com/FStarLang/pal-csharp", origin).replaceAll(palcsPin.version, pin);
-  const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", FSTAR_SRC: join(root, "elsewhere") } });
   assert.equal(ran.status, 0, ran.stderr);
+  assert.equal(await readFile(makeEnv, "utf8"), "FSTAR_SRC=unset\n", "F* would build in the checkout's own tools/fstar-src, never one FSTAR_SRC names");
   assert.equal(git(join(project, palcsCheckout), "rev-parse", "HEAD"), pin, "the checkout is at the pin");
   assert.equal(await readFile(join(project, palcsCheckout, "tools", "fstar-source.txt"), "utf8"), "a pin\n");
   assert.equal(await readFile(join(fstar, "version.txt"), "utf8"), `${palcsFStar.commit}\n`, "around the F* the cache held");
@@ -504,6 +506,19 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
     assert.match(ran.stderr, /pal-csharp's F\* in \.pdd-kit\/vendor\/pal-csharp\/tools\/fstar isn't the pinned build after make tools, so nothing more was installed/);
     assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["opam env --switch pal-csharp --set-switch", "make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
   };
+  // A link on the way to tools/fstar could take install-fstar.sh's writes out of the checkout: the install stops first.
+  const outside = join(root, "outside");
+  await rm(log, { force: true });
+  await mkdir(outside);
+  await rename(fstar, join(outside, "fstar"));
+  await symlink(join(outside, "fstar"), fstar);
+  const linked = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(linked.status, 1, linked.stderr);
+  assert.match(linked.stderr, /\.pdd-kit\/vendor\/pal-csharp\/tools\/fstar is a link, so the install stopped before it built anything through it/);
+  assert.equal(existsSync(log), false, "make never ran");
+  await rm(fstar);
+  await rename(join(outside, "fstar"), fstar);
+
   await notBuilt(() => writeFile(join(fstar, "version.txt"), "an older build\n"));
   await notBuilt(async () => {
     await writeFile(join(fstar, "version.txt"), `${palcsFStar.commit}\n`);

@@ -194,6 +194,11 @@ export const palcsInstall: Command = {
         `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
         `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
         ...fstarBuiltLines,
+        // make tools and install-fstar.sh write in the checkout's tools/fstar and build in its tools/fstar-src: none of the
+        // folders on the way there is a link that could take a write elsewhere, and FSTAR_SRC, which would name another
+        // build folder, is unset.
+        `for p in .pdd-kit .pdd-kit/vendor "$d" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it built anything through it\\n' "$p" >&2; exit 1; fi; done`,
+        "unset FSTAR_SRC",
         // OCaml is needed only to build F*.
         "if ! fstar_built; then",
         `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
