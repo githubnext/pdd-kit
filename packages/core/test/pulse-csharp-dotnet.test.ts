@@ -467,13 +467,14 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   await writeFile(join(fstar, "bin", "fstar.exe"), "#!/bin/sh\n");
   await chmod(join(fstar, "bin", "fstar.exe"), 0o755);
   await writeFile(join(fstar, "version.txt"), `${palcsFStar.commit}\n`);
-  // opam and make as stand-ins that record what they were asked; make also records the FSTAR_SRC it was given.
+  // opam and make as stand-ins that record what they were asked. opam's environment sets FSTAR_SRC, as a switch's
+  // setenv could; make records the FSTAR_SRC it was given.
   const bin = join(root, "bin");
   const log = join(root, "log");
   const makeEnv = join(root, "make-env");
   await mkdir(bin);
   for (const program of ["opam", "make"]) {
-    await writeFile(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\n${program === "make" ? `echo "FSTAR_SRC=\${FSTAR_SRC-unset}" >> "${makeEnv}"\n` : ""}`);
+    await writeFile(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "${log}"\n${program === "make" ? `echo "FSTAR_SRC=\${FSTAR_SRC-unset}" >> "${makeEnv}"\n` : `[ "$1" != env ] || echo "FSTAR_SRC='${join(root, "elsewhere")}'; export FSTAR_SRC"\n`}`);
     await chmod(join(bin, program), 0o755);
   }
   const ocaml = spawnSync(posixSh, ["-c", ocamlInstall.argv[2]!], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin` } });
@@ -505,6 +506,7 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
     assert.equal(ran.status, 1, ran.stderr);
     assert.match(ran.stderr, /pal-csharp's F\* in \.pdd-kit\/vendor\/pal-csharp\/tools\/fstar isn't the pinned build after make tools, so nothing more was installed/);
     assert.deepEqual((await readFile(log, "utf8")).trim().split("\n"), ["opam env --switch pal-csharp --set-switch", "make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
+    assert.equal((await readFile(makeEnv, "utf8")).trim().split("\n").at(-1), "FSTAR_SRC=unset", "even after opam's environment set it");
   };
   // A link on the way to tools/fstar could take install-fstar.sh's writes out of the checkout: the install stops first.
   const outside = join(root, "outside");
@@ -530,6 +532,18 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   assert.equal(viaLink.status, 1, viaLink.stderr);
   assert.match(viaLink.stderr, /^\.pdd-kit\/vendor\/pal-csharp is a link, so the install stopped before it wrote anything through it$/m);
   assert.deepEqual(await readdir(victim), ["victim.txt"], "no .git and no checked-out file there");
+
+  // Nor through a .git that is a file naming another repository: the install stops before git init.
+  const gitfile = join(root, "gitfile-project");
+  const other = join(root, "other-repository");
+  await mkdir(join(gitfile, palcsCheckout), { recursive: true });
+  git(root, "init", "-q", other);
+  const config = await readFile(join(other, ".git", "config"), "utf8");
+  await writeFile(join(gitfile, palcsCheckout, ".git"), `gitdir: ${join(other, ".git")}\n`);
+  const viaGitfile = spawnSync(posixSh, ["-c", script], { cwd: gitfile, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(viaGitfile.status, 1, viaGitfile.stderr);
+  assert.match(viaGitfile.stderr, /\.pdd-kit\/vendor\/pal-csharp\/\.git is not a folder, so the install stopped before git wrote through it/);
+  assert.equal(await readFile(join(other, ".git", "config"), "utf8"), config, "the other repository has no remote added");
 
   await notBuilt(() => writeFile(join(fstar, "version.txt"), "an older build\n"));
   await notBuilt(async () => {

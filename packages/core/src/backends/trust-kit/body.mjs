@@ -8671,6 +8671,8 @@ const palcsInstall = {
             // write there, is a link that could take a write elsewhere.
             `stop_at_links() { for p in .pdd-kit .pdd-kit/vendor "$d" "$d/.git" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it wrote anything through it\\n' "$p" >&2; exit 1; fi; done; }`,
             "stop_at_links",
+            // A .git that isn't a folder, such as a file naming another repository's, would have git write there.
+            `[ ! -e "$d/.git" ] || [ -d "$d/.git" ] || { printf '%s is not a folder, so the install stopped before git wrote through it\\n' "$d/.git" >&2; exit 1; }`,
             // A repository made in place, not a clone, so a tools/fstar that CI restored from its cache into the folder first
             // stays: git ignores it, and a clone refuses a folder that isn't empty.
             `[ -d "$d/.git" ] || { git init --quiet "$d" && git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp; }`,
@@ -8679,13 +8681,14 @@ const palcsInstall = {
             ...fstarBuiltLines,
             // make tools and install-fstar.sh write in the checkout's tools/fstar and build in its tools/fstar-src, after git
             // wrote the checkout: none of the folders on the way is a link that could take a write elsewhere (checked again
-            // now that the checkout's files are there), and FSTAR_SRC, which would name another build folder, is unset.
+            // now that the checkout's files are there).
             "stop_at_links",
-            "unset FSTAR_SRC",
             // OCaml is needed only to build F*.
             "if ! fstar_built; then",
             `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
             "fi",
+            // FSTAR_SRC, which would name another build folder, is unset after opam's environment, which could set it.
+            "unset FSTAR_SRC",
             // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
             ...absolutePathLines,
             // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
