@@ -302,6 +302,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             // A function that returns the element, whose ensures says it is a literal other than 0, \"\" and false: out of
             // range, Lean's default isn't that literal, so no proof of it reads out of range.
             lines("function g(): number[] {", "  return [1, 2, 3];", "}", "export function f(): number {", "  //@ ensures \\result === 3", "  return g()[2]!;", "}"),
+            // Or a field of it: a record's default in Lean holds its fields' defaults.
+            lines("type R = { name: string; size: number };", "function g(): R[] {", "  return [{ name: \"a\", size: 1 }];", "}", "export function f(): string {", "  //@ ensures \\result === \"a\"", "  return g()[0]!.name;", "}"),
         ],
         refuses: [
             // The other way round: a function type's parameter of an array type doesn't make a record's length a length.
@@ -353,6 +355,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             // Lean's default of a string-literal union is its first member, which a comparison doesn't tell apart.
             [lines("type K = \"a\" | \"b\";", "export function f(ks: K[], i: number): boolean {", "  //@ type i nat", "  return ks[i] === \"a\";", "}"), "element-read"],
             [lines("type K = \"a\" | \"b\";", "export function f(ks: K[]): K {", "  //@ ensures \\result === \"b\"", "  return ks[4]!;", "}"), "element-read"],
+            [lines("type R = { name: string; size: number };", "function g(): R[] {", "  return [];", "}", "export function f(): number {", "  //@ ensures \\result === 0", "  return g()[0]!.size;", "}"), "element-read"],
+            [lines("type K = \"a\" | \"b\";", "type R = { kind: K };", "export function f(rs: R[]): K {", "  //@ ensures \\result === \"a\"", "  return rs[2]!.kind;", "}"), "element-read"],
         ],
     },
     "non-null": {
@@ -866,6 +870,9 @@ export const families: Record<string, Family> = {
             // A read returned as it is by a function whose ensures says it is a literal other than 0, "" and false.
             "function digits(): number[] {", "  return [7, 8, 9];", "}",
             "export function third(): number {", "  //@ ensures \\result === 9", "  return digits()[2]!;", "}",
+            "type Entry = { name: string; size: number };",
+            "function entries(): Entry[] {", "  return [{ name: \"a\", size: 1 }, { name: \"b\", size: 2 }];", "}",
+            "export function secondName(): string {", "  //@ ensures \\result === \"b\"", "  return entries()[1]!.name;", "}",
         ),
         calls: [[], [4], [4, -2], [1, 2, 3], [9, 8, 7, 6]].flatMap((xs, i) => [
             ...(xs.length ? [["elementAt", [xs, xs.length - 1]] as Call] : []),
@@ -877,7 +884,7 @@ export const families: Record<string, Family> = {
             ["occursAt", [["a", "b", "c"], ["b", "c"], 1, 0]], ["occursAt", [["a", "b", "c"], ["b", "c"], 1, 1]], ["occursAt", [["a", "b", "c"], ["b", "c"], 2, 1]], ["occursAt", [[], ["a"], 0, 0]], ["occursAt", [["a"], [], 0, 0]], ["occursAt", [["a", "b"], ["a", "b"], 0, 3]],
             ["startsWord", [["a", "b"], ["b"], 1]], ["startsWord", [["b", "b"], ["b"], 1]], ["startsWord", [["a"], [], 0]], ["startsWord", [["a", "b"], ["a", "b", "c"], 0]], ["startsWord", [["x", "a"], ["a"], 1]], ["startsWord", [["a", "b"], ["b"], 0]],
             ["firstFilled", [["", "", "a"], 0]], ["firstFilled", [["a"], 0]], ["firstFilled", [[], 0]], ["firstFilled", [["", ""], 1]], ["firstFilled", [["", "b"], 5]],
-            ["third", []],
+            ["third", []], ["secondName", []],
         ] as Call[]),
     },
     "optionals": {

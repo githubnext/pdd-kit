@@ -735,14 +735,17 @@ const comparedWith = (ts, node) => {
 const plainType = (context, node) => ["number", "string", "boolean"].includes(context.checker.typeToString(context.typeOf(node)));
 
 /**
- * The literal a function's `//@ ensures \\result === <literal>` line says `read` is, when the function returns `read` as
- * it is and its type is number, string or boolean: if Lean proves that literal and it isn't the default, Lean's read was
- * in range, and so is Node's; if Lean doesn't, Node's read isn't that literal either. A literal of a string-literal type
- * is left out, as Lean's default of such a type is one of its members.
+ * The literal a function's `//@ ensures \\result === <literal>` line says `read` is, when the function returns `read`,
+ * or a chain of field reads from it (`xs[0]!.reason`), as it is and that is a number, string or boolean: if Lean proves
+ * that literal and it isn't the default, Lean's read was in range (a record's default holds its fields' defaults), and
+ * so is Node's; if Lean doesn't, Node's read isn't that literal either. A literal of a string-literal type is left out,
+ * as Lean's default of such a type is one of its members.
  */
 function ensuredLiteral(context, read) {
   const { ts, source } = context;
-  if (!ts.isReturnStatement(read.parent) || !plainType(context, read)) return undefined;
+  let returned = read;
+  while (ts.isPropertyAccessExpression(returned.parent) && returned.parent.expression === returned && !returned.parent.questionDotToken && !ts.isCallExpression(returned.parent.parent)) returned = returned.parent;
+  if (!ts.isReturnStatement(returned.parent) || !plainType(context, returned)) return undefined;
   const fn = context.functionOf(read);
   if (!fn || !ts.isFunctionDeclaration(fn)) return undefined;
   for (const text of annotationLines(ts, fn, source, "ensures")) {
@@ -1082,9 +1085,10 @@ const rules = {
     // undefined would be; a negative index is no such read, since Lean reads it as element 0.
     // Only for an element that is a number, a string or a boolean itself: Lean's default of a string-literal union is
     // its first member, which a test for truth or a literal doesn't tell apart.
-    const nonNegative = inRange(context, node.argumentExpression, undefined) && plainType(context, read);
-    if (nonNegative && is.boolean(read) && testedOnly(ts, read)) return { walk: [node.expression, node.argumentExpression] };
-    const literal = nonNegative && comparedWith(ts, read);
+    const nonNegative = inRange(context, node.argumentExpression, undefined);
+    const plain = nonNegative && plainType(context, read);
+    if (plain && is.boolean(read) && testedOnly(ts, read)) return { walk: [node.expression, node.argumentExpression] };
+    const literal = plain && comparedWith(ts, read);
     if (literal && !isLeanDefault(ts, literal)) return { walk: [node.expression, node.argumentExpression] };
     // Returned as it is by a function whose ensures says the result is such a literal: a proof of that reads in range.
     const ensured = nonNegative && ensuredLiteral(context, read);
