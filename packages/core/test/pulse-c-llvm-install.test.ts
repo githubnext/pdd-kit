@@ -119,6 +119,26 @@ test("a scratch folder mktemp can't make stops the install before it downloads o
     assert.deepEqual((await readdir(fake.parts)).sort(), ["llvm-19.list", "ubuntu.sources"]);
 });
 
+test("a source or key another install already wrote there is neither written over nor removed: this install stops, and removes only the key it made itself", { skip: skipWithoutRelease }, async t => {
+    const source = await fakeApt(t, "never", "works");
+    await writeFile(join(source.parts, "apt.llvm.org-23.sources"), "another install's source\n");
+    const stopped = await source.run();
+    assert.equal(stopped.code, 1);
+    assert.equal(stopped.stderr.trim().split("\n").at(-1), `Clang 23 isn't installed: apt has no ${packages} here, and ${source.parts}/apt.llvm.org-23.sources is there already, or couldn't be written, so nothing was added. That install downloads from apt.llvm.org: allow it, or install those packages, then run this again.`);
+    assert.equal(await readFile(join(source.parts, "apt.llvm.org-23.sources"), "utf8"), "another install's source\n", "its source stays as it was");
+    await assert.rejects(access(join(source.etc, "keyrings", "apt.llvm.org.asc")), "the key this install made is removed");
+    assert.ok(!(await source.calls()).includes(`sudo apt-get install -y ${packages}`));
+
+    const key = await fakeApt(t, "never", "works");
+    await mkdir(join(key.etc, "keyrings"));
+    await writeFile(join(key.etc, "keyrings", "apt.llvm.org.asc"), "another install's key\n");
+    const refused = await key.run();
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /keyrings\/apt\.llvm\.org\.asc is there already, or couldn't be written, so nothing was added/);
+    assert.equal(await readFile(join(key.etc, "keyrings", "apt.llvm.org.asc"), "utf8"), "another install's key\n", "its key stays as it was");
+    assert.deepEqual((await readdir(key.parts)).sort(), ["llvm-19.list", "ubuntu.sources"], "and no source is added");
+});
+
 test("an install from apt.llvm.org's archive that fails removes the source and key it added, and stops naming Clang 23, what failed and apt.llvm.org", { skip: skipWithoutRelease }, async t => {
     const fake = await fakeApt(t, "never", "fails");
     const run = await fake.run();

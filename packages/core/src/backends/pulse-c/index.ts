@@ -186,8 +186,10 @@ const fstarInstall = fstarInstallCommand();
  * archive for this release, as PAL's own CI installs Clang 23, and leave the install to apt: LLVM's signing key must have
  * the SHA-256 pdd-kit pins (palLlvmAptKey, llvm.ts) before anything runs as root, the archive's entry names that key
  * alone (`Signed-By`, so no other archive is trusted with it), and apt checks every package it installs from there
- * against it. The packages are pinned by their major version only: apt.llvm.org replaces each build in place. When that
- * fails, the source and key it added are removed, and the command stops naming Clang 23, what failed and apt.llvm.org.
+ * against it. The packages are pinned by their major version only: apt.llvm.org replaces each build in place. The key
+ * and the source are each created only where nothing is, in one exclusive step (`set -C`), so of two installs at once
+ * only one writes them, and an install removes only what it created itself: when the install fails, the source and key
+ * it added are removed, and the command stops naming Clang 23, what failed and apt.llvm.org.
  */
 export const llvmInstall: Command = {
     argv: ["sh", "-c", [
@@ -203,9 +205,11 @@ export const llvmInstall: Command = {
         `curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$w/key.asc" || fail "apt.llvm.org's signing key couldn't be downloaded"`,
         `[ "$(sha256sum "$w/key.asc" | cut -d " " -f 1)" = 8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d ] || fail "apt.llvm.org's signing key isn't the one pdd-kit pins (sha256 8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d), so nothing was added"`,
         'ring="${etc}keyrings/apt.llvm.org.asc"; src="${parts}apt.llvm.org-23.sources"',
-        '[ ! -e "$ring" ] && [ ! -e "$src" ] || fail "$src or $ring is there already, so nothing was added"',
         'printf "Types: deb\\nURIs: https://apt.llvm.org/%s/\\nSuites: llvm-toolchain-%s-23\\nComponents: main\\nSigned-By: %s\\n" "$codename" "$codename" "$ring" > "$w/src"',
-        'sudo install -d -m 755 "${etc}keyrings" && sudo install -m 644 "$w/key.asc" "$ring" && sudo install -m 644 "$w/src" "$src" && sudo apt-get update && sudo apt-get install -y $p && exit 0',
+        'sudo install -d -m 755 "${etc}keyrings" || fail "${etc}keyrings couldn\'t be made, so nothing was added"',
+        "sudo sh -c 'set -C && umask 022 && cat > \"$1\"' sh \"$ring\" < \"$w/key.asc\" || fail \"$ring is there already, or couldn't be written, so nothing was added\"",
+        "sudo sh -c 'set -C && umask 022 && cat > \"$1\"' sh \"$src\" < \"$w/src\" || { sudo rm -f \"$ring\"; fail \"$src is there already, or couldn't be written, so nothing was added\"; }",
+        'sudo apt-get update && sudo apt-get install -y $p && exit 0',
         "s=$?",
         'sudo rm -f "$src" "$ring"',
         `fail "installing them from apt.llvm.org's archive failed (exit $s), so the source and key it added are removed"`,
