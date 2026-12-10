@@ -95,7 +95,8 @@ export function functionResults(entries: FunctionEntry[]): FunctionResult[] {
     //@ invariant forall(m: nat, m < names.length ==> (verdicts.get(names[m]) <==> forall(j: nat, j < i && entries[j].name === names[m] ==> entries[j].success)))
     //@ decreases entries.length - i
     const entry = entries[i]!;
-    if (verdicts.has(entry.name)) verdicts.set(entry.name, verdicts.get(entry.name)! && entry.success);
+    const known = verdicts.get(entry.name);
+    if (known !== undefined) verdicts.set(entry.name, known && entry.success);
     else {
       names.push(entry.name);
       verdicts.set(entry.name, entry.success);
@@ -110,7 +111,8 @@ export function functionResults(entries: FunctionEntry[]): FunctionResult[] {
     //@ invariant forall(m: nat, m < k ==> results[m].name === names[m])
     //@ invariant forall(m: nat, m < k ==> (results[m].verified <==> forall(j: nat, j < entries.length && entries[j].name === results[m].name ==> entries[j].success)))
     //@ decreases names.length - k
-    results.push({ name: names[k]!, verified: verdicts.get(names[k]!)! });
+    const verdict = verdicts.get(names[k]!);
+    results.push({ name: names[k]!, verified: verdict !== undefined && verdict });
     k = k + 1;
   }
   return results;
@@ -265,24 +267,24 @@ export function movedLinesFrom(lines: string[], at: number, mode: number, depth:
   if (at >= lines.length) return moved;
   const line = lines[at]!;
   if (mode === 1) {
-    const after = line.indexOf("*/") >= 0 ? 0 : 1;
-    return movedLinesFrom(lines, at + 1, after, depth, [...moved, true]);
+    const commentNext = line.indexOf("*/") >= 0 ? 0 : 1;
+    return movedLinesFrom(lines, at + 1, commentNext, depth, [...moved, true]);
   }
   if (mode === 2) {
-    const inside = bracketsFrom(line, 0, depth);
-    const after = inside <= 0 ? 0 : 2;
-    return movedLinesFrom(lines, at + 1, after, inside, [...moved, true]);
+    const stillInside = bracketsFrom(line, 0, depth);
+    const attributeNext = stillInside <= 0 ? 0 : 2;
+    return movedLinesFrom(lines, at + 1, attributeNext, stillInside, [...moved, true]);
   }
   if (line === "" || (line.slice(0, 2) === "//" && line.slice(0, 3) !== "//!" && line.slice(0, 3) !== "///")) return movedLinesFrom(lines, at + 1, 0, depth, [...moved, false]);
   if (line.slice(0, 3) === "//!") return movedLinesFrom(lines, at + 1, 0, depth, [...moved, true]);
   if (line.slice(0, 3) === "/*!") {
-    const after = line.indexOf("*/") >= 0 ? 0 : 1;
-    return movedLinesFrom(lines, at + 1, after, depth, [...moved, true]);
+    const openedNext = line.indexOf("*/") >= 0 ? 0 : 1;
+    return movedLinesFrom(lines, at + 1, openedNext, depth, [...moved, true]);
   }
   if (line.slice(0, 3) === "#![") {
-    const inside = bracketsFrom(line, 0, 0);
-    const after = inside <= 0 ? 0 : 2;
-    return movedLinesFrom(lines, at + 1, after, inside, [...moved, true]);
+    const openInside = bracketsFrom(line, 0, 0);
+    const openNext = openInside <= 0 ? 0 : 2;
+    return movedLinesFrom(lines, at + 1, openNext, openInside, [...moved, true]);
   }
   return moved;
 }
