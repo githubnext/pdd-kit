@@ -23,7 +23,7 @@ import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
-import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
+import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
@@ -1824,4 +1824,39 @@ test("the account builds in the target folder of the crate's workspace, as cargo
     assert.equal(resolve(metadataOf(join(workspace, "kernel")).target_directory!), join(workspace, "relative-target"), "where cargo itself puts it, run in the crate");
     delete process.env.CARGO_TARGET_DIR;
     assert.equal(placed(join(workspace, "kernel"), {}), join(workspace, "kernel", "target"), "with no workspace in cargo's report, the crate's own target");
+});
+
+test("forgetting a binary removes every Cargo fingerprint folder that names it, and only those", async t => {
+  const target = temporary("pdd-kit-forget-");
+  t.after(() => rm(target, { recursive: true, force: true }));
+  const fingerprint = async (path: string, names: string[]) => {
+    await mkdir(path, { recursive: true });
+    for (const name of names) await writeFile(join(path, name), "");
+  };
+  await fingerprint(join(target, "debug", "build", "pkg", "u1", "fingerprint"), ["bin-tool", "lib-pkg"]);
+  await fingerprint(join(target, "release", "debug", "build", "pkg", "u2", "fingerprint"), ["bin-tool"]);
+  await fingerprint(join(target, "debug", "build", "pkg", "u3", "fingerprint"), ["bin-other"]);
+  await fingerprint(join(target, "debug", "build", "other", "u4", "fingerprint"), ["bin-tool"]);
+  assert.equal(await forgetBinary(target, "pkg", "tool"), undefined);
+  assert.ok(!existsSync(join(target, "debug", "build", "pkg", "u1", "fingerprint")));
+  assert.ok(!existsSync(join(target, "release", "debug", "build", "pkg", "u2", "fingerprint")));
+  assert.ok(existsSync(join(target, "debug", "build", "pkg", "u3", "fingerprint", "bin-other")), "another binary's fingerprint stays");
+  assert.ok(existsSync(join(target, "debug", "build", "other", "u4", "fingerprint", "bin-tool")), "another package's stays");
+});
+
+test("forgetting a binary whose fingerprint is reached through a link removes nothing, not even a fingerprint checked before it", { skip: process.platform === "win32" && "a link to a folder needs the right to make one" }, async t => {
+  const root = temporary("pdd-kit-forget-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const target = join(root, "target");
+  const elsewhere = join(root, "elsewhere");
+  // Each profile's build folder is looked at before its debug/build folder, so the plain fingerprint is found first.
+  await mkdir(join(target, "debug", "build", "pkg", "u1", "fingerprint"), { recursive: true });
+  await writeFile(join(target, "debug", "build", "pkg", "u1", "fingerprint", "bin-tool"), "");
+  await mkdir(join(elsewhere, "build", "pkg", "u2", "fingerprint"), { recursive: true });
+  await writeFile(join(elsewhere, "build", "pkg", "u2", "fingerprint", "bin-tool"), "");
+  await symlink(elsewhere, join(target, "debug", "debug"), "dir");
+  const said = await forgetBinary(target, "pkg", "tool");
+  assert.ok(said?.endsWith(`is reached through the symbolic link ${join(target, "debug", "debug")}, so nothing was removed`), String(said));
+  assert.ok(existsSync(join(target, "debug", "build", "pkg", "u1", "fingerprint", "bin-tool")), "the fingerprint checked first stays");
+  assert.ok(existsSync(join(elsewhere, "build", "pkg", "u2", "fingerprint", "bin-tool")), "and the one where the link leads");
 });

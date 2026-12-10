@@ -1020,10 +1020,13 @@ async function trustedExterns(packageName: string, flags: readonly string[], run
  * binary's file isn't enough where Cargo checks sources by their content.
  *
  * `target` is checked, before the account builds in it, to be build output inside the checkout where it really is. Below
- * it, Cargo lays out plain folders, so a link on the way to a fingerprint folder isn't Cargo's: nothing is removed through
- * one, and the problem says where it is. The removal itself is by path, as Cargo's own writes there are.
+ * it, Cargo lays out plain folders, so a link on the way to a fingerprint folder isn't Cargo's. Every fingerprint
+ * folder that names the binary is walked before any is removed: when one is reached through a link, nothing is
+ * removed, and the problem says where the link is. The removal itself is by path, as Cargo's own writes there are: the
+ * walk is a check before that use, and a swap in between needs write access to the account's own target.
  */
-async function forgetBinary(target: string, packageName: string, binary: string): Promise<string | undefined> {
+export async function forgetBinary(target: string, packageName: string, binary: string): Promise<string | undefined> {
+  const fingerprints: string[] = [];
   for (const profile of await readdir(target).catch(() => [] as string[])) {
     for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {
       for (const unit of await readdir(units).catch(() => [] as string[])) {
@@ -1031,10 +1034,11 @@ async function forgetBinary(target: string, packageName: string, binary: string)
         if (!(await readdir(dir).catch(() => [] as string[])).includes(`bin-${binary}`)) continue;
         const link = linkBelow(target, dir);
         if (link !== undefined) return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
-        await rm(dir, { recursive: true, force: true });
+        fingerprints.push(dir);
       }
     }
   }
+  for (const dir of fingerprints) await rm(dir, { recursive: true, force: true });
   return undefined;
 }
 

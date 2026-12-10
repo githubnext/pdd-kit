@@ -7339,10 +7339,13 @@ async function trustedExterns(packageName, flags, run, metadata, root, names, ed
  * binary's file isn't enough where Cargo checks sources by their content.
  *
  * `target` is checked, before the account builds in it, to be build output inside the checkout where it really is. Below
- * it, Cargo lays out plain folders, so a link on the way to a fingerprint folder isn't Cargo's: nothing is removed through
- * one, and the problem says where it is. The removal itself is by path, as Cargo's own writes there are.
+ * it, Cargo lays out plain folders, so a link on the way to a fingerprint folder isn't Cargo's. Every fingerprint
+ * folder that names the binary is walked before any is removed: when one is reached through a link, nothing is
+ * removed, and the problem says where the link is. The removal itself is by path, as Cargo's own writes there are: the
+ * walk is a check before that use, and a swap in between needs write access to the account's own target.
  */
 async function forgetBinary(target, packageName, binary) {
+    const fingerprints = [];
     for (const profile of await readdir(target).catch(() => [])) {
         for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {
             for (const unit of await readdir(units).catch(() => [])) {
@@ -7352,10 +7355,12 @@ async function forgetBinary(target, packageName, binary) {
                 const link = linkBelow(target, dir);
                 if (link !== undefined)
                     return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
-                await rm(dir, { recursive: true, force: true });
+                fingerprints.push(dir);
             }
         }
     }
+    for (const dir of fingerprints)
+        await rm(dir, { recursive: true, force: true });
     return undefined;
 }
 /**
@@ -9545,7 +9550,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustJustified, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustJustified, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
 })();
 
 const verusGateModule = module_backends_verus_account;
