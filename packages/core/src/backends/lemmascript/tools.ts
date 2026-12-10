@@ -13,6 +13,7 @@ import { trustGateTool, trustTool } from "../trust-kit/tools.ts";
 import { accessorProblemsIn, plainDataAssumption } from "./accessors.ts";
 import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
+import { faithfulProblemsIn } from "./faithful.ts";
 import { changeProblems } from "./mutations.ts";
 import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
 import { driftOf, generateLean, lscExtract, lscPin, pinnedLsc, runLsc } from "./lsc.ts";
@@ -107,6 +108,7 @@ const report: BackendTool = {
     for (const problem of accessorProblemsIn(file, unit)) lines.push(`ACCESSOR ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
     lines.push(`ASSUMES ${plainDataAssumption}.`);
     for (const problem of await closureProblems(file, signal, { root: cwd, unit })) lines.push(problem.kind === "unreadable" ? `CLOSURE ${shown}: ${problem.detail}` : `${problem.kind === "closure" ? "CLOSURE" : problem.kind === "scope" ? "SCOPE" : "MODULE STATE"} ${shown}:${problem.line}: ${problem.detail}`);
+    for (const problem of faithfulProblemsIn(file)) lines.push(`UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
     // The functions lsc extracts from each file of the unit, which the check reads: a call to one it leaves out is refused.
     const beside = unit.length > 1 ? await lscExtract(codeBesideSpots, cwd, signal) : undefined;
     const translated = new Map([[file, "problem" in extracted ? [] : extracted.report.functions]]);
