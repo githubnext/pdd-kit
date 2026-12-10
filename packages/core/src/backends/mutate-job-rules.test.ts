@@ -12,7 +12,7 @@ import { checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, wo
 // pdd_spot: a check that exits 0 lets its mutant survive.
 //@ ensures \result === "survived"
 export function spotExitZeroSurvives(): Outcome {
-  return checkOutcome(false, false, 0);
+  return checkOutcome(false, false, false, 0);
 }
 test("spotExitZeroSurvives", () => assert.equal(spotExitZeroSurvives(), "survived"));
 
@@ -20,13 +20,13 @@ test("spotExitZeroSurvives", () => assert.equal(spotExitZeroSurvives(), "survive
 //@ skip
 //@ ensures \result === "killed"
 export function refuteExitZeroSurvives(): Outcome {
-  return checkOutcome(false, false, 0);
+  return checkOutcome(false, false, false, 0);
 }
 
 // pdd_spot: a check that exits 125 couldn't judge its mutant.
 //@ ensures \result === "unviable"
 export function spotExit125Unviable(): Outcome {
-  return checkOutcome(false, false, 125);
+  return checkOutcome(false, false, false, 125);
 }
 test("spotExit125Unviable", () => assert.equal(spotExit125Unviable(), "unviable"));
 
@@ -34,27 +34,27 @@ test("spotExit125Unviable", () => assert.equal(spotExit125Unviable(), "unviable"
 //@ skip
 //@ ensures \result === "killed"
 export function refuteExit125Unviable(): Outcome {
-  return checkOutcome(false, false, 125);
+  return checkOutcome(false, false, false, 125);
 }
 
 // pdd_spot: a check that exits 1 kills its mutant.
 //@ ensures \result === "killed"
 export function spotExitOneKills(): Outcome {
-  return checkOutcome(false, false, 1);
+  return checkOutcome(false, false, false, 1);
 }
 test("spotExitOneKills", () => assert.equal(spotExitOneKills(), "killed"));
 
 // pdd_spot: a check a signal ended, with no exit code, ended abnormally.
 //@ ensures \result === "error"
 export function spotSignalIsError(): Outcome {
-  return checkOutcome(false, true, 0);
+  return checkOutcome(false, false, true, 0);
 }
 test("spotSignalIsError", () => assert.equal(spotSignalIsError(), "error"));
 
 // pdd_spot: a check that exits 137, as a killed shell's child does, ended abnormally.
 //@ ensures \result === "error"
 export function spotExit137IsError(): Outcome {
-  return checkOutcome(false, false, 137);
+  return checkOutcome(false, false, false, 137);
 }
 test("spotExit137IsError", () => assert.equal(spotExit137IsError(), "error"));
 
@@ -62,13 +62,13 @@ test("spotExit137IsError", () => assert.equal(spotExit137IsError(), "error"));
 //@ skip
 //@ ensures \result === "killed"
 export function refuteExit137IsError(): Outcome {
-  return checkOutcome(false, false, 137);
+  return checkOutcome(false, false, false, 137);
 }
 
 // pdd_spot: a check that exits 128 ended abnormally, as every exit from 128 up does.
 //@ ensures \result === "error"
 export function spotExit128IsError(): Outcome {
-  return checkOutcome(false, false, 128);
+  return checkOutcome(false, false, false, 128);
 }
 test("spotExit128IsError", () => assert.equal(spotExit128IsError(), "error"));
 
@@ -76,13 +76,13 @@ test("spotExit128IsError", () => assert.equal(spotExit128IsError(), "error"));
 //@ skip
 //@ ensures \result === "killed"
 export function refuteExit128IsError(): Outcome {
-  return checkOutcome(false, false, 128);
+  return checkOutcome(false, false, false, 128);
 }
 
 // pdd_spot: a check that exits 127, as sh does for a command it can't find, kills its mutant.
 //@ ensures \result === "killed"
 export function spotExit127Kills(): Outcome {
-  return checkOutcome(false, false, 127);
+  return checkOutcome(false, false, false, 127);
 }
 test("spotExit127Kills", () => assert.equal(spotExit127Kills(), "killed"));
 
@@ -90,13 +90,27 @@ test("spotExit127Kills", () => assert.equal(spotExit127Kills(), "killed"));
 //@ skip
 //@ ensures \result === "error"
 export function refuteExit127Kills(): Outcome {
-  return checkOutcome(false, false, 127);
+  return checkOutcome(false, false, false, 127);
+}
+
+// pdd_spot: a check whose timeout left processes running ended abnormally, though it timed out.
+//@ ensures \result === "error"
+export function spotLeftRunningIsError(): Outcome {
+  return checkOutcome(true, true, false, 1);
+}
+test("spotLeftRunningIsError", () => assert.equal(spotLeftRunningIsError(), "error"));
+
+// pdd_refute: left_running_is_a_timeout
+//@ skip
+//@ ensures \result === "timeout"
+export function refuteLeftRunningIsError(): Outcome {
+  return checkOutcome(true, true, false, 1);
 }
 
 // pdd_spot: a check that timed out timed out, whatever else ended it.
 //@ ensures \result === "timeout"
 export function spotTimeoutFirst(): Outcome {
-  return checkOutcome(true, true, 1);
+  return checkOutcome(false, true, true, 1);
 }
 test("spotTimeoutFirst", () => assert.equal(spotTimeoutFirst(), "timeout"));
 
@@ -104,7 +118,7 @@ test("spotTimeoutFirst", () => assert.equal(spotTimeoutFirst(), "timeout"));
 //@ skip
 //@ ensures \result === "error"
 export function refuteTimeoutFirst(): Outcome {
-  return checkOutcome(true, true, 1);
+  return checkOutcome(false, true, true, 1);
 }
 
 // pdd_spot: beside other checks, a timed-out mutant runs again alone.

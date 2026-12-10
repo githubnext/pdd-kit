@@ -170,3 +170,8 @@ prove_correct spotOneMutantLeftOneWorker by
   have h := workerCount_spec 4 3 2
   simp at h
   omega
+
+prove_correct spotLeftRunningIsError by
+  velvet_vcgen [spotLeftRunningIsError] with (expose_names; try finish)
+  unfold Pure.spotLeftRunningIsError
+  grind

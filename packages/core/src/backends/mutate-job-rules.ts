@@ -15,16 +15,19 @@
 export type Outcome = "killed" | "survived" | "unviable" | "timeout" | "error";
 
 /**
- * The outcome of a check that `timedOut`, or ended `abnormally` (it couldn't start, or a signal ended it, so it has no
- * exit code), or else exited with `exit`.
+ * The outcome of a check that `leftRunning` processes its timeout couldn't be seen to end, which may have read the next
+ * mutant's files; else that `timedOut`, or ended `abnormally` (it couldn't start, or a signal ended it, so it has no exit
+ * code), or else exited with `exit`.
  */
-export function checkOutcome(timedOut: boolean, abnormally: boolean, exit: number): Outcome {
-  // A mutant's outcome reads its check's end: its timeout, an abnormal end or an exit of 128 or more, then 0 as survived, 125 as unviable, and any other exit as killed
-  //@ ensures timedOut ==> \result === "timeout"
-  //@ ensures (!timedOut && (abnormally || exit >= 128)) ==> \result === "error"
-  //@ ensures (!timedOut && !abnormally && exit === 0) ==> \result === "survived"
-  //@ ensures (!timedOut && !abnormally && exit === 125) ==> \result === "unviable"
-  //@ ensures (!timedOut && !abnormally && exit < 128 && exit !== 0 && exit !== 125) ==> \result === "killed"
+export function checkOutcome(leftRunning: boolean, timedOut: boolean, abnormally: boolean, exit: number): Outcome {
+  // A mutant's outcome reads its check's end: processes left running, then its timeout, an abnormal end or an exit of 128 or more, then 0 as survived, 125 as unviable, any other exit as killed
+  //@ ensures leftRunning ==> \result === "error"
+  //@ ensures (!leftRunning && timedOut) ==> \result === "timeout"
+  //@ ensures (!leftRunning && !timedOut && (abnormally || exit >= 128)) ==> \result === "error"
+  //@ ensures (!leftRunning && !timedOut && !abnormally && exit === 0) ==> \result === "survived"
+  //@ ensures (!leftRunning && !timedOut && !abnormally && exit === 125) ==> \result === "unviable"
+  //@ ensures (!leftRunning && !timedOut && !abnormally && exit < 128 && exit !== 0 && exit !== 125) ==> \result === "killed"
+  if (leftRunning) return "error";
   if (timedOut) return "timeout";
   if (abnormally || exit >= 128) return "error";
   if (exit === 0) return "survived";

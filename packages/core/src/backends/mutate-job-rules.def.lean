@@ -6,14 +6,15 @@ import «mutate-job-rules.types»
 
 set_option velvet.semantics.termination "total"
 
-method checkOutcome (timedOut : Bool) (abnormally : Bool) (exit : Int) returns (res : Outcome)
-  ensures ensures_1: (timedOut → res = Outcome.timeout : Prop)
-  ensures ensures_2: (¬(timedOut) → abnormally ∨ exit ≥ 128 → res = Outcome.error : Prop)
-  ensures ensures_3: (¬(timedOut) → ¬(abnormally) → exit = 0 → res = Outcome.survived : Prop)
-  ensures ensures_4: (¬(timedOut) → ¬(abnormally) → exit = 125 → res = Outcome.unviable : Prop)
-  ensures ensures_5: (¬(timedOut) → ¬(abnormally) → exit < 128 → exit ≠ 0 → exit ≠ 125 → res = Outcome.killed : Prop)
+method checkOutcome (leftRunning : Bool) (timedOut : Bool) (abnormally : Bool) (exit : Int) returns (res : Outcome)
+  ensures ensures_1: (leftRunning → res = Outcome.error : Prop)
+  ensures ensures_2: (¬(leftRunning) → timedOut → res = Outcome.timeout : Prop)
+  ensures ensures_3: (¬(leftRunning) → ¬(timedOut) → abnormally ∨ exit ≥ 128 → res = Outcome.error : Prop)
+  ensures ensures_4: (¬(leftRunning) → ¬(timedOut) → ¬(abnormally) → exit = 0 → res = Outcome.survived : Prop)
+  ensures ensures_5: (¬(leftRunning) → ¬(timedOut) → ¬(abnormally) → exit = 125 → res = Outcome.unviable : Prop)
+  ensures ensures_6: (¬(leftRunning) → ¬(timedOut) → ¬(abnormally) → exit < 128 → exit ≠ 0 → exit ≠ 125 → res = Outcome.killed : Prop)
   do
-    return Pure.checkOutcome timedOut abnormally exit
+    return Pure.checkOutcome leftRunning timedOut abnormally exit
 
 method settledOutcome (outcome : Outcome) returns (res : Bool)
   ensures ensures_1: (res ↔ outcome = Outcome.killed ∨ outcome = Outcome.survived ∨ outcome = Outcome.unviable : Prop)

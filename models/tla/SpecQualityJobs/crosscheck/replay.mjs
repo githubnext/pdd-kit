@@ -119,7 +119,8 @@ async function mutate(world, run) {
   for (const line of lines) {
     const [at, kind, tree, id, attempt] = line.split(" ");
     if (kind === "cancel") log.push({ k: "cancel", late: late(Number(at)) });
-    else log.push({ k: attempt === "1" ? "start" : "rerun", w: Number(tree.replace("tree-", "")), p: ids.indexOf(id), late: late(Number(at)) });
+    // A worker whose check left processes running goes on in tree-<w>-<k>: the worker is the number after "tree-".
+    else log.push({ k: attempt === "1" ? "start" : "rerun", w: Number(/^tree-(\d+)(?:-\d+)?$/.exec(tree)?.[1]), p: ids.indexOf(id), late: late(Number(at)) });
   }
   const report = existsSync(out) ? JSON.parse(readFileSync(out, "utf8")) : undefined;
   if (report !== undefined && (code === 0 || code === 130)) {

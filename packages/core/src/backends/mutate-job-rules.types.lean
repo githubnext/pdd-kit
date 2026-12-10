@@ -20,20 +20,23 @@ deriving Repr, Inhabited, DecidableEq
 
 namespace Pure
 
-def checkOutcome (timedOut : Bool) (abnormally : Bool) (exit : Int) : Outcome :=
-  if timedOut then
-    Outcome.timeout
+def checkOutcome (leftRunning : Bool) (timedOut : Bool) (abnormally : Bool) (exit : Int) : Outcome :=
+  if leftRunning then
+    Outcome.error
   else
-    if abnormally ∨ exit ≥ 128 then
-      Outcome.error
+    if timedOut then
+      Outcome.timeout
     else
-      if exit = 0 then
-        Outcome.survived
+      if abnormally ∨ exit ≥ 128 then
+        Outcome.error
       else
-        if exit = 125 then
-          Outcome.unviable
+        if exit = 0 then
+          Outcome.survived
         else
-          Outcome.killed
+          if exit = 125 then
+            Outcome.unviable
+          else
+            Outcome.killed
 
 def settledOutcome (outcome : Outcome) : Bool :=
   outcome = Outcome.killed ∨ outcome = Outcome.survived ∨ outcome = Outcome.unviable

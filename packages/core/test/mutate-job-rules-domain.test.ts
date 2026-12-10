@@ -13,9 +13,9 @@ const outcomes: Outcome[] = ["killed", "survived", "unviable", "timeout", "error
 const exits = [0, 1, 2, 124, 125, 126, 127, 128, 137, 143, 255, 256, 3221225477, 2 ** 32 - 1, Number.MAX_SAFE_INTEGER];
 
 test("checkOutcome gives the outcome the old reading of a check's end gave", () => {
-  for (const timedOut of [false, true]) for (const errored of [false, true]) for (const exit of [...exits, null]) {
-    const old = timedOut ? "timeout" : errored || exit === null || exit >= 128 ? "error" : exit === 0 ? "survived" : exit === 125 ? "unviable" : "killed";
-    assert.equal(checkOutcome(timedOut, errored || exit === null, exit ?? 0), old, JSON.stringify([timedOut, errored, exit]));
+  for (const leftRunning of [false, true]) for (const timedOut of [false, true]) for (const errored of [false, true]) for (const exit of [...exits, null]) {
+    const old = leftRunning ? "error" : timedOut ? "timeout" : errored || exit === null || exit >= 128 ? "error" : exit === 0 ? "survived" : exit === 125 ? "unviable" : "killed";
+    assert.equal(checkOutcome(leftRunning, timedOut, errored || exit === null, exit ?? 0), old, JSON.stringify([leftRunning, timedOut, errored, exit]));
   }
 });
 

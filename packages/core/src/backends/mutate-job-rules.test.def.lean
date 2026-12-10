@@ -41,6 +41,11 @@ method spotExit127Kills  returns (res : Outcome)
   do
     return Pure.spotExit127Kills
 
+method spotLeftRunningIsError  returns (res : Outcome)
+  ensures ensures_1: (res = Outcome.error : Prop)
+  do
+    return Pure.spotLeftRunningIsError
+
 method spotTimeoutFirst  returns (res : Outcome)
   ensures ensures_1: (res = Outcome.timeout : Prop)
   do
