@@ -767,7 +767,20 @@ jobs:
           if (!inside(home, morph)) stop("lsc would load ts-morph from " + morph + ", outside the folder");
           process.stdout.write(entry);'\'')" || exit 1
           lsc() { node "$lsc_entry" "$@"; }
-          git ls-files '\''*.def.lean'\'' | while read -r generated; do source="${generated%.def.lean}.ts"; [ ! -f "$source" ] || lsc gen --backend=lean "$source"; done
+          lean_base() {
+            lean_name="$(grep -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' "$1" 2>/dev/null | head -n 1)"
+            if [ -n "$lean_name" ]; then printf '\''%s/%s\n'\'' "$(dirname "$1")" "${lean_name#//@ lean-module }"; else printf '\''%s\n'\'' "${1%.ts}"; fi
+          }
+          lean_unit() {
+            lean_want="$(basename "$1" .def.lean)"
+            for lean_ts in "${1%.def.lean}.ts" "$(dirname "$1")"/*.ts; do
+              [ -f "$lean_ts" ] || continue
+              lean_b="$(lean_base "$lean_ts")"
+              [ "${lean_b##*/}" != "$lean_want" ] || { printf '\''%s\n'\'' "$lean_ts"; return 0; }
+            done
+            printf '\''%s\n'\'' "${1%.def.lean}.ts"
+          }
+          git ls-files '\''*.def.lean'\'' | while read -r generated; do source="$(lean_unit "$generated")"; [ ! -f "$source" ] || lsc gen --backend=lean "$source"; done
           git diff --exit-code -- '\''*.types.lean'\'' '\''*.def.lean'\'''
 
       - name: 'Build every committed unit''s modules in its package''s Lake package'
@@ -819,14 +832,27 @@ jobs:
             if [ ! -e "$dir/lakefile.lean" ] && [ ! -e "$dir/lakefile.toml" ] && { [ -e "$top/verified/lemmascript/lakefile.lean" ] || [ -e "$top/verified/lemmascript/lakefile.toml" ]; }; then dir="$top/verified/lemmascript"; fi
             printf '\''%s\n'\'' "$dir"
           }
+          lean_base() {
+            lean_name="$(grep -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' "$1" 2>/dev/null | head -n 1)"
+            if [ -n "$lean_name" ]; then printf '\''%s/%s\n'\'' "$(dirname "$1")" "${lean_name#//@ lean-module }"; else printf '\''%s\n'\'' "${1%.ts}"; fi
+          }
+          lean_unit() {
+            lean_want="$(basename "$1" .def.lean)"
+            for lean_ts in "${1%.def.lean}.ts" "$(dirname "$1")"/*.ts; do
+              [ -f "$lean_ts" ] || continue
+              lean_b="$(lean_base "$lean_ts")"
+              [ "${lean_b##*/}" != "$lean_want" ] || { printf '\''%s\n'\'' "$lean_ts"; return 0; }
+            done
+            printf '\''%s\n'\'' "${1%.def.lean}.ts"
+          }
           top="$(pwd)"
           status=0
-          for pkg in $(for g in $(git ls-files '\''*.def.lean'\''); do lake_package "${g%.def.lean}.ts"; done | sort -u); do
+          for pkg in $(for g in $(git ls-files '\''*.def.lean'\''); do lake_package "$(lean_unit "$g")"; done | sort -u); do
             mods=""
             for g in $(git ls-files '\''*.def.lean'\''); do
-              f="${g%.def.lean}.ts"
+              f="$(lean_unit "$g")"
               [ "$(lake_package "$f")" = "$pkg" ] || continue
-              b="${f%.*}"
+              b="$(lean_base "$f")"
               for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods +«$(basename "$b").${part}»"; done
             done
             echo "== $pkg"
@@ -891,8 +917,21 @@ jobs:
             if [ ! -e "$dir/lakefile.lean" ] && [ ! -e "$dir/lakefile.toml" ] && { [ -e "$top/verified/lemmascript/lakefile.lean" ] || [ -e "$top/verified/lemmascript/lakefile.toml" ]; }; then dir="$top/verified/lemmascript"; fi
             printf '\''%s\n'\'' "$dir"
           }
+          lean_base() {
+            lean_name="$(grep -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' "$1" 2>/dev/null | head -n 1)"
+            if [ -n "$lean_name" ]; then printf '\''%s/%s\n'\'' "$(dirname "$1")" "${lean_name#//@ lean-module }"; else printf '\''%s\n'\'' "${1%.ts}"; fi
+          }
+          lean_unit() {
+            lean_want="$(basename "$1" .def.lean)"
+            for lean_ts in "${1%.def.lean}.ts" "$(dirname "$1")"/*.ts; do
+              [ -f "$lean_ts" ] || continue
+              lean_b="$(lean_base "$lean_ts")"
+              [ "${lean_b##*/}" != "$lean_want" ] || { printf '\''%s\n'\'' "$lean_ts"; return 0; }
+            done
+            printf '\''%s\n'\'' "${1%.def.lean}.ts"
+          }
           set --
-          for g in $(git ls-files '\''*.def.lean'\''); do f="${g%.def.lean}.ts"; [ ! -f "$f" ] || set -- "$@" "$f"; done
+          for g in $(git ls-files '\''*.def.lean'\''); do f="$(lean_unit "$g")"; [ ! -f "$f" ] || set -- "$@" "$f"; done
           for f in "$@"; do (cd "$(lake_package "$f")"
           named="$(system_run sed -n '\''1s/[[:space:]]*$//p'\'' lean-toolchain 2>/dev/null || :)"
           [ "$named" = leanprover/lean4:v4.34.0 ] || { here="$(pwd | system_run tr -d '\''[:cntrl:]'\'')"; if printf '\''%s\n'\'' "$named" | system_run grep -Eqx '\''leanprover/lean4:v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'\''; then printf '\''%s\n'\'' "$here/lean-toolchain names $named, not leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn'\''t run and downloaded nothing: name leanprover/lean4:v4.34.0 there" >&2; else printf '\''%s\n'\'' "$here/lean-toolchain doesn'\''t name leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn'\''t run and downloaded nothing: name leanprover/lean4:v4.34.0 there" >&2; fi; exit 1; }

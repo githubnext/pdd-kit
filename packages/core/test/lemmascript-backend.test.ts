@@ -18,7 +18,8 @@ import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
 import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
 import { absolutePathLines } from "../src/backends/path-program.ts";
-import { lakePackageFunction, lemmascript, lemmascriptCheckoutLines } from "../src/backends/lemmascript/index.ts";
+import { lakePackageFunction, leanBaseFunctions, lemmascript, lemmascriptCheckoutLines } from "../src/backends/lemmascript/index.ts";
+import { leanBase, leanFile, leanModule } from "../src/backends/lemmascript/lean-modules.ts";
 import { lscInstallCommand, lscInstallLines, lscPin, pinnedLsc, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { toolsHome } from "../src/backends/install.ts";
@@ -930,7 +931,7 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
 
     assert.match(ls.ci.steps[0]!.run.argv[2]!, /git diff --exit-code -- '\*\.types\.lean' '\*\.def\.lean'/);
     assert.match(ls.ci.steps[1]!.run.argv[2]!, /grep -Eq "declaration uses \.\?sorry"/);
-    assert.match(ls.ci.steps[1]!.run.argv[2]!, /for pkg in \$\(for g in \$\(git ls-files '\*\.def\.lean'\); do lake_package "\$\{g%\.def\.lean\}\.ts"; done \| sort -u\); do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nout="\$\("\$LAKE" build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
+    assert.match(ls.ci.steps[1]!.run.argv[2]!, /for pkg in \$\(for g in \$\(git ls-files '\*\.def\.lean'\); do lake_package "\$\(lean_unit "\$g"\)"; done \| sort -u\); do[\s\S]*\( cd "\$pkg"\nnamed=[^\n]*\n[^\n]*lean-toolchain names[^\n]*\nout="\$\("\$LAKE" build \$mods 2>&1\)"/, "CI builds every committed unit's modules, wherever its TypeScript lives, in its package's Lake package");
     assert.ok(ls.ci.steps.every(step => !step.run.argv.join(" ").includes("pdd-kit ")), "CI needs no pdd-kit command");
     assert.deepEqual(ls.translators[0]!.run(unit(), "out").argv, ["lsc", "gen", "--backend=lean", "src/clamp.ts"]);
 });
@@ -1486,6 +1487,36 @@ test("LemmaScript's check step checks the refuted SPOTs of the unit's files and 
     const unchecked = await step.run(root, env, AbortSignal.timeout(60_000));
     assert.equal(unchecked.exitCode, 125, unchecked.output);
     assert.match(unchecked.output, /^PROBLEM {4}src\/clamp\.test\.ts has no Lake package \(no lakefile beside its package\.json\), so its refuted SPOTs can't be checked$/m);
+});
+
+test("a unit's Lean files are named as lsc names them, after the first //@ lean-module <name> anywhere in its text, else after the file without .ts, by leanBase and by the steps' lean_base alike; lean_unit finds the TypeScript file a committed .def.lean is named for", { skip: skipWithoutShell }, async () => {
+    const dir = temporary("pdd-kit-lean-names-");
+    try {
+        const cases: [string, string, string][] = [
+            ["plain.ts", "export function f(): number { return 1; }\n", "plain"],
+            ["named.ts", "//@ lean-module renamed\nexport function f(): number { return 1; }\n", "renamed"],
+            ["inside.ts", "export const s = \"//@ lean-module fromstring\";\n//@ lean-module second\n", "fromstring"],
+            ["dots.ts", "//@ lean-module ..\n", ".."],
+            ["module.mts", "export function f(): number { return 1; }\n", "module.mts"],
+            ["bare.ts", "//@ lean-module\n// lean-module other\n", "bare"],
+        ];
+        await mkdir(join(dir, "src"));
+        for (const [name, text] of cases) await writeFile(join(dir, "src", name), text);
+        const shell = (call: string) => execFileSync("sh", ["-c", [...leanBaseFunctions, call].join("\n")], { cwd: dir, encoding: "utf8" }).trim();
+        for (const [name, text, expected] of cases) {
+            const base = leanBase(join(dir, "src", name), text);
+            assert.deepEqual(base, { dir: join(dir, "src"), name: expected }, name);
+            assert.equal(leanFile(base, "proof"), join(dir, "src", `${expected}.proof.lean`), name);
+            assert.equal(leanModule(base, "def"), `«${expected}.def»`, name);
+            assert.equal(shell(`lean_base src/${name}`), `src/${expected}`, `lean_base names ${name}'s files as leanBase does`);
+        }
+        assert.equal(shell("lean_unit src/plain.def.lean"), "src/plain.ts");
+        assert.equal(shell("lean_unit src/renamed.def.lean"), "src/named.ts", "the file whose //@ lean-module names the .def.lean");
+        assert.equal(shell("lean_unit src/named.def.lean"), "src/named.ts", "no file is named for it: the name it would have without one");
+        assert.equal(shell("lean_unit src/...def.lean"), "src/dots.ts");
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
 });
 
 const checkout = process.env.PDD_KIT_LEMMASCRIPT_CHECKOUT;
@@ -2429,6 +2460,40 @@ test("real LemmaScript: prove ends with the trust gate, which passes an //@ exte
         assert.match(cheats.out, /^SKIP {7}src\/pddlie\.ts:1 {2}\/\/@ skip leaves skipped out of what lsc verifies/m);
         assert.match(cheats.out, /^LEAN {7}«pddlie\.spec» axiom falsehood: /m);
         assert.match(cheats.out, /^LEAN {7}«pddlie\.proof» theorem lie\.spec: it depends on an axiom lsc didn't write for an extern: falsehood$/m);
+    } finally {
+        await rm(cwd, { recursive: true, force: true });
+    }
+});
+
+test("real LemmaScript: a unit whose files name their Lean modules with //@ lean-module proves, its refuted SPOT is refuted, and the CI steps regenerate, build and gate it, all under the names lsc gives the modules", { skip: real, timeout: 1_800_000 }, async () => {
+    const code = ["//@ lean-module pddrenamed", "//@ ensures \\result === x + 1", "export function inc(x: number): number {", "  return x + 1;", "}", ""].join("\n");
+    const spots = [
+        "import { inc } from \"./pddnamed\";", "//@ lean-module pddnamedspots", "",
+        "// pdd_spot: three comes back as four", "//@ ensures \\result === 4", "export function four(): number {", "  return inc(3);", "}", "",
+        "// pdd_refute: four_is_five", "//@ skip", "//@ ensures \\result === 5", "export function five(): number {", "  return inc(3);", "}", "",
+    ].join("\n");
+    const cwd = await fixture(["pddrenamed.types", "pddrenamed.def", "pddrenamed.proof", "pddnamedspots.types", "pddnamedspots.def", "pddnamedspots.proof"], {
+        "pddnamed.ts": code,
+        "pddrenamed.proof.lean": "import «pddrenamed.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct inc by\n  velvet_vcgen [inc] with (expose_names; try finish)\n  all_goals (simp_all [Pure.inc])\n",
+        "pddnamed.test.ts": spots,
+        "pddnamedspots.proof.lean": "import «pddnamedspots.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct four by\n  velvet_vcgen [four] with (expose_names; try finish)\n  all_goals (simp only [Pure.four]; have := inc_spec 3; omega)\n",
+    });
+    try {
+        execFileSync("git", ["init", "-q", cwd]);
+        execFileSync("git", ["add", "-A"], { cwd });
+        const run = (command: { argv: readonly string[] }) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        const proved = await run(ls.commands.prove(unit({ name: "pddnamed", source: "src/pddnamed.ts::inc", files: ["src/pddnamed.ts"] })));
+        assert.equal(proved.code, 0, proved.out);
+        assert.match(proved.out, /^proved {5}inc {2}src\/pddnamed\.ts {2}«pddrenamed\.proof» proves inc\.spec/m);
+        assert.match(proved.out, /^proved {5}four {2}src\/pddnamed\.test\.ts {2}«pddnamedspots\.proof» proves four\.spec/m);
+        assert.match(proved.out, /^refuted {4}five {2}src\/pddnamed\.test\.ts:13 /m);
+        assert.match(proved.out, /\ntrust account: justified\n/);
+        execFileSync("git", ["add", "-A"], { cwd });
+        for (const step of ls.ci.steps) {
+            const ran = await run(step.run);
+            assert.equal(ran.code, 0, `${step.name}: ${ran.out}`);
+            if (step.run.argv.join(" ").includes("trust-gate.mjs")) assert.match(ran.out, /^proved {5}inc {2}src\/pddnamed\.ts /m, "the CI gate finds the unit by its renamed .def.lean");
+        }
     } finally {
         await rm(cwd, { recursive: true, force: true });
     }

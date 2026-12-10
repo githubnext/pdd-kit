@@ -193,12 +193,35 @@ const checkouts: Command = {
 const smoke = "//@ ensures \\result === x + 1\nexport function smoke(x: number): number {\n  return x + 1;\n}\n";
 
 /**
+ * Shell functions that name a unit's Lean files as lsc does, the twin of `leanBase` (lean-modules.ts):
+ * `lean_base <file.ts>` prints `<folder>/<name>`, where name is the first `//@ lean-module <name>` anywhere in the file's
+ * text, or else the file's name without a final `.ts`; `lean_unit <x.def.lean>` prints the TypeScript file beside it
+ * whose `lean_base` names it (`<x>.ts` first), or `<x>.ts` when none does.
+ */
+export const leanBaseFunctions = [
+  "lean_base() {",
+  `  lean_name="$(grep -o -e '//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*' "$1" 2>/dev/null | head -n 1)"`,
+  `  if [ -n "$lean_name" ]; then printf '%s/%s\\n' "$(dirname "$1")" "\${lean_name#//@ lean-module }"; else printf '%s\\n' "\${1%.ts}"; fi`,
+  "}",
+  "lean_unit() {",
+  '  lean_want="$(basename "$1" .def.lean)"',
+  '  for lean_ts in "${1%.def.lean}.ts" "$(dirname "$1")"/*.ts; do',
+  '    [ -f "$lean_ts" ] || continue',
+  '    lean_b="$(lean_base "$lean_ts")"',
+  `    [ "\${lean_b##*/}" != "$lean_want" ] || { printf '%s\\n' "$lean_ts"; return 0; }`,
+  "  done",
+  `  printf '%s\\n' "\${1%.def.lean}.ts"`,
+  "}",
+];
+
+/**
  * Shell lines that add to `$mods` a Lake module target, `+«<name>.<part>»`, for each Lean file lsc and the prover keep
- * beside the TypeScript file `$f`: the generated types and def, and the hand-written spec and proof. lsc's module names
- * are the file names, flat, so the package finds them wherever the TypeScript lives.
+ * beside the TypeScript file `$f`: the generated types and def, and the hand-written spec and proof, named as lsc names
+ * them (see `lean_base`). lsc's module names are the file names, flat, so the package finds them wherever the
+ * TypeScript lives.
  */
 const addModules = [
-  'b="${f%.*}"',
+  'b="$(lean_base "$f")"',
   'for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods +«$(basename "$b").${part}»"; done',
 ];
 
@@ -274,6 +297,7 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
       ...pinnedLeanLines(),
       'here="$(pwd)"',
       ...lakePackageFunction,
+      ...leanBaseFunctions,
       `pkg="$(lake_package ${shellQuote(files[0] ?? ".")})"`,
       'mods=""',
       "set --",
@@ -353,7 +377,8 @@ const regenerate: Command = {
     "set -eu",
     ...absolutePathLines,
     ...pinnedLscLines,
-    "git ls-files '*.def.lean' | while read -r generated; do source=\"${generated%.def.lean}.ts\"; [ ! -f \"$source\" ] || lsc gen --backend=lean \"$source\"; done",
+    ...leanBaseFunctions,
+    "git ls-files '*.def.lean' | while read -r generated; do source=\"$(lean_unit \"$generated\")\"; [ ! -f \"$source\" ] || lsc gen --backend=lean \"$source\"; done",
     "git diff --exit-code -- '*.types.lean' '*.def.lean'",
   ].join("\n")],
 };
@@ -363,12 +388,13 @@ const buildStrict: Command = {
     ...absolutePathLines,
     ...pinnedLeanLines(),
     ...lakePackageFunction,
+    ...leanBaseFunctions,
     "top=\"$(pwd)\"",
     "status=0",
-    "for pkg in $(for g in $(git ls-files '*.def.lean'); do lake_package \"${g%.def.lean}.ts\"; done | sort -u); do",
+    "for pkg in $(for g in $(git ls-files '*.def.lean'); do lake_package \"$(lean_unit \"$g\")\"; done | sort -u); do",
     '  mods=""',
     "  for g in $(git ls-files '*.def.lean'); do",
-    '    f="${g%.def.lean}.ts"',
+    '    f="$(lean_unit "$g")"',
     '    [ "$(lake_package "$f")" = "$pkg" ] || continue',
     ...addModules.map(line => `    ${line}`),
     "  done",
@@ -388,8 +414,9 @@ const trustGateStep: Command = {
     ...absolutePathLines,
     ...pinnedLeanLines(),
     ...lakePackageFunction,
+    ...leanBaseFunctions,
     "set --",
-    "for g in $(git ls-files '*.def.lean'); do f=\"${g%.def.lean}.ts\"; [ ! -f \"$f\" ] || set -- \"$@\" \"$f\"; done",
+    "for g in $(git ls-files '*.def.lean'); do f=\"$(lean_unit \"$g\")\"; [ ! -f \"$f\" ] || set -- \"$@\" \"$f\"; done",
     `for f in "$@"; do (${['cd "$(lake_package "$f")"', ...pinnedLeanPackageLines()].join("\n")}\n); done`,
     `[ "$#" = 0 ] || node ${trustGateFolder}/${trustGateFile} lemmascript --audit ${trustGateFolder}/${auditProgramFile} "$@"`,
   ].join("\n")],
