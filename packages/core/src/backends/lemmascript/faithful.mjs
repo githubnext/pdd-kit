@@ -990,9 +990,11 @@ function computedAsInt(context, node) {
   }
   const nat = natNames(context, node);
   if (hasIntLeaf(context, root, nat, 0)) return true;
-  // Lean elaborates the arithmetic at the integer it is expected to give: a number function's return, or an argument
-  // for a number parameter of a function of the file that no `//@ type … nat` line types.
+  // Lean elaborates the arithmetic at the integer it is expected to give: a number function's return, a bound of a
+  // string's slice (JSString.slice takes integers), or an argument for a number parameter of a function of the file
+  // that no `//@ type … nat` line types.
   const parent = root.parent;
+  if (ts.isCallExpression(parent) && parent.arguments.includes(root) && ts.isPropertyAccessExpression(parent.expression) && parent.expression.name.text === "slice" && context.is.string(parent.expression.expression)) return true;
   if (ts.isReturnStatement(parent)) {
     const fn = context.functionOf(parent);
     return !!fn && ts.isFunctionDeclaration(fn) && context.is.number(parent.expression) && !natAliasOf(context, fn.type) && !annotationLines(ts, fn, context.source, "type").some(text => /^\\result\s+nat\b/.test(text));
@@ -1112,7 +1114,9 @@ function methodCall(context, call) {
     if (fresh && name === "pop" && !(declaration.parent.flags & ts.NodeFlags.Const)) return `pops \`${receiver.getText(context.source)}\`, a let, which may hold another array by then: pop only a \`const\` the function binds to \`[]\``;
     if (!fresh) return `changes \`${receiver.getText(context.source)}\` with \`${name}\`, which isn't an array, Map or Set the function makes itself: lsc's Lean changes a copy, so every other name for it keeps the old value. Change only a \`const\` or \`let\` the function binds to \`[]\`, \`new Map()\` or \`new Set()\``;
   }
-  if (name === "slice") for (const bound of call.arguments) if (!inRange(context, bound, undefined)) return `slices at \`${bound.getText(context.source)}\`, which nothing shows is at least 0: lsc's Lean counts a negative bound as 0, and JavaScript counts it back from the end. Guard it, or compute a bound that can't be negative`;
+  // A string's slice is JSString.slice, which counts a negative bound back from the end and keeps every bound inside
+  // the string, as JavaScript does; an array's is Array.extract, whose bounds are natural numbers.
+  if (name === "slice" && table === arrayMethods) for (const bound of call.arguments) if (!inRange(context, bound, undefined)) return `slices an array at \`${bound.getText(context.source)}\`, which nothing shows is at least 0: lsc's Lean counts a negative bound as 0, and JavaScript counts it back from the end. Guard it, or compute a bound that can't be negative`;
   if (name === "includes" || name === "indexOf") for (const argument of call.arguments) if (!is.primitive(argument)) return `looks for \`${argument.getText(context.source)}\`, which isn't a number, string or boolean`;
   // lsc's Lean compares a Map's keys and a Set's elements by value, and JavaScript by reference past the primitives.
   if (table === mapMethods || table === setMethods) if (call.arguments[0] && !is.primitive(call.arguments[0])) return `keys a Map or Set by \`${call.arguments[0].getText(context.source)}\`, which isn't a number, string or boolean: lsc's Lean compares it by value, and JavaScript by reference`;
