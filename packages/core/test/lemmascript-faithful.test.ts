@@ -95,6 +95,10 @@ test("every differential family is inside the subset, and runs enough calls for 
  * The LemmaScript units of this repository the subset doesn't admit yet, each with how many of its nodes it refuses.
  * supports() refuses with the subset once this is empty; until then the list only shrinks: a unit with more problems
  * than it lists, or one it doesn't list, fails, and so does a count higher than the unit has now.
+ *
+ * A unit already here only goes down. A new unit enters with the checker's exact count only when an open subset row
+ * (LF-C1 to LF-C9, each a construct family the subset will admit with evidence) covers every refusal, and the pull
+ * request names those rows. pendingRows names each entry's rows, and a test holds every entry to having them.
  */
 const pending: Record<string, number> = {
     "packages/core/src/backends/install-lock-rules.ts": 1,
@@ -137,6 +141,61 @@ const pending: Record<string, number> = {
     "packages/core/src/workflows/lib/mutant-rules.ts": 7,
     "packages/core/src/workflows/lib/rust-lex-rules.ts": 6,
 };
+
+/**
+ * The open subset rows each pending unit's refusals wait on: LF-C1 slices at computed bounds, LF-C2 element reads whose
+ * bound the check can't read, LF-C3 natural-number names, LF-C4 break and continue, LF-C5 names bound twice, LF-C6
+ * bigints, LF-C7 filter, map and library calls, LF-C8 one-off rewrites. (Every refusal pendingClauses counts waits on
+ * LF-C9, clause reads.)
+ */
+const pendingRows: Record<string, readonly string[]> = {
+    "packages/core/src/backends/install-lock-rules.ts": ["LF-C3"],
+    "packages/core/src/backends/lean-kit/marker-rules.ts": ["LF-C1"],
+    "packages/core/src/backends/lean-kit/toolchain-rules.ts": ["LF-C1", "LF-C2", "LF-C4"],
+    "packages/core/src/backends/lemmascript/drift-rules.ts": ["LF-C1", "LF-C3"],
+    "packages/core/src/backends/lemmascript/import-rules.ts": ["LF-C1", "LF-C3"],
+    "packages/core/src/backends/lemmascript/ts-marker-rules.ts": ["LF-C1", "LF-C3"],
+    "packages/core/src/backends/option-rules.test.ts": ["LF-C2"],
+    "packages/core/src/backends/option-rules.ts": ["LF-C1", "LF-C2", "LF-C3"],
+    "packages/core/src/backends/path-folders.ts": ["LF-C1", "LF-C4", "LF-C7"],
+    "packages/core/src/backends/tla/tla-backend-rules.ts": ["LF-C1", "LF-C2"],
+    "packages/core/src/backends/tla/tlc-config-rules.ts": ["LF-C1", "LF-C2", "LF-C3", "LF-C4"],
+    "packages/core/src/backends/trust-kit/gate-file-rules.ts": ["LF-C1", "LF-C3", "LF-C4"],
+    "packages/core/src/backends/trust-kit/site-rules.ts": ["LF-C1", "LF-C3"],
+    "packages/core/src/backends/unit-rules.ts": ["LF-C1", "LF-C2", "LF-C3"],
+    "packages/core/src/backends/verus/ascii-rules.ts": ["LF-C2", "LF-C3", "LF-C7"],
+    "packages/core/src/backends/verus/attribute-rules.ts": ["LF-C1", "LF-C3"],
+    "packages/core/src/backends/verus/expand-rules.ts": ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"],
+    "packages/core/src/backends/verus/rust-text-rules.test.ts": ["LF-C2"],
+    "packages/core/src/backends/verus/rust-text-rules.ts": ["LF-C1", "LF-C2", "LF-C3"],
+    "packages/core/src/backends/verus/scaffold-rules.ts": ["LF-C1", "LF-C2", "LF-C3"],
+    "packages/core/src/backends/verus/verus-result-rules.ts": ["LF-C3", "LF-C4"],
+    "packages/core/src/backends/verus/vir-rules.ts": ["LF-C3"],
+    "packages/core/src/plans/commit-link-rules.ts": ["LF-C1", "LF-C3"],
+    "packages/core/src/plans/contract-name-rules.ts": ["LF-C1", "LF-C3", "LF-C7"],
+    "packages/core/src/plans/outline-rules.ts": ["LF-C1", "LF-C3", "LF-C7"],
+    "packages/core/src/plans/plan-verdict-rules.test.ts": ["LF-C2"],
+    "packages/core/src/plans/promise-rules.test.ts": ["LF-C2"],
+    "packages/core/src/plans/promise-rules.ts": ["LF-C1", "LF-C2"],
+    "packages/core/src/plans/scenario-rules.ts": ["LF-C1"],
+    "packages/core/src/readers/nm-line.ts": ["LF-C3"],
+    "packages/core/src/release-rules.ts": ["LF-C1", "LF-C2"],
+    "packages/core/src/tools/byte-rules.test.ts": ["LF-C6"],
+    "packages/core/src/tools/byte-rules.ts": ["LF-C6"],
+    "packages/core/src/workflows/lib/c-lex-rules.ts": ["LF-C1", "LF-C2", "LF-C3"],
+    "packages/core/src/workflows/lib/mask-rules.ts": ["LF-C1", "LF-C2", "LF-C3", "LF-C7"],
+    "packages/core/src/workflows/lib/mutant-rules.test.ts": ["LF-C2"],
+    "packages/core/src/workflows/lib/mutant-rules.ts": ["LF-C2", "LF-C7"],
+    "packages/core/src/workflows/lib/rust-lex-rules.ts": ["LF-C1", "LF-C3"],
+};
+
+test("every pending unit names the open subset rows its refusals wait on, so none joins the list without one", () => {
+    assert.deepEqual(Object.keys(pendingRows).sort(), Object.keys(pending).sort());
+    for (const [unit, rows] of Object.entries(pendingRows)) {
+        assert.ok(rows.length > 0, `${unit} names no row`);
+        for (const row of rows) assert.match(row, /^LF-C[1-8]$/, `${unit} names ${row}, which is no open code row`);
+    }
+});
 
 test("every LemmaScript unit of this repository is inside the faithful subset, or waits on a listed rewrite", () => {
     const files: string[] = [];
