@@ -48,7 +48,7 @@ export function operatorFirsts(operators: string[], keys: number[]): number[] {
       //@ invariant seen ==> exists(m: nat, m < k && operators[firsts[m]] === operators[i])
       //@ invariant !seen ==> forall(m: nat, m < k ==> operators[firsts[m]] !== operators[i])
       //@ decreases firsts.length - k
-      if (operators[firsts[k]!] === operators[i]) seen = true;
+      if (operators[Math.trunc(firsts[k]!)] === operators[i]) seen = true;
     }
     if (!seen) {
       let best = i;
@@ -75,45 +75,25 @@ export function sortedByKey(byKey: number[], keys: number[]): boolean {
   //@ ensures \result ==> forall(k: nat, k < byKey.length ==> 0 <= byKey[k] && byKey[k] < keys.length)
   //@ ensures \result ==> forall(i: nat, i < keys.length ==> i in byKey)
   //@ ensures \result ==> forall(a: nat, forall(b: nat, a < b && b < byKey.length ==> keys[byKey[a]] < keys[byKey[b]] || (keys[byKey[a]] === keys[byKey[b]] && byKey[a] < byKey[b])))
-  //@ type i nat
   //@ type k nat
-  //@ type checked nat
-  const listed: boolean[] = [];
-  for (let i = 0; i < keys.length; i++) {
-    //@ invariant i <= keys.length
-    //@ invariant listed.length === i
-    //@ invariant forall(x: nat, x < i ==> !listed[x])
-    //@ decreases keys.length - i
-    listed.push(false);
-  }
+  // As many entries as indices, each an index, each after the one before it: then no index repeats, so each appears.
   let ok = byKey.length === keys.length;
   for (let k = 0; k < byKey.length; k++) {
     //@ invariant k <= byKey.length
-    //@ invariant listed.length === keys.length
     //@ invariant ok ==> byKey.length === keys.length
-    //@ invariant ok ==> forall(m: nat, m < k ==> 0 <= byKey[m] && byKey[m] < keys.length && listed[byKey[m]])
-    //@ invariant ok ==> forall(x: nat, x < keys.length && listed[x] ==> x in byKey)
+    //@ invariant ok ==> forall(m: nat, m < k ==> 0 <= byKey[m] && byKey[m] < keys.length)
     //@ invariant ok ==> forall(a: nat, forall(b: nat, a < b && b < k ==> keys[byKey[a]] < keys[byKey[b]] || (keys[byKey[a]] === keys[byKey[b]] && byKey[a] < byKey[b])))
     //@ decreases byKey.length - k
-    const at = byKey[k]!;
-    if (at < 0 || at >= keys.length) {
+    // Math.trunc keeps each index a number, which can't name an object's own member; an entry it changes isn't an index.
+    const at = Math.trunc(byKey[k]!);
+    if (at !== byKey[k] || at < 0 || at >= keys.length) {
       ok = false;
-    } else {
-      if (ok && k > 0) {
-        const before = byKey[k - 1]!;
-        if (!(keys[before]! < keys[at]! || (keys[before]! === keys[at]! && before < at))) ok = false;
-      }
-      listed[at] = true;
+    } else if (ok && k > 0) {
+      const before = Math.trunc(byKey[k - 1]!);
+      if (!(keys[before]! < keys[at]! || (keys[before]! === keys[at]! && before < at))) ok = false;
     }
   }
-  let covered = true;
-  for (let checked = 0; checked < keys.length; checked++) {
-    //@ invariant checked <= keys.length
-    //@ invariant covered ==> forall(x: nat, x < checked ==> listed[x])
-    //@ decreases keys.length - checked
-    if (!listed[checked]!) covered = false;
-  }
-  return ok && covered;
+  return ok;
 }
 
 /**
@@ -141,7 +121,7 @@ export function restByInsertion(firsts: number[], keys: number[]): number[] {
     //@ decreases keys.length - i
     if (!firsts.includes(i)) {
       let at = 0;
-      while (at < rest.length && keys[rest[at]!]! <= keys[i]!) {
+      while (at < rest.length && keys[Math.trunc(rest[at]!)]! <= keys[i]!) {
         //@ invariant at <= rest.length
         //@ invariant forall(p: nat, p < at ==> keys[rest[p]] <= keys[i])
         //@ decreases rest.length - at
@@ -209,26 +189,16 @@ export function sampledIndices(order: number[], max: number): number[] {
   //@ ensures order.length <= max ==> forall(i: nat, i < order.length ==> i in \result)
   //@ ensures order.length > max ==> forall(k: nat, k < \result.length ==> exists(j: nat, j < order.length && j < max && order[j] === \result[k]))
   //@ ensures order.length > max ==> forall(j: nat, j < order.length && j < max && 0 <= order[j] && order[j] < order.length ==> order[j] in \result)
-  //@ type filled nat
   //@ type j nat
   //@ type i nat
-  const inHead: boolean[] = [];
-  for (let filled = 0; filled < order.length; filled++) {
-    //@ invariant filled <= order.length
-    //@ invariant inHead.length === filled
-    //@ invariant forall(x: nat, x < filled ==> !inHead[x])
-    //@ decreases order.length - filled
-    inHead.push(false);
-  }
+  const head: number[] = [];
   for (let j = 0; j < order.length && j + 1 <= max; j++) {
     //@ invariant j <= order.length
     //@ invariant j === 0 || j <= max
-    //@ invariant inHead.length === order.length
-    //@ invariant forall(x: nat, x < order.length && inHead[x] ==> exists(q: nat, q < j && order[q] === x))
-    //@ invariant forall(q: nat, q < j && 0 <= order[q] && order[q] < order.length ==> inHead[order[q]])
+    //@ invariant head.length === j
+    //@ invariant forall(k: nat, k < j ==> head[k] === order[k])
     //@ decreases order.length - j
-    const at = order[j]!;
-    if (0 <= at && at < order.length) inHead[at] = true;
+    head.push(order[j]!);
   }
   const picked: number[] = [];
   for (let i = 0; i < order.length; i++) {
@@ -239,7 +209,7 @@ export function sampledIndices(order: number[], max: number): number[] {
     //@ invariant order.length > max ==> forall(k: nat, k < picked.length ==> exists(q: nat, q < order.length && q < max && order[q] === picked[k]))
     //@ invariant order.length > max ==> forall(q: nat, q < order.length && q < max && 0 <= order[q] && order[q] < i ==> order[q] in picked)
     //@ decreases order.length - i
-    if (order.length <= max || inHead[i]!) picked.push(i);
+    if (order.length <= max || head.includes(i)) picked.push(i);
   }
   return picked;
 }

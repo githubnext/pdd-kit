@@ -4,15 +4,35 @@ set_option velvet.semantics.termination "total"
 
 namespace MutantRulesProof
 
-theorem toList_slice (s : String) (a b : Int) :
+/-- JS's slice with in-range-or-beyond nonnegative bounds, as characters: drop the start, take up to the end. -/
+theorem toList_slice (s : String) (a b : Int) (ha : 0 ≤ a) (hb : 0 ≤ b) :
     (JSString.slice s a b).toList = (s.toList.drop a.toNat).take (b.toNat - a.toNat) := by
-  simp [JSString.slice]
+  obtain ⟨A, rfl⟩ := Int.eq_ofNat_of_zero_le ha
+  obtain ⟨B, rfl⟩ := Int.eq_ofNat_of_zero_le hb
+  have hA0 : ¬ ((A : Int) < 0) := by omega
+  have hB0 : ¬ ((B : Int) < 0) := by omega
+  have hL : s.toList.length = s.length := String.length_toList
+  unfold JSString.slice
+  simp only [hA0, hB0, ↓reduceIte, Int.toNat_natCast, String.toList_ofList]
+  have eA : (min (s.length : Int) (A : Int)).toNat = min s.length A := by omega
+  have eB : (min (s.length : Int) (B : Int)).toNat = min s.length B := by omega
+  rw [eA, eB]
+  by_cases hAl : A ≤ s.length
+  · rw [show min s.length A = A from Nat.min_eq_right hAl]
+    by_cases hBl : B ≤ s.length
+    · rw [show min s.length B = B from Nat.min_eq_right hBl]
+    · rw [show min s.length B = s.length from Nat.min_eq_left (by omega)]
+      rw [List.take_of_length_le (by simp; omega), List.take_of_length_le (by simp; omega)]
+  · rw [show min s.length A = s.length from Nat.min_eq_left (by omega)]
+    rw [List.drop_of_length_le (by omega), List.drop_of_length_le (by omega)]
+    simp
 
 /-- The text `applied` builds, as characters: the text before the span, the replacement, the text after it. -/
 theorem applied_toList (text r : String) (S E : Nat) :
     (Pure.applied text S E r).toList = text.toList.take S ++ r.toList ++ text.toList.drop E := by
-  simp only [Pure.applied, String.toList_append, toList_slice, Int.toNat_natCast, Int.toNat_zero, List.drop_zero,
-    Nat.sub_zero, ← String.length_toList]
+  simp only [Pure.applied, String.toList_append]
+  rw [toList_slice _ _ _ (le_refl 0) (Int.natCast_nonneg _), toList_slice _ _ _ (Int.natCast_nonneg _) (Int.natCast_nonneg _)]
+  simp only [Int.toNat_natCast, Int.toNat_zero, List.drop_zero, Nat.sub_zero, ← String.length_toList]
   congr 1
   apply List.take_of_length_le
   simp [List.length_drop]
@@ -40,19 +60,6 @@ theorem extract_contains_iff {α : Type} [Inhabited α] [BEq α] [LawfulBEq α] 
     rw [Array.getElem_extract]
     rw [getElem!_pos a p hpa] at hx
     simpa using hx
-
-theorem not_in_prefix {ops : Array String} {i : Nat} (h : (!(ops.extract 0 i).contains ops[i]!) = true)
-    {p : Nat} (hp : p < i) (hi : i < ops.size) : ops[p]! ≠ ops[i]! := by
-  intro heq
-  have : (ops.extract 0 i).contains ops[i]! = true := (extract_contains_iff ops i _).mpr ⟨p, hp, by omega, heq⟩
-  rw [this] at h
-  simp at h
-
-theorem in_prefix {ops : Array String} {i : Nat} (h : ¬(!(ops.extract 0 i).contains ops[i]!) = true) :
-    ∃ p < i, ops[p]! = ops[i]! := by
-  have hc : (ops.extract 0 i).contains ops[i]! = true := by simpa using h
-  obtain ⟨p, hp, _, hx⟩ := (extract_contains_iff ops i _).mp hc
-  exact ⟨p, hp, hx⟩
 
 /-! `rest` with `x` inserted at position `pos`, as restByKey builds it. -/
 
@@ -164,32 +171,6 @@ theorem seen_prefix {ops : Array String} {firsts : Array Int} {i k : Nat}
   obtain ⟨p, hp, hpe⟩ := h3 m (by omega)
   exact ⟨p, hp, hpe.trans hme⟩
 
-theorem set!_getElem!_ne {α : Type} [Inhabited α] (a : Array α) (i x : Nat) (v : α) (hne : x ≠ i) :
-    (a.set! i v)[x]! = a[x]! := by
-  simp only [Array.set!]
-  by_cases hx : x < a.size
-  · rw [getElem!_pos (a.setIfInBounds i v) x (by simp; omega), getElem!_pos a x hx]
-    exact Array.getElem_setIfInBounds_ne hx (Ne.symm hne)
-  · rw [getElem!_neg (a.setIfInBounds i v) x (by simp; omega), getElem!_neg a x hx]
-
-theorem set!_getElem!_self {α : Type} [Inhabited α] (a : Array α) (i : Nat) (v : α) (h : i < a.size) :
-    (a.set! i v)[i]! = v := by
-  simp only [Array.set!]
-  rw [getElem!_pos (a.setIfInBounds i v) i (by simp; omega)]
-  exact Array.getElem_setIfInBounds_self _
-
-theorem set!_size {α : Type} (a : Array α) (i : Nat) (v : α) : (a.set! i v).size = a.size := by
-  simp only [Array.set!, Array.size_setIfInBounds]
-
-theorem set!_true_keeps (a : Array Bool) (i x : Nat) (h : a[x]! = true) : (a.set! i true)[x]! = true := by
-  by_cases hxi : x = i
-  · subst hxi
-    by_cases hx : x < a.size
-    · rw [set!_getElem!_self _ _ _ hx]
-    · rw [getElem!_neg a x hx] at h
-      exact absurd h (by decide)
-  · rw [set!_getElem!_ne _ _ _ _ hxi]; exact h
-
 theorem lex_trans {ka kb kc a b c : Int} (h1 : ka < kb ∨ ka = kb ∧ a < b) (h2 : kb < kc ∨ kb = kc ∧ b < c) :
     ka < kc ∨ ka = kc ∧ a < c := by
   omega
@@ -200,29 +181,6 @@ theorem adj_of_not {ka kb a b : Int} (h : ¬(!(decide (ka < kb) || decide (ka = 
   by_cases hlt : ka < kb
   · exact Or.inl hlt
   · exact Or.inr (h (not_lt.mp hlt))
-
-/-- The marks sampledIndices sets are exactly the order's in-range entries before position max. -/
-theorem inHead_iff (order : Array Int) (inHead : Array Bool) (max : Int) (j : Nat) (h4 : j ≤ order.size)
-    (h5 : j = 0 ∨ (j : Int) ≤ max) (h7 : ∀ x < order.size, inHead[x]! = true → ∃ q < j, order[q]! = (x : Int))
-    (h8 : ∀ q < j, 0 ≤ order[q]! → order[q]! < (order.size : Int) → inHead[order[q]!.toNat]! = true)
-    (hd : ¬ (j < order.size ∧ (j : Int) + 1 ≤ max)) (i : Nat) (hi : i < order.size) :
-    inHead[i]! = true ↔ ∃ q < order.size, (q : Int) < max ∧ order[q]! = (i : Int) := by
-  constructor
-  · intro hl
-    obtain ⟨q, hq, he⟩ := h7 i hi hl
-    refine ⟨q, by omega, ?_, he⟩
-    rcases h5 with h | h
-    · omega
-    · omega
-  · rintro ⟨q, hq, hqm, he⟩
-    have hqj : q < j := by
-      by_cases hj : j < order.size
-      · have : ¬ ((j : Int) + 1 ≤ max) := fun h => hd ⟨hj, h⟩
-        omega
-      · omega
-    have := h8 q hqj (by omega) (by omega)
-    rw [he] at this
-    simpa using this
 
 /-- An array of distinct entries in [0, n) that lists every one of them has n entries. -/
 theorem size_of_listing (res : Array Int) (n : Nat) (h1 : ∀ k < res.size, 0 ≤ res[k]! ∧ res[k]! < n)
@@ -257,6 +215,38 @@ theorem size_of_listing (res : Array Int) (n : Nat) (h1 : ∀ k < res.size, 0 �
     simpa using this
   omega
 
+/-- n distinct entries, each in [0, n), list every index below n. -/
+theorem covers_of_distinct (a : Array Int) (n : Nat) (hsize : a.size = n)
+    (hr : ∀ k < a.size, 0 ≤ a[k]! ∧ a[k]! < n)
+    (hd : ∀ x y : Nat, x < y → y < a.size → a[x]! ≠ a[y]!) : ∀ i < n, a.contains (i : Int) = true := by
+  intro i hi
+  let f : Fin n → Fin n := fun k => ⟨(a[k.1]!).toNat, by have := hr k.1 (by omega); omega⟩
+  have hinj : Function.Injective f := by
+    intro x y hxy
+    simp only [f, Fin.mk.injEq] at hxy
+    have hx := hr x.1 (by omega)
+    have hy := hr y.1 (by omega)
+    have heq : a[x.1]! = a[y.1]! := by omega
+    by_contra hne
+    rcases lt_or_gt_of_ne (Fin.val_ne_of_ne hne) with h | h
+    · exact hd x y h (by omega) heq
+    · exact hd y x h (by omega) heq.symm
+  obtain ⟨k, hk⟩ := (Finite.injective_iff_surjective.mp hinj) ⟨i, hi⟩
+  have hv := congrArg Fin.val hk
+  simp only [f] at hv
+  have hk0 := hr k.1 (by omega)
+  exact (contains_iff_getElem! a _).mpr ⟨k.1, by omega, by omega⟩
+
+/-- Entries strictly in order by key and index are distinct. -/
+theorem distinct_of_sorted (keys a : Array Int)
+    (hs : ∀ x y : Nat, x < y → y < a.size → keys[a[x]!.toNat]! < keys[a[y]!.toNat]! ∨
+      keys[a[x]!.toNat]! = keys[a[y]!.toNat]! ∧ a[x]! < a[y]!) :
+    ∀ x y : Nat, x < y → y < a.size → a[x]! ≠ a[y]! := by
+  intro x y hxy hy heq
+  rcases hs x y hxy hy with h | ⟨_, h⟩
+  · rw [heq] at h; exact lt_irrefl _ h
+  · rw [heq] at h; exact lt_irrefl _ h
+
 end MutantRulesProof
 
 open MutantRulesProof
@@ -280,17 +270,19 @@ prove_correct applied by
     rw [hlen]
     omega
   · apply String.toList_inj.mp
-    rw [toList_slice, toList_slice, hA]
+    rw [toList_slice _ _ _ (le_refl 0) (Int.natCast_nonneg _), toList_slice _ _ _ (le_refl 0) (Int.natCast_nonneg _), hA]
     simp only [Int.toNat_natCast, Int.toNat_zero, List.drop_zero, Nat.sub_zero]
     rw [List.append_assoc, List.take_append_of_le_length (by omega)]
     simp
   · apply String.toList_inj.mp
-    rw [toList_slice, hA, show ((S : Int) + (replacement.length : Int)).toNat = S + replacement.length by omega]
+    rw [toList_slice _ _ _ (Int.natCast_nonneg _) (add_nonneg (Int.natCast_nonneg _) (Int.natCast_nonneg _)), hA,
+      show ((S : Int) + (replacement.length : Int)).toNat = S + replacement.length by omega]
     simp only [Int.toNat_natCast]
     rw [List.append_assoc, List.drop_append_of_le_length (by omega), List.drop_of_length_le (by omega)]
     simp [← hR]
   · apply String.toList_inj.mp
-    rw [toList_slice, toList_slice, hA, hlen, show ((S : Int) + (replacement.length : Int)).toNat = S + replacement.length by omega]
+    rw [toList_slice _ _ _ (add_nonneg (Int.natCast_nonneg _) (Int.natCast_nonneg _)) (Int.natCast_nonneg _), toList_slice _ _ _ (Int.natCast_nonneg _) (Int.natCast_nonneg _), hA, hlen,
+      show ((S : Int) + (replacement.length : Int)).toNat = S + replacement.length by omega]
     simp only [Int.toNat_natCast]
     have h1 : S + replacement.length + (text.length - E) - (S + replacement.length) = text.length - E := by omega
     rw [h1, List.drop_left' (by simp [List.length_append, hs, hR])]
@@ -427,54 +419,28 @@ prove_correct operatorFirsts by
 prove_correct sortedByKey by
   velvet_vcgen [sortedByKey] with expose_names
   all_goals try (first | assumption | omega | (simp; done))
-  -- Before any entry is read, no index is marked.
-  · intro _ x hx hl
-    exact absurd hl (invariant_3 x (by omega))
-  -- At the end, with both checks passed, every entry was in range and marked, every index was marked, and the entries
-  -- were in order.
-  · intro h
-    simp only [Bool.and_eq_true] at h
-    exact invariant_6 h.1
-  · intro h m hm
-    simp only [Bool.and_eq_true] at h
-    obtain ⟨h0, h1, _⟩ := invariant_7 h.1 m (by omega)
-    exact ⟨h0, h1⟩
-  · intro h x hx
-    simp only [Bool.and_eq_true] at h
-    exact invariant_8 h.1 x hx (invariant_11 h.2 x (by omega))
-  · intro h a b hab hb
-    simp only [Bool.and_eq_true] at h
-    exact invariant_9 h.1 a b hab (by omega)
-  -- The coverage check reads one more marked index.
-  · intro hc x hx
-    by_cases hxc : x < checked
-    · exact invariant_11 hc x hxc
-    · obtain rfl : x = checked := by omega
-      simpa using if_cond
-  -- Marking entry k's index keeps the marks to entries' indices, and entry k follows entry k - 1 in order.
-  · rw [set!_size]; exact invariant_5
-  · rw [set!_size]; exact invariant_5
+  -- At the end, with the check passed, every entry is an index and the entries are in order, so no index repeats;
+  -- with as many entries as indices, every index appears.
+  · intro hok m hm
+    exact invariant_3 hok m (by omega)
+  · intro hok
+    exact covers_of_distinct byKey keys.size (invariant_2 hok) (fun m hm => invariant_3 hok m (by omega))
+      (distinct_of_sorted keys byKey (fun x y hxy hy => invariant_4 hok x y hxy (by omega)))
+  · intro hok a b hab hb
+    exact invariant_4 hok a b hab (by omega)
+  -- Entry k is an index, and comes after entry k - 1.
   · intro hok m hm
     have hr : 0 ≤ byKey[k]! ∧ byKey[k]! < (keys.size : Int) := by
-      simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, not_lt, not_le] at if_cond
+      simp only [ne_eq, eq_self_iff_true, not_true_eq_false, decide_false, Bool.false_or, Bool.or_eq_true,
+        decide_eq_true_eq, not_or, not_lt, not_le] at if_cond
       exact ⟨if_cond.1, if_cond.2⟩
     by_cases hmk : m < k
-    · obtain ⟨h0, h1, h2⟩ := invariant_7 hok m hmk
-      exact ⟨h0, h1, set!_true_keeps _ _ _ h2⟩
+    · exact invariant_3 hok m hmk
     · obtain rfl : m = k := by omega
-      exact ⟨hr.1, hr.2, set!_getElem!_self _ _ _ (by rw [invariant_5]; omega)⟩
-  · intro hok x hx hl
-    have hr : 0 ≤ byKey[k]! ∧ byKey[k]! < (keys.size : Int) := by
-      simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, not_lt, not_le] at if_cond
-      exact ⟨if_cond.1, if_cond.2⟩
-    by_cases hxe : x = byKey[k]!.toNat
-    · have hv : byKey[k]! = (x : Int) := by omega
-      exact (contains_iff_getElem! byKey _).mpr ⟨k, h_loop, hv⟩
-    · rw [set!_getElem!_ne _ _ _ _ hxe] at hl
-      exact invariant_8 hok x hx hl
+      exact hr
   · intro hok a b hab hb
     by_cases hbk : b < k
-    · exact invariant_9 hok a b hab hbk
+    · exact invariant_4 hok a b hab hbk
     · obtain rfl : b = k := by omega
       have hadj : keys[byKey[b - 1]!.toNat]! < keys[byKey[b]!.toNat]! ∨
           keys[byKey[b - 1]!.toNat]! = keys[byKey[b]!.toNat]! ∧ byKey[b - 1]! < byKey[b]! := by
@@ -483,29 +449,19 @@ prove_correct sortedByKey by
           | (exfalso; simp [hok] at if_cond_1; omega)
       by_cases ha : a = b - 1
       · rw [ha]; exact hadj
-      · exact lex_trans (invariant_9 hok a (b - 1) (by omega) (by omega)) hadj
-  · rw [set!_size]; exact invariant_5
+      · exact lex_trans (invariant_4 hok a (b - 1) (by omega) (by omega)) hadj
   · intro hok m hm
     have hr : 0 ≤ byKey[k]! ∧ byKey[k]! < (keys.size : Int) := by
-      simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, not_lt, not_le] at if_cond
+      simp only [ne_eq, eq_self_iff_true, not_true_eq_false, decide_false, Bool.false_or, Bool.or_eq_true,
+        decide_eq_true_eq, not_or, not_lt, not_le] at if_cond
       exact ⟨if_cond.1, if_cond.2⟩
     by_cases hmk : m < k
-    · obtain ⟨h0, h1, h2⟩ := invariant_7 hok m hmk
-      exact ⟨h0, h1, set!_true_keeps _ _ _ h2⟩
+    · exact invariant_3 hok m hmk
     · obtain rfl : m = k := by omega
-      exact ⟨hr.1, hr.2, set!_getElem!_self _ _ _ (by rw [invariant_5]; omega)⟩
-  · intro hok x hx hl
-    have hr : 0 ≤ byKey[k]! ∧ byKey[k]! < (keys.size : Int) := by
-      simp only [Bool.or_eq_true, decide_eq_true_eq, not_or, not_lt, not_le] at if_cond
-      exact ⟨if_cond.1, if_cond.2⟩
-    by_cases hxe : x = byKey[k]!.toNat
-    · have hv : byKey[k]! = (x : Int) := by omega
-      exact (contains_iff_getElem! byKey _).mpr ⟨k, h_loop, hv⟩
-    · rw [set!_getElem!_ne _ _ _ _ hxe] at hl
-      exact invariant_8 hok x hx hl
+      exact hr
   · intro hok a b hab hb
     by_cases hbk : b < k
-    · exact invariant_9 hok a b hab hbk
+    · exact invariant_4 hok a b hab hbk
     · obtain rfl : b = k := by omega
       have hadj : keys[byKey[b - 1]!.toNat]! < keys[byKey[b]!.toNat]! ∨
           keys[byKey[b - 1]!.toNat]! = keys[byKey[b]!.toNat]! ∧ byKey[b - 1]! < byKey[b]! := by
@@ -514,16 +470,7 @@ prove_correct sortedByKey by
           | (exfalso; simp [hok] at if_cond_1; omega)
       by_cases ha : a = b - 1
       · rw [ha]; exact hadj
-      · exact lex_trans (invariant_9 hok a (b - 1) (by omega) (by omega)) hadj
-  -- The marks start all false.
-  · simp [invariant_2]
-  · intro x hx
-    by_cases hxi : x < i
-    · rw [push_getElem!_lt _ _ (by omega : x < listed.size)]
-      exact invariant_3 x hxi
-    · obtain rfl : x = i := by omega
-      rw [← invariant_2, push_getElem!_size]
-      decide
+      · exact lex_trans (invariant_4 hok a (b - 1) (by omega) (by omega)) hadj
 
 prove_correct restByInsertion by
   velvet_vcgen [restByInsertion] with expose_names
@@ -778,22 +725,19 @@ prove_correct keyOrder by
 prove_correct sampledIndices by
   velvet_vcgen [sampledIndices] with expose_names
   all_goals try (first | assumption | omega | (simp; done))
-  -- Before the head is read, no index is marked.
-  · intro x hx hl
-    exact absurd hl (invariant_3 x (by omega))
   -- At the end every index below order.length has been read.
   · obtain rfl : i = order.size := by omega
-    exact invariant_10
+    exact invariant_6
   · intro hc p hp
-    exact invariant_12 hc p (by omega)
+    exact invariant_8 hc p (by omega)
   · obtain rfl : i = order.size := by omega
-    exact invariant_14
+    exact invariant_10
   -- Picking index i keeps the picks increasing indices read so far.
   · intro k hk
     simp only [Array.size_push] at hk
     by_cases hks : k < picked.size
     · rw [push_getElem!_lt _ _ hks]
-      obtain ⟨h0, h1⟩ := invariant_10 k hks
+      obtain ⟨h0, h1⟩ := invariant_6 k hks
       exact ⟨h0, lt_trans h1 (by exact_mod_cast Nat.lt_succ_self i)⟩
     · obtain rfl : k = picked.size := by omega
       rw [push_getElem!_size]
@@ -802,14 +746,14 @@ prove_correct sampledIndices by
     simp only [Array.size_push] at hb
     by_cases hbs : b < picked.size
     · rw [push_getElem!_lt _ _ (by omega : a < picked.size), push_getElem!_lt _ _ hbs]
-      exact invariant_11 a b hab hbs
+      exact invariant_7 a b hab hbs
     · obtain rfl : b = picked.size := by omega
       rw [push_getElem!_lt _ _ hab, push_getElem!_size]
-      exact (invariant_10 a hab).2
+      exact (invariant_6 a hab).2
   · intro hc p hp
     rw [push_contains_iff]
     by_cases hpi : p < i
-    · exact Or.inl (invariant_12 hc p hpi)
+    · exact Or.inl (invariant_8 hc p hpi)
     · right
       obtain rfl : p = i := by omega
       rfl
@@ -818,25 +762,25 @@ prove_correct sampledIndices by
     simp only [Array.size_push] at hk
     by_cases hks : k < picked.size
     · rw [push_getElem!_lt _ _ hks]
-      exact invariant_13 hc k hks
+      exact invariant_9 hc k hks
     · obtain rfl : k = picked.size := by omega
       rw [push_getElem!_size]
-      have hin : inHead[i]! = true := by
+      have hin : head.contains (i : Int) = true := by
         have hnot : ¬ ((order.size : Int) ≤ max) := not_le.mpr hc
         simpa [hnot] using if_cond
-      have hd : ¬ (j < order.size ∧ (j : Int) + 1 ≤ max) := by simpa using h_done_with_1
-      exact (inHead_iff order inHead max j invariant_4 invariant_5 invariant_7 invariant_8 hd i (by omega)).mp hin
+      have hd : ¬ (j < order.size ∧ (j : Int) + 1 ≤ max) := by simpa using h_done_with
+      exact (head_contains_iff order head max j invariant_1 invariant_2 invariant_3 invariant_4 hd _).mp hin
   · intro hc j' hj hjm h0 hlt
     rw [push_contains_iff]
     by_cases hji : order[j']! < (i : Int)
-    · exact Or.inl (invariant_14 hc j' hj hjm h0 hji)
+    · exact Or.inl (invariant_10 hc j' hj hjm h0 hji)
     · right
       have h1 : order[j']! < (i : Int) + 1 := by exact_mod_cast hlt
       change _ = ((i : Nat) : Int)
       omega
   -- An index left out is one the head doesn't list.
   · intro k hk
-    obtain ⟨h0, h1⟩ := invariant_10 k hk
+    obtain ⟨h0, h1⟩ := invariant_6 k hk
     exact ⟨h0, lt_trans h1 (by exact_mod_cast Nat.lt_succ_self i)⟩
   · intro hc
     have : decide ((order.size : Int) ≤ max) = true := by simpa using hc
@@ -844,15 +788,15 @@ prove_correct sampledIndices by
     simp at if_cond
   · intro hc j' hj hjm h0 hlt
     by_cases hji : order[j']! < (i : Int)
-    · exact invariant_14 hc j' hj hjm h0 hji
+    · exact invariant_10 hc j' hj hjm h0 hji
     · have h1 : order[j']! < (i : Int) + 1 := by exact_mod_cast hlt
-      have hd : ¬ (j < order.size ∧ (j : Int) + 1 ≤ max) := by simpa using h_done_with_1
-      have hin : inHead[i]! = true :=
-        (inHead_iff order inHead max j invariant_4 invariant_5 invariant_7 invariant_8 hd i (by omega)).mpr
+      have hd : ¬ (j < order.size ∧ (j : Int) + 1 ≤ max) := by simpa using h_done_with
+      have hin : head.contains (i : Int) = true :=
+        (head_contains_iff order head max j invariant_1 invariant_2 invariant_3 invariant_4 hd _).mpr
           ⟨j', hj, hjm, by omega⟩
       rw [hin] at if_cond
       simp at if_cond
-  -- The head marks the order's entries one by one while j + 1 <= max.
+  -- The head takes the order's entries one by one while j + 1 <= max.
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
     omega
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
@@ -861,48 +805,10 @@ prove_correct sampledIndices by
     right
     push_cast
     exact h_loop.2
-  · rw [set!_size]
-    exact invariant_6
-  · intro x hx hl
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond
-    by_cases hxe : x = order[j]!.toNat
-    · have h := Int.toNat_of_nonneg if_cond.1
-      rw [← hxe] at h
-      exact ⟨j, by omega, h.symm⟩
-    · rw [set!_getElem!_ne _ _ _ _ hxe] at hl
-      obtain ⟨q, hq, he⟩ := invariant_7 x hx hl
-      exact ⟨q, by omega, he⟩
-  · intro q hq h0 hlt
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond
-    by_cases hqj : q < j
-    · exact set!_true_keeps _ _ _ (invariant_8 q hqj h0 hlt)
-    · obtain rfl : q = j := by omega
-      have hlt' : order[q]! < (order.size : Int) := hlt
-      exact set!_getElem!_self _ _ _ (by rw [invariant_6]; omega)
-  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
-    omega
-  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
-    omega
-  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
-    right
-    push_cast
-    exact h_loop.2
-  -- An entry out of range marks nothing.
-  · intro x hx hl
-    obtain ⟨q, hq, he⟩ := invariant_7 x hx hl
-    exact ⟨q, by omega, he⟩
-  · intro q hq h0 hlt
-    by_cases hqj : q < j
-    · exact invariant_8 q hqj h0 hlt
-    · obtain rfl : q = j := by omega
-      simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, not_lt] at if_cond
-      exact absurd (if_cond h0) (not_le.mpr hlt)
-  -- The marks start all false.
-  · simp [invariant_2]
-  · intro x hx
-    by_cases hxi : x < filled
-    · rw [push_getElem!_lt _ _ (by omega : x < inHead.size)]
-      exact invariant_3 x hxi
-    · obtain rfl : x = filled := by omega
-      rw [← invariant_2, push_getElem!_size]
-      decide
+  · simp [invariant_3]
+  · intro k hk
+    by_cases hkj : k < j
+    · rw [push_getElem!_lt _ _ (by omega : k < head.size)]
+      exact invariant_4 k hkj
+    · obtain rfl : k = j := by omega
+      rw [← invariant_3, push_getElem!_size]

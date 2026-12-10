@@ -4,9 +4,28 @@ set_option velvet.semantics.termination "total"
 
 namespace MutantRulesTestProof
 
-theorem toList_slice (s : String) (a b : Int) :
+/-- JS's slice with in-range-or-beyond nonnegative bounds, as characters: drop the start, take up to the end. -/
+theorem toList_slice (s : String) (a b : Int) (ha : 0 ≤ a) (hb : 0 ≤ b) :
     (JSString.slice s a b).toList = (s.toList.drop a.toNat).take (b.toNat - a.toNat) := by
-  simp [JSString.slice]
+  obtain ⟨A, rfl⟩ := Int.eq_ofNat_of_zero_le ha
+  obtain ⟨B, rfl⟩ := Int.eq_ofNat_of_zero_le hb
+  have hA0 : ¬ ((A : Int) < 0) := by omega
+  have hB0 : ¬ ((B : Int) < 0) := by omega
+  have hL : s.toList.length = s.length := String.length_toList
+  unfold JSString.slice
+  simp only [hA0, hB0, ↓reduceIte, Int.toNat_natCast, String.toList_ofList]
+  have eA : (min (s.length : Int) (A : Int)).toNat = min s.length A := by omega
+  have eB : (min (s.length : Int) (B : Int)).toNat = min s.length B := by omega
+  rw [eA, eB]
+  by_cases hAl : A ≤ s.length
+  · rw [show min s.length A = A from Nat.min_eq_right hAl]
+    by_cases hBl : B ≤ s.length
+    · rw [show min s.length B = B from Nat.min_eq_right hBl]
+    · rw [show min s.length B = s.length from Nat.min_eq_left (by omega)]
+      rw [List.take_of_length_le (by simp; omega), List.take_of_length_le (by simp; omega)]
+  · rw [show min s.length A = s.length from Nat.min_eq_left (by omega)]
+    rw [List.drop_of_length_le (by omega), List.drop_of_length_le (by omega)]
+    simp
 
 /-- The four clauses of applied's contract fix its result: the text before the span, the replacement, the text after. -/
 theorem applied_toList (text r : String) (S E : Nat) (h1 : S ≤ E) (h2 : E ≤ text.length) :
@@ -18,13 +37,15 @@ theorem applied_toList (text r : String) (S E : Nat) (h1 : S ≤ E) (h2 : E ≤ 
   have hL : res.toList.length = S + r.length + (text.length - E) := by
     rw [String.length_toList]; omega
   have p1 := congrArg String.toList hpre
-  rw [toList_slice, toList_slice] at p1
+  rw [toList_slice _ _ _ (le_refl 0) (Int.natCast_nonneg _), toList_slice _ _ _ (le_refl 0) (Int.natCast_nonneg _)] at p1
   simp only [Int.toNat_zero, Int.toNat_natCast, List.drop_zero, Nat.sub_zero] at p1
   have p2 := congrArg String.toList hmid
-  rw [toList_slice, show ((S : Int) + (r.length : Int)).toNat = S + r.length by omega] at p2
+  rw [toList_slice _ _ _ (Int.natCast_nonneg _) (add_nonneg (Int.natCast_nonneg _) (Int.natCast_nonneg _)),
+    show ((S : Int) + (r.length : Int)).toNat = S + r.length by omega] at p2
   simp only [Int.toNat_natCast, Nat.add_sub_cancel_left] at p2
   have p3 := congrArg String.toList hpost
-  rw [toList_slice, toList_slice, show ((S : Int) + (r.length : Int)).toNat = S + r.length by omega] at p3
+  rw [toList_slice _ _ _ (add_nonneg (Int.natCast_nonneg _) (Int.natCast_nonneg _)) (Int.natCast_nonneg _), toList_slice _ _ _ (Int.natCast_nonneg _) (Int.natCast_nonneg _),
+    show ((S : Int) + (r.length : Int)).toNat = S + r.length by omega] at p3
   simp only [Int.toNat_natCast] at p3
   rw [List.take_of_length_le (by simp; omega), List.take_of_length_le (by simp; omega)] at p3
   calc res.toList = res.toList.take S ++ ((res.toList.drop S).take r.length ++ (res.toList.drop S).drop r.length) := by

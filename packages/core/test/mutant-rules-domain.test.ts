@@ -155,6 +155,11 @@ test("sampledIndices keeps its contract for whole-number max, and a fraction, Na
     for (const max of [0.5, 1.5, count - 0.5, count + 0.5, -0.5, Number.MIN_VALUE, 1 - Number.EPSILON]) {
       assert.deepEqual(sampledIndices(order, max), sampledIndices(order, Math.floor(max)), `${at} ${max}`);
     }
+    const fractional = order.map((value, index) => (index % 2 === 0 ? value + 0.5 : value));
+    const outOfRange = order.map((value, index) => (index % 2 === 0 ? -1 : value));
+    for (const max of [0, 1, count - 1]) {
+      assert.deepEqual(sampledIndices(fractional, max), sampledIndices(outOfRange, max), `${at} ${max}: a fraction in the order is no index`);
+    }
     assert.deepEqual(sampledIndices(order, Number.NaN), [], at);
     assert.deepEqual(sampledIndices(order, -Infinity), [], at);
     assert.deepEqual(sampledIndices(order, Infinity), indices(order.length), at);

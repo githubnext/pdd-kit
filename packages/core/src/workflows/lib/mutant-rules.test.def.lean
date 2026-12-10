@@ -9,54 +9,54 @@ set_option velvet.semantics.termination "total"
 method spotSwapReplacesSpan  returns (res : String)
   ensures ensures_1: (res = "x > 3" : Prop)
   do
-    return Pure.spotSwapReplacesSpan 
+    return Pure.spotSwapReplacesSpan
 
 method spotDropRemovesSpan  returns (res : String)
   ensures ensures_1: (res = "a" : Prop)
   do
-    return Pure.spotDropRemovesSpan 
+    return Pure.spotDropRemovesSpan
 
 method spotTieOutOfOrderUnsorted  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotTieOutOfOrderUnsorted 
+    return Pure.spotTieOutOfOrderUnsorted
 
 method spotMissingIndexUnsorted  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotMissingIndexUnsorted 
+    return Pure.spotMissingIndexUnsorted
 
 method spotFirstHasSmallestKey  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)
   do
-    return Pure.spotFirstHasSmallestKey 
+    return Pure.spotFirstHasSmallestKey
 
 method spotEqualKeysTakeEarlier  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    return Pure.spotEqualKeysTakeEarlier 
+    return Pure.spotEqualKeysTakeEarlier
 
 method spotRestBySmallerKey  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)
   do
-    return Pure.spotRestBySmallerKey 
+    return Pure.spotRestBySmallerKey
 
 method spotRestEqualKeysInFileOrder  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    return Pure.spotRestEqualKeysInFileOrder 
+    return Pure.spotRestEqualKeysInFileOrder
 
 method spotFirstTwoDiffer  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    return Pure.spotFirstTwoDiffer 
+    return Pure.spotFirstTwoDiffer
 
 method spotSampleTakesOrderHead  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)
   do
-    return Pure.spotSampleTakesOrderHead 
+    return Pure.spotSampleTakesOrderHead
 
 method spotSampleTakesAll  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)
   do
-    return Pure.spotSampleTakesAll 
+    return Pure.spotSampleTakesAll
