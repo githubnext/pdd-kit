@@ -303,6 +303,7 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("export function f(lines: string[], start: number): number {", "  //@ type start nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! !== \"[\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]!.length > 0;", "  }", "  return k;", "}"),
         ],
         refuses: [
+            [lines("//@ type nat", "type Index = number;", "export function f(start: Index, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
             // The other way round: a function type's parameter of an array type doesn't make a record's length a length.
             [lines("export interface R {", "  length: number;", "}", "export function f(unused: (r: number[]) => number, xs: number[], r: R): number {", "  //@ requires r.length < xs.length", "  return xs[r.length]!;", "}"), "element-read"],
             [lines("export function f(xs: number[]): number {", "  //@ requires xs.length === 0", "  //@ ensures \\result === 0", "  return xs[3]!;", "}"), "element-read"],
@@ -516,6 +517,10 @@ export const regressionRows: Record<string, Row> = {
     "a let of a natural-number alias given 0 - 1": {
         source: lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  let at: Index = 0;", "  at = 0 - 1;", "  return at + x;", "}"),
         call: ["f", [0]], atPin: "diverges", refusedBy: "assignment",
+    },
+    "a parameter of a natural-number alias that a //@ type line makes an integer, read as an index": {
+        source: lines("//@ type nat", "type Index = number;", "export function f(start: Index, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"),
+        call: ["f", [-1, [7]]], atPin: "diverges", refusedBy: "element-read",
     },
     "an element read out of range": {
         source: lines("export function f(xs: number[]): number {", "  return xs[3]!;", "}"),

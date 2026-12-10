@@ -452,7 +452,7 @@ function factsAt(context, fn, node, query) {
   const ownAliases = [];
   const walkOwn = at => {
     if (at !== fn && (ts.isArrowFunction(at) || ts.isFunctionExpression(at) || ts.isFunctionDeclaration(at))) return;
-    if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natAliasOf(context, at.type)) ownAliases.push(at.name.text);
+    if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natTyped(context, fn, at.name.text, at.type)) ownAliases.push(at.name.text);
     ts.forEachChild(at, walkOwn);
   };
   walkOwn(fn);
@@ -1231,12 +1231,26 @@ function natNames(context, node) {
   return new Set(fn ? [...annotationLines(ts, fn, source, "type").map(text => /^(\S+)\s+nat\b/.exec(text)?.[1]).filter(name => name !== undefined), ...aliasNames(context, fn)] : []);
 }
 
-/** The parameters and bindings of `fn`, its own and its inner functions', that a `//@ type nat` alias types, the file's or an import's. */
+/**
+ * Whether lsc's Lean gives `name` of `fn` (a parameter, a binding, or `\\result`) a natural-number type: its `//@ type`
+ * line when `fn` has one for it, which lsc reads first, and otherwise `type`, a `//@ type nat` alias (or not).
+ */
+function natTyped(context, fn, name, type) {
+  const { ts } = context;
+  const line = annotationLines(ts, fn, fn.getSourceFile(), "type").map(text => /^(\S+)\s+(.*)$/.exec(text)).find(match => match?.[1] === name);
+  if (line) return /^nat\b(?!\s*\[)/.test(line[2]);
+  return natAliasOf(context, type) !== undefined;
+}
+
+/**
+ * The parameters and bindings of `fn`, its own and its inner functions', that a `//@ type nat` alias types, the file's or
+ * an import's, unless a `//@ type` line of `fn` types them otherwise.
+ */
 function aliasNames(context, fn) {
   const { ts } = context;
   const found = [];
   const walk = at => {
-    if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natAliasOf(context, at.type)) found.push(at.name.text);
+    if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natTyped(context, fn, at.name.text, at.type)) found.push(at.name.text);
     ts.forEachChild(at, walk);
   };
   walk(fn);
@@ -1299,7 +1313,7 @@ function computedAsInt(context, node) {
   const parent = root.parent;
   if (ts.isReturnStatement(parent)) {
     const fn = context.functionOf(parent);
-    return !!fn && ts.isFunctionDeclaration(fn) && context.is.integer(parent.expression) && !natAliasOf(context, fn.type) && !annotationLines(ts, fn, context.source, "type").some(text => /^\\result\s+nat\b/.test(text));
+    return !!fn && ts.isFunctionDeclaration(fn) && context.is.integer(parent.expression) && !natTyped(context, fn, "\\result", fn.type);
   }
   if (ts.isCallExpression(parent) && parent.arguments.includes(root) && ts.isIdentifier(parent.expression)) {
     // The function called, through an import of it when it is one.
@@ -1307,7 +1321,7 @@ function computedAsInt(context, node) {
     if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = context.checker.getAliasedSymbol(symbol);
     const callee = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
     const parameter = callee && ts.isFunctionDeclaration(callee) ? callee.parameters[parent.arguments.indexOf(root)] : undefined;
-    return !!parameter && ts.isIdentifier(parameter.name) && context.is.integer(parameter.name) && !natAliasOf(context, parameter.type) && !annotationLines(ts, callee, callee.getSourceFile(), "type").some(text => new RegExp(`^${parameter.name.text}\\s+nat\\b`).test(text));
+    return !!parameter && ts.isIdentifier(parameter.name) && context.is.integer(parameter.name) && !natTyped(context, callee, parameter.name.text, parameter.type);
   }
   return false;
 }
@@ -1338,7 +1352,7 @@ function isIntLeaf(context, node, nat, depth) {
   if (ts.isCallExpression(node)) {
     if (ts.isPropertyAccessExpression(node.expression)) return node.expression.name.text === "indexOf";
     const callee = context.declarationOf(node.expression);
-    return !!callee && ts.isFunctionDeclaration(callee) && callee.getSourceFile() === context.source && !natAliasOf(context, callee.type) && !annotationLines(ts, callee, context.source, "type").some(text => /^\\result\s+nat\b/.test(text));
+    return !!callee && ts.isFunctionDeclaration(callee) && callee.getSourceFile() === context.source && !natTyped(context, callee, "\\result", callee.type);
   }
   if (!ts.isIdentifier(node) || nat.has(node.text)) return false;
   const declaration = context.declarationOf(node);
