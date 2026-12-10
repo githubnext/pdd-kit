@@ -2,19 +2,63 @@
 // msys2-sources.mjs (Windows).
 
 /**
- * Whether a package's licenses ask the release to carry its source beside the binary: some license is the LGPL or the
- * GPL with no other choice in its expression, and not GCC's runtime library exception. Each license is an SPDX
- * expression as conda-forge and MSYS2 record them; MSYS2's "spdx:" prefix is dropped, and a "documentation:" license
- * covers only documentation, which the package doesn't ship.
+ * Whether a package's licenses ask the release to carry its source beside the binary: some license, read as an SPDX
+ * expression (AND binds tighter than OR), can't be met without a GPL-family license (GPL, LGPL or AGPL, SPDX or the
+ * loose names conda-forge sometimes records, such as "LGPLv2.1"). GCC's runtime library exception frees what it covers.
+ * MSYS2's "spdx:" prefix is dropped, and a "documentation:" license covers only documentation, which the package
+ * doesn't ship. A license that is missing, empty or not well formed fails closed: it asks for the source.
  */
 export function needsSource(licenses) {
   return licenses.some(license => {
+    if (typeof license !== "string" || license.trim() === "") return true;
     if (license.startsWith("documentation:")) return false;
-    return license
-      .replace(/^spdx:/, "")
-      .split(/\s+OR\s+/)
-      .every(choice => /\bL?GPL-/.test(choice.replace(/\bGPL-[0-9.]+(-only|-or-later)?\s+WITH\s+GCC-exception-[0-9.]+/g, "")));
+    try {
+      return copyleft(license.replace(/^spdx:/, ""));
+    } catch {
+      return true;
+    }
   });
+}
+
+/** Whether the expression can't be met without a GPL-family license; it throws on unbalanced parentheses. */
+function copyleft(expression) {
+  let text = expression.trim();
+  while (text.startsWith("(") && closing(text, 0) === text.length - 1) text = text.slice(1, -1).trim();
+  const choices = topLevel(text, "OR");
+  if (choices.length > 1) return choices.every(copyleft);
+  const parts = topLevel(text, "AND");
+  if (parts.length > 1) return parts.some(copyleft);
+  if (/\bWITH\s+GCC-exception\b/i.test(text)) return false;
+  return /GPL/i.test(text);
+}
+
+/** The index of the parenthesis that closes the one at `open`. */
+function closing(text, open) {
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "(") depth++;
+    else if (text[i] === ")" && --depth === 0) return i;
+  }
+  throw new Error(`unbalanced parentheses in ${text}`);
+}
+
+/** `text` split at each `operator` outside parentheses. */
+function topLevel(text, operator) {
+  const pieces = [];
+  const at = new RegExp(`^\\s${operator}\\s`, "i");
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === "(") depth++;
+    else if (text[i] === ")" && --depth < 0) throw new Error(`unbalanced parentheses in ${text}`);
+    else if (depth === 0 && at.test(text.slice(i, i + operator.length + 2))) {
+      pieces.push(text.slice(from, i));
+      from = i + operator.length + 2;
+    }
+  }
+  if (depth !== 0) throw new Error(`unbalanced parentheses in ${text}`);
+  pieces.push(text.slice(from));
+  return pieces;
 }
 
 /**

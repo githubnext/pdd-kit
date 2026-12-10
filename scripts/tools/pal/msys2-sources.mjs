@@ -12,7 +12,12 @@ const [stage, sourcesJson] = process.argv.slice(2);
 const sources = JSON.parse(sourcesJson);
 const packages = new Map();
 for (const line of readFileSync(0, "utf8").split("\n").filter(Boolean)) {
-  const [dll, name, version, licenses] = line.split("\t");
+  const columns = line.split("\t");
+  if (columns.length !== 4 || columns.some(column => column === "")) {
+    process.stderr.write(`msys2-sources.mjs: expected <DLL>\\t<package>\\t<version>\\t<licenses>, read: ${line}\n`);
+    process.exit(1);
+  }
+  const [dll, name, version, licenses] = columns;
   const known = packages.get(name) ?? { name, version, licenses: licenses.split("|"), files: [] };
   known.files.push(dll);
   packages.set(name, known);

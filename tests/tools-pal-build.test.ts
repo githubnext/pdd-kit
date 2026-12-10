@@ -123,6 +123,16 @@ test("a bundled library needs its source in the release when its license is the 
   assert.equal(needsSource(["Apache-2.0 WITH LLVM-exception"]), false);
   assert.equal(needsSource(["spdx:MIT AND BSD-3-Clause"]), false);
   assert.equal(needsSource(["documentation:spdx:GPL-3.0-or-later"]), false);
+  // Loose names and full SPDX expressions: AND binds tighter than OR, and parentheses group.
+  for (const license of ["LGPL", "LGPLv2.1", "LGPL 2.1", "GPLv3", "AGPL-3.0-only", "(MIT OR BSD-3-Clause) AND LGPL-2.1-or-later"]) {
+    assert.equal(needsSource([license]), true, license);
+  }
+  assert.equal(needsSource(["(MIT OR LGPL-2.1-only)"]), false);
+  assert.equal(needsSource(["MIT OR (LGPL-2.1-only AND Zlib)"]), false);
+  // What can't be read asks for the source.
+  assert.equal(needsSource(["(MIT OR LGPL-2.1-only"]), true);
+  assert.equal(needsSource([""]), true);
+  assert.equal(needsSource([undefined as unknown as string]), true);
 });
 
 // PAL's Windows package bundles DLLs from MSYS2, which keeps no pinned install: the source the release carries must be
@@ -150,6 +160,10 @@ test("the Windows build names the pinned MSYS2 source of each LGPL DLL it bundle
   const older = run([{ ...source, version: "1.19-1" }]);
   assert.equal(older.status, 1);
   assert.match(older.stderr, /MSYS2 installed mingw-w64-ucrt-x86_64-libiconv 1\.19\.1-1, and the source the release carries is for 1\.19-1/);
+
+  const truncated = spawnSync(process.execPath, [script, stage, JSON.stringify([source])], { input: "bin/libiconv-2.dll\tmingw-w64-ucrt-x86_64-libiconv\n", encoding: "utf8" });
+  assert.equal(truncated.status, 1);
+  assert.match(truncated.stderr, /expected <DLL>\\t<package>\\t<version>\\t<licenses>, read: bin\/libiconv-2\.dll/);
 
   const none = run([]);
   assert.equal(none.status, 1);

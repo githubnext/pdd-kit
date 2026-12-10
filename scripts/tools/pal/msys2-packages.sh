@@ -8,7 +8,8 @@ set -euo pipefail
 cd "$1"
 for lib in bin/*.dll; do
   [ -f "$lib" ] || continue
-  pkg="$(pacman -Qqo "/ucrt64/$lib" 2>/dev/null | head -1)"
+  pkg="$(pacman -Qqo "/ucrt64/$lib" 2>/dev/null || true)"
+  pkg="${pkg%%$'\n'*}"
   [ -n "$pkg" ] || continue
   version="$(pacman -Q "$pkg" | cut -d' ' -f2)"
   licenses="$(sed -n '/^%LICENSE%$/,/^$/p' "/var/lib/pacman/local/$pkg-$version/desc" | sed '1d;/^$/d' | paste -sd'|' -)"
