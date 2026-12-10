@@ -825,6 +825,34 @@ test("pulse-c: outside a git repository, a folder the walk for C files can't rea
   assert.equal(result.ok, false);
 });
 
+test("pulse-c: a project folder reached through a link is in the git repository its real path is in, so git ls-files failing there refuses the link", { skip: process.platform === "win32" ? "the stand-in git is a script with a #! line" : false }, async t => {
+  const base = await project(t, { "repo/sub/pal.h": testPalHeader, "repo/sub/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n", "repo/sub/b.c": "int other(void) { return 1; }\n" });
+  await mkdir(join(base, "repo", ".git"));
+  // The folders above the link hold no .git; git, run in it, looks up from repo/sub and finds repo's.
+  const root = join(base, "link");
+  await symlink(join(base, "repo", "sub"), root);
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  const bin = join(base, "stand-in");
+  await mkdir(bin);
+  await writeFile(join(bin, "git"), "#!/bin/sh\nexit 128\n", { mode: 0o755 });
+  const saved = process.env.PATH;
+  t.after(() => { process.env.PATH = saved; });
+  process.env.PATH = `${bin}${delimiter}${saved ?? ""}`;
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since git ls-files -z exits 128 \(run it in .+ to see why\), so whether another of them defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
+test("pulse-c: outside a git repository, a name the walk for C files finds that isn't UTF-8 refuses the link, rather than be read as another name", { skip: process.platform === "linux" ? false : "only Linux keeps a file name's bytes whatever they are" }, async t => {
+  const root = await project(t, { "pal.h": testPalHeader, "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] }]);
+  // The file "\xff.c": a name Linux keeps as its bytes, which UTF-8 can't decode.
+  await writeFile(Buffer.concat([Buffer.from(`${root}/`), Buffer.from([0xff]), Buffer.from(".c")]), "int other(void) { return 1; }\n");
+  const result = await palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^LINK {7}pay {2}.*the repository's C files can't be told, since the folder .+ holds a name that isn't UTF-8, so whether another of them defines pay can't be told$/m, result.text);
+  assert.equal(result.ok, false);
+});
+
 test("pulse-c: another object that holds the function as an indirect function, whose nm letter doesn't tell whether the link binds it, refuses the link", { skip: process.platform === "linux" ? false : "an indirect function is an ELF symbol of GNU systems" }, async t => {
   const root = await project(t, {
     "pal.h": testPalHeader,

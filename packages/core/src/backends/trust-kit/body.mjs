@@ -4466,7 +4466,7 @@ const buildIncludes = (command) => command.options.flatMap((option, index) => op
 /**
  * Every C file the git PATH's absolute folders name tracks in the repository at `root`; when no git repository holds `root`,
  * every C file under it outside hidden folders and node_modules; or why which C files the repository holds can't be told:
- * git's listing fails or can't be read, or a folder the walk must read can't be.
+ * git's listing fails or can't be read, or a folder the walk must read can't be, or holds a name that isn't UTF-8.
  */
 async function repositoryCFiles(root) {
     const git = programOnPath("git");
@@ -4480,38 +4480,57 @@ async function repositoryCFiles(root) {
     const repository = await gitRepositoryOf(root);
     if (repository !== undefined) {
         if (listed === undefined)
-            return `git isn't in the PATH's absolute folders, yet ${repository} makes this a git repository`;
+            return `git isn't in the PATH's absolute folders, and ${repository}`;
         const failed = listed.error ? `can't be run (${listed.error.message})` : listed.signal ? `is stopped by ${listed.signal}` : `exits ${listed.status}`;
         return `git ls-files -z ${failed} (run it in ${root} to see why)`;
     }
     const found = [];
     const unreadable = [];
+    const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
     const walk = async (dir) => {
-        const entries = await readdir(dir, { withFileTypes: true }).catch((error) => { unreadable.push(`the folder ${dir} can't be read (${error.code ?? error.message})`); return []; });
+        // Names read as the bytes the folder holds, so one that isn't UTF-8 is refused rather than changed in the decoding.
+        const entries = await readdir(dir, { withFileTypes: true, encoding: "buffer" }).catch((error) => { unreadable.push(`the folder ${dir} can't be read (${error.code ?? error.message})`); return []; });
         for (const entry of entries) {
-            if (entry.name.startsWith(".") || entry.name === "node_modules")
+            let name;
+            try {
+                name = utf8.decode(entry.name);
+            }
+            catch {
+                unreadable.push(`the folder ${dir} holds a name that isn't UTF-8`);
+                continue;
+            }
+            if (name.startsWith(".") || name === "node_modules")
                 continue;
             if (entry.isDirectory())
-                await walk(join(dir, entry.name));
-            else if (entry.name.endsWith(".c"))
-                found.push(join(dir, entry.name));
+                await walk(join(dir, name));
+            else if (name.endsWith(".c"))
+                found.push(join(dir, name));
         }
     };
     await walk(root);
     return unreadable.length ? unreadable.slice(0, 3).join("; ") : found;
 }
 /**
- * What makes `root` part of a git repository, as git finds one: GIT_DIR, or a .git in `root` or a folder above it. None when
- * no folder up to the filesystem's root holds a .git; one that can't be looked at counts as holding it.
+ * What makes `root` part of a git repository, as git finds one from the folder it runs in: GIT_DIR, or a .git in that folder's
+ * real path or a folder above it; or that whether one does can't be told. None when no folder from the real path up to the
+ * filesystem's root holds a .git. A real path that can't be found, or a .git that can't be looked at, counts as one.
  */
 async function gitRepositoryOf(root) {
     if (process.env.GIT_DIR)
-        return `GIT_DIR=${process.env.GIT_DIR}`;
-    for (let dir = resolve(root);; dir = dirname(dir)) {
+        return `GIT_DIR=${process.env.GIT_DIR} names a git repository`;
+    // git looks up from the folder the system gives it, a path with no links in it: the folders above a link are not its.
+    let real;
+    try {
+        real = realPathAsStored(root);
+    }
+    catch (error) {
+        return `whether a git repository holds ${root} can't be told, since its real path can't be found (${error.code ?? String(error)})`;
+    }
+    for (let dir = real;; dir = dirname(dir)) {
         const marker = join(dir, ".git");
         const absent = await lstat(marker).then(() => false, (error) => error.code === "ENOENT" || error.code === "ENOTDIR");
         if (!absent)
-            return marker;
+            return `${marker} makes this a git repository`;
         if (dirname(dir) === dir)
             return undefined;
     }
