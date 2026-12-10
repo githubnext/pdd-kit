@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { load } from "js-yaml";
 
-import { gateTargets, leanHeaderImports, provesEverything, runnerParts, runnerPlace, runnerUnits, touchedUnits, unitGroups, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
+import { changesOf, declaresGlobally, gateTargets, leanHeaderImports, provesEverything, runnerParts, runnerPlace, runnerUnits, touchedUnits, unitGroups, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
 import { toolsHome } from "../packages/core/src/backends/install.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
 import { lscTypeScript } from "../packages/core/src/backends/lemmascript/trust.ts";
@@ -198,4 +198,24 @@ test("a Lean file's header imports are read as the pinned Lean reads them: past 
   assert.deepEqual(leanHeaderImports("-- /-\nimport A\ntheorem b_ok : val = 1 := rfl\n"), [["A"]]);
   assert.deepEqual(leanHeaderImports("def tab := \"\t\"\n"), [], "a tab past the header is Lean's to read");
   for (const unreadable of ["import a\ntheorem t : True := trivial\n  public import b\n", "/-! doc -/\nimport A\n", "import\tA\n", "/- never ends\nimport A\n", "import «a\n", "import α\n"]) assert.equal(leanHeaderImports(unreadable), undefined, unreadable);
+});
+
+test("a changed TypeScript or JavaScript file that declares globally before or after the change, or doesn't parse, proves every unit: lsc reads what it declares with every unit, import or not", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+  const cases: [string, boolean][] = [
+    ["export const x = 1;\n", false],
+    ["export {};\ndeclare namespace N { const a: 1; }\n", false],
+    ["const x = 1;\n", true],
+    ["export {};\ndeclare global { interface X { a: 1 } }\n", true],
+    ["export {};\ndeclare module \"y\" { export const z: 1; }\n", true],
+    ["/// <reference types=\"node\" />\nexport {};\n", true],
+    ["export as namespace Lib;\nexport const a = 1;\n", true],
+    ["export const = ;\n", true],
+  ];
+  for (const [text, global] of cases) assert.equal(declaresGlobally(ts!, "a.ts", text), global, text);
+  const plain = "export const x = 1;\n";
+  const ambient = "export {};\ndeclare global { interface X { a: 1 } }\n";
+  const sides: Record<string, [string, string]> = { "src/removed.ts": [plain, ambient], "src/added.ts": [ambient, plain], "src/plain.ts": [plain, plain], "src/new.ts": [plain, ambient], "README.md": ["", ""] };
+  const changes = changesOf(ts!, ["M", "src/removed.ts", "M", "src/added.ts", "M", "src/plain.ts", "A", "src/new.ts", "M", "README.md", "D", "src/gone.ts"], path => sides[path]![0], path => sides[path]![1]);
+  assert.deepEqual(changes.map(change => [change.path, change.global]), [["src/removed.ts", true], ["src/added.ts", true], ["src/plain.ts", false], ["src/new.ts", false], ["README.md", false], ["src/gone.ts", false]], "the base counts unless the change added the file");
+  assert.match(provesEverything([changes[0]!])!, /src\/removed\.ts declares globally/);
 });

@@ -135,18 +135,23 @@ export function runnerUnits(repository: Repository, shard: number, total: number
   return { generated, mine: new Set(generated.filter(file => part.has(unitOf(tracked, file)))), why };
 }
 
-/** A file a pull request changed, and whether it deleted it. */
-export type Change = { path: string; deleted: boolean };
+/**
+ * A file a pull request changed, whether it deleted it, and, for a TypeScript or JavaScript file, whether it declares
+ * globally before or after the change (see `declaresGlobally`).
+ */
+export type Change = { path: string; deleted: boolean; global?: boolean };
 
 /**
  * Why a pull request's change needs every unit proved, or undefined when only the units it touches do: it changes CI,
  * the trust gate or the backends that write and check the proofs, a Lake package's setup, the installed dependencies
- * or TypeScript's configuration, or it deletes a TypeScript, JavaScript or Lean file, which a unit may have read.
+ * or TypeScript's configuration; it deletes a TypeScript, JavaScript or Lean file, which a unit may have read; or it
+ * changes a file that declares globally, which lsc reads with every unit, import or not.
  */
 export function provesEverything(changed: readonly Change[]): string | undefined {
-  for (const { path, deleted } of changed) {
+  for (const { path, deleted, global } of changed) {
     const name = path.split("/").at(-1)!;
     if (deleted && /\.(?:[cm]?[jt]sx?|lean)$/.test(path)) return `it deletes ${path}, which this tree's imports can no longer show a unit reading`;
+    if (global) return `${path} declares globally, before or after the change, and lsc reads what it declares with every unit`;
     if (path.startsWith(".github/")) return `${path} is CI's own`;
     if (/(?:^|\/)src\/backends\/(?:trust-kit|lemmascript|lean|lean-kit)\//.test(path)) return `${path} is in the trust gate or the backends that write and check the proofs`;
     if (["lakefile.lean", "lakefile.toml", "lean-toolchain", "lake-manifest.json"].includes(name)) return `${path} sets up a Lake package`;
@@ -298,15 +303,49 @@ export function leanHeaderImports(text: string): string[][] | undefined {
 }
 
 /**
+ * Whether a TypeScript or JavaScript file declares what every file of its project sees, as TypeScript, and so lsc,
+ * reads it: the file is a script, with no top-level import or export, so all it declares is global; or it holds
+ * `declare global`, a `declare module "…"` (an ambient module or an augmentation of one), `export as namespace`, or a
+ * `/// <reference …>` directive. True too when the file doesn't parse cleanly, since then what it declares can't be told.
+ */
+export function declaresGlobally(ts: Ts, file: string, text: string): boolean {
+  const compiler = ts as Ts & { isExternalModule(file: unknown): boolean; NodeFlags: Record<string, number> };
+  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true) as unknown as { parseDiagnostics?: readonly unknown[]; referencedFiles: readonly unknown[]; typeReferenceDirectives: readonly unknown[]; libReferenceDirectives: readonly unknown[] };
+  const errors = tree.parseDiagnostics;
+  if (errors === undefined || errors.length > 0 || !compiler.isExternalModule(tree)) return true;
+  if (tree.referencedFiles.length > 0 || tree.typeReferenceDirectives.length > 0 || tree.libReferenceDirectives.length > 0) return true;
+  const kind = ts.SyntaxKind;
+  const declares = (node: { kind: number; flags: number; name?: { kind: number } }): boolean =>
+    (node.kind === kind.ModuleDeclaration && ((node.flags & compiler.NodeFlags.GlobalAugmentation!) !== 0 || node.name?.kind === kind.StringLiteral)) ||
+    node.kind === kind.NamespaceExportDeclaration ||
+    (ts.forEachChild(node as never, child => (declares(child as never) ? true : undefined)) ?? false);
+  return declares(tree as never);
+}
+
+/**
+ * A pull request's changes from `git diff --name-status -z`'s fields, each TypeScript or JavaScript file marked global
+ * when it declares globally at the head (`head` reads it) or, unless the change added it, at the base (`base`).
+ */
+export function changesOf(ts: Ts, fields: readonly string[], head: (path: string) => string, base: (path: string) => string): Change[] {
+  const changes: Change[] = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const [status, path] = [fields[index]!, fields[index + 1]!];
+    const deleted = status === "D";
+    const sides = /\.[cm]?[jt]sx?$/.test(path) && !deleted ? [head(path), ...status === "A" ? [] : [base(path)]] : [];
+    changes.push({ path, deleted, global: sides.some(text => declaresGlobally(ts, path, text)) });
+  }
+  return changes;
+}
+
+/**
  * The files a pull request's merge commit changes from its base, the commit's first parent, which a checkout two
  * commits deep holds; undefined when git can't tell, so every unit is proved.
  */
-function pullRequestChange(): Change[] | undefined {
+function pullRequestChange(ts: Ts): Change[] | undefined {
   try {
     const out = execFileSync("git", ["diff", "--name-status", "--no-renames", "-z", "HEAD^1", "HEAD"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
-    const changes: Change[] = [];
-    for (let index = 0; index + 1 < out.length; index += 2) changes.push({ path: out[index + 1]!, deleted: out[index] === "D" });
-    return changes;
+    const base = (path: string) => execFileSync("git", ["cat-file", "blob", `HEAD^1:${path}`], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    return changesOf(ts, out, path => readFileSync(path, "utf8"), base);
   } catch (error) {
     console.log(`git can't tell what the pull request changed (${(error as Error).message.split("\n")[0]}), so every unit is proved.`);
     return undefined;
@@ -337,7 +376,7 @@ function main(argv: readonly string[]): number {
   const repository: Repository = { files, read: path => readFileSync(path, "utf8") };
   // With --touched, a pull request proves the units its change touches; anything else, or a change that can't be read,
   // proves them all.
-  const changed = touched && process.env.GITHUB_EVENT_NAME === "pull_request" ? pullRequestChange() : undefined;
+  const changed = touched && process.env.GITHUB_EVENT_NAME === "pull_request" ? pullRequestChange(ts) : undefined;
   const { generated, mine, why } = runnerUnits(repository, place.shard, place.total, gateTargets(ts, repository), changed);
   console.log(`The runners prove ${why}.`);
   console.log(`Runner ${place.shard} of ${place.total} proves ${mine.size} of the ${generated.length} units' generated files:`);
