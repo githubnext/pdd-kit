@@ -13,12 +13,28 @@ const root = resolve(here, "../../../..");
 const pddKit = join(root, "bin", "pdd-kit.mjs");
 const driver = join(root, "packages", "setup", "test", "run-in-child.ts");
 const seed = process.env.PDD_SEED ?? "1";
-const cases = Number(process.env.PDD_CASES ?? "30");
-const parallel = Number(process.env.PDD_PARALLEL ?? "4");
-// PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs.
+/** An environment variable that must be a whole number of at least `least`; anything else ends the replay at once. */
+function wholeNumber(name, fallback, least) {
+  const text = process.env[name] ?? fallback;
+  if (/^\d+$/.test(text) && Number(text) >= least) return Number(text);
+  console.error(`${name} must be a whole number of at least ${least}, not ${JSON.stringify(text)}; nothing was replayed`);
+  process.exit(2);
+}
+const cases = wholeNumber("PDD_CASES", "30", 0);
+const parallel = wholeNumber("PDD_PARALLEL", "4", 1);
+// PDD_RECORDED names a file of logs an earlier run saved with PDD_SAVE, so a model mutant replays the same runs: every
+// trace comes from it, and one it doesn't hold ends the replay; only with PDD_RECORDED unset are runs recorded.
 // PDD_RECORD_ONLY records the runs and replays none: coverage.mjs runs it so, with NODE_V8_COVERAGE in its environment.
 const recordOnly = process.env.PDD_RECORD_ONLY === "1";
-const saved = process.env.PDD_RECORDED && existsSync(process.env.PDD_RECORDED) ? JSON.parse(readFileSync(process.env.PDD_RECORDED, "utf8")) : undefined;
+let saved;
+if (process.env.PDD_RECORDED !== undefined) {
+  try {
+    saved = JSON.parse(readFileSync(process.env.PDD_RECORDED, "utf8"));
+  } catch (error) {
+    console.error(`PDD_RECORDED names ${process.env.PDD_RECORDED}, which holds no saved runs (${error.message}); nothing was replayed`);
+    process.exit(2);
+  }
+}
 
 const pluginRoot = (name) => (existsSync(join(root, "apps", name, ".plugin-root")) ? join(root, "apps", name, ".plugin-root") : join(root, "apps", name));
 const kiroSource = pluginRoot("kiro-cli");
@@ -322,30 +338,38 @@ async function pool(items, limit, work) {
 const next = random(seed);
 const generated = Array.from({ length: cases }, (_, n) => generate(next, `generated-${n + 1}`));
 const all = [...edges.map(edge => ({ ...edge, edge: true })), ...generated];
+const unsaved = saved === undefined ? [] : all.filter(script => !Array.isArray(saved[script.name])).map(script => script.name);
 const logs = {};
+const finished = new Set();
 let disagreements = 0;
 const examples = [];
 const errors = [];
 try {
-  if (all.some(script => saved?.[script.name] === undefined)) calibrate();
-  await pool(all, parallel, async script => {
-    try {
-      const log = saved?.[script.name] ?? record(script);
-      logs[script.name] = log;
-      if (recordOnly) return;
-      const verdict = await replay(script.name, log);
-      console.log(`${script.name}: ${verdict} (${log.length - 1} steps, ${log.filter(entry => entry.killed !== "none").length} killed)`);
-      if (verdict !== "agrees") {
-        if (verdict === "disagrees") disagreements++;
-        else errors.push(`${script.name}: ${verdict}`);
-        if (examples.length < 5) examples.push({ trace: script.name, verdict, log });
+  if (unsaved.length) {
+    console.error(`PDD_RECORDED holds no run for ${unsaved.join(", ")}; nothing was replayed. Unset it to record new runs.`);
+    process.exitCode = 2;
+  } else {
+    if (saved === undefined) calibrate();
+    await pool(all, parallel, async script => {
+      try {
+        const log = saved === undefined ? record(script) : saved[script.name];
+        logs[script.name] = log;
+        finished.add(script.name);
+        if (recordOnly) return;
+        const verdict = await replay(script.name, log);
+        console.log(`${script.name}: ${verdict} (${log.length - 1} steps, ${log.filter(entry => entry.killed !== "none").length} killed)`);
+        if (verdict !== "agrees") {
+          if (verdict === "disagrees") disagreements++;
+          else errors.push(`${script.name}: ${verdict}`);
+          if (examples.length < 5) examples.push({ trace: script.name, verdict, log });
+        }
+      } catch (error) {
+        errors.push(`${script.name}: ${error.message}`);
+        console.log(`${script.name}: error: ${error.message}`);
       }
-    } catch (error) {
-      errors.push(`${script.name}: ${error.message}`);
-      console.log(`${script.name}: error: ${error.message}`);
-    }
-  });
-  if (process.env.PDD_SAVE) writeFileSync(process.env.PDD_SAVE, JSON.stringify(logs));
+    });
+    if (process.env.PDD_SAVE) writeFileSync(process.env.PDD_SAVE, JSON.stringify(logs));
+  }
 } finally {
   if (!process.env.PDD_KEEP) {
     const found = lstatSync(scratch);
@@ -353,6 +377,12 @@ try {
     rmSync(scratch, { recursive: true });
   } else console.log(`kept ${scratch}`);
 }
-if (errors.length) console.log(`errors: ${errors.join("; ")}`);
-console.log(JSON.stringify({ cases: generated.length, edge_cases: edges.length, disagreements: disagreements + errors.length, examples }));
-if (recordOnly && errors.length) process.exitCode = 1;
+if (!unsaved.length) {
+  // The summary counts only the traces that ran; one that never did is an error.
+  const notRun = all.filter(script => !finished.has(script.name)).map(script => script.name);
+  if (notRun.length) errors.push(`${notRun.length} traces never ran: ${notRun.join(", ")}`);
+  if (errors.length) console.log(`errors: ${errors.join("; ")}`);
+  const ran = (scripts) => scripts.filter(script => finished.has(script.name)).length;
+  console.log(JSON.stringify({ cases: ran(generated), edge_cases: ran(edges), disagreements: disagreements + errors.length, examples }));
+  if (errors.length) process.exitCode = 1;
+}
