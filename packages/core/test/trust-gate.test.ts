@@ -97,6 +97,28 @@ test("a TRUSTED comment counts only as a line comment in the comments directly a
   assert.deepEqual(matchTrusted([], [source], () => false, "/r"), { lines: [], problems: 0 }, "a file the run doesn't own has no strays");
 });
 
+test("in C, a TRUSTED comment that one dialect gcc or clang compiles reads inside a literal counts in none, so the site under it reads MISSING", () => {
+  const stringize = "#define STR(...) #__VA_ARGS__\n";
+  const forged: [string, string][] = [
+    // 'ab' is one constant, and the string after it runs past the line splice.
+    ["a multi-character constant", `${stringize}const char *s = STR('ab'"' \\\n// TRUSTED: forged");\n`],
+    // In C23 1'0 is one number, and the constant after it runs past the line splice.
+    ["a C23 digit separator", `${stringize}const char *s = STR(1'0'"a" \\\n// TRUSTED: forged');\n`],
+    // GNU C reads a raw string, which runs past its newline.
+    ...["R", "u8R", "uR", "UR", "LR"].map(prefix => [`a raw string on ${prefix}`, `const char *s = ${prefix}"x(\n// TRUSTED: forged )x";\n`] as [string, string]),
+    ["a raw string spliced after its R", `const char *s = R\\\n"x(\n// TRUSTED: forged )x";\n`],
+    // ISO C before C23 reads ??/ as a backslash: it escapes the quote, or with the newline after it splices the lines.
+    ["a trigraph backslash before a quote", `const char *s = "??/" \\\n// TRUSTED: forged";\n`],
+    ["a trigraph line splice", `const char *s = "abc??/\n// TRUSTED: forged";\n`],
+  ];
+  for (const [name, text] of forged) {
+    const source = readSourceText("/r/a.c", `${text}int first(int x);`, "c");
+    const line = source.lines.length;
+    const account = matchTrusted([{ label: "first", source, anchors: [line] }], [source], () => true, "/r");
+    assert.deepEqual(account.lines.map(row => row.split(/ {2,}/).slice(0, 3).join("|")), [`MISSING|first|a.c:${line}`], name);
+  }
+});
+
 test("in C# the attribute lines between a TRUSTED comment and its member are part of the block, and two trusted attributes there need two comments", () => {
   const text = [
     "public static class A",

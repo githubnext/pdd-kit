@@ -48,7 +48,9 @@ generates, so the helper is part of the C sources and travels with them. The tex
 **Trust.** Every assumption carries a `// TRUSTED: <why>` comment directly above it: each body-less prototype in
 `pal_specs.h` (PAL assumes its contract), each `_pal_admit`, any `_ghost_stmt(admit())`, `assume_` or `assume val`
 meant to stay, `_inline_pulse`/`_include_pulse` text that assumes something, `main`'s `_requires` (nothing calls `main`,
-so it is assumed), and an `extern` global a contract relies on.
+so it is assumed), and an `extern` global a contract relies on. The gate counts a comment only where every C dialect gcc and
+clang lex (ISO and GNU, C17 and C23) reads it as one, so a TRUSTED comment one of them reads inside a literal, such as a
+raw string or the string after a multi-character constant, doesn't count.
 
 For example, in the spec header:
 

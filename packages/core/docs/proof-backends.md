@@ -119,6 +119,8 @@ The trust gate checks three things:
 - The proof has no hidden shortcut that skips a proof, such as `assume` or `admit`.
 - Your release build compiles the same code that the proof tool checked.
 
+In C, a comment counts only where ISO C17, GNU C17, ISO C23 and GNU C23, as gcc and clang lex them, all read the same line comment. A `// TRUSTED:` comment that one of them reads inside a literal, such as a raw string or the string after a multi-character constant, doesn't count. A compiler or dialect that lexes C otherwise isn't covered.
+
 To run the gate, and to add it to CI, use these commands:
 
 | Command | What it does |

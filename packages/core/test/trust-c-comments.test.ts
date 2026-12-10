@@ -1,0 +1,102 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { cDialects, readC } from "../src/backends/trust-kit/c-comments.ts";
+import { maskSource } from "../src/backends/trust-kit/sites.ts";
+
+// clang's raw lexer is the oracle: `clang -cc1 -dump-raw-tokens` prints each token of a C file as the dialect -std
+// names lexes it, comments included, with no macro expanded and no #if read.
+const clang = spawnSync("clang", ["--version"], { encoding: "utf8" }).status === 0;
+const skip = clang ? false : "clang isn't installed";
+
+/** The name clang takes for a dialect: C23's is c2x before clang 18. */
+function clangStd(std: string): string {
+  const probe = spawnSync("clang", ["-cc1", "-dump-raw-tokens", `-std=${std}`, "-x", "c", "/dev/null"], { encoding: "utf8" });
+  return probe.status === 0 ? std : std.replace("23", "2x");
+}
+
+/** Where clang's raw lexer, reading `text` as C of `std`, starts each `//` comment: at its first slash, past any line splice before it. */
+function clangLineComments(text: string, std: string, folder: string): number[] {
+  const file = join(folder, "probe.c");
+  writeFileSync(file, text);
+  const dump = spawnSync("clang", ["-cc1", "-dump-raw-tokens", `-std=${std}`, file], { encoding: "utf8" });
+  const lineStarts = [0];
+  for (let index = 0; index < text.length; index++) if (text[index] === "\n") lineStarts.push(index + 1);
+  const starts: number[] = [];
+  for (const match of (dump.stdout + dump.stderr).matchAll(/^comment '\/\/[\s\S]*?\tLoc=<[^>]*:(\d+):(\d+)>$/gm)) {
+    let at = lineStarts[Number(match[1]) - 1]! + Number(match[2]) - 1;
+    for (;;) {
+      if (text.startsWith("\\\n", at)) at += 2;
+      else if (std === "c17" && text.startsWith("??/\n", at)) at += 4;
+      else break;
+    }
+    starts.push(at);
+  }
+  return starts;
+}
+
+/** `count` texts of up to `longest` pieces, from a seed. */
+function seededTexts(seed: number, count: number, pieces: string[], longest: number): string[] {
+  let state = seed;
+  const next = (n: number) => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return Math.floor(state / 65536) % n;
+  };
+  return Array.from({ length: count }, () => Array.from({ length: 1 + next(longest) }, () => pieces[next(pieces.length)]).join(""));
+}
+
+const pieces = ["//", "/*", "*/", "\"", "'", "\\", "\n", "\\\n", "??/", "??/\n", "R\"x(", ")x\"", "u8R\"(", ")\"", "1'0", "'ab'", " ", "x", "0", "u8", "L", ".", "e+"];
+
+test("in each C dialect, the reading records a line comment exactly where clang's raw lexer starts one", { skip }, () => {
+  const folder = mkdtempSync(join(tmpdir(), "pdd-kit-c-comments-"));
+  try {
+    for (const dialect of cDialects) {
+      const std = clangStd(dialect.std);
+      for (const text of seededTexts(20261210, 60, pieces, 12)) {
+        const read = readC(text, dialect).comments.map(comment => comment.start);
+        assert.deepEqual(read, clangLineComments(text, std, folder), JSON.stringify([dialect.std, text]));
+      }
+    }
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a C source's line comments are comments in every dialect clang reads, preprocessor lines and trigraphs among them", { skip }, () => {
+  const folder = mkdtempSync(join(tmpdir(), "pdd-kit-c-comments-"));
+  try {
+    const stds = cDialects.map(dialect => clangStd(dialect.std));
+    let recorded = 0;
+    for (const text of seededTexts(4242, 150, [...pieces, "#", "??=", "#define X \\\n", "\n", "\n", "// c", "// c"], 12)) {
+      // A comment runs to the newline that ends it, or to the text's end: where its text ends so on its line is where it starts.
+      const starts = maskSource(text, "c").comments.map(comment => {
+        let at = text.split("\n").slice(0, comment.line - 1).join("\n").length + (comment.line > 1 ? 1 : 0);
+        while (!(text.startsWith(comment.text, at) && (at + comment.text.length === text.length || text[at + comment.text.length] === "\n"))) at++;
+        return at;
+      });
+      recorded += starts.length;
+      for (const std of stds) {
+        const comments = clangLineComments(text, std, folder);
+        for (const start of starts) assert.ok(comments.includes(start), JSON.stringify([std, text, start]));
+      }
+    }
+    assert.ok(recorded > 25, `only ${recorded} comments recorded: the texts hardly test the reading`);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a C source's masked texts keep its length one UTF-16 code unit at a time, astral characters and lone surrogates among them", () => {
+  const text = "char *s = \"\u{1F600}\"; // TRUSTED: past an astral character\nchar t = '\uD800'; /* \u{1F600} */ int f(void);";
+  const { code, uncommented, comments } = maskSource(text, "c");
+  assert.equal(code.length, text.length);
+  assert.equal(uncommented.length, text.length);
+  // The astral character's two code units, the comments and the lone surrogate are blanked, newline kept.
+  const comment = "// TRUSTED: past an astral character";
+  assert.equal(code, `char *s = "${" ".repeat(2)}"; ${" ".repeat(comment.length)}\nchar t = ' '; ${" ".repeat("/* \u{1F600} */".length)} int f(void);`);
+  assert.deepEqual(comments, [{ line: 1, text: "// TRUSTED: past an astral character" }]);
+});
