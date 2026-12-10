@@ -212,6 +212,19 @@ const runtimeNumbers = (ts, program, unit) => {
     ts.forEachChild(node, mention);
   };
   for (const file of files) mention(file);
+  // Math is one object for the whole program: a file outside the unit that writes one of its members, or hands Math on
+  // as a value, can replace what the unit calls without calling the unit at all, so Math is read over every file.
+  const mathMention = node => {
+    if (ts.isIdentifier(node) && node.text === "Math" && !declarationName(node) && !inType(ts, node)) {
+      const symbol = symbolOf(node);
+      if ((symbol?.declarations ?? []).length > 0 && symbol.declarations.every(library)) {
+        const member = node.parent;
+        if (!member || !ts.isPropertyAccessExpression(member) || member.expression !== node || written(ts, member)) mathKept = false;
+      }
+    }
+    ts.forEachChild(node, mathMention);
+  };
+  for (const file of unitFiles(ts, program, undefined)) if (!files.includes(file)) mathMention(file);
   for (const [, entry] of functions) {
     for (const { index, binding } of entry.parameters) {
       if (dynamicImport || entry.escapes.length) binding.broken = true;

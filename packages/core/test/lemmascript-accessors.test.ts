@@ -246,6 +246,11 @@ test("a unit's keys are read over its own files and those they import: a dynamic
     const imported = { "/unit.ts": ["import { load } from \"./elsewhere\";", ...unit, "export const loading = load;"], "/elsewhere.ts": elsewhere, "/registry.ts": ["export const names: string[] = [];"] };
     assert.notDeepEqual(problemsIn(imported, "/unit.ts", ["/unit.ts"]), [], "a module the unit imports runs as part of it");
     assert.notDeepEqual(problemsIn({ "/unit.ts": [...unit, "export const later = import(\"./unit\");"] }, "/unit.ts", ["/unit.ts"]), [], "nor in the unit itself");
+    // Math is one object for the whole program: a module the unit doesn't import that replaces Math.floor still makes
+    // Math.floor's result no number in the unit.
+    const floor = ["export function pick(xs: number[], i: number): number {", "  return xs[Math.floor(i)]!;", "}"];
+    assert.deepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": elsewhere }, "/unit.ts", ["/unit.ts"]), [], "Math kept everywhere");
+    assert.notDeepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["Math.floor = (() => \"constructor\") as unknown as (x: number) => number;"] }, "/unit.ts", ["/unit.ts"]), [], "Math replaced outside the unit");
 });
 
 test("supports() refuses a unit that defines a getter, naming the line, and the report prints it with the plain-data assumption", { skip: process.platform === "win32" ? "the fake lsc and lake are shell scripts" : needsNativeAddon }, async () => {
