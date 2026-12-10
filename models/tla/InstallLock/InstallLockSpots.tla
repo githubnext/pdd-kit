@@ -25,11 +25,14 @@ SpotGuaranteesCountOne == ~Two!OneInstallWrites /\ ~Two!OneHolder /\ One!OneInst
 SpotReturnedIsFinished == \A p \in Procs : pc[p] = "done" /\ alive[p] => folder = "finished"
 
 \* An install that gave the lock back, or stopped, holds nothing: not the lock, a descriptor of W or a job.
-SpotReleasedHoldsNothing == \A p \in Procs : pc[p] \in {"done", "stopped"} => ~holdsM[p] /\ ~ownW[p] /\ ~handle[p]
+SpotReleasedHoldsNothing == \A p \in Procs : pc[p] \in {"done", "stopped"} => ~holdsM[p] /\ ~ownW[p] /\ handle[p] = NoJob
 
-\* Windows: a job is recorded only while some install holds the lock, or once some install was killed or gave up. It
-\* says nothing of whose job the record names.
-SpotRecordOnlyWhileHeldOrLeft == recorded => \E q \in Procs : holdsM[q] \/ pc[q] = "stopped" \/ ~alive[q]
+\* Windows: the recorded job is the job of an install that holds the lock, or of one that was killed or gave up.
+SpotRecordOnlyWhileHeldOrLeft == recorded # NoJob => holdsM[recorded] \/ pc[recorded] = "stopped" \/ ~alive[recorded]
+
+\* Windows, with KillOnClose: what an install's command started runs only while that install's job is there, held open
+\* by a live install, which can see it and end it.
+SpotRunsOnlyInAJobThere == Windows /\ KillOnClose => \A q \in Procs : cmd[q] => JobThere(q)
 
 \* An install holds the lock from the drain until it gives the lock back.
 SpotRunningHoldsLock == \A p \in Procs : alive[p] /\ pc[p] \in {"acquired", "run", "child", "drain", "publish", "release", "abandon"} => holdsM[p]
@@ -51,14 +54,15 @@ RefutedLockTakenOnlyWhenQuiet == \A p \in Procs : holdsM[p] => \A q \in Procs \ 
 AcquiredNoDrain(p) ==
   /\ pc[p] = "acquired"
   /\ ownW' = [ownW EXCEPT ![p] = ~Windows]
-  /\ handle' = [handle EXCEPT ![p] = Windows]
-  /\ recorded' = (recorded \/ Windows)
+  /\ handle' = [handle EXCEPT ![p] = IF Windows THEN p ELSE NoJob]
+  /\ recorded' = IF Windows THEN p ELSE recorded
+  /\ LetGo(p, handle[p])
   /\ pc' = [pc EXCEPT ![p] = IF folder = "finished" THEN "release" ELSE "run"]
-  /\ UNCHANGED <<alive, holdsM, cmd, lost, folder, ran>>
+  /\ UNCHANGED <<alive, holdsM, folder, ran>>
 AfterCommandNoDrain(p) ==
   /\ pc[p] = "drain"
   /\ pc' = [pc EXCEPT ![p] = "publish"]
-  /\ UNCHANGED <<alive, holdsM, ownW, cmd, lost, handle, recorded, folder, ran>>
+  /\ UNCHANGED <<alive, holdsM, ownW, cmd, handle, recorded, folder, ran>>
 NoDrainStep(p) == alive[p] /\ (Open(p) \/ FindJob(p) \/ Try(p) \/ EndJob(p) \/ AcquiredNoDrain(p) \/ Run(p) \/ ChildExit(p) \/ AfterCommandNoDrain(p) \/ GiveUp(p) \/ Publish(p) \/ Release(p) \/ Abandon(p))
 NoDrainSpec == Init /\ [][\E p \in Procs : NoDrainStep(p) \/ Crash(p) \/ Write(p) \/ Die(p)]_vars
 
