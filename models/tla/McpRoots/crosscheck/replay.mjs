@@ -10,7 +10,7 @@ import { createInterface } from "node:readline";
 import { pathToFileURL } from "node:url";
 
 import { disagreementCount, replayPasses } from "../../../../packages/core/src/backends/tla/replay-rules.ts";
-import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, wholeSetting } from "./verdict.mjs";
+import { exitCodeOf, pathKinds, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlaEvent, wellFormedEvent, wholeSetting } from "./verdict.mjs";
 
 const here = import.meta.dirname;
 const root = resolve(here, "../../../..");
@@ -82,7 +82,6 @@ function makeFolders() {
     symlinkSync(join(folder, "loop-a"), join(folder, "loop-b"), folderLink);
   }
 }
-const pathKinds = ["inside", "missingInside", "outside", "missingUnderOutsideLink", "danglingToOutside", "danglingToInside", "loop"];
 const pathIn = {
   inside: ["lib.rs"],
   missingInside: ["not-yet", "lib.rs"],
@@ -295,22 +294,15 @@ const edges = [
   { name: "plainLinks", roots: false, steps: [{ k: "call", valid: true, t: "f1", pk: "danglingToOutside" }, { k: "call", valid: true, t: "f1", pk: "loop" }, { k: "call", valid: true, t: "f1", pk: "outside" }] },
 ];
 
-const tla = value => {
-  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
-  if (typeof value === "number") return String(value);
-  if (typeof value === "string") return JSON.stringify(value);
-  if (Array.isArray(value)) return `{${value.map(tla).join(", ")}}`;
-  return `[${Object.entries(value).map(([key, field]) => `${key} |-> ${tla(field)}`).join(", ")}]`;
-};
-
 /** Asks TLC whether McpRoots can take the recorded log, through pdd-kit's own TLC wrapper. */
 async function replay(name, recorded) {
+  if (!recorded.log.every(wellFormedEvent)) return "error: the log has an event TraceMcpRoots.tla can't read";
   const dir = join(scratch, "tlc", name);
   mkdirSync(dir, { recursive: true });
   for (const file of ["McpRoots.tla"]) copyFileSync(join(here, "..", file), join(dir, file));
   copyFileSync(join(here, "TraceMcpRoots.tla"), join(dir, "TraceMcpRoots.tla"));
   const calls = Array.from({ length: Math.max(1, recorded.calls) }, (_, k) => `"c${k + 1}"`).join(", ");
-  writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceMcpRoots\nTheLog == <<\n  ${recorded.log.map(tla).join(",\n  ")}\n>>\n====\n`);
+  writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceMcpRoots\nTheLog == <<\n  ${recorded.log.map(tlaEvent).join(",\n  ")}\n>>\n====\n`);
   writeFileSync(join(dir, "MCTrace.cfg"), `CONSTANTS\n    Calls = {${calls}}\n    Folders = {"f1", "f2"}\n    Outside = "out"\n    MaxAsks = ${Math.max(1, recorded.requests)}\n    Log <- TheLog\nINIT TraceInit\nNEXT TraceNext\nINVARIANT TraceUnfinished\nCHECK_DEADLOCK FALSE\n`);
   const run = await new Promise(done => {
     mkdirSync(join(dir, "tmp"));

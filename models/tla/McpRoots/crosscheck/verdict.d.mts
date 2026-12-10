@@ -18,3 +18,9 @@ export function summaryLine(run: { recordOnly: boolean; cases: number; edgeCases
 export function savedRunProblem(saved: unknown, script: { roots: unknown; steps: { k: string; [field: string]: unknown }[] }): string;
 /** Why the harness's settings can't go together, or "". */
 export function settingsProblem(settings: { recordOnly: boolean; recorded: string | undefined }): string;
+/** How a call's path resolves, as McpRoots' PathKinds names it. */
+export const pathKinds: string[];
+/** Whether `event` is a log event of the shape TraceMcpRoots.tla reads. */
+export function wellFormedEvent(event: unknown): boolean;
+/** A well-formed event as a TLA+ record, from its kind's known fields only. */
+export function tlaEvent(event: { k: string; [field: string]: unknown }): string;

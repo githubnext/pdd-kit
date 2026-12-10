@@ -98,6 +98,7 @@ const clientKinds = new Set(["init", "notify", "call", "error", "answer"]);
 export function savedRunProblem(saved, script) {
   if (saved === null || typeof saved !== "object" || !Array.isArray(saved.log)) return "it holds no log of events";
   if (saved.code !== 0) return "its server didn't exit 0";
+  if (!saved.log.every(wellFormedEvent)) return "its log has an event TraceMcpRoots.tla can't read";
   if (!Number.isSafeInteger(saved.calls) || saved.calls < 0 || !Number.isSafeInteger(saved.requests) || saved.requests < -1) return "it doesn't count its calls and requests";
   const log = saved.log;
   // A finished recording logs the client's close, then whatever the server still answered, then the end.
@@ -111,4 +112,49 @@ export function savedRunProblem(saved, script) {
 /** The settings that can't go together: a recording-only run records afresh, so it can't take saved runs too. "" when they can. */
 export function settingsProblem({ recordOnly, recorded }) {
   return recordOnly && recorded !== undefined ? "PDD_RECORD_ONLY records afresh and PDD_RECORDED replays saved runs, so they can't be set together" : "";
+}
+
+/** How a call's path resolves, as McpRoots' PathKinds names it. */
+export const pathKinds = ["inside", "missingInside", "outside", "missingUnderOutsideLink", "danglingToOutside", "danglingToInside", "loop"];
+const isOneOf = values => value => values.includes(value);
+const isBoolean = value => typeof value === "boolean";
+const isCount = value => Number.isSafeInteger(value) && value >= 1;
+const isCall = value => typeof value === "string" && /^c[1-9][0-9]{0,8}$/.test(value);
+/** Whether `object`'s own keys are exactly `keys`. */
+const hasKeys = (object, keys) => Object.keys(object).length === keys.length && keys.every(key => Object.hasOwn(object, key));
+
+/** Each event's fields, and whether a value is one TraceMcpRoots.tla knows, by its kind. */
+const schema = {
+  init: { roots: isBoolean },
+  notify: {},
+  call: { c: isCall, valid: isBoolean, t: isOneOf(["f1", "f2", "out"]), pk: isOneOf(pathKinds) },
+  cancel: { c: isCall },
+  answer: { r: isCount, folders: value => Array.isArray(value) && value.every(isOneOf(["f1", "f2"])) && new Set(value).size === value.length },
+  error: { r: isCount },
+  request: { r: isCount },
+  response: { c: isCall, kind: isOneOf(["ok", "invalid", "noFolder", "outside", "error"]) },
+  close: {},
+  end: {},
+};
+
+/** Whether `event` is a log event of the shape TraceMcpRoots.tla reads: a known kind, exactly its fields, and a value it knows in each. */
+export function wellFormedEvent(event) {
+  if (event === null || typeof event !== "object" || Array.isArray(event) || !Object.hasOwn(schema, event.k)) return false;
+  const fields = schema[event.k];
+  return hasKeys(event, ["k", ...Object.keys(fields)]) && Object.entries(fields).every(([name, known]) => known(event[name]));
+}
+
+/**
+ * A well-formed event as a TLA+ record, written from its kind's known fields only: each value is a boolean, a whole
+ * number, one of a fixed few strings, or a set of them, so JSON's quoting is TLA+'s.
+ */
+export function tlaEvent(event) {
+  const field = name => {
+    const value = event[name];
+    if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+    if (typeof value === "number") return String(value);
+    if (Array.isArray(value)) return `{${value.map(item => JSON.stringify(item)).join(", ")}}`;
+    return JSON.stringify(value);
+  };
+  return `[${["k", ...Object.keys(schema[event.k])].map(name => `${name} |-> ${name === "k" ? JSON.stringify(event.k) : field(name)}`).join(", ")}]`;
 }

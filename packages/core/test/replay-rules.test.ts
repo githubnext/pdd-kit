@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { disagreementCount, disagreementsFrom, replayPasses, traceVerdict } from "../src/backends/tla/replay-rules.ts";
-import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlcResult, verdictOf, wholeSetting } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
+import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlaEvent, tlcResult, verdictOf, wellFormedEvent, wholeSetting } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { temporary } from "./support/hermetic.ts";
 
@@ -126,7 +126,7 @@ test("the McpRoots harness counts a planned trace that gave no verdict as an err
 
 test("a saved run is replayed only when it is a whole run of its scenario: its server exited 0, the client's events are the scenario's, and it ends", () => {
   const script = { roots: true, steps: [{ k: "call", valid: true, t: "f1" }, { k: "answer", r: 1, folders: ["f1"] }, { k: "cancel", c: "c1" }, { k: "close" }] };
-  const log = [{ k: "init", roots: true }, { k: "request", r: 1 }, { k: "call", c: "c1", valid: true, t: "f1", pk: "inside" }, { k: "answer", r: 1, folders: ["f1"] }, { k: "close" }, { k: "response", c: "c1", kind: "result" }, { k: "end" }];
+  const log = [{ k: "init", roots: true }, { k: "request", r: 1 }, { k: "call", c: "c1", valid: true, t: "f1", pk: "inside" }, { k: "answer", r: 1, folders: ["f1"] }, { k: "close" }, { k: "response", c: "c1", kind: "ok" }, { k: "end" }];
   const whole = JSON.parse(JSON.stringify({ log, code: 0, calls: 1, requests: 1 }));
   assert.equal(savedRunProblem(whole, script), "");
   assert.match(savedRunProblem({ ...whole, log: [] }, script), /end/, "an empty log");
@@ -171,4 +171,35 @@ test("with an actual saved recording, McpRoots' harness refuses to record and re
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }
+});
+
+test("the McpRoots harness writes a trace for TLC only from events of the fixed shape TraceMcpRoots.tla reads, each field written explicitly", () => {
+  const events: [Record<string, unknown>, string][] = [
+    [{ k: "init", roots: true }, '[k |-> "init", roots |-> TRUE]'],
+    [{ k: "notify" }, '[k |-> "notify"]'],
+    [{ k: "call", c: "c1", valid: false, t: "out", pk: "outside" }, '[k |-> "call", c |-> "c1", valid |-> FALSE, t |-> "out", pk |-> "outside"]'],
+    [{ k: "cancel", c: "c2" }, '[k |-> "cancel", c |-> "c2"]'],
+    [{ k: "answer", r: 2, folders: ["f1", "f2"] }, '[k |-> "answer", r |-> 2, folders |-> {"f1", "f2"}]'],
+    [{ k: "error", r: 1 }, '[k |-> "error", r |-> 1]'],
+    [{ k: "request", r: 3 }, '[k |-> "request", r |-> 3]'],
+    [{ k: "response", c: "c1", kind: "noFolder" }, '[k |-> "response", c |-> "c1", kind |-> "noFolder"]'],
+    [{ k: "close" }, '[k |-> "close"]'],
+    [{ k: "end" }, '[k |-> "end"]'],
+  ];
+  for (const [event, text] of events) {
+    assert.ok(wellFormedEvent(event), JSON.stringify(event));
+    assert.equal(tlaEvent(event as { k: string }), text);
+  }
+  const malformed: unknown[] = [
+    null, [], "end", { k: "start" }, { k: "end", extra: 1 }, { k: "init" }, { k: "init", roots: "TRUE" },
+    { k: "call", c: "c1", valid: true, t: "f3", pk: "inside" }, { k: "call", c: 'c1"] \\/ TRUE', valid: true, t: "f1", pk: "inside" },
+    { k: "call", c: "c0", valid: true, t: "f1", pk: "inside" }, { k: "request", r: 0 }, { k: "request", r: "1 /\\ FALSE" }, { k: "request", r: 1.5 },
+    { k: "answer", r: 1, folders: ["f1", "f1"] }, { k: "answer", r: 1, folders: ["out"] }, { k: "response", c: "c1", kind: "PASS" },
+  ];
+  for (const event of malformed) assert.equal(wellFormedEvent(event), false, JSON.stringify(event));
+  const script = { roots: false, steps: [] };
+  const run = { log: [{ k: "init", roots: false }, { k: "close" }, { k: "end" }], code: 0, calls: 0, requests: -1 };
+  assert.equal(savedRunProblem(run, script), "");
+  assert.match(savedRunProblem({ ...run, log: [{ k: "init", roots: false }, { k: "request", r: "1 /\\ FALSE" }, { k: "close" }, { k: "end" }] }, script), /can't read/);
+  assert.match(savedRunProblem({ ...run, log: [{ k: "init", roots: false }, { k: "close", by: "x" }, { k: "end" }] }, script), /can't read/);
 });
