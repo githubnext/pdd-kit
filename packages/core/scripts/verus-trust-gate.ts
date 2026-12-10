@@ -2,13 +2,14 @@ import { execFile } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, posix, relative, sep } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { ts } from "ts-morph";
 
 import { verusGateBody } from "../src/backends/trust-kit/file.ts";
+import { pathFrom } from "../src/workflows/lib/repository-paths.ts";
 
 /**
  * Writes src/backends/verus/trust-gate-body.mjs, the Verus part of the trust-gate.mjs a project commits, from the code
@@ -135,7 +136,7 @@ export async function emittedVerusGateBody(): Promise<string> {
     // With src/ as the root, a module outside src/backends/verus, such as src/shell-words.ts, is emitted in its own
     // folder, so each file is keyed by its path from the Verus modules' folder.
     const files = (await readdir(out, { recursive: true, withFileTypes: true })).filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name));
-    const key = (file: string) => posix.relative("backends/verus", relative(out, file).split(sep).join("/"));
+    const key = (file: string) => posix.relative("backends/verus", pathFrom(out, file));
     return joinEmitted(new Map(await Promise.all(files.map(async file => [key(file), await readFile(file, "utf8")] as const))));
   } finally {
     await rm(out, { recursive: true, force: true });
