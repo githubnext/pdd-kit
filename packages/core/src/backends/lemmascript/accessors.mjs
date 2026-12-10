@@ -64,8 +64,9 @@ const inType = (ts, node) => {
  * - a number literal; `-`, `+`, `~`, `++` and `--` of anything; `-`, `*`, `/`, `%`, `**`, `&`, `|`, `^`, `<<`, `>>` and
  *   `>>>` of anything; `a + b` of two such numbers; such a number in parentheses, behind a cast or `!`, or in both arms
  *   of `c ? a : b`;
- * - a direct call of a member in `numericMath` on TypeScript's own `Math`, when every mention of it in those files reads
- *   one of its members and writes none, so the unit can't replace one;
+ * - a direct call of a member in `numericMath` on TypeScript's own `Math`, when every mention of it in the whole program
+ *   reads one of its members and writes none, and no file of the program takes hold of the global object
+ *   (`globalHold`), so nothing can replace one;
  * - a `let` or `const` (never `var`) whose initializer and every assignment are such numbers (`-=`, `*=` and the other
  *   arithmetic ones always are); a for-of or for-in head, a destructuring or no initializer makes it no number;
  * - a parameter, neither rest nor destructured and declared as a number or a bigint and nothing else, of a function
@@ -147,19 +148,38 @@ const runtimeNumbers = (ts, program, unit) => {
    * The types a value of `type` may be: each arm of a union, through a type parameter's constraint and an alias, which
    * may be a union in turn. TypeScript's own lookup on a union answers only for a member every arm has.
    */
-  const arms = type => {
+  const arms = (type, seen = new Set()) => {
+    if (seen.has(type)) return [];
+    seen.add(type);
     const apparent = checker.getApparentType(type);
-    if (apparent.isUnion()) return apparent.types.flatMap(arms);
-    return type.isUnion() ? type.types.flatMap(arms) : [apparent];
+    if (apparent.isUnion()) return apparent.types.flatMap(arm => arms(arm, seen));
+    return type.isUnion() ? type.types.flatMap(arm => arms(arm, seen)) : [apparent];
   };
   /** Whether a value of `type` may hold a member called `name`: whether any type it may be has one. */
   const mayHold = (type, name) => arms(type).some(arm => checker.getPropertyOfType(arm, name) !== undefined);
   /**
-   * Whether `node` may read the member called `name` of an object: a member access (`x.name`, `x["name"]`,
-   * `x[("name")]`), or a destructuring's key (`{ name: v }`, `{ ["name"]: v }`, as a binding or as an assignment's
-   * target), by that name; a member access by a key the check can't read, on an object whose type has a member of that
-   * name (the global object's type has every global); and a destructuring by such a key, which may read any member of
-   * anything. An object literal that builds an object reads nothing. In the unit's files (`inUnit`), a key the check
+   * The member `node` reads, for a member access (`x.name`, `x["name"]`, `x[("name")]`) or a destructuring's key
+   * (`{ name: v }`, `{ ["name"]: v }`, as a binding or as an assignment's target): the key's spelling, or `null` for a key
+   * the check can't read. Undefined for any other node: an object literal that builds an object reads nothing.
+   */
+  const memberRead = node => {
+    /** A key's spelling: an identifier's, or a literal's (behind parentheses and casts); null for any other key. */
+    const keyOf = (key, identifierIsName) => {
+      const at = key && ts.isComputedPropertyName(key) ? unwrapped(ts, key.expression) : unwrapped(ts, key);
+      if (!at) return null;
+      if (ts.isStringLiteralLike(at) || ts.isNumericLiteral(at)) return at.text;
+      return identifierIsName && !ts.isComputedPropertyName(key) && ts.isIdentifier(at) ? at.text : null;
+    };
+    if (ts.isPropertyAccessExpression(node)) return node.name.text;
+    if (ts.isElementAccessExpression(node)) return keyOf(node.argumentExpression, false);
+    const destructured = ts.isBindingElement(node) && node.parent && ts.isObjectBindingPattern(node.parent) ? node.propertyName ?? node.name
+      : (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && node.parent && assignedTo(node.parent) ? node.name : undefined;
+    return destructured === undefined ? undefined : keyOf(destructured, true);
+  };
+  /**
+   * Whether `node` may read the member called `name` of an object: a member read (`memberRead`) by that name; a member
+   * access by a key the check can't read, on an object whose type has a member of that name (the global object's type
+   * has every global); and a destructuring by such a key, which may read any member of anything. In the unit's files (`inUnit`), a key the check
    * can't read on an object typed `any` or `unknown` may reach anything too, since nothing there says what it is. A key
    * the check can't read on any other object, and on an untyped one outside the unit, is taken to reach no built-in:
    * code outside the unit is taken to use what TypeScript says of its values, and lsc's own Lean takes `Math`'s members
@@ -167,25 +187,11 @@ const runtimeNumbers = (ts, program, unit) => {
    * replace a Math built-in.
    */
   const reaches = (node, name, inUnit) => {
-    /** A key's spelling: an identifier's, or a literal's (behind parentheses and casts); undefined for any other key. */
-    const keyOf = (key, identifierIsName) => {
-      const at = key && ts.isComputedPropertyName(key) ? unwrapped(ts, key.expression) : unwrapped(ts, key);
-      if (!at) return undefined;
-      if (ts.isStringLiteralLike(at) || ts.isNumericLiteral(at)) return at.text;
-      return identifierIsName && !ts.isComputedPropertyName(key) && ts.isIdentifier(at) ? at.text : undefined;
-    };
-    if (ts.isPropertyAccessExpression(node)) return node.name.text === name;
-    if (ts.isElementAccessExpression(node)) {
-      const key = keyOf(node.argumentExpression, false);
-      if (key !== undefined) return key === name;
-      const type = checker.getTypeAtLocation(node.expression);
-      return (inUnit && arms(type).some(arm => (arm.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0)) || mayHold(type, name);
-    }
-    const destructured = ts.isBindingElement(node) && node.parent && ts.isObjectBindingPattern(node.parent) ? node.propertyName ?? node.name
-      : (ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node)) && node.parent && assignedTo(node.parent) ? node.name : undefined;
-    if (destructured === undefined) return false;
-    const key = keyOf(destructured, true);
-    return key === undefined || key === name;
+    const key = memberRead(node);
+    if (key !== null) return key === name;
+    if (!ts.isElementAccessExpression(node)) return true;
+    const type = checker.getTypeAtLocation(node.expression);
+    return (inUnit && arms(type).some(arm => (arm.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0)) || mayHold(type, name);
   };
   /**
    * Whether `node` hands an object holding the member called `name` to a function (a call's or `new`'s argument whose
@@ -193,10 +199,29 @@ const runtimeNumbers = (ts, program, unit) => {
    * or builds an object with a key spelled `name` (`{ name: … }`, `{ ["name"]: … }`), which `Object.assign` can copy on.
    */
   const handsOn = (node, name) => {
+    if (ts.isCallExpression(node) && reflectiveTarget(node)) return true;
     if (ts.isCallExpression(node) || ts.isNewExpression(node)) return (node.arguments ?? []).some(argument => mayHold(checker.getTypeAtLocation(argument), name));
     if (!(ts.isPropertyAssignment(node) || ts.isShorthandPropertyAssignment(node))) return false;
     const key = ts.isComputedPropertyName(node.name) ? unwrapped(ts, node.name.expression) : node.name;
     return Boolean(key && (ts.isIdentifier(key) || ts.isStringLiteralLike(key)) && key.text === name);
+  };
+  /**
+   * Whether `call` writes or reads a member reflectively (`Reflect.set`, `get`, `defineProperty`,
+   * `getOwnPropertyDescriptor` or `setPrototypeOf`, `Object.defineProperty`, `defineProperties`, `assign` or
+   * `setPrototypeOf`) on a target the global object may have been widened into: one typed `any`, `unknown` or `object`,
+   * one whose string-keyed members may be objects (`Record<string, any>`), or one that may hold any global.
+   */
+  const reflectiveTarget = call => {
+    const callee = unwrapped(ts, call.expression);
+    if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return false;
+    const members = { Reflect: ["set", "get", "defineProperty", "getOwnPropertyDescriptor", "setPrototypeOf"], Object: ["defineProperty", "defineProperties", "assign", "setPrototypeOf"] }[callee.expression.text];
+    const target = call.arguments[0];
+    if (!members?.includes(callee.name.text) || target === undefined) return false;
+    const type = checker.getTypeAtLocation(target);
+    const plain = t => (t.isUnion() ? t.types.flatMap(plain) : [t]);
+    const loose = t => plain(t).some(arm => (arm.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive)) !== 0);
+    const objects = t => plain(t).some(arm => (arm.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.NonPrimitive | ts.TypeFlags.Object | ts.TypeFlags.TypeParameter)) !== 0);
+    return loose(type) || mayHold(type, "Math") || arms(type).some(arm => checker.getIndexInfosOfType(arm).some(info => (info.keyType.flags & ts.TypeFlags.String) !== 0 && objects(info.type)));
   };
   /** Whether object or array literal `literal` is a destructuring assignment's target, or part of one: `({ a } = x)`, `for ({ a } of xs)`. */
   const assignedTo = literal => {
@@ -285,8 +310,40 @@ const runtimeNumbers = (ts, program, unit) => {
   // reach it as a member of another object (`globalThis.Math`, `g[("Math")]`, `g[key]` on the global object or `any`),
   // can replace what the unit calls without calling the unit at all, so Math is read over every file of the program.
   let inUnit = false;
+  /** The global object's own names, and the globals that run a string as code, which can name it. */
+  const globalNames = ["globalThis", "global", "window", "self", "top", "parent", "frames", "eval", "Function"];
+  /** Whether module specifier `specifier` names a built-in module that runs code in the program's own realm (`node:vm`, `node:inspector`, `node:repl`). */
+  const realmModule = specifier => specifier !== undefined && ts.isStringLiteralLike(specifier) && ["vm", "inspector", "inspector/promises", "repl"].includes(specifier.text.replace(/^node:/, ""));
+  /** Whether `file` runs as sloppy-mode code, where a function called with no receiver gets the global object as `this`: neither an ES module nor `"use strict"`. */
+  const sloppy = file => file.impliedNodeFormat !== ts.ModuleKind.ESNext
+    && !file.statements.some(statement => ts.isImportDeclaration(statement) || ts.isImportEqualsDeclaration(statement) || ts.isExportDeclaration(statement) || ts.isExportAssignment(statement)
+      || (ts.canHaveModifiers(statement) && (ts.getModifiers(statement) ?? []).some(modifier => modifier.kind === ts.SyntaxKind.ExportKeyword)))
+    && !file.statements.some(statement => ts.isExpressionStatement(statement) && ts.isStringLiteral(statement.expression) && statement.expression.text === "use strict");
+  let sloppyFile = false;
+  /**
+   * Whether `node` takes hold of the global object, or of code that can: a name in `globalNames` other than to read or
+   * write one member of the global object by its name, one neither Math nor in `globalNames` (as `globalThis.fetch = …`
+   * does); a member read of `constructor` (`f.constructor` is `Function`); a module that runs code in the program's realm,
+   * imported, required or loaded by `import()`; or `this` in sloppy-mode code outside a class. Every way to Math but its
+   * own name starts at one of these, a key or a module name the check can't read aside, so once none is in the program no
+   * typed alias of the global object (a widened `object`, a mapped or indexed type, a setter's argument) can hold Math.
+   */
+  const globalHold = node => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return realmModule(node.moduleSpecifier);
+    if (ts.isExternalModuleReference(node)) return realmModule(node.expression);
+    if (ts.isCallExpression(node) && realmModule(node.arguments[0])) return true;
+    if (memberRead(node) === "constructor" && !inType(ts, node)) return true;
+    if (node.kind === ts.SyntaxKind.ThisKeyword) return sloppyFile && !ts.findAncestor(node, ts.isClassLike);
+    if (!ts.isIdentifier(node) || !globalNames.includes(node.text) || declarationName(node) || inType(ts, node)) return false;
+    const symbol = symbolOf(node);
+    if (symbol === undefined || !(symbol.declarations ?? []).every(declaration => library(declaration) || declaration.getSourceFile().isDeclarationFile)) return false;
+    const outer = wrapped(ts, node);
+    const member = outer.parent;
+    return node.text === "eval" || node.text === "Function" || !member || !ts.isPropertyAccessExpression(member) || member.expression !== outer
+      || member.name.text === "Math" || globalNames.includes(member.name.text);
+  };
   const mathMention = node => {
-    if (reaches(node, "Math", inUnit) || handsOn(node, "Math")) mathKept = false;
+    if (reaches(node, "Math", inUnit) || handsOn(node, "Math") || globalHold(node)) mathKept = false;
     if (ts.isIdentifier(node) && node.text === "Math" && !declarationName(node) && !inType(ts, node)) {
       const symbol = symbolOf(node);
       if ((symbol?.declarations ?? []).length > 0 && symbol.declarations.every(library)) {
@@ -298,6 +355,7 @@ const runtimeNumbers = (ts, program, unit) => {
   };
   for (const file of unitFiles(ts, program, undefined)) {
     inUnit = files.includes(file);
+    sloppyFile = sloppy(file);
     mathMention(file);
   }
   for (const [, entry] of functions) {

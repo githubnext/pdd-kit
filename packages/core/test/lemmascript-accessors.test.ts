@@ -259,6 +259,14 @@ test("a unit's keys are read over its own files and those they import: a dynamic
     const helper = ["export function reset(g: any, key: string): void {", "  g[key].floor = () => \"constructor\";", "}"];
     assert.notDeepEqual(problemsIn({ "/unit.ts": ["import { reset } from \"./helper\";", ...floor, "export const r = reset;"], "/helper.ts": helper }, "/unit.ts", ["/unit.ts"]), [], "an untyped key in a file the unit imports");
     assert.deepEqual(problemsIn({ "/unit.ts": floor, "/helper.ts": helper }, "/unit.ts", ["/unit.ts"]), [], "the same file outside the unit is the documented assumption");
+    // An untyped value handed to Reflect in a file the unit imports may be the module object, and reach require.
+    assert.notDeepEqual(problemsIn({ "/unit.ts": ["import { load } from \"./helper\";", ...unit, "export const l = load;"], "/helper.ts": ["export function load(m: any, key: string): unknown {", "  return Reflect.get(m, key);", "}"] }, "/unit.ts", ["/unit.ts"]), [], "Reflect.get on an untyped value in a file the unit imports");
+    // A member of the global object written by a spelled name other than Math, as a test setup replaces fetch, reaches no Math.
+    assert.deepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["(globalThis as { fetch: unknown }).fetch = () => 0;", "globalThis.fetch = (async () => new Response()) as typeof fetch;"] }, "/unit.ts", ["/unit.ts"]), [], "globalThis.fetch replaced");
+    // An ES module runs as strict-mode code: a method's this is its receiver, never the global object.
+    assert.deepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["export const counter = { n: 0, next(): number { return this.n++; } };"] }, "/unit.ts", ["/unit.ts"]), [], "this in an ES module");
+    // Reflective writes on a record of strings, as process.env is, reach no Math.
+    assert.deepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": ["export function setEnv(env: Record<string, string | undefined>, more: Record<string, string>): void {", "  Object.assign(env, more);", "}"] }, "/unit.ts", ["/unit.ts"]), [], "Object.assign onto a record of strings");
     // A member's name read as the rest of the guard reads one, and a key that can't be read on an object that may hold it.
     for (const [name, lines] of Object.entries({
         "g[(\"Math\")] replaced outside the unit": ["const g: any = globalThis;", "g[(\"Math\" as string)].floor = () => \"constructor\";"],
@@ -271,6 +279,28 @@ test("a unit's keys are read over its own files and those they import: a dynamic
         "Reflect.set on the global object outside the unit": ["Reflect.set(globalThis, \"Math\", { floor: () => \"constructor\" });"],
         "a union arm that is the global object, by a key outside the unit": ["export function set(target: typeof globalThis | { other: number }, key: \"other\"): void {", "  (target[key] as any).floor = () => \"constructor\";", "}"],
         "a union arm that is the global object, handed to a function outside the unit": ["export function set(target: typeof globalThis | { other: number }): void {", "  Object.assign(target, {});", "}"],
+        "the global object widened to object, then set reflectively outside the unit": ["const g: object = globalThis;", "export function set(key: string): void {", "  Reflect.set(g, key, { floor: () => \"constructor\" });", "}"],
+        "the global object widened to a record of anything, then set reflectively outside the unit": ["const g: Record<string, any> = globalThis;", "export function set(key: string): void {", "  Reflect.set(g, key, { floor: () => \"constructor\" });", "}"],
+        "the global object held by a setter typed by a generic record outside the unit, with no any or cast": [
+            "type Floor = { floor: (x: number) => number };",
+            "export function makeBox<K extends \"Math\" | \"Infinity\">() {",
+            "  let holder: Record<K, Floor> | undefined;",
+            "  return {",
+            "    set target(value: Record<K, Floor>) { holder = value; },",
+            "    poison(k: K): void { holder![k].floor = () => 999; },",
+            "  };",
+            "}",
+            "const box = makeBox<\"Math\">();",
+            "box.target = globalThis;",
+            "box.poison(\"Math\");",
+        ],
+        "a Function that returns the global object outside the unit": ["export const g = new Function(\"return this\")();"],
+        "node:vm outside the unit": ["import { runInThisContext } from \"node:vm\";", "export const run = runInThisContext;"],
+        "node:vm loaded by import() outside the unit": ["export const vm = import(\"vm\");"],
+        "node:vm required through createRequire outside the unit": ["import { createRequire } from \"node:module\";", "export const vm = createRequire(import.meta.url)(\"node:vm\");"],
+        "the Function constructor reached as a function's constructor outside the unit": ["const make = () => 0;", "export const g = make.constructor(\"return this\")();"],
+        "the global object reached as its own member outside the unit": ["export const g = globalThis.globalThis;"],
+        "this in sloppy-mode code outside the unit": ["function hold(this: void | { Math: { floor: (x: number) => number } }) {", "  return this;", "}", "hold();"],
         "a type parameter constrained to a union with the global object, by a key outside the unit": ["export function set<T extends typeof globalThis | { other: number }>(target: T, key: keyof T): void {", "  (target[key] as any).floor = () => \"constructor\";", "}"],
         "Object.defineProperty on the global object outside the unit": ["Object.defineProperty(globalThis, \"Math\", { value: { floor: () => \"constructor\" } });"],
     })) assert.notDeepEqual(problemsIn({ "/unit.ts": floor, "/elsewhere.ts": lines }, "/unit.ts", ["/unit.ts"]), [], name);
@@ -302,7 +332,7 @@ test("supports() refuses a unit that defines a getter, naming the line, and the 
             const out: string[] = [];
             await runTool("lemmascript", "report", ["src/same.ts"], { out: text => out.push(text), err: text => out.push(text) }, AbortSignal.timeout(300_000));
             assert.match(out.join(""), /^ACCESSOR src\/same\.ts:8: defines the accessor `get number`/m);
-            assert.match(out.join(""), /^ASSUMES values the unit reads from its callers are plain data of the types they declare, with no getters, setters or proxies, and the JavaScript standard library is unchanged: the backend checks this only inside the unit, and of the rest of the program it refuses only a write that names Math, so a write through a computed key on an untyped value outside the unit is assumed not to replace a Math built-in\.$/m);
+            assert.match(out.join(""), /^ASSUMES values the unit reads from its callers are plain data of the types they declare, with no getters, setters or proxies, and the JavaScript standard library is unchanged: the backend checks this only inside the unit, and of the rest of the program it refuses only a write that names Math and a hold on the global object, so a write through a computed key on an untyped value, or a module loaded by a computed name, outside the unit is assumed not to replace a Math built-in\.$/m);
         });
     } finally {
         restore();
