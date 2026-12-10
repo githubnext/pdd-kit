@@ -21,6 +21,7 @@ import { verusRelease } from "../src/backends/verus/release.ts";
 import { gateBackends, trustGateBody, trustGateScript, writeTrustGate, type GateBackend } from "../src/backends/trust-kit/file.ts";
 import { trustGate } from "../src/backends/trust-kit/main.ts";
 import { matchTrusted, readSourceText } from "../src/backends/trust-kit/sites.ts";
+import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { extern, fakeRead, fakeRun, fn, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
 import { needsLinks } from "./support/links.ts";
@@ -618,6 +619,33 @@ test("pulse-c: the preprocessors run the database command the gate checked, neve
   assert.equal(existsSync(log), false, `the swapped compiler ran: ${result.text}`);
 });
 
+// A command the gate refused for one run is never started for another check: the link check of another file reads every
+// C file's object, and a refused file's object counts as one that may define anything, built by no compiler.
+test("pulse-c: a database command the gate refused is never run, even by the link check of another file", { skip: process.platform === "win32" ? "the stand-in compilers are scripts with a #! line" : hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
+  const root = await project(t, {
+    "src/pal.h": testPalHeader,
+    "src/a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t keep(int32_t x) { return x; }\n",
+    "src/b.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+  });
+  await symlink(join(root, "src"), join(root, "alias"), "dir");
+  const log = join(root, "launched.log");
+  const logging = join(root, "bin", "cc");
+  await mkdir(join(root, "bin"));
+  await writeFile(logging, `#!/bin/sh\necho cc >> '${log}'\nexec cc "$@"\n`, { mode: 0o755 });
+  const [a, b] = [join(root, "src/a.c"), join(root, "src/b.c")];
+  // a.c's command names the file only in an -MT operand; the driver compiles it through a link, so the gate refuses it.
+  await writeFile(join(root, "compile_commands.json"), JSON.stringify([
+    { directory: root, file: "src/a.c", arguments: [logging, "-c", "alias/a.c", "-MT", a] },
+    { directory: root, file: "src/b.c", arguments: [process.env.CC || "cc", "-c", b] },
+  ]));
+  await palOut(root, [], { out: "a-out" });
+  await palOut(root, [{ file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "src/b.c", line: 3, end: [3, 70] }], { out: "b-out" });
+  const result = await palTrust({ runs: [{ files: [a], specs: [], out: join(root, "a-out") }, { files: [b], specs: [], out: join(root, "b-out") }], root });
+  assert.match(result.text, /^PAL {8}src\/a\.c {2}compile_commands\.json's command for it compiles alias\/a\.c/m, result.text);
+  assert.match(result.text, /^LINK {7}pay {2}PAL proved its body in src\/b\.c, which the link must bind, but src\/a\.o can't be read/m, result.text);
+  assert.equal(existsSync(log), false, `a refused command ran: ${result.text}`);
+});
+
 // clang takes a driver mode from its program's name as LLVM 20's table has it, a version after the name included: a
 // clang-cl-20 command's options are MSVC's, so its /c is a flag and the file the one input, never /c a second one.
 test("pulse-c: a database command's driver mode comes from its program's name as clang's does, a versioned clang-cl-20 reading MSVC's options", { skip: hasClang ? false : "no clang on PATH to read a command as its driver does" }, async t => {
@@ -972,6 +1000,39 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   assert.match(untrusted.text, /^MISSING {4}\/\/@ extern roundUp .* {2}src\/price\.ts:6 {2}\(no "\/\/ TRUSTED: <why>"/m);
 });
 
+test("LemmaScript: the copy a //@ verify check reads goes in a new file of its own beside the file, never through a link a project put at a name it could guess", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/a.ts": "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n",
+    "src/a.def.lean": "", "src/a.spec.lean": "", "src/a.proof.lean": "",
+  });
+  // Where the earlier name, which held the process id, would have put the copy: a link to a file outside the project.
+  const outside = join(temporary("pdd-kit-noverify-outside-"), "kept.txt");
+  await writeFile(outside, "kept\n");
+  await symlink(outside, join(root, "src", `a.pdd-kit-noverify-${process.pid}.ts`));
+  const result = await lemmascriptTrust({
+    files: [join(root, "src/a.ts")], root, auditProgram: "PddKitAudit.lean",
+    run: fakeRun({ extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { a: provedAudit("a", "checked") } }),
+  });
+  assert.equal(await readFile(outside, "utf8"), "kept\n", "the link's target is never written");
+  assert.equal(result.ok, true, result.text);
+  assert.deepEqual((await readdir(join(root, "src"))).filter(name => name.includes("noverify")), [`a.pdd-kit-noverify-${process.pid}.ts`], "the link stays, and the check's own copy is gone");
+});
+
+test("LemmaScript: a //@ verify file whose name is near the system's 255-byte limit still has room for the check's copy", async t => {
+  const stem = "n".repeat(225);
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    [`src/${stem}.ts`]: "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n",
+    [`src/${stem}.def.lean`]: "", [`src/${stem}.spec.lean`]: "", [`src/${stem}.proof.lean`]: "",
+  });
+  const result = await lemmascriptTrust({
+    files: [join(root, "src", `${stem}.ts`)], root, auditProgram: "PddKitAudit.lean",
+    run: fakeRun({ extract: { [`${stem}.ts`]: { functions: [fn("checked")], externs: [] }, "noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { [stem]: provedAudit(stem, "checked") } }),
+  });
+  assert.equal(result.ok, true, result.text);
+});
+
 test("LemmaScript: //@ skip, a //@ verify that leaves a function out, and sorry, native_decide, @[extern], @[implemented_by] or a hand-written axiom fail whatever comment they have", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "",
@@ -981,7 +1042,7 @@ test("LemmaScript: //@ skip, a //@ verify that leaves a function out, and sorry,
   const result = await lemmascriptTrust({
     files: [join(root, "src/a.ts")], root, auditProgram: "PddKitAudit.lean",
     run: fakeRun({
-      extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "a.noverify.ts": { functions: [fn("checked"), fn("unchecked")], externs: [] } },
+      extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "noverify.ts": { functions: [fn("checked"), fn("unchecked")], externs: [] } },
       audit: { a: [
         ...provedAudit("a", "checked", ["propext", "sorryAx"]),
         record("lie", "«a.spec»", "axiom", { axioms: ["lie"] }),
@@ -1109,10 +1170,10 @@ test("LemmaScript: a file named through a link in the project has its //@ verify
   t.after(() => rm(outside, { recursive: true, force: true }));
   await writeFile(join(outside, "a.ts"), "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n");
   await symlink(join(outside, "a.ts"), join(root, "src", "a.ts"), "file");
-  const fake = fakeRun({ extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "a.noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { a: provedAudit("a", "checked") } });
+  const fake = fakeRun({ extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { a: provedAudit("a", "checked") } });
   const copies: { copy: string; outside: string[] }[] = [];
   const run: Run = async (argv, cwd, env) => {
-    if (argv[0] === "lsc" && /\.pdd-kit-noverify-\d+\.ts$/.test(argv[2] ?? "")) copies.push({ copy: argv[2]!, outside: await readdir(outside) });
+    if (argv[0] === "lsc" && /(^|[\\/])\.pdd-kit-noverify-[0-9a-f]{16}\.ts$/.test(argv[2] ?? "")) copies.push({ copy: argv[2]!, outside: await readdir(outside) });
     return fake(argv, cwd, env);
   };
   await lemmascriptTrust({ files: [join(root, "src", "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
