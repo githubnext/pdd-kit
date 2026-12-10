@@ -69,8 +69,9 @@ export async function untarZstd(archive, folder, strip = 0) {
 }
 
 /**
- * The path inside the folder of the zip entry `name`, `/` between its parts, which stays inside the folder: a name that
- * isn't relative, holds a backslash or has a `..` part is refused (src/unpack-rules.ts decides it).
+ * The path the zip entry `name` gives inside the folder, `/` between its parts: a name that isn't relative, holds a
+ * backslash or has a `..` part is refused (src/unpack-rules.ts decides it). That the file lands there, past links and
+ * what is in the folder already, is for the checks below as each entry is written.
  */
 function safeName(name) {
 	const path = entryPath(name);

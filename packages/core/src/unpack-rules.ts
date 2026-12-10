@@ -3,7 +3,7 @@
 // image-unpack.mjs reads the archive and writes the files; this file only decides, so LemmaScript proves it
 // (unpack-rules.proof.lean).
 
-/** Where an entry lands: whether it may be unpacked, and the parts of its path in the folder, in order. */
+/** The path an entry's name gives: whether the name is accepted, and the parts of the path, in order. */
 export interface EntryPath {
   ok: boolean;
   parts: string[];
@@ -57,12 +57,14 @@ export function keptFrom(name: string, k: number, part: string): string[] {
 }
 
 /**
- * Where the entry `name` lands in the folder it is unpacked into: refused when it starts with `/`, holds a `\`, or has a
- * `..` part, and otherwise its parts, without the empty and `.` ones, which name nothing.
+ * The path the entry `name` gives inside the folder it is unpacked into: refused when the name starts with `/`, holds a
+ * `\`, or has a `..` part, and otherwise its parts, without the empty and `.` ones, which name nothing. This reads the
+ * name alone: whether the file then lands there, past links and what is in the folder already, is for the unpacker's
+ * own checks as it writes.
  */
 export function entryPath(name: string): EntryPath {
   //@ type i nat
-  // An archive entry is unpacked only when its name is relative and has no backslash and no .. part, and then each part of its path is a plain name, so every file lands inside the folder
+  // An archive entry's name is accepted only when it is relative and has no backslash and no .. part, and then its path is the name's parts that name something, each a plain name
   //@ ensures \result.ok <==> (name.slice(0, 1) !== "/" && forall(k: nat, k < name.length ==> name.slice(k, k + 1) !== "\\") && forall(k: nat, !isDotDotAt(name, k)))
   //@ ensures \result.ok ==> forall(j: nat, j < \result.parts.length ==> isPlainPart(\result.parts[j]))
   //@ ensures !\result.ok ==> \result.parts.length === 0
