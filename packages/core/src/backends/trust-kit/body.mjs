@@ -469,8 +469,10 @@ const module_backends_trust_kit_c_comments = (() => {
  * before C23 reads trigraphs (`??/` is a backslash), and C23 reads a quote inside a number as a digit separator
  * (`1'000`) where C before it reads a character constant. The gates can't tell which dialect a build compiles, so the
  * source is read once as each of ISO C17, GNU C17, ISO C23 and GNU C23, and a comment counts only where all four read
- * the same one: a TRUSTED comment can't be forged in a literal one dialect sees, nor hidden in one. It imports nothing,
- * since the committed trust gate carries it.
+ * the same one: a TRUSTED comment can't be forged in a literal one dialect sees, nor hidden in one. gcc's and clang's
+ * versions also disagree on whether `$`, a character past ASCII or a universal character name goes on in an identifier
+ * or a number; where a raw string or a C23 number turns on one, a reading stops, and no comment after it counts. It
+ * imports nothing, since the committed trust gate carries it.
  */
 /** ISO C17, GNU C17, ISO C23 and GNU C23, as gcc and clang read them. */
 const cDialects = [
@@ -484,6 +486,11 @@ const blankCode = 1;
 const blankComment = 2;
 const trigraphs = { "=": "#", "/": "\\", "'": "^", "(": "[", ")": "]", "!": "|", "<": "{", ">": "}", "-": "~" };
 const identifierChar = (char) => char !== undefined && /[A-Za-z0-9_]/.test(char);
+/**
+ * Whether gcc and clang may differ, by version and dialect, on whether `char` (with `next` after it) goes on in an
+ * identifier or a number: `$`, a character past ASCII, or the backslash of a universal character name.
+ */
+const unsettledChar = (char, next) => char !== undefined && (char === "$" || char > "\x7f" || (char === "\\" && next !== undefined && "uUN".includes(next)));
 /** How many characters the newline at `index` of `text` takes: `\r\n` two, a lone `\r` or `\n` one, anything else none. */
 const newlineWidth = (text, index) => text[index] === "\r" ? (text[index + 1] === "\n" ? 2 : 1) : text[index] === "\n" ? 1 : 0;
 /**
@@ -573,6 +580,9 @@ function readC(text, dialect, lexer) {
         const end = Math.min(k, chars.length);
         return { contents: end, end };
     };
+    // Whether gcc and clang may differ on whether an identifier ends before logical character k: after an unsettled
+    // character, or after a universal character name (`\u00e9`, `\U000000e9`, or `\N{...}` and `\u{...}` closing on `}`).
+    const unsettledBefore = (k) => unsettledChar(chars[k - 1], chars[k]) || chars[k - 1] === "}" || /\\(?:u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})$/.test(chars.slice(Math.max(0, k - 10), k));
     let k = 0;
     let lineStart = true;
     let directive = -1;
@@ -622,7 +632,12 @@ function readC(text, dialect, lexer) {
             continue;
         }
         lineStart = false;
-        const raw = dialect.rawStrings && !identifierChar(chars[k - 1]) ? /^(?:u8|u|U|L)?R"/.exec(chars.slice(k, k + 4)) : null;
+        // Where whether a raw string or a number starts turns on a character gcc and clang may differ on, the reading stops:
+        // it records no comment and blanks nothing from there on, so the readings agree on none.
+        const rawPrefix = dialect.rawStrings ? /^(?:u8|u|U|L)?R"/.exec(chars.slice(k, k + 4)) : null;
+        if ((rawPrefix !== null || (dialect.digitSeparators && /[0-9]/.test(char))) && unsettledBefore(k))
+            return { blanks, comments };
+        const raw = rawPrefix !== null && !identifierChar(chars[k - 1]) ? rawPrefix : null;
         if (raw !== null) {
             // A raw string undoes phases 1 and 2: its delimiter, and the first `)delimiter"` that ends it, are read in the text
             // as written. gcc and clang both read one whose delimiter they refuse up to the next quote.
@@ -649,6 +664,8 @@ function readC(text, dialect, lexer) {
                 const c = chars[k];
                 if (c === undefined)
                     break;
+                if (dialect.digitSeparators && unsettledChar(c, chars[k + 1]))
+                    return { blanks, comments };
                 if (/[eEpP]/.test(c) && (chars[k + 1] === "+" || chars[k + 1] === "-"))
                     k += 2;
                 else if (/[0-9A-Za-z_.]/.test(c))

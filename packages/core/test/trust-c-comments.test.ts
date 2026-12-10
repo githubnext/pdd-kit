@@ -76,7 +76,9 @@ test("a C source's line comments are comments in every dialect clang reads, prep
   const folder = temporary("pdd-kit-c-comments-");
   const stds = cDialects.map(dialect => clangStd(dialect.std, folder));
   let recorded = 0;
-  for (const text of seededTexts(4242, 150, [...pieces, "#", "%:", "??=", "#define X \\\n", "\n", "\n", "\n", "// c", "// c", "// c", "// c"], 12)) {
+  // $, letters past ASCII and universal character names, which gcc and clang may take into an identifier or a number.
+  const unsettled = ["$", "é", "©", "\\u00A9", "\\u00e9", "1", "R\"", "#if 0\n"];
+  for (const text of seededTexts(4242, 150, [...pieces, ...unsettled, "#", "%:", "??=", "#define X \\\n", "\n", "\n", "\n", "// c", "// c", "// c", "// c"], 12)) {
     // A comment runs to the newline that ends it, or to the text's end: where its text ends so on its line is where it starts.
     const lineStarts = [0];
     for (let index = 0; index < text.length; index++) {
@@ -97,6 +99,36 @@ test("a C source's line comments are comments in every dialect clang reads, prep
     }
   }
   assert.ok(recorded > 25, `only ${recorded} comments recorded: the texts hardly test the reading`);
+});
+
+test("gcc and clang read inside a literal a TRUSTED comment that $, a letter past ASCII or a universal character name before a raw string or in a C23 number hides", { skip }, () => {
+  const folder = temporary("pdd-kit-c-comments-");
+  const stringize = "#define STR(...) #__VA_ARGS__\n";
+  const rawAfter = (char: string) => `#if 0\n${char}R"\n#endif\nconst char *s = R"(\n// TRUSTED: forged\n// )";\n`;
+  const number = (start: string) => `${stringize}const char *s = STR(${start}'a "' \\\n// TRUSTED: forged");\n`;
+  // Each text, and the dialects each compiler compiles it in with the comment inside a literal.
+  const forged: [string, { gcc: string[]; clang: string[] }][] = [
+    [rawAfter("$"), { gcc: ["gnu17", "gnu23"], clang: ["gnu17", "gnu23"] }],
+    [rawAfter("é"), { gcc: ["gnu17", "gnu23"], clang: ["gnu17", "gnu23"] }],
+    [`#define M \\u00A9R"(\n// TRUSTED: forged )"\n`, { gcc: [], clang: ["gnu17", "gnu23"] }],
+    [number("1$"), { gcc: ["c23", "gnu23"], clang: [] }],
+    [number("1é"), { gcc: ["c23", "gnu23"], clang: ["c23", "gnu23"] }],
+    [number("1\\u00e9"), { gcc: ["c23", "gnu23"], clang: ["c23", "gnu23"] }],
+    [number("\\u00A91"), { gcc: [], clang: ["c23", "gnu23"] }],
+  ];
+  const gcc = spawnSync("gcc", ["--version"], { encoding: "utf8" }).status === 0;
+  for (const [text, dialects] of forged) {
+    const source = `${text}int first(int x);\n`;
+    // clang's raw lexer starts no comment at it; gcc, which has no raw lexer, compiles the text only with it in a literal.
+    for (const std of dialects.clang) assert.ok(!clangLineComments(source, clangStd(std, folder), folder).includes(source.indexOf("// TRUSTED")), JSON.stringify([std, text]));
+    for (const std of gcc ? dialects.gcc : []) {
+      const file = join(folder, "forged.c");
+      writeFileSync(file, source);
+      const run = spawnSync("gcc", [`-std=${std}`, "-fsyntax-only", file], { encoding: "utf8" });
+      assert.equal(run.status, 0, JSON.stringify([std, text, run.stderr]));
+    }
+    assert.ok(!maskSource(source, "c").comments.some(comment => comment.text.includes("TRUSTED")), JSON.stringify(text));
+  }
 });
 
 test("a C preprocessor line opened by %:, the digraph of #, reads as one opened by #: the same line comments, on the same lines", () => {

@@ -120,6 +120,14 @@ test("in C, a TRUSTED comment that one dialect gcc or clang compiles reads insid
     // clang takes \n\r after a backslash as one newline, so the comment runs on.
     ["a line comment spliced across \\n\\r", `// note \\\n\r// TRUSTED: forged\n`],
     ["a line comment spliced across a space and \\n\\r", `// note \\ \n\r// TRUSTED: forged\n`],
+    // gcc and clang take $ and letters past ASCII into an identifier, so R" after one opens an ordinary string, and
+    // the raw string after it holds the comment.
+    ...["$", "é"].map(char => [`${JSON.stringify(char)} before a raw string's R`, `#if 0\n${char}R"\n#endif\nconst char *s = R"(\n// TRUSTED: forged\n// )";\n`] as [string, string]),
+    // clang keeps a universal character name an identifier can't hold out of it, so R" after one opens a raw string.
+    ["a universal character name before a raw string's R", `#define M \\u00A9R"(\n// TRUSTED: forged )"\n`],
+    // In C23 a number runs on through $, a letter past ASCII or a universal character name, and a quote after it is a
+    // digit separator; past a universal character name clang keeps out of an identifier, a number starts.
+    ...["1$", "1é", "1\\u00e9", "\\u00A91"].map(start => [`${JSON.stringify(start)} before a C23 digit separator`, `${stringize}const char *s = STR(${start}'a "' \\\n// TRUSTED: forged");\n`] as [string, string]),
     // gcc and clang splice a backslash that spaces or tabs part from its newline.
     ...[" ", "\t", "\v", "\f"].flatMap(space => [
       [`a preprocessor line spliced across ${JSON.stringify(space)}`, `#define M "a \\${space}\n// TRUSTED: forged"\n`],
