@@ -16,6 +16,7 @@ import {
     type JudgeInput, type MutationReport, type UnitRuns,
 } from "../src/workflows/lib/spec-quality.ts";
 import type { Evidence } from "../src/workflows/lib/verdicts.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
 import { differentialReport, mutationReport, qualityFiles, qualityTexts, writeQualityFiles } from "./support/spec-quality.ts";
 
 const edits = (text: string, language: Parameters<typeof mutantsOf>[1]) => mutantsOf(text, language).map(mutant => `${mutant.operator}:${mutant.original}->${mutant.replacement}`);
@@ -1003,36 +1004,49 @@ test("the bars hold at their edges: one disagreement, 999 cases, one mutant shor
     assert.deepEqual((await judge(cwd, scratch, await reports(cwd, scratch, { differential: { errors: ["run_model printed 6 outputs for 1001 inputs"] } }))).problems, ["Increment: the differential run didn't finish cleanly: run_model printed 6 outputs for 1001 inputs."]);
 });
 
-test("a report made in another folder, such as a CI runner's checkout, counts only on its files' content: each inside this project and unchanged", async () => {
+test("a report made in another folder, such as a CI runner's checkout, counts only on its files' content, each read once inside this project", { skip: needsNativeAddon }, async () => {
     const { cwd, scratch } = await project();
     const given = await reports(cwd, scratch);
     const spec = given[0]!.mutation[0]!.report;
     const whole = await mutationReport(cwd, "spec", [qualityFiles.spec]);
-    const stale = async (report: MutationReport) => {
+    const judged = async (report: MutationReport) => {
         await writeFile(spec, JSON.stringify(report));
-        return (await judge(cwd, scratch, given)).problems.filter(problem => problem.startsWith(`Increment: the spec mutation report ${spec} is stale`));
+        return (await judge(cwd, scratch, given)).problems;
     };
-    assert.deepEqual(await stale({ ...whole, root: "/home/runner/work/pdd-kit/pdd-kit" }), [], "the same files, hashed in another checkout");
+    const elsewhere = { ...whole, root: "/home/runner/work/pdd-kit/pdd-kit" };
+    const made = `it was made in ${elsewhere.root}, not ${cwd}`;
+    assert.deepEqual(await judged(elsewhere), [], "the same files, hashed in another checkout");
 
     const [input, ...rest] = whole.inputs;
-    assert.deepEqual(await stale({ ...whole, root: "/elsewhere", inputs: [{ ...input!, sha256: "0".repeat(64) }, ...rest] }), [
+    assert.deepEqual(await judged({ ...elsewhere, inputs: [{ ...input!, sha256: "0".repeat(64) }, ...rest] }), [
         `Increment: the spec mutation report ${spec} is stale: ${input!.path} changed since the run.`,
     ]);
-    assert.deepEqual(await stale({ ...whole, root: "/elsewhere", inputs: [{ path: "spec/gone.lean", sha256: "0".repeat(64) }, ...whole.inputs] }), [
+    assert.deepEqual(await judged({ ...elsewhere, inputs: [{ path: "spec/gone.lean", sha256: "0".repeat(64) }, ...whole.inputs] }), [
         `Increment: the spec mutation report ${spec} is stale: spec/gone.lean is gone.`,
     ]);
 
-    const outside = join(dirname(scratch), "outside.txt");
-    await writeFile(outside, "read by the check\n");
-    const hash = createHash("sha256").update("read by the check\n").digest("hex");
-    const named = process.platform === "win32" ? [relative(cwd, outside), outside] : [relative(cwd, outside), outside, "linked.txt"];
-    if (process.platform !== "win32") await symlink(outside, join(cwd, "linked.txt"));
-    for (const path of named) {
-        const why = path === "linked.txt" ? "which leads out of the project through a link" : "which isn't inside the project";
-        assert.deepEqual(await stale({ ...whole, root: "/elsewhere", inputs: [...whole.inputs, { path, sha256: hash }] }), [
-            `Increment: the spec mutation report ${spec} is stale: it was made in /elsewhere, not ${cwd}, and names ${path}, ${why}.`,
+    // Named outside the project, or not as the repository writes it: refused before anything is read, the site count's
+    // read included, so a folder there named like a source file adds no problem of its own.
+    const outside = join(dirname(scratch), "outside.lean");
+    await mkdir(outside);
+    const hash = "0".repeat(64);
+    for (const path of [relative(cwd, outside), outside, `spec/../${qualityFiles.spec}`, `./${qualityFiles.spec}`]) {
+        assert.deepEqual(await judged({ ...elsewhere, files: [...whole.files, { path, sha256: hash }] }), [
+            `Increment: the spec mutation report ${spec} is stale: ${made}, and names ${path}, which isn't a path inside the project as the repository writes it.`,
         ], path);
-        assert.deepEqual(await stale({ ...whole, inputs: [...whole.inputs, { path, sha256: hash }] }), [], `a report made in this project may name ${path}`);
+    }
+
+    // A link, even to a file inside the project, and anything but a regular file can't be read inside it.
+    if (process.platform !== "win32") {
+        const text = await readFile(join(cwd, qualityFiles.spec));
+        const same = createHash("sha256").update(text).digest("hex");
+        await symlink(join(cwd, qualityFiles.spec), join(cwd, "spec/linked.lean"));
+        spawnSync("mkfifo", [join(cwd, "spec/pipe.lean")]);
+        for (const [path, why] of [["spec/linked.lean", "symbolic link"], ["spec/pipe.lean", "isn't a file"]] as const) {
+            const problems = await judged({ ...elsewhere, inputs: [...whole.inputs, { path, sha256: same }] });
+            assert.equal(problems.length, 1, problems.join("\n"));
+            assert.match(problems[0]!, new RegExp(`is stale: ${made.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, and ${path} can't be read inside the project: .*${why}`), path);
+        }
     }
 });
 
