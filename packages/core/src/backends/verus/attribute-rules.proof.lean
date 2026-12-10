@@ -425,3 +425,11 @@ prove_correct spotEveryBuiltin by
 prove_correct spotEveryLinkingName by
   velvet_vcgen [spotEveryLinkingName] with (expose_names; try finish)
   simp (config := { decide := true }) [Pure.spotEveryLinkingName, Pure.linkingNameAt, Pure.wordAt, Pure.isWordChar]
+
+prove_correct spotCharacterClasses by
+  velvet_vcgen [spotCharacterClasses] with (expose_names; try finish)
+  simp (config := { decide := true }) [Pure.spotCharacterClasses, Pure.isIdentStart, Pure.isWordChar, Pure.isDigit, Pure.isSpaceChar]
+
+prove_correct spotRawAfterBracket by
+  velvet_vcgen [spotRawAfterBracket] with (expose_names; try finish)
+  rw [ensures_1]; simp (config := { decide := true }) [Pure.plainPrefix, Pure.keptAt, Pure.rawPrefixAt, Pure.isIdentStart, Pure.isWordChar]

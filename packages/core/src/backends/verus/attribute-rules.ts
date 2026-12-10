@@ -1043,3 +1043,20 @@ export function spotEveryLinkingName(): boolean {
     linkingNameAt("panic_handler", 0) === "panic_handler" &&
     linkingNameAt("used", 0) === "used";
 }
+
+// pdd_spot: the character classes' edges: a to z, A to Z and _ start an identifier, 0 to 9 are digits and word characters but start none, and JavaScript's whitespace, U+1680 to U+FEFF included, is space.
+//@ ensures \result === true
+export function spotCharacterClasses(): boolean {
+  return isIdentStart("a") && isIdentStart("z") && isIdentStart("A") && isIdentStart("Z") && isIdentStart("_") &&
+    !isIdentStart("0") && !isIdentStart("9") && !isIdentStart("$") && !isIdentStart("{") &&
+    isWordChar("0") && isWordChar("9") && isWordChar("z") && !isWordChar("$") && !isWordChar(":") &&
+    isDigit("0") && isDigit("9") && !isDigit("a") && !isDigit("/") &&
+    isSpaceChar(" ") && isSpaceChar("\u1680") && isSpaceChar("\u2000") && isSpaceChar("\u200a") && isSpaceChar("\u2028") &&
+    isSpaceChar("\u3000") && isSpaceChar("\ufeff") && !isSpaceChar("\u200b") && !isSpaceChar("a");
+}
+
+// pdd_spot: a raw identifier after a bracket is read by its plain name too.
+//@ ensures \result === "x(cfg)"
+export function spotRawAfterBracket(): string {
+  return plainAttribute("x(r#cfg)");
+}

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   spotBracketedCommaKept,
   spotBuildOnlyPayload,
+  spotCharacterClasses,
   spotCfgAttrUsedConditional,
   spotDeriveNames,
   spotEveryBuiltin,
@@ -12,6 +13,7 @@ import {
   spotNamedTaken,
   spotPathRefused,
   spotPreludePath,
+  spotRawAfterBracket,
   spotRawAfterWordKept,
   spotRawIdentifierPlain,
   spotRawUsedApplied,
@@ -152,6 +154,20 @@ export function refuteEveryLinkingName(): boolean {
   return spotEveryLinkingName();
 }
 
+// pdd_refute: a_character_class_edge_missed
+//@ skip
+//@ ensures \result === false
+export function refuteCharacterClasses(): boolean {
+  return spotCharacterClasses();
+}
+
+// pdd_refute: raw_after_bracket_kept
+//@ skip
+//@ ensures \result === "x(r#cfg)"
+export function refuteRawAfterBracket(): string {
+  return spotRawAfterBracket();
+}
+
 test("each spot gives the answer its contract states", () => {
   assert.equal(spotRawIdentifierPlain(), "cfg(a)");
   assert.equal(spotRawAfterWordKept(), "br#x");
@@ -171,4 +187,6 @@ test("each spot gives the answer its contract states", () => {
   assert.deepEqual(spotDeriveNames(), ["B", "C"]);
   assert.equal(spotEveryBuiltin(), true);
   assert.equal(spotEveryLinkingName(), true);
+  assert.equal(spotCharacterClasses(), true);
+  assert.equal(spotRawAfterBracket(), "x(cfg)");
 });

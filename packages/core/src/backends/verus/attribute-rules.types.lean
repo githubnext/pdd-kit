@@ -312,4 +312,7 @@ def spotEveryBuiltin  : Bool :=
 def spotEveryLinkingName  : Bool :=
   linkingNameAt "no_mangle" 0 = "no_mangle" ∧ linkingNameAt "export_name" 0 = "export_name" ∧ linkingNameAt "link_section" 0 = "link_section" ∧ linkingNameAt "global_allocator" 0 = "global_allocator" ∧ linkingNameAt "panic_handler" 0 = "panic_handler" ∧ linkingNameAt "used" 0 = "used"
 
+def spotCharacterClasses  : Bool :=
+  isIdentStart "a" ∧ isIdentStart "z" ∧ isIdentStart "A" ∧ isIdentStart "Z" ∧ isIdentStart "_" ∧ ¬(isIdentStart "0") ∧ ¬(isIdentStart "9") ∧ ¬(isIdentStart "$") ∧ ¬(isIdentStart "{") ∧ isWordChar "0" ∧ isWordChar "9" ∧ isWordChar "z" ∧ ¬(isWordChar "$") ∧ ¬(isWordChar ":") ∧ isDigit "0" ∧ isDigit "9" ∧ ¬(isDigit "a") ∧ ¬(isDigit "/") ∧ isSpaceChar " " ∧ isSpaceChar " " ∧ isSpaceChar " " ∧ isSpaceChar " " ∧ isSpaceChar " " ∧ isSpaceChar "　" ∧ isSpaceChar "﻿" ∧ ¬(isSpaceChar "​") ∧ ¬(isSpaceChar "a")
+
 end Pure

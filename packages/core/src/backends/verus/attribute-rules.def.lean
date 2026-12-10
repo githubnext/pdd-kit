@@ -774,3 +774,14 @@ method spotEveryLinkingName  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
     return Pure.spotEveryLinkingName 
+
+method spotCharacterClasses  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotCharacterClasses 
+
+method spotRawAfterBracket  returns (res : String)
+  ensures ensures_1: (res = "x(cfg)" : Prop)
+  do
+    let _t56 ← plainAttribute "x(r#cfg)"
+    return _t56
