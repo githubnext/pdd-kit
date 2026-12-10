@@ -97,7 +97,7 @@ function setTo(name: Node): Node[] {
  * - a string named for a path;
  * - either branch of a condition, or either side of `??` or `||`, that is one of these;
  * - an element of a list of paths, such as `files[0]`, or what `.catch` keeps of a promised path;
- * - a name declared once and set to any of these.
+ * - a name declared once and set to any of these, or a parameter some call of its function gives one of these.
  */
 function pathValue(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean {
   if (Node.isParenthesizedExpression(node) || Node.isNonNullExpression(node) || Node.isAsExpression(node) || Node.isAwaitExpression(node)) return pathValue(node.getExpression(), pathCalls, depth);
@@ -131,10 +131,30 @@ function pathValue(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean
   }
   if (Node.isIdentifier(node)) {
     if (!computedString(node)) return false;
-    return pathName.test(node.getText()) || depth < followed && setTo(node).some(value => pathValue(value, pathCalls, depth + 1));
+    return pathName.test(node.getText()) || depth < followed && (setTo(node).some(value => pathValue(value, pathCalls, depth + 1)) || givenPath(node, pathCalls, depth + 1));
   }
   if (Node.isPropertyAccessExpression(node)) return pathName.test(node.getName()) && computedString(node);
   return false;
+}
+
+/**
+ * Whether the parameter a name stands for is given a path: some call of its function, wherever the function is used,
+ * passes a path in its place, as `outsideProject(file, resolve(project))` passes one as `top`.
+ */
+function givenPath(name: Node, pathCalls: ReadonlySet<Node>, depth: number): boolean {
+  const parameter = name.getSymbol()?.getDeclarations()[0];
+  if (parameter === undefined || !Node.isParameterDeclaration(parameter) || !Node.isIdentifier(parameter.getNameNode())) return false;
+  const fn = parameter.getParent();
+  const index = fn !== undefined && (Node.isFunctionDeclaration(fn) || Node.isArrowFunction(fn) || Node.isFunctionExpression(fn) || Node.isMethodDeclaration(fn)) ? fn.getParameters().indexOf(parameter) : -1;
+  const named = index < 0 ? undefined : functionName(fn!);
+  if (named === undefined || !Node.isIdentifier(named)) return false;
+  return named.findReferencesAsNodes().some(reference => {
+    const access = reference.getParent();
+    const callee = access !== undefined && Node.isPropertyAccessExpression(access) && access.getNameNode() === reference ? access : reference;
+    const call = callee.getParent();
+    const argument = call !== undefined && Node.isCallExpression(call) && call.getExpression() === callee ? call.getArguments()[index] : undefined;
+    return argument !== undefined && pathValue(argument, pathCalls, depth);
+  });
 }
 
 /**
@@ -211,7 +231,8 @@ function functionName(fn: Node): Node | undefined {
   return undefined;
 }
 
-const callsPrinted = new Map<Node, boolean>();
+/** What returnPrinted found, by function and by how many functions out it was asked from, for one run of PI-5. */
+const callsPrinted = new Map<Node, Map<number, boolean>>();
 
 /**
  * Whether what the function `fn` returns is printed: it is called, wherever the function is used, and every call of it
@@ -220,9 +241,12 @@ const callsPrinted = new Map<Node, boolean>();
  */
 function returnPrinted(fn: Node, depth: number): boolean {
   if (depth >= returnsFollowed) return false;
-  const known = callsPrinted.get(fn);
+  // Keyed by depth too: a function seen two functions out isn't followed further, which says nothing of it seen nearer.
+  const byDepth = callsPrinted.get(fn) ?? new Map<number, boolean>();
+  callsPrinted.set(fn, byDepth);
+  const known = byDepth.get(depth);
   if (known !== undefined) return known;
-  callsPrinted.set(fn, false);
+  byDepth.set(depth, false);
   const name = functionName(fn);
   let printed = false;
   if (name !== undefined && Node.isIdentifier(name)) {
@@ -238,7 +262,7 @@ function returnPrinted(fn: Node, depth: number): boolean {
       printed = true;
     }
   }
-  callsPrinted.set(fn, printed);
+  byDepth.set(depth, printed);
   return printed;
 }
 
@@ -307,6 +331,7 @@ const pathDisplay: GuardRule = {
   why: "a message pdd-kit shows a person prints a path a project chose through printedPath, so a name can't drive the terminal",
   fix: "interpolate printedPath(path) (packages/core/src/workflows/lib/printed-path.ts), or shownPath(root, path) for a path an account names from the repository",
   find: (project: Project) => {
+    callsPrinted.clear();
     const pathCalls = new Set<Node>([...callsTo(project, ["path", "node:path"], pathFunctions), ...callsTo(project, ["url", "node:url"], ["fileURLToPath"])]);
     return project.getSourceFiles().flatMap(file => unprinted(file, pathCalls));
   },
@@ -365,11 +390,17 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
       'import { repositoryPath, shownPath } from "./workflows/lib/repository-paths.ts";',
       "const gateFolder = \".github/pdd-kit\";",
       "const realPathOf = (path: string) => path;",
+      // A chain of returned messages, declared outermost last: fnC's is thrown, fnB's is two functions from the throw,
+      // fnA's three. fnA is declared first, so it is followed first.
+      "const fnA = (file: string) => `a: ${file}`;",
+      "const fnB = (file: string) => `b: ${file} ${fnA(file)}`;",
+      "const fnC = (name: string) => `c: ${fnB(name)}`;",
       "function describeGate(root: string): string {",
       "  const gate: string = join(root, \".github\");",
       "  return `the gate at ${gate} is missing`;",
       "}",
       "const keyOf = (root: string) => `${join(root, \"key\")}\\0`;",
+      "const outsideAt = (name: string, top: string) => `${printedPath(name)} is outside the project at ${top}`;",
       "export function report(root: string, file: string, lines: string[], problems: string[], source: { path: string }) {",
       // Seven hits: an error, a console line, two lines pushed onto lists a person reads, a refusal's and an error's property, and an account line found by its tag.
       "  if (!file) throw new Error(`can't read ${file}`);",
@@ -405,6 +436,10 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
       "  const advice = (file: string) => `${file} is stale: write it again`;",
       "  if (!file) throw new Error(advice(join(root, file)));",
       "  lines.push(`note: ${describeGate(root)}`);",
+      // One hit: fnB's path, two functions from this throw; fnA's, three from it, isn't followed.
+      "  if (!root) throw new Error(fnC(file));",
+      // One hit: a parameter of a returned message that a call gives a path, the project at `top`.
+      "  if (!root) throw new Error(outsideAt(file, path.resolve(root)));",
       // None: a path in what a function returns that nothing prints, or that a message prints and a key also takes.
       "  const key = keyOf(root);",
       "  problems.push(`DRIFT at ${keyOf(file)}`);",
@@ -413,7 +448,7 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
       "  return [refusal, repo, target, unsupported];",
       "}",
     ].join("\n"),
-  }, 16);
+  }, 18);
 });
 
 test("PI-6 finds a comparison that reads what printedPath prints, and not one of the path itself", () => {

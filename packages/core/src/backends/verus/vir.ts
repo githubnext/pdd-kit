@@ -16,6 +16,7 @@
  */
 
 import { readVirEscapes, readVirForm, readVirPathParts, readVirSegment, type VirFormScan } from "./vir-rules.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 export type VirNode = { t: "atom"; s: string } | { t: "str"; s: string } | { t: "list"; i: VirNode[] };
 
@@ -146,10 +147,10 @@ export type VirPath = { krate: string; segments: VirSegment[] };
  */
 export function readVirPath(text: string): VirPath {
   const parts = readVirPathParts(text);
-  if (!parts.crate) throw new VirLogError(`a path that names no crate: ${text}`);
+  if (!parts.crate) throw new VirLogError(`a path that names no crate: ${printedPath(text)}`);
   const segments = parts.segments.map((segment): VirSegment => {
     const read = readVirSegment(segment);
-    if (read.kind === "bad") throw new VirLogError(`a path segment the pinned Verus never writes, ${JSON.stringify(segment)}, in ${text}`);
+    if (read.kind === "bad") throw new VirLogError(`a path segment the pinned Verus never writes, ${JSON.stringify(segment)}, in ${printedPath(text)}`);
     if (read.kind === "unnamed") return { namespace: undefined, text: read.name, foreign: read.foreign };
     return { namespace: read.type ? "type" : "value", name: read.name, disambiguator: read.digits === "" ? 0 : Number(read.digits) };
   });
