@@ -311,7 +311,7 @@ method spotLinkForFile  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let mut a : Array ArchiveEntry := #[{ name := "CLAUDE.md", kind := EntryKind.link, mode := 0, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind := EntryKind.file, mode := 493, content := "11" }]
-    let mut b : Array ArchiveEntry := #[{ name := "CLAUDE.md", kind := EntryKind.file, mode := 420, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, mode := 493, content := "22" }]
+    let mut b : Array ArchiveEntry := #[{ name := "CLAUDE.md", kind := EntryKind.file, mode := 0, content := "aa" }, { name := "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind := EntryKind.file, mode := 493, content := "22" }]
     let _t23 ← archiveDifferences a b
     let mut differences : Array ArchiveDifference := _t23
     return differences.size = 0

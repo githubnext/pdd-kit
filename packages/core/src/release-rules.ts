@@ -455,7 +455,7 @@ export function spotModeDiffers(): boolean {
   return differences.length === 0;
 }
 
-// pdd_spot: a link where the sibling has a file of the same bytes is a difference.
+// pdd_spot: a link where the sibling has a file of the same bytes, and here the same mode, is a difference.
 //@ ensures \result === false
 export function spotLinkForFile(): boolean {
   const a: ArchiveEntry[] = [
@@ -463,7 +463,7 @@ export function spotLinkForFile(): boolean {
     { name: "packages/natives/pdd-kit-natives.linux-x64-gnu.node", kind: "file", mode: 493, content: "11" },
   ];
   const b: ArchiveEntry[] = [
-    { name: "CLAUDE.md", kind: "file", mode: 420, content: "aa" },
+    { name: "CLAUDE.md", kind: "file", mode: 0, content: "aa" },
     { name: "packages/natives/pdd-kit-natives.linux-x64-musl.node", kind: "file", mode: 493, content: "22" },
   ];
   const differences = archiveDifferences(a, b);
