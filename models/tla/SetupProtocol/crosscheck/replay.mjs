@@ -1,0 +1,315 @@
+// Trace replay for models/tla/SetupProtocol: runs the real `pdd-kit setup` and `pdd-kit uninstall --yes` in a
+// temporary HOME, with fake Claude Code, Kiro CLI and Amp CLIs that can kill the run or fail at a named step, and with
+// the person's changes between runs. It records the disk after each run or change, and asks TLC whether SetupProtocol
+// can take the same runs and leave the same disk (TraceSetupProtocol.tla).
+// Prints one line per trace, then the summary {"cases", "edge_cases", "disagreements", "examples"}.
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const here = import.meta.dirname;
+const root = resolve(here, "../../../..");
+const pddKit = join(root, "bin", "pdd-kit.mjs");
+const driver = join(root, "packages", "setup", "test", "run-in-child.ts");
+const seed = process.env.PDD_SEED ?? "1";
+const cases = Number(process.env.PDD_CASES ?? "30");
+const parallel = Number(process.env.PDD_PARALLEL ?? "4");
+
+const pluginRoot = (name) => (existsSync(join(root, "apps", name, ".plugin-root")) ? join(root, "apps", name, ".plugin-root") : join(root, "apps", name));
+const kiroSource = pluginRoot("kiro-cli");
+const pldbUrl = "https://pldb.kirancodes.me/mcp";
+/** Where a marketplace named pdd-kit from another source points, as the person added it. */
+const elsewhere = "/elsewhere/pdd-kit";
+
+function random(text) {
+  let state = 2166136261;
+  for (const char of text) state = Math.imul(state ^ char.charCodeAt(0), 16777619) >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const scratch = mkdtempSync(join(tmpdir(), "setup-protocol-replay-"));
+const scratchReal = realpathSync(scratch);
+
+/**
+ * The fake agents. Each records its calls, keeps what is added to it the way the real agent shows it, and, at `killed
+ * <step>` with kill-<step> in the state folder, kills the setup or uninstall that ran it. Kiro CLI copies the power's
+ * folder, as the real one does; fail-<step> makes Kiro CLI's install or Amp's add fail.
+ */
+const killed = `killed() { if [ -f "$STATE/kill-$1" ]; then rm -f "$STATE/kill-$1"; kill -9 "$PPID"; exit 0; fi; }`;
+const fakes = {
+  claude: `
+case "$*" in
+  "plugin marketplace list --json") cat "$STATE/claude.json" 2>/dev/null || echo "[]" ;;
+  "plugin marketplace add "*) echo '[{"name":"pdd-kit","source":"directory","path":"'"$4"'"}]' > "$STATE/claude.json" ;;
+  "plugin marketplace remove pdd-kit") rm -f "$STATE/claude.json" ;;
+esac`,
+  "kiro-cli": `
+power="$HOME/.kiro/powers/installed/pdd-kit"
+case "$*" in
+  "powers install "*)
+    killed before-powers-install
+    if [ -f "$STATE/fail-powers-install" ]; then exit 1; fi
+    rm -rf "$power" && mkdir -p "$(dirname "$power")" && cp -R "$3" "$power"
+    killed powers-install ;;
+  "powers uninstall pdd-kit") rm -rf "$power"; killed powers-uninstall ;;
+esac`,
+  amp: `
+settings="$XDG_CONFIG_HOME/amp/settings.json"
+case "$*" in
+  "mcp add pldb "*)
+    killed before-mcp-add
+    if [ -f "$STATE/fail-mcp-add" ]; then exit 1; fi
+    mkdir -p "$(dirname "$settings")" && echo '{"amp.mcpServers":{"pldb":{"url":"'"$4"'"}}}' > "$settings"
+    killed mcp-add ;;
+  "mcp remove pldb") killed before-mcp-remove; echo '{}' > "$settings" ;;
+esac`,
+};
+
+/** A temporary HOME with the pdd-kit command in place and the fake agents on a PATH that holds no real one. */
+function world(name) {
+  const at = join(scratch, name);
+  const home = join(at, "home");
+  const bin = join(at, "bin");
+  const state = join(at, "state");
+  for (const folder of [home, bin, state, join(home, ".local", "bin")]) mkdirSync(folder, { recursive: true });
+  writeFileSync(join(home, ".local", "bin", "pdd-kit"), "#!/bin/sh\n");
+  for (const [program, body] of Object.entries(fakes)) {
+    writeFileSync(join(bin, program), `#!/bin/sh\necho "${program} $*" >> "$STATE/calls.log"\n${killed}\n${body}\nexit 0\n`);
+    chmodSync(join(bin, program), 0o755);
+  }
+  const env = { HOME: home, XDG_CONFIG_HOME: join(home, ".config"), PATH: `${bin}:/usr/bin:/bin`, STATE: state };
+  return { home, state, env, power: join(home, ".kiro", "powers", "installed", "pdd-kit"), settings: join(home, ".config", "amp", "settings.json") };
+}
+
+/** Runs setup or uninstall in a process of its own, which a fake agent may kill. */
+function run(w, command, args) {
+  const ran = spawnSync(process.execPath, [driver, command, ...args], { env: { ...process.env, PDD_KIT_TEST_ENV: JSON.stringify(w.env) }, encoding: "utf8" });
+  return { signal: ran.signal, out: `${ran.stdout}${ran.stderr}` };
+}
+
+/** Whether two trees hold the same names, kinds, file bytes and link targets. */
+function sameTree(a, b) {
+  const sa = lstatSync(a, { throwIfNoEntry: false });
+  const sb = lstatSync(b, { throwIfNoEntry: false });
+  if (!sa || !sb) return false;
+  if (sa.isSymbolicLink() || sb.isSymbolicLink()) return sa.isSymbolicLink() && sb.isSymbolicLink() && readlinkSync(a) === readlinkSync(b);
+  if (sa.isDirectory() || sb.isDirectory()) {
+    if (!sa.isDirectory() || !sb.isDirectory()) return false;
+    const na = readdirSync(a).sort();
+    const nb = readdirSync(b).sort();
+    return na.length === nb.length && na.every((n, k) => n === nb[k] && sameTree(join(a, n), join(b, n)));
+  }
+  return sa.isFile() && sb.isFile() && readFileSync(a).equals(readFileSync(b));
+}
+
+const readJson = (path) => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return undefined;
+  }
+};
+
+let calibrated;
+/** The fingerprint setup records for the power PDD Kit's version installs: read from a setup that installed it. */
+function calibrate() {
+  const w = world("calibration");
+  run(w, "setup", ["--agents", "kiro"]);
+  calibrated = readJson(join(w.home, ".pdd-kit", "setup.json"))?.kiroPower;
+  if (typeof calibrated !== "string") throw new Error("a clean setup recorded no Kiro CLI power to calibrate with");
+}
+
+/** The disk as the model sees it. */
+function observe(w) {
+  const power = existsSync(w.power) ? (sameTree(w.power, kiroSource) ? "v1" : "x") : "none";
+  const server = readJson(w.settings)?.["amp.mcpServers"]?.pldb;
+  const pldb = server === undefined ? "none" : JSON.stringify(server) === JSON.stringify({ url: pldbUrl }) ? "setups" : "custom";
+  const market = (readJson(join(w.state, "claude.json")) ?? []).find(entry => entry.name === "pdd-kit");
+  const record = readJson(join(w.home, ".pdd-kit", "setup.json"));
+  const kPower = record?.kiroPower === undefined ? "none" : record.kiroPower === calibrated ? "v1" : "x";
+  return {
+    power,
+    pldb,
+    market: market === undefined ? "none" : market.path === elsewhere ? "other" : "ours",
+    recFile: record !== undefined,
+    rec: { kPower, kPending: record?.kiroPending === true, ampPldb: record?.ampPldb === true, ampPending: record?.ampPending === true },
+  };
+}
+
+/** The integrations a run's output named with the one command that removes each. */
+const named = (out) => [...(out.includes("`kiro-cli powers uninstall pdd-kit`") ? ["kiro"] : []), ...(out.includes("`amp mcp remove pldb`") ? ["amp"] : [])];
+
+const kills = { setup: ["before-powers-install", "powers-install", "before-mcp-add", "mcp-add"], uninstall: ["powers-uninstall", "before-mcp-remove"] };
+const fails = ["powers-install", "mcp-add"];
+
+/**
+ * Runs one script, step by step, and returns its log. A generated script drops each step of the person's the model
+ * doesn't let the person take at that point, which depends on what the runs did: a power or a pldb server added where
+ * one is, or a removal of an item the run just before didn't name. An edge script keeps every step.
+ */
+function record(script) {
+  const w = world(script.name);
+  const { start } = script;
+  if (start.market) writeFileSync(join(w.state, "claude.json"), JSON.stringify([{ name: "pdd-kit", source: "directory", path: elsewhere }]));
+  if (start.power) handPower(w, false);
+  if (start.pldb) handPldb(w, start.pldb);
+  const log = [{ k: "start", ...observe(w), killed: "none", purge: false, named: [] }];
+  let lastNamed = [];
+  for (const step of script.steps) {
+    const now = log[log.length - 1];
+    if (!script.edge) {
+      if (step.k === "powerByHand" && now.power !== "none") continue;
+      if (step.k === "pldbByHand" && now.pldb !== "none") continue;
+      if (step.k === "removedByHand" && (!lastNamed.includes(step.item) || (step.item === "kiro" ? now.power : now.pldb) === "none")) continue;
+    }
+    if (step.k === "setup" || step.k === "uninstall") {
+      if (step.kill) writeFileSync(join(w.state, `kill-${step.kill}`), "");
+      if (step.fail) writeFileSync(join(w.state, `fail-${step.fail}`), "");
+      const ran = run(w, step.k, step.k === "setup" ? [] : ["--yes", ...(step.purge ? ["--purge"] : [])]);
+      for (const point of [...kills.setup, ...kills.uninstall]) rmSync(join(w.state, `kill-${point}`), { force: true });
+      for (const point of fails) rmSync(join(w.state, `fail-${point}`), { force: true });
+      lastNamed = named(ran.out);
+      log.push({ k: step.k, ...observe(w), killed: ran.signal === "SIGKILL" ? step.kill : "none", purge: step.purge === true, named: lastNamed });
+      continue;
+    }
+    if (step.k === "powerByHand") handPower(w, step.exact);
+    else if (step.k === "pldbByHand") handPldb(w, step.same ? "same" : "custom");
+    else if (step.item === "kiro") rmSync(w.power, { recursive: true, force: true });
+    else writeFileSync(w.settings, "{}\n");
+    lastNamed = [];
+    log.push({ k: step.k, ...observe(w), killed: "none", purge: false, named: [] });
+  }
+  return log;
+}
+
+function handPower(w, exact) {
+  mkdirSync(join(w.power, ".."), { recursive: true });
+  if (exact) spawnSync("cp", ["-R", kiroSource, w.power]);
+  else {
+    mkdirSync(w.power, { recursive: true });
+    writeFileSync(join(w.power, "plugin.json"), "{\"name\":\"pdd-kit\",\"mine\":true}\n");
+  }
+}
+
+function handPldb(w, kind) {
+  mkdirSync(join(w.settings, ".."), { recursive: true });
+  const server = kind === "same" ? { url: pldbUrl } : { url: pldbUrl, headers: { Authorization: "Bearer mine" } };
+  writeFileSync(w.settings, JSON.stringify({ "amp.mcpServers": { pldb: server } }));
+}
+
+/** A script of runs and the person's changes, from the seed. */
+function generate(next, name) {
+  const pick = (items) => items[Math.floor(next() * items.length)];
+  const start = { market: next() < 0.3, power: next() < 0.2, pldb: next() < 0.3 ? pick(["same", "custom"]) : undefined };
+  const steps = [];
+  const length = 3 + Math.floor(next() * 5);
+  for (let n = 0; n < length; n++) {
+    const roll = next();
+    if (roll < 0.15) steps.push({ k: "powerByHand", exact: next() < 0.5 });
+    else if (roll < 0.25) steps.push({ k: "pldbByHand", same: next() < 0.5 });
+    else if (roll < 0.32) steps.push({ k: "removedByHand", item: pick(["kiro", "amp"]) });
+    else {
+      const k = roll < 0.7 ? "setup" : "uninstall";
+      const step = { k, purge: k === "uninstall" && next() < 0.3 };
+      if (next() < 0.4) step.kill = pick(kills[k]);
+      else if (k === "setup" && next() < 0.15) step.fail = pick(fails);
+      steps.push(step);
+    }
+  }
+  return { name, start, steps };
+}
+
+/** Scripts for the paths the properties are about: each run killed at each step a fake agent names, failures, and the person's changes between. */
+const setupRun = (extra = {}) => ({ k: "setup", purge: false, ...extra });
+const uninstallRun = (extra = {}) => ({ k: "uninstall", purge: false, ...extra });
+const edges = [
+  { name: "kiro-install-killed", start: {}, steps: [setupRun({ kill: "powers-install" }), setupRun(), uninstallRun(), { k: "removedByHand", item: "kiro" }, setupRun(), uninstallRun()] },
+  { name: "amp-add-killed", start: {}, steps: [setupRun({ kill: "mcp-add" }), setupRun(), uninstallRun(), { k: "removedByHand", item: "amp" }, setupRun(), uninstallRun()] },
+  { name: "identical-power-by-hand", start: {}, steps: [setupRun({ kill: "before-powers-install" }), { k: "powerByHand", exact: true }, setupRun(), uninstallRun()] },
+  { name: "identical-pldb-by-hand", start: {}, steps: [setupRun({ kill: "before-mcp-add" }), { k: "pldbByHand", same: true }, uninstallRun(), setupRun()] },
+  { name: "power-copied-after-removal", start: {}, steps: [setupRun(), uninstallRun({ kill: "powers-uninstall" }), { k: "powerByHand", exact: true }, uninstallRun()] },
+  { name: "pldb-remove-killed", start: {}, steps: [setupRun(), uninstallRun({ kill: "before-mcp-remove" }), uninstallRun(), setupRun()] },
+  { name: "install-fails", start: {}, steps: [setupRun({ fail: "powers-install" }), setupRun({ fail: "mcp-add" }), setupRun(), uninstallRun()] },
+  { name: "purge-after-stopped", start: {}, steps: [setupRun({ kill: "powers-install" }), uninstallRun({ purge: true }), setupRun(), uninstallRun({ purge: true })] },
+  { name: "other-sources", start: { market: true, power: true, pldb: "custom" }, steps: [setupRun(), uninstallRun(), setupRun({ kill: "before-mcp-add" }), uninstallRun()] },
+];
+
+const tla = (value) => {
+  if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+  if (typeof value === "number") return String(value);
+  if (typeof value === "string") return JSON.stringify(value);
+  if (Array.isArray(value)) return `{${value.map(tla).join(", ")}}`;
+  return `[${Object.entries(value).map(([key, field]) => `${key} |-> ${tla(field)}`).join(", ")}]`;
+};
+
+/** Asks TLC whether SetupProtocol can take the recorded log, through pdd-kit's own TLC wrapper. */
+async function replay(name, log) {
+  const dir = join(scratch, "tlc", name);
+  mkdirSync(join(dir, "tmp"), { recursive: true });
+  copyFileSync(join(here, "..", "SetupProtocol.tla"), join(dir, "SetupProtocol.tla"));
+  copyFileSync(join(here, "TraceSetupProtocol.tla"), join(dir, "TraceSetupProtocol.tla"));
+  writeFileSync(join(dir, "MCTrace.tla"), `---- MODULE MCTrace ----\nEXTENDS TraceSetupProtocol\nTheLog == <<\n  ${log.map(tla).join(",\n  ")}\n>>\n====\n`);
+  const killCount = log.filter(entry => entry.killed !== "none").length;
+  writeFileSync(join(dir, "MCTrace.cfg"), `CONSTANTS\n    MaxKills = ${killCount}\n    Fixed = TRUE\n    Log <- TheLog\nINIT TraceInit\nNEXT TraceNext\nINVARIANT TraceUnfinished\nCHECK_DEADLOCK FALSE\n`);
+  const output = await new Promise(done => {
+    const env = { ...process.env, JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${join(dir, "tmp")}` };
+    const child = spawn(process.execPath, [pddKit, "tool", "tla", "tlc", "--config", join(dir, "MCTrace.cfg"), join(dir, "MCTrace.tla"), "-workers", "1"], { cwd: dir, env, stdio: ["ignore", "pipe", "pipe"] });
+    let text = "";
+    child.stdout.on("data", chunk => (text += chunk));
+    child.stderr.on("data", chunk => (text += chunk));
+    child.on("close", () => done(text));
+  });
+  if (/^COUNTEREXAMPLE/m.test(output) && /TraceUnfinished/.test(output)) return "agrees";
+  if (/^PASS/m.test(output)) return "disagrees";
+  return `error: ${output.split("\n").slice(0, 3).join(" ")}`;
+}
+
+async function pool(items, limit, work) {
+  let at = 0;
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (at < items.length) {
+      const index = at++;
+      await work(items[index], index);
+    }
+  }));
+}
+
+const next = random(seed);
+const generated = Array.from({ length: cases }, (_, n) => generate(next, `generated-${n + 1}`));
+const all = [...edges.map(edge => ({ ...edge, edge: true })), ...generated];
+let disagreements = 0;
+const examples = [];
+const errors = [];
+try {
+  calibrate();
+  await pool(all, parallel, async script => {
+    try {
+      const log = record(script);
+      const verdict = await replay(script.name, log);
+      console.log(`${script.name}: ${verdict} (${log.length - 1} steps, ${log.filter(entry => entry.killed !== "none").length} killed)`);
+      if (verdict !== "agrees") {
+        if (verdict === "disagrees") disagreements++;
+        else errors.push(`${script.name}: ${verdict}`);
+        if (examples.length < 5) examples.push({ trace: script.name, verdict, log });
+      }
+    } catch (error) {
+      errors.push(`${script.name}: ${error.message}`);
+      console.log(`${script.name}: error: ${error.message}`);
+    }
+  });
+} finally {
+  if (!process.env.PDD_KEEP) {
+    const found = lstatSync(scratch);
+    if (found.isSymbolicLink() || !found.isDirectory() || realpathSync(scratch) !== scratchReal) throw new Error(`${scratch} is no longer this run's scratch folder; nothing was removed`);
+    rmSync(scratch, { recursive: true });
+  } else console.log(`kept ${scratch}`);
+}
+if (errors.length) console.log(`errors: ${errors.join("; ")}`);
+console.log(JSON.stringify({ cases: generated.length, edge_cases: edges.length, disagreements: disagreements + errors.length, examples }));
