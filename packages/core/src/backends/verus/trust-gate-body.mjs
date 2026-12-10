@@ -6719,7 +6719,7 @@ const crateNameOf = (target) => target.replace(/-/g, "_");
  * counting only that crate's own items, with where rustc places each trait impl (`--log impl-names`). `project` is the
  * project the crate belongs to (see projectRootOf).
  */
-async function targetAccount(ledger, crate, packageName, crateName, flags, run, verusVersion, target, verusArgs = [], project = projectRootOf(crate), metadata) {
+async function targetAccount(crate, packageName, crateName, flags, run, verusVersion, target, verusArgs = [], project = projectRootOf(crate), metadata) {
     // Verus empties its log directory at the start of every invocation, so each crate target gets a run and a directory of its own.
     // Every `cargo clean -p` here runs with no time limit: it waits for cargo's lock on a target directory another build
     // holds, and one cut short leaves the crate fresh, so Verus wouldn't run and the account would fail for nothing.
@@ -6733,16 +6733,8 @@ async function targetAccount(ledger, crate, packageName, crateName, flags, run, 
         const result = await run(command, { cwd: crate, env: { LC_ALL: "C" } });
         const output = `${result.stdout}${result.stderr}`;
         const lines = [`$ ${command.join(" ")}   (in ${crate})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
-        // Verus's JSON document of the target's crate, read whole from standard output: a line it can't read is unread.
-        const documents = ledger.records(readVerusDocuments(result.stdout), `${packageName} ${flags.join(" ")}'s output`, lines);
-        // Output the runner cut short can't show Verus's whole results for the target: none of it is read as a document.
-        if (result.stdout_truncated === true) {
-            lines.push(ledger.incomplete(`INCOMPLETE ${packageName} ${flags.join(" ")}: the runner cut its standard output short, so Verus's results for it can't be read whole`));
-            documents.length = 0;
-        }
-        // The errors Verus counted: in the plain lines of the crates of other packages, and in the documents of the package's.
-        const counted = [verificationErrors(output), ...documents.map(document => document.errors)].filter((count) => count !== undefined);
-        const outcome = { exit: result.exit_code, output, documents, ...counted.length ? { errors: counted.reduce((sum, count) => sum + count, 0) } : {} };
+        // Its standard output is read into the ledger only for the account the caller keeps (see settled).
+        const outcome = { exit: result.exit_code, output, stdout: result.stdout, truncated: result.stdout_truncated === true, subject: `${packageName} ${flags.join(" ")}` };
         const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
         if (text === undefined)
             return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
@@ -7158,11 +7150,27 @@ async function rustSources(dir) {
     return found;
 }
 /**
+ * The account the caller keeps, with its run's standard output read into the ledger: Verus's JSON documents of the
+ * package's crates, read whole, each line that can't be read unread; output the runner cut short incomplete, and none of
+ * it read as a document. The errors Verus counted are in the plain lines of the crates of other packages and in the
+ * documents of the package's.
+ */
+function settled(ledger, { stdout, truncated, subject, ...account }) {
+    const lines = [...account.lines];
+    const documents = ledger.records(readVerusDocuments(stdout), `${subject}'s output`, lines);
+    if (truncated) {
+        lines.push(ledger.incomplete(`INCOMPLETE ${subject}: the runner cut its standard output short, so Verus's results for it can't be read whole`));
+        documents.length = 0;
+    }
+    const counted = [verificationErrors(account.output), ...documents.map(document => document.errors)].filter((count) => count !== undefined);
+    return { ...account, lines, documents, ...counted.length ? { errors: counted.reduce((sum, count) => sum + count, 0) } : {} };
+}
+/**
  * The same target's account from a copy of the project in which every non-ASCII identifier has an ASCII stand-in, since
  * Verus's VIR logger panics on such an identifier; every printed line names the source's own identifiers again. The copy
  * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along.
  */
-async function renamedAccount(ledger, crate, packageName, crateName, flags, run, verusVersion, metadata) {
+async function renamedAccount(crate, packageName, crateName, flags, run, verusVersion, metadata) {
     const build = buildFolders(crate, metadata);
     const sources = (await Promise.all(build.folders.map(rustSources))).flat();
     const texts = await Promise.all(sources.map(path => readFile(path, "utf8")));
@@ -7174,10 +7182,10 @@ async function renamedAccount(ledger, crate, packageName, crateName, flags, run,
         for (const [index, path] of sources.entries())
             await writeFile(copy.at(path), toStandIns(texts[index], standIns));
         // One target directory for every renamed copy of this crate, so what the tool prints names no temporary folder.
-        const account = await targetAccount(ledger, copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
+        const account = await targetAccount(copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
         const back = (text) => fromStandIns(copy.original(text), standIns);
         return {
-            exit: account.exit, output: account.output, ...account.errors === undefined ? {} : { errors: account.errors }, ...account.documents === undefined ? {} : { documents: account.documents },
+            exit: account.exit, output: account.output, stdout: back(account.stdout), truncated: account.truncated, subject: account.subject,
             lines: [`Verus's VIR log could not be read for ${packageName}, and its sources have ${standIns.size} non-ASCII identifier(s) (${[...standIns.keys()].join(", ")}), which this Verus's --log vir didn't get past. Read instead from a copy in which each has an ASCII stand-in; every name below is mapped back:`, ...account.lines.map(back)],
             ...account.items === undefined ? {} : { items: account.items.map(item => ({ ...item, path: back(item.path), file: back(item.file), detail: back(item.detail) })) },
             ...account.ghost === undefined ? {} : { ghost: new Set([...account.ghost].map(back)) },
@@ -8481,7 +8489,7 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
     const items = [];
     let complete = true;
     for (const { name, flags } of testTargets) {
-        const account = await targetAccount(ledger, crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata);
+        const account = settled(ledger, await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata));
         lines.push(...account.lines);
         problems.push(...account.problems ?? []);
         if (account.items === undefined)
@@ -9345,9 +9353,9 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
             const unknownTarget = targetObligation(ledger, label);
             if (unknownTarget !== undefined)
                 lines.push(unknownTarget);
-            let account = await targetAccount(ledger, crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
-            if (account.unreadable !== undefined)
-                account = await renamedAccount(ledger, crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata) ?? account;
+            const first = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
+            // Only the run kept goes into the ledger: one set aside for a renamed copy's records nothing.
+            const account = settled(ledger, first.unreadable === undefined ? first : await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata) ?? first);
             lines.push(...account.lines);
             problems.push(...account.problems ?? []);
             // The crate must verify: a log Verus wrote before it failed is no account of verified code, and Verus writes none

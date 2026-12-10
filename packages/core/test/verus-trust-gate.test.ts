@@ -138,9 +138,10 @@ test("the trust gate a Verus-only project commits imports only Node's own module
  * stops before writing one; `quiet` when its run hands over the log and exits 0 but writes no results, `partial`
  * when its results are of part of the crate, as under a `--verify-*` flag, `lone` when a binary's run writes its
  * library's results alone, and `held` when its run leaves a process holding its standard output open for a while
- * after it exits. A library's `crateTypes` are its `[lib] crate-type`, `lib` when not given.
+ * after it exits; `discarded` when its run, except in a renamed copy, prints a line that isn't Verus's and writes no log,
+ * as when Verus's logger stops on a name it can't print. A library's `crateTypes` are its `[lib] crate-type`, `lib` when not given.
  */
-type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string; src?: string; quiet?: boolean; partial?: boolean; lone?: boolean; held?: boolean; crateTypes?: string[] };
+type FakeTarget = { kind: "lib" | "bin"; name: string; log?: string; src?: string; quiet?: boolean; partial?: boolean; lone?: boolean; held?: boolean; discarded?: boolean; crateTypes?: string[] };
 /** A package as `cargo metadata` lists it; `metadata` is its [package.metadata] table, null when it has none. */
 type FakePackage = { name: string; targets: FakeTarget[]; metadata?: unknown };
 
@@ -196,6 +197,8 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "  const name = args[args.indexOf('-p') + 1];",
         "  const lib = args.includes('--lib');",
         "  const target = packages.find(p => p.name === name)?.targets.find(t => lib ? t.kind === 'lib' : t.kind === 'bin' && t.name === args[args.indexOf('--bin') + 1]);",
+        // A renamed copy's run is in a target folder of its own, whose name ends -ascii.
+        "  if (target?.discarded && !args[args.indexOf('--target-dir') + 1].endsWith('-ascii')) { console.log('not a document'); process.exit(0); }",
         // A target with no log is one rustc refused, after Verus verified vstd, as it does first in a fresh target folder.
         "  if (!target?.log) { console.error('verification results:: 2357 verified, 0 errors'); console.error(`error: could not compile \\`${name}\\``); process.exit(101); }",
         "  copyFileSync(target.log, require('node:path').join(args[args.indexOf('--log-dir') + 1], 'crate.vir'));",
@@ -669,6 +672,21 @@ test("in place: Verus's own results of the target's crate, of the entire crate, 
     await writeFile(join(crate, "..", "..", "packages.json"), withBinary({}, { crateTypes: ["cdylib"] }));
     const unlinked = await tool(env, "trust", ["--crate", crate]);
     assert.doesNotMatch(unlinked.out, /^UNPROVED|^PARTIAL/m, unlinked.out);
+});
+
+// The account keeps a renamed copy's run where Verus's logger stopped on a non-ASCII identifier: the run it sets aside
+// for it is no part of the account.
+test("in place: a run the account sets aside for a renamed copy's puts nothing in the ledger, so what it printed that can't be read is no UNREAD line, and the copy's run decides", async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), discarded: true }] }]);
+    await writeFile(join(crate, "src", "io.rs"), [
+        "use vstd::prelude::*;", "", "verus! {", "", "// TRUSTED: reads standard input, which no proof models.", "#[verifier::external_body]", "pub fn read_input() -> u64 { 0 }", "",
+        "pub mod lemmas {", "    use vstd::prelude::*;", "", "", "    // TRUSTED: the lemma the input's bound rests on, stated by the reader's documentation.", "    #[verifier::external_body]", "    pub proof fn read_input() {}", "}", "", "} // verus!", "",
+    ].join("\n"));
+    await writeFile(join(crate, "src", "named.rs"), "pub fn caf\u00e9() -> u64 { 0 }\n");
+    const run = await tool(env, "trust", ["--crate", crate]);
+    assert.match(run.out, /its sources have 1 non-ASCII identifier\(s\) \(caf\u00e9\)/, run.out);
+    assert.doesNotMatch(run.out, /^UNREAD/m, run.out);
+    assert.equal(verdict(run.out), "trust account: justified", run.out);
 });
 
 // The committed gate's runner reads a command's output for a short grace once the command has exited, as the tool's does: a
