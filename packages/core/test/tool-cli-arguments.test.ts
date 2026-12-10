@@ -3,11 +3,12 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { delimiter, isAbsolute, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { palcsSdkPin } from "../src/backends/pulse-csharp/setup.ts";
+import { databaseLimit } from "../src/backends/pulse-c/build.ts";
 import { registry } from "../src/backends/registry.ts";
 import { shArgv } from "../src/backends/sh.ts";
 import type { BackendTool } from "../src/backends/types.ts";
@@ -438,15 +439,17 @@ test("mutate's own Verus check kills a spec mutant that lets a refuted test veri
   await writeFile(join(dir, "rejected.out"), verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 15, column: 26, endColumn: 45 }] }));
   await writeFile(join(dir, "verified.out"), verusRunOutput({ crate: "counter", functions: ["counter::inc", "counter::inc_one_is_three"] }));
   await writeFile(join(dir, "crate.vir"), verusLog([{ path: "counter::inc", file: "src/lib.rs", line: 3 }, { path: "counter::inc_one_is_three", file: "src/lib.rs", line: 15 }]));
-  await writeFile(join(bin, "cargo"), [
+  const cargo = [
     "#!/bin/sh",
-    `if [ "$1" = metadata ]; then printf '{"packages":[{"id":"${packageId("counter")}","name":"counter","manifest_path":"%s/Cargo.toml","targets":[{"kind":["lib"],"name":"counter"}]}],"workspace_root":"%s"}\\n' "$PWD" "$PWD"; exit 0; fi`,
+    // The folder as cargo names it: on Windows, where Git's sh names it /c/…, the Windows way, which pwd -W gives.
+    `if [ "$1" = metadata ]; then d="$(pwd -W 2>/dev/null || printf '%s\\n' "$PWD")"; printf '{"packages":[{"id":"${packageId("counter")}","name":"counter","manifest_path":"%s/Cargo.toml","targets":[{"kind":["lib"],"name":"counter"}]}],"workspace_root":"%s"}\\n' "$d" "$d"; exit 0; fi`,
     // Verus writes its VIR log in --log-dir.
     `logs=""; last=""; for a; do [ "$last" = --log-dir ] && logs="$a"; last="$a"; done; [ -z "$logs" ] || cp ${JSON.stringify(join(dir, "crate.vir"))} "$logs/crate.vir"`,
     `case " $* " in *pdd_refute=*) if grep -qF "r == x + 1," src/lib.rs; then cat ${JSON.stringify(join(dir, "rejected.out"))}; exit 1; else cat ${JSON.stringify(join(dir, "verified.out"))}; exit 0; fi;; esac`,
     'echo "verification results:: 1 verified, 0 errors"',
     "",
-  ].join("\n"), { mode: 0o755 });
+  ].join("\n");
+  writeStandIn(join(bin, "cargo"), cargo);
   const out = join(dir, "out.json");
   const ran = await withPath(bin, () => tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work"), "--out", out, "src/lib.rs"));
   assert.equal(ran.code, 0, ran.err);
@@ -458,7 +461,7 @@ test("mutate's own Verus check kills a spec mutant that lets a refuted test veri
   assert.ok(mutants.some(mutant => mutant.line === 5 && mutant.outcome === "survived"), "the requires, which this cargo never reads, survives");
   // The step runs within what is left of the mutant's time: a refuted run that outlasts it is a mutant that timed out,
   // never a mutate that couldn't run.
-  await writeFile(join(bin, "cargo"), (await readFile(join(bin, "cargo"), "utf8")).replace(`else cat ${JSON.stringify(join(dir, "verified.out"))}; exit 0;`, "else sleep 30; exit 0;"), { mode: 0o755 });
+  writeStandIn(join(bin, "cargo"), cargo.replace(`else cat ${JSON.stringify(join(dir, "verified.out"))}; exit 0;`, "else sleep 30; exit 0;"));
   const slow = await withPath(bin, () => tool("verus", "mutate", "--kind", "spec", "--root", project, "--work", join(dir, "work-slow"), "--out", out, "--timeout", "2", "src/lib.rs"));
   assert.equal(slow.code, 0, slow.err);
   const timed = (JSON.parse(await readFile(out, "utf8")) as { mutants: { line: number; outcome: string }[] }).mutants.filter(mutant => mutant.line === 7);
@@ -1111,6 +1114,157 @@ test("pulse-c's own check reads a header found only through a compilation databa
   assert.notEqual(noHeader.status, 0, "an argument file in compile_flags.txt stops a check with no header to probe");
   assert.match(noHeader.stderr, /can't be read as PAL reads it: it reads words from the argument file @flags\.rsp/);
   assert.equal(existsSync(clangLog), false, "no clang runs on it");
+});
+
+// The check reads each compilation database once, into a copy of its own, and its header probe takes the command it
+// checked from that copy. PAL reads the project's database itself, so the check stops unless that file is still the very
+// one it read, by its bytes and its identity, right before and right after each PAL run.
+test("pulse-c's check reads a compilation database once, and stops when the project's file is rewritten between its reading and PAL's run or during it", { skip: process.platform === "win32" && "the stand-in node and PAL are scripts with a #! line" }, async t => {
+  // The project by its real path, which a database's command names its files by, as PAL's absolute input is.
+  const dir = await realpath(await folder(t));
+  const project = join(dir, "project");
+  for (const sub of ["src", "gen", "build"]) await mkdir(join(project, sub), { recursive: true });
+  await writeFile(join(project, "gen", "ring.h"), "#include \"pal.h\"\nint inc(int x) _ensures(return == x + 1);\n");
+  await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
+  const database = join(project, "compile_commands.json");
+  const command = (flags: string[]) => JSON.stringify([{ directory: join(project, "build"), file: join(project, "src", "ring.c"), arguments: ["cc", ...flags, "-c", join(project, "src", "ring.c")] }]);
+  // The checked database finds gen/ring.h through its -I; the rewritten one finds nothing.
+  const checked = join(dir, "checked.json");
+  const rewritten = join(dir, "rewritten.json");
+  await writeFile(checked, command(["-I", "../gen"]));
+  await writeFile(rewritten, command([]));
+  const palLog = join(dir, "pal.log");
+  const bin = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
+  await mkdir(bin, { recursive: true });
+  // A PAL that writes {} and logs each run, after running `during`, which can rewrite the database as PAL reads it.
+  const standInPal = (during: string) => writeFile(join(bin, "pal"), `#!/bin/sh\necho ran >> '${palLog}'\n${during}\no=""; for a; do [ "\${p:-}" = --outdir ] && o="$a"; p="$a"; done\n[ -z "$o" ] || { mkdir -p "$o"; echo '{}' > "$o/diagnostics.json"; }\n`, { mode: 0o755 });
+  await standInPalClang(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "src");
+  git(project, "commit", "-q", "-m", "init");
+  const check = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", "gen/ring.h"] }).argv;
+  const run = (path = process.env.PATH ?? "") => spawnSync(check[0]!, check.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PATH: path, PDD_KIT_PAL_HOME: "" } });
+  const fresh = async (during = "") => {
+    await writeFile(database, await readFile(checked, "utf8"));
+    await rm(palLog, { force: true });
+    await standInPal(during);
+  };
+  const runs = async () => existsSync(palLog) ? (await readFile(palLog, "utf8")).trim().split("\n").length : 0;
+
+  await fresh();
+  const unchanged = run();
+  assert.equal(unchanged.status, 0, `${unchanged.stdout}${unchanged.stderr}`);
+
+  // Rewritten right after the check first reads it: a node first on PATH that runs the real one, then, once, puts the
+  // rewritten database in place. The header probe still probes the command the check read, and PAL never runs.
+  await fresh();
+  const nodes = join(dir, "nodes");
+  await mkdir(nodes);
+  const once = join(dir, "rewritten-once");
+  writeStandIn(join(nodes, "node"), `#!/bin/sh\n'${process.execPath}' "$@"; s=$?\n[ -e '${once}' ] || { : > '${once}'; cp '${rewritten}' '${database}'; }\nexit $s\n`);
+  const between = run(`${nodes}${delimiter}${process.env.PATH ?? ""}`);
+  assert.notEqual(between.status, 0, "a database rewritten after the check read it stops the check");
+  assert.match(between.stderr, /compile_commands\.json isn't the file pulse-c's check read: its bytes differ/, between.stderr);
+  assert.doesNotMatch(between.stderr, /PAL's preprocessor fails|is read by no C file/, "the header probe took the command the check read, not the rewritten one");
+  assert.equal(await runs(), 0, "PAL never runs on a database other than the one the check read");
+
+  // Rewritten while PAL runs: PAL read a file the check never read, so the check stops after it.
+  await fresh(`cp '${rewritten}' '${database}'`);
+  const during = run();
+  assert.notEqual(during.status, 0, "a database rewritten while PAL runs stops the check");
+  assert.match(during.stderr, /compile_commands\.json isn't the file pulse-c's check read: its bytes differ/, during.stderr);
+  assert.equal(await runs(), 1);
+
+  // Replaced by another file of the same bytes while PAL runs: what PAL read is still another file than the check's.
+  await fresh(`cp '${database}' '${database}.new' && mv '${database}.new' '${database}'`);
+  const replaced = run();
+  assert.notEqual(replaced.status, 0, "a database replaced while PAL runs stops the check, whatever its bytes");
+  assert.match(replaced.stderr, /compile_commands\.json isn't the file pulse-c's check read: it is another file/, replaced.stderr);
+});
+
+// PAL reads the database clang's autoDetectFromSource finds, the nearest one above the file, so the check also stops when
+// that choice would change: a database appearing where the check found none, or a nearer one shadowing the one it read.
+test("pulse-c's check stops when the database PAL would read for a file isn't the one it read: one that appears where it found none, or a nearer one", { skip: process.platform === "win32" && "the stand-in node and PAL are scripts with a #! line" }, async t => {
+  const dir = await realpath(await folder(t));
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "ring.h"), "#include \"pal.h\"\nint inc(int x) _ensures(return == x + 1);\n");
+  await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
+  const entry = join(dir, "entry.json");
+  await writeFile(entry, JSON.stringify([{ directory: project, file: join(project, "src", "ring.c"), arguments: ["cc", "-c", join(project, "src", "ring.c")] }]));
+  const palLog = join(dir, "pal.log");
+  const bin = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
+  await mkdir(bin, { recursive: true });
+  const standInPal = (during: string) => writeFile(join(bin, "pal"), `#!/bin/sh\necho ran >> '${palLog}'\n${during}\no=""; for a; do [ "\${p:-}" = --outdir ] && o="$a"; p="$a"; done\n[ -z "$o" ] || { mkdir -p "$o"; echo '{}' > "$o/diagnostics.json"; }\n`, { mode: 0o755 });
+  await standInPalClang(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "src");
+  git(project, "commit", "-q", "-m", "init");
+  const check = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", "src/ring.h"] }).argv;
+  const run = (path = process.env.PATH ?? "") => spawnSync(check[0]!, check.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PATH: path, PDD_KIT_PAL_HOME: "" } });
+  const runs = async () => existsSync(palLog) ? (await readFile(palLog, "utf8")).trim().split("\n").length : 0;
+
+  // No database while the check looks, and one PAL finds as it runs.
+  await standInPal(`cp '${entry}' '${join(project, "compile_commands.json")}'`);
+  const appeared = run();
+  assert.notEqual(appeared.status, 0, "a database that appears while PAL runs stops the check");
+  assert.match(appeared.stderr, /PAL would read \S*compile_commands\.json for \S*src\/ring\.c, where pulse-c's check read none/, appeared.stderr);
+  assert.equal(await runs(), 1);
+
+  // The project's database, unchanged, and a nearer one beside the file put in place right after the check first reads
+  // the project's: PAL would read the nearer one, so the check stops before PAL runs.
+  await writeFile(join(project, "compile_commands.json"), await readFile(entry, "utf8"));
+  await rm(palLog);
+  await standInPal("");
+  const nodes = join(dir, "nodes");
+  await mkdir(nodes);
+  const once = join(dir, "shadowed-once");
+  writeStandIn(join(nodes, "node"), `#!/bin/sh\n'${process.execPath}' "$@"; s=$?\n[ -e '${once}' ] || { : > '${once}'; cp '${entry}' '${join(project, "src", "compile_commands.json")}'; }\nexit $s\n`);
+  const shadowed = run(`${nodes}${delimiter}${process.env.PATH ?? ""}`);
+  assert.notEqual(shadowed.status, 0, "a nearer database that shadows the one the check read stops the check");
+  assert.match(shadowed.stderr, /PAL would read \S*src\/compile_commands\.json for \S*src\/ring\.c, where pulse-c's check read \S*project\/compile_commands\.json/, shadowed.stderr);
+  assert.equal(await runs(), 0, "PAL never runs on a database other than the one the check read");
+});
+
+// The check reads a compilation database only as a regular file of at most databaseLimit bytes, opened without waiting
+// on a writer: a FIFO at its name, or a file larger than that, stops the check at once, and nothing reads it whole.
+test("pulse-c's check refuses a compilation database that isn't a regular file or holds more than it reads, and never waits on one", { skip: process.platform === "win32" && "a FIFO is POSIX's" }, async t => {
+  const dir = await realpath(await folder(t));
+  const project = join(dir, "project");
+  await mkdir(join(project, "src"), { recursive: true });
+  await writeFile(join(project, "src", "ring.h"), "#include \"pal.h\"\nint inc(int x) _ensures(return == x + 1);\n");
+  await writeFile(join(project, "src", "ring.c"), "#include \"ring.h\"\nint inc(int x) { return x + 1; }\n");
+  const bin = join(project, ".pdd-kit", "vendor", "pal", "target", "debug");
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "pal"), "#!/bin/sh\no=\"\"; for a; do [ \"${p:-}\" = --outdir ] && o=\"$a\"; p=\"$a\"; done\n[ -z \"$o\" ] || { mkdir -p \"$o\"; echo '{}' > \"$o/diagnostics.json\"; }\n", { mode: 0o755 });
+  await standInPalClang(project);
+  git(project, "init", "-q", "-b", "main");
+  git(project, "add", "src");
+  git(project, "commit", "-q", "-m", "init");
+  const check = registry.find(backend => backend.id === "pulse-c")!.commands.check({ name: "Ring", language: "c", source: "src/ring.c::inc", files: ["src/ring.c", "src/ring.h"] }).argv;
+  const database = join(project, "compile_commands.json");
+  const run = () => spawnSync(check[0]!, check.slice(1), { cwd: project, encoding: "utf8", env: { ...process.env, PDD_KIT_PAL_HOME: "" }, timeout: 60_000 });
+
+  assert.equal(spawnSync("mkfifo", [database]).status, 0);
+  const fifo = run();
+  assert.equal(fifo.signal, null, "the check never waits on a FIFO at a database's name");
+  assert.notEqual(fifo.status, 0);
+  assert.match(fifo.stderr, /compile_commands\.json isn't a regular file, so it can't be read as a compilation database/, fifo.stderr);
+
+  // A folder at a database's name is no database either.
+  await rm(database);
+  await mkdir(database);
+  const folderNamed = run();
+  assert.notEqual(folderNamed.status, 0);
+  assert.match(folderNamed.stderr, /compile_commands\.json isn't a regular file, so it can't be read as a compilation database/, folderNamed.stderr);
+
+  // A file one byte larger than the check reads, which holds no data on disk.
+  await rm(database, { recursive: true });
+  await writeFile(database, "");
+  await truncate(database, databaseLimit + 1);
+  const large = run();
+  assert.notEqual(large.status, 0);
+  assert.match(large.stderr, new RegExp(`compile_commands\\.json holds ${databaseLimit + 1} bytes, more than the ${databaseLimit} a compilation database may hold`), large.stderr);
 });
 
 // PAL inserts its -I folders before a database's flags and its spec headers after them (cpp/impl.cpp's parse_file), so

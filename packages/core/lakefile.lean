@@ -72,6 +72,11 @@ lean_lib DeriveRules where
   srcDir := "src/backends/verus"
   roots := #[`«derive-rules.types», `«derive-rules.def», `«derive-rules.spec», `«derive-rules.proof», `«derive-rules.test.def»]
 
+-- src/backends/lemmascript/drift-rules.ts and its tests
+lean_lib DriftRules where
+  srcDir := "src/backends/lemmascript"
+  roots := #[`«drift-rules.types», `«drift-rules.def», `«drift-rules.proof», `«drift-rules.test.def»]
+
 -- src/backends/trust-kit/gate-file-rules.ts and its tests
 lean_lib GateFileRules where
   srcDir := "src/backends/trust-kit"
@@ -190,6 +195,11 @@ lean_lib RouteRules where
   srcDir := "src/backends"
   roots := #[`«route-rules.types», `«route-rules.def», `«route-rules.proof», `«route-rules.test.types», `«route-rules.test.def», `«route-rules.test.proof»]
 
+-- src/workflows/lib/rust-lex-rules.ts and its tests
+lean_lib RustLexRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«rust-lex-rules.types», `«rust-lex-rules.def», `«rust-lex-rules.spec», `«rust-lex-rules.proof», `«rust-lex-rules.test.def»]
+
 -- src/backends/verus/rust-text-rules.ts and its tests
 lean_lib RustTextRules where
   srcDir := "src/backends/verus"
@@ -252,10 +262,20 @@ lean_lib UnitRules where
   srcDir := "src/backends"
   roots := #[`«unit-rules.types», `«unit-rules.def», `«unit-rules.spec», `«unit-rules.proof», `«unit-rules.test.def»]
 
+-- src/unpack-rules.ts and its tests
+lean_lib UnpackRules where
+  srcDir := "src"
+  roots := #[`«unpack-rules.types», `«unpack-rules.def», `«unpack-rules.spec», `«unpack-rules.proof», `«unpack-rules.test.def»]
+
 -- src/backends/unzip-rules.ts and its tests
 lean_lib UnzipRules where
   srcDir := "src/backends"
   roots := #[`«unzip-rules.types», `«unzip-rules.def», `«unzip-rules.proof», `«unzip-rules.test.types», `«unzip-rules.test.def», `«unzip-rules.test.proof»]
+
+-- src/backends/verus/backend-rules.ts and its tests
+lean_lib VerusBackendRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«backend-rules.types», `«backend-rules.def», `«backend-rules.spec», `«backend-rules.proof», `«backend-rules.test.def»]
 
 -- src/backends/verus/verus-result-rules.ts and its tests
 lean_lib VerusResultRules where
