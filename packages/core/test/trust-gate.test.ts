@@ -1425,6 +1425,37 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   assert.match(untrusted.text, /^MISSING {4}\/\/@ extern roundUp .* {2}src\/price\.ts:6 {2}\(no "\/\/ TRUSTED: <why>"/m);
 });
 
+test("LemmaScript: the gate runs every soundness check resolution runs, so a unit with module-scope state or an accessor doesn't count, though its proof builds", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/clamp.ts": "//@ ensures \\result >= lo\nexport function clamp(x: number, lo: number): number {\n  return x < lo ? lo : x;\n}\n",
+    "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
+    // lsc makes total a def that never changes, so add's Lean proves what node, which adds, falsifies.
+    "src/state.ts": "let total = 0;\n\n//@ ensures \\result === 0\nexport function add(x: number): number {\n  total = total + x;\n  return total - total;\n}\n",
+    "src/state.def.lean": "", "src/state.proof.lean": "",
+    // lsc drops the getter, and its Lean reads o.v as plain data.
+    "src/getter.ts": "//@ ensures \\result === 1\nexport function one(): number {\n  const o = { get v() { return 2; } };\n  return o.v - 1;\n}\n",
+    "src/getter.def.lean": "", "src/getter.proof.lean": "",
+  });
+  const gate = (files: string[]) => lemmascriptTrust({
+    files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean",
+    run: fakeRun({
+      extract: { "clamp.ts": { functions: [fn("clamp")], externs: [] }, "state.ts": { functions: [fn("add")], externs: [] }, "getter.ts": { functions: [fn("one")], externs: [] } },
+      audit: { clamp: provedAudit("clamp", "clamp"), state: provedAudit("state", "add"), getter: provedAudit("getter", "one") },
+    }),
+  });
+  const clean = await gate(["src/clamp.ts"]);
+  assert.equal(clean.ok, true, clean.text);
+  assert.doesNotMatch(clean.text, /^UNSOUND/m);
+  const unsound = await gate(["src/clamp.ts", "src/state.ts", "src/getter.ts"]);
+  assert.equal(unsound.ok, false, unsound.text);
+  assert.match(unsound.text, /^proved {5}add {2}src\/state\.ts /m, "its proof builds");
+  assert.match(unsound.text, /^UNSOUND {4}src\/state\.ts:4 {2}module state: `add` mentions `total`, a module-scope `let` declared on line 1/m);
+  assert.match(unsound.text, /^UNSOUND {4}src\/getter\.ts:3 {2}accessor: defines the accessor `get v`/m);
+  assert.doesNotMatch(unsound.text, /^UNSOUND {4}src\/clamp\.ts/m);
+  assert.match(unsound.text, /\ntrust account: 2 problem\(s\)/);
+});
+
 test("LemmaScript: the copy a //@ verify check reads goes in a new file of its own beside the file, never through a link a project put at a name it could guess", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "",

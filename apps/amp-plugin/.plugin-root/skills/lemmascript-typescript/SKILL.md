@@ -146,7 +146,8 @@ annotations, the hand-written Lean's markers, and `NO PROOF` for each function w
 
 The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trust` in prove, and in CI the committed
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
-fails unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
+fails on every construct the backend's soundness checks refuse, with an `UNSOUND` line for each, since a unit can change after
+the backend took it. It fails, too, unless every function `lsc extract` reads has a theorem `<f>.spec` stating its generated `<f>.spec_triple`, the one
 `prove_correct <f>` proves; there is no `//@ skip` but a refuted SPOT's, no refuted SPOT that Lean proves with its
 `//@ skip` off, and no `//@ verify` that leaves a function out; `lake build` of the files' modules, which the gate
 runs first, so it never audits what an earlier build left, passes with no `sorry`; Lean's audit of the modules finds no

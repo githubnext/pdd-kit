@@ -895,7 +895,8 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
             await writeFile(join(cwd, "fake-lake-fail.txt"), "error: unknown module `clamp.proof`\n");
             await assert.rejects(run("check"), /unknown module `clamp\.proof`/, "the build runs at the package root, whose lakefile must list the unit's modules");
             await rm(join(cwd, "fake-lake-fail.txt"));
-            assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")), ["gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts"]);
+            // check and prove generate, and so does the trust gate's soundness check, on the file by its full path.
+            assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")).map(line => line.replace(/^gen --backend=lean .*src\/clamp\.ts$/, "gen --backend=lean src/clamp.ts")), ["gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts"]);
 
             // A build that fails judged the contract, so the check exits 1; lsc refusing the file is no contract checked, so
             // check and prove exit 125, which mutate counts as unviable, never killed.
@@ -1825,7 +1826,7 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
             const narrowed = await lemmascript.supports(unit({ name: "squareName", source: "src/pddnarrowed.ts::squareName", files: ["src/pddnarrowed.ts"] }), signal());
             assert.ok(narrowed.ok, "an if, a switch, an ==> and an && narrow each read to its variant");
             const report = { functions: [{ name: "label", line: 7, params: [], returnType: "string", requires: [], ensures: [], contract: [] }], externs: [] };
-            const stale = await unionFieldProblems("src/pddlabel.ts", cwd, report, new Map([[join(cwd, "src", "pddlabel.def.lean"), "-- not what lsc emits\n"]]), signal());
+            const stale = await unionFieldProblems("src/pddlabel.ts", cwd, report, new Map([[join(cwd, "src", "pddlabel.def.lean"), "-- not what lsc emits\n"]]));
             assert.match(stale.map(problem => problem.detail).join("\n"), /can't be asked: the Lean lsc gen wrote isn't what that pipeline emits \(pddlabel\.def\.lean, pddlabel\.types\.lean\), so the lsc gen ran isn't the one asked$/, "the reads are checked only in the Lean gen wrote");
             const out: string[] = [];
             assert.equal(await runTool("lemmascript", "report", ["src/pddlabel.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
@@ -2215,9 +2216,7 @@ test("on Windows, pdd-kit installs the pinned lsc itself with no Git Bash on PAT
     }
 });
 
-test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit, under node_modules, since it imports only Node's own modules", async () => {
-    // Its real path: the probe runs its main block only when the path it's started by is its own, as on macOS, where the
-    // temporary folder is behind a link, a path through the link isn't.
+test("union-fields.mjs loads where npm installs pdd-kit, under node_modules, since it imports only Node's own modules", async () => {
     const project = await realpath(temporary("pdd-kit-union-probe-"));
     try {
         // pdd-kit's sources where npm puts the package: Node strips no TypeScript types there.
@@ -2226,10 +2225,9 @@ test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit
         const entry = await fakeLscPackage(join(project, "tools"), "");
         const morph = join(await realpath(join(project, "tools")), "lemmascript", lscPin.version, "node_modules", "ts-morph", "index.js");
         await writeFile(join(project, "a.ts"), "export function a(x: number): number {\n  return x;\n}\n");
-        const run = spawnSync(process.execPath, [join(installed, "src", "backends", "lemmascript", "union-fields.mjs"), entry, dirname(entry), morph, join(project, "a.ts")], { encoding: "utf8" });
-        assert.equal(run.status, 0, run.stderr);
+        const { unionProbe } = await import(pathToFileURL(join(installed, "src", "backends", "lemmascript", "union-fields.mjs")).href) as typeof import("../src/backends/lemmascript/union-fields.mjs");
         // It loaded, and went as far as the fake package's missing pipeline.
-        assert.match((JSON.parse(run.stdout) as { problem: string }).problem, /config\.js/);
+        assert.match((await unionProbe(entry, dirname(entry), morph, join(project, "a.ts")) as { problem: string }).problem, /config\.js/);
     } finally { await rm(project, { recursive: true, force: true }); }
     const imports = [...readFileSync(fileURLToPath(new URL("../src/backends/lemmascript/union-fields.mjs", import.meta.url)), "utf8").matchAll(/^import [^;]* from "([^"]+)";$/gm)].map(match => match[1]);
     assert.ok(imports.length > 0);

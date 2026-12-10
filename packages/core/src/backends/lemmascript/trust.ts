@@ -41,8 +41,11 @@ import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../p
 import { leavesFolder } from "../../leaves-folder.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { writeNewFile } from "../new-file.ts";
+import type { LscReport } from "./lsc.ts";
+import { lscReason } from "./lsc-gen.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { lscPin } from "./pins.ts";
+import { soundnessProblems, type SoundnessLsc, type SoundnessProblem } from "./soundness.ts";
 
 export type RunResult = { code: number | null; stdout: string; stderr: string };
 /** Runs `argv` in `cwd` and gives back how it ended and what it printed; a program that can't start ends with code null. */
@@ -669,6 +672,8 @@ export type LemmascriptTrustOptions = {
   run?: Run;
   /** The TypeScript compiler API; by default the one the pinned lsc carries (see `lscTypeScript`). */
   typescript?: Ts;
+  /** The soundness checks on the files, with how they ask lsc; by default every one (soundness.ts), as resolution runs them. */
+  soundness?: (files: readonly string[], root: string, lsc: SoundnessLsc) => Promise<SoundnessProblem[]>;
   /**
    * How many files' Lean runs go at once, 1 by default: one Lean run already keeps more than a core busy and takes
    * 5 GiB or more, so on a 4-core, 16 GB machine more at once gain nothing and can run it out of memory.
@@ -759,6 +764,8 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   for (const [first, second] of twice) fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
   const env = { ...process.env, LSC_RUN_LOG: "false" };
   const extracted = new Map<string, Extracted>();
+  /** lsc extract's report of each file, as the soundness checks read it. */
+  const reports = new Map<string, LscReport>();
   const sources = new Map<string, SourceText>();
   const sites: Site[] = [];
   /** The imports that carry an imported function's assumption already, by file, line, extern and contract. */
@@ -934,6 +941,57 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
     if (typeof report === "string") { fail(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes can be read: ${report}`); continue; }
     extracted.set(file, report);
+    reports.set(file, JSON.parse(result.stdout) as LscReport);
+  }
+
+  // Every soundness check resolution runs (soundness.ts), on the files this gate credits, as one unit: a unit routed to
+  // LemmaScript before a check existed, or changed since, meets each check again here, and its proof doesn't count while
+  // one refuses it. A check that can't run refuses, as it does in resolution.
+  if (lsc !== undefined && files.every(file => extracted.has(file))) {
+    const entry = lsc;
+    const asked: SoundnessLsc = {
+      extract: async file => ({ report: reports.get(resolve(root, file))! }),
+      run: async args => {
+        const ran = await run([process.execPath, entry, ...args], root, env);
+        return { ok: ran.code === 0, stdout: ran.stdout, stderr: ran.stderr, why: ran.code === 0 ? "" : lscReason(ran.stderr, ran.stdout, `it exited ${ran.code ?? "without starting"}`) };
+      },
+    };
+    // The checks read a unit's files together, as resolution does, and only them: one unit's code, such as a dynamic
+    // import in another unit's test, never counts in another's checks. A unit here is a file that isn't a test, the test
+    // beside it, and each file this gate checks that those import, however deep, as TypeScript resolves the imports; a
+    // test whose code this gate doesn't check is a unit of its own.
+    const ts = needTypeScript("which files each unit's soundness checks read");
+    const importsOf = new Map<string, string[]>();
+    const imported = (file: string) => {
+      let found = importsOf.get(file);
+      if (found === undefined) {
+        const text = sources.get(file)?.lines.join("\n") ?? "";
+        found = ts === undefined ? [] : [...new Set(moduleSpecifiers(ts, file, text).map(specifier => resolveWith(ts, resolutions, specifier, file)).map(target => target === undefined ? undefined : checked(target)).filter((target): target is string => target !== undefined && target !== file))];
+        importsOf.set(file, found);
+      }
+      return found;
+    };
+    const testOf = (file: string) => checked(file.replace(/(\.[cm]?ts)$/, ".test$1"));
+    const units = files.filter(file => !isTestFile(file) || !files.includes(checked(file.replace(/\.test(\.[cm]?ts)$/, "$1")) ?? "")).map(file => {
+      const own = isTestFile(file) ? [file] : [file, ...[testOf(file)].filter((test): test is string => test !== undefined && test !== file)];
+      const unit = new Set(own);
+      const queue = [...own];
+      while (queue.length) for (const next of imported(queue.pop()!)) if (!isTestFile(next) && !unit.has(next)) { unit.add(next); queue.push(next); }
+      return [...unit];
+    });
+    const seen = new Set<string>();
+    for (const unit of ts === undefined ? [] : units) {
+      let found: SoundnessProblem[];
+      try {
+        found = await (options.soundness ?? ((checked, at, how) => soundnessProblems(checked, at, how, new AbortController().signal)))(unit, root, asked);
+      } catch (error) {
+        found = [{ file: unit[0]!, check: "soundness", detail: `the checks couldn't run: ${error instanceof Error ? error.message : String(error)}`, reason: "" }];
+      }
+      for (const problem of found) {
+        const line = `UNSOUND    ${show(resolve(root, problem.file))}${problem.line === undefined ? "" : `:${problem.line}`}  ${problem.check}: ${problem.detail}`;
+        if (!seen.has(line)) { seen.add(line); fail(line); }
+      }
+    }
   }
 
   /** The refuted SPOTs of each test file that holds one, which nothing outside the tests may import. */

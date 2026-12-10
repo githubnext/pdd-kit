@@ -120,8 +120,8 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   const generated = await generateLean(file, cwd, signal);
   lines.push(generated.refused !== undefined ? `lsc gen --backend=lean REFUSES it: ${generated.refused}` : `lsc gen --backend=lean wrote ${[...generated.files.keys()].map(path => basename(path)).join(", ") || "nothing"}`);
   for (const warning of new Set(generated.warnings)) lines.push(`WARNING from lsc gen: ${warning}`);
-  if (!("problem" in extracted) && generated.refused === undefined && await declaresUnion(shown, cwd, signal)) {
-    for (const problem of await unionFieldProblems(shown, cwd, extracted.report, generated.files, signal)) lines.push(`UNION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
+  if (!("problem" in extracted) && generated.refused === undefined && await declaresUnion(args => runLsc(args, cwd, signal), shown)) {
+    for (const problem of await unionFieldProblems(shown, cwd, extracted.report, generated.files)) lines.push(`UNION ${shown}${problem.line === undefined ? "" : `:${problem.line}`}: ${problem.detail}`);
   }
   const drift = driftOf(generated);
   lines.push(drift.length ? `DIFFERS from the committed files: ${drift.join(", ")} (a generated file was edited, or the source changed since it was generated)` : "The generated files are what the project holds.");

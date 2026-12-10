@@ -29,8 +29,8 @@
  *   interface's method, a function from another file, `Object.assign`, `Reflect.set` or `.call` may change any object
  *   it reaches; and a standard-library method handed a function that isn't written in place or declared in the unit.
  *
- * Its scope is the backend's resolution (`supports()`) and `pdd-kit tool lemmascript report`, like the other soundness
- * checks beside it; the trust gate doesn't run any of them yet.
+ * It runs wherever the soundness checks beside it run (soundness.ts): the backend's resolution (`supports()`), `pdd-kit
+ * tool lemmascript report`, and the trust gate, which fails a unit it refuses.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";

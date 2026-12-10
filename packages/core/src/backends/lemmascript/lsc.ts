@@ -15,11 +15,13 @@ import { processFailure, runProcess, shellQuote } from "../../workflows/lib/proc
 import { installRemedy, pinnedToolHome, ToolInstallStop, type PinnedTool } from "../install.ts";
 import { absolutePathFolders } from "../path-program.ts";
 import { systemProgramLine } from "../system.ts";
-import { driftedNames, markedTexts, reasonOf } from "./drift-rules.ts";
+import { driftedNames } from "./drift-rules.ts";
+import { generateWith, lscReason, lscWarnings, type Generated } from "./lsc-gen.ts";
 import { lscHome, lscHomeSource, lscPackage, lscPackageScript } from "./lsc-package.ts";
 import { lscPin, lscTsMorph } from "./pins.ts";
 
 export { lscPin, lscTsMorph };
+export { lscWarnings, type Generated };
 
 /**
  * `lsc`'s environment: no Dafny run log under .lemmascript/, which pdd-kit never reads, no LEMMASCRIPT, and a PATH of `launcher` first, a
@@ -50,16 +52,6 @@ export type LscRun = {
   /** Every `WARNING:` line it printed, with the prefix removed, on either stream. A run that warned is not one to rely on: lsc still exits 0 and generates Lean that proves. */
   warnings: string[];
 };
-
-/** `lsc`'s own message for a failed run: the `ERROR:` lines it printed, which are what a refused construct says. */
-function lscReason(stderr: string, stdout: string, fallback: string): string {
-  return reasonOf(markedTexts(`${stderr}\n${stdout}`.split("\n"), "ERROR:"), fallback);
-}
-
-/** The text of each `WARNING:` line in what `lsc` printed. lsc prints its soundness warnings, such as `===` on non-primitive operands, to standard error and still exits 0. */
-export function lscWarnings(stderr: string, stdout: string): string[] {
-  return markedTexts(`${stderr}\n${stdout}`.split("\n"), "WARNING:");
-}
 
 /**
  * Runs `lsc <args>` in `cwd`, bounded by `timeoutMs` only when given: a translation or a check has no wall-clock limit.
@@ -205,51 +197,12 @@ export async function lscExtract(file: string, cwd: string, signal: AbortSignal)
   return { report: parsed, warnings: run.warnings };
 }
 
-export type Generated = {
-  /** `lsc gen --backend=lean` failed: its message, which is what a refused construct says. */
-  refused?: string;
-  /** The files `gen` wrote, by absolute path, as it wrote them. */
-  files: Map<string, string>;
-  /** What each of those files held before, by absolute path; absent for a file `gen` created. */
-  before: Map<string, string>;
-  /** The `WARNING:` lines `gen` printed. */
-  warnings: string[];
-};
-
-/** The `*.lean` files beside `file` and what each holds, by absolute path. */
-async function leanBeside(file: string): Promise<Map<string, string>> {
-  const dir = dirname(file);
-  const found = new Map<string, string>();
-  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-    if (entry.isFile() && entry.name.endsWith(".lean")) found.set(join(dir, entry.name), await readFile(join(dir, entry.name), "utf8"));
-  }
-  return found;
-}
-
 /**
- * Runs `lsc gen --backend=lean` on the TypeScript file `file`, reads what it generated (the `Generated:` lines name
- * each file) and puts the tree back as it was: a file `gen` created is removed and one it rewrote gets its old content
- * back, so a probe or a drift check never changes the project. `lsc` writes beside the source, in place, and takes its
- * imports from there, which a scratch copy would lose.
+ * Runs `lsc gen --backend=lean` on the TypeScript file `file` and puts the tree back as it was (lsc-gen.ts,
+ * `generateWith`), with the pinned lsc run in `cwd`.
  */
 export async function generateLean(file: string, cwd: string, signal: AbortSignal): Promise<Generated> {
-  const before = await leanBeside(file);
-  const run = await runLsc(["gen", "--backend=lean", file], cwd, signal);
-  const named = [...run.stdout.matchAll(/^Generated: (.+)$/gm)].map(match => resolve(cwd, match[1]!.trim()));
-  const files = new Map<string, string>();
-  try {
-    for (const path of named) {
-      if (!isAbsolute(path)) continue;
-      files.set(path, await readFile(path, "utf8").catch(() => ""));
-    }
-  } finally {
-    for (const path of named) {
-      const original = before.get(path);
-      if (original === undefined) await rm(path, { force: true });
-      else await writeFile(path, original);
-    }
-  }
-  return { ...run.ok ? {} : { refused: run.why }, files, before, warnings: run.warnings };
+  return generateWith(args => runLsc(args, cwd, signal), file, cwd);
 }
 
 /** The generated files whose content differs from what the project holds, or that the project lacks: `lsc gen` reproduces the committed files byte for byte unless someone edited them. */
