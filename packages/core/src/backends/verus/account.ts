@@ -2087,7 +2087,7 @@ export function buildEnvironment(crate: string, verusVersion: string, env: Reado
         }
         if (!variant) seen.add(program);
       }
-      const as = found === file ? "" : ` (${file})`;
+      const as = found === file ? "" : ` (${printedPath(file)})`;
       // The folder PATH names and the program it gives, each where it really is: a link elsewhere is as trusted as the
       // folder it sits in, which can point it at anything later, and the account's own PATH keeps only trusted folders.
       const problem = entry === undefined ? inCrate(program, found, as)

@@ -435,7 +435,7 @@ export function unmatchedLinking(expanded: string, sources: readonly Source[], r
       const line = itemLine(source, lineOf(source.code, place.at));
       if (!trustedBetween(source, blockTop(source, line), line).length) continue;
       const key = `${place.spelled} on ${[...file.modules, ...place.modules, place.item].join("::")}`;
-      if (file.guarded || place.guarded) guardedSites.set(key, `${source.path}:${line}`);
+      if (file.guarded || place.guarded) guardedSites.set(key, `${printedPath(source.path)}:${line}`);
       else listed.set(key, (listed.get(key) ?? 0) + 1);
     }
   }
@@ -554,7 +554,7 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
   const add = (site: Omit<Site, "top">) => {
     if (!sites.some(other => other.source === site.source && other.line === site.line && other.label === site.label && other.item === site.item)) sites.push({ ...site, top: blockTop(site.source, site.line) });
   };
-  const where = (source: Source, line: number) => `${relative(crate, source.path).split(sep).join("/")}:${line}`;
+  const where = (source: Source, line: number) => `${printedPath(relative(crate, source.path).split(sep).join("/"))}:${line}`;
   for (const item of items) {
     if (item.ignored) continue;
     // A trait impl Verus lists is placed by the impl the build compiles (account.ts), never by a name.
@@ -612,7 +612,7 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     if (source === undefined) {
       missing++;
       lines.push(`MISSING    build script ${printedPath(relative(crate, script).split(sep).join("/"))}  (it can't be read, so its TRUSTED comment can't be checked)`);
-    } else add({ label: `build script ${relative(crate, script).split(sep).join("/")}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
+    } else add({ label: `build script ${printedPath(relative(crate, script).split(sep).join("/"))}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
   }
   let elsewhere = 0;
   const mine = (site: Site) => site.always === true || files === undefined || files.has(site.source.path) || [...files].some(file => file.endsWith(sep) && site.source.path.startsWith(file));

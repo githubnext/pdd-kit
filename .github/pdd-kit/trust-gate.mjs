@@ -15293,9 +15293,9 @@ function trustItems(log, scope = {}) {
     return items;
 }
 /** One line per item, for a reader: its kind, its full path as Rust names it, where it is, and what Verus does with it. */
-const describeTrustItems = (items) => items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  ${item.detail}`);
+const describeTrustItems = (items) => items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  ${item.detail}`);
 /** The line `trust --expect` ends with when Verus's trust account is exactly the list of trusted pieces. */
-const trustMatches = (file) => `trust account: matches ${file}`;
+const trustMatches = (file) => `trust account: matches ${printedPath(file)}`;
 /**
  * Verus's account of what it trusts, compared with a trust list, as the earlier layout keeps one beside its crate: one
  * `<id> <path>` per line, such as `external_body app::io::read_input`, blank lines and `#` comments ignored, each path
@@ -15331,10 +15331,10 @@ function compareTrust(items, expected, file) {
             left.set(key, count - 1);
         taken.set(`${item.id} ${item.path}`, count > 0);
     }
-    const lines = [`--- the trusted items compared with ${file}, the plan's trusted pieces`];
+    const lines = [`--- the trusted items compared with ${printedPath(file)}, the plan's trusted pieces`];
     for (const item of items) {
         const key = `${item.id} ${friendlyName(item.path)}`;
-        const where = item.file ? `${item.file}:${item.line}` : "(no source location)";
+        const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
         if (item.assumption)
             lines.push(`NOT LISTED ${key}  ${printedPath(item.file)}:${item.line}  an assumption is never a trusted piece`);
         else if (!item.ignored && !taken.get(`${item.id} ${item.path}`))
@@ -16899,7 +16899,7 @@ function unmatchedLinking(expanded, sources, roots) {
                 continue;
             const key = `${place.spelled} on ${[...file.modules, ...place.modules, place.item].join("::")}`;
             if (file.guarded || place.guarded)
-                guardedSites.set(key, `${source.path}:${line}`);
+                guardedSites.set(key, `${printedPath(source.path)}:${line}`);
             else
                 listed.set(key, (listed.get(key) ?? 0) + 1);
         }
@@ -16995,7 +16995,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         if (!sites.some(other => other.source === site.source && other.line === site.line && other.label === site.label && other.item === site.item))
             sites.push({ ...site, top: blockTop(site.source, site.line) });
     };
-    const where = (source, line) => `${relative(crate, source.path).split(sep).join("/")}:${line}`;
+    const where = (source, line) => `${printedPath(relative(crate, source.path).split(sep).join("/"))}:${line}`;
     for (const item of items) {
         if (item.ignored)
             continue;
@@ -17065,7 +17065,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
             lines.push(`MISSING    build script ${printedPath(relative(crate, script).split(sep).join("/"))}  (it can't be read, so its TRUSTED comment can't be checked)`);
         }
         else
-            add({ label: `build script ${relative(crate, script).split(sep).join("/")}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
+            add({ label: `build script ${printedPath(relative(crate, script).split(sep).join("/"))}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
     }
     let elsewhere = 0;
     const mine = (site) => site.always === true || files === undefined || files.has(site.source.path) || [...files].some(file => file.endsWith(sep) && site.source.path.startsWith(file));
@@ -20880,7 +20880,7 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
                 if (!variant)
                     seen.add(program);
             }
-            const as = found === file ? "" : ` (${file})`;
+            const as = found === file ? "" : ` (${printedPath(file)})`;
             // The folder PATH names and the program it gives, each where it really is: a link elsewhere is as trusted as the
             // folder it sits in, which can point it at anything later, and the account's own PATH keeps only trusted folders.
             const problem = entry === undefined ? inCrate(program, found, as)
