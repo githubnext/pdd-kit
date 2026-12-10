@@ -33,6 +33,7 @@ method holdsAt (text : String) («at» : Nat) (word : String) returns (res : Boo
     return Pure.holdsAt text «at» word
 
 method holdsWithin (text : String) («at» : Nat) («end» : Nat) (word : String) returns (res : Bool)
+  ensures ensures_1: (res = Pure.holdsWithin text «at» «end» word : Prop)
   do
     return Pure.holdsWithin text «at» «end» word
 
@@ -40,7 +41,62 @@ method lineBreakAt (text : String) («from» : Nat) («to» : Nat) returns (res 
   do
     return Pure.lineBreakAt text «from» «to»
 
+method trimStartAt (text : String) («from» : Nat) («to» : Nat) returns (res : Nat)
+  ensures ensures_1: (res = Pure.trimmedStart text «from» «to» : Prop)
+  do
+    let mut «at» : Nat := «from»
+    let mut more : Bool := true
+    while more && «at» < «to»
+      invariant invariant_1: («from» ≤ «at» : Prop)
+      invariant invariant_2: (more → Pure.trimmedStart text «from» «to» = Pure.trimmedStart text «at» «to» : Prop)
+      invariant invariant_3: (¬(more) → Pure.trimmedStart text «from» «to» = «at» : Prop)
+      decreasing «to» - «at» + (if more then 1 else 0)
+    do
+      let _t0 ← isSpace (JSString.slice text «at» («at» + 1))
+      if _t0 then
+        «at» := «at» + 1
+      else
+        more := false
+    return «at»
+
+method trimEndAt (text : String) («from» : Nat) («to» : Nat) returns (res : Nat)
+  ensures ensures_1: (res = Pure.trimmedEnd text «from» «to» : Prop)
+  do
+    let mut «at» : Nat := «to»
+    let mut more : Bool := true
+    while more && «at» > «from»
+      invariant invariant_1: («at» ≤ «to» : Prop)
+      invariant invariant_2: (more → Pure.trimmedEnd text «from» «to» = Pure.trimmedEnd text «from» «at» : Prop)
+      invariant invariant_3: (¬(more) → Pure.trimmedEnd text «from» «to» = «at» : Prop)
+      decreasing «at» + (if more then 1 else 0)
+    do
+      let _t1 ← isSpace (JSString.slice text («at» - 1) «at»)
+      if _t1 then
+        «at» := «at» - 1
+      else
+        more := false
+    return «at»
+
+method breakAt (text : String) («from» : Nat) («to» : Nat) returns (res : Nat)
+  ensures ensures_1: (res = Pure.lineBreakAt text «from» «to» : Prop)
+  do
+    let mut «at» : Nat := «from»
+    let mut more : Bool := true
+    while more && «at» < «to»
+      invariant invariant_1: («from» ≤ «at» : Prop)
+      invariant invariant_2: (more → Pure.lineBreakAt text «from» «to» = Pure.lineBreakAt text «at» «to» : Prop)
+      invariant invariant_3: (¬(more) → Pure.lineBreakAt text «from» «to» = «at» : Prop)
+      decreasing «to» - «at» + (if more then 1 else 0)
+    do
+      let _t2 ← isLineBreak (JSString.slice text «at» («at» + 1))
+      if _t2 then
+        more := false
+      else
+        «at» := «at» + 1
+    return «at»
+
 method scenarioKeyword (text : String) (start : Nat) («end» : Nat) returns (res : Nat)
+  ensures ensures_1: (res = Pure.scenarioKeyword text start «end» : Prop)
   do
     return Pure.scenarioKeyword text start «end»
 
@@ -58,6 +114,37 @@ method titleOf (text : String) (start : Nat) («end» : Nat) returns (res : Stri
   ensures ensures_1: (res = Pure.titleOf text start «end» : Prop)
   do
     return Pure.titleOf text start «end»
+
+method readLineKind (text : String) (start : Nat) («end» : Nat) returns (res : String)
+  ensures ensures_1: (res = Pure.lineKind text start «end» : Prop)
+  do
+    if start ≥ «end» then
+      return "other"
+    let first := JSString.slice text start (start + 1)
+    if first = "#" then
+      return "comment"
+    if first = "@" then
+      return "tags"
+    let _t3 ← holdsWithin text start «end» "Feature:"
+    if _t3 then
+      return "feature"
+    let _t4 ← scenarioKeyword text start «end»
+    let keyword := _t4
+    let mut _branch0 : Bool := keyword = 0
+    if !(_branch0) then
+      let _t6 ← trimStartAt text (start + keyword) «end»
+      let _t5 ← breakAt text _t6 «end»
+      _branch0 := _t5 < «end»
+    if _branch0 then
+      return "other"
+    return "scenario"
+
+method readTitle (text : String) (start : Nat) («end» : Nat) returns (res : String)
+  ensures ensures_1: (res = Pure.titleOf text start «end» : Prop)
+  do
+    let _t8 ← scenarioKeyword text start «end»
+    let _t7 ← trimStartAt text (start + _t8) «end»
+    return JSString.slice text _t7 «end»
 
 method tagsFrom (text : String) («at» : Nat) («end» : Nat) (tag : String) («open» : Bool) (found : Array String) returns (res : Array String)
   do
@@ -80,8 +167,8 @@ method lineTags (text : String) (start : Nat) («end» : Nat) returns (res : Arr
       decreasing «end» - «at»
     do
       let c := JSString.slice text «at» («at» + 1)
-      let _t0 ← isSpace c
-      if _t0 then
+      let _t9 ← isSpace c
+      if _t9 then
         if «open» then
           tags := Array.push tags tag
         tag := ""
@@ -112,8 +199,8 @@ method readScenarios (text : String) returns (res : GherkinScenarios)
   do
     let mut feature : Array String := #[]
     let mut pending : Array String := #[]
-    let _t1 ← noScenarios
-    let mut found : GherkinScenarios := _t1
+    let _t10 ← noScenarios
+    let mut found : GherkinScenarios := _t10
     let mut lineStart : Nat := 0
     let mut «at» : Nat := 0
     while «at» ≤ text.length
@@ -127,23 +214,23 @@ method readScenarios (text : String) returns (res : GherkinScenarios)
       if «at» < text.length && JSString.slice text «at» («at» + 1) ≠ "\n" then
         «at» := «at» + 1
       else
-        let _t2 ← trimmedStart text lineStart «at»
-        let start := _t2
-        let _t3 ← trimmedEnd text start «at»
-        let stop := _t3
+        let _t11 ← trimStartAt text lineStart «at»
+        let start := _t11
+        let _t12 ← trimEndAt text start «at»
+        let stop := _t12
         if start < stop then
-          let _t4 ← lineKind text start stop
-          let kind := _t4
+          let _t13 ← readLineKind text start stop
+          let kind := _t13
           if kind = "tags" then
-            let _t5 ← lineTags text start stop
-            pending := pending ++ _t5
+            let _t14 ← lineTags text start stop
+            pending := pending ++ _t14
           else if kind = "feature" then
             feature := pending
             pending := #[]
           else
             if kind = "scenario" then
-              let _t6 ← titleOf text start stop
-              found := { titles := found.titles ++ #[_t6], tags := found.tags ++ #[feature ++ pending], own := found.own ++ #[pending] }
+              let _t15 ← readTitle text start stop
+              found := { titles := found.titles ++ #[_t15], tags := found.tags ++ #[feature ++ pending], own := found.own ++ #[pending] }
               pending := #[]
             else if kind ≠ "comment" then
               pending := #[]
@@ -168,8 +255,8 @@ method testNamesOf (own : Array String) returns (res : Array String)
       invariant invariant_3: (Pure.namesFrom own k names = Pure.namesFrom own 0 #[] : Prop)
       decreasing own.size - k
     do
-      let _t7 ← isEvidenceTag own[k]!
-      if !(_t7) then
+      let _t16 ← isEvidenceTag own[k]!
+      if !(_t16) then
         names := Array.push names own[k]!
       k := k + 1
     return names
@@ -188,6 +275,24 @@ method targetEnd (text : String) («from» : Nat) returns (res : Nat)
   do
     return Pure.targetEnd text «from»
 
+method targetStop (text : String) («from» : Nat) returns (res : Nat)
+  ensures ensures_1: (res = Pure.targetEnd text «from» : Prop)
+  do
+    let mut «at» : Nat := «from»
+    let mut more : Bool := true
+    while more && «at» < text.length
+      invariant invariant_1: («from» ≤ «at» : Prop)
+      invariant invariant_2: (more → Pure.targetEnd text «from» = Pure.targetEnd text «at» : Prop)
+      invariant invariant_3: (¬(more) → Pure.targetEnd text «from» = «at» : Prop)
+      decreasing text.length - «at» + (if more then 1 else 0)
+    do
+      let _t17 ← endsTarget (JSString.slice text «at» («at» + 1))
+      if _t17 then
+        more := false
+      else
+        «at» := «at» + 1
+    return «at»
+
 method targetsFrom (text : String) («at» : Nat) (found : Array String) returns (res : Array String)
   do
     return Pure.targetsFrom text «at» found
@@ -204,12 +309,15 @@ method linkTargetsOf (text : String) returns (res : Array String)
       invariant invariant_3: (∀ i : Nat, i < targets.size → targets[i]! ≠ "" : Prop)
       decreasing text.length - «at»
     do
-      let _t8 ← targetEnd text («at» + 2)
-      let stop := _t8
-      let _t9 ← holdsAt text «at» "]("
-      if _t9 && stop > «at» + 2 then
-        targets := Array.push targets (JSString.slice text («at» + 2) stop)
-        «at» := stop
+      let _t18 ← holdsAt text «at» "]("
+      if _t18 then
+        let _t19 ← targetStop text («at» + 2)
+        let stop := _t19
+        if stop > «at» + 2 then
+          targets := Array.push targets (JSString.slice text («at» + 2) stop)
+          «at» := stop
+        else
+          «at» := «at» + 1
       else
         «at» := «at» + 1
     return targets
@@ -231,16 +339,16 @@ method spotScenarioTags  returns (res : GherkinScenarios)
   ensures ensures_14: ((res.own[1]!).size = 1 : Prop)
   ensures ensures_15: (res.own[1]![0]! = "b" : Prop)
   do
-    let _t10 ← readScenarios "@f\nFeature: x\n@a @test\n# note\n\n  Scenario:  keeps  \n@b\nExample: two"
-    return _t10
+    let _t20 ← readScenarios "@f\nFeature: x\n@a @test\n# note\n\n  Scenario:  keeps  \n@b\nExample: two"
+    return _t20
 
 method spotStepDropsTags  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 1 : Prop)
   ensures ensures_2: ((res.tags[0]!).size = 1 : Prop)
   ensures ensures_3: (res.tags[0]![0]! = "f" : Prop)
   do
-    let _t11 ← readScenarios "@f\nFeature: x\n@a\nGiven a step\n@b\nScenario x\nScenario: s"
-    return _t11
+    let _t21 ← readScenarios "@f\nFeature: x\n@a\nGiven a step\n@b\nScenario x\nScenario: s"
+    return _t21
 
 method spotKeywordLines  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 4 : Prop)
@@ -249,22 +357,22 @@ method spotKeywordLines  returns (res : GherkinScenarios)
   ensures ensures_4: (res.titles[2]! = "t" : Prop)
   ensures ensures_5: (res.titles[3]! = "e" : Prop)
   do
-    let _t12 ← readScenarios "Scenario:\nScenario Outline: o\nScenario Template: t\nExample: e\nExamples: y"
-    return _t12
+    let _t22 ← readScenarios "Scenario:\nScenario Outline: o\nScenario Template: t\nExample: e\nExamples: y"
+    return _t22
 
 method spotLineBreakInTitle  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 0 : Prop)
   do
-    let _t13 ← readScenarios "Scenario: ab"
-    return _t13
+    let _t23 ← readScenarios "Scenario: ab"
+    return _t23
 
 method spotOutline  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 2 : Prop)
   ensures ensures_2: (res.titles[0]! = "o" : Prop)
   ensures ensures_3: (res.titles[1]! = "t" : Prop)
   do
-    let _t14 ← readScenarios "Scenario Outline: o\nScenario Template:t"
-    return _t14
+    let _t24 ← readScenarios "Scenario Outline: o\nScenario Template:t"
+    return _t24
 
 method spotTagLine  returns (res : Array String)
   ensures ensures_1: (res.size = 4 : Prop)
@@ -273,24 +381,24 @@ method spotTagLine  returns (res : Array String)
   ensures ensures_4: (res[2]! = "" : Prop)
   ensures ensures_5: (res[3]! = "c" : Prop)
   do
-    let _t15 ← lineTags "x	@@b @ c" 0 9
-    return _t15
+    let _t25 ← lineTags "x	@@b @ c" 0 9
+    return _t25
 
 method spotTestNames  returns (res : Array String)
   ensures ensures_1: (res.size = 2 : Prop)
   ensures ensures_2: (res[0]! = "spot_x" : Prop)
   ensures ensures_3: (res[1]! = "other" : Prop)
   do
-    let _t16 ← testNamesOf #["test", "proved", "checked", "refuted", "planned", "spot_x", "passed", "failed", "unit", "integration", "property", "differential", "agent-browser", "agent-desktop", "other", "herdr", "tmux"]
-    return _t16
+    let _t26 ← testNamesOf #["test", "proved", "checked", "refuted", "planned", "spot_x", "passed", "failed", "unit", "integration", "property", "differential", "agent-browser", "agent-desktop", "other", "herdr", "tmux"]
+    return _t26
 
 method spotSecondFeature  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 1 : Prop)
   ensures ensures_2: ((res.tags[0]!).size = 1 : Prop)
   ensures ensures_3: (res.tags[0]![0]! = "a" : Prop)
   do
-    let _t17 ← readScenarios "@f\nFeature: x\nFeature: y\n@a\nScenario: s"
-    return _t17
+    let _t27 ← readScenarios "@f\nFeature: x\nFeature: y\n@a\nScenario: s"
+    return _t27
 
 method spotFeatureColon  returns (res : GherkinScenarios)
   ensures ensures_1: ((res.titles).size = 1 : Prop)
@@ -298,8 +406,8 @@ method spotFeatureColon  returns (res : GherkinScenarios)
   ensures ensures_3: (res.tags[0]![0]! = "a" : Prop)
   ensures ensures_4: (res.tags[0]![1]! = "c" : Prop)
   do
-    let _t18 ← readScenarios "@a\nFeature:x\n@b\nFeature\n@c\nScenario: s"
-    return _t18
+    let _t28 ← readScenarios "@a\nFeature:x\n@b\nFeature\n@c\nScenario: s"
+    return _t28
 
 method spotEmptyLine  returns (res : String)
   ensures ensures_1: (res = "other" : Prop)
@@ -316,8 +424,8 @@ method spotLinkTargets  returns (res : Array String)
   ensures ensures_2: (res[0]! = "x.ts" : Prop)
   ensures ensures_3: (res[1]! = "y" : Prop)
   do
-    let _t19 ← linkTargetsOf "[a](x.ts#L1) [b](y z) ](#z) ]()"
-    return _t19
+    let _t29 ← linkTargetsOf "[a](x.ts#L1) [b](y z) ](#z) ]()"
+    return _t29
 
 method spotLinkTargetEdges  returns (res : Array String)
   ensures ensures_1: (res.size = 3 : Prop)
@@ -325,5 +433,5 @@ method spotLinkTargetEdges  returns (res : Array String)
   ensures ensures_3: (res[1]! = "x" : Prop)
   ensures ensures_4: (res[2]! = "z.ts" : Prop)
   do
-    let _t20 ← linkTargetsOf "[a](x](y)) [a](x	y) [c](z.ts)"
-    return _t20
+    let _t30 ← linkTargetsOf "[a](x](y)) [a](x	y) [c](z.ts)"
+    return _t30

@@ -25,6 +25,75 @@ prove_correct holdsWithin by
 prove_correct lineBreakAt by
   velvet_vcgen [lineBreakAt] with (expose_names; try finish)
 
+prove_correct trimStartAt by
+  velvet_vcgen [trimStartAt] with (expose_names; try finish)
+  all_goals try (
+    by_cases hm : more = true
+    · rw [invariant_2 hm]
+      conv_rhs => unfold Pure.trimmedStart
+      simp_all
+    · exact (invariant_3 hm).symm)
+  case invariant_2 =>
+    intro hm
+    rw [invariant_2 hm]
+    conv_lhs => unfold Pure.trimmedStart
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
+    subst ensures_1
+    simp [show ¬ «at» ≥ «to» by omega, if_cond]
+  case invariant_3 =>
+    intro _
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
+    rw [invariant_2 h_loop.1]
+    unfold Pure.trimmedStart
+    subst ensures_1
+    simp [if_cond]
+
+prove_correct trimEndAt by
+  velvet_vcgen [trimEndAt] with (expose_names; try finish)
+  all_goals try (
+    by_cases hm : more = true
+    · rw [invariant_2 hm]
+      conv_rhs => unfold Pure.trimmedEnd
+      simp_all
+    · exact (invariant_3 hm).symm)
+  case invariant_2 =>
+    intro hm
+    rw [invariant_2 hm]
+    conv_lhs => unfold Pure.trimmedEnd
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
+    subst ensures_1
+    simp [show ¬ «at» ≤ «from» by omega, if_cond]
+  case invariant_3 =>
+    intro _
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
+    rw [invariant_2 h_loop.1]
+    unfold Pure.trimmedEnd
+    subst ensures_1
+    simp [if_cond]
+
+prove_correct breakAt by
+  velvet_vcgen [breakAt] with (expose_names; try finish)
+  all_goals try (
+    by_cases hm : more = true
+    · rw [invariant_2 hm]
+      conv_rhs => unfold Pure.lineBreakAt
+      simp_all
+    · exact (invariant_3 hm).symm)
+  case invariant_2 =>
+    intro hm
+    rw [invariant_2 hm]
+    conv_lhs => unfold Pure.lineBreakAt
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
+    subst ensures_1
+    simp [show ¬ «at» ≥ «to» by omega, if_cond]
+  case invariant_3 =>
+    intro _
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
+    rw [invariant_2 h_loop.1]
+    unfold Pure.lineBreakAt
+    subst ensures_1
+    simp [if_cond]
+
 prove_correct scenarioKeyword by
   velvet_vcgen [scenarioKeyword] with (expose_names; try finish)
 
@@ -90,6 +159,14 @@ prove_correct lineKind by
 prove_correct titleOf by
   velvet_vcgen [titleOf] with (expose_names; try finish)
 
+prove_correct readLineKind by
+  velvet_vcgen [readLineKind] with (expose_names; try finish)
+  all_goals (subst_vars; unfold Pure.lineKind; split_ifs <;> simp_all)
+
+prove_correct readTitle by
+  velvet_vcgen [readTitle] with (expose_names; try finish)
+  all_goals (subst_vars; unfold Pure.titleOf; rfl)
+
 prove_correct tagsFrom by
   velvet_vcgen [tagsFrom] with (expose_names; try finish)
 
@@ -153,23 +230,52 @@ prove_correct endsTarget by
 prove_correct targetEnd by
   velvet_vcgen [targetEnd] with (expose_names; try finish)
 
+prove_correct targetStop by
+  velvet_vcgen [targetStop] with (expose_names; try finish)
+  all_goals try (
+    by_cases hm : more = true
+    · rw [invariant_2 hm]
+      conv_rhs => unfold Pure.targetEnd
+      simp_all
+    · exact (invariant_3 hm).symm)
+  case invariant_2 =>
+    intro hm
+    rw [invariant_2 hm]
+    conv_lhs => unfold Pure.targetEnd
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
+    subst ensures_1
+    simp [show ¬ «at» ≥ text.length by omega, if_cond]
+  case invariant_3 =>
+    intro _
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop
+    rw [invariant_2 h_loop.1]
+    unfold Pure.targetEnd
+    subst ensures_1
+    simp [if_cond]
+
 prove_correct targetsFrom by
   velvet_vcgen [targetsFrom] with (expose_names; try finish)
 
 set_option maxHeartbeats 1000000 in
 prove_correct linkTargetsOf by
   velvet_vcgen [linkTargetsOf] with (expose_names; try finish)
-  all_goals try (simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond)
-  all_goals try (subst_vars)
-  all_goals try rw [← invariant_2]
-  all_goals try (conv_rhs => unfold Pure.targetsFrom)
-  all_goals try (simp_all; done)
-  · rcases Nat.lt_or_ge text.length («at» + 2) with h | h
+  all_goals try subst_vars
+  all_goals try (
+    rw [← invariant_2]
+    (conv_rhs => unfold Pure.targetsFrom)
+    simp_all [show ¬ «at» ≥ text.length by omega])
+  case ensures_1 =>
+    rw [← invariant_2]
+    unfold Pure.targetsFrom
+    simp [show «at» ≥ text.length by omega]
+  case invariant_1 =>
+    rcases Nat.lt_or_ge text.length («at» + 2) with h | h
     · exfalso
       have : Pure.targetEnd text («at» + 2) = «at» + 2 := by unfold Pure.targetEnd; simp [show «at» + 2 ≥ text.length by omega]
       omega
     · exact (ScenarioRules.targetEnd_bounds text _ («at» + 2) rfl).2 h
-  · intro i hi
+  case invariant_3 =>
+    intro i hi
     have hle : Pure.targetEnd text («at» + 2) ≤ text.length := by
       rcases Nat.lt_or_ge text.length («at» + 2) with h | h
       · exfalso
@@ -182,9 +288,7 @@ prove_correct linkTargetsOf by
     · have : i = targets.size := by omega
       subst this
       rw [ScenarioRules.push_at]
-      exact ScenarioRules.slice_ne_empty text («at» + 2) _ if_cond.2 hle
-  · have hn : ¬(Pure.holdsAt text «at» "](" = true ∧ «at» + 2 < Pure.targetEnd text («at» + 2)) := by simpa using if_cond
-    simp [show ¬ «at» ≥ text.length by omega, hn]
+      exact ScenarioRules.slice_ne_empty text («at» + 2) _ if_cond_1 hle
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotScenarioTags by

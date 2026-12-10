@@ -58,6 +58,8 @@ export function holdsAt(text: string, at: number, word: string): boolean {
 /** Whether `text` holds `word` at `at`, ending by `end`: a line from `at` to `end` starts with `word`. */
 //@ pure
 export function holdsWithin(text: string, at: number, end: number, word: string): boolean {
+  // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+  //@ ensures \result === holdsWithin(text, at, end, word)
   //@ type at nat
   //@ type end nat
   return at + word.length <= end && holdsAt(text, at, word);
@@ -74,9 +76,77 @@ export function lineBreakAt(text: string, from: number, to: number): number {
   return lineBreakAt(text, from + 1, to);
 }
 
+/**
+ * The runtime readings of the rules above. `trimmedStart`, `trimmedEnd`, `lineBreakAt` and `targetEnd` state their rule
+ * one character at a time, recursively, which a long line would take the call stack past its end to run; these loops
+ * read the same places, as each one's contract says.
+ */
+
+/** Where the line `text[from, to)` trimmed starts, as `trimmedStart` says. */
+export function trimStartAt(text: string, from: number, to: number): number {
+  //@ type from nat
+  //@ type to nat
+  //@ type at nat
+  //@ type \result nat
+  //@ ensures \result === trimmedStart(text, from, to)
+  let at = from;
+  let more = true;
+  while (more && at < to) {
+    //@ invariant from <= at
+    //@ invariant more ==> trimmedStart(text, from, to) === trimmedStart(text, at, to)
+    //@ invariant !more ==> trimmedStart(text, from, to) === at
+    //@ decreases to - at + (more ? 1 : 0)
+    if (isSpace(text.slice(at, at + 1))) at = at + 1;
+    else more = false;
+  }
+  return at;
+}
+
+/** Where the line `text[from, to)` trimmed ends, as `trimmedEnd` says. */
+export function trimEndAt(text: string, from: number, to: number): number {
+  //@ type from nat
+  //@ type to nat
+  //@ type at nat
+  //@ type \result nat
+  //@ ensures \result === trimmedEnd(text, from, to)
+  let at = to;
+  let more = true;
+  while (more && at > from) {
+    //@ invariant at <= to
+    //@ invariant more ==> trimmedEnd(text, from, to) === trimmedEnd(text, from, at)
+    //@ invariant !more ==> trimmedEnd(text, from, to) === at
+    //@ decreases at + (more ? 1 : 0)
+    if (isSpace(text.slice(at - 1, at))) at = at - 1;
+    else more = false;
+  }
+  return at;
+}
+
+/** The first place from `from` up to `to` that holds a line break, or `to`, as `lineBreakAt` says. */
+export function breakAt(text: string, from: number, to: number): number {
+  //@ type from nat
+  //@ type to nat
+  //@ type at nat
+  //@ type \result nat
+  //@ ensures \result === lineBreakAt(text, from, to)
+  let at = from;
+  let more = true;
+  while (more && at < to) {
+    //@ invariant from <= at
+    //@ invariant more ==> lineBreakAt(text, from, to) === lineBreakAt(text, at, to)
+    //@ invariant !more ==> lineBreakAt(text, from, to) === at
+    //@ decreases to - at + (more ? 1 : 0)
+    if (isLineBreak(text.slice(at, at + 1))) more = false;
+    else at = at + 1;
+  }
+  return at;
+}
+
 /** The length of the scenario keyword and its colon the trimmed line `text[start, end)` opens with, or 0 for none. */
 //@ pure
 export function scenarioKeyword(text: string, start: number, end: number): number {
+  // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+  //@ ensures \result === scenarioKeyword(text, start, end)
   //@ type start nat
   //@ type end nat
   //@ type \result nat
@@ -121,6 +191,29 @@ export function titleOf(text: string, start: number, end: number): string {
   //@ type start nat
   //@ type end nat
   return text.slice(trimmedStart(text, start + scenarioKeyword(text, start, end), end), end);
+}
+
+/** How the trimmed line `text[start, end)` reads, as `lineKind` says, read with the loops above. */
+export function readLineKind(text: string, start: number, end: number): string {
+  //@ type start nat
+  //@ type end nat
+  //@ ensures \result === lineKind(text, start, end)
+  if (start >= end) return "other";
+  const first = text.slice(start, start + 1);
+  if (first === "#") return "comment";
+  if (first === "@") return "tags";
+  if (holdsWithin(text, start, end, "Feature:")) return "feature";
+  const keyword = scenarioKeyword(text, start, end);
+  if (keyword === 0 || breakAt(text, trimStartAt(text, start + keyword, end), end) < end) return "other";
+  return "scenario";
+}
+
+/** A scenario's title on its trimmed line `text[start, end)`, as `titleOf` says, read with the loops above. */
+export function readTitle(text: string, start: number, end: number): string {
+  //@ type start nat
+  //@ type end nat
+  //@ ensures \result === titleOf(text, start, end)
+  return text.slice(trimStartAt(text, start + scenarioKeyword(text, start, end), end), end);
 }
 
 /**
@@ -239,17 +332,17 @@ export function readScenarios(text: string): GherkinScenarios {
     //@ decreases text.length + 1 - at
     if (at < text.length && text.slice(at, at + 1) !== "\n") at = at + 1;
     else {
-      const start = trimmedStart(text, lineStart, at);
-      const stop = trimmedEnd(text, start, at);
+      const start = trimStartAt(text, lineStart, at);
+      const stop = trimEndAt(text, start, at);
       if (start < stop) {
-        const kind = lineKind(text, start, stop);
+        const kind = readLineKind(text, start, stop);
         if (kind === "tags") pending = [...pending, ...lineTags(text, start, stop)];
         else if (kind === "feature") {
           feature = pending;
           pending = [];
         } else if (kind === "scenario") {
           found = {
-            titles: [...found.titles, titleOf(text, start, stop)],
+            titles: [...found.titles, readTitle(text, start, stop)],
             tags: [...found.tags, [...feature, ...pending]],
             own: [...found.own, pending],
           };
@@ -322,6 +415,25 @@ export function targetEnd(text: string, from: number): number {
   return targetEnd(text, from + 1);
 }
 
+/** The first place from `from` on that ends a link's target, or the text's end, as `targetEnd` says. */
+export function targetStop(text: string, from: number): number {
+  //@ type from nat
+  //@ type at nat
+  //@ type \result nat
+  //@ ensures \result === targetEnd(text, from)
+  let at = from;
+  let more = true;
+  while (more && at < text.length) {
+    //@ invariant from <= at
+    //@ invariant more ==> targetEnd(text, from) === targetEnd(text, at)
+    //@ invariant !more ==> targetEnd(text, from) === at
+    //@ decreases text.length - at + (more ? 1 : 0)
+    if (endsTarget(text.slice(at, at + 1))) more = false;
+    else at = at + 1;
+  }
+  return at;
+}
+
 /** The link targets of `text` from `at` on, after `found`: after each `](`, the characters up to the first `)`, `#` or space, when there is one. */
 //@ pure
 export function targetsFrom(text: string, at: number, found: string[]): string[] {
@@ -347,10 +459,12 @@ export function linkTargetsOf(text: string): string[] {
     //@ invariant targetsFrom(text, at, targets) === targetsFrom(text, 0, [])
     //@ invariant forall(i: nat, i < targets.length ==> targets[i] !== "")
     //@ decreases text.length - at
-    const stop = targetEnd(text, at + 2);
-    if (holdsAt(text, at, "](") && stop > at + 2) {
-      targets.push(text.slice(at + 2, stop));
-      at = stop;
+    if (holdsAt(text, at, "](")) {
+      const stop = targetStop(text, at + 2);
+      if (stop > at + 2) {
+        targets.push(text.slice(at + 2, stop));
+        at = stop;
+      } else at = at + 1;
     } else at = at + 1;
   }
   return targets;
