@@ -1,6 +1,6 @@
 import { test } from "node:test";
 
-import { Node, ts, type Expression, type Project } from "ts-morph";
+import { Node, ts, type Project } from "ts-morph";
 
 import { guardRule, hit, plantedViolation, type GuardRule } from "./support/guard.ts";
 
@@ -29,14 +29,40 @@ const assignments = new Set([
   ts.SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
-/** The expressions a write changes: an assignment's left side, or what `++` or `--` steps. */
-function writeTargets(project: Project): Expression[] {
-  return project.getSourceFiles().flatMap(file => file.getDescendants().flatMap(node => {
-    if (Node.isBinaryExpression(node) && assignments.has(node.getOperatorToken().getKind())) return [node.getLeft()];
-    if ((Node.isPrefixUnaryExpression(node) || Node.isPostfixUnaryExpression(node))
-      && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.getOperatorToken())) return [node.getOperand()];
-    return [];
-  }));
+/** The places a destructuring target writes: each element, property value, rest and default's target, nested ones too. */
+function destructured(target: Node): Node[] {
+  if (Node.isArrayLiteralExpression(target)) return target.getElements().flatMap(destructured);
+  if (Node.isObjectLiteralExpression(target)) return target.getProperties().flatMap(property =>
+    Node.isPropertyAssignment(property) ? destructured(property.getInitializerOrThrow())
+    : Node.isSpreadAssignment(property) ? destructured(property.getExpression())
+    : []);
+  if (Node.isSpreadElement(target)) return destructured(target.getExpression());
+  if (Node.isBinaryExpression(target) && target.getOperatorToken().getKind() === ts.SyntaxKind.EqualsToken) return destructured(target.getLeft());
+  if (Node.isOmittedExpression(target)) return [];
+  return [target];
+}
+
+/**
+ * Each write in `project`, as the node that writes and what it changes: an assignment, plain, compound or destructuring;
+ * `++` or `--`; a `for…of` or `for…in` that assigns to an existing target; and `delete`. A target written twice over, such
+ * as a destructuring default, which is an assignment of its own, counts once.
+ */
+function writes(project: Project): { write: Node; target: Node }[] {
+  const found = new Map<Node, Node>();
+  const add = (write: Node, targets: Node[]) => { for (const target of targets) if (!found.has(target)) found.set(target, write); };
+  for (const file of project.getSourceFiles()) {
+    file.forEachDescendant(node => {
+      if (Node.isBinaryExpression(node) && assignments.has(node.getOperatorToken().getKind())) add(node, destructured(node.getLeft()));
+      else if ((Node.isPrefixUnaryExpression(node) || Node.isPostfixUnaryExpression(node))
+        && [ts.SyntaxKind.PlusPlusToken, ts.SyntaxKind.MinusMinusToken].includes(node.getOperatorToken())) add(node, [node.getOperand()]);
+      else if (Node.isDeleteExpression(node)) add(node, [node.getExpression()]);
+      else if (Node.isForOfStatement(node) || Node.isForInStatement(node)) {
+        const initializer = node.getInitializer();
+        if (!Node.isVariableDeclarationList(initializer)) add(initializer, destructured(initializer));
+      }
+    });
+  }
+  return [...found].map(([target, write]) => ({ write, target }));
 }
 
 /** Whether `key` is a key the reader sees: a string, a number, or a template with nothing substituted. */
@@ -61,15 +87,15 @@ const computedKeyWrites: GuardRule = {
   id: "CK-1",
   why: "shipped code never writes through a computed key on a value with no type (any or unknown), so no such write can replace a built-in LemmaScript takes as given",
   fix: "give the value a type whose keys you name, such as a Record or a Map, or check the key against the names you mean to write before writing",
-  find: project => writeTargets(project).flatMap(target => {
+  find: project => writes(project).flatMap(({ write, target }) => {
     const access = untypedComputedAccess(target);
-    return access ? [hit(target.getParentOrThrow(), `through ${access.getText()}`)] : [];
+    return access ? [hit(write, `through ${access.getText()}`)] : [];
   }),
 };
 
 guardRule(computedKeyWrites, new URL("./computed-key-writes.allow.json", import.meta.url));
 
-test("CK-1 finds a write, plain or compound, through a computed key on a value with no type, in TypeScript or JavaScript, and leaves typed values, named keys and reads alone", () => {
+test("CK-1 finds a write through a computed key on a value with no type: an assignment, plain, compound or destructuring, ++ or --, a for…of or for…in target, or delete, in TypeScript or JavaScript; and leaves typed values, named keys and reads alone", () => {
   plantedViolation(computedKeyWrites, {
     "src/writes.ts": [
       "export function writes(x: object, k: string, value: () => number) {",
@@ -85,6 +111,12 @@ test("CK-1 finds a write, plain or compound, through a computed key on a value w
       "  const unknownValue: unknown = {};",
       "  (unknownValue as any)[`${k}!`] = 4;",
       "  (unknownValue as Record<string, unknown>)[k] = 5;",
+      "  [anyValue[k]] = [6];",
+      "  ({ count: anyValue[k] } = { count: 7 });",
+      "  [, { deep: anyValue[k] = 0 }, ...anyValue[k].rest] = [0, { deep: 8 }];",
+      "  for (anyValue[k] of [9]) {}",
+      "  for (anyValue[k] in {}) {}",
+      "  delete anyValue[k];",
       "}",
     ].join("\n"),
     "src/untyped.mjs": "export function set(target, key, value) { target[key] = value; }\n",
@@ -101,7 +133,11 @@ test("CK-1 finds a write, plain or compound, through a computed key on a value w
       "  const read = anyValue[k];",
       "  const seen = new Map<string, number>();",
       "  seen.set(k, read);",
+      "  const [first] = [read];",
+      "  for (const item of [first]) counts[k] = item;",
+      "  [counts[k]] = [1];",
+      "  delete counts[k];",
       "}",
     ].join("\n"),
-  }, 9);
+  }, 16);
 });
