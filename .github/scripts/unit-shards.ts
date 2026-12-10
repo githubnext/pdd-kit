@@ -206,8 +206,9 @@ export function provesEverything(changed: readonly Change[]): string | undefined
 
 /**
  * The units a change touches: a unit whose own files changed, its TypeScript file or a Lean file named after it or
- * after its `//@ lean-module`, and a unit whose TypeScript imports, however deep, reach a changed file, since lsc reads
- * what a unit imports. A string, why every unit is touched, when a changed Lean file is named after no unit.
+ * after its `//@ lean-module`; a unit whose TypeScript imports, however deep, reach a changed file, since lsc reads what
+ * a unit imports; a unit a changed file imports; and, however deep, a unit whose Lean files import a touched unit's
+ * Lean modules. A string, why every unit is touched, when a changed Lean file is named after no unit.
  */
 export function touchedUnits(repository: Repository, units: readonly string[], changed: readonly string[], targets: Targets): Set<string> | string {
   const edges = imports(repository, targets);
@@ -236,6 +237,24 @@ export function touchedUnits(repository: Repository, units: readonly string[], c
     while (next.length > 0) for (const target of edges.get(next.pop()!) ?? []) if (!reached.has(target)) { reached.add(target); next.push(target); }
     if ([...reached].some(path => changedSet.has(path))) touched.add(unit);
   }
+  // A changed file that imports a unit touches it: the trust gate checks that nothing outside the tests imports a test
+  // file that holds a refuted SPOT, among everything else it reads of each unit.
+  const unitSet = new Set(units);
+  for (const path of changed) for (const target of edges.get(path) ?? []) if (unitSet.has(target)) touched.add(target);
+  // A unit whose Lean files import a touched unit's Lean modules is touched too, and so on, since its proofs build on them.
+  const modules = new Map<string, string>();
+  for (const [file, { unit }] of owner) modules.set(file.slice(file.lastIndexOf("/") + 1, -".lean".length), unit);
+  const leanImporters = new Map<string, Set<string>>();
+  for (const [file, { unit }] of owner) {
+    for (const match of repository.read(file).matchAll(/^import\s+(.+)$/gm)) {
+      for (const name of match[1]!.split(/\s+/).map(word => word.replace(/^«|»$/g, ""))) {
+        const imported = modules.get(name);
+        if (imported !== undefined && imported !== unit) leanImporters.set(imported, (leanImporters.get(imported) ?? new Set()).add(unit));
+      }
+    }
+  }
+  const next = [...touched];
+  while (next.length > 0) for (const importer of leanImporters.get(next.pop()!) ?? []) if (!touched.has(importer)) { touched.add(importer); next.push(importer); }
   return touched;
 }
 

@@ -207,3 +207,22 @@ test("a generated file named by a //@ lean-module is its TypeScript file's unit,
   assert.deepEqual(proved({ ...tree, "packages/core/src/stray.def.lean": "" }, "packages/core/src/name-rules.ts"), ["packages/core/src/clamp.def.lean", "packages/core/src/clampspots.def.lean", "packages/core/src/name-rules.def.lean", "packages/core/src/stray.def.lean"], "a generated file with no TypeScript file: every unit");
   assert.deepEqual(Array.from({ length: 2 }, (_, index) => [...runnerUnits(repository, index + 1, 2, relativeTargets(repository)).mine]).flat().sort(), ["packages/core/src/clamp.def.lean", "packages/core/src/clampspots.def.lean", "packages/core/src/name-rules.def.lean"]);
 });
+
+test("a change touches a unit a changed file imports, as the trust gate checks who imports a refuted test, and every unit whose Lean files import a touched unit's Lean modules, however deep", () => {
+  const tree: Record<string, string> = {
+    "packages/core/src/clamp.ts": `export const clamp = 1;\n`, "packages/core/src/clamp.def.lean": "",
+    "packages/core/src/clamp.test.ts": `import { clamp } from "./clamp.ts";\n`, "packages/core/src/clamp.test.def.lean": "",
+    "packages/core/src/cli.ts": `import { clamp } from "./clamp.test.ts";\n`,
+    "packages/core/src/name-rules.ts": `export const named = 1;\n`, "packages/core/src/name-rules.def.lean": "",
+    "packages/core/src/name-rules.proof.lean": "import «name-rules.def»\nimport «slug-rules.def»\n",
+    "packages/core/src/slug-rules.ts": `export const slug = 1;\n`, "packages/core/src/slug-rules.def.lean": "",
+    "packages/core/src/path-rules.ts": `export const path = 1;\n`, "packages/core/src/path-rules.def.lean": "",
+    "packages/core/src/path-rules.proof.lean": "import «name-rules.proof»\n",
+  };
+  const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
+  const units = ["packages/core/src/clamp.ts", "packages/core/src/clamp.test.ts", "packages/core/src/name-rules.ts", "packages/core/src/slug-rules.ts", "packages/core/src/path-rules.ts"];
+  const touched = (path: string) => [...touchedUnits(repository, units, [path], relativeTargets(repository)) as Set<string>].sort();
+  assert.deepEqual(touched("packages/core/src/cli.ts"), ["packages/core/src/clamp.test.ts"], "cli.ts imports the test file, which the gate checks");
+  assert.deepEqual(touched("packages/core/src/slug-rules.ts"), ["packages/core/src/name-rules.ts", "packages/core/src/path-rules.ts", "packages/core/src/slug-rules.ts"], "name-rules' proof imports slug-rules' def, and path-rules' proof imports name-rules' proof");
+  assert.deepEqual(touched("packages/core/src/name-rules.def.lean"), ["packages/core/src/name-rules.ts", "packages/core/src/path-rules.ts"]);
+});
