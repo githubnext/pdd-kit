@@ -4,10 +4,14 @@ set_option velvet.semantics.termination "total"
 
 namespace ByteRules
 
-theorem set_get (a : Array Int) (j i : Nat) (v : Int) (hi : i < a.size) :
-    (a.setIfInBounds j v)[i]! = if j = i then v else a[i]! := by
-  rw [getElem!_pos (a.setIfInBounds j v) i (by simp [hi]), getElem!_pos a i hi]
-  exact Array.getElem_setIfInBounds hi
+theorem push_get (a : Array Int) (v : Int) (i : Nat) (hi : i < a.size + 1) :
+    (a.push v)[i]! = if i < a.size then a[i]! else v := by
+  rw [getElem!_pos (a.push v) i (by simp; omega)]
+  rw [Array.getElem_push]
+  split
+  · rename_i h
+    rw [getElem!_pos a i h]
+  · rfl
 
 end ByteRules
 
@@ -51,45 +55,26 @@ prove_correct compareBytes by
 
 prove_correct blankedBytes by
   velvet_vcgen [blankedBytes] with (expose_names)
-  all_goals (try simp only [Bool.and_eq_true, decide_eq_true_eq, Array.set!_eq_setIfInBounds,
-    Array.size_setIfInBounds] at *)
+  all_goals (try simp only [Bool.and_eq_true, decide_eq_true_eq, Array.size_push] at *)
   all_goals (try omega)
-  all_goals first
-    | (intros; trivial)
-    -- The loop ends with every byte blanked or kept.
-    | (intro i hi h10 h13
-       exact invariant_3 i (by omega) h10 h13)
-    | (intro i hi h
-       exact invariant_4 i hi (h.elim Or.inl (fun h => Or.inr (Or.inl h))))
-    -- A step blanks the byte it reaches, unless it is a line break, and leaves every other byte.
-    | (intro i hi h10 h13
-       rw [ByteRules.set_get out _ i 32 (by omega)]
-       split
-       · rfl
-       · exact invariant_3 i (by omega) h10 h13)
-    | (intro i hi h
-       rw [ByteRules.set_get out _ i 32 (by omega)]
-       split
-       · rename_i heq
-         subst heq
-         rcases h with h | h | h
-         · exact absurd h if_cond.1
-         · exact absurd h if_cond.2
-         · omega
-       · rename_i hne
-         apply invariant_4 i hi
-         rcases h with h | h | h
-         · exact Or.inl h
-         · exact Or.inr (Or.inl h)
-         · exact Or.inr (Or.inr (by omega)))
-    | (intro i hi h10 h13
-       by_cases heq : i = «at»
-       · subst heq
-         exact absurd ⟨h10, h13⟩ if_cond
-       · exact invariant_3 i (by omega) h10 h13)
-    | (intro i hi h
-       apply invariant_4 i hi
-       rcases h with h | h | h
-       · exact Or.inl h
-       · exact Or.inr (Or.inl h)
-       · exact Or.inr (Or.inr (by omega)))
+  · rfl
+  -- The loop ends with every byte blanked or kept.
+  · intro i hi h10 h13
+    exact invariant_3 i (by omega) h10 h13
+  · intro i hi h
+    exact invariant_4 i (by omega) h
+  -- A step pushes a space for the byte it reaches, unless that byte is a line break, which it pushes as it is.
+  · intro i hi h10 h13
+    rw [ByteRules.push_get out _ i (by omega)]
+    split
+    · exact invariant_3 i (by omega) h10 h13
+    · have hi' : i = «at» := by omega
+      subst hi'
+      simp [h10, h13]
+  · intro i hi h
+    rw [ByteRules.push_get out _ i (by omega)]
+    split
+    · exact invariant_4 i (by omega) h
+    · have hi' : i = «at» := by omega
+      subst hi'
+      rcases h with h | h <;> simp [h]

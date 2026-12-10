@@ -106,6 +106,9 @@ def spotSpanNegativeEndIsEmpty  : ByteWindow :=
 def spotSpanEndingWhereItStartsIsEmpty  : ByteWindow :=
   byteSpan 10 4 4
 
+def spotSpanEmptyAtFileStart  : ByteWindow :=
+  byteSpan 10 0 0
+
 def spotSpanEmptyFile  : ByteWindow :=
   byteSpan 0 0 5
 

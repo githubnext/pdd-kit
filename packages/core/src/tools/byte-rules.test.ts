@@ -198,6 +198,13 @@ export function spotSpanEndingWhereItStartsIsEmpty(): ByteWindow {
 }
 test("spotSpanEndingWhereItStartsIsEmpty", () => assert.deepEqual(spotSpanEndingWhereItStartsIsEmpty(), { from: 4n, to: 4n }));
 
+// pdd_spot: a range from byte 0 to byte 0 keeps no bytes, at the file's start.
+//@ ensures \result.from === 0 && \result.to === 0
+export function spotSpanEmptyAtFileStart(): ByteWindow {
+  return byteSpan(10n, 0n, 0n);
+}
+test("spotSpanEmptyAtFileStart", () => assert.deepEqual(spotSpanEmptyAtFileStart(), { from: 0n, to: 0n }));
+
 // pdd_spot: in an empty file every span is empty.
 //@ ensures \result.from === 0 && \result.to === 0
 export function spotSpanEmptyFile(): ByteWindow {
@@ -427,6 +434,13 @@ export function refuteSpanNegativeEndCountsFromEnd(): ByteWindow {
 //@ ensures \result.to === 5
 export function refuteSpanEndingWhereItStartsTakesOne(): ByteWindow {
   return byteSpan(10n, 4n, 4n);
+}
+
+// pdd_refute: span_empty_at_file_start_takes_first_byte
+//@ skip
+//@ ensures \result.to === 1
+export function refuteSpanEmptyAtFileStartTakesFirstByte(): ByteWindow {
+  return byteSpan(10n, 0n, 0n);
 }
 
 // pdd_refute: span_empty_file_runs_to_end

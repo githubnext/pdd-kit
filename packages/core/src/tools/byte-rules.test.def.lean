@@ -179,6 +179,12 @@ method spotSpanEndingWhereItStartsIsEmpty  returns (res : ByteWindow)
   do
     return Pure.spotSpanEndingWhereItStartsIsEmpty 
 
+method spotSpanEmptyAtFileStart  returns (res : ByteWindow)
+  ensures ensures_1: (res.«from» = 0 : Prop)
+  ensures ensures_2: (res.«to» = 0 : Prop)
+  do
+    return Pure.spotSpanEmptyAtFileStart 
+
 method spotSpanEmptyFile  returns (res : ByteWindow)
   ensures ensures_1: (res.«from» = 0 : Prop)
   ensures ensures_2: (res.«to» = 0 : Prop)

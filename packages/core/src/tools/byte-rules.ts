@@ -69,15 +69,17 @@ export function blankedBytes(bytes: number[]): number[] {
   //@ ensures forall(i: nat, i < bytes.length && bytes[i] !== 10 && bytes[i] !== 13 ==> \result[i] === 32)
   //@ ensures forall(i: nat, i < bytes.length && (bytes[i] === 10 || bytes[i] === 13) ==> \result[i] === bytes[i])
   //@ type at nat
-  const out: number[] = [...bytes];
+  const out: number[] = [];
   let at = 0;
-  while (at < out.length) {
-    //@ invariant at <= out.length
-    //@ invariant out.length === bytes.length
+  while (at < bytes.length) {
+    //@ invariant at <= bytes.length
+    //@ invariant out.length === at
     //@ invariant forall(i: nat, i < at && bytes[i] !== 10 && bytes[i] !== 13 ==> out[i] === 32)
-    //@ invariant forall(i: nat, i < bytes.length && (bytes[i] === 10 || bytes[i] === 13 || at <= i) ==> out[i] === bytes[i])
-    //@ decreases out.length - at
-    if (bytes[at] !== 10 && bytes[at] !== 13) out[at] = 32;
+    //@ invariant forall(i: nat, i < at && (bytes[i] === 10 || bytes[i] === 13) ==> out[i] === bytes[i])
+    //@ decreases bytes.length - at
+    const byte = bytes[at]!;
+    const blanked = byte !== 10 && byte !== 13 ? 32 : byte;
+    out.push(blanked);
     at = at + 1;
   }
   return out;

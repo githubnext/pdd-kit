@@ -231,6 +231,14 @@ prove_correct spotSpanEndingWhereItStartsIsEmpty by
     simp at h
     grind
 
+prove_correct spotSpanEmptyAtFileStart by
+  velvet_vcgen [spotSpanEmptyAtFileStart] with (expose_names; try finish)
+  all_goals
+    have h := byteSpan_spec 10 0 0 (by decide)
+    simp only [Pure.spotSpanEmptyAtFileStart]
+    simp at h
+    grind
+
 prove_correct spotSpanEmptyFile by
   velvet_vcgen [spotSpanEmptyFile] with (expose_names; try finish)
   all_goals

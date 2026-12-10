@@ -44,17 +44,18 @@ method blankedBytes (bytes : Array Int) returns (res : Array Int)
   ensures ensures_2: (∀ i : Nat, i < bytes.size → bytes[i]! ≠ 10 → bytes[i]! ≠ 13 → res[i]! = 32 : Prop)
   ensures ensures_3: (∀ i : Nat, i < bytes.size → bytes[i]! = 10 ∨ bytes[i]! = 13 → res[i]! = bytes[i]! : Prop)
   do
-    let mut out : Array Int := bytes
+    let mut out : Array Int := #[]
     let mut «at» : Nat := 0
-    while «at» < out.size
-      invariant invariant_1: («at» ≤ out.size : Prop)
-      invariant invariant_2: (out.size = bytes.size : Prop)
+    while «at» < bytes.size
+      invariant invariant_1: («at» ≤ bytes.size : Prop)
+      invariant invariant_2: (out.size = «at» : Prop)
       invariant invariant_3: (∀ i : Nat, i < «at» → bytes[i]! ≠ 10 → bytes[i]! ≠ 13 → out[i]! = 32 : Prop)
-      invariant invariant_4: (∀ i : Nat, i < bytes.size → bytes[i]! = 10 ∨ bytes[i]! = 13 ∨ «at» ≤ i → out[i]! = bytes[i]! : Prop)
-      decreasing out.size - «at»
+      invariant invariant_4: (∀ i : Nat, i < «at» → bytes[i]! = 10 ∨ bytes[i]! = 13 → out[i]! = bytes[i]! : Prop)
+      decreasing bytes.size - «at»
     do
-      if bytes[«at»]! ≠ 10 && bytes[«at»]! ≠ 13 then
-        out := out.set! «at» 32
+      let byte := bytes[«at»]!
+      let blanked := if byte ≠ 10 && byte ≠ 13 then 32 else byte
+      out := Array.push out blanked
       «at» := «at» + 1
     return out
 
