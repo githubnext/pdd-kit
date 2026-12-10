@@ -8229,16 +8229,20 @@ const palcsInstall = {
             ...absolutePathLines,
             "unset CDPATH",
             `d=${palcsCheckout}`,
+            // Every write below goes into the checkout: none of the folders on the way to it, or to what git and F*'s install
+            // write there, is a link that could take a write elsewhere.
+            `stop_at_links() { for p in .pdd-kit .pdd-kit/vendor "$d" "$d/.git" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it wrote anything through it\\n' "$p" >&2; exit 1; fi; done; }`,
+            "stop_at_links",
             // A repository made in place, not a clone, so a tools/fstar that CI restored from its cache into the folder first
             // stays: git ignores it, and a clone refuses a folder that isn't empty.
             `[ -d "$d/.git" ] || { git init --quiet "$d" && git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp; }`,
             `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
             `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
             ...fstarBuiltLines,
-            // make tools and install-fstar.sh write in the checkout's tools/fstar and build in its tools/fstar-src: none of the
-            // folders on the way there is a link that could take a write elsewhere, and FSTAR_SRC, which would name another
-            // build folder, is unset.
-            `for p in .pdd-kit .pdd-kit/vendor "$d" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it built anything through it\\n' "$p" >&2; exit 1; fi; done`,
+            // make tools and install-fstar.sh write in the checkout's tools/fstar and build in its tools/fstar-src, after git
+            // wrote the checkout: none of the folders on the way is a link that could take a write elsewhere (checked again
+            // now that the checkout's files are there), and FSTAR_SRC, which would name another build folder, is unset.
+            "stop_at_links",
             "unset FSTAR_SRC",
             // OCaml is needed only to build F*.
             "if ! fstar_built; then",

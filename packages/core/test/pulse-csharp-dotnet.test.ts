@@ -3,7 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -514,10 +514,22 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   await symlink(join(outside, "fstar"), fstar);
   const linked = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
   assert.equal(linked.status, 1, linked.stderr);
-  assert.match(linked.stderr, /\.pdd-kit\/vendor\/pal-csharp\/tools\/fstar is a link, so the install stopped before it built anything through it/);
+  assert.match(linked.stderr, /\.pdd-kit\/vendor\/pal-csharp\/tools\/fstar is a link, so the install stopped before it wrote anything through it/);
   assert.equal(existsSync(log), false, "make never ran");
   await rm(fstar);
   await rename(join(outside, "fstar"), fstar);
+
+  // Nor does git write through a checkout folder that is a link: the install stops before git init.
+  const elsewhere = join(root, "elsewhere-project");
+  const victim = join(root, "victim");
+  await mkdir(join(elsewhere, ".pdd-kit", "vendor"), { recursive: true });
+  await mkdir(victim);
+  await writeFile(join(victim, "victim.txt"), "mine\n");
+  await symlink(victim, join(elsewhere, palcsCheckout));
+  const viaLink = spawnSync(posixSh, ["-c", script], { cwd: elsewhere, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+  assert.equal(viaLink.status, 1, viaLink.stderr);
+  assert.match(viaLink.stderr, /^\.pdd-kit\/vendor\/pal-csharp is a link, so the install stopped before it wrote anything through it$/m);
+  assert.deepEqual(await readdir(victim), ["victim.txt"], "no .git and no checked-out file there");
 
   await notBuilt(() => writeFile(join(fstar, "version.txt"), "an older build\n"));
   await notBuilt(async () => {
