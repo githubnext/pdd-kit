@@ -122,11 +122,12 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
   // Each run, and what shows it reached a lookup on Linux and macOS: the stand-ins it started, the pinned lsc among them,
   // or the refusal of one it found nowhere. On Windows, where the backends' steps differ, a stand-in or that refusal,
   // whichever it was.
-  // A run whose tools folder lacks the pinned lsc installs it, so it looks npm up; the others reach the pinned lsc.
+  // A run whose tools folder lacks the pinned lsc installs it, so it looks npm up; the others reach the pinned lsc. On
+  // Windows the install runs npm's own npm-cli.js with this Node.js, which looks nothing up, so that run is elsewhere only.
   const noLsc = { PDD_KIT_TOOLS_HOME: join(home, "tools-without-lsc") };
   const runs: [string[], string[] | RegExp, NodeJS.ProcessEnv?][] = [
     [[pddKit, "tool", "backend", "a.ts::f"], ["lsc"]],
-    [[pddKit, "tool", "backend", "a.ts::f"], ["npm"], noLsc],
+    ...process.platform === "win32" ? [] : [[[pddKit, "tool", "backend", "a.ts::f"], ["npm"], noLsc] as [string[], string[], NodeJS.ProcessEnv]],
     // Where PAL's F* has no build, pdd-kit refuses the C unit before it looks anything up.
     ...hostPlatform() in fstarBuilds ? [[[pddKit, "tool", "backend", "a.c::f"], ["sh"]] as [string[], string[]]] : [],
     [[pddKit, "tool", "backend", "src/lib.rs::f"], ["node"]],
