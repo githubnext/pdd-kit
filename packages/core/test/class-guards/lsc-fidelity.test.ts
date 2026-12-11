@@ -121,7 +121,7 @@ function checked(node: Node, text: string): boolean {
   const upper = [ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken];
   const lower = [ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken];
   const bounded = (above: boolean) => facts.some(({ node: fact, truth }) => Node.isBinaryExpression(fact) && (truth === above ? upper : lower).includes(fact.getOperatorToken().getKind())
-    && fact.getLeft().getText() === text && Node.isNumericLiteral(fact.getRight()) && Math.abs(Number(fact.getRight().getText())) <= Number.MAX_SAFE_INTEGER);
+    && fact.getLeft().getText() === text && literalWithin(fact.getRight(), Number.MAX_SAFE_INTEGER));
   return facts.some(fact => fact.truth && isCheck(fact.node, text, "isInteger")) && bounded(true) && bounded(false);
 }
 
@@ -159,7 +159,8 @@ const typeName = (node: Node) => {
 const positionMethods = new Set(["indexOf", "lastIndexOf", "search", "findIndex", "findLastIndex"]);
 
 /** Whether `node` is an integer literal of at most `bound` in size. */
-const literalWithin = (node: Node, bound: number) => Node.isNumericLiteral(node) && Number.isSafeInteger(Number(node.getText())) && Math.abs(Number(node.getText())) <= bound;
+// The literal's value as TypeScript reads it: `Number(text)` is NaN for `8_000`, whose `_` is a numeric separator.
+const literalWithin = (node: Node, bound: number) => Node.isNumericLiteral(node) && Number.isSafeInteger(node.getLiteralValue()) && Math.abs(node.getLiteralValue()) <= bound;
 
 /**
  * Whether `node` is a step of a counter: an integer literal from -2 to 2, or a choice of two. A counter that moves by at
