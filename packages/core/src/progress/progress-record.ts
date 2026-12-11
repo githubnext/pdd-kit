@@ -82,12 +82,12 @@ export function parseRecord(text: string, path: string): ProgressRecord {
   try {
     value = JSON.parse(text);
   } catch (error) {
-    throw new RecordUnreadable(`${path} isn't JSON (${(error as Error).message}), so pdd-kit leaves it as it is: remove it to start the progress record again.`);
+    throw new RecordUnreadable(`${printedPath(path)} isn't JSON (${(error as Error).message}), so pdd-kit leaves it as it is: remove it to start the progress record again.`);
   }
   if (!isObject(value) || value.version !== 1 || !Array.isArray(value.setup) || !value.setup.every(isSetupProgress)
     || !Array.isArray(value.plans) || !value.plans.every(isPlanProgress)
     || (value.quick !== undefined && !isQuickProgress(value.quick)) || (value.active !== undefined && !isActive(value.active))) {
-    throw new RecordUnreadable(`${path} isn't a progress record this pdd-kit reads, so pdd-kit leaves it as it is: remove it to start the progress record again.`);
+    throw new RecordUnreadable(`${printedPath(path)} isn't a progress record this pdd-kit reads, so pdd-kit leaves it as it is: remove it to start the progress record again.`);
   }
   return value as unknown as ProgressRecord;
 }
@@ -99,7 +99,7 @@ export async function readProgress(root: string): Promise<ProgressRecord> {
   try {
     text = await readProjectFile(root, path);
   } catch (error) {
-    throw new RecordUnreadable(`${path} can't be read: ${(error as Error).message}`);
+    throw new RecordUnreadable(`${printedPath(path)} can't be read: ${(error as Error).message}`);
   }
   return text === undefined ? emptyRecord() : parseRecord(text, path);
 }
@@ -213,7 +213,7 @@ async function openLock(lock: string): Promise<number> {
   try {
     const opened = fstatSync(fd, { bigint: true });
     const named = await lstat(lock, { bigint: true });
-    if (!opened.isFile() || !named.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) throw new Error(`${lock} isn't a regular file of its own`);
+    if (!opened.isFile() || !named.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) throw new Error(`${printedPath(lock)} isn't a regular file of its own`);
     return fd;
   } catch (error) {
     closeSync(fd);
