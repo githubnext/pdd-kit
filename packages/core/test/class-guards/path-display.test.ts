@@ -88,6 +88,11 @@ function setTo(name: Node): Node[] {
   });
 }
 
+/** Whether `node` is a template that interpolates a path as it is, not through printedPath or shownPath. */
+function heldTemplate(node: Node, pathCalls: ReadonlySet<Node>, depth: number): boolean {
+  return Node.isTemplateExpression(node) && node.getTemplateSpans().some(span => !callsDeclared(span.getExpression(), printers) && pathValue(span.getExpression(), pathCalls, depth));
+}
+
 /**
  * Whether `node` gives a path. It does when it is:
  * - a call that makes one, or a path's names joined with `/`;
@@ -101,11 +106,6 @@ function setTo(name: Node): Node[] {
  *   `where` holds until a message prints `${where}`;
  * - a name declared once and set to any of these, or a parameter some call of its function gives one of these.
  */
-/** Whether `node` is a template that interpolates a path as it is, not through printedPath or shownPath. */
-function heldTemplate(node: Node, pathCalls: ReadonlySet<Node>, depth: number): boolean {
-  return Node.isTemplateExpression(node) && node.getTemplateSpans().some(span => !callsDeclared(span.getExpression(), printers) && pathValue(span.getExpression(), pathCalls, depth));
-}
-
 function pathValue(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean {
   if (Node.isParenthesizedExpression(node) || Node.isNonNullExpression(node) || Node.isAsExpression(node) || Node.isAwaitExpression(node)) return pathValue(node.getExpression(), pathCalls, depth);
   if (Node.isConditionalExpression(node)) return pathValue(node.getWhenTrue(), pathCalls, depth) || pathValue(node.getWhenFalse(), pathCalls, depth);
