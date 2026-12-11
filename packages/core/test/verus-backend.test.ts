@@ -2,7 +2,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import fs, { accessSync, chownSync, constants, existsSync, readdirSync, readFileSync, realpathSync, rmdirSync, statSync } from "node:fs";
+import fs, { accessSync, chownSync, constants, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { chmod, cp, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
@@ -1930,7 +1930,7 @@ test("on Windows, one of the account's own folders that was there at the first l
     let looks = 0;
     t.mock.method(fs, "lstatSync", (path: fs.PathLike, options?: fs.StatSyncOptions) => {
         // The first look, then the look before the folder would be made: the second is when it goes.
-        if (String(path) === plain && options?.bigint !== true && ++looks === 2) rmdirSync(plain);
+        if (String(path) === plain && options?.bigint !== true && ++looks === 2) rmSync(plain, { recursive: true });
         return real(path, options as never);
     });
     syncBuiltinESMExports();
