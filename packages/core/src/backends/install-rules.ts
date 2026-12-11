@@ -50,20 +50,17 @@ export function isLetter(c: string, upper: string, lower: string): boolean {
 export function isDeviceStem(stem: string): boolean {
   // Note: a call is the function itself, which isPortableName's contract relies on.
   //@ ensures \result === isDeviceStem(stem)
+  const a = stem.slice(0, 1);
+  const b = stem.slice(1, 2);
+  const c = stem.slice(2, 3);
+  const d = stem.slice(3, 4);
   if (stem.length === 3) {
-    const a = stem.slice(0, 1);
-    const b = stem.slice(1, 2);
-    const c = stem.slice(2, 3);
     return isLetter(a, "C", "c") && isLetter(b, "O", "o") && isLetter(c, "N", "n")
       || isLetter(a, "P", "p") && isLetter(b, "R", "r") && isLetter(c, "N", "n")
       || isLetter(a, "A", "a") && isLetter(b, "U", "u") && isLetter(c, "X", "x")
       || isLetter(a, "N", "n") && isLetter(b, "U", "u") && isLetter(c, "L", "l");
   }
   if (stem.length === 4) {
-    const a = stem.slice(0, 1);
-    const b = stem.slice(1, 2);
-    const c = stem.slice(2, 3);
-    const d = stem.slice(3, 4);
     return (isLetter(a, "C", "c") && isLetter(b, "O", "o") && isLetter(c, "M", "m") || isLetter(a, "L", "l") && isLetter(b, "P", "p") && isLetter(c, "T", "t")) && d >= "0" && d <= "9";
   }
   return false;
@@ -74,8 +71,9 @@ export function isDeviceStem(stem: string): boolean {
 export function stemOf(name: string): string {
   // Note: a call is the function itself, which isPortableName's contract relies on.
   //@ ensures \result === stemOf(name)
-  if (name.indexOf(".") < 0) return name;
-  return name.slice(0, name.indexOf("."));
+  const dot = name.indexOf(".");
+  if (dot < 0) return name;
+  return name.slice(0, dot);
 }
 
 /**
@@ -87,8 +85,8 @@ export function stemOf(name: string): string {
 export function isPortableName(name: string): boolean {
   // The portable-name rule takes a tool's name or version only when it is lowercase letters, digits, . _ - and + only, not empty, doesn't end in ., and isn't a Windows device name with or without an extension
   //@ type i nat
-  //@ ensures \result <==> (name !== "" && forall(k: nat, k < name.length ==> isPortableChar(name.slice(k, k + 1))) && name.slice(name.length - 1) !== "." && !isDeviceStem(stemOf(name)))
-  if (name === "" || name.slice(name.length - 1) === "." || isDeviceStem(stemOf(name))) return false;
+  //@ ensures \result <==> (name.length >= 1 && forall(k: nat, k < name.length ==> isPortableChar(name.slice(k, k + 1))) && name.slice(name.length - 1) !== "." && !isDeviceStem(stemOf(name)))
+  if (name.length < 1 || name.slice(name.length - 1) === "." || isDeviceStem(stemOf(name))) return false;
   let portable = true;
   let i = 0;
   while (i < name.length) {
@@ -210,6 +208,8 @@ export function nextStart(s: string, start: number): number {
   //@ type i nat
   //@ type \result nat
   //@ ensures \result === (start > s.length ? start : fieldEnd(s, start) + 1)
+  // Note: implied by the clause above, and the bound the faithful-subset check reads to see that a field's start is a natural number.
+  //@ ensures \result >= 1
   if (start > s.length) return start;
   let i = start;
   while (i < s.length && s.slice(i, i + 1) !== ".") {
@@ -247,8 +247,10 @@ export function glibcAtLeast(version: string, floor: string): boolean {
       atLeast = have > need;
       open = false;
     }
-    h = nextStart(version, h);
-    n = nextStart(floor, n);
+    const nextH = nextStart(version, h);
+    const nextN = nextStart(floor, n);
+    h = nextH;
+    n = nextN;
     k = k + 1;
   }
   return atLeast;

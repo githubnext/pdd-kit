@@ -16,26 +16,24 @@ def isLetter (c : String) (upper : String) (lower : String) : Bool :=
   c = upper ∨ c = lower
 
 def isDeviceStem (stem : String) : Bool :=
+  let a := JSString.slice stem 0 1
+  let b := JSString.slice stem 1 2
+  let c := JSString.slice stem 2 3
+  let d := JSString.slice stem 3 4
   if stem.length = 3 then
-    let a := JSString.slice stem 0 1
-    let b := JSString.slice stem 1 2
-    let c := JSString.slice stem 2 3
     isLetter a "C" "c" ∧ isLetter b "O" "o" ∧ isLetter c "N" "n" ∨ isLetter a "P" "p" ∧ isLetter b "R" "r" ∧ isLetter c "N" "n" ∨ isLetter a "A" "a" ∧ isLetter b "U" "u" ∧ isLetter c "X" "x" ∨ isLetter a "N" "n" ∧ isLetter b "U" "u" ∧ isLetter c "L" "l"
   else
     if stem.length = 4 then
-      let a := JSString.slice stem 0 1
-      let b := JSString.slice stem 1 2
-      let c := JSString.slice stem 2 3
-      let d := JSString.slice stem 3 4
       (isLetter a "C" "c" ∧ isLetter b "O" "o" ∧ isLetter c "M" "m" ∨ isLetter a "L" "l" ∧ isLetter b "P" "p" ∧ isLetter c "T" "t") ∧ d ≥ "0" ∧ d ≤ "9"
     else
       false
 
 def stemOf (name : String) : String :=
-  if JSString.indexOf name "." < 0 then
+  let dot := JSString.indexOf name "."
+  if dot < 0 then
     name
   else
-    JSString.slice name 0 (JSString.indexOf name ".")
+    JSString.slice name 0 dot
 
 def digitValue (c : String) : Int :=
   if c = "0" then
