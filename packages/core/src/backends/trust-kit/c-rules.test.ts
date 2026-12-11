@@ -109,7 +109,7 @@ test("in Node, the C reading's loops read as its rules do, and agree the twelve 
   };
   for (let round = 0; round < 1500; round++) {
     let text = "";
-    for (let count = 1 + next(10); count > 0; count--) text += pieces[next(pieces.length)];
+    for (let count = 1 + next(10); count > 0; count--) text += pieces[next(pieces.length) % pieces.length];
     const readings = Array.from({ length: 12 }, (_, n) => readingOf(n));
     for (const [n, r] of readings.entries()) {
       const where = JSON.stringify([text, n]);
@@ -120,7 +120,7 @@ test("in Node, the C reading's loops read as its rules do, and agree the twelve 
       assert.equal(loop.uncommented, readMask(text, r, true), where);
     }
     const agreed = agreeReadings(text);
-    const blanked = (commentsOnly: boolean) => text.split("").map((unit, index) => readings.every(r => readMask(text, r, commentsOnly)[index] === " ") ? " " : unit).join("");
+    const blanked = (commentsOnly: boolean) => text.split("").map((unit, index) => readings.every(r => readMask(text, r, commentsOnly).slice(index, index + 1) === " ") ? " " : unit).join("");
     assert.equal(agreed.code, blanked(false), text);
     assert.equal(agreed.uncommented, blanked(true), text);
     const recorded = readComments(text, readings[0]!).filter(start => readings.every(r => readComments(text, r).includes(start) && lineEndFrom(text, r, start, start) === lineEndFrom(text, readings[0]!, start, start)));
