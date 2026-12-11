@@ -160,7 +160,8 @@ lean_lib OutlineRules where
 -- src/pack-zip-rules.ts and its tests
 lean_lib PackZipRules where
   srcDir := "src"
-  roots := #[`«pack-zip-rules.types», `«pack-zip-rules.def», `«pack-zip-rules.spec», `«pack-zip-rules.proof», `«pack-zip-rules.test.def»]
+  roots := #[`«pack-zip-rules.types», `«pack-zip-rules.def», `«pack-zip-rules.spec», `«pack-zip-rules.proof», `«pack-zip-rules.test.types»,
+    `«pack-zip-rules.test.def», `«pack-zip-rules.test.proof»]
 
 -- src/backends/path-folders.ts and its tests
 lean_lib PathFolders where

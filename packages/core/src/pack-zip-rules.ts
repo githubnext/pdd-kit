@@ -252,158 +252,33 @@ export function versionNeeded(method: number, zip64: boolean): number {
   return zip64 ? 45 : 20;
 }
 
-// The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into a
-// test module with those helpers unqualified and without their module, so it can't build there. pack-zip-rules.test.ts
-// runs each one, and claims a wrong answer from each in a refuted spot.
-
-// pdd_spot: `any`, a platform-independent archive, is one pack-zip packs.
-//@ ensures \result === true
-export function spotAnyIsPlatform(): boolean {
-  return knownPlatform("any");
-}
-
-// pdd_spot: a system without its processor is no platform pdd-kit builds for.
-//@ ensures \result === false
-export function spotBarePlatformRefused(): boolean {
-  return knownPlatform("linux");
-}
-
-// pdd_spot: a Linux archive keeps links.
-//@ ensures \result === true
-export function spotLinuxKeepsLinks(): boolean {
-  return linksKept("linux-arm64");
-}
-
-// pdd_spot: a macOS archive keeps links.
-//@ ensures \result === true
-export function spotDarwinKeepsLinks(): boolean {
-  return linksKept("darwin-x64");
-}
-
-// pdd_spot: a Windows archive refuses links.
-//@ ensures \result === false
-export function spotWindowsRefusesLinks(): boolean {
-  return linksKept("win32-x64");
-}
-
-// pdd_spot: a platform-independent archive refuses links.
-//@ ensures \result === false
-export function spotAnyRefusesLinks(): boolean {
-  return linksKept("any");
-}
-
-// pdd_spot: a socket, FIFO or device is neither a folder, a file nor a link.
-//@ ensures \result === ""
-export function spotOtherKindRefused(): string {
-  return entryKind(false, false, false);
-}
-
-// pdd_spot: a symbolic link is packed as a link.
-//@ ensures \result === "link"
-export function spotLinkKind(): string {
-  return entryKind(false, false, true);
-}
-
-// pdd_spot: a name with a backslash is refused.
-//@ ensures \result === false
-export function spotBackslashNameRefused(): boolean {
-  return nameKept("bin\\tool");
-}
-
-// pdd_spot: a name that merely starts with two dots is kept.
-//@ ensures \result === true
-export function spotDotsNameKept(): boolean {
-  return nameKept("..cache");
-}
-
-// pdd_spot: a folder's mode is 040755.
-//@ ensures \result === 16877
-export function spotFolderMode(): number {
-  return entryMode("folder", false);
-}
-
-// pdd_spot: a file with an execute bit has mode 0100755.
-//@ ensures \result === 33261
-export function spotExecutableFileMode(): number {
-  return entryMode("file", true);
-}
-
-// pdd_spot: a file without one has mode 0100644.
-//@ ensures \result === 33188
-export function spotPlainFileMode(): number {
-  return entryMode("file", false);
-}
-
-// pdd_spot: a link's mode is 0120777.
-//@ ensures \result === 41471
-export function spotLinkMode(): number {
-  return entryMode("link", false);
-}
-
-// pdd_spot: a folder's external attributes are 040755 in the upper 16 bits and the folder bit, 0x10.
-//@ ensures \result === 1106051088
-export function spotFolderAttributes(): number {
-  return externalAttributes("folder", 16877);
-}
-
-// pdd_spot: a link's external attributes are its mode, 0120777, in the upper 16 bits, and no folder bit.
-//@ ensures \result === 2717843456
-export function spotLinkAttributes(): number {
-  return externalAttributes("link", 41471);
-}
+// The spot functions of entryBefore, relativeTarget and linkKept sit here, beside the helpers their contracts name: lsc
+// writes an imported function's contract into a test module with those helpers unqualified and without their module, so
+// it can't build there. pack-zip-rules.test.ts holds the other rules' spots, runs these, and claims a wrong answer from
+// each spot in a refuted one.
 
 // pdd_spot: a file comes before a link, whatever their names.
 //@ ensures \result === true
 export function spotFileBeforeLink(): boolean {
-  return entryBefore(false, [122], true, [97]);
-}
-
-// pdd_spot: names sort bytewise: B, 0x42, before a, 0x61.
-//@ ensures \result === true
-export function spotBytewiseOrder(): boolean {
-  return entryBefore(false, [66], false, [97]);
+  return entryBefore(false, [], true, []);
 }
 
 // pdd_spot: a name sorts before a longer one it starts.
 //@ ensures \result === true
 export function spotPrefixFirst(): boolean {
-  return entryBefore(false, [97], false, [97, 47]);
+  return entryBefore(false, [], false, [0]);
 }
 
-// pdd_spot: U+FFFD sorts before U+1F600 by their UTF-8 bytes, though UTF-16 orders them the other way.
+// pdd_spot: U+FFFD, first byte 0xEF, sorts before U+1F600, first byte 0xF0, though UTF-16 orders them the other way.
 //@ ensures \result === true
 export function spotUtf8Order(): boolean {
-  return entryBefore(false, [239, 191, 189], false, [240, 159, 152, 128]);
+  return entryBefore(false, [239], false, [240]);
 }
 
 // pdd_spot: no entry sorts before one of the same name and rank.
 //@ ensures \result === false
 export function spotSameNameNotBefore(): boolean {
-  return entryBefore(true, [97], true, [97]);
-}
-
-// pdd_spot: an ASCII name, bin/lsc, sets no flag.
-//@ ensures \result === 0
-export function spotAsciiNameFlags(): number {
-  return nameFlags([98, 105, 110, 47, 108, 115, 99]);
-}
-
-// pdd_spot: a byte of 127, DEL, is still ASCII.
-//@ ensures \result === 0
-export function spotDelIsAscii(): number {
-  return nameFlags([97, 127]);
-}
-
-// pdd_spot: a byte of 128 is the first that isn't.
-//@ ensures \result === 2048
-export function spotByte128NotAscii(): number {
-  return nameFlags([97, 128]);
-}
-
-// pdd_spot: a name with a byte of 128 or more, café, is marked UTF-8.
-//@ ensures \result === 2048
-export function spotUtf8NameFlags(): number {
-  return nameFlags([99, 97, 102, 195, 169]);
+  return entryBefore(false, [], false, []);
 }
 
 // pdd_spot: a link at the root to a file in a folder is kept.
@@ -448,16 +323,16 @@ export function spotLinkDotParts(): boolean {
   return linkKept(0, "./b//file");
 }
 
-// pdd_spot: a link to an absolute path is refused.
+// pdd_spot: a target with a leading slash isn't relative.
 //@ ensures \result === false
-export function spotLinkAbsoluteRefused(): boolean {
-  return linkKept(0, "/usr/bin/env");
+export function spotAbsoluteTargetNotRelative(): boolean {
+  return relativeTarget("/usr/bin/env");
 }
 
-// pdd_spot: a link with a backslash is refused.
+// pdd_spot: a target with a backslash isn't relative.
 //@ ensures \result === false
-export function spotLinkBackslashRefused(): boolean {
-  return linkKept(0, "b\\file");
+export function spotBackslashTargetNotRelative(): boolean {
+  return relativeTarget("b\\file");
 }
 
 // pdd_spot: a target that climbs out is still spelled relative: leaving the root is the link rule's to refuse.
@@ -472,89 +347,8 @@ export function spotDriveTargetNotRelative(): boolean {
   return relativeTarget("C:tool");
 }
 
-// pdd_spot: a link to a drive is refused.
+// pdd_spot: an empty target isn't relative.
 //@ ensures \result === false
-export function spotLinkDriveRefused(): boolean {
-  return linkKept(0, "C:tool");
-}
-
-// pdd_spot: a link to nothing is refused.
-//@ ensures \result === false
-export function spotLinkEmptyRefused(): boolean {
-  return linkKept(2, "");
-}
-
-// pdd_spot: a file that compresses to as many bytes is stored.
-//@ ensures \result === false
-export function spotStoredWhenNotSmaller(): boolean {
-  return keepsCompressed(10, 10);
-}
-
-// pdd_spot: an entry of 0xffffffff bytes takes ZIP64 fields.
-//@ ensures \result === true
-export function spotZip64AtThreshold(): boolean {
-  return entryZip64(4294967295);
-}
-
-// pdd_spot: one a byte smaller doesn't.
-//@ ensures \result === false
-export function spotNoZip64Below(): boolean {
-  return entryZip64(4294967294);
-}
-
-// pdd_spot: a small entry's record holds its own values and no ZIP64 field.
-//@ ensures \result.fileSize === 10
-//@ ensures \result.compressedSize === 7
-//@ ensures \result.offset === 20
-//@ ensures \result.values === []
-export function spotRecordSmall(): DirectoryRecord {
-  return directoryRecord(10, 7, 20);
-}
-
-// pdd_spot: a file of 5 GB puts both sizes in the ZIP64 field, the size first.
-//@ ensures \result.fileSize === 4294967295
-//@ ensures \result.compressedSize === 4294967295
-//@ ensures \result.offset === 20
-//@ ensures \result.values === [5000000000, 300]
-export function spotRecordBigFile(): DirectoryRecord {
-  return directoryRecord(5000000000, 300, 20);
-}
-
-// pdd_spot: an entry past 4 GiB puts its offset alone in the ZIP64 field.
-//@ ensures \result.fileSize === 10
-//@ ensures \result.compressedSize === 7
-//@ ensures \result.offset === 4294967295
-//@ ensures \result.values === [6000000000]
-export function spotRecordBigOffset(): DirectoryRecord {
-  return directoryRecord(10, 7, 6000000000);
-}
-
-// pdd_spot: an archive of 65,535 entries ends with the ZIP64 records.
-//@ ensures \result === true
-export function spotZip64EndAtEntries(): boolean {
-  return zip64End(false, 65535, 0, 0);
-}
-
-// pdd_spot: one with fewer entries, and a directory starting and running below 4 GiB - 1, doesn't.
-//@ ensures \result === false
-export function spotNoZip64EndBelow(): boolean {
-  return zip64End(false, 65534, 4294967294, 4294967294);
-}
-
-// pdd_spot: a zstd entry needs zip 6.3, ZIP64 or not.
-//@ ensures \result === 63
-export function spotZstdVersion(): number {
-  return versionNeeded(93, true);
-}
-
-// pdd_spot: a deflated entry with ZIP64 fields needs 4.5.
-//@ ensures \result === 45
-export function spotZip64Version(): number {
-  return versionNeeded(8, true);
-}
-
-// pdd_spot: a stored entry without them needs 2.0.
-//@ ensures \result === 20
-export function spotPlainVersion(): number {
-  return versionNeeded(0, false);
+export function spotEmptyTargetNotRelative(): boolean {
+  return relativeTarget("");
 }

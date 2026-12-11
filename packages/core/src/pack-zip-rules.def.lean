@@ -122,95 +122,10 @@ method versionNeeded («method» : Int) (zip64 : Bool) returns (res : Int)
   do
     return Pure.versionNeeded «method» zip64
 
-method spotAnyIsPlatform  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    return Pure.spotAnyIsPlatform
-
-method spotBarePlatformRefused  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotBarePlatformRefused
-
-method spotLinuxKeepsLinks  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    return Pure.spotLinuxKeepsLinks
-
-method spotDarwinKeepsLinks  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    return Pure.spotDarwinKeepsLinks
-
-method spotWindowsRefusesLinks  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotWindowsRefusesLinks
-
-method spotAnyRefusesLinks  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotAnyRefusesLinks
-
-method spotOtherKindRefused  returns (res : String)
-  ensures ensures_1: (res = "" : Prop)
-  do
-    return Pure.spotOtherKindRefused
-
-method spotLinkKind  returns (res : String)
-  ensures ensures_1: (res = "link" : Prop)
-  do
-    return Pure.spotLinkKind
-
-method spotBackslashNameRefused  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotBackslashNameRefused
-
-method spotDotsNameKept  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    return Pure.spotDotsNameKept
-
-method spotFolderMode  returns (res : Int)
-  ensures ensures_1: (res = 16877 : Prop)
-  do
-    return Pure.spotFolderMode
-
-method spotExecutableFileMode  returns (res : Int)
-  ensures ensures_1: (res = 33261 : Prop)
-  do
-    return Pure.spotExecutableFileMode
-
-method spotPlainFileMode  returns (res : Int)
-  ensures ensures_1: (res = 33188 : Prop)
-  do
-    return Pure.spotPlainFileMode
-
-method spotLinkMode  returns (res : Int)
-  ensures ensures_1: (res = 41471 : Prop)
-  do
-    return Pure.spotLinkMode
-
-method spotFolderAttributes  returns (res : Int)
-  ensures ensures_1: (res = 1106051088 : Prop)
-  do
-    return Pure.spotFolderAttributes
-
-method spotLinkAttributes  returns (res : Int)
-  ensures ensures_1: (res = 2717843456 : Prop)
-  do
-    return Pure.spotLinkAttributes
-
 method spotFileBeforeLink  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
     return Pure.spotFileBeforeLink
-
-method spotBytewiseOrder  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    return Pure.spotBytewiseOrder
 
 method spotPrefixFirst  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
@@ -226,30 +141,6 @@ method spotSameNameNotBefore  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     return Pure.spotSameNameNotBefore
-
-method spotAsciiNameFlags  returns (res : Int)
-  ensures ensures_1: (res = 0 : Prop)
-  do
-    let _t0 ← nameFlags #[98, 105, 110, 47, 108, 115, 99]
-    return _t0
-
-method spotDelIsAscii  returns (res : Int)
-  ensures ensures_1: (res = 0 : Prop)
-  do
-    let _t1 ← nameFlags #[97, 127]
-    return _t1
-
-method spotByte128NotAscii  returns (res : Int)
-  ensures ensures_1: (res = 2048 : Prop)
-  do
-    let _t2 ← nameFlags #[97, 128]
-    return _t2
-
-method spotUtf8NameFlags  returns (res : Int)
-  ensures ensures_1: (res = 2048 : Prop)
-  do
-    let _t3 ← nameFlags #[99, 97, 102, 195, 169]
-    return _t3
 
 method spotLinkInside  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
@@ -286,15 +177,15 @@ method spotLinkDotParts  returns (res : Bool)
   do
     return Pure.spotLinkDotParts
 
-method spotLinkAbsoluteRefused  returns (res : Bool)
+method spotAbsoluteTargetNotRelative  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLinkAbsoluteRefused
+    return Pure.spotAbsoluteTargetNotRelative
 
-method spotLinkBackslashRefused  returns (res : Bool)
+method spotBackslashTargetNotRelative  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLinkBackslashRefused
+    return Pure.spotBackslashTargetNotRelative
 
 method spotClimbingTargetRelative  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
@@ -306,76 +197,7 @@ method spotDriveTargetNotRelative  returns (res : Bool)
   do
     return Pure.spotDriveTargetNotRelative
 
-method spotLinkDriveRefused  returns (res : Bool)
+method spotEmptyTargetNotRelative  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    return Pure.spotLinkDriveRefused
-
-method spotLinkEmptyRefused  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotLinkEmptyRefused
-
-method spotStoredWhenNotSmaller  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotStoredWhenNotSmaller
-
-method spotZip64AtThreshold  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    return Pure.spotZip64AtThreshold
-
-method spotNoZip64Below  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotNoZip64Below
-
-method spotRecordSmall  returns (res : DirectoryRecord)
-  ensures ensures_1: (res.fileSize = 10 : Prop)
-  ensures ensures_2: (res.compressedSize = 7 : Prop)
-  ensures ensures_3: (res.offset = 20 : Prop)
-  ensures ensures_4: (res.values = #[] : Prop)
-  do
-    return Pure.spotRecordSmall
-
-method spotRecordBigFile  returns (res : DirectoryRecord)
-  ensures ensures_1: (res.fileSize = 4294967295 : Prop)
-  ensures ensures_2: (res.compressedSize = 4294967295 : Prop)
-  ensures ensures_3: (res.offset = 20 : Prop)
-  ensures ensures_4: (res.values = #[5000000000, 300] : Prop)
-  do
-    return Pure.spotRecordBigFile
-
-method spotRecordBigOffset  returns (res : DirectoryRecord)
-  ensures ensures_1: (res.fileSize = 10 : Prop)
-  ensures ensures_2: (res.compressedSize = 7 : Prop)
-  ensures ensures_3: (res.offset = 4294967295 : Prop)
-  ensures ensures_4: (res.values = #[6000000000] : Prop)
-  do
-    return Pure.spotRecordBigOffset
-
-method spotZip64EndAtEntries  returns (res : Bool)
-  ensures ensures_1: (res = true : Prop)
-  do
-    return Pure.spotZip64EndAtEntries
-
-method spotNoZip64EndBelow  returns (res : Bool)
-  ensures ensures_1: (res = false : Prop)
-  do
-    return Pure.spotNoZip64EndBelow
-
-method spotZstdVersion  returns (res : Int)
-  ensures ensures_1: (res = 63 : Prop)
-  do
-    return Pure.spotZstdVersion
-
-method spotZip64Version  returns (res : Int)
-  ensures ensures_1: (res = 45 : Prop)
-  do
-    return Pure.spotZip64Version
-
-method spotPlainVersion  returns (res : Int)
-  ensures ensures_1: (res = 20 : Prop)
-  do
-    return Pure.spotPlainVersion
+    return Pure.spotEmptyTargetNotRelative

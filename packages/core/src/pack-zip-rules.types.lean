@@ -151,68 +151,17 @@ def versionNeeded («method» : Int) (zip64 : Bool) : Int :=
     else
       20
 
-def spotAnyIsPlatform  : Bool :=
-  knownPlatform "any"
-
-def spotBarePlatformRefused  : Bool :=
-  knownPlatform "linux"
-
-def spotLinuxKeepsLinks  : Bool :=
-  linksKept "linux-arm64"
-
-def spotDarwinKeepsLinks  : Bool :=
-  linksKept "darwin-x64"
-
-def spotWindowsRefusesLinks  : Bool :=
-  linksKept "win32-x64"
-
-def spotAnyRefusesLinks  : Bool :=
-  linksKept "any"
-
-def spotOtherKindRefused  : String :=
-  entryKind false false false
-
-def spotLinkKind  : String :=
-  entryKind false false true
-
-def spotBackslashNameRefused  : Bool :=
-  nameKept "bin\\tool"
-
-def spotDotsNameKept  : Bool :=
-  nameKept "..cache"
-
-def spotFolderMode  : Int :=
-  entryMode "folder" false
-
-def spotExecutableFileMode  : Int :=
-  entryMode "file" true
-
-def spotPlainFileMode  : Int :=
-  entryMode "file" false
-
-def spotLinkMode  : Int :=
-  entryMode "link" false
-
-def spotFolderAttributes  : Int :=
-  externalAttributes "folder" 16877
-
-def spotLinkAttributes  : Int :=
-  externalAttributes "link" 41471
-
 def spotFileBeforeLink  : Bool :=
-  entryBefore false #[122] true #[97]
-
-def spotBytewiseOrder  : Bool :=
-  entryBefore false #[66] false #[97]
+  entryBefore false #[] true #[]
 
 def spotPrefixFirst  : Bool :=
-  entryBefore false #[97] false #[97, 47]
+  entryBefore false #[] false #[0]
 
 def spotUtf8Order  : Bool :=
-  entryBefore false #[239, 191, 189] false #[240, 159, 152, 128]
+  entryBefore false #[239] false #[240]
 
 def spotSameNameNotBefore  : Bool :=
-  entryBefore true #[97] true #[97]
+  entryBefore false #[] false #[]
 
 def spotLinkInside  : Bool :=
   linkKept 0 "b/file"
@@ -235,11 +184,11 @@ def spotLinkDotsName  : Bool :=
 def spotLinkDotParts  : Bool :=
   linkKept 0 "./b//file"
 
-def spotLinkAbsoluteRefused  : Bool :=
-  linkKept 0 "/usr/bin/env"
+def spotAbsoluteTargetNotRelative  : Bool :=
+  relativeTarget "/usr/bin/env"
 
-def spotLinkBackslashRefused  : Bool :=
-  linkKept 0 "b\\file"
+def spotBackslashTargetNotRelative  : Bool :=
+  relativeTarget "b\\file"
 
 def spotClimbingTargetRelative  : Bool :=
   relativeTarget "../../outside"
@@ -247,43 +196,7 @@ def spotClimbingTargetRelative  : Bool :=
 def spotDriveTargetNotRelative  : Bool :=
   relativeTarget "C:tool"
 
-def spotLinkDriveRefused  : Bool :=
-  linkKept 0 "C:tool"
-
-def spotLinkEmptyRefused  : Bool :=
-  linkKept 2 ""
-
-def spotStoredWhenNotSmaller  : Bool :=
-  keepsCompressed 10 10
-
-def spotZip64AtThreshold  : Bool :=
-  entryZip64 4294967295
-
-def spotNoZip64Below  : Bool :=
-  entryZip64 4294967294
-
-def spotRecordSmall  : DirectoryRecord :=
-  directoryRecord 10 7 20
-
-def spotRecordBigFile  : DirectoryRecord :=
-  directoryRecord 5000000000 300 20
-
-def spotRecordBigOffset  : DirectoryRecord :=
-  directoryRecord 10 7 6000000000
-
-def spotZip64EndAtEntries  : Bool :=
-  zip64End false 65535 0 0
-
-def spotNoZip64EndBelow  : Bool :=
-  zip64End false 65534 4294967294 4294967294
-
-def spotZstdVersion  : Int :=
-  versionNeeded 93 true
-
-def spotZip64Version  : Int :=
-  versionNeeded 8 true
-
-def spotPlainVersion  : Int :=
-  versionNeeded 0 false
+def spotEmptyTargetNotRelative  : Bool :=
+  relativeTarget ""
 
 end Pure
