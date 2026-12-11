@@ -1,7 +1,10 @@
 /**
  * What `pdd-kit tool` does with a call before it reads a tool's options: which command it names, when it prints help,
  * which backend's tool it runs, and which plans `pdd-kit tool plan check` checks. tool-cli.ts prints the messages and
- * runs what these rules choose.
+ * runs what these rules choose. The rules compare whole words and test a word's first unit against `-`, so the proof,
+ * which reads a string as Unicode characters, and Node, which reads UTF-16 code units, agree on every word a shell can
+ * hand them: dispatch-rules-domain.test.ts holds them to that on a lone surrogate, an astral character and the empty
+ * word.
  */
 
 /**
