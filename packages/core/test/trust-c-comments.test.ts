@@ -37,7 +37,13 @@ function clangLineComments(text: string, std: string, folder: string): number[] 
   }
   const starts: number[] = [];
   for (const match of (dump.stdout + dump.stderr).matchAll(/^comment '\/\/[\s\S]*?\tLoc=<[^>]*:(\d+):(\d+)>$/gm)) {
-    let at = lineStarts[Number(match[1]) - 1]! + Number(match[2]) - 1;
+    // clang's column counts the line's bytes in UTF-8, and `at` counts UTF-16 code units.
+    let at = lineStarts[Number(match[1]) - 1]!;
+    for (let bytes = Number(match[2]) - 1; bytes > 0; ) {
+      const unit = text.codePointAt(at)!;
+      bytes -= Buffer.byteLength(String.fromCodePoint(unit));
+      at += unit > 0xffff ? 2 : 1;
+    }
     for (;;) {
       const splice = /^(?:\\|\?\?\/)[ \t\v\f]*(?:\r\n|\n\r|\r|\n)/.exec(text.slice(at));
       if (splice === null || (splice[0].startsWith("??/") && std !== "c17")) break;
@@ -69,6 +75,13 @@ test("in each C dialect, the reading records a line comment exactly where clang'
       const read = readC(text, dialect, "clang").comments.map(comment => comment.start);
       assert.deepEqual(read, clangLineComments(text, std, folder), JSON.stringify([dialect.std, text]));
     }
+  }
+});
+
+test("a comment after a character of two, three or four bytes in UTF-8 starts where clang's column, which counts bytes, puts it", { skip }, () => {
+  const folder = temporary("pdd-kit-c-comments-");
+  for (const [text, start] of [["\u00a9// c$)$\"u8", 1], ["x\u00e9// c", 2], ["\u20ac // c", 2], ["\u{1F600}// c", 2], ["a\n\u00e9\u00e9// c", 4]] as const) {
+    assert.deepEqual(clangLineComments(text, "c17", folder), [start], JSON.stringify(text));
   }
 });
 
