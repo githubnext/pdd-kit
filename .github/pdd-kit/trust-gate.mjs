@@ -21048,6 +21048,55 @@ function ownerOnlyProblem(acl, sid) {
 return { readWhoamiUser, folderAclScript, readFolderAcls, ancestorProblem, inheritanceProblem, ownerOnlyProblem };
 })();
 
+// macos-acl.ts
+const module_readers_macos_acl = (() => {
+/**
+ * The reader of what macOS's `/bin/ls -led <folder>` prints, with LC_ALL=C: the folder's long listing, whose third
+ * column is its owner, then one line for each entry of its access list, `<n>: <user|group>:<name> [inherited ]<allow|
+ * deny> <right>,<right>…`. macOS's mode bits don't show an access list, so this is where its entries are read. It
+ * imports nothing, since the committed Verus gate carries it.
+ */
+/** What `ls -led` printed for one folder, read whole: its owner and access list, and each line it can't read. */
+function readMacAcl(output) {
+    const lines = output.split("\n").filter(line => line !== "");
+    const listing = /^d[rwxsStT-]{9}[@+]? +[0-9]+ +(\S+) +\S+ /.exec(lines[0] ?? "");
+    if (listing === null)
+        return { records: [], unread: [`"${lines[0] ?? ""}" isn't a folder's long listing`, ...lines.slice(1).map(line => `"${line}" follows no listing`)] };
+    const entries = [];
+    const unread = [];
+    for (const line of lines.slice(1)) {
+        const entry = /^ *([0-9]+): ((?:user|group):\S+) (inherited )?(allow|deny) ([a-z_]+(?:,[a-z_]+)*)$/.exec(line);
+        if (entry === null || Number(entry[1]) !== entries.length)
+            unread.push(`"${line}" isn't the access list's next entry, ${entries.length}`);
+        else
+            entries.push({ principal: entry[2], inherited: entry[3] !== undefined, allows: entry[4] === "allow", rights: entry[5].split(","), text: line.trim() });
+    }
+    return { records: [{ owner: listing[1], entries }], unread };
+}
+/**
+ * The rights that let an account change what a folder holds, or the folder itself, or who may: write and append (their
+ * names for a file), add_file, add_subdirectory, delete_child, delete, writesecurity and chown.
+ */
+const changing = ["write", "append", "add_file", "add_subdirectory", "delete_child", "delete", "writesecurity", "chown"];
+/**
+ * Why the folder whose access list is `acl` lets an account other than its owner change what it holds, or nothing when
+ * it doesn't: an allow entry for anyone but the owner with a right that changes it. An entry only for what is made
+ * inside (only_inherit) isn't the folder's own, and a deny entry, as a home folder's "everyone deny delete", takes
+ * nothing away from the owner's guard.
+ */
+function macAclProblem(acl) {
+    for (const entry of acl.entries) {
+        if (!entry.allows || entry.rights.includes("only_inherit") || entry.principal === `user:${acl.owner}`)
+            continue;
+        const granted = entry.rights.filter(right => changing.includes(right));
+        if (granted.length)
+            return `its access list lets ${entry.principal} ${granted.join(", ")} (${entry.text})`;
+    }
+    return undefined;
+}
+return { readMacAcl, macAclProblem };
+})();
+
 // account.ts
 const module_backends_verus_account = (() => {
 const { AsyncLocalStorage } = node_async_hooks;
@@ -21060,6 +21109,7 @@ const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, 
 const { shQuote } = module_shell_words;
 const { linkBelow } = module_backends_link_walk;
 const { ancestorProblem, folderAclScript, inheritanceProblem, ownerOnlyProblem, readFolderAcls, readWhoamiUser } = module_readers_windows_acl;
+const { macAclProblem, readMacAcl } = module_readers_macos_acl;
 const { toolsHome } = module_backends_tools_home;
 const { windowsFolder } = module_backends_windows_folder;
 const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
@@ -21229,10 +21279,41 @@ function folderProblem(folder, found, own) {
     }
     if (found.uid !== uid && found.uid !== 0)
         return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
-    // A group can hold other users, so group write is others' write too; either needs the sticky bit.
+    // A group can hold other users, so group write is others' write too; either needs the sticky bit. On Linux a POSIX
+    // access list shows its mask as the mode's group bits, and the mask bounds every named user's and group's entry, so
+    // this refuses any of them that may write too (and the 700 above, any that may reach one of the account's own).
     if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0)
         return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
-    return undefined;
+    return process.platform === "darwin" ? macAccessListProblem(folder, fix) : undefined;
+}
+/** How long one of the system's own tools the account asks about a folder may run before it is taken for one that hangs. */
+const systemToolTimeoutMs = 10_000;
+/**
+ * Runs the system's own program `program` with `args` and the environment `env` alone, stopped once it has run
+ * `timeoutMs`: a tool that doesn't answer by then is a failure that says so, never a wait without end.
+ */
+function boundedRun(program, args, env, timeoutMs) {
+    const ran = spawnSync(program, [...args], { encoding: "utf8", windowsHide: true, env, timeout: timeoutMs, killSignal: "SIGKILL" });
+    if (ran.error?.code === "ETIMEDOUT")
+        return { status: null, stdout: "", stderr: `${printedPath(program)} didn't answer within ${timeoutMs / 1000} seconds, so it was stopped` };
+    return { status: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr || ran.error?.message || "" };
+}
+/** The refusal when a tool can't say whether the account's build folder `folder` is the user's alone, and why. */
+const cannotTell = (why, folder) => `ACCOUNT TARGET: ${why}, so pdd-kit can't tell that the build folder ${printedPath(folder)} is yours alone, and the account, which cleans and removes there, doesn't run`;
+/**
+ * On macOS, whose mode bits don't show a folder's access list, why the folder `folder`'s list lets someone other than
+ * its owner change what it holds (see macAclProblem), or nothing when it doesn't: read with `/bin/ls -led`, and a list
+ * that can't be read whole is a refusal.
+ */
+function macAccessListProblem(folder, fix) {
+    const ran = boundedRun("/bin/ls", ["-led", folder], { LC_ALL: "C" }, systemToolTimeoutMs);
+    if (ran.status !== 0)
+        return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${ran.stderr.trim().slice(0, 300)})`, folder);
+    const read = readMacAcl(ran.stdout);
+    if (read.unread.length || read.records.length !== 1)
+        return cannotTell(`the access list of ${printedPath(folder)} can't be read (${read.unread.join("; ")})`, folder);
+    const problem = macAclProblem(read.records[0]);
+    return problem === undefined ? undefined : `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, can be changed by others: ${problem}; remove that entry (chmod -a), or ${fix}`;
 }
 /** Whether the Windows path `path` is the folder `folder` or inside it, by Windows' own comparison of paths. */
 const insideOnWindows = (path, folder) => {
@@ -21292,7 +21373,7 @@ function windowsTool(name, args, outside, env = {}) {
         return { status: null, stdout: "", stderr: found.problem };
     const { SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
     const own = Object.entries({ SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP }).filter((entry) => entry[1] !== undefined);
-    return spawnSync(found.program, [...args], { encoding: "utf8", windowsHide: true, env: { ...Object.fromEntries(own), LC_ALL: "C", ...env } });
+    return boundedRun(found.program, args, { ...Object.fromEntries(own), LC_ALL: "C", ...env }, systemToolTimeoutMs);
 }
 /** This user's SID, as `whoami /user` says it, read once it is read; else why it can't be. */
 let userSid = null;
@@ -21323,16 +21404,16 @@ function windowsAclProblem(folders, own, made, outside, parents = new Set()) {
     const fix = "the account builds only in a folder whose access list is yours alone, below folders no other user can change; remove the folder, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own";
     const sid = currentSid(outside);
     if (typeof sid !== "string")
-        return `ACCOUNT TARGET: pdd-kit can't read your SID with whoami (${sid.problem}), so it can't tell that ${printedPath(folders.at(-1))} is yours alone, and the account, which cleans and removes there, doesn't run`;
+        return cannotTell(`pdd-kit can't read your SID with whoami (${sid.problem})`, folders.at(-1));
     for (const folder of folders.filter(folder => made.has(folder) && own(folder))) {
         const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], outside);
         if (set.status !== 0)
-            return `ACCOUNT TARGET: ${printedPath(folder)} can't be made yours alone with icacls: ${(set.stdout + set.stderr).trim().slice(0, 300)}`;
+            return cannotTell(`icacls couldn't make ${printedPath(folder)} yours alone (${(set.stdout + set.stderr).trim().slice(0, 300)})`, folder);
     }
     const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], outside, { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
     const { records, unread } = readFolderAcls(read.status === 0 ? read.stdout : "", folders.length);
     if (read.status !== 0 || unread.length) {
-        return `ACCOUNT TARGET: the access lists of the folders on the way to ${printedPath(folders.at(-1))} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)}), so pdd-kit can't tell they are safe, and the account, which cleans and removes there, doesn't run`;
+        return cannotTell(`the access lists of the folders on the way to ${printedPath(folders.at(-1))} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)})`, folders.at(-1));
     }
     for (const [index, folder] of folders.entries()) {
         const mine = own(folder);
@@ -24822,7 +24903,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, accountTargetsHome, accountTargetsMark, windowsToolPath, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, accountTargetsHome, accountTargetsMark, systemToolTimeoutMs, boundedRun, windowsToolPath, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
 })();
 
 const verusGateModule = module_backends_verus_account;

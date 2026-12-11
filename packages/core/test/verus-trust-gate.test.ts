@@ -334,15 +334,18 @@ test("every command the account runs, from the tool and from the committed scrip
     const seen = await calls();
     assert.ok(["cargo metadata", "cargo config get", "cargo verus verify", "verus --version", "rustc --print sysroot"].every(command => seen.some(line => line.startsWith(command))), seen.join("\n"));
     assert.deepEqual(seen.filter(line => line.startsWith("leak")), [], seen.join("\n"));
-    // The only processes the account's modules start are windowsTool's, Windows' own tools by their absolute paths with
-    // Windows' own folders alone in their environment, and spawnCommand's; nothing calls spawnCommand but through
-    // accountRunner, which trustAccount and checkTrust hand it to.
+    // The only processes the account's modules start are boundedRun's, the system's own tools by their absolute paths
+    // with the environment it is given (Windows' own folders for windowsTool's, LC_ALL=C alone for macOS's ls), and
+    // spawnCommand's; nothing calls spawnCommand but through accountRunner, which trustAccount and checkTrust hand it to.
     const sources = await Promise.all(["ascii", "ascii-rules", "vir-rules", "vir", "trust", "rusttext", "rust-text-rules", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
     const code = sources.join("\n");
     assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawnSync(", "spawn("]);
     const windowsTool = /^function windowsTool\([\s\S]*?\n\}$/m.exec(code)?.[0] ?? "";
     assert.match(windowsTool, /const found = windowsToolPath\(name, process\.env, outside, realPath, loadedSystemFolder\(\)\);/, "windowsTool starts only the program windowsToolPath finds");
-    assert.match(windowsTool, /return spawnSync\(found\.program, \[\.\.\.args\], \{ encoding: "utf8", windowsHide: true, env: \{ \.\.\.Object\.fromEntries\(own\), LC_ALL: "C", \.\.\.env \} \}\);/, "windowsTool's environment is Windows' own folders and what it is given");
+    assert.match(windowsTool, /return boundedRun\(found\.program, args, \{ \.\.\.Object\.fromEntries\(own\), LC_ALL: "C", \.\.\.env \}, systemToolTimeoutMs\);/, "windowsTool's environment is Windows' own folders and what it is given");
+    const boundedRun = /^export function boundedRun\([\s\S]*?\n\}$/m.exec(code)?.[0] ?? "";
+    assert.match(boundedRun, /const ran = spawnSync\(program, \[\.\.\.args\], \{ encoding: "utf8", windowsHide: true, env, timeout: timeoutMs, killSignal: "SIGKILL" \}\);/, "the one spawnSync, bounded in time, with the environment it is given alone");
+    assert.deepEqual(code.match(/\bboundedRun\(\S+/g), ["boundedRun(program:", "boundedRun(\"/bin/ls\",", "boundedRun(found.program,"], "boundedRun runs macOS's /bin/ls and windowsTool's program alone");
     assert.doesNotMatch(windowsTool, /\.\.\.process\.env/, "never the caller's whole environment");
     const runner = /^export const spawnCommand: RunCommand = \(argv, options\) => new Promise\(done => \{\n[\s\S]*?\n\}\);$/m.exec(code)?.[0] ?? "";
     assert.match(runner, /\n {2}const child = spawn\(/, "the one spawn is spawnCommand's");

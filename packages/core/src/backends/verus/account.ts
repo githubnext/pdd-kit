@@ -31,6 +31,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep,
 import { shQuote } from "../../shell-words.ts";
 import { linkBelow } from "../link-walk.ts";
 import { ancestorProblem, folderAclScript, inheritanceProblem, ownerOnlyProblem, readFolderAcls, readWhoamiUser } from "../../readers/windows-acl.ts";
+import { macAclProblem, readMacAcl } from "../../readers/macos-acl.ts";
 import { toolsHome } from "../tools-home.ts";
 import { windowsFolder } from "../windows-folder.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
@@ -235,9 +236,41 @@ function folderProblem(folder: string, found: Stats | undefined, own: boolean): 
     return undefined;
   }
   if (found.uid !== uid && found.uid !== 0) return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
-  // A group can hold other users, so group write is others' write too; either needs the sticky bit.
+  // A group can hold other users, so group write is others' write too; either needs the sticky bit. On Linux a POSIX
+  // access list shows its mask as the mode's group bits, and the mask bounds every named user's and group's entry, so
+  // this refuses any of them that may write too (and the 700 above, any that may reach one of the account's own).
   if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0) return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
-  return undefined;
+  return process.platform === "darwin" ? macAccessListProblem(folder, fix) : undefined;
+}
+
+/** How long one of the system's own tools the account asks about a folder may run before it is taken for one that hangs. */
+export const systemToolTimeoutMs = 10_000;
+
+/**
+ * Runs the system's own program `program` with `args` and the environment `env` alone, stopped once it has run
+ * `timeoutMs`: a tool that doesn't answer by then is a failure that says so, never a wait without end.
+ */
+export function boundedRun(program: string, args: readonly string[], env: Readonly<Record<string, string>>, timeoutMs: number): { status: number | null; stdout: string; stderr: string } {
+  const ran = spawnSync(program, [...args], { encoding: "utf8", windowsHide: true, env, timeout: timeoutMs, killSignal: "SIGKILL" });
+  if ((ran.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") return { status: null, stdout: "", stderr: `${printedPath(program)} didn't answer within ${timeoutMs / 1000} seconds, so it was stopped` };
+  return { status: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr || ran.error?.message || "" };
+}
+
+/** The refusal when a tool can't say whether the account's build folder `folder` is the user's alone, and why. */
+const cannotTell = (why: string, folder: string) => `ACCOUNT TARGET: ${why}, so pdd-kit can't tell that the build folder ${printedPath(folder)} is yours alone, and the account, which cleans and removes there, doesn't run`;
+
+/**
+ * On macOS, whose mode bits don't show a folder's access list, why the folder `folder`'s list lets someone other than
+ * its owner change what it holds (see macAclProblem), or nothing when it doesn't: read with `/bin/ls -led`, and a list
+ * that can't be read whole is a refusal.
+ */
+function macAccessListProblem(folder: string, fix: string): string | undefined {
+  const ran = boundedRun("/bin/ls", ["-led", folder], { LC_ALL: "C" }, systemToolTimeoutMs);
+  if (ran.status !== 0) return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${ran.stderr.trim().slice(0, 300)})`, folder);
+  const read = readMacAcl(ran.stdout);
+  if (read.unread.length || read.records.length !== 1) return cannotTell(`the access list of ${printedPath(folder)} can't be read (${read.unread.join("; ")})`, folder);
+  const problem = macAclProblem(read.records[0]!);
+  return problem === undefined ? undefined : `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, can be changed by others: ${problem}; remove that entry (chmod -a), or ${fix}`;
 }
 
 /** Whether the Windows path `path` is the folder `folder` or inside it, by Windows' own comparison of paths. */
@@ -296,7 +329,7 @@ function windowsTool(name: string, args: readonly string[], outside: readonly st
   if ("problem" in found) return { status: null, stdout: "", stderr: found.problem };
   const { SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
   const own = Object.entries({ SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP }).filter((entry): entry is [string, string] => entry[1] !== undefined);
-  return spawnSync(found.program, [...args], { encoding: "utf8", windowsHide: true, env: { ...Object.fromEntries(own), LC_ALL: "C", ...env } });
+  return boundedRun(found.program, args, { ...Object.fromEntries(own), LC_ALL: "C", ...env }, systemToolTimeoutMs);
 }
 
 /** This user's SID, as `whoami /user` says it, read once it is read; else why it can't be. */
@@ -324,15 +357,15 @@ function windowsAclProblem(folders: readonly string[], own: (folder: string) => 
   if (folders.length === 0) return undefined;
   const fix = "the account builds only in a folder whose access list is yours alone, below folders no other user can change; remove the folder, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own";
   const sid = currentSid(outside);
-  if (typeof sid !== "string") return `ACCOUNT TARGET: pdd-kit can't read your SID with whoami (${sid.problem}), so it can't tell that ${printedPath(folders.at(-1)!)} is yours alone, and the account, which cleans and removes there, doesn't run`;
+  if (typeof sid !== "string") return cannotTell(`pdd-kit can't read your SID with whoami (${sid.problem})`, folders.at(-1)!);
   for (const folder of folders.filter(folder => made.has(folder) && own(folder))) {
     const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], outside);
-    if (set.status !== 0) return `ACCOUNT TARGET: ${printedPath(folder)} can't be made yours alone with icacls: ${(set.stdout + set.stderr).trim().slice(0, 300)}`;
+    if (set.status !== 0) return cannotTell(`icacls couldn't make ${printedPath(folder)} yours alone (${(set.stdout + set.stderr).trim().slice(0, 300)})`, folder);
   }
   const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], outside, { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
   const { records, unread } = readFolderAcls(read.status === 0 ? read.stdout : "", folders.length);
   if (read.status !== 0 || unread.length) {
-    return `ACCOUNT TARGET: the access lists of the folders on the way to ${printedPath(folders.at(-1)!)} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)}), so pdd-kit can't tell they are safe, and the account, which cleans and removes there, doesn't run`;
+    return cannotTell(`the access lists of the folders on the way to ${printedPath(folders.at(-1)!)} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)})`, folders.at(-1)!);
   }
   for (const [index, folder] of folders.entries()) {
     const mine = own(folder);

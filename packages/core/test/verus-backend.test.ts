@@ -22,7 +22,7 @@ import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
-import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
+import { accountRunner, accountTarget, accountTargetProblem, boundedRun, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "../src/backends/verus/trust.ts";
 import { TrustLedger } from "../src/trust/ledger.ts";
@@ -1812,6 +1812,28 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
         assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, has mode 777, which lets others write in it/);
         await chmod(join(dir, "state"), 0o700);
     }
+    // On Linux, a POSIX access list's entry for another user shows in the mode's group bits, its mask, so the same rule
+    // refuses it: one that may write in a folder on the way, and one that may reach one of the account's own.
+    if (process.platform === "linux" && spawnSync("setfacl", ["--version"]).status === 0) {
+        const acl = (args: string[]) => execFileSync("setfacl", args, { stdio: "pipe" });
+        acl(["-m", "u:65534:rwx", join(dir, "state")]);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, has mode 770, which lets others write in it/);
+        acl(["-b", join(dir, "state")]);
+        acl(["-m", "u:65534:rx", mine]);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .* has mode 750, not 700, so others can reach it/);
+        acl(["-b", mine]);
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    }
+    // On macOS, an access list doesn't show in the mode, so it is read too: an entry that lets everyone make a folder in
+    // one on the way is refused, and a deny entry, as a home folder has, is no problem.
+    if (process.platform === "darwin") {
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_subdirectory", join(dir, "state")], { stdio: "pipe" });
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_subdirectory/);
+        execFileSync("/bin/chmod", ["-N", join(dir, "state")], { stdio: "pipe" });
+        execFileSync("/bin/chmod", ["+a", "group:everyone deny delete", join(dir, "state")], { stdio: "pipe" });
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+        execFileSync("/bin/chmod", ["-N", join(dir, "state")], { stdio: "pipe" });
+    }
     // Another checkout of the project has a folder of its own.
     const other = join(dir, "other");
     await mkdir(join(other, ".git"), { recursive: true });
@@ -1862,6 +1884,12 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
     assert.ok(!existsSync(join(project, "packages", "natives", "relative-target")), "nothing is made inside the checkout");
     process.env.CARGO_TARGET_DIR = join("..", "..", "..", "..", "outside-target");
     assert.equal(accountTarget(crates[1]!, {}), join(dir, "outside-target", "pdd-kit-account", checkout), "one outside it is taken from the crate too");
+});
+
+test("a system tool the account asks about a folder that doesn't answer in time is stopped, and says so, never waited on", () => {
+  const ran = boundedRun(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], {}, 300);
+  assert.equal(ran.status, null);
+  assert.match(ran.stderr, /didn't answer within 0\.3 seconds, so it was stopped$/);
 });
 
 test("forgetting a binary removes every Cargo fingerprint folder that names it, and only those", async t => {
