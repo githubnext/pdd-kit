@@ -1005,8 +1005,10 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     const entry = lsc;
     const asked: SoundnessLsc = {
       extract: async file => ({ report: reports.get(resolve(root, file))! }),
-      run: async args => {
-        const ran = await run([process.execPath, entry, ...args], root, env);
+      // With Node.js flags, as generateLeanWith gives them, the run takes none of Node.js's settings from the environment.
+      run: async (args, given = {}) => {
+        const base = given.node === undefined ? env : Object.fromEntries(Object.entries(env).filter(([name]) => !/^NODE_/i.test(name)));
+        const ran = await run([process.execPath, ...given.node ?? [], entry, ...args], root, { ...base, ...given.env });
         return { ok: ran.code === 0, stdout: ran.stdout, stderr: ran.stderr, why: ran.code === 0 ? "" : lscReason(ran.stderr, ran.stdout, `it exited ${ran.code ?? "without starting"}`) };
       },
     };

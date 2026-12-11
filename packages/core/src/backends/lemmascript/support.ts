@@ -37,7 +37,7 @@ export async function lemmascriptSupports(unit: Unit, root: string, signal: Abor
   const { existing: files } = await filesOnDisk(unitFiles(unit), root);
   if (files.length) await pinnedLsc(signal);
   // Every soundness check (soundness.ts), as the trust gate runs them again before a proof counts.
-  const problems = await soundnessProblems(files, root, { extract: file => lscExtract(resolve(root, file), root, signal), run: args => runLsc(args, root, signal) }, signal);
+  const problems = await soundnessProblems(files, root, { extract: file => lscExtract(resolve(root, file), root, signal), run: (args, options) => runLsc(args, root, signal, undefined, options) }, signal);
   if (problems.length) return { ok: false, reasons: problems.map(problem => problem.reason) };
   return { ok: true, relation: { kind: "in-place", erasure: { argv: ["tsc", "--noEmit", ...unitFiles(unit)], cwd: root } } };
 }

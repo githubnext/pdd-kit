@@ -2553,7 +2553,8 @@ test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, 
     const scratch: string[][] = [];
     const run: Run = async (argv, cwd, env) => {
       const [program, command] = asLsc(argv);
-      if (program !== "lsc" || command !== "gen") return await fake(argv, cwd, env);
+      // The refuted SPOTs' own lsc gen; the soundness checks' runs under the capture (generateLeanWith), on the file itself.
+      if (program !== "lsc" || command !== "gen" || env?.PDD_KIT_LSC_GEN_NONCE !== undefined) return await fake(argv, cwd, env);
       running++;
       most = Math.max(most, running);
       // lsc reads every TypeScript file of the project: no other refute check's scratch copy may be there while it does.

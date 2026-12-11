@@ -20,7 +20,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
-import { access, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { access, link, lstat, mkdir, mkdtemp, open, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
@@ -3715,6 +3715,50 @@ const leanModule = (base, part) => `«${base.name}.${part}»`;
 return { leanModuleDirective, leanBase, leanFile, leanModule };
 })();
 
+// readers/lsc-gen.ts
+const module_readers_lsc_gen = (() => {
+/**
+ * The reader of what `lsc gen` printed while pdd-kit captured it (lemmascript/lsc.ts, generateLean): on standard output,
+ * lsc's own `Generated: <path>` lines, and the capture's lines, each starting with the run's nonce, then JSON, either
+ * `{ "path", "bytes" }`, a file lsc wrote, its bytes in base64, or `{ "denied" }`, a change the capture refused, by the
+ * way's name; on standard error, Node.js's permission model's refusal, `ERR_ACCESS_DENIED` with the permission it names.
+ * Every other line is lsc's own message, for lsc's own readers. A nonce line that isn't one of those is unread.
+ */
+/** What a captured `lsc gen` printed, read whole: each record in the order printed, and each capture line not read. */
+function readLscGen(stdout, stderr, nonce) {
+    const records = [];
+    const unread = [];
+    for (const line of stdout.split(/\r?\n/)) {
+        const said = /^Generated: (.+)$/.exec(line.trim())?.[1];
+        if (said !== undefined)
+            records.push({ kind: "said", path: said });
+        if (!line.startsWith(`${nonce} `))
+            continue;
+        const text = line.slice(nonce.length + 1);
+        let told;
+        try {
+            told = JSON.parse(text);
+        }
+        catch {
+            told = undefined;
+        }
+        if (typeof told?.denied === "string")
+            records.push({ kind: "denied", way: told.denied });
+        else if (typeof told?.path === "string" && typeof told.bytes === "string" && /^[A-Za-z0-9+/]*={0,2}$/.test(told.bytes)) {
+            records.push({ kind: "wrote", path: told.path, bytes: Buffer.from(told.bytes, "base64") });
+        }
+        else
+            unread.push(`"${text.slice(0, 80)}" isn't a file lsc wrote or a change the capture refused`);
+    }
+    // Node.js prints an uncaught error's code and properties; its permission model names what it refused.
+    if (/\bERR_ACCESS_DENIED\b/.test(stderr)) {
+        records.push({ kind: "denied", way: `a call Node.js's permission model refused (${/permission: '(\w+)'/.exec(stderr)?.[1] ?? "unnamed"})` });
+    }
+    return { records, unread };
+}
+return { readLscGen };
+})();
+
 // backends/lemmascript/drift-rules.ts
 const module_backends_lemmascript_drift_rules = (() => {
 // The decisions behind reading what lsc prints and what it generates: which lines of its output are its warnings and
@@ -3927,75 +3971,6 @@ function spotNotDrifted() {
 return { isTrimmed, keptFrom, keptTo, trimmed, trimText, beginsWith, isMarked, markedText, markedFrom, markedTexts, reasonOf, drifts, driftedFrom, driftedNames, spotTrimmedCharacters, spotKeptCharacters, spotTrimmedLine, spotTrimmedBlank, spotWarningsReported, spotWarningsInOrder, spotNotWarnings, spotEmptyWarning, spotErrorsJoined, spotOneError, spotReasonFallback, spotDrifted, spotNotDrifted };
 })();
 
-// backends/lemmascript/lsc-gen.ts
-const module_backends_lemmascript_lsc_gen = (() => {
-/**
- * `lsc gen --backend=lean` run through any runner of the pinned lsc, and what it printed: what the backend's resolution,
- * its report and the trust gate all read from it. It imports only Node's own modules and pdd-kit's plain ones, so the
- * trust gate, one file, carries it.
- */
-const { markedTexts, reasonOf } = module_backends_lemmascript_drift_rules;
-/** `lsc`'s own message for a failed run: the `ERROR:` lines it printed, which are what a refused construct says. */
-function lscReason(stderr, stdout, fallback) {
-    return reasonOf(markedTexts(`${stderr}\n${stdout}`.split("\n"), "ERROR:"), fallback);
-}
-/** The text of each `WARNING:` line in what `lsc` printed. lsc prints its soundness warnings, such as `===` on non-primitive operands, to standard error and still exits 0. */
-function lscWarnings(stderr, stdout) {
-    return markedTexts(`${stderr}\n${stdout}`.split("\n"), "WARNING:");
-}
-/** The `*.lean` files beside `file` and what each holds, by absolute path. */
-async function leanBeside(file) {
-    const dir = dirname(file);
-    const found = new Map();
-    for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-        if (entry.isFile() && entry.name.endsWith(".lean"))
-            found.set(join(dir, entry.name), await readFile(join(dir, entry.name), "utf8"));
-    }
-    return found;
-}
-/**
- * Runs `lsc gen --backend=lean` on the TypeScript file `file` with `lsc`, which runs in `cwd`, reads what it generated
- * (the `Generated:` lines name each file) and puts the tree back as it was: a file `gen` created is removed and one it
- * rewrote gets its old content back, so a probe, a drift check or the trust gate never changes the project. `lsc` writes
- * beside the source, in place, and takes its imports from there, which a scratch copy would lose.
- */
-async function generateWith(lsc, file, cwd) {
-    const before = await leanBeside(file);
-    const run = await lsc(["gen", "--backend=lean", file]);
-    const named = [...run.stdout.matchAll(/^Generated: (.+)$/gm)].map(match => resolve(cwd, match[1].trim()));
-    const files = new Map();
-    try {
-        for (const path of named) {
-            if (!isAbsolute(path))
-                continue;
-            files.set(path, await readFile(path, "utf8").catch(() => ""));
-        }
-    }
-    finally {
-        for (const path of named) {
-            const original = before.get(path);
-            if (original === undefined)
-                await rm(path, { force: true });
-            else
-                await writeFile(path, original);
-        }
-    }
-    return { ...run.ok ? {} : { refused: run.why }, files, before, warnings: lscWarnings(run.stderr, run.stdout) };
-}
-return { lscReason, lscWarnings, generateWith };
-})();
-
-// backends/tools-home.ts
-const module_backends_tools_home = (() => {
-/**
- * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
- * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools. It imports only Node's own modules, since the committed
- * trust gate finds the pinned lsc there too.
- */
-const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
-return { toolsHome };
-})();
-
 // backends/lemmascript/pins.ts
 const module_backends_lemmascript_pins = (() => {
 // The pins of LemmaScript's tools. It imports nothing, since the committed trust gate reads the lemmascript pin too.
@@ -4011,6 +3986,250 @@ const lscPin = {
 /** The ts-morph the pinned lsc carries in its package, whose TypeScript compiler the soundness checks read the unit with. */
 const lscTsMorph = "25.0.1";
 return { lscPin, lscTsMorph };
+})();
+
+// backends/lemmascript/lsc-gen.ts
+const module_backends_lemmascript_lsc_gen = (() => {
+/**
+ * `lsc gen --backend=lean` run through any runner of the pinned lsc, and what it printed: what the backend's resolution,
+ * its report and the trust gate all read from it. It imports only Node's own modules and pdd-kit's plain ones, so the
+ * trust gate, one file, carries it.
+ */
+const { readLscGen } = module_readers_lsc_gen;
+const { realPathAsStored } = module_workflows_lib_repository_paths;
+const { markedTexts, reasonOf } = module_backends_lemmascript_drift_rules;
+const { lscPin } = module_backends_lemmascript_pins;
+/** `lsc`'s own message for a failed run: the `ERROR:` lines it printed, which are what a refused construct says. */
+function lscReason(stderr, stdout, fallback) {
+    return reasonOf(markedTexts(`${stderr}\n${stdout}`.split("\n"), "ERROR:"), fallback);
+}
+/** The text of each `WARNING:` line in what `lsc` printed. lsc prints its soundness warnings, such as `===` on non-primitive operands, to standard error and still exits 0. */
+function lscWarnings(stderr, stdout) {
+    return markedTexts(`${stderr}\n${stdout}`.split("\n"), "WARNING:");
+}
+/**
+ * The flag for an open that follows no link at its name, where the system has one; Windows hasn't, and the identity
+ * checks hold there.
+ */
+const noFollow = constants.O_NOFOLLOW ?? 0;
+/** Opening without waiting, as opening a FIFO with no writer would, before it is known to be a file. */
+const noWait = constants.O_NONBLOCK ?? 0;
+/** Whether `error`, from an open that follows no link at its name, says something other than a file is there. */
+const notAFile = (error) => ["ELOOP", "EMLINK", "EISDIR", "ENOTDIR"].includes(error.code ?? "");
+/**
+ * Whether the file `handle` has open is a regular file, and the one `path` names now, with no link at its name: looked
+ * at after the open, so nothing can be put in its place between a look and the open.
+ */
+async function openedAt(handle, path) {
+    // As big integers: an NTFS file index has 64 bits, more than a number holds exactly.
+    const held = await handle.stat({ bigint: true });
+    const named = await lstat(path, { bigint: true }).catch(() => undefined);
+    return held.isFile() && named?.isFile() === true && sameFile(held, named);
+}
+/** Whether two looks at a file saw the same file. */
+const sameFile = (one, other) => one.dev === other.dev && one.ino === other.ino;
+/**
+ * The bytes the file at `path` holds, read through an open that follows no link at its name, or nothing when it isn't
+ * there. Anything there but a regular file, or a look that fails, throws: it is never taken for no file.
+ */
+async function readRegular(path) {
+    let handle;
+    try {
+        handle = await open(path, constants.O_RDONLY | noFollow | noWait);
+    }
+    catch (error) {
+        if (notAFile(error))
+            throw new Error("isn't a regular file");
+        if (error.code !== "ENOENT")
+            throw error;
+        // Where an open follows a link at its name (Windows), a link to nothing fails as a missing file would: only a
+        // name that holds nothing at all is no file.
+        const named = await lstat(path).catch((looked) => {
+            if (looked.code === "ENOENT")
+                return undefined;
+            throw looked;
+        });
+        if (named !== undefined)
+            throw new Error("isn't a regular file");
+        return undefined;
+    }
+    try {
+        if (!await openedAt(handle, path))
+            throw new Error("isn't a regular file");
+        return await handle.readFile();
+    }
+    finally {
+        await handle.close();
+    }
+}
+/** Why {@link readRegular} couldn't read a file: what it found there, or the system's error. */
+function unreadable(error) {
+    const { code, message } = error;
+    return code === undefined ? message : `can't be read: ${message}`;
+}
+/** What {@link generateLean} answers when it doesn't run `lsc gen`, and why. */
+const notRun = (why) => ({ refused: `${why}, so pdd-kit didn't run lsc gen`, files: new Map(), before: new Map(), warnings: [] });
+/**
+ * The names of the files `lsc gen --backend=lean` writes beside the source `source`, whose text is `text`, as lsc
+ * names them: `<base>.types.lean` and `<base>.def.lean`, `<base>` being the name the first `//@ lean-module <name>` in
+ * the text gives, or the source's name less `.ts`.
+ */
+function leanOutputs(source, text) {
+    const base = /\/\/@ lean-module ([A-Za-z0-9_.\-]+)/.exec(text)?.[1] ?? basename(source, ".ts");
+    return [`${base}.types.lean`, `${base}.def.lean`];
+}
+/**
+ * The fixed message every change the capture preload refuses throws with, which {@link generateLean} knows: a pinned lsc
+ * that changes the file system or starts a program any way but the one write it captures is refused, never let write.
+ */
+const lscGenDenied = "pdd-kit runs lsc gen without letting it change anything";
+/**
+ * The module the child Node that runs `lsc gen` loads before lsc's own (`--import`): node:fs's `writeFileSync`, the one
+ * way the pinned lsc writes its outputs (`leanGen`), captures instead, and prints each file it would write as one line
+ * that starts with the run's nonce (`PDD_KIT_LSC_GEN_NONCE`), its path and its bytes in base64. Every other way to change
+ * the file system (node:fs's sync, callback and promise forms; an open with a flag that writes; a write to any file but
+ * standard output and error), to start a program (node:child_process, a cluster fork) or a thread (node:worker_threads)
+ * prints the way's name on a line of the nonce's, then throws {@link lscGenDenied} and that name. It sets
+ * PDD_KIT_LSC_GEN_CAPTURED=1, so a stand-in for lsc in a test can tell it may write nothing. Its imports are indented, so
+ * the trust gate's bundler, which reads a line that starts with `import` as one of this file's own, reads them as text.
+ */
+const capturePreload = `
+  import fs from "node:fs";
+  import childProcess from "node:child_process";
+  import cluster from "node:cluster";
+  import workerThreads from "node:worker_threads";
+  import { syncBuiltinESMExports } from "node:module";
+  import { resolve } from "node:path";
+  import { fileURLToPath } from "node:url";
+const nonce = process.env.PDD_KIT_LSC_GEN_NONCE;
+delete process.env.PDD_KIT_LSC_GEN_NONCE;
+process.env.PDD_KIT_LSC_GEN_CAPTURED = "1";
+const denied = name => {
+  process.stdout.write(nonce + " " + JSON.stringify({ denied: name }) + "\\n");
+  throw new Error(${JSON.stringify(lscGenDenied)} + ": " + name);
+};
+const deny = (owner, name) => { if (typeof owner[name] === "function") owner[name] = () => denied(name); };
+const writing = fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_APPEND;
+const writes = flags => flags === undefined || flags === null ? false : typeof flags === "number" ? (flags & writing) !== 0 : !/^(r|rs|sr)$/.test(String(flags));
+const changes = ["writeFile", "appendFile", "mkdir", "mkdtemp", "rm", "rmdir", "unlink", "rename", "copyFile", "cp", "symlink", "link", "chmod", "lchmod", "fchmod", "chown", "lchown", "fchown", "utimes", "lutimes", "futimes", "truncate", "ftruncate", "writev", "fsync", "fdatasync"];
+for (const name of changes) {
+  deny(fs, name);
+  deny(fs, name + "Sync");
+  deny(fs.promises, name);
+}
+deny(fs, "createWriteStream");
+for (const name of ["open", "openSync"]) {
+  const real = fs[name];
+  fs[name] = (path, flags, ...rest) => writes(flags) ? denied(name) : real(path, flags, ...rest);
+}
+const realPromisesOpen = fs.promises.open;
+fs.promises.open = (path, flags, ...rest) => writes(flags) ? denied("promises.open") : realPromisesOpen(path, flags, ...rest);
+for (const name of ["write", "writeSync"]) {
+  const real = fs[name];
+  fs[name] = (fd, ...rest) => fd === 1 || fd === 2 ? real(fd, ...rest) : denied(name);
+}
+fs.writeFileSync = (file, data, options) => {
+  if (typeof file === "number") denied("writeFileSync to a descriptor");
+  const path = resolve(file instanceof URL ? fileURLToPath(file) : String(file));
+  const encoding = typeof options === "string" ? options : options?.encoding ?? "utf8";
+  const bytes = typeof data === "string" ? Buffer.from(data, encoding) : Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  process.stdout.write(nonce + " " + JSON.stringify({ path, bytes: bytes.toString("base64") }) + "\\n");
+};
+for (const name of ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"]) deny(childProcess, name);
+deny(cluster, "fork");
+workerThreads.Worker = class { constructor() { denied("Worker"); } };
+syncBuiltinESMExports();
+`;
+/**
+ * Runs the pinned `lsc gen --backend=lean` on the TypeScript file `file` from `cwd`, in place, where it takes its
+ * imports, tsconfig and lemmascript.json, and keeps what it generated without letting it write: a child Node runs
+ * lsc's own command with {@link capturePreload}, which captures the outputs lsc writes and refuses every other change,
+ * under Node.js's permission model, which lets it read and nothing else, and with no Node.js settings from the
+ * environment (the runner leaves them out when it is given Node.js flags, as runLsc and the trust gate's runner do). The project is never written to, and lsc's own refusals and WARNING lines are its own,
+ * byte for byte. Only the source's own `.types.lean` and `.def.lean` are taken (see leanOutputs); a captured path
+ * other than those, a change the preload or the permission model refused, or outputs lsc says it wrote and that
+ * weren't captured, is a refusal. `before` is what the
+ * project holds at those two names, each read only while it is a regular file; one that is anything else, or can't be
+ * read, stops it before lsc runs.
+ */
+async function generateLeanWith(lsc, file, cwd) {
+    // The source as lsc names it, run in `cwd`, whose path its process holds really: a relative name from there.
+    let ranIn;
+    let source;
+    try {
+        ranIn = realPathAsStored(cwd);
+        source = isAbsolute(file) ? resolve(file) : resolve(ranIn, file);
+    }
+    catch (error) {
+        return notRun(`${cwd} can't be read: ${error.message}`);
+    }
+    let outputs;
+    try {
+        outputs = leanOutputs(source, await readFile(source, "utf8")).map(name => join(dirname(source), name));
+    }
+    catch (error) {
+        return notRun(`${file} can't be read: ${error.message}`);
+    }
+    const before = new Map();
+    for (const path of outputs) {
+        try {
+            const bytes = await readRegular(path);
+            if (bytes !== undefined)
+                before.set(path, bytes.toString("utf8"));
+        }
+        catch (error) {
+            return notRun(`${path} ${unreadable(error)}`);
+        }
+    }
+    const nonce = randomBytes(16).toString("hex");
+    // Node.js's permission model holds the child to reading alone, whatever the preload's capture misses: any write, any
+    // program or thread it starts, and any native addon is refused by Node.js itself.
+    const node = ["--permission", "--allow-fs-read=*", `--import=data:text/javascript,${encodeURIComponent(capturePreload)}`];
+    const run = await lsc(["gen", "--backend=lean", file], { node, env: { PDD_KIT_LSC_GEN_NONCE: nonce, LC_ALL: "C" } });
+    const { records, unread: garbled } = readLscGen(run.stdout, run.stderr, nonce);
+    const files = new Map();
+    const others = [];
+    // Every path the preload captured, and each file lsc's own Generated: lines name, from the folder it ran in.
+    const captured = new Set();
+    const said = [];
+    // The first change the preload, or Node.js's permission model, refused.
+    let deniedBy;
+    for (const record of records) {
+        if (record.kind === "denied")
+            deniedBy ??= record.way;
+        else if (record.kind === "said")
+            said.push(resolve(ranIn, record.path));
+        else {
+            captured.add(record.path);
+            if (outputs.includes(record.path))
+                files.set(record.path, record.bytes.toString("utf8"));
+            else
+                others.push(record.path);
+        }
+    }
+    const uncaptured = deniedBy === undefined ? said.filter(path => !captured.has(path)) : [];
+    const refused = [
+        ...deniedBy !== undefined
+            ? [`the pinned lsc ${lscPin.version} tried to change the file system or start a program with ${deniedBy}, which pdd-kit never lets lsc gen do; this pdd-kit takes lsc ${lscPin.version}'s outputs only as it writes them with writeFileSync`]
+            : run.ok ? [] : [run.why],
+        ...others.length ? [`lsc gen wrote ${others.join(", ")}, which aren't the source's .types.lean or .def.lean, so pdd-kit took none of it`] : [],
+        ...uncaptured.length ? [`lsc gen said it wrote ${uncaptured.join(", ")}, which pdd-kit didn't capture, so the pinned lsc ${lscPin.version} doesn't write them as this pdd-kit takes them`] : [],
+        ...garbled.length ? [`lsc gen's run printed lines pdd-kit's capture can't read: ${garbled.join("; ")}`] : [],
+    ];
+    return { ...refused.length ? { refused: refused.join("; ") } : {}, files, before, warnings: lscWarnings(run.stderr, run.stdout) };
+}
+return { lscReason, lscWarnings, lscGenDenied, generateLeanWith };
+})();
+
+// backends/tools-home.ts
+const module_backends_tools_home = (() => {
+/**
+ * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
+ * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools. It imports only Node's own modules, since the committed
+ * trust gate finds the pinned lsc there too.
+ */
+const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
+return { toolsHome };
 })();
 
 // backends/lemmascript/lsc-package.ts
@@ -7816,7 +8035,7 @@ const module_backends_lemmascript_soundness = (() => {
 const { accessorProblemsIn } = module_backends_lemmascript_accessors;
 const { closureProblems } = module_backends_lemmascript_closures;
 const { defaultProblems } = module_backends_lemmascript_defaults;
-const { generateWith } = module_backends_lemmascript_lsc_gen;
+const { generateLeanWith } = module_backends_lemmascript_lsc_gen;
 const { changeProblems } = module_backends_lemmascript_mutations;
 const { declaresUnion, unionFieldProblems } = module_backends_lemmascript_union_fields;
 /**
@@ -7827,7 +8046,7 @@ const { declaresUnion, unionFieldProblems } = module_backends_lemmascript_union_
  * - lsc's extract failing, or a default that isn't a literal (defaults.ts), file by file;
  * - `lsc gen --backend=lean` refusing a file or warning about it, then a change to an array or object lsc's Lean
  *   doesn't follow (mutations.ts) and a union read outside the allowlist (union-fields.ts), file by file.
- * `gen` writes beside each file and puts the tree back as it found it (lsc-gen.ts). With `importsAccounted`, the caller
+ * `gen` runs in place, and pdd-kit keeps what it would write without letting it write (lsc-gen.ts, `generateLeanWith`). With `importsAccounted`, the caller
  * (the trust gate) carries an imported function's unproved `//@` contract itself, proved by a file it checks or by a
  * TRUSTED comment at the import, so a finding about an import only for that contract is left to it
  * (`ClosureProblem.contract`); a finding about an impure import stays, whatever comment the import has.
@@ -7864,7 +8083,7 @@ async function soundnessProblems(files, root, lsc, signal, options = {}) {
     }
     for (const file of files) {
         const path = resolve(root, file);
-        const generated = await generateWith(lsc.run, path, root);
+        const generated = await generateLeanWith(lsc.run, path, root);
         if (generated.refused !== undefined)
             return [{ file, check: "lsc gen", detail: `lsc gen --backend=lean refuses it: ${generated.refused}`, reason: `lsc gen --backend=lean refuses ${file}: ${generated.refused}` }];
         if (generated.warnings.length)
@@ -8937,8 +9156,10 @@ async function lemmascriptTrust(options) {
         const entry = lsc;
         const asked = {
             extract: async (file) => ({ report: reports.get(resolve(root, file)) }),
-            run: async (args) => {
-                const ran = await run([process.execPath, entry, ...args], root, env);
+            // With Node.js flags, as generateLeanWith gives them, the run takes none of Node.js's settings from the environment.
+            run: async (args, given = {}) => {
+                const base = given.node === undefined ? env : Object.fromEntries(Object.entries(env).filter(([name]) => !/^NODE_/i.test(name)));
+                const ran = await run([process.execPath, ...given.node ?? [], entry, ...args], root, { ...base, ...given.env });
                 return { ok: ran.code === 0, stdout: ran.stdout, stderr: ran.stderr, why: ran.code === 0 ? "" : lscReason(ran.stderr, ran.stdout, `it exited ${ran.code ?? "without starting"}`) };
             },
         };

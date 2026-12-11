@@ -11,7 +11,7 @@ import { accessorProblemsIn } from "./accessors.ts";
 import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
 import type { LscReport } from "./lsc.ts";
-import { generateWith, type LscRunner } from "./lsc-gen.ts";
+import { generateLeanWith, type LscRunner } from "./lsc-gen.ts";
 import { changeProblems } from "./mutations.ts";
 import { declaresUnion, unionFieldProblems } from "./union-fields.ts";
 
@@ -32,7 +32,7 @@ export type SoundnessLsc = {
  * - lsc's extract failing, or a default that isn't a literal (defaults.ts), file by file;
  * - `lsc gen --backend=lean` refusing a file or warning about it, then a change to an array or object lsc's Lean
  *   doesn't follow (mutations.ts) and a union read outside the allowlist (union-fields.ts), file by file.
- * `gen` writes beside each file and puts the tree back as it found it (lsc-gen.ts). With `importsAccounted`, the caller
+ * `gen` runs in place, and pdd-kit keeps what it would write without letting it write (lsc-gen.ts, `generateLeanWith`). With `importsAccounted`, the caller
  * (the trust gate) carries an imported function's unproved `//@` contract itself, proved by a file it checks or by a
  * TRUSTED comment at the import, so a finding about an import only for that contract is left to it
  * (`ClosureProblem.contract`); a finding about an impure import stays, whatever comment the import has.
@@ -63,7 +63,7 @@ export async function soundnessProblems(files: readonly string[], root: string, 
   }
   for (const file of files) {
     const path = resolve(root, file);
-    const generated = await generateWith(lsc.run, path, root);
+    const generated = await generateLeanWith(lsc.run, path, root);
     if (generated.refused !== undefined) return [{ file, check: "lsc gen", detail: `lsc gen --backend=lean refuses it: ${generated.refused}`, reason: `lsc gen --backend=lean refuses ${file}: ${generated.refused}` }];
     if (generated.warnings.length) return [...new Set(generated.warnings)].map(warning => ({ file, check: "lsc gen", detail: `lsc gen --backend=lean warns: ${warning}`, reason: `lsc gen --backend=lean warns about ${file}: ${warning}` }));
     // A change lsc's Lean doesn't follow and a union read outside the allowlist are refused together, each with its line.

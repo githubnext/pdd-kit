@@ -896,8 +896,9 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
             await writeFile(join(cwd, "fake-lake-fail.txt"), "error: unknown module `clamp.proof`\n");
             await assert.rejects(run("check"), /unknown module `clamp\.proof`/, "the build runs at the package root, whose lakefile must list the unit's modules");
             await rm(join(cwd, "fake-lake-fail.txt"));
-            // check and prove generate, and so does the trust gate's soundness check, on the file by its full path.
-            assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")).map(line => line.replace(/^gen --backend=lean .*src\/clamp\.ts$/, "gen --backend=lean src/clamp.ts")), ["gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts"]);
+            // check and prove generate. The trust gate's soundness check generates too, on the file by its full path, under the
+            // capture (generateLeanWith), where the stand-in writes nothing, its log included.
+            assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")).map(line => line.replace(/^gen --backend=lean .*src\/clamp\.ts$/, "gen --backend=lean src/clamp.ts")), ["gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts"]);
 
             // A build that fails judged the contract, so the check exits 1; lsc refusing the file is no contract checked, so
             // check and prove exit 125, which mutate counts as unviable, never killed.

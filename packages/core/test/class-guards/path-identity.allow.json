@@ -240,7 +240,7 @@
   {
     "rule": "PI-3",
     "file": "packages/core/src/backends/lemmascript/lsc-gen.ts",
-    "symbol": "generateWith",
+    "symbol": "generateLeanWith",
     "count": 1,
     "reason": "Not yet keyed by one spelling: key by RepoPath or RealPath."
   },
