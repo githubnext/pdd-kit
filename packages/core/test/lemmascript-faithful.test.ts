@@ -9,8 +9,8 @@ import { promisify } from "node:util";
 
 import { Project, ts } from "ts-morph";
 
-import { faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
-import { clauseEvidenceProblems, clauseProblems, conjunctCount, faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
+import { assumptionMessages, faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
+import { clauseEvidenceProblems, clauseProblems, conjunctCount, faithfulAssumptions, faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { clauseCases, entryCases, families, handWritten, regressionRows } from "./support/faithful-cases.ts";
@@ -73,6 +73,47 @@ for (const [id, cases] of Object.entries(entryCases)) {
     });
 }
 
+/** What faithful.mjs admits in `source` only because a `//@` annotation holds. */
+const found = (source: string) => {
+    const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"], allowImportingTsExtensions: true, noEmit: true } });
+    project.createSourceFile("/case.ts", source);
+    const program = project.getProgram().compilerObject;
+    return faithfulAssumptions(ts, program, program.getSourceFile("/case.ts"), faithfulSubset, faithfulSubset.lsc);
+};
+
+/** The same, as `line kind text`. */
+const assumptions = (source: string) => {
+    return found(source).map(assumption => `${assumption.line} ${assumption.annotations.map(annotation => `${annotation.kind} ${annotation.text}`).join(" & ")}`);
+};
+
+test("an admission that rests on //@ requires or a callee's //@ ensures is an assumption naming annotations that are enough together; one a guard shows is none", () => {
+    const viaRequires = "export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i && i < xs.length\n  return xs[i]!;\n}\n";
+    assert.deepEqual(problems(viaRequires), []);
+    assert.deepEqual(assumptions(viaRequires), ["3 requires 0 <= i && i < xs.length"]);
+    const viaEnsures = [
+        "function last(xs: number[]): number {", "  //@ ensures \\result < xs.length", "  //@ ensures \\result >= 0", "  return xs.length > 0 ? xs.length - 1 : 0;", "}",
+        "export function f(xs: number[]): number {", "  if (xs.length === 0) return 0;", "  const k = last(xs);", "  return xs[k]!;", "}", "",
+    ].join("\n");
+    assert.deepEqual(problems(viaEnsures), []);
+    assert.deepEqual(assumptions(viaEnsures), ["9 ensures \\result < xs.length & ensures \\result >= 0"]);
+    // Of two interchangeable bounds, one is named, beside the bound that is needed: together they are enough.
+    const interchangeable = "export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i\n  //@ requires i < xs.length\n  //@ requires xs.length > i\n  return xs[i]!;\n}\n";
+    assert.deepEqual(problems(interchangeable), []);
+    assert.deepEqual(assumptions(interchangeable), ["5 requires 0 <= i & requires xs.length > i"]);
+    assert.deepEqual(problems("export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i\n  //@ requires xs.length > i\n  return xs[i]!;\n}\n"), []);
+    const viaGuard = "export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i\n  if (i < xs.length) return xs[i]!;\n  return 0;\n}\n";
+    assert.deepEqual(problems(viaGuard), []);
+    assert.deepEqual(assumptions(viaGuard), ["3 requires 0 <= i"]);
+    // Two nodes of one line that rest on the same annotation, a subtraction and the read it indexes, are one line of report.
+    const oneLine = "export function f(xs: number[], i: number): number {\n  //@ type i nat\n  //@ requires 1 <= i && i <= xs.length\n  return xs[i - 1]!;\n}\n";
+    assert.deepEqual(problems(oneLine), []);
+    assert.deepEqual(assumptions(oneLine), ["4 requires 1 <= i && i <= xs.length", "4 requires 1 <= i && i <= xs.length"]);
+    assert.deepEqual(assumptionMessages(found(oneLine)).map(line => line.line), [4]);
+    const guardOnly = "export function f(xs: number[], i: number): number {\n  if (0 <= i && i < xs.length) return xs[i]!;\n  return 0;\n}\n";
+    assert.deepEqual(problems(guardOnly), []);
+    assert.deepEqual(assumptions(guardOnly), []);
+});
+
 test("every entry is needed: without it, what it admits is refused", () => {
     for (const [id, cases] of Object.entries(entryCases)) {
         const without = { ...faithfulSubset, entries: faithfulSubset.entries.filter(entry => entry.id !== id) };
@@ -119,42 +160,42 @@ test("every differential family is inside the subset, and runs enough calls for 
  */
 const pending: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/backends/install-lock-rules.ts": { count: 1, rows: ["LF-C3"] },
-    "packages/core/src/backends/lean-kit/marker-rules.ts": { count: 14, rows: ["LF-C1"] },
+    "packages/core/src/backends/lean-kit/marker-rules.ts": { count: 10, rows: ["LF-C1"] },
     "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/backends/lemmascript/drift-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/lemmascript/import-rules.ts": { count: 4, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/lemmascript/ts-marker-rules.ts": { count: 42, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/lemmascript/drift-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/lemmascript/import-rules.ts": { count: 3, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/lemmascript/ts-marker-rules.ts": { count: 31, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/option-rules.test.ts": { count: 9, rows: ["LF-C2"] },
-    "packages/core/src/backends/option-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/option-rules.ts": { count: 3, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/path-folders.ts": { count: 1, rows: ["LF-C1"] },
     "packages/core/src/backends/tla/tla-backend-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/backends/tla/tlc-config-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/trust-kit/gate-file-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/tla/tlc-config-rules.ts": { count: 7, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/trust-kit/gate-file-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/trust-kit/site-rules.ts": { count: 4, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/unit-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/ascii-rules.ts": { count: 18, rows: ["LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/attribute-rules.ts": { count: 16, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/verus/derive-rules.ts": { count: 19, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/expand-rules.ts": { count: 30, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
+    "packages/core/src/backends/unit-rules.ts": { count: 11, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/ascii-rules.ts": { count: 7, rows: ["LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/attribute-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/verus/derive-rules.ts": { count: 18, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/expand-rules.ts": { count: 20, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
     "packages/core/src/backends/verus/rust-text-rules.test.ts": { count: 3, rows: ["LF-C2"] },
-    "packages/core/src/backends/verus/rust-text-rules.ts": { count: 19, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/scaffold-rules.ts": { count: 24, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/rust-text-rules.ts": { count: 17, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/scaffold-rules.ts": { count: 14, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/verus/verus-result-rules.ts": { count: 1, rows: ["LF-C3"] },
     "packages/core/src/backends/verus/vir-rules.ts": { count: 3, rows: ["LF-C3"] },
-    "packages/core/src/plans/commit-link-rules.ts": { count: 11, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/plans/contract-name-rules.ts": { count: 19, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/plans/outline-rules.ts": { count: 42, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/plans/commit-link-rules.ts": { count: 10, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/plans/contract-name-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/plans/outline-rules.ts": { count: 33, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/plans/plan-verdict-rules.test.ts": { count: 4, rows: ["LF-C2"] },
     "packages/core/src/plans/promise-rules.test.ts": { count: 9, rows: ["LF-C2"] },
-    "packages/core/src/plans/promise-rules.ts": { count: 7, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/plans/scenario-rules.ts": { count: 4, rows: ["LF-C1"] },
+    "packages/core/src/plans/promise-rules.ts": { count: 6, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/plans/scenario-rules.ts": { count: 3, rows: ["LF-C1"] },
     "packages/core/src/readers/nm-line.ts": { count: 1, rows: ["LF-C3"] },
     "packages/core/src/release-rules.ts": { count: 5, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 27, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/workflows/lib/mask-rules.ts": { count: 72, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
+    "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/workflows/lib/mask-rules.ts": { count: 22, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
     "packages/core/src/workflows/lib/mutant-rules.test.ts": { count: 14, rows: ["LF-C2"] },
     "packages/core/src/workflows/lib/mutant-rules.ts": { count: 5, rows: ["LF-C2"] },
-    "packages/core/src/workflows/lib/rust-lex-rules.ts": { count: 6, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/workflows/lib/rust-lex-rules.ts": { count: 5, rows: ["LF-C1", "LF-C3"] },
 };
 
 test("every pending unit names the open subset rows its refusals wait on", () => {
