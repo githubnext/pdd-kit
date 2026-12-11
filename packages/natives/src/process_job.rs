@@ -212,14 +212,15 @@ mod job {
     /// them to end.
     pub fn end(id: u32) -> Result<()> {
         with_job(id, |held| {
-            // SAFETY: an open job handle of this module's own, which the lock keeps open.
-            if unsafe { TerminateJobObject(held.job as HANDLE, 1) } == 0 {
-                return Err(Error::from_reason(format!("can't end the processes of the command's job: {}", std::io::Error::last_os_error())));
-            }
+            // Those kept beside the job first, so a job Windows won't end leaves none of them running.
             for &process in &held.outside {
                 // SAFETY: a process handle of this module's own, open with PROCESS_TERMINATE. One that has exited
                 // already refuses, which leaves nothing to end.
                 unsafe { TerminateProcess(process as HANDLE, 1) };
+            }
+            // SAFETY: an open job handle of this module's own, which the lock keeps open.
+            if unsafe { TerminateJobObject(held.job as HANDLE, 1) } == 0 {
+                return Err(Error::from_reason(format!("can't end the processes of the command's job: {}", std::io::Error::last_os_error())));
             }
             Ok(())
         })
@@ -239,7 +240,7 @@ mod job {
             }
             // SAFETY: process handles of this module's own, open with SYNCHRONIZE; a zero wait only asks.
             let running = held.outside.iter().filter(|&&process| unsafe { WaitForSingleObject(process as HANDLE, 0) } == WAIT_TIMEOUT).count() as u32;
-            Ok(info.ActiveProcesses + running)
+            Ok(info.ActiveProcesses.saturating_add(running))
         })
     }
 
