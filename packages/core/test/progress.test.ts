@@ -2,7 +2,7 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -327,6 +327,23 @@ test("the files' fingerprint follows their content: a touched file keeps it; an 
   await rm(join(root, "lib.rs"));
   assert.notEqual(await worktreeState(root), base);
   assert.equal(await worktreeState(await project(t)), undefined, "a folder outside git has none");
+});
+
+test("a link is fingerprinted as git stores it, by its target's text, and a link put where a file was changes the fingerprint", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
+  const root = await project(t, true);
+  await symlink("lib.rs", join(root, "link"));
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+  const base = await worktreeState(root);
+  await rm(join(root, "link"));
+  await symlink("elsewhere", join(root, "link"));
+  assert.notEqual(await worktreeState(root), base);
+  await rm(join(root, "link"));
+  await symlink("lib.rs", join(root, "link"));
+  assert.equal(await worktreeState(root), base, "the restored link hashes to the id git stored for it");
+  await rm(join(root, "lib.rs"));
+  await symlink("/etc/hostname", join(root, "lib.rs"));
+  assert.notEqual(await worktreeState(root), base, "a link where a file was is read as a link, never followed");
 });
 
 test("git's index reads entry by entry, and an entry of another shape is unread", () => {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
-import { lstat, readFile, readlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readFile, readlink, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -36,28 +36,39 @@ function gitOutput(root: string, args: readonly string[], signal?: AbortSignal):
   });
 }
 
+const smallFile = 1 << 20;
+const hashingAtOnce = 8;
+
 /**
  * The git blob id of what is at `path` now, computed as git computes it (`blob <size>\0` then the content, by the
  * repository's hash, SHA-1 or SHA-256), streaming the file so a large one never sits in memory. A link's id is its
- * target's text, as git stores a link; anything that isn't a file or a link, or isn't there, is named instead.
+ * target's text, as git stores a link; anything that isn't a file or a link, or isn't there, is named instead. A file
+ * is opened once, refusing a link where it stood, and its kind, size and content are all read through that one
+ * handle, so nothing put at the path after a look can be read in its place.
  */
 async function blobIdOf(path: string, algorithm: "sha1" | "sha256"): Promise<string> {
-  const found = await lstat(path).catch(() => undefined);
-  if (found === undefined) return "missing";
   const hash = createHash(algorithm);
-  if (found.isSymbolicLink()) {
-    const target = Buffer.from(await readlink(path));
-    return hash.update(`blob ${target.length}\0`).update(target).digest("hex");
+  let handle: FileHandle;
+  try {
+    handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return "missing";
+    if (code !== "ELOOP" && code !== "EMLINK") return code === "EISDIR" ? "folder" : "other";
+    const target = await readlink(path).then(text => Buffer.from(text), () => undefined);
+    return target === undefined ? "other" : hash.update(`blob ${target.length}\0`).update(target).digest("hex");
   }
-  if (!found.isFile()) return found.isDirectory() ? "folder" : "other";
-  hash.update(`blob ${found.size}\0`);
-  if (found.size <= smallFile) return hash.update(await readFile(path)).digest("hex");
-  await pipeline(createReadStream(path, { highWaterMark: 1 << 20 }), new Writable({ write(chunk: Buffer, _encoding, next) { hash.update(chunk); next(); } }));
-  return hash.digest("hex");
+  try {
+    const found = await handle.stat();
+    if (!found.isFile()) return found.isDirectory() ? "folder" : "other";
+    hash.update(`blob ${found.size}\0`);
+    if (found.size <= smallFile) return hash.update(await handle.readFile()).digest("hex");
+    await pipeline(handle.createReadStream({ highWaterMark: 1 << 20, autoClose: false }), new Writable({ write(chunk: Buffer, _encoding, next) { hash.update(chunk); next(); } }));
+    return hash.digest("hex");
+  } finally {
+    await handle.close();
+  }
 }
-
-const smallFile = 1 << 20;
-const hashingAtOnce = 8;
 
 /** `work` on each of `items`, at most `limit` at a time, with each result at its item's place. */
 async function eachAtMost<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
