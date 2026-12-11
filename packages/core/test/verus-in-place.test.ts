@@ -1,4 +1,4 @@
-import { temporary } from "./support/hermetic.ts";
+import { temporary, withVariables } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -565,6 +565,39 @@ test("an attribute links or installs its item wherever a linking attribute's nam
     assert.equal(result.missing, 7, "each needs its TRUSTED comment");
     assert.match(result.lines.join("\n"), /^MISSING {4}#\[no_mangle\] on the item here, which links or installs it outside Rust's names.* {2}lib\.rs:4 /m);
     assert.match(result.lines.join("\n"), /^MISSING {4}#\[\$a\] on the item here, whose name pdd-kit can't read.* {2}lib\.rs:15 /m);
+});
+
+// Verus's multi-trigger, `#![trigger a[i], b[j]]` right after a quantifier's binders inside verus!, is no attribute rustc
+// reads: Verus reads its terms as the quantifier's own expressions, so it links and installs nothing, and the account
+// reports nothing for it. The same text anywhere else, in an item's body or outside verus!, is still unreadable.
+test("Verus's trigger for a quantifier, #![trigger es[i], es[j]] after its binders inside verus!, links nothing; the same text in an item's body or outside verus! is still unread", async () => {
+    const dir = temporary("pdd-kit-linking-trigger-");
+    const file = join(dir, "lib.rs");
+    await writeFile(file, [
+        "use vstd::prelude::*;",
+        "verus! {",
+        "pub open spec fn ordered(es: Seq<int>) -> bool {",
+        "    forall|i: int, j: int| #![trigger es[i], es[j]] 0 <= i < j < es.len() ==> es[i] <= es[j]",
+        "}",
+        "pub open spec fn spaced(v: Seq<int>) -> bool {",
+        "    exists|k: int, l: int| /* both */ # ! [ trigger v[k], v@[l] ] 0 <= k < l < v.len()",
+        "}",
+        "pub fn body() {",
+        "    #![trigger no_mangle]",
+        "}",
+        "}",
+        "pub fn outside() -> bool {",
+        "    forall|i: int| #![trigger f(i)] true",
+        "}",
+        "",
+    ].join("\n"));
+    const source = await readSource(file);
+    assert.deepEqual(linkingAttributes(source).map(found => [found.name, found.how, found.line]), [
+        ["trigger no_mangle", "unread", 11], ["trigger f(i)", "unread", 14],
+    ]);
+    const lines = justify([], [source], dir, dir).lines.join("\n");
+    assert.doesNotMatch(lines, /trigger (?:es|v)\[/, "a quantifier's trigger inside verus! is reported nowhere");
+    assert.match(lines, /^MISSING {4}#\[trigger no_mangle\] on the item here, whose name pdd-kit can't read.* {2}lib\.rs:11 /m);
 });
 
 test("a glue binary's every linking attribute is matched with its own TRUSTED site by its name, its modules and its item, never a total: an unmatched one, one a cfg can leave out, and one on no item a module holds are each refused", async t => {
@@ -1391,14 +1424,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
     for (const [name, pattern] of Object.entries(expected)) {
         const dir = await realProbe(t, name, shared);
         const variables = await environments[name]?.(dir) ?? {};
-        const before = Object.fromEntries(Object.keys(variables).map(key => [key, process.env[key]]));
-        Object.assign(process.env, variables);
-        const account = await trustAccount(dir, undefined, spawnCommand, verusRelease).finally(() => {
-            for (const [key, value] of Object.entries(before)) {
-                if (value === undefined) delete process.env[key];
-                else process.env[key] = value;
-            }
-        });
+        const account = await withVariables(variables, () => trustAccount(dir, undefined, spawnCommand, verusRelease));
         assert.equal(account.matches, false, name);
         assert.match(account.lines.join("\n"), pattern, `${name}\n${account.lines.join("\n")}`);
     }

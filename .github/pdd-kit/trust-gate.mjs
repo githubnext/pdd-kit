@@ -4257,6 +4257,26 @@ function inTurn(work) {
     lscGenTurn = turn.catch(() => undefined);
     return turn;
 }
+/**
+ * `file` named in the folder it really is in, spelled from `root`, when that folder is inside the project; else `file` as
+ * it is. lsc reads a file in its tsconfig.json's project only by the path that project lists it at, so a file named
+ * through a link to a folder inside the project is read as created, and the trust gate's account and mutate's check
+ * step are the same however its folder is named. The file's own name stays the one it was given, a link or not, so a
+ * file that isn't a test stays one; a folder whose real path is outside the project keeps its name, so no link leads the
+ * check out of the project.
+ */
+function inRealFolder(root, file) {
+    const real = (path) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return resolve(path);
+        }
+    };
+    const inside = relative(real(root), real(dirname(file)));
+    return leavesFolder(inside) ? file : join(root, inside, basename(file));
+}
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 async function lemmascriptTrust(options) {
     const run = options.run ?? spawnRun;
@@ -4284,18 +4304,9 @@ async function lemmascriptTrust(options) {
         else if (first !== file)
             twice.push([first, file]);
     }
-    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in,
-    // spelled from `root`, when that is inside the project: lsc reads a file in its tsconfig.json's project only by the path
-    // that project lists it at, so a file named through a link to a folder inside the project is read as created, and its
-    // account is the same however its folder is named. Its own name stays the one it was given, a link or not, so a file
-    // that isn't a test stays one. A folder whose real path is outside the project keeps its given name: no link leads the
-    // check out of the project.
-    const realRoot = identity(root);
-    for (const [at, file] of named) {
-        const inside = relative(realRoot, identity(dirname(file)));
-        if (!leavesFolder(inside))
-            named.set(at, join(root, inside, basename(file)));
-    }
+    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in.
+    for (const [at, file] of named)
+        named.set(at, inRealFolder(root, file));
     const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
     /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
     const checked = (path) => named.get(identity(path));
@@ -4825,7 +4836,7 @@ async function refuteSpots(options) {
         }
         return lsc;
     };
-    for (const file of options.files.map(file => resolve(root, file)).filter(isTestFile)) {
+    for (const file of options.files.map(file => inRealFolder(root, resolve(root, file))).filter(isTestFile)) {
         const text = await readFile(file, "utf8").catch(() => undefined);
         if (text === undefined) {
             problem(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`);
@@ -17347,15 +17358,31 @@ function listedBuildOnlyModules(sources) {
     return names;
 }
 /**
+ * Whether the attribute at `start` of `source`, with text `inner`, is Verus's trigger for a quantifier, as in
+ * `forall|i: int, j: int| #![trigger es[i], es[j]] …`: an inner attribute inside `verus!`, right after the `|` that ends a
+ * quantifier's binders (comments and spaces between), whose text starts with the word `trigger`. Verus reads its terms
+ * as the quantifier's own expressions, so it links and installs nothing. The same text anywhere else is no attribute
+ * rustc reads, and stays unread.
+ */
+function quantifierTrigger(source, start, inner) {
+    let before = start - 1;
+    while (before >= 0 && /\s/.test(source.code[before]))
+        before--;
+    return before >= 0 && source.code[before] === "|" && isInnerAttribute(source.code, start) && inVerus(source, start)
+        && /^\s*trigger(?![A-Za-z0-9_])/.test(plainAttribute(inner));
+}
+/**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
  * `#[export_name]`, `#[link_section]`, `#[global_allocator]`, `#[panic_handler]`, `#[used]`): it can change what verified
  * code does at link or run time, so it is trust. An attribute counts wherever such a name stands in it as a whole word,
  * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, applied through `cfg_attr`, or written
  * inside its item (`#![no_mangle]` in a function's body) counts too, and so does one whose name can't be read (see
- * linkingOf). `line` is the line of its item.
+ * linkingOf). Verus's trigger for a quantifier (quantifierTrigger) is none. `line` is the line of its item.
  */
 function linkingAttributes(source) {
     return attributes(source.code).flatMap(attribute => {
+        if (quantifierTrigger(source, attribute.start, attribute.inner))
+            return [];
         const found = linkingOf(attribute.inner);
         if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread")
             return [];
@@ -19101,7 +19128,7 @@ function placesOf(code, positions) {
     const wanted = [...new Set([...mods.map(mod => mod.at), ...positions])].sort((a, b) => a - b);
     const stack = [];
     let next = 0;
-    for (let at = 0; at <= code.length && next < wanted.length; at++) {
+    const settle = (at) => {
         while (next < wanted.length && wanted[next] === at) {
             let inner;
             for (let index = stack.length - 1; index >= 0 && inner === undefined; index--)
@@ -19109,11 +19136,15 @@ function placesOf(code, positions) {
                     inner = stack[index];
             enclosing.set(wanted[next++], inner);
         }
+    };
+    for (let at = 0; at < code.length && next < wanted.length; at++) {
+        settle(at);
         if (code[at] === "{")
             stack.push(at);
         else if (code[at] === "}")
             stack.pop();
     }
+    settle(code.length);
     const moduleBraces = new Map();
     for (const mod of mods) {
         const around = enclosing.get(mod.at);
