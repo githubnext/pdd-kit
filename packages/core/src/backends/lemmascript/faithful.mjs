@@ -1210,7 +1210,6 @@ function localLet(context, target) {
 
 /** The names `node`'s function types as natural numbers: by a `//@ type … nat` line, or as a parameter or a binding of a `//@ type nat` alias. */
 function natNames(context, node) {
-  const { ts, source } = context;
   const fn = context.outermostFunction(node);
   return new Set(fn ? [...typedNat(context, fn), ...aliasNames(context, fn)] : []);
 }
