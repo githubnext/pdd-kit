@@ -34,14 +34,14 @@ export function refuteRecordAtEndCharacter(): number {
 
 // pdd_refute: unshaped_entry_recorded
 //@ skip
-//@ ensures \result === -1
+//@ ensures \result === 3
 export function refuteUnshapedRecorded(): number {
   return spotUnshapedUnread();
 }
 
 // pdd_refute: negative_end_recorded
 //@ skip
-//@ ensures \result === -1
+//@ ensures \result === 3
 export function refuteNegativeEndRecorded(): number {
   return spotNegativeEndUnread();
 }
@@ -67,7 +67,7 @@ export function refuteEmptyNotEmpty(): number {
   return spotEmpty();
 }
 
-test("spotRecordStart", () => assert.equal(spotRecordStart(), 3));
+test("spotRecordStart", () => assert.equal(spotRecordStart(), 5));
 test("spotRecordCharacter", () => assert.equal(spotRecordCharacter(), 4));
 test("spotRecordConstruct", () => assert.equal(spotRecordConstruct(), "Pay"));
 test("spotUnshapedUnread", () => assert.equal(spotUnshapedUnread(), 1));

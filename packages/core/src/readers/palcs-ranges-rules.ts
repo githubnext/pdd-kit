@@ -92,31 +92,35 @@ export function unreadEntries(entries: RangeEntry[]): number[] {
 // tests module without those helpers, so a spot there couldn't build. palcs-ranges-rules.test.ts runs them in Node, and
 // its refuted spots claim a wrong answer from a spot's proved contract.
 
-/** Three entries as palcs's shape checks see them: one in palcs's shape, one not, and one whose range ends before line 0. */
+/** Three entries as palcs's shape checks see them, each starting at line 5, character 4: one in palcs's shape, one not, and one whose range ends before line 0. */
 //@ pure
 export function sampleEntries(): RangeEntry[] {
   // Note: the call is the function itself, which the spot functions rely on.
   //@ ensures \result === sampleEntries()
+  const line = 5;
+  const character = 4;
   return [
-    { shaped: true, module: "M", construct: "Pay", file: "Pay.cs", startLine: 3, startCharacter: 4, endLine: 9, endCharacter: 1 },
-    { shaped: false, module: "", construct: "", file: "", startLine: 0, startCharacter: 0, endLine: 0, endCharacter: 0 },
-    { shaped: true, module: "M", construct: "Fee", file: "Fee.cs", startLine: 2, startCharacter: 0, endLine: -1, endCharacter: 0 },
+    { shaped: true, module: "M", construct: "Pay", file: "Pay.cs", startLine: line, startCharacter: character, endLine: 9, endCharacter: 1 },
+    { shaped: false, module: "", construct: "", file: "", startLine: line, startCharacter: character, endLine: line, endCharacter: character },
+    { shaped: true, module: "M", construct: "Fee", file: "Fee.cs", startLine: line, startCharacter: character, endLine: -1, endCharacter: character },
   ];
 }
 
 // pdd_spot: an entry in palcs's shape at positions palcs writes is a record, at its range's start.
-//@ ensures \result === 3
+//@ ensures \result === 5
 export function spotRecordStart(): number {
-  const records = readRecords(sampleEntries());
-  if (records.length !== 1) return -1;
+  const entries = sampleEntries();
+  const records = readRecords(entries);
+  if (records.length !== 1) return entries.length;
   return records[0]!.line;
 }
 
 // pdd_spot: a record starts at its range's start character.
 //@ ensures \result === 4
 export function spotRecordCharacter(): number {
-  const records = readRecords(sampleEntries());
-  if (records.length !== 1) return -1;
+  const entries = sampleEntries();
+  const records = readRecords(entries);
+  if (records.length !== 1) return entries.length;
   return records[0]!.character;
 }
 
@@ -131,30 +135,33 @@ export function spotRecordConstruct(): string {
 // pdd_spot: an entry not in palcs's shape is unread, by its index.
 //@ ensures \result === 1
 export function spotUnshapedUnread(): number {
-  const unread = unreadEntries(sampleEntries());
-  if (unread.length !== 2) return -1;
+  const entries = sampleEntries();
+  const unread = unreadEntries(entries);
+  if (unread.length !== 2) return entries.length;
   return unread[0]!;
 }
 
 // pdd_spot: an entry whose range ends before line 0 is unread, though it is in palcs's shape.
 //@ ensures \result === 2
 export function spotNegativeEndUnread(): number {
-  const unread = unreadEntries(sampleEntries());
-  if (unread.length !== 2) return -1;
+  const entries = sampleEntries();
+  const unread = unreadEntries(entries);
+  if (unread.length !== 2) return entries.length;
   return unread[1]!;
 }
 
 // pdd_spot: a position at line 0 and character 0 is one palcs writes.
 //@ ensures \result === true
 export function spotOriginRead(): boolean {
-  return positionRead(0, 0);
+  const origin = 0;
+  return positionRead(origin, origin);
 }
 
 // pdd_spot: a position at character -1 is not.
 //@ ensures \result === false
 export function spotNegativeCharacter(): boolean {
   const negative = -1;
-  return positionRead(4, negative);
+  return positionRead(0, negative);
 }
 
 // pdd_spot: no entries are neither records nor unread.

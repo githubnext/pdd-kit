@@ -68,23 +68,25 @@ method sampleEntries  returns (res : Array RangeEntry)
     return Pure.sampleEntries
 
 method spotRecordStart  returns (res : Int)
-  ensures ensures_1: (res = 3 : Prop)
+  ensures ensures_1: (res = 5 : Prop)
   do
-    let _t3 ← sampleEntries
-    let _t2 ← readRecords _t3
-    let mut records : Array PalcsConstruct := _t2
+    let _t2 ← sampleEntries
+    let mut entries : Array RangeEntry := _t2
+    let _t3 ← readRecords entries
+    let mut records : Array PalcsConstruct := _t3
     if records.size ≠ 1 then
-      return -1
+      return entries.size
     return (records[0]!).line
 
 method spotRecordCharacter  returns (res : Int)
   ensures ensures_1: (res = 4 : Prop)
   do
-    let _t5 ← sampleEntries
-    let _t4 ← readRecords _t5
-    let mut records : Array PalcsConstruct := _t4
+    let _t4 ← sampleEntries
+    let mut entries : Array RangeEntry := _t4
+    let _t5 ← readRecords entries
+    let mut records : Array PalcsConstruct := _t5
     if records.size ≠ 1 then
-      return -1
+      return entries.size
     return (records[0]!).character
 
 method spotRecordConstruct  returns (res : String)
@@ -100,21 +102,23 @@ method spotRecordConstruct  returns (res : String)
 method spotUnshapedUnread  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    let _t9 ← sampleEntries
-    let _t8 ← unreadEntries _t9
-    let mut unread : Array Int := _t8
+    let _t8 ← sampleEntries
+    let mut entries : Array RangeEntry := _t8
+    let _t9 ← unreadEntries entries
+    let mut unread : Array Int := _t9
     if unread.size ≠ 2 then
-      return -1
+      return entries.size
     return unread[0]!
 
 method spotNegativeEndUnread  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)
   do
-    let _t11 ← sampleEntries
-    let _t10 ← unreadEntries _t11
-    let mut unread : Array Int := _t10
+    let _t10 ← sampleEntries
+    let mut entries : Array RangeEntry := _t10
+    let _t11 ← unreadEntries entries
+    let mut unread : Array Int := _t11
     if unread.size ≠ 2 then
-      return -1
+      return entries.size
     return unread[1]!
 
 method spotOriginRead  returns (res : Bool)

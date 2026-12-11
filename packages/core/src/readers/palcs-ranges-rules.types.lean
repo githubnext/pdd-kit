@@ -38,13 +38,16 @@ def readBefore (entries : Array RangeEntry) (n : Nat) : Nat :=
 termination_by n
 
 def sampleEntries  : Array RangeEntry :=
-  #[{ shaped := true, module := "M", construct := "Pay", file := "Pay.cs", startLine := 3, startCharacter := 4, endLine := 9, endCharacter := 1 }, { shaped := false, module := "", construct := "", file := "", startLine := 0, startCharacter := 0, endLine := 0, endCharacter := 0 }, { shaped := true, module := "M", construct := "Fee", file := "Fee.cs", startLine := 2, startCharacter := 0, endLine := -1, endCharacter := 0 }]
+  let line := 5
+  let character := 4
+  #[{ shaped := true, module := "M", construct := "Pay", file := "Pay.cs", startLine := line, startCharacter := character, endLine := 9, endCharacter := 1 }, { shaped := false, module := "", construct := "", file := "", startLine := line, startCharacter := character, endLine := line, endCharacter := character }, { shaped := true, module := "M", construct := "Fee", file := "Fee.cs", startLine := line, startCharacter := character, endLine := -1, endCharacter := character }]
 
 def spotOriginRead  : Bool :=
-  positionRead 0 0
+  let origin := 0
+  positionRead origin origin
 
 def spotNegativeCharacter  : Bool :=
   let negative := -1
-  positionRead 4 negative
+  positionRead 0 negative
 
 end Pure
