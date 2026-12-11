@@ -351,7 +351,8 @@ test("every command the account runs, from the tool and from the committed scrip
     const code = sources.join("\n");
     assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawnSync(", "spawn("]);
     const windowsTool = /^function windowsTool\([\s\S]*?\n\}$/m.exec(code)?.[0] ?? "";
-    assert.match(windowsTool, /return spawnSync\(win32\.join\(SystemRoot, "System32", name\), \[\.\.\.args\], \{ encoding: "utf8", windowsHide: true, env: \{ \.\.\.Object\.fromEntries\(own\), LC_ALL: "C", \.\.\.env \} \}\);/, "windowsTool's environment is Windows' own folders and what it is given");
+    assert.match(windowsTool, /const found = windowsToolPath\(name, process\.env, outside, realPath, loadedSystemFolder\(\)\);/, "windowsTool starts only the program windowsToolPath finds");
+    assert.match(windowsTool, /return spawnSync\(found\.program, \[\.\.\.args\], \{ encoding: "utf8", windowsHide: true, env: \{ \.\.\.Object\.fromEntries\(own\), LC_ALL: "C", \.\.\.env \} \}\);/, "windowsTool's environment is Windows' own folders and what it is given");
     assert.doesNotMatch(windowsTool, /\.\.\.process\.env/, "never the caller's whole environment");
     const runner = /^export const spawnCommand: RunCommand = \(argv, options\) => new Promise\(done => \{\n[\s\S]*?\n\}\);$/m.exec(code)?.[0] ?? "";
     assert.match(runner, /\n {2}const child = spawn\(/, "the one spawn is spawnCommand's");

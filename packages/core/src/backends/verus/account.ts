@@ -31,6 +31,7 @@ import { shQuote } from "../../shell-words.ts";
 import { linkBelow } from "../link-walk.ts";
 import { ancestorProblem, folderAclScript, ownerOnlyProblem, readFolderAcls, readWhoamiUser } from "../../readers/windows-acl.ts";
 import { toolsHome } from "../tools-home.ts";
+import { windowsFolder } from "../windows-folder.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } from "./system.ts";
@@ -236,26 +237,70 @@ function folderProblem(folder: string, found: Stats | undefined, own: boolean): 
   return undefined;
 }
 
+/** Whether the Windows path `path` is the folder `folder` or inside it, by Windows' own comparison of paths. */
+const insideOnWindows = (path: string, folder: string) => {
+  const rest = win32.relative(folder, path);
+  return rest === "" || (!win32.isAbsolute(rest) && rest !== ".." && !rest.startsWith("..\\"));
+};
+
 /**
- * Runs Windows' own program `name`, in SystemRoot's System32, by its absolute path, with `args`; when SystemRoot isn't an
- * absolute, normalized folder on a drive, nothing runs, and the result says so. Its environment holds Windows' own
- * folders and `env` alone, never the rest of the caller's: no PATH and no PSModulePath, so nothing the caller names is
- * found or loaded.
+ * The folder Windows loaded this process's ntdll.dll from, which is its own System32, as Node.js's report lists the
+ * process's loaded libraries: the system's own answer, which no environment variable sets. Undefined where the report
+ * names no ntdll.dll.
  */
-function windowsTool(name: string, args: readonly string[], env: Readonly<Record<string, string>> = {}): { status: number | null; stdout: string; stderr: string } {
-  const { SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
-  if (SystemRoot === undefined || !/^[A-Za-z]:\\[^;"]*$/.test(SystemRoot) || win32.normalize(SystemRoot) !== SystemRoot) {
-    return { status: null, stdout: "", stderr: `SystemRoot, ${JSON.stringify(SystemRoot ?? "")}, isn't an absolute folder on a drive, so Windows' own ${name} wasn't run` };
+let systemLoaded: string | undefined | null = null;
+function loadedSystemFolder(): string | undefined {
+  if (systemLoaded !== null) return systemLoaded;
+  const report = process.report?.getReport() as { sharedObjects?: unknown } | undefined;
+  const libraries = Array.isArray(report?.sharedObjects) ? report.sharedObjects.filter((entry): entry is string => typeof entry === "string") : [];
+  const ntdll = libraries.find(path => win32.basename(path).toLowerCase() === "ntdll.dll" && win32.isAbsolute(path));
+  systemLoaded = ntdll === undefined ? undefined : win32.dirname(ntdll);
+  return systemLoaded;
+}
+
+/** Whether two Windows paths name one folder, by Windows' own comparison of paths, without case. */
+const sameOnWindows = (one: string, other: string) => win32.normalize(one).toLowerCase() === win32.normalize(other).toLowerCase();
+
+/**
+ * Windows' own program `name`, in `System32` as `windowsFolder` finds it in `env`, or why it isn't run: SystemRoot isn't
+ * an absolute folder on a drive; that folder, or where it really is (`real`), isn't the one Windows loaded this
+ * process's own libraries from (`loaded`, see loadedSystemFolder), so a SystemRoot naming another folder, or a link on
+ * its way, never picks the program; or the folder or the program is inside one of `outside`, the checkout and the
+ * account's own folders, whose contents the checkout or the account's builds choose.
+ */
+export function windowsToolPath(name: string, env: NodeJS.ProcessEnv, outside: readonly string[], real: (path: string) => string, loaded: string | undefined): { program: string } | { problem: string } {
+  const folder = windowsFolder(env);
+  if (folder === undefined) return { problem: `SystemRoot isn't an absolute folder on a drive (X:\\…), so Windows' own ${name} wasn't run` };
+  if (loaded === undefined) return { problem: `Node.js's report names no ntdll.dll Windows loaded, so pdd-kit can't tell that ${folder} is Windows' own folder, and Windows' own ${name} wasn't run` };
+  for (const path of [folder, real(folder)]) {
+    if (!sameOnWindows(path, loaded)) return { problem: `SystemRoot's System32 is ${path}, but Windows loaded its own libraries from ${loaded}, so Windows' own ${name} wasn't run` };
   }
+  const program = win32.join(folder, name);
+  for (const path of [folder, real(folder), program, real(program)]) {
+    const within = outside.find(place => insideOnWindows(path, place));
+    if (within !== undefined) return { problem: `Windows' own ${name} would be ${path}, inside ${within}, which the checkout or the account's builds fill, so it wasn't run` };
+  }
+  return { program };
+}
+
+/**
+ * Runs Windows' own program `name` (see windowsToolPath) with `args`. Its environment holds Windows' own folders and
+ * `env` alone, never the rest of the caller's: no PATH and no PSModulePath, so nothing the caller names is found or
+ * loaded.
+ */
+function windowsTool(name: string, args: readonly string[], outside: readonly string[], env: Readonly<Record<string, string>> = {}): { status: number | null; stdout: string; stderr: string } {
+  const found = windowsToolPath(name, process.env, outside, realPath, loadedSystemFolder());
+  if ("problem" in found) return { status: null, stdout: "", stderr: found.problem };
+  const { SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
   const own = Object.entries({ SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP }).filter((entry): entry is [string, string] => entry[1] !== undefined);
-  return spawnSync(win32.join(SystemRoot, "System32", name), [...args], { encoding: "utf8", windowsHide: true, env: { ...Object.fromEntries(own), LC_ALL: "C", ...env } });
+  return spawnSync(found.program, [...args], { encoding: "utf8", windowsHide: true, env: { ...Object.fromEntries(own), LC_ALL: "C", ...env } });
 }
 
 /** This user's SID, as `whoami /user` says it, read once; undefined when it can't be read. */
 let userSid: string | undefined | null = null;
-function currentSid(): string | undefined {
+function currentSid(outside: readonly string[]): string | undefined {
   if (userSid !== null) return userSid;
-  const ran = windowsTool("whoami.exe", ["/user", "/fo", "csv", "/nh"]);
+  const ran = windowsTool("whoami.exe", ["/user", "/fo", "csv", "/nh"], outside);
   const read = ran.status === 0 ? readWhoamiUser(ran.stdout) : undefined;
   userSid = read !== undefined && read.unread.length === 0 && read.records.length === 1 ? read.records[0] : undefined;
   return userSid;
@@ -269,16 +314,16 @@ function currentSid(): string | undefined {
  * access list that is the user's alone first, `icacls /inheritance:r /grant:r *<SID>:(OI)(CI)F`, so what is made in it
  * inherits it. A tool that doesn't answer, or a line this can't read, is a refusal.
  */
-function windowsAclProblem(folders: readonly string[], own: (folder: string) => boolean, made: ReadonlySet<string>): string | undefined {
+function windowsAclProblem(folders: readonly string[], own: (folder: string) => boolean, made: ReadonlySet<string>, outside: readonly string[]): string | undefined {
   if (folders.length === 0) return undefined;
   const fix = "the account builds only in a folder whose access list is yours alone, below folders no other user can change; remove the folder, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own";
-  const sid = currentSid();
+  const sid = currentSid(outside);
   if (sid === undefined) return `ACCOUNT TARGET: pdd-kit can't read your SID with whoami, so it can't tell that ${folders.at(-1)} is yours alone, and the account, which cleans and removes there, doesn't run`;
   for (const folder of folders.filter(folder => made.has(folder) && own(folder))) {
-    const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`]);
+    const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], outside);
     if (set.status !== 0) return `ACCOUNT TARGET: ${folder} can't be made yours alone with icacls: ${(set.stdout + set.stderr).trim().slice(0, 300)}`;
   }
-  const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
+  const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], outside, { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
   const { records, unread } = readFolderAcls(read.status === 0 ? read.stdout : "", folders.length);
   if (read.status !== 0 || unread.length) {
     return `ACCOUNT TARGET: the access lists of the folders on the way to ${folders.at(-1)} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)}), so pdd-kit can't tell they are safe, and the account, which cleans and removes there, doesn't run`;
@@ -295,11 +340,11 @@ function windowsAclProblem(folders: readonly string[], own: (folder: string) => 
  * Why the account can't build in the folders `leaves`, or the folders it made on the way when it can. Every folder from
  * the file system's root down to each leaf is looked at before anything below it is made: one that is missing is made,
  * one level at a time, private to this user (mode 0700), and each must pass folderProblem, `own` from the folder `own`
- * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused, and every folder
- * already there is looked at, its access list included, before anything is made, and each made one after
- * (see windowsAclProblem).
+ * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused, every folder
+ * already there is looked at, its access list included, before anything is made, and then every folder on the way
+ * again, at once (see windowsAclProblem).
  */
-function privateChain(leaves: readonly string[], own: string): { problem: string } | { made: Set<string> } {
+function privateChain(leaves: readonly string[], own: string, checkout: string): { problem: string } | { made: Set<string> } {
   const chain: string[] = [];
   for (const leaf of leaves) {
     const path: string[] = [];
@@ -311,6 +356,8 @@ function privateChain(leaves: readonly string[], own: string): { problem: string
   }
   const mine = (folder: string) => folder === own || folder.startsWith(`${own}${sep}`);
   const windows = process.platform === "win32";
+  // Where Windows' own tools may never be: the checkout and the account's own folders.
+  const outside = [...new Set([checkout, realPath(checkout), own])];
   // On Windows, every folder already there is looked at, its access list included, before anything is made.
   if (windows) {
     const there: string[] = [];
@@ -321,7 +368,7 @@ function privateChain(leaves: readonly string[], own: string): { problem: string
       if (problem !== undefined) return { problem };
       there.push(folder);
     }
-    const problem = windowsAclProblem(there, mine, new Set());
+    const problem = windowsAclProblem(there, mine, new Set(), outside);
     if (problem !== undefined) return { problem };
   }
   const made = new Set<string>();
@@ -339,8 +386,10 @@ function privateChain(leaves: readonly string[], own: string): { problem: string
     const problem = folderProblem(folder, found, mine(folder));
     if (problem !== undefined) return { problem };
   }
+  // Then the whole chain is read again, so a folder that appeared after the first look, made by this run or not, is read
+  // too, and the account goes on only with every folder on the way read at once.
   if (windows) {
-    const problem = windowsAclProblem(chain.filter(folder => made.has(folder)), mine, made);
+    const problem = windowsAclProblem(chain, mine, made, outside);
     if (problem !== undefined) return { problem };
   }
   return { made };
@@ -376,7 +425,7 @@ function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "works
     if (inside !== undefined) return inside;
     const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
     const target = join(base, "pdd-kit-account", checkout);
-    const placed = privateChain(accountFolders(target), dirname(target));
+    const placed = privateChain(accountFolders(target), dirname(target), project);
     if ("problem" in placed) return placed;
     return insideCheckout(base, "CARGO_TARGET_DIR") ?? { target };
   }
@@ -385,7 +434,7 @@ function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "works
   if (inside !== undefined) return inside;
   const home = join(state, "verus", "targets");
   const target = join(home, createHash("sha256").update(realPath(project)).digest("hex"));
-  const placed = privateChain(accountFolders(target), home);
+  const placed = privateChain(accountFolders(target), home, project);
   if ("problem" in placed) return placed;
   const marked = placed.made.has(home);
   // Only a folder of the account's targets that this run made is marked as pdd-kit's, so uninstall removes only that;
