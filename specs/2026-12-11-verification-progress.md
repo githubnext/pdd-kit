@@ -104,7 +104,7 @@ The airlock is `record_step`. Everything after it trusts the record because ever
 ### 4.2 Architectural Pattern
 
 **An event-sourced state machine with an evidence-checked write door and a pure renderer.**
-- `progress-rules.ts` is pure: legal transitions, refusals, labels. It's small and total, so it fits the repository's practice of proving `*-rules.ts` modules with LemmaScript.
+- `progress-rules.ts` is pure: legal transitions, refusals, labels. It names the steps and milestones and asks `step-rules.ts`, which holds each decision on plain values and is proved with LemmaScript, as the repository proves its other `*-rules.ts` modules.
 - One effectful writer (`progress-store.ts`) holds the lock and replaces the file atomically.
 - Rendering is pure and lives in core, so all ten integrations show the same words and stay thin adapters (AGENTS.md, "One core, thin adapters").
 
@@ -112,7 +112,8 @@ The airlock is `record_step`. Everything after it trusts the record because ever
 
 | Path | Action | Owns |
 | --- | --- | --- |
-| `packages/core/src/progress/progress-rules.ts` (+ `.lean` proof files) | add | The step type, legal transitions, try caps, refusal reasons and labels. Pure. |
+| `packages/core/src/progress/progress-rules.ts` | add | The step type, the lists of steps, the milestones and the try caps, asking `step-rules.ts` for each decision. Pure. |
+| `packages/core/src/progress/step-rules.ts` (+ `.lean` proof files) | add | Legal transitions, try caps, refusal reasons, who the run waits on, milestones, claims, tries and which evidence a step needs, proved with LemmaScript. Pure. |
 | `packages/core/src/progress/evidence.ts` | add | Reads the evidence one step needs: plan check, the `decisions.md` status, receipts, trust gate state. |
 | `packages/core/src/progress/receipts.ts` | add | Writes and reads `.pdd-kit/state/receipts/`: what a gate tool's run proved, and about which files. |
 | `packages/core/src/progress/progress-store.ts` | add | Reads `.pdd-kit/state/progress.json`; writes it under a lock with an atomic rename. |
@@ -324,7 +325,7 @@ Each item is one vertical red-green-refactor slice through a public door.
 4. `EvidenceMissing`: `plan.ready` while plan check fails names the problems and the fix command; it passes once the plan and `decisions.md` are fixed.
 5. `RecordUnreadable`: corrupt JSON is never overwritten.
 6. Two concurrent `record` calls both land (lock + atomic rename).
-7. `progress-rules.ts` proved with LemmaScript: transitions total, caps hold, `WaitingOn` is derived.
+7. The progress rules proved with LemmaScript in `step-rules.ts`: transitions total, caps hold, `WaitingOn` is derived. `progress-rules.ts`, `progress-record.ts` and `evidence.ts` ask it.
 8. Skills: each workflow skill records its steps; `npm run sync:skill-copies`; `tests/skills.test.ts` and `tests/plugins.test.ts` pass.
 
 **Phase 2: Atomic and Pi.**
