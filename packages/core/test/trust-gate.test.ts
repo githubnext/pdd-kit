@@ -1248,6 +1248,22 @@ test("pulse-csharp: [Admit] and Pal.Assume fail whatever comment they have; each
   assert.match(unbound.text, /^C# {9}Inc\.cs:9 {2}the compiler can't compile it as palcs does/m);
 });
 
+test("pulse-csharp: the trust account quotes a palcs diagnostic with each C0 or C1 control in its id and text written as \\u{…}, and its file through printedPath", async t => {
+  const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Id(int x) => x;\n}\n" });
+  // diagnostics.json is palcs's own output: its ids, texts and file names are the tool's text, not pdd-kit's.
+  const named = "In\u001b[2Jc\u009b.cs";
+  await palcsOut(root, [
+    { severity: "warning", code: "PALCS0900", message: "`Id` is `[Admit]`ed\u001b[2J\u009b31m", file: named, range: { start: { line: 4 } } },
+    { severity: "error", code: "PALCS0622\u0007", message: "general LINQ\u001b[2J", file: named, range: { start: { line: 4 } } },
+  ], {});
+  const file = join(root, "Inc.cs");
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
+  const result = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers: [], build });
+  assert.match(result.text, /^ASSUMPTION PALCS0900 "In\\u001b\[2Jc\\u009b\.cs":5 {2}`Id` is `\[Admit\]`ed\\u\{1b\}\[2J\\u\{9b\}31m {2}\(an \[Admit\]/m);
+  assert.match(result.text, /^PALCS {6}PALCS0622\\u\{7\} "In\\u001b\[2Jc\\u009b\.cs":5 {2}general LINQ\\u\{1b\}\[2J$/m);
+  for (const line of result.text.split("\n")) assert.doesNotMatch(line, /[\u0000-\u001f\u0080-\u009f]/, line);
+});
+
 test("pulse-csharp: what palcs proved is what the Release build compiles: each drift the C# compiler finds fails, [Wrapping] fails where that build checks overflow, and CI fails on a file the build compiles that palcs never read", async t => {
   const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    [Wrapping]\n    public static int Mix(int a) => a * 31;\n}\n" });
   await palcsOut(root, [], { "Func_Inc_Mix.fst": "module Func_Inc_Mix\n" });
