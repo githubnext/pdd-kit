@@ -17,14 +17,14 @@ def isTrimSpace (c : String) : Bool :=
 def isLineEnd (c : String) : Bool :=
   c = "\n" ∨ c = "" ∨ c = " " ∨ c = " "
 
-def firstKept (text : String) (start : Nat) : Int :=
+def firstKept (text : String) (start : Nat) : Nat :=
   if start < text.length ∧ isTrimSpace (JSString.slice text start (start + 1)) then
     firstKept text (start + 1)
   else
     start
 termination_by text.length - start
 
-def lastKept (text : String) (start : Int) («end» : Nat) : Int :=
+def lastKept (text : String) (start : Nat) («end» : Nat) : Nat :=
   if «end» > 0 ∧ «end» > start ∧ isTrimSpace (JSString.slice text («end» - 1) «end») then
     lastKept text start («end» - 1)
   else
@@ -32,7 +32,9 @@ def lastKept (text : String) (start : Int) («end» : Nat) : Int :=
 termination_by «end»
 
 def trimSpec (text : String) : String :=
-  JSString.slice text (firstKept text 0) (lastKept text (firstKept text 0) text.length)
+  let start := firstKept text 0
+  let stop := lastKept text start text.length
+  JSString.slice text start stop
 
 def firstSpace (line : String) (start : Nat) : Nat :=
   if start < line.length ∧ ¬(isTrimSpace (JSString.slice line start (start + 1))) then
@@ -52,8 +54,9 @@ def noLineEnd (line : String) (start : Nat) («end» : Nat) : Bool :=
 termination_by «end» - start
 
 def sdkVersionSpec (line : String) : String :=
-  if firstSpace line 0 > 0 ∧ firstSpace line 0 + 3 < line.length ∧ JSString.slice line (firstSpace line 0) (firstSpace line 0 + 2) = " [" ∧ JSString.slice line (line.length - 1) line.length = "]" ∧ noLineEnd line (firstSpace line 0 + 2) (line.length - 1) then
-    JSString.slice line 0 (firstSpace line 0)
+  let w := firstSpace line 0
+  if w > 0 ∧ w + 3 < line.length ∧ JSString.slice line w (w + 2) = " [" ∧ JSString.slice line (line.length - 1) line.length = "]" ∧ noLineEnd line (w + 2) (line.length - 1) then
+    JSString.slice line 0 w
   else
     ""
 

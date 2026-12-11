@@ -17,11 +17,13 @@ method isLineEnd (c : String) returns (res : Bool)
   do
     return Pure.isLineEnd c
 
-method firstKept (text : String) (start : Nat) returns (res : Int)
+method firstKept (text : String) (start : Nat) returns (res : Nat)
+  ensures ensures_1: (res ≥ 0 : Prop)
   do
     return Pure.firstKept text start
 
-method lastKept (text : String) (start : Int) («end» : Nat) returns (res : Int)
+method lastKept (text : String) (start : Nat) («end» : Nat) returns (res : Nat)
+  ensures ensures_1: (res ≥ 0 : Prop)
   do
     return Pure.lastKept text start «end»
 
@@ -86,13 +88,14 @@ method sdkVersion (line : String) returns (res : String)
       w := w + 1
     if !(w > 0 && w + 3 < line.length && JSString.slice line w (w + 2) = " [" && JSString.slice line (line.length - 1) line.length = "]") then
       return ""
+    let last := line.length - 1
     let mut ok : Bool := true
     let mut p : Nat := w + 2
-    while p < line.length - 1
+    while p < last
       invariant invariant_3: (w + 2 ≤ p : Prop)
-      invariant invariant_4: (p ≤ line.length - 1 : Prop)
-      invariant invariant_5: ((ok ∧ Pure.noLineEnd line p (line.length - 1)) = Pure.noLineEnd line (w + 2) (line.length - 1) : Prop)
-      decreasing line.length - 1 - p
+      invariant invariant_4: (p ≤ last : Prop)
+      invariant invariant_5: ((ok ∧ Pure.noLineEnd line p last) = Pure.noLineEnd line (w + 2) last : Prop)
+      decreasing last - p
     do
       let _t3 ← isLineEnd (JSString.slice line p (p + 1))
       if _t3 then
@@ -138,14 +141,14 @@ method readSdkLines (text : String) returns (res : SdkListing)
         line := line ++ c
       i := i + 1
     let _t6 ← trimmed line
-    let last := _t6
-    if last ≠ "" then
-      let _t7 ← sdkVersion last
-      let version := _t7
-      if version ≠ "" then
-        records := Array.push records version
+    let lastLine := _t6
+    if lastLine ≠ "" then
+      let _t7 ← sdkVersion lastLine
+      let lastVersion := _t7
+      if lastVersion ≠ "" then
+        records := Array.push records lastVersion
       else
-        unread := Array.push unread last
+        unread := Array.push unread lastLine
     return { records := records, unread := unread }
 
 method spotOneSdk  returns (res : SdkListing)

@@ -20,14 +20,14 @@ theorem firstKept_stop (text : String) (i : Nat)
   rw [Pure.firstKept]; split <;> simp_all
 
 /-- The trim's second loop goes on down past a trim space. -/
-theorem lastKept_succ (text : String) (start : Int) (e : Nat) (h0 : e > 0) (h1 : (e : Int) > start)
+theorem lastKept_succ (text : String) (start e : Nat) (h0 : e > 0) (h1 : e > start)
     (hs : Pure.isTrimSpace (JSString.slice text (↑e - 1) ↑e) = true) :
     Pure.lastKept text start e = Pure.lastKept text start (e - 1) := by
   rw [Pure.lastKept]; simp [h0, h1, hs]
 
 /-- And stops anywhere else. -/
-theorem lastKept_stop (text : String) (start : Int) (e : Nat)
-    (h : ¬(e > 0 ∧ (e : Int) > start ∧ Pure.isTrimSpace (JSString.slice text (↑e - 1) ↑e) = true)) :
+theorem lastKept_stop (text : String) (start e : Nat)
+    (h : ¬(e > 0 ∧ e > start ∧ Pure.isTrimSpace (JSString.slice text (↑e - 1) ↑e) = true)) :
     Pure.lastKept text start e = e := by
   rw [Pure.lastKept]; split <;> simp_all
 

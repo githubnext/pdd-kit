@@ -28,6 +28,8 @@ export function isLineEnd(c: string): boolean {
 //@ pure
 export function firstKept(text: string, start: number): number {
   //@ type start nat
+  //@ type \result nat
+  //@ ensures \result >= 0
   //@ decreases text.length - start
   if (start < text.length && isTrimSpace(text.slice(start, start + 1))) return firstKept(text, start + 1);
   return start;
@@ -36,7 +38,10 @@ export function firstKept(text: string, start: number): number {
 /** Where `text`'s last character before `end` that isn't a trim space ends, going no lower than `start`. */
 //@ pure
 export function lastKept(text: string, start: number, end: number): number {
+  //@ type start nat
   //@ type end nat
+  //@ type \result nat
+  //@ ensures \result >= 0
   //@ decreases end
   if (end > 0 && end > start && isTrimSpace(text.slice(end - 1, end))) return lastKept(text, start, end - 1);
   return end;
@@ -45,7 +50,9 @@ export function lastKept(text: string, start: number, end: number): number {
 /** `text` with the trim spaces taken off both ends, as JavaScript's trim does: the reader `trimmed` is held to. */
 //@ pure
 export function trimSpec(text: string): string {
-  return text.slice(firstKept(text, 0), lastKept(text, firstKept(text, 0), text.length));
+  const start = firstKept(text, 0);
+  const stop = lastKept(text, start, text.length);
+  return text.slice(start, stop);
 }
 
 /** `text` with the trim spaces taken off both ends, as JavaScript's trim does. */
@@ -103,7 +110,8 @@ export function noLineEnd(line: string, start: number, end: number): boolean {
  */
 //@ pure
 export function sdkVersionSpec(line: string): string {
-  if (firstSpace(line, 0) > 0 && firstSpace(line, 0) + 3 < line.length && line.slice(firstSpace(line, 0), firstSpace(line, 0) + 2) === " [" && line.slice(line.length - 1, line.length) === "]" && noLineEnd(line, firstSpace(line, 0) + 2, line.length - 1)) return line.slice(0, firstSpace(line, 0));
+  const w = firstSpace(line, 0);
+  if (w > 0 && w + 3 < line.length && line.slice(w, w + 2) === " [" && line.slice(line.length - 1, line.length) === "]" && noLineEnd(line, w + 2, line.length - 1)) return line.slice(0, w);
   return "";
 }
 
@@ -112,6 +120,7 @@ export function sdkVersion(line: string): string {
   // Any line names a version exactly when it is a run of non-white-space characters, a space, [, at least one character that ends no line, and ], and the version is that run.
   //@ type w nat
   //@ type p nat
+  //@ type last nat
   //@ ensures \result === sdkVersionSpec(line)
   let w = 0;
   while (w < line.length) {
@@ -123,12 +132,14 @@ export function sdkVersion(line: string): string {
     w = w + 1;
   }
   if (!(w > 0 && w + 3 < line.length && line.slice(w, w + 2) === " [" && line.slice(line.length - 1, line.length) === "]")) return "";
+  // Where the folder's last character ends: the line's `]`.
+  const last = line.length - 1;
   let ok = true;
   let p = w + 2;
-  while (p < line.length - 1) {
-    //@ invariant w + 2 <= p && p <= line.length - 1
-    //@ invariant (ok && noLineEnd(line, p, line.length - 1)) === noLineEnd(line, w + 2, line.length - 1)
-    //@ decreases line.length - 1 - p
+  while (p < last) {
+    //@ invariant w + 2 <= p && p <= last
+    //@ invariant (ok && noLineEnd(line, p, last)) === noLineEnd(line, w + 2, last)
+    //@ decreases last - p
     if (isLineEnd(line.slice(p, p + 1))) ok = false;
     p = p + 1;
   }
@@ -193,11 +204,11 @@ export function readSdkLines(text: string): SdkListing {
     } else line = line + c;
     i = i + 1;
   }
-  const last = trimmed(line);
-  if (last !== "") {
-    const version = sdkVersion(last);
-    if (version !== "") records.push(version);
-    else unread.push(last);
+  const lastLine = trimmed(line);
+  if (lastLine !== "") {
+    const lastVersion = sdkVersion(lastLine);
+    if (lastVersion !== "") records.push(lastVersion);
+    else unread.push(lastLine);
   }
   return { records, unread };
 }

@@ -21,7 +21,7 @@ prove_correct trimSpec by
 prove_correct trimmed by
   velvet_vcgen [trimmed] with (expose_names; try finish)
   all_goals first
-    | (unfold Pure.trimSpec; rw [h_done_with, h_done_with_1])
+    | (unfold Pure.trimSpec; simp only [h_done_with, h_done_with_1])
     | (refine invariant_6.symm.trans ?_
        apply DotnetSdkLines.lastKept_stop
        rintro ⟨_, _, h⟩
@@ -89,7 +89,7 @@ prove_correct sdkVersion by
        rw [h_done_with]
        by_cases hok : ok = true <;> simp_all)
     -- A line that isn't a version, a space and `[` up to `]` at its end names none.
-    | (unfold Pure.sdkVersionSpec; rw [h_done_with]; split <;> simp_all)
+    | (unfold Pure.sdkVersionSpec; simp only [h_done_with]; split <;> simp_all)
 
 prove_correct withLine by
   velvet_vcgen [withLine] with (expose_names; try finish)

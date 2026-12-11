@@ -35,6 +35,7 @@ export function refuteEmptyEntryRead(): number {
 //@ ensures \result === 1
 export function refuteEmptyEntryFromZero(): number {
   const read = spotEmptyEntry();
+  if (read.empties.length === 0) return 0;
   return read.empties[0]!;
 }
 
