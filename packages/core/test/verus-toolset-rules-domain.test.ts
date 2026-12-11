@@ -165,7 +165,7 @@ test("toolchainArchives takes the components pins.mjs took, or stops at the same
         const rules = toolchainArchives(lines, "a".repeat(64), "a".repeat(64), triple);
         counts[old.status as keyof typeof counts]++;
         assert.equal(rules.status, old.status);
-        if (old.status !== "listed") assert.deepEqual([rules.failed, rules.failedName], [old.failed, old.failedName]);
+        assert.deepEqual([rules.failed, rules.failedName], [old.failed, old.failedName]);
         if (old.status === "listed") assert.deepEqual(rules.names.map((name, k) => ({ name, url: rules.urls[k], sha256: rules.hashes[k] })), old.out);
         assert.deepEqual(toolchainArchives(lines, "a".repeat(64), "b".repeat(64), triple), { status: "hash", failed: 0, failedName: "", names: [], urls: [], hashes: [] });
     }

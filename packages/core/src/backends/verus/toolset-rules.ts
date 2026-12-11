@@ -400,10 +400,12 @@ export function spotBundles(): string[] {
 
 // pdd_spot: a key's value comes from the last section with its header, from the last line there setting it.
 //@ ensures \result.length === 4
-//@ ensures \result[0].found === true && \result[0].value === "third"
+//@ ensures \result[0].found === true
+//@ ensures \result[0].value === "third"
 //@ ensures \result[1].found === false
 //@ ensures \result[2].found === false
-//@ ensures \result[3].found === true && \result[3].value === "true"
+//@ ensures \result[3].found === true
+//@ ensures \result[3].value === "true"
 export function spotLookups(): Found[] {
   const lines = ["[pkg.a]", "url = \"first\"", "[pkg.b]", "url = \"b\"", "[pkg.a] ", "url = \"second\"", "url = \"third\"\r", "x = 1", "available = true"];
   let found = [lookup(lines, "pkg.a", "url"), lookup(lines, "pkg.b", "available"), lookup(lines, "pkg.c", "url"), lookup(lines, "pkg.a", "available")];
@@ -412,7 +414,9 @@ export function spotLookups(): Found[] {
 
 // pdd_spot: an archive is the xz one when the section gives it, the plain one else, and none unless available.
 //@ ensures \result.length === 3
-//@ ensures \result[0].status === "listed" && \result[0].url === "u.xz" && \result[0].sha256 === "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+//@ ensures \result[0].status === "listed"
+//@ ensures \result[0].url === "u.xz"
+//@ ensures \result[0].sha256 === "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 //@ ensures \result[1].status === "unavailable"
 //@ ensures \result[2].status === "unlisted"
 export function spotArchives(): Archive[] {
