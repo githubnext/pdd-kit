@@ -929,12 +929,12 @@ test("on macOS, pal-csharp's F* builds with Homebrew's GNU make and tools first 
 
   // A prefix brew can't name, or one that isn't an absolute folder that's there, stops the install before F*'s build.
   const brewScript = await readFile(join(bin, "brew"), "utf8");
-  for (const [prefix, folder] of [[`[ "$2" = gnu-getopt ] && exit 1; echo "${root}/cellar/$2"`, "/bin"], [`echo "cellar/$2"`, "cellar/make/libexec/gnubin"]] as const) {
+  for (const [prefix, named] of [[`[ "$2" = gnu-getopt ] && exit 1; echo "${root}/cellar/$2"`, ""], [`[ "$2" = gnu-getopt ] && exit 0; echo "${root}/cellar/$2"`, ""], [`echo "cellar/$2"`, "cellar/make"], [`echo /`, "/"]] as const) {
     await rm(log, { force: true });
     await writeFile(join(bin, "brew"), brewScript.replace(`echo "${root}/cellar/$2"`, prefix));
     const broken = run(upToMake("Darwin-arm64"));
     assert.equal(broken.status, 1, broken.stderr);
-    assert.match(broken.stderr, new RegExp(`no folder (bin|libexec/gnubin) under the prefix brew names for it \\(${folder.replaceAll("/", "\\/")}\\), so pal-csharp was not installed`));
+    assert.match(broken.stderr, new RegExp(`no folder (bin|libexec/gnubin) under the prefix brew names for it \\('${named.replaceAll("/", "\\/")}'\\), so pal-csharp was not installed`));
     assert.ok(!(await broken.log).includes("make -C"), "F*'s build never ran");
   }
   await writeFile(join(bin, "brew"), brewScript);

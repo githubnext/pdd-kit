@@ -10342,9 +10342,9 @@ const macosBuildToolsLine = [
     "missing=;",
     sh `for formula in ${macosBuildFormulae}; do "$brew" list --versions "$formula" >/dev/null 2>&1 || missing="$missing $formula"; done;`.text,
     `[ -z "$missing" ] || { printf '%s\\n' "F*'s build on macOS needs GNU make 4.2 or later (macOS's own make 3.81 stops it) and GNU's bash, getopt, coreutils and sed, so setup installs the Homebrew formulae of those that are missing:$missing"; HOMEBREW_NO_AUTO_UPDATE=1 "$brew" install $missing; };`,
-    // Each folder comes from its own `brew --prefix`, whose failure stops it, and goes on PATH only when it is absolute
-    // and there.
-    `brew_folder() { folder="$("$brew" --prefix "$1")/$2" && case "$folder" in (/*) [ -d "$folder" ] ;; (*) false ;; esac || { printf '%s\\n' "Homebrew's $1 has no folder $2 under the prefix brew names for it ($folder), so pal-csharp was not installed" >&2; exit 1; }; };`,
+    // Each folder comes from its own `brew --prefix`, whose failure stops it, and goes on PATH only when that prefix is
+    // absolute and not just "/", and the folder under it is there.
+    `brew_folder() { prefix="$("$brew" --prefix "$1")" && case "$prefix" in (/?*) folder="$prefix/$2"; [ -d "$folder" ] ;; (*) false ;; esac || { printf '%s\\n' "Homebrew's $1 has no folder $2 under the prefix brew names for it ('$prefix'), so pal-csharp was not installed" >&2; exit 1; }; };`,
     'for formula in make coreutils gnu-sed; do brew_folder "$formula" libexec/gnubin; PATH="$folder:$PATH"; done;',
     'brew_folder gnu-getopt bin; PATH="$folder:$PATH";',
     'brew_folder bash bin; PATH="$folder:$PATH";',
