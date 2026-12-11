@@ -498,3 +498,15 @@ prove_correct spotDotParenIsNoComment by
 prove_correct spotUnclosedCommentToEnd by
   velvet_vcgen [spotUnclosedCommentToEnd] with (expose_names; try finish)
   all_goals (subst_vars; decide +kernel)
+
+prove_correct spotBinaryDigitsOnly by
+  velvet_vcgen [spotBinaryDigitsOnly] with (expose_names; try finish)
+  all_goals (subst_vars; decide +kernel)
+
+prove_correct spotUnicodeEscapeChar by
+  velvet_vcgen [spotUnicodeEscapeChar] with (expose_names; try finish)
+  all_goals (subst_vars; decide +kernel)
+
+prove_correct spotBrokenUnicodeEscapeNoChar by
+  velvet_vcgen [spotBrokenUnicodeEscapeNoChar] with (expose_names; try finish)
+  all_goals (subst_vars; decide +kernel)

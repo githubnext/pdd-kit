@@ -1,7 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { spotDotParenIsNoComment, spotLineCommentKeepsLineFeed, spotNestedCommentMarks, spotStringHidesComment, spotUnclosedCommentToEnd } from "./fstar-lexer-rules.ts";
+import {
+  spotBinaryDigitsOnly,
+  spotBrokenUnicodeEscapeNoChar,
+  spotDotParenIsNoComment,
+  spotLineCommentKeepsLineFeed,
+  spotNestedCommentMarks,
+  spotStringHidesComment,
+  spotUnclosedCommentToEnd,
+  spotUnicodeEscapeChar,
+} from "./fstar-lexer-rules.ts";
 
 // The examples sit in fstar-lexer-rules.ts, beside the rules their contracts name. Each refuted example below claims a
 // wrong answer from an example's proved contract, and must not prove. The Node check of the rules against the lexer
@@ -42,8 +51,32 @@ export function refuteUnclosedCommentEndsEarly(): string {
   return spotUnclosedCommentToEnd();
 }
 
+// pdd_refute: ampersand_is_binary_digit
+//@ skip
+//@ ensures \result === "c--"
+export function refuteAmpersandIsBinaryDigit(): string {
+  return spotBinaryDigitsOnly();
+}
+
+// pdd_refute: unicode_escape_is_no_char
+//@ skip
+//@ ensures \result === "iai------"
+export function refuteUnicodeEscapeIsNoChar(): string {
+  return spotUnicodeEscapeChar();
+}
+
+// pdd_refute: broken_unicode_escape_is_char
+//@ skip
+//@ ensures \result === "c-------"
+export function refuteBrokenUnicodeEscapeIsChar(): string {
+  return spotBrokenUnicodeEscapeNoChar();
+}
+
 test("spotNestedCommentMarks", () => assert.equal(spotNestedCommentMarks(), "########i"));
 test("spotStringHidesComment", () => assert.equal(spotStringHidesComment(), "s***-i"));
 test("spotLineCommentKeepsLineFeed", () => assert.equal(spotLineCommentKeepsLineFeed(), "i### i"));
 test("spotDotParenIsNoComment", () => assert.equal(spotDotParenIsNoComment(), "ic-oi"));
 test("spotUnclosedCommentToEnd", () => assert.equal(spotUnclosedCommentToEnd(), "i ###########"));
+test("spotBinaryDigitsOnly", () => assert.equal(spotBinaryDigitsOnly(), "c-c"));
+test("spotUnicodeEscapeChar", () => assert.equal(spotUnicodeEscapeChar(), "c--------"));
+test("spotBrokenUnicodeEscapeNoChar", () => assert.equal(spotBrokenUnicodeEscapeNoChar(), "iai-----"));

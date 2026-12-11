@@ -6454,7 +6454,22 @@ function spotDotParenIsNoComment() {
 function spotUnclosedCommentToEnd() {
     return fstarMarks("x (* unclosed", { identStart: "1000011111111", identChar: "1000011111111", ctorStart: "0000000000000", white: "0100100000000", lineBreak: "0000000000000", math: "0000000000000", quant: "0000000000000", wide: "0000000000000" });
 }
-return { fstarMarks, spotNestedCommentMarks, spotStringHidesComment, spotLineCommentKeepsLineFeed, spotDotParenIsNoComment, spotUnclosedCommentToEnd };
+// pdd_spot: a binary number's digits are 0 and 1 alone, so an & after 0b is a token of its own.
+//@ ensures \result === "c-c"
+function spotBinaryDigitsOnly() {
+    return fstarMarks("0b&", { identStart: "010", identChar: "110", ctorStart: "000", white: "000", lineBreak: "000", math: "000", quant: "000", wide: "000" });
+}
+// pdd_spot: a character literal holds a \u escape of four hex digits, and a B after it is part of it.
+//@ ensures \result === "c--------"
+function spotUnicodeEscapeChar() {
+    return fstarMarks("'\\u00e9'B", { identStart: "101001010", identChar: "101111111", ctorStart: "000000001", white: "000000000", lineBreak: "000000000", math: "000000000", quant: "000000000", wide: "000000000" });
+}
+// pdd_spot: a \u with a character other than a hex digit among its four is no escape, so no character literal starts at its quote.
+//@ ensures \result === "iai-----"
+function spotBrokenUnicodeEscapeNoChar() {
+    return fstarMarks("'\\u12z4'", { identStart: "10100101", identChar: "10111111", ctorStart: "00000000", white: "00000000", lineBreak: "00000000", math: "00000000", quant: "00000000", wide: "00000000" });
+}
+return { fstarMarks, spotNestedCommentMarks, spotStringHidesComment, spotLineCommentKeepsLineFeed, spotDotParenIsNoComment, spotUnclosedCommentToEnd, spotBinaryDigitsOnly, spotUnicodeEscapeChar, spotBrokenUnicodeEscapeNoChar };
 })();
 
 // backends/fstar-kit/fstar-scan-rules.ts

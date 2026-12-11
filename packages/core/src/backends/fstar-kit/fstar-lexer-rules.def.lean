@@ -781,3 +781,21 @@ method spotUnclosedCommentToEnd  returns (res : String)
   do
     let _t112 ← fstarMarks "x (* unclosed" { identStart := "1000011111111", identChar := "1000011111111", ctorStart := "0000000000000", white := "0100100000000", lineBreak := "0000000000000", math := "0000000000000", quant := "0000000000000", wide := "0000000000000" }
     return _t112
+
+method spotBinaryDigitsOnly  returns (res : String)
+  ensures ensures_1: (res = "c-c" : Prop)
+  do
+    let _t113 ← fstarMarks "0b&" { identStart := "010", identChar := "110", ctorStart := "000", white := "000", lineBreak := "000", math := "000", quant := "000", wide := "000" }
+    return _t113
+
+method spotUnicodeEscapeChar  returns (res : String)
+  ensures ensures_1: (res = "c--------" : Prop)
+  do
+    let _t114 ← fstarMarks "'\\u00e9'B" { identStart := "101001010", identChar := "101111111", ctorStart := "000000001", white := "000000000", lineBreak := "000000000", math := "000000000", quant := "000000000", wide := "000000000" }
+    return _t114
+
+method spotBrokenUnicodeEscapeNoChar  returns (res : String)
+  ensures ensures_1: (res = "iai-----" : Prop)
+  do
+    let _t115 ← fstarMarks "'\\u12z4'" { identStart := "10100101", identChar := "10111111", ctorStart := "00000000", white := "00000000", lineBreak := "00000000", math := "00000000", quant := "00000000", wide := "00000000" }
+    return _t115
