@@ -10,7 +10,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/tagline-dark.webp" />
-    <img src=".github/assets/tagline-light.webp" alt="Proof infrastructure to make agent code trustable" width="100%" />
+    <img src=".github/assets/tagline-light.webp" alt="Proof infrastructure to make agent code trustable" width="522" />
   </picture>
 </p>
 
