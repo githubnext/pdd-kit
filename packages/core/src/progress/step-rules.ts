@@ -133,7 +133,7 @@ export function tryRefusal(kind: string, previous: number, count: number): strin
 
 /** Who the run waits on at `step`: "reviewers", "attackers", "you", "tools", "nobody" or "agent". */
 export function waitingOn(step: string): string {
-  // Who the run waits on is derived from its step alone: the reviewers at plan.review, the attackers at prove.attack, you at the plan's review and approval and when blocked or failed, the tools while installing, nobody when done, and the agent otherwise
+  // Who the run waits on depends on its step alone: reviewers at plan.review, attackers at prove.attack, you to read, approve or unblock, tools while installing, nobody when done, else the agent
   //@ ensures \result === (step === "plan.review" ? "reviewers" : step === "prove.attack" ? "attackers" : step === "plan.intent-review" || step === "plan.ready" || step === "blocked" || step === "failed" ? "you" : step === "setup.install" ? "tools" : step === "ship.done" || step === "quick.done" ? "nobody" : "agent")
   if (step === "plan.review") return "reviewers";
   if (step === "prove.attack") return "attackers";
