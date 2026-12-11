@@ -45,9 +45,9 @@ def versionsFrom (text : String) (i : Nat) : Array String :=
   if i ≥ text.length then
     #[]
   else
-    let end := versionEnd text (i + 12)
-    if JSString.slice text i (i + 12) = "Name: GLIBC_" ∧ «end» ≥ 0 then
-      #[JSString.slice text (i + 12) «end»] ++ versionsFrom text (i + 1)
+    let stop := versionEnd text (i + 12)
+    if JSString.slice text i (i + 12) = "Name: GLIBC_" ∧ stop ≥ 0 then
+      #[JSString.slice text (i + 12) stop] ++ versionsFrom text (i + 1)
     else
       versionsFrom text (i + 1)
 termination_by text.length - i

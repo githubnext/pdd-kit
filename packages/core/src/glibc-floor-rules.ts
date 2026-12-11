@@ -67,8 +67,8 @@ export function versionsFrom(text: string, i: number): string[] {
   //@ type i nat
   //@ decreases text.length - i
   if (i >= text.length) return [];
-  const end = versionEnd(text, i + 12);
-  if (text.slice(i, i + 12) === "Name: GLIBC_" && end >= 0) return [text.slice(i + 12, end)].concat(versionsFrom(text, i + 1));
+  const stop = versionEnd(text, i + 12);
+  if (text.slice(i, i + 12) === "Name: GLIBC_" && stop >= 0) return [text.slice(i + 12, stop)].concat(versionsFrom(text, i + 1));
   return versionsFrom(text, i + 1);
 }
 
@@ -140,8 +140,8 @@ export function glibcVersions(text: string): string[] {
     //@ invariant forall(k: nat, k < found.length ==> readableFrom(found[k], 0) && found[k] !== "")
     //@ decreases text.length - i
     if (text.slice(i, i + 12) === "Name: GLIBC_") {
-      const end = versionEndOf(text, i + 12);
-      if (end >= 0) found.push(text.slice(i + 12, end));
+      const stop = versionEndOf(text, i + 12);
+      if (stop >= 0) found.push(text.slice(i + 12, stop));
     }
     i = i + 1;
   }
