@@ -22,13 +22,14 @@
  */
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs";
-import { cp, lstat, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync } from "node:fs";
+import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { shQuote } from "../../shell-words.ts";
 import { linkBelow } from "../link-walk.ts";
+import { toolsHome } from "../tools-home.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } from "./system.ts";
@@ -173,17 +174,15 @@ function lineIndex(text: string) {
 
 /**
  * The target directory the account's own builds of the crate at `crate` use: one per checkout of its project, inside
- * `CARGO_TARGET_DIR`, which the operator sets, or else inside the `target` folder of the crate's workspace, as
- * `cargo metadata` reports the workspace in `metadata`, or of the crate itself. A Rust project keeps that folder out of
- * version control, and the account's source scans, build copies and trust checks treat any folder named `target` as
- * build output, never as the project's source. A `build.target-dir` the checkout configures is not used: the checkout
- * chose it, and a folder of another name would be read as source. The account builds and cleans in a `target` folder
- * only while it really is inside the checkout, links followed; outside it, only where the operator names. Cargo knows a
- * path package by its place in its workspace, not by its folder, so two checkouts of one project that share a target
- * directory, as a shared build cache is, share the crate's build: a build of one checkout leaves the other's
- * crate fresh, even between its `cargo clean -p` and its verification, and Verus doesn't run on it. The crates of one
- * workspace in a checkout share it, so the first run there builds vstd once. It throws when no such folder is inside
- * the checkout; trustAccount says why first (see accountTargetProblem).
+ * `CARGO_TARGET_DIR`, which the operator sets, or else in pdd-kit's own per-user state, beside the tools home:
+ * `~/.pdd-kit/verus/targets/<the SHA-256 of the checkout's real path>` (see accountTargetsHome). It is never under a name
+ * the checkout controls, so removing a fingerprint there (see forgetBinary) removes only pdd-kit's own build output. A
+ * `build.target-dir` the checkout configures is not used: the checkout chose it. Cargo knows a path package by its
+ * place in its workspace, not by its folder, so two checkouts of one project that share a target directory, as a
+ * shared build cache is, share the crate's build: a build of one checkout leaves the other's crate fresh, even between
+ * its `cargo clean -p` and its verification, and Verus doesn't run on it. The crates of one checkout share it, so the
+ * first run there builds vstd once. It throws when that folder can't be used; trustAccount says why first (see
+ * accountTargetProblem).
  */
 export const accountTarget = (crate: string, metadata: Pick<CargoMetadata, "workspace_root">) => {
   const placed = accountTargetPlace(crate, metadata);
@@ -200,53 +199,46 @@ export const accountTargetProblem = (crate: string, metadata: Pick<CargoMetadata
 /** The folders, beside one another, in which the account builds and cleans for one checkout: see accountTarget. */
 export const accountFolders = (checkout: string) => [checkout, `${checkout}-plain`, `${checkout}-ascii`];
 
-function accountTargetPlace(crate: string, metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
+/**
+ * The folder of the account's private targets, in pdd-kit's own per-user state beside the tools home:
+ * `~/.pdd-kit/verus/targets`, or `<PDD_KIT_TOOLS_HOME>/../verus/targets`.
+ */
+export const accountTargetsHome = (env: NodeJS.ProcessEnv = process.env) => join(dirname(toolsHome(env)), "verus", "targets");
+
+/**
+ * Why the folder `folder` can't hold the account's builds, or nothing when it can: it is made, with the folders above
+ * it, private to this user (mode 0700), and on every use must be a folder itself, not a link, and, where the system
+ * says, owned by this user with mode 0700, so no one else can put anything in it.
+ */
+function privateTargetProblem(folder: string): string | undefined {
+  try {
+    mkdirSync(folder, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    return `ACCOUNT TARGET: ${folder} can't be made: ${(error as Error).message}`;
+  }
+  const found = lstatSync(folder, { throwIfNoEntry: false });
+  const fix = "remove it, so the account makes it again, or set CARGO_TARGET_DIR to a folder for the account's builds";
+  if (found === undefined || found.isSymbolicLink() || !found.isDirectory()) return `ACCOUNT TARGET: ${folder} isn't a folder of its own (a link, or not a folder): ${fix}`;
+  const uid = process.getuid?.();
+  if (uid !== undefined && found.uid !== uid) return `ACCOUNT TARGET: ${folder} belongs to another user (uid ${found.uid}): ${fix}`;
+  if (uid !== undefined && (found.mode & 0o777) !== 0o700) return `ACCOUNT TARGET: ${folder} has mode ${(found.mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
+  return undefined;
+}
+
+function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
   const project = projectRootOf(crate);
-  const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
   // A relative CARGO_TARGET_DIR is taken from the crate, as cargo run there takes it, so the account's builds of the
   // crate and of its copies, which run in other folders, share one folder.
-  if (process.env.CARGO_TARGET_DIR) return { target: join(resolve(crate, process.env.CARGO_TARGET_DIR), "pdd-kit-account", checkout) };
-  const root = realPath(project);
-  const candidates = [...new Set([...metadata.workspace_root === undefined ? [] : [join(metadata.workspace_root, "target")], join(resolve(crate), "target")])];
-  // Each folder the account builds and cleans in, where it really is: inside the checkout, below a folder named
-  // `target`, which the source scans, the build copies and resolveFile read as build output.
-  const usable = (folder: string) => accountFolders(checkout).every(name => buildOutputOf(join(folder, "pdd-kit-account", name), root));
-  const inside = candidates.find(usable);
-  if (inside !== undefined) return { target: join(inside, "pdd-kit-account", checkout) };
-  const first = join(candidates[0]!, "pdd-kit-account");
-  return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${first}/${checkout} and those beside it, aren't all inside the checkout ${project} below a folder named target where they really are, with links followed (${physicalPath(join(first, checkout)) ?? "a link there leads nowhere"}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
-}
-
-/**
- * Whether `path` really is build output of the checkout at `root` (a real path): with its links followed, it is inside
- * `root`, below a folder named `target` there. A link on the way that can't be followed is never.
- */
-function buildOutputOf(path: string, root: string): boolean {
-  const physical = physicalPath(path);
-  return physical !== undefined && physical !== root && under(physical, [root]) && relative(root, physical).split(sep).includes("target");
-}
-
-/**
- * Where `path` really is: its nearest part that exists (a link among them, even one that leads nowhere), with its links
- * followed (see realPathAsStored), and the rest of `path` as written below it; undefined when a link there can't be
- * followed.
- */
-function physicalPath(path: string): string | undefined {
-  const rest: string[] = [];
-  let at = resolve(path);
-  for (; dirname(at) !== at; at = dirname(at)) {
-    try {
-      lstatSync(at);
-      break;
-    } catch {
-      rest.unshift(basename(at));
-    }
+  if (process.env.CARGO_TARGET_DIR) {
+    const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
+    return { target: join(resolve(crate, process.env.CARGO_TARGET_DIR), "pdd-kit-account", checkout) };
   }
-  try {
-    return join(realPathAsStored(at), ...rest);
-  } catch {
-    return undefined;
+  const target = join(accountTargetsHome(), createHash("sha256").update(realPath(project)).digest("hex"));
+  for (const folder of accountFolders(target)) {
+    const problem = privateTargetProblem(folder);
+    if (problem !== undefined) return { problem };
   }
+  return { target };
 }
 
 /** The name a Cargo target's crate has in paths, `web_frontend` for the target `web-frontend`. */
@@ -1074,44 +1066,25 @@ async function trustedExterns(packageName: string, flags: readonly string[], run
  * package, would then compile only to print its expansion, leaving the binary nothing to link; and a newer time on the
  * binary's file isn't enough where Cargo checks sources by their content.
  *
- * `target` is checked, before the account builds in it, to be build output inside the checkout where it really is. Below
- * it, Cargo lays out plain folders, so a link on the way to a fingerprint folder isn't Cargo's. Every fingerprint
- * folder that names the binary is walked before any is removed: when one is reached through a link, nothing is
- * removed, and the problem says where the link is. Each is then moved aside within its own folder and removed only
- * while what moved is the very folder the walk checked, by device and number; a folder swapped in on the way since
- * moves instead, is put back, and nothing is removed. The removal of the folder moved aside is by path, as Cargo's own
- * writes there are.
+ * `target` is the account's own: in pdd-kit's per-user state, private to this user (see accountTarget), or in the
+ * operator's CARGO_TARGET_DIR, never under a name the checkout controls. Below it, Cargo lays out plain folders, so a
+ * link on the way to a fingerprint folder isn't Cargo's. Every fingerprint folder that names the binary is walked
+ * before any is removed: when one is reached through a link, nothing is removed, and the problem says where it is.
  */
 export async function forgetBinary(target: string, packageName: string, binary: string): Promise<string | undefined> {
-  const cannot = `the binary ${binary} can't be compiled again for its expansion`;
-  // Each fingerprint folder that names the binary, with the folder the walk checked: its device and number.
-  const fingerprints: { dir: string; checked: { dev: bigint; ino: bigint } }[] = [];
+  const fingerprints: string[] = [];
   for (const profile of await readdir(target).catch(() => [] as string[])) {
     for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {
       for (const unit of await readdir(units).catch(() => [] as string[])) {
         const dir = join(units, unit, "fingerprint");
         if (!(await readdir(dir).catch(() => [] as string[])).includes(`bin-${binary}`)) continue;
         const link = linkBelow(target, dir);
-        if (link !== undefined) return `${cannot}: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
-        const { dev, ino } = await lstat(dir, { bigint: true });
-        fingerprints.push({ dir, checked: { dev, ino } });
+        if (link !== undefined) return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
+        fingerprints.push(dir);
       }
     }
   }
-  // Each is moved, in its own folder, to a name of its own, and removed there only while what moved is the folder the
-  // walk checked: a folder swapped in on the way since moves instead, is put back, and nothing is removed.
-  const parked = await Promise.all(fingerprints.map(async ({ dir, checked }) => {
-    const away = join(dirname(dir), `.${basename(dir)}.pdd-kit-forget-${randomBytes(6).toString("hex")}`);
-    await rename(dir, away);
-    const moved = await lstat(away, { bigint: true }).catch(() => undefined);
-    return { dir, away, same: moved?.isDirectory() === true && moved.dev === checked.dev && moved.ino === checked.ino };
-  }));
-  const changed = parked.find(entry => !entry.same);
-  if (changed !== undefined) {
-    for (const { dir, away } of parked) await rename(away, dir).catch(() => undefined);
-    return `${cannot}: its Cargo fingerprint, ${changed.dir}, changed between its check and its removal, so nothing was removed`;
-  }
-  for (const { away } of parked) await rm(away, { recursive: true, force: true });
+  for (const dir of fingerprints) await rm(dir, { recursive: true, force: true });
   return undefined;
 }
 

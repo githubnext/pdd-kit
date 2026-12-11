@@ -244,7 +244,7 @@ Uninstall takes these options:
 | Option | What it does |
 | --- | --- |
 | `--dry-run` | Prints what uninstall would remove, and removes nothing. You can use it with `--purge`. |
-| `--purge` | Also removes `~/.pdd-kit/setup.json`, where setup records what it added to each agent. It also removes each tool version folder in `~/.pdd-kit/tools` with a `.pdd-kit-tool.json` mark that matches its tool and version. PDD Kit writes this mark when it installs a tool. Uninstall keeps every other folder. You type `purge` in place of `yes` to confirm, unless you use `--yes`. |
+| `--purge` | Also removes `~/.pdd-kit/setup.json`, where setup records what it added to each agent. It also removes each tool version folder in `~/.pdd-kit/tools` with a `.pdd-kit-tool.json` mark that matches its tool and version. PDD Kit writes this mark when it installs a tool. It also removes `~/.pdd-kit/verus/targets`, where the Verus trust account builds. Uninstall keeps every other folder. You type `purge` in place of `yes` to confirm, unless you use `--yes`. |
 | `--yes`, `-y` | Removes without asking. Uninstall needs it if there is no terminal to ask in. |
 
 > [!CAUTION]
@@ -260,6 +260,8 @@ Uninstall takes these options:
 | The installer says `No release of PDD Kit is built for this machine`, or that a release `has no build for this machine`. | No release has a build for your machine. To build PDD Kit from source, see [Contributing](../../CONTRIBUTING.md). That build needs Rust and a C compiler. |
 | A checkout install warns that `ast_grep` is unavailable. | The native module of the checkout did not build. Install Rust and a C compiler, as [Contributing](../../CONTRIBUTING.md#prepare-a-checkout) says. Then run the installer again. |
 | `~/.pdd-kit` is a link, or not a folder. | Make `~/.pdd-kit` a folder, or move it away. Then run the installer again. |
+| `~/.pdd-kit/verus/targets` takes a lot of disk space. | The Verus trust account builds each checkout in its own folder there, and Cargo's build output grows with each crate and each toolchain. To clear it, remove the folder: `rm -rf ~/.pdd-kit/verus/targets`. The next trust check builds again from scratch. `pdd-kit uninstall --purge` removes it too. If `PDD_KIT_TOOLS_HOME` is set, the folder is `verus/targets` beside that folder. |
+| The Verus trust account says `ACCOUNT TARGET: … isn't a folder of its own`, `belongs to another user`, or `has mode …, not 700`. | The account builds only in a folder that is yours alone. Remove the folder that the message names, and the account makes it again with mode 700. Or set `CARGO_TARGET_DIR` to a folder for the account's builds. |
 | `pdd-kit: command not found` | Add `~/.local/bin` to your `PATH` with the line that the installer printed. Then open a new terminal. On Windows, open a new terminal. |
 | A setup row says `not found: no … in an absolute PATH folder` for an agent that you use. | Put the agent's command in a folder that your `PATH` names by its full path. Setup skips relative entries such as `.`. Then run `pdd-kit setup` again. |
 | A setup row says that the agent has a `pdd-kit` integration from another source. | Remove it with the command in the row. Then run `pdd-kit setup` again. |

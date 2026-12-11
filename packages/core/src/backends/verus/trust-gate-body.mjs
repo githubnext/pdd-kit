@@ -8194,16 +8194,30 @@ function linkBelow(from, path) {
 return { linkBelow };
 })();
 
+// tools-home.ts
+const module_backends_tools_home = (() => {
+const { homedir } = node_os;
+const { join } = node_path;
+/**
+ * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
+ * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools. It imports only Node's own modules, since the committed
+ * trust gate finds the pinned lsc there too.
+ */
+const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
+return { toolsHome };
+})();
+
 // account.ts
 const module_backends_verus_account = (() => {
 const { spawn } = node_child_process;
 const { createHash, randomBytes } = node_crypto;
-const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } = node_fs;
-const { cp, lstat, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } = node_fs_promises;
+const { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync } = node_fs;
+const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
 const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
 const { shQuote } = module_shell_words;
 const { linkBelow } = module_backends_link_walk;
+const { toolsHome } = module_backends_tools_home;
 const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
 const { pathFrom } = module_workflows_lib_repository_paths;
 const { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } = module_backends_verus_system;
@@ -8312,17 +8326,15 @@ function lineIndex(text) {
 }
 /**
  * The target directory the account's own builds of the crate at `crate` use: one per checkout of its project, inside
- * `CARGO_TARGET_DIR`, which the operator sets, or else inside the `target` folder of the crate's workspace, as
- * `cargo metadata` reports the workspace in `metadata`, or of the crate itself. A Rust project keeps that folder out of
- * version control, and the account's source scans, build copies and trust checks treat any folder named `target` as
- * build output, never as the project's source. A `build.target-dir` the checkout configures is not used: the checkout
- * chose it, and a folder of another name would be read as source. The account builds and cleans in a `target` folder
- * only while it really is inside the checkout, links followed; outside it, only where the operator names. Cargo knows a
- * path package by its place in its workspace, not by its folder, so two checkouts of one project that share a target
- * directory, as a shared build cache is, share the crate's build: a build of one checkout leaves the other's
- * crate fresh, even between its `cargo clean -p` and its verification, and Verus doesn't run on it. The crates of one
- * workspace in a checkout share it, so the first run there builds vstd once. It throws when no such folder is inside
- * the checkout; trustAccount says why first (see accountTargetProblem).
+ * `CARGO_TARGET_DIR`, which the operator sets, or else in pdd-kit's own per-user state, beside the tools home:
+ * `~/.pdd-kit/verus/targets/<the SHA-256 of the checkout's real path>` (see accountTargetsHome). It is never under a name
+ * the checkout controls, so removing a fingerprint there (see forgetBinary) removes only pdd-kit's own build output. A
+ * `build.target-dir` the checkout configures is not used: the checkout chose it. Cargo knows a path package by its
+ * place in its workspace, not by its folder, so two checkouts of one project that share a target directory, as a
+ * shared build cache is, share the crate's build: a build of one checkout leaves the other's crate fresh, even between
+ * its `cargo clean -p` and its verification, and Verus doesn't run on it. The crates of one checkout share it, so the
+ * first run there builds vstd once. It throws when that folder can't be used; trustAccount says why first (see
+ * accountTargetProblem).
  */
 const accountTarget = (crate, metadata) => {
     const placed = accountTargetPlace(crate, metadata);
@@ -8337,55 +8349,49 @@ const accountTargetProblem = (crate, metadata) => {
 };
 /** The folders, beside one another, in which the account builds and cleans for one checkout: see accountTarget. */
 const accountFolders = (checkout) => [checkout, `${checkout}-plain`, `${checkout}-ascii`];
-function accountTargetPlace(crate, metadata) {
+/**
+ * The folder of the account's private targets, in pdd-kit's own per-user state beside the tools home:
+ * `~/.pdd-kit/verus/targets`, or `<PDD_KIT_TOOLS_HOME>/../verus/targets`.
+ */
+const accountTargetsHome = (env = process.env) => join(dirname(toolsHome(env)), "verus", "targets");
+/**
+ * Why the folder `folder` can't hold the account's builds, or nothing when it can: it is made, with the folders above
+ * it, private to this user (mode 0700), and on every use must be a folder itself, not a link, and, where the system
+ * says, owned by this user with mode 0700, so no one else can put anything in it.
+ */
+function privateTargetProblem(folder) {
+    try {
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+    }
+    catch (error) {
+        return `ACCOUNT TARGET: ${folder} can't be made: ${error.message}`;
+    }
+    const found = lstatSync(folder, { throwIfNoEntry: false });
+    const fix = "remove it, so the account makes it again, or set CARGO_TARGET_DIR to a folder for the account's builds";
+    if (found === undefined || found.isSymbolicLink() || !found.isDirectory())
+        return `ACCOUNT TARGET: ${folder} isn't a folder of its own (a link, or not a folder): ${fix}`;
+    const uid = process.getuid?.();
+    if (uid !== undefined && found.uid !== uid)
+        return `ACCOUNT TARGET: ${folder} belongs to another user (uid ${found.uid}): ${fix}`;
+    if (uid !== undefined && (found.mode & 0o777) !== 0o700)
+        return `ACCOUNT TARGET: ${folder} has mode ${(found.mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
+    return undefined;
+}
+function accountTargetPlace(crate, _metadata) {
     const project = projectRootOf(crate);
-    const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
     // A relative CARGO_TARGET_DIR is taken from the crate, as cargo run there takes it, so the account's builds of the
     // crate and of its copies, which run in other folders, share one folder.
-    if (process.env.CARGO_TARGET_DIR)
+    if (process.env.CARGO_TARGET_DIR) {
+        const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
         return { target: join(resolve(crate, process.env.CARGO_TARGET_DIR), "pdd-kit-account", checkout) };
-    const root = realPath(project);
-    const candidates = [...new Set([...metadata.workspace_root === undefined ? [] : [join(metadata.workspace_root, "target")], join(resolve(crate), "target")])];
-    // Each folder the account builds and cleans in, where it really is: inside the checkout, below a folder named
-    // `target`, which the source scans, the build copies and resolveFile read as build output.
-    const usable = (folder) => accountFolders(checkout).every(name => buildOutputOf(join(folder, "pdd-kit-account", name), root));
-    const inside = candidates.find(usable);
-    if (inside !== undefined)
-        return { target: join(inside, "pdd-kit-account", checkout) };
-    const first = join(candidates[0], "pdd-kit-account");
-    return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${first}/${checkout} and those beside it, aren't all inside the checkout ${project} below a folder named target where they really are, with links followed (${physicalPath(join(first, checkout)) ?? "a link there leads nowhere"}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
-}
-/**
- * Whether `path` really is build output of the checkout at `root` (a real path): with its links followed, it is inside
- * `root`, below a folder named `target` there. A link on the way that can't be followed is never.
- */
-function buildOutputOf(path, root) {
-    const physical = physicalPath(path);
-    return physical !== undefined && physical !== root && under(physical, [root]) && relative(root, physical).split(sep).includes("target");
-}
-/**
- * Where `path` really is: its nearest part that exists (a link among them, even one that leads nowhere), with its links
- * followed (see realPathAsStored), and the rest of `path` as written below it; undefined when a link there can't be
- * followed.
- */
-function physicalPath(path) {
-    const rest = [];
-    let at = resolve(path);
-    for (; dirname(at) !== at; at = dirname(at)) {
-        try {
-            lstatSync(at);
-            break;
-        }
-        catch {
-            rest.unshift(basename(at));
-        }
     }
-    try {
-        return join(realPathAsStored(at), ...rest);
+    const target = join(accountTargetsHome(), createHash("sha256").update(realPath(project)).digest("hex"));
+    for (const folder of accountFolders(target)) {
+        const problem = privateTargetProblem(folder);
+        if (problem !== undefined)
+            return { problem };
     }
-    catch {
-        return undefined;
-    }
+    return { target };
 }
 /** The name a Cargo target's crate has in paths, `web_frontend` for the target `web-frontend`. */
 const crateNameOf = (target) => target.replace(/-/g, "_");
@@ -9249,17 +9255,12 @@ async function trustedExterns(packageName, flags, run, metadata, root, names, ed
  * package, would then compile only to print its expansion, leaving the binary nothing to link; and a newer time on the
  * binary's file isn't enough where Cargo checks sources by their content.
  *
- * `target` is checked, before the account builds in it, to be build output inside the checkout where it really is. Below
- * it, Cargo lays out plain folders, so a link on the way to a fingerprint folder isn't Cargo's. Every fingerprint
- * folder that names the binary is walked before any is removed: when one is reached through a link, nothing is
- * removed, and the problem says where the link is. Each is then moved aside within its own folder and removed only
- * while what moved is the very folder the walk checked, by device and number; a folder swapped in on the way since
- * moves instead, is put back, and nothing is removed. The removal of the folder moved aside is by path, as Cargo's own
- * writes there are.
+ * `target` is the account's own: in pdd-kit's per-user state, private to this user (see accountTarget), or in the
+ * operator's CARGO_TARGET_DIR, never under a name the checkout controls. Below it, Cargo lays out plain folders, so a
+ * link on the way to a fingerprint folder isn't Cargo's. Every fingerprint folder that names the binary is walked
+ * before any is removed: when one is reached through a link, nothing is removed, and the problem says where it is.
  */
 async function forgetBinary(target, packageName, binary) {
-    const cannot = `the binary ${binary} can't be compiled again for its expansion`;
-    // Each fingerprint folder that names the binary, with the folder the walk checked: its device and number.
     const fingerprints = [];
     for (const profile of await readdir(target).catch(() => [])) {
         for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {
@@ -9269,28 +9270,13 @@ async function forgetBinary(target, packageName, binary) {
                     continue;
                 const link = linkBelow(target, dir);
                 if (link !== undefined)
-                    return `${cannot}: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
-                const { dev, ino } = await lstat(dir, { bigint: true });
-                fingerprints.push({ dir, checked: { dev, ino } });
+                    return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
+                fingerprints.push(dir);
             }
         }
     }
-    // Each is moved, in its own folder, to a name of its own, and removed there only while what moved is the folder the
-    // walk checked: a folder swapped in on the way since moves instead, is put back, and nothing is removed.
-    const parked = await Promise.all(fingerprints.map(async ({ dir, checked }) => {
-        const away = join(dirname(dir), `.${basename(dir)}.pdd-kit-forget-${randomBytes(6).toString("hex")}`);
-        await rename(dir, away);
-        const moved = await lstat(away, { bigint: true }).catch(() => undefined);
-        return { dir, away, same: moved?.isDirectory() === true && moved.dev === checked.dev && moved.ino === checked.ino };
-    }));
-    const changed = parked.find(entry => !entry.same);
-    if (changed !== undefined) {
-        for (const { dir, away } of parked)
-            await rename(away, dir).catch(() => undefined);
-        return `${cannot}: its Cargo fingerprint, ${changed.dir}, changed between its check and its removal, so nothing was removed`;
-    }
-    for (const { away } of parked)
-        await rm(away, { recursive: true, force: true });
+    for (const dir of fingerprints)
+        await rm(dir, { recursive: true, force: true });
     return undefined;
 }
 /**
@@ -11640,7 +11626,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, accountTargetsHome, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
 })();
 
 const verusGateModule = module_backends_verus_account;
