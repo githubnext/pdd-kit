@@ -1,17 +1,17 @@
-import { pinnedTools, temporary } from "./support/hermetic.ts";
+import { temporary } from "./support/hermetic.ts";
 import { fakeLscPackage } from "./support/lemmascript-project.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { lscPin } from "../src/backends/lemmascript/pins.ts";
 import { verusBundleName } from "../src/backends/verus/account.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
-import { pddKitBinDirectory } from "../src/session.ts";
+import { pddKitBinDirectory, pinnedLscDirectory } from "../src/session.ts";
 
 const pddKit = fileURLToPath(new URL("../bin/pdd-kit.mjs", import.meta.url));
 const posix = process.platform === "win32" ? "the sh lines run in a POSIX shell" : false;
@@ -117,34 +117,152 @@ test("a call it can't read still exits 0, for a session hook, with a note on std
   }
 });
 
-test("the sh lines put the pinned lsc on PATH when pdd-kit takes its install, so the skills' bare lsc runs it; a lemmascript it doesn't take stays off PATH with a note on stderr, and no lemmascript at all says nothing", { skip: posix }, async t => {
+
+/** A stand-in for the pinned lsc that prints its arguments as JSON and exits 3 when one is `fail`. */
+const echoLsc = "console.log(JSON.stringify(process.argv.slice(2))); process.exitCode = process.argv.includes(\"fail\") ? 3 : 0;";
+
+/** The PATH folders and PDD_KIT_LSC_HOME a POSIX shell has after it runs `lines`. */
+function sourcedLsc(lines: string): { PATH: string[]; lscHome: string } {
+  const result = spawnSync("/bin/sh", ["-c", `${lines}printf '%s\\n%s' "$PATH" "\${PDD_KIT_LSC_HOME-unset}"`], { env: { PATH: "/usr/bin:/bin" }, encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  const [PATH = "", lscHome = ""] = result.stdout.split("\n");
+  return { PATH: PATH.split(":"), lscHome };
+}
+
+/** Runs `command` in sh after `lines`, as an agent's shell does, with node, /usr/bin and /bin after them on PATH. */
+function inSession(lines: string, command: string, env: NodeJS.ProcessEnv, cwd: string) {
+  const result = spawnSync("/bin/sh", ["-c", `${lines}${command}`], { cwd, env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, ...env }, encoding: "utf8" });
+  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+test("tool env puts PDD Kit's lsc launcher on PATH, never the install's node_modules/.bin, and names the lemmascript folder it checked in PDD_KIT_LSC_HOME; a bare lsc then runs the pinned entry with each argument as given and its exit code", { skip: posix }, async t => {
   const folders = scratch(t);
-  const programs = join(folders.tools, "lemmascript", lscPin.version, "node_modules", ".bin");
   // No lemmascript in the tools folder: nothing about it, as for a person who doesn't use LemmaScript.
   const none = toolEnv([], folders);
   assert.equal(none.code, 0, none.stderr);
   assert.equal(none.stderr, "");
-  assert.ok(!sourced(none.stdout, "/usr/bin:/bin").PATH.split(":").includes(programs));
-  // An install pdd-kit takes: its programs folder goes first on PATH, before pdd-kit, and `lsc` runs the pinned package.
-  await fakeLscPackage(folders.tools, "console.log(`pinned lsc ${process.argv.slice(2).join(\" \")}`);");
+  assert.deepEqual(sourcedLsc(none.stdout), { PATH: [pddKitBinDirectory, "/usr/bin", "/bin"], lscHome: "unset" });
+  await fakeLscPackage(folders.tools, echoLsc);
   const taken = toolEnv([], folders);
   assert.equal(taken.code, 0, taken.stderr);
   assert.equal(taken.stderr, "");
-  assert.deepEqual(sourced(taken.stdout, "/usr/bin:/bin").PATH.split(":"), [programs, pddKitBinDirectory, "/usr/bin", "/bin"]);
-  const ran = spawnSync("/bin/sh", ["-c", `${taken.stdout}lsc gen --backend=lean src/a.ts`], { env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }, encoding: "utf8" });
-  assert.equal(ran.status, 0, ran.stderr);
-  assert.equal(ran.stdout, "pinned lsc gen --backend=lean src/a.ts\n");
-  // One pdd-kit doesn't take (another version in the package): lsc stays off PATH, and stderr says why and how to install it.
-  writeFileSync(join(folders.tools, "lemmascript", lscPin.version, "node_modules", "lemmascript", "package.json"), JSON.stringify({ name: "lemmascript", version: "0.0.1", bin: { lsc: "tools/dist/lsc.js" } }));
-  const refused = toolEnv([], folders);
-  assert.equal(refused.code, 0);
-  assert.ok(!sourced(refused.stdout, "/usr/bin:/bin").PATH.split(":").includes(programs), refused.stdout);
-  assert.match(refused.stderr, /^pdd-kit tool env leaves lsc off PATH: lemmascript \S+ isn't installed as PDD Kit installs it in .*Install it there with the command PDD Kit's LemmaScript knowledge prints/);
-  assert.equal(refused.stderr.split("\n").filter(Boolean).length, 1, refused.stderr);
+  assert.deepEqual(sourcedLsc(taken.stdout), { PATH: [pinnedLscDirectory, pddKitBinDirectory, "/usr/bin", "/bin"], lscHome: realpathSync.native(join(folders.tools, "lemmascript", lscPin.version)) });
+  const env = { HOME: folders.home, PDD_KIT_TOOLS_HOME: folders.tools };
+  const ran = inSession(taken.stdout, `lsc gen 'a b' 'c"d' ''`, env, folders.project);
+  assert.deepEqual([ran.code, ran.stdout, ran.stderr], [0, `${JSON.stringify(["gen", "a b", 'c"d', ""])}\n`, ""]);
+  assert.equal(inSession(taken.stdout, "lsc fail", env, folders.project).code, 3);
 });
 
-test("the pinned lsc's programs folder, which a session puts on PATH, holds lsc and no TypeScript compiler, npm or Node of its own to stand in for a project's", { skip: existsSync(join(pinnedTools, "lemmascript", lscPin.version, "node_modules", ".bin")) ? false : `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}` }, () => {
-  const programs = readdirSync(join(pinnedTools, "lemmascript", lscPin.version, "node_modules", ".bin")).map(name => name.replace(/\.(?:cmd|ps1)$/i, ""));
-  assert.ok(programs.includes("lsc"), programs.join(", "));
-  for (const shadow of ["tsc", "tsserver", "node", "npm", "npx", "ts-node", "tsx"]) assert.ok(!programs.includes(shadow), `${shadow} is in the pinned lsc's programs: ${programs.join(", ")}`);
+test("tool env leaves lsc off PATH, sets no PDD_KIT_LSC_HOME and says why in one line on stderr, for a relative PDD_KIT_TOOLS_HOME, another version, a lemmascript folder that links out of the tools folder, and a tools folder inside the session's folder or the Git checkout of a folder below it", { skip: posix }, async t => {
+  const refusals: [string, (folders: ReturnType<typeof scratch>) => Promise<{ folders: ReturnType<typeof scratch>; extra?: NodeJS.ProcessEnv }>, RegExp][] = [
+    ["a relative PDD_KIT_TOOLS_HOME", async folders => {
+      await fakeLscPackage(folders.tools, echoLsc);
+      return { folders, extra: { PDD_KIT_TOOLS_HOME: relative(folders.project, folders.tools) } };
+    }, /^PDD_KIT_TOOLS_HOME is \.\.\/Ada's tools, a relative path/],
+    ["another version", async folders => {
+      await fakeLscPackage(folders.tools, echoLsc);
+      writeFileSync(join(folders.tools, "lemmascript", lscPin.version, "node_modules", "lemmascript", "package.json"), JSON.stringify({ name: "lemmascript", version: "0.0.1", bin: { lsc: "tools/dist/lsc.js" } }));
+      return { folders };
+    }, /^lemmascript \S+ isn't installed as PDD Kit installs it in .*Install it there with the command PDD Kit's LemmaScript knowledge prints$/],
+    ["a lemmascript folder that links out of the tools folder", async folders => {
+      const elsewhere = join(folders.root, "elsewhere");
+      await fakeLscPackage(elsewhere, echoLsc);
+      mkdirSync(join(folders.tools, "lemmascript"));
+      symlinkSync(join(elsewhere, "lemmascript", lscPin.version), join(folders.tools, "lemmascript", lscPin.version));
+      return { folders };
+    }, /, outside the tools folder /],
+    ["a tools folder inside the session's folder", async folders => {
+      const tools = join(folders.project, "tools");
+      await fakeLscPackage(tools, echoLsc);
+      return { folders: { ...folders, tools } };
+    }, /is inside .*project, the folder lsc would run in, and a repository's files never run as lsc/],
+    ["a tools folder inside the Git checkout of a folder below it", async folders => {
+      const tools = join(folders.project, "tools");
+      await fakeLscPackage(tools, echoLsc);
+      mkdirSync(join(folders.project, ".git"));
+      const below = join(folders.project, "src", "deeper");
+      mkdirSync(below, { recursive: true });
+      return { folders: { ...folders, tools, project: below } };
+    }, /is inside .*project, the Git checkout of the folder lsc would run in/],
+  ];
+  for (const [name, arrange, why] of refusals) {
+    const { folders, extra } = await arrange(scratch(t));
+    const refused = toolEnv([], folders, extra);
+    assert.equal(refused.code, 0, name);
+    assert.deepEqual(sourcedLsc(refused.stdout), { PATH: [pddKitBinDirectory, "/usr/bin", "/bin"], lscHome: "unset" }, name);
+    const lines = refused.stderr.split("\n").filter(Boolean);
+    assert.equal(lines.length, 1, `${name}: ${refused.stderr}`);
+    assert.ok(lines[0]!.startsWith("pdd-kit tool env leaves lsc off PATH: "), `${name}: ${lines[0]}`);
+    assert.match(lines[0]!.slice("pdd-kit tool env leaves lsc off PATH: ".length), why, name);
+  }
+});
+
+test("a session in the home folder, even one that is a Git checkout, still gets lsc from the default tools folder in it: the home folder is no repository's", { skip: posix }, async t => {
+  const folders = scratch(t);
+  mkdirSync(join(folders.home, ".git"));
+  await fakeLscPackage(join(folders.home, ".pdd-kit", "tools"), echoLsc);
+  const taken = toolEnv([], { ...folders, project: folders.home }, { PDD_KIT_TOOLS_HOME: "" });
+  assert.equal(taken.stderr, "");
+  assert.deepEqual(sourcedLsc(taken.stdout).PATH, [pinnedLscDirectory, pddKitBinDirectory, "/usr/bin", "/bin"]);
+});
+
+test("PDD Kit's lsc runs no lsc, and exits 1 with one line on stderr, in a shell that never loaded tool env's lines, after the tools folder changed, after the install broke, or with a relative PDD_KIT_TOOLS_HOME", { skip: posix }, async t => {
+  const folders = scratch(t);
+  await fakeLscPackage(folders.tools, echoLsc);
+  const lines = toolEnv([], folders).stdout;
+  const other = join(folders.root, "other tools");
+  await fakeLscPackage(other, echoLsc);
+  const env = { HOME: folders.home, PDD_KIT_TOOLS_HOME: folders.tools };
+  const cases: [string, string, NodeJS.ProcessEnv, RegExp][] = [
+    ["no tool env lines", `PATH='${pinnedLscDirectory}':"$PATH"; lsc version`, env, /PDD_KIT_LSC_HOME isn't set/],
+    ["another tools folder", `${lines}lsc version`, { ...env, PDD_KIT_TOOLS_HOME: other }, /this session's lsc is the one in .*, but the tools folder now leads to .*other tools/],
+    ["a relative PDD_KIT_TOOLS_HOME", `${lines}lsc version`, { ...env, PDD_KIT_TOOLS_HOME: relative(folders.project, folders.tools) }, /a relative path/],
+  ];
+  for (const [name, command, caseEnv, why] of cases) {
+    const ran = inSession("", command, caseEnv, folders.project);
+    assert.equal(ran.code, 1, `${name}: ${ran.stdout}${ran.stderr}`);
+    assert.equal(ran.stdout, "", name);
+    assert.equal(ran.stderr.split("\n").filter(Boolean).length, 1, `${name}: ${ran.stderr}`);
+    assert.match(ran.stderr, /^lsc: PDD Kit runs no lsc here: /, name);
+    assert.match(ran.stderr, why, name);
+  }
+  writeFileSync(join(folders.tools, "lemmascript", lscPin.version, "node_modules", "lemmascript", "package.json"), JSON.stringify({ name: "lemmascript", version: "0.0.1", bin: { lsc: "tools/dist/lsc.js" } }));
+  const broken = inSession(lines, "lsc version", env, folders.project);
+  assert.deepEqual([broken.code, broken.stdout], [1, ""]);
+  assert.match(broken.stderr, /^lsc: PDD Kit runs no lsc here: lemmascript \S+ isn't installed as PDD Kit installs it in /);
+});
+
+test("the launcher folder a session puts on PATH holds PDD Kit's lsc launchers and nothing else", () => {
+  assert.deepEqual(readdirSync(pinnedLscDirectory).sort(), ["lsc", "lsc.cmd", "lsc.mjs", "lsc.ps1"]);
+});
+
+test("cmd runs PDD Kit's lsc.cmd, found through PATHEXT, with an argument that holds spaces passed through as one", { skip: process.platform === "win32" ? false : "cmd runs on Windows" }, async t => {
+  const folders = scratch(t);
+  await fakeLscPackage(folders.tools, echoLsc);
+  // Windows names the variable Path: the one PATH below stands for it, with no second spelling beside it.
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"));
+  const env = { ...inherited, USERPROFILE: folders.home, HOME: folders.home, PDD_KIT_TOOLS_HOME: folders.tools, PDD_KIT_LSC_HOME: realpathSync.native(join(folders.tools, "lemmascript", lscPin.version)), PATH: [pinnedLscDirectory, dirname(process.execPath), join(process.env.SystemRoot ?? "C:\\Windows", "System32")].join(delimiter) };
+  const ran = spawnSync("cmd.exe", ["/d", "/s", "/c", '"lsc gen "a b" c"'], { cwd: folders.project, env, encoding: "utf8", windowsVerbatimArguments: true });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.equal(ran.stdout.trim(), JSON.stringify(["gen", "a b", "c"]));
+});
+
+test("PowerShell runs PDD Kit's lsc from the lines tool env writes for it, with each argument as given", { skip: pwsh }, async t => {
+  const folders = scratch(t);
+  await fakeLscPackage(folders.tools, echoLsc);
+  const { code, stdout, stderr } = toolEnv(["--shell", "powershell"], folders);
+  assert.equal(code, 0, stderr);
+  const script = `$ErrorActionPreference = 'Stop'\n$env:PATH = '${dirname(process.execPath).replaceAll("'", "''")}' + [IO.Path]::PathSeparator + $env:PATH\n${stdout}lsc gen 'a b' 'c"d'\nexit $LASTEXITCODE`;
+  const ran = spawnSync("pwsh", ["-NoProfile", "-NonInteractive", "-Command", script], { cwd: folders.project, env: { ...process.env, HOME: folders.home, USERPROFILE: folders.home, PDD_KIT_TOOLS_HOME: folders.tools }, encoding: "utf8" });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.equal(ran.stdout.trim(), JSON.stringify(["gen", "a b", 'c"d']));
+});
+
+test("npm packs PDD Kit's lsc launchers into the core package, the sh ones executable", () => {
+  const npm = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: fileURLToPath(new URL("..", import.meta.url)), encoding: "utf8", shell: process.platform === "win32" });
+  assert.equal(npm.status, 0, npm.stderr);
+  const [packed] = JSON.parse(npm.stdout) as [{ files: { path: string; mode: number }[] }];
+  const launchers = packed.files.filter(file => file.path.startsWith("bin/pinned-lsc/")).map(file => [file.path, file.mode]);
+  assert.deepEqual(launchers.map(([path]) => path).sort(), ["bin/pinned-lsc/lsc", "bin/pinned-lsc/lsc.cmd", "bin/pinned-lsc/lsc.mjs", "bin/pinned-lsc/lsc.ps1"]);
+  if (process.platform !== "win32") for (const [path, mode] of launchers) if (!String(path).endsWith(".cmd") && !String(path).endsWith(".ps1")) assert.ok(Number(mode) & 0o111, `${path} is executable`);
 });
