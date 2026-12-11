@@ -97,6 +97,15 @@ test("supports() takes C# palcs translates, warnings and all, and refuses what i
     assert.ok(!none.ok && none.fallback === undefined && /names no \.cs file/.test(none.reasons.join()));
 });
 
+test("a palcs diagnostic is quoted with each C0 or C1 control in its id or text written as \\u{…}, and its file through printedPath", { skip: skipOnWindows }, async t => {
+    const { project } = await fakes(t);
+    const refused = await csFile(project, "src/S\u001b[2Jvc.cs", "using System.Linq;\n", { diagnostics: [{ severity: "error", code: "PALCS0622\u0007", message: "general LINQ\u001b[2J can't be translated\u009b31m", line: 1 }] });
+    const fallback = await resolveBackend(unit("Svc", refused), {}, undefined, signal());
+    assert.ok(fallback.backend === null);
+    assert.match(fallback.why, /palcs refuses it: PALCS0622\\u\{7\} "src\/S\\u001b\[2Jvc\.cs":1: general LINQ\\u\{1b\}\[2J can't be translated\\u\{9b\}31m/);
+    assert.doesNotMatch(fallback.why, /[\u0000-\u001f\u0080-\u009f]/);
+});
+
 test("a palcs that isn't built at the pinned commit is installed with pdd-setup's own commands first; one that can't be installed stops resolution instead of sending the unit elsewhere", { skip: skipOnWindows }, async t => {
     const { project, home } = await fakes(t);
     await offlineWithNoTools(t);
@@ -396,6 +405,15 @@ test("the C# scan ends a line at \\r\\n and at a lone \\r as at \\n, as the trus
         assert.deepEqual(markers.map(marker => [marker.line, marker.text]), [[2, "#if PAL"], [2, "#if PAL"], [3, "[Admit] void F() {}"]], JSON.stringify(newline));
         assert.ok(markers.some(marker => marker.line === 2 && marker.marker.startsWith("a preprocessor conditional")), JSON.stringify(newline));
     }
+});
+
+test("pdd-kit tool pulse-csharp report prints a palcs diagnostic's severity with each C0 or C1 control in it written as \\u{…}", { skip: skipOnWindows }, async t => {
+    const { project } = await fakes(t);
+    const file = await csFile(project, "src/Inc.cs", incCs, { modules: [module("Counter_Inc")], diagnostics: [{ severity: "warning\u001b[2J\u009b31m", code: "PALCS0900", message: "[Admit] assumes the contract", line: 4 }] });
+    const out: string[] = [];
+    assert.equal(await runTool("pulse-csharp", "report", [file], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
+    assert.match(out.join(""), /palcs diagnostics:\n {2}WARNING\\u\{1b\}\[2J\\u\{9b\}31M PALCS0900 src\/Inc\.cs:4: \[Admit\] assumes the contract/);
+    assert.doesNotMatch(out.join(""), /[\u0000-\u0009\u000b-\u001f\u0080-\u009f]/);
 });
 
 test("pdd-kit tool pulse-csharp report prints palcs's diagnostics, F*'s messages and the markers in the C#", { skip: skipOnWindows }, async t => {

@@ -46,7 +46,7 @@ import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
-import { printedPath } from "../../workflows/lib/printed-path.ts";
+import { printedPath, printedTail, printedText } from "../../workflows/lib/printed-path.ts";
 
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 export const trustedAttributes: readonly string[] = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
@@ -527,7 +527,7 @@ export async function releaseBuild(files: readonly string[], root: string, proje
   }
   const sdk = await projectSdk(dotnet, dirname(csproj));
   const evaluated = await runIn([dotnet, "msbuild", csproj, "-t:AddImplicitDefineConstants", "-getProperty:DefineConstants", "-getProperty:CheckForOverflowUnderflow", "-getProperty:LangVersion", "-getItem:Compile", "-getItem:Using", "-p:Configuration=Release", "-nologo"], dirname(csproj));
-  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
   try {
     const value = JSON.parse(evaluated.stdout) as { Properties?: Record<string, string>; Items?: Record<string, { Identity?: string; FullPath?: string; Alias?: string; Static?: string }[]> };
     const usings = (value.Items?.Using ?? []).map(item => `global using ${item.Static === "true" ? "static " : ""}${item.Alias ? `${item.Alias} = ` : ""}global::${item.Identity};`);
@@ -596,7 +596,7 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
     await writeFile(join(project, "Program.cs"), markersProgram);
     await writeFile(join(project, "global.json"), globalJson);
     const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
-    if (built.code !== 0) return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
+    if (built.code !== 0) return `the program that reads palcs's compilation doesn't build against ${bin}: ${printedTail((built.stdout + built.stderr).trim().split("\n").slice(-5).join(" "))}`;
     read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
       ...dotnetEnv(dotnet),
       PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
@@ -604,14 +604,14 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
   } finally {
     await rm(project, { recursive: true, force: true });
   }
-  if (read.code !== 0) return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
+  if (read.code !== 0) return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${printedTail(read.stderr.trim().split("\n").slice(-3).join(" "))}`;
   const markers: Marker[] = [];
   for (const line of read.stdout.split("\n").filter(Boolean)) {
     try {
       const value = JSON.parse(line) as Marker;
       markers.push({ ...value, file: resolve(cwd, value.file) });
     } catch {
-      return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
+      return `the program that reads palcs's compilation printed a line that isn't JSON: ${printedTail(line.slice(0, 200))}`;
     }
   }
   return markers;
@@ -691,12 +691,12 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
       entries = JSON.parse(diagnostics);
       if (!Array.isArray(entries)) throw new Error("not a list");
     } catch (error) {
-      lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`));
+      lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${printedText(error instanceof Error ? error.message : String(error))}`));
     }
     for (const entry of entries) {
       const at = `${show(resolve(root, entry.file ?? ""))}:${(entry.range?.start?.line ?? -1) + 1}`;
-      if (entry.code === "PALCS0900" || entry.code === "PALCS0902") fail(`ASSUMPTION ${entry.code} ${at}  ${entry.message ?? ""}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
-      else if (entry.severity === "error") fail(`PALCS      ${entry.code ?? "?"} ${at}  ${entry.message ?? ""}`);
+      if (entry.code === "PALCS0900" || entry.code === "PALCS0902") fail(`ASSUMPTION ${entry.code} ${at}  ${printedText(entry.message ?? "")}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
+      else if (entry.severity === "error") fail(`PALCS      ${printedText(entry.code ?? "?")} ${at}  ${printedText(entry.message ?? "")}`);
     }
   }
 
@@ -706,25 +706,25 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
   for (const name of modules) {
     const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
     let clean = messages !== undefined;
-    if (messages === undefined) lines.push(ledger.incomplete(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`));
+    if (messages === undefined) lines.push(ledger.incomplete(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`));
     else {
       const before = lines.length;
-      const read = ledger.records(readFStarOutput(messages), `${name}.messages`, lines);
+      const read = ledger.records(readFStarOutput(messages), printedPath(`${name}.messages`), lines);
       if (lines.length > before) clean = false;
       const issues = read.flatMap(record => record.kind === "issue" ? [record.issue] : []);
       const errorsReported = Math.max(0, ...read.flatMap(record => record.kind === "errors" ? [record.count] : []));
       // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
-      if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) { clean = false; fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); }
+      if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) { clean = false; fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); }
       for (const issue of issues) {
-        const at = `${basename(issue.file ?? name)}:${issue.line}`;
-        if (issue.level === "Error") { clean = false; fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${issue.text.slice(0, 300)}`); }
-        else if (issue.number === escapeReport || issue.number === tacticAdmit) { clean = false; fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${issue.text.slice(0, 300)}`); }
+        const at = `${printedPath(basename(issue.file ?? name))}:${issue.line}`;
+        if (issue.level === "Error") { clean = false; fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${printedText(issue.text.slice(0, 300))}`); }
+        else if (issue.number === escapeReport || issue.number === tacticAdmit) { clean = false; fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${printedText(issue.text.slice(0, 300))}`); }
       }
       if (clean) for (const record of read) if (record.kind === "verified" && !record.iface && `${record.module}.fst` === name) verified.add(record.module);
     }
     const escapes = scanFStarSource(await readFile(join(out, name), "utf8"));
     if (escapes.length) verified.delete(name.replace(/\.fsti?$/, ""));
-    for (const marker of escapes) fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+    for (const marker of escapes) fail(`ESCAPE     generated ${printedPath(name)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
   }
   // What palcs records of the C# each construct came from, read whole; matched to the members below.
   const ranges = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);
@@ -803,7 +803,7 @@ export async function csharpProjectFiles(csproj: string, cwd: string): Promise<s
   const project = resolve(cwd, csproj);
   // From the project's own folder, as releaseBuild evaluates it: the SDK its own global.json selects.
   const evaluated = await runIn([dotnet, "msbuild", project, "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], dirname(project));
-  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
   try {
     const items = (JSON.parse(evaluated.stdout) as { Items?: Record<string, { Identity?: string; FullPath?: string; HintPath?: string }[]> }).Items ?? {};
     const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];

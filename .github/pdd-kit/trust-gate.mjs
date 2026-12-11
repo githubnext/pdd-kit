@@ -746,7 +746,14 @@ function printedPath(path) {
  * left as it is: it starts no sequence, and JSON.stringify, which names a character a reader refuses, leaves it so too.
  */
 const printedText = (text) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
-return { printedPath, printedText };
+/**
+ * The tail of what a tool wrote, as a refusal, an account or a message prints it: its line breaks (a line feed, or a
+ * carriage return right before one, as Windows ends a line) and tabs as they are, so a compiler's lines stay lines, and
+ * every other C0 or C1 control as `\u{…}`, as printedText writes it, since a terminal acts on it (ESC and U+009B start a
+ * sequence, any other carriage return writes over a line). DEL is left as it is, as printedText leaves it.
+ */
+const printedTail = (text) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u0080-\u009f]|\r(?!\n)/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+return { printedPath, printedText, printedTail };
 })();
 
 // workflows/lib/repository-paths.ts
@@ -3464,6 +3471,7 @@ return { placeLines, spotWholeReading, spotBlankLeftOut, spotHeaderAfterCommandU
 
 // readers/lean-commands.ts
 const module_readers_lean_commands = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * A reader of what the LemmaScript trust account's reading of a Lean file, command by command, prints (`commandsProgram`,
  * run with `lean --run`): one JSON object a line. The first gives the file's header: the byte after its last token, each
@@ -3521,7 +3529,8 @@ function readLeanCommands(stdout) {
         }),
         count: placed.count < 0 ? undefined : at(placed.count).commands,
         error: error === undefined ? undefined : { line: error.line, text: error.text },
-        unread: placed.unread.map(index => texts[index]),
+        // A line the reading can't place is Lean's own text, which a refusal quotes, so each control in it is written as \u{…}.
+        unread: placed.unread.map(index => printedText(texts[index])),
     };
 }
 return { readLeanCommands };
@@ -4881,8 +4890,10 @@ const module_readers_lsc_gen = (() => {
  * lsc's own `Generated: <path>` lines, and the capture's lines, each starting with the run's nonce, then JSON, either
  * `{ "path", "bytes" }`, a file lsc wrote, its bytes in base64, or `{ "denied" }`, a change the capture refused, by the
  * way's name; on standard error, Node.js's permission model's refusal, `ERR_ACCESS_DENIED` with the permission it names.
- * Every other line is lsc's own message, for lsc's own readers. A nonce line that isn't one of those is unread.
+ * Every other line is lsc's own message, for lsc's own readers. A nonce line that isn't one of those is unread, its text
+ * written through printedText.
  */
+const { printedText } = module_workflows_lib_printed_path;
 /** What a captured `lsc gen` printed, read whole: each record in the order printed, and each capture line not read. */
 function readLscGen(stdout, stderr, nonce) {
     const records = [];
@@ -4907,7 +4918,7 @@ function readLscGen(stdout, stderr, nonce) {
             records.push({ kind: "wrote", path: told.path, bytes: Buffer.from(told.bytes, "base64") });
         }
         else
-            unread.push(`"${text.slice(0, 80)}" isn't a file lsc wrote or a change the capture refused`);
+            unread.push(`"${printedText(text.slice(0, 80))}" isn't a file lsc wrote or a change the capture refused`);
     }
     // Node.js prints an uncaught error's code and properties; its permission model names what it refused.
     if (/\bERR_ACCESS_DENIED\b/.test(stderr)) {
@@ -5155,16 +5166,17 @@ const module_backends_lemmascript_lsc_gen = (() => {
  * trust gate, one file, carries it.
  */
 const { readLscGen } = module_readers_lsc_gen;
+const { printedTail } = module_workflows_lib_printed_path;
 const { realPathAsStored } = module_workflows_lib_repository_paths;
 const { markedTexts, reasonOf } = module_backends_lemmascript_drift_rules;
 const { lscPin } = module_backends_lemmascript_pins;
 /** `lsc`'s own message for a failed run: the `ERROR:` lines it printed, which are what a refused construct says. */
 function lscReason(stderr, stdout, fallback) {
-    return reasonOf(markedTexts(`${stderr}\n${stdout}`.split("\n"), "ERROR:"), fallback);
+    return reasonOf(markedTexts(`${stderr}\n${stdout}`.split("\n"), "ERROR:").map(printedTail), fallback);
 }
 /** The text of each `WARNING:` line in what `lsc` printed. lsc prints its soundness warnings, such as `===` on non-primitive operands, to standard error and still exits 0. */
 function lscWarnings(stderr, stdout) {
-    return markedTexts(`${stderr}\n${stdout}`.split("\n"), "WARNING:");
+    return markedTexts(`${stderr}\n${stdout}`.split("\n"), "WARNING:").map(printedTail);
 }
 /**
  * The flag for an open that follows no link at its name, where the system has one; Windows hasn't, and the identity
@@ -9316,6 +9328,7 @@ const { lscReason } = module_backends_lemmascript_lsc_gen;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
 const { lscPin } = module_backends_lemmascript_pins;
 const { soundnessProblems } = module_backends_lemmascript_soundness;
+const { printedTail } = module_workflows_lib_printed_path;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
     const file = commandProgram(argv[0], cwd, env ?? process.env);
@@ -10305,7 +10318,7 @@ async function lemmascriptTrust(options) {
         if (lsc === undefined)
             continue;
         const result = await run([process.execPath, lsc, "extract", file], root, env);
-        const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
+        const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${printedTail((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "))}`;
         if (typeof report === "string") {
             lines.push(ledger.incomplete(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes or proves can be read: ${report}`));
             continue;
@@ -10528,7 +10541,7 @@ async function lemmascriptTrust(options) {
             const git = resolveProgram("git");
             const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
             if (listed.code !== 0)
-                fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
+                fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${printedTail(listed.stderr.trim().slice(0, 200))}`);
             for (const importer of listed.stdout.split("\0").filter(Boolean).map(path => resolve(root, path)).filter(path => !isTestFile(path) && !path.split(sep).includes("node_modules"))) {
                 const text = await readFile(importer, "utf8").catch(() => undefined);
                 if (text === undefined)
@@ -10566,7 +10579,7 @@ async function lemmascriptTrust(options) {
         const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
         const parsed = parseLeanAudit(audit.stdout, modules);
         if (audit.code !== 0)
-            failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
+            failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${printedTail((audit.stderr || "").trim().split("\n").slice(-3).join(" "))}`);
         for (const problem of parsed.problems)
             failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
         if (audit.code === 0 && !parsed.problems.length)
@@ -10774,7 +10787,7 @@ async function refuteSpots(options) {
     return { lines, outcome: verified ? "verified" : verdict.justified ? "refuted" : "unattributed" };
 }
 /** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
-const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
+const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, 300);
 /** The last lines a run printed, as one line of an account. */
 const tail = (result) => shown((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "));
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -11746,6 +11759,7 @@ return { piecesFrom, splitPieces, withoutReturn, linesFrom, splitOutput, isJsSpa
 
 // readers/fstar.ts
 const module_readers_fstar = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The reader of what F* prints when it checks a file with `--message_format json`: each issue as the JSON line F* prints
  * for it, and each of F*'s own lines that say what it verified or how many errors it reported. Every other line is
@@ -11809,7 +11823,7 @@ function readFStarOutput(output) {
         else if (read.kind === "errors")
             records.push({ kind: "errors", count: read.count });
         else
-            unread.push(line);
+            unread.push(printedText(line));
     }
     return { records, unread };
 }
@@ -13522,6 +13536,7 @@ return { auditedFStarCommits, lex, blankFStar, namesOf, lineStarts };
 const module_backends_fstar_kit_report = (() => {
 const { readFStarOutput } = module_readers_fstar;
 const { describeReport } = module_readers_fstar_rules;
+const { printedPath, printedText } = module_workflows_lib_printed_path;
 const { lex, lineStarts, namesOf } = module_backends_fstar_kit_fstar_lexer;
 const { hasHiddenChar, isEscapeName, isFenceLine, isHarmlessOption, isIndentedLang, isSolverOverride, lineOf, optionNames } = module_backends_fstar_kit_fstar_scan_rules;
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
@@ -13549,13 +13564,14 @@ function readFStarMessages(output) {
  */
 function describeFStarOutput(output) {
     const read = readFStarOutput(output);
-    const verified = read.records.flatMap(record => record.kind === "verified" ? [{ name: record.module, iface: record.iface }] : []);
+    // F*'s module names, files and texts are its own output, which the report quotes, so each control in them is written as \u{…}.
+    const verified = read.records.flatMap(record => record.kind === "verified" ? [{ name: printedText(record.module), iface: record.iface }] : []);
     const issues = read.records.flatMap(record => record.kind === "issue" ? [issueFacts(record.issue)] : []);
     return describeReport(verified, issues, read.unread.length);
 }
 /** `issue` as the report's rules take it: a number and a file each with whether F* gave one. */
 const issueFacts = (issue) => ({
-    level: issue.level, numbered: issue.number !== undefined, number: issue.number ?? 0, fileKnown: issue.file !== undefined, file: issue.file ?? "", line: issue.line, text: issue.text,
+    level: issue.level, numbered: issue.number !== undefined, number: issue.number ?? 0, fileKnown: issue.file !== undefined, file: issue.file === undefined ? "" : printedPath(issue.file), line: issue.line, text: printedText(issue.text),
 });
 /**
  * The names whose every use is an escape hatch, in F* or Pulse: Prims' `admit`, `magic`, `unsafe_coerce` and `_assume`
@@ -13940,6 +13956,7 @@ return { fileBefore, lastFile, lineBefore, lastLine, readPlaces, rootVerdict, no
 // readers/clang-ast.ts
 const module_readers_clang_ast = (() => {
 const { functionVerdict, nodeVerdict, readPlaces, rootVerdict } = module_readers_clang_ast_rules;
+const { printedText } = module_workflows_lib_printed_path;
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 /** Whether `value` is a place as clang prints one: a byte offset, a column and a token's length. */
 const isPlace = (value) => typeof value.offset === "number" && typeof value.col === "number" && typeof value.tokLen === "number";
@@ -13961,7 +13978,7 @@ function readClangAst(json) {
         root = JSON.parse(json);
     }
     catch (error) {
-        return { records: [], unread: [`it isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+        return { records: [], unread: [`it isn't JSON: ${printedText(error instanceof Error ? error.message : String(error))}`] };
     }
     const rooted = rootVerdict(isObject(root) && root.kind === "TranslationUnitDecl", isObject(root) && Array.isArray(root.inner));
     if (rooted === "not-a-translation-unit")
@@ -13985,7 +14002,7 @@ function readClangAst(json) {
         }
         const verdict = node ? nodeVerdict(isObject(value), isObject(value) && value.inner !== undefined, isObject(value) && Array.isArray(value.inner)) : "read";
         if (verdict === "not-a-node") {
-            unread.push(`a node of its tree is ${JSON.stringify(value)?.slice(0, 80)}, not a declaration, statement or attribute`);
+            unread.push(`a node of its tree is ${printedText(String(JSON.stringify(value)?.slice(0, 80)))}, not a declaration, statement or attribute`);
             continue;
         }
         if (!isObject(value))
@@ -14000,7 +14017,7 @@ function readClangAst(json) {
         if (node && value.kind === "FunctionDecl")
             functions.push(value);
         if (verdict === "children-not-listed")
-            unread.push(`a ${String(value.kind)} node's children aren't a list`);
+            unread.push(`a ${printedText(String(value.kind))} node's children aren't a list`);
         const children = Object.entries(value);
         for (let index = children.length - 1; index >= 0; index--)
             stack.push({ value: children[index][1], node: children[index][0] === "inner" && Array.isArray(children[index][1]) });
@@ -14021,15 +14038,15 @@ function readClangAst(json) {
         if (verdict === "left-out")
             continue;
         if (verdict === "no-id-or-name") {
-            unread.push(`${shown} has no id or name`);
+            unread.push(`${printedText(shown)} has no id or name`);
             continue;
         }
         if (verdict === "bad-earlier") {
-            unread.push(`${name} names its earlier declaration in no way clang does`);
+            unread.push(`${printedText(name)} names its earlier declaration in no way clang does`);
             continue;
         }
         if (verdict === "no-start") {
-            unread.push(`${name} (${id}) starts at no place in a file`);
+            unread.push(`${printedText(name)} (${printedText(id)}) starts at no place in a file`);
             continue;
         }
         // functionVerdict gives "record" only to a declaration with an id, a name and a start: its proved contract.
@@ -14234,6 +14251,7 @@ return { isBlank, nameSpan, ruleNames, unescapeName, spotWindowsPathKept, spotPl
 // readers/depfile.ts
 const module_readers_depfile = (() => {
 const { ruleNames, unescapeName } = module_readers_depfile_names;
+const { printedText } = module_workflows_lib_printed_path;
 /** Where a line's targets end: the first colon no backslash escapes with a blank or the line's end after it, so a drive letter's (`C:\`) never ends them. */
 const separator = /(?<!\\):(?:\s|$)/;
 /**
@@ -14251,12 +14269,12 @@ function readDepfile(dependencies, cwd) {
     const unread = [];
     const lines = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).filter(line => line.trim());
     const rules = lines.filter(line => separator.test(line));
-    unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${line.trim()}" isn't a rule`));
-    unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${line.trim()}" names no target`));
+    unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${printedText(line.trim())}" isn't a rule`));
+    unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${printedText(line.trim())}" names no target`));
     const [first, ...rest] = rules.map(line => line.slice(line.search(separator) + 1));
     if (first === undefined)
         unread.push("it holds no rule");
-    unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${rule.trim()}"`));
+    unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${printedText(rule.trim())}"`));
     const files = [];
     const named = ruleNames(first ?? "");
     // GCC and clang name the file they compiled first, so a first rule that names nothing isn't one they wrote.
@@ -14266,7 +14284,7 @@ function readDepfile(dependencies, cwd) {
         unread.push(`its first rule holds "\\", a backslash that escapes nothing`);
     for (const name of named.names) {
         if (/\$(?!\$)/.test(name.replace(/\$\$/g, "")))
-            unread.push(`"${name}" holds a $ that isn't Make's $$ escape`);
+            unread.push(`"${printedText(name)}" holds a $ that isn't Make's $$ escape`);
         else
             files.push(resolve(cwd, unescapeName(name)));
     }
@@ -14277,6 +14295,7 @@ return { readDepfile };
 
 // readers/git-list.ts
 const module_readers_git_list = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The reader of a NUL-separated listing git prints with `-z` (`git ls-files -z`, `git diff --name-only -z`): each entry
  * ends with a NUL, so a path is read exactly as git names it, whatever characters it holds. A listing that doesn't end
@@ -14302,7 +14321,7 @@ function readNulList(output) {
     const last = parts.pop();
     const unread = [];
     if (last !== "")
-        unread.push(`"${last}" ends the listing without a NUL, so it may be cut short`);
+        unread.push(`"${printedText(last)}" ends the listing without a NUL, so it may be cut short`);
     const records = [];
     for (const [at, part] of parts.entries()) {
         if (part === "")
@@ -14572,6 +14591,7 @@ const module_readers_nm = (() => {
  * rather than guess what the object defines.
  */
 const { readPosixLine, symbolClass: classOf } = module_readers_nm_line;
+const { printedText } = module_workflows_lib_printed_path;
 /** What the link makes of a symbol with the ELF `nm -P` letter `type`: `unknown` for every letter that doesn't tell its binding, and for any other text. */
 function symbolClass(type) {
     return classOf(type);
@@ -14620,7 +14640,7 @@ function posixLines(listing) {
             continue;
         const read = readPosixLine(line);
         if (!read.ok)
-            unread.push(line.trim());
+            unread.push(printedText(line.trim()));
         else
             entries.push([read.name, read.letter, read.value || undefined]);
     }
@@ -14657,7 +14677,7 @@ function coffSymbols(listing, prefix) {
             const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0] : [];
             read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
             if (!read) {
-                unread.push(`${symbol} ${type}, a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "nm doesn't list"}`);
+                unread.push(`${printedText(symbol)} ${printedText(type)}, a weak external whose default ${defaults.length ? `is ${printedText(defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and "))}` : "nm doesn't list"}`);
                 continue;
             }
         }
@@ -14697,13 +14717,13 @@ function machOSymbols(listing, prefix) {
     for (const line of listing.split(/\r?\n/).filter(entry => entry.trim())) {
         const parsed = /^([0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
         if (parsed === null) {
-            unread.push(line.trim());
+            unread.push(printedText(line.trim()));
             continue;
         }
         const [, address, where, described, symbol] = parsed;
         // A symbol the object needs from another one has no address, and every other one has its own.
         if ((address === undefined) !== (where === "undefined")) {
-            unread.push(`${symbol} in (${where}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
+            unread.push(`${printedText(symbol)} in (${printedText(where)}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
             continue;
         }
         const notes = described.match(/\[[^\]]*\]/g) ?? [];
@@ -14716,7 +14736,7 @@ function machOSymbols(listing, prefix) {
                     : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
                         : undefined;
         if (type === undefined) {
-            unread.push(`${symbol} in (${where}) as "${described.trim()}"`);
+            unread.push(`${printedText(symbol)} in (${printedText(where)}) as "${printedText(described.trim())}"`);
             continue;
         }
         const name = cName(symbol, prefix);
@@ -15467,6 +15487,7 @@ const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix } = module_readers_nm;
 const { palLlvmLinks, palLlvmMajor } = module_backends_pulse_c_llvm;
 const { shellQuote } = module_shell_lines;
+const { printedTail } = module_workflows_lib_printed_path;
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 const palArgvFile = "pal.argv";
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
@@ -15926,8 +15947,8 @@ function buildCommand(database, includes, file, mode, cwd) {
 }
 /** `argv` as one line to print, each word quoted when it needs it. */
 const showCommand = (argv) => argv.map(shellQuote).join(" ");
-/** The last lines of a command's error output, on one line. */
-const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
+/** The last lines of a command's error output, on one line, as printedTail prints them: a message quotes it. */
+const errorTail = (ran) => printedTail((ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" "));
 /**
  * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
  * own command into a temporary folder; or why they can't be read. The object's own format says how to list it (a
@@ -17429,7 +17450,7 @@ const { readNulList } = module_readers_git_list;
 const { symbolClass } = module_readers_nm;
 const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palAst, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
 const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, outputPlaces, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
-const { printedPath } = module_workflows_lib_printed_path;
+const { printedPath, printedText } = module_workflows_lib_printed_path;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 const palIrFile = "pal.ir";
 const targetFact = /^assume Palow_(?:little_endian : Pulse\.Lib\.C\.Palow\.Target\.little_endian == (?:true|false)|ptr_64 : Pulse\.Lib\.C\.Palow\.Target\.ptr_64 == (?:true|false)|max_align : FStar\.SizeT\.v Pulse\.Lib\.C\.Palow\.Target\.max_align == \d+)$/;
@@ -17845,18 +17866,20 @@ async function palObligations(ledger, lines, run) {
             if (definition.body === undefined)
                 continue;
             const { name } = definition;
+            // clang's name for it, as a line shows it: the AST is the tool's text, so each control in it is written as \u{…}.
+            const printedName = printedText(name);
             // Where the definition starts, by the line markers of the text clang parsed.
             const place = definition.start.file === "<stdin>" ? places[definition.start.line - 1] : undefined;
             const path = place === undefined || place.file.startsWith("<") ? undefined : resolve(outputCwd, place.file);
             const at = path === undefined ? undefined : realOf(path);
             if (place === undefined || path === undefined || at === undefined) {
-                unread(`${name} starts at ${place === undefined ? `no line the preprocessor's markers place (${definition.start.file}:${definition.start.line})` : `${place.file}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
+                unread(`${printedName} starts at ${place === undefined ? `no line the preprocessor's markers place (${printedPath(definition.start.file)}:${definition.start.line})` : `${printedPath(place.file)}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
                 complete = false;
                 continue;
             }
             const where = `${show(path)}:${place.line}`;
             if (at !== real) {
-                const line = `SKIP       ${where}  ${name}: a header's definition, which PAL proves only where the code it translates calls it`;
+                const line = `SKIP       ${where}  ${printedName}: a header's definition, which PAL proves only where the code it translates calls it`;
                 if (repositoryPath(run.root, at) !== undefined && basename(at) !== "pal.h" && !shown.has(line))
                     lines.push(line);
                 shown.add(line);
@@ -17871,28 +17894,28 @@ async function palObligations(ledger, lines, run) {
                 chain.push(earlier);
             }
             if (chain.at(-1).previous !== undefined) {
-                unread(`${name} at ${where}: its earlier declaration ${chain.at(-1).previous} isn't a function declaration of the AST`);
+                unread(`${printedName} at ${where}: its earlier declaration ${printedText(chain.at(-1).previous)} isn't a function declaration of the AST`);
                 complete = false;
                 continue;
             }
             const anchor = palAnchors.find(([prefix]) => name.startsWith(prefix));
             if (anchor !== undefined && definition.body.empty && definition.type === "void (void)" && !built.has(name)
                 && annotations(definition).some(read => read?.name === anchor[1] && read.more && read.args === 2)) {
-                lines.push(`SKIP       ${where}  ${name}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
+                lines.push(`SKIP       ${where}  ${printedName}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
                 continue;
             }
             if (chain.every(declaration => annotations(declaration).some(read => read?.name === "pal-ignore" && !read.more && read.args === 0))) {
-                lines.push(`SKIP       ${where}  ${name}: _pal_ignore on every declaration of it, so PAL leaves it out`);
+                lines.push(`SKIP       ${where}  ${printedName}: _pal_ignore on every declaration of it, so PAL leaves it out`);
                 continue;
             }
             // A function is TU-local when any declaration of it says static, which the later ones inherit.
             const prefix = chain.some(declaration => declaration.static) ? run.prefixes?.get(file) : "";
             if (prefix === undefined) {
-                lines.push(ledger.incomplete(`AST        ${where}  ${name}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
+                lines.push(ledger.incomplete(`AST        ${where}  ${printedName}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
                 complete = false;
                 continue;
             }
-            const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${name}`);
+            const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${printedName}`);
             if (unknown !== undefined)
                 lines.push(unknown);
             asked++;
@@ -18033,7 +18056,7 @@ async function palTrust(options) {
         const out = resolve(root, run.out);
         const diagnostics = (await readFile(join(out, "diagnostics.json"), "utf8").catch(() => undefined))?.trim();
         if (diagnostics !== "{}")
-            fail(`PAL        ${show(out)}/diagnostics.json is ${diagnostics === undefined ? "missing" : `not {}: ${diagnostics.slice(0, 300)}`}`);
+            fail(`PAL        ${show(out)}/diagnostics.json is ${diagnostics === undefined ? "missing" : `not {}: ${printedText(diagnostics.slice(0, 300))}`}`);
         const names = (await readdir(out).catch(() => [])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti")).sort();
         const map = await origins(out, root);
         if (typeof map === "string") {
@@ -18066,7 +18089,7 @@ async function palTrust(options) {
             const module = name.replace(/\.fsti?$/, "");
             const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
             if (messages === undefined) {
-                fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`);
+                fail(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`);
                 errored.add(module);
                 continue;
             }
@@ -18074,20 +18097,20 @@ async function palTrust(options) {
             if (name.endsWith(".fst") && discharged && modules.includes(module))
                 verified.add(module);
             for (const line of unreadable)
-                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+                fail(`F*         ${printedPath(name)}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
             // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
             if (errorsReported > 0 && !read_.some(message => message.level === "Error")) {
-                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+                fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
                 errored.add(module);
             }
             for (const message of read_) {
-                const at = `${basename(message.file ?? name)}:${message.line}`;
+                const at = `${printedPath(basename(message.file ?? name))}:${message.line}`;
                 if (message.level === "Error") {
-                    fail(`F*         ERROR ${message.number} ${at}: ${message.text.slice(0, 300)}`);
+                    fail(`F*         ERROR ${message.number} ${at}: ${printedText(message.text.slice(0, 300))}`);
                     errored.add(basename(message.file ?? name).replace(/\.fsti?$/, ""));
                 }
                 else if (message.number === tacticAdmit)
-                    fail(`ESCAPE     F* reports 296, a goal a tactic admitted, ${at}: ${message.text.slice(0, 300)}`);
+                    fail(`ESCAPE     F* reports 296, a goal a tactic admitted, ${at}: ${printedText(message.text.slice(0, 300))}`);
                 else if (message.number === escapeReport) {
                     // F* checks a module's dependencies with it when their checked files aren't there yet, so a target fact can be another generated module's.
                     const about = basename(message.file ?? "").replace(/\.fsti?$/, "");
@@ -18095,7 +18118,7 @@ async function palTrust(options) {
                     const line = names.includes(`${about}.fst`) ? (await readFile(join(out, `${about}.fst`), "utf8")).replace(/\r\n/g, "\n").split("\n")[message.line - 1] : undefined;
                     if (reported?.[1] === about && line !== undefined && targetFact.test(line))
                         continue;
-                    fail(`ESCAPE     F* reports 335, ${at}: ${message.text.slice(0, 300)}`);
+                    fail(`ESCAPE     F* reports 335, ${at}: ${printedText(message.text.slice(0, 300))}`);
                 }
             }
         }
@@ -18121,15 +18144,15 @@ async function palTrust(options) {
                         continue;
                     }
                     escapes++;
-                    fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+                    fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
                 }
             }
             const standard = palFiles.has(name) || palModule.exec(name)?.[1] === origin?.declName;
             if (!standard) {
                 const source = await place(origin);
                 sites.push(source === undefined
-                    ? { label: `module ${module}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, anchors: [] }
-                    : { label: `module ${module}, raw Pulse an _include_pulse brings in`, source, anchors: [origin.start.line] });
+                    ? { label: `module ${printedText(module)}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, anchors: [] }
+                    : { label: `module ${printedText(module)}, raw Pulse an _include_pulse brings in`, source, anchors: [origin.start.line] });
                 continue;
             }
             if (origin === undefined || module !== `Func_${origin.declName}`)
@@ -18150,8 +18173,8 @@ async function palTrust(options) {
             const source = await place(origin);
             for (let count = 0; count < declaration.inline; count++) {
                 sites.push(source === undefined || origin === undefined
-                    ? { label: `_inline_pulse in ${declaration.name ?? declaration.text.split("\n")[0].slice(0, 60)}, which PAL places in no source this gate read`, anchors: [] }
-                    : { label: `_inline_pulse in ${declaration.name}, raw Pulse the proof takes as written`, source, anchors: [origin.start.line], through: origin.end.line });
+                    ? { label: `_inline_pulse in ${printedText(declaration.name ?? declaration.text.split("\n")[0].slice(0, 60))}, which PAL places in no source this gate read`, anchors: [] }
+                    : { label: `_inline_pulse in ${printedText(declaration.name)}, raw Pulse the proof takes as written`, source, anchors: [origin.start.line], through: origin.end.line });
             }
         }
         // The C as PAL read it and as the build compiles it, from both preprocessors.
@@ -18628,6 +18651,7 @@ return { positionRead, entryRead, readBefore, readRecords, unreadEntries, sample
 
 // readers/palcs-ranges.ts
 const module_readers_palcs_ranges = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The reader of palcs's `source_range_info.json` (pal-csharp's R2.2): for each construct palcs emitted, the module it is
  * in, its name, and the C# span it came from. The shape is palcs's own, at the pinned pal-csharp (Pal.Tool's
@@ -18662,13 +18686,13 @@ function readSourceRanges(text) {
         value = JSON.parse(text);
     }
     catch (error) {
-        return { records: [], unread: [`source_range_info.json isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+        return { records: [], unread: [`source_range_info.json isn't JSON: ${printedText(error instanceof Error ? error.message : String(error))}`] };
     }
     if (!Array.isArray(value))
         return { records: [], unread: ["source_range_info.json isn't a list of constructs"] };
     const listed = value;
     const entries = listed.map(entryOf);
-    const unread = unreadEntries(entries).map(at => `source_range_info.json's entry ${at} isn't a construct and its C# span: ${JSON.stringify(listed[at]).slice(0, 200)}`);
+    const unread = unreadEntries(entries).map(at => `source_range_info.json's entry ${at} isn't a construct and its C# span: ${printedText(String(JSON.stringify(listed[at])).slice(0, 200))}`);
     return { records: readRecords(entries), unread };
 }
 return { readSourceRanges };
@@ -18676,6 +18700,7 @@ return { readSourceRanges };
 
 // readers/dotnet-sdks.ts
 const module_readers_dotnet_sdks = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The SDKs `dotnet --list-sdks` lists, one a line as `<version> [<folder>]`, by version; and each other line that holds
  * anything, so a listing that can't be read is told from one that lists no SDK.
@@ -18688,7 +18713,7 @@ function readDotnetSdks(listing) {
         if (listed)
             records.push(listed[1]);
         else
-            unread.push(`"${line}" isn't an SDK's version and folder`);
+            unread.push(`"${printedText(line)}" isn't an SDK's version and folder`);
     }
     return { records, unread };
 }
@@ -19226,6 +19251,7 @@ const { readDotnetSdks } = module_readers_dotnet_sdks;
 const { programOnPath } = module_backends_path_program;
 const { toolsHome } = module_backends_tools_home;
 const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson, sdkInstalledMark } = module_backends_pulse_csharp_setup;
+const { printedTail } = module_workflows_lib_printed_path;
 /** How to get the pinned SDK, for a refusal. */
 const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
 /** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
@@ -19307,7 +19333,7 @@ function dotnetSdk(env = process.env) {
             const reported = version.stdout.trim();
             if (version.code === 0 && reported === palcsSdkPin.version)
                 return program;
-            const said = version.code === 0 ? `runs SDK ${reported || "(nothing)"}` : `can't run it: ${(version.stdout + version.stderr).trim().split("\n").slice(-2).join(" ")}`;
+            const said = version.code === 0 ? `runs SDK ${printedTail(reported) || "(nothing)"}` : `can't run it: ${printedTail((version.stdout + version.stderr).trim().split("\n").slice(-2).join(" "))}`;
             throw new Error(`pdd-kit's own .NET projects build with .NET SDK ${palcsSdkPin.version} exactly, and ${program}, under a global.json that pins it, ${said}: ${sdkInstallHint}.`);
         }
         finally {
@@ -19321,7 +19347,7 @@ function dotnetSdk(env = process.env) {
 /** The SDK `dotnet --version` reports in `folder`, as the project there selects it by its own global.json; for the record. */
 async function projectSdk(program, folder, env = process.env) {
     const version = await run([program, "--version"], folder, env);
-    return version.code === 0 && version.stdout.trim() ? version.stdout.trim() : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
+    return version.code === 0 && version.stdout.trim() ? printedTail(version.stdout.trim()) : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
 }
 return { sdkInstallHint, dotnetSdkHome, dotnetEnv, dotnetProgram, pinnedDotnetProgram, dotnetSdk, projectSdk };
 })();
@@ -19372,7 +19398,7 @@ const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
-const { printedPath } = module_workflows_lib_printed_path;
+const { printedPath, printedTail, printedText } = module_workflows_lib_printed_path;
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 const trustedAttributes = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
 /** The file palcs's `--print-ir` output is kept in, beside the modules it wrote. */
@@ -19835,7 +19861,7 @@ async function releaseBuild(files, root, project) {
     const sdk = await projectSdk(dotnet, dirname(csproj));
     const evaluated = await runIn([dotnet, "msbuild", csproj, "-t:AddImplicitDefineConstants", "-getProperty:DefineConstants", "-getProperty:CheckForOverflowUnderflow", "-getProperty:LangVersion", "-getItem:Compile", "-getItem:Using", "-p:Configuration=Release", "-nologo"], dirname(csproj));
     if (evaluated.code !== 0)
-        return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+        return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
     try {
         const value = JSON.parse(evaluated.stdout);
         const usings = (value.Items?.Using ?? []).map(item => `global using ${item.Static === "true" ? "static " : ""}${item.Alias ? `${item.Alias} = ` : ""}global::${item.Identity};`);
@@ -19907,7 +19933,7 @@ async function boundMarkers(home, files, cwd, build) {
         await writeFile(join(project, "global.json"), globalJson);
         const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
         if (built.code !== 0)
-            return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
+            return `the program that reads palcs's compilation doesn't build against ${bin}: ${printedTail((built.stdout + built.stderr).trim().split("\n").slice(-5).join(" "))}`;
         read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
             ...dotnetEnv(dotnet),
             PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
@@ -19917,7 +19943,7 @@ async function boundMarkers(home, files, cwd, build) {
         await rm(project, { recursive: true, force: true });
     }
     if (read.code !== 0)
-        return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
+        return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${printedTail(read.stderr.trim().split("\n").slice(-3).join(" "))}`;
     const markers = [];
     for (const line of read.stdout.split("\n").filter(Boolean)) {
         try {
@@ -19925,7 +19951,7 @@ async function boundMarkers(home, files, cwd, build) {
             markers.push({ ...value, file: resolve(cwd, value.file) });
         }
         catch {
-            return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
+            return `the program that reads palcs's compilation printed a line that isn't JSON: ${printedTail(line.slice(0, 200))}`;
         }
     }
     return markers;
@@ -19995,14 +20021,14 @@ async function palcsTrust(options) {
                 throw new Error("not a list");
         }
         catch (error) {
-            lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`));
+            lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${printedText(error instanceof Error ? error.message : String(error))}`));
         }
         for (const entry of entries) {
             const at = `${show(resolve(root, entry.file ?? ""))}:${(entry.range?.start?.line ?? -1) + 1}`;
             if (entry.code === "PALCS0900" || entry.code === "PALCS0902")
-                fail(`ASSUMPTION ${entry.code} ${at}  ${entry.message ?? ""}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
+                fail(`ASSUMPTION ${entry.code} ${at}  ${printedText(entry.message ?? "")}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
             else if (entry.severity === "error")
-                fail(`PALCS      ${entry.code ?? "?"} ${at}  ${entry.message ?? ""}`);
+                fail(`PALCS      ${printedText(entry.code ?? "?")} ${at}  ${printedText(entry.message ?? "")}`);
         }
     }
     // The modules F* verified with no error and no escape, by module name: the evidence a member was verified comes only from these.
@@ -20012,10 +20038,10 @@ async function palcsTrust(options) {
         const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
         let clean = messages !== undefined;
         if (messages === undefined)
-            lines.push(ledger.incomplete(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`));
+            lines.push(ledger.incomplete(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`));
         else {
             const before = lines.length;
-            const read = ledger.records(readFStarOutput(messages), `${name}.messages`, lines);
+            const read = ledger.records(readFStarOutput(messages), printedPath(`${name}.messages`), lines);
             if (lines.length > before)
                 clean = false;
             const issues = read.flatMap(record => record.kind === "issue" ? [record.issue] : []);
@@ -20023,17 +20049,17 @@ async function palcsTrust(options) {
             // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
             if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) {
                 clean = false;
-                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+                fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
             }
             for (const issue of issues) {
-                const at = `${basename(issue.file ?? name)}:${issue.line}`;
+                const at = `${printedPath(basename(issue.file ?? name))}:${issue.line}`;
                 if (issue.level === "Error") {
                     clean = false;
-                    fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${issue.text.slice(0, 300)}`);
+                    fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${printedText(issue.text.slice(0, 300))}`);
                 }
                 else if (issue.number === escapeReport || issue.number === tacticAdmit) {
                     clean = false;
-                    fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${issue.text.slice(0, 300)}`);
+                    fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${printedText(issue.text.slice(0, 300))}`);
                 }
             }
             if (clean)
@@ -20045,7 +20071,7 @@ async function palcsTrust(options) {
         if (escapes.length)
             verified.delete(name.replace(/\.fsti?$/, ""));
         for (const marker of escapes)
-            fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+            fail(`ESCAPE     generated ${printedPath(name)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
     }
     // What palcs records of the C# each construct came from, read whole; matched to the members below.
     const ranges = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);
@@ -20141,7 +20167,7 @@ async function csharpProjectFiles(csproj, cwd) {
     // From the project's own folder, as releaseBuild evaluates it: the SDK its own global.json selects.
     const evaluated = await runIn([dotnet, "msbuild", project, "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], dirname(project));
     if (evaluated.code !== 0)
-        return `dotnet msbuild can't evaluate ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+        return `dotnet msbuild can't evaluate ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
     try {
         const items = JSON.parse(evaluated.stdout).Items ?? {};
         const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];
@@ -20569,7 +20595,14 @@ function printedPath(path) {
  * left as it is: it starts no sequence, and JSON.stringify, which names a character a reader refuses, leaves it so too.
  */
 const printedText = (text) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
-return { printedPath, printedText };
+/**
+ * The tail of what a tool wrote, as a refusal, an account or a message prints it: its line breaks (a line feed, or a
+ * carriage return right before one, as Windows ends a line) and tabs as they are, so a compiler's lines stay lines, and
+ * every other C0 or C1 control as `\u{…}`, as printedText writes it, since a terminal acts on it (ESC and U+009B start a
+ * sequence, any other carriage return writes over a line). DEL is left as it is, as printedText leaves it.
+ */
+const printedTail = (text) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u0080-\u009f]|\r(?!\n)/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+return { printedPath, printedText, printedTail };
 })();
 
 // shell-words.ts
@@ -29384,11 +29417,12 @@ return { windowsFolder };
 
 // windows-acl.ts
 const module_readers_windows_acl = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * Readers of what Windows prints about this user and folders' access lists: `whoami /user /fo csv /nh`, and the lines
  * the Verus account's PowerShell prints from .NET's own read of each folder's security descriptor, each account named
- * by its full SID and each right by its number, never an alias or a name, so they read alike in every language. They import nothing, since the
- * committed Verus gate carries them.
+ * by its full SID and each right by its number, never an alias or a name, so they read alike in every language. They
+ * import only printed-path.ts, which imports nothing, since the committed Verus gate carries them.
  */
 /** A SID as Windows writes it in full: `S-1-` and its authority and parts. */
 const sidPattern = "S-1-[0-9]+(?:-[0-9]+)+";
@@ -29401,7 +29435,7 @@ function readWhoamiUser(output) {
         if (user)
             records.push(user[1]);
         else
-            unread.push(`"${line}" isn't a user's name and SID`);
+            unread.push(`"${printedText(line)}" isn't a user's name and SID`);
     }
     return { records, unread };
 }
@@ -29450,7 +29484,7 @@ function readFolderAcls(output, count) {
             if (Number(folder[1]) === records.length)
                 at = { entries: [] };
             else
-                unread.push(`"${line}" isn't the next folder, ${records.length}`);
+                unread.push(`"${printedText(line)}" isn't the next folder, ${records.length}`);
         }
         else if (at !== undefined && owned && at.owner === undefined)
             at.owner = owned[1];
@@ -29461,7 +29495,7 @@ function readFolderAcls(output, count) {
             at.entries.push({ allows: rule[1] === "Allow", inherited: rule[2] === "True", sid: rule[3], rights: Number(rule[4]), inheritOnly: (Number(rule[5]) & 2) !== 0, toFolders: (Number(rule[6]) & 1) !== 0, text: line });
         }
         else
-            unread.push(`"${line}" isn't a folder's owner, its protection or an entry of its access list`);
+            unread.push(`"${printedText(line)}" isn't a folder's owner, its protection or an entry of its access list`);
     }
     close();
     if (records.length !== count)
@@ -29539,24 +29573,25 @@ return { readWhoamiUser, folderAclScript, readFolderAcls, ancestorProblem, inher
 
 // macos-acl.ts
 const module_readers_macos_acl = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The reader of what macOS's `/bin/ls -led <folder>` prints, with LC_ALL=C: the folder's long listing, whose third
  * column is its owner, then one line for each entry of its access list, `<n>: <user|group>:<name> [inherited ]<allow|
  * deny> <right>,<right>…`. macOS's mode bits don't show an access list, so this is where its entries are read. It
- * imports nothing, since the committed Verus gate carries it.
+ * imports only printed-path.ts, which imports nothing, since the committed Verus gate carries it.
  */
 /** What `ls -led` printed for one folder, read whole: its owner and access list, and each line it can't read. */
 function readMacAcl(output) {
     const lines = output.split("\n").filter(line => line !== "");
     const listing = /^d[rwxsStT-]{9}[@+]? +[0-9]+ +(\S+) +\S+ /.exec(lines[0] ?? "");
     if (listing === null)
-        return { records: [], unread: [`"${lines[0] ?? ""}" isn't a folder's long listing`, ...lines.slice(1).map(line => `"${line}" follows no listing`)] };
+        return { records: [], unread: [`"${printedText(lines[0] ?? "")}" isn't a folder's long listing`, ...lines.slice(1).map(line => `"${printedText(line)}" follows no listing`)] };
     const entries = [];
     const unread = [];
     for (const line of lines.slice(1)) {
         const entry = /^ *([0-9]+): ((?:user|group):\S+) (inherited )?(allow|deny) ([a-z_]+(?:,[a-z_]+)*)$/.exec(line);
         if (entry === null || Number(entry[1]) !== entries.length)
-            unread.push(`"${line}" isn't the access list's next entry, ${entries.length}`);
+            unread.push(`"${printedText(line)}" isn't the access list's next entry, ${entries.length}`);
         else
             entries.push({ principal: entry[2], inherited: entry[3] !== undefined, allows: entry[4] === "allow", rights: entry[5].split(","), text: line.trim() });
     }
@@ -29621,7 +29656,7 @@ const { crateOf, isVstdPath } = module_backends_verus_trust_list_rules;
 const { compareTrust, describeTrustItems, trustItems } = module_backends_verus_trust;
 const { TrustLedger } = module_trust_ledger;
 const { insideFolder } = module_mcp_protocol_rules;
-const { printedPath } = module_workflows_lib_printed_path;
+const { printedPath, printedTail } = module_workflows_lib_printed_path;
 const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
  * Verus's trust account of a crate compared with the plan's list of trusted pieces, as `pdd-kit tool verus trust` prints
@@ -29653,7 +29688,7 @@ const lastChars = (text, length) => text.length > length ? text.slice(-length) :
 async function cargoMetadata(crate, run, graph) {
     const result = await run(["cargo", "metadata", ...graph ? [] : ["--no-deps"], "--format-version", "1"], { cwd: crate, timeoutMs: quickTimeoutMs });
     if (result.exit_code !== 0) {
-        const said = lastChars(`${result.stderr}${result.error === undefined || result.stderr.includes(result.error) ? "" : result.error}`.trim(), 600);
+        const said = printedTail(lastChars(`${result.stderr}${result.error === undefined || result.stderr.includes(result.error) ? "" : result.error}`.trim(), 600));
         // A cargo that didn't start says nothing on stderr: the reason is the error starting it, and the fix is Rust's install.
         // One that started and was stopped by a signal has no exit code either, and no error starting it.
         if (result.error !== undefined)
@@ -29804,7 +29839,7 @@ const cannotTell = (why, folder) => `ACCOUNT TARGET: ${why}, so pdd-kit can't te
 function macAccessListProblem(folder, fix, scope) {
     const ran = boundedRun("/bin/ls", ["-led", folder], { LC_ALL: "C" }, systemToolTimeoutMs);
     if (ran.status !== 0)
-        return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${ran.stderr.trim().slice(0, 300)})`, folder);
+        return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${printedTail(ran.stderr.trim().slice(0, 300))})`, folder);
     const read = readMacAcl(ran.stdout);
     if (read.unread.length || read.records.length !== 1)
         return cannotTell(`the access list of ${printedPath(folder)} can't be read (${read.unread.join("; ")})`, folder);
@@ -29878,7 +29913,7 @@ function currentSid(outside) {
         return userSid;
     const ran = windowsTool("whoami.exe", ["/user", "/fo", "csv", "/nh"], outside);
     if (ran.status !== 0)
-        return { problem: ran.stderr.trim().slice(0, 300) || `whoami exited ${ran.status}` };
+        return { problem: printedTail(ran.stderr.trim().slice(0, 300)) || `whoami exited ${ran.status}` };
     const read = readWhoamiUser(ran.stdout);
     if (read.unread.length !== 0 || read.records.length !== 1)
         return { problem: read.unread.join("; ") || "it printed no SID" };
@@ -29904,12 +29939,12 @@ function windowsAclProblem(folders, own, made, outside, parents = new Set()) {
     for (const folder of folders.filter(folder => made.has(folder) && own(folder))) {
         const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], outside);
         if (set.status !== 0)
-            return cannotTell(`icacls couldn't make ${printedPath(folder)} yours alone (${(set.stdout + set.stderr).trim().slice(0, 300)})`, folder);
+            return cannotTell(`icacls couldn't make ${printedPath(folder)} yours alone (${printedTail((set.stdout + set.stderr).trim().slice(0, 300))})`, folder);
     }
     const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], outside, { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
     const { records, unread } = readFolderAcls(read.status === 0 ? read.stdout : "", folders.length);
     if (read.status !== 0 || unread.length) {
-        return cannotTell(`the access lists of the folders on the way to ${printedPath(folders.at(-1))} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)})`, folders.at(-1));
+        return cannotTell(`the access lists of the folders on the way to ${printedPath(folders.at(-1))} can't be read (${read.status === 0 ? unread.join("; ") : printedTail(read.stderr.trim().slice(0, 300))})`, folders.at(-1));
     }
     for (const [index, folder] of folders.entries()) {
         const mine = own(folder);
@@ -30207,7 +30242,7 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
         const outcome = { exit: result.exit_code, output, stdout: result.stdout, truncated: result.stdout_truncated === true, subject: `${packageName} ${flags.join(" ")}`, printerStops };
         const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
         if (text === undefined)
-            return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
+            return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", printedTail(lastChars(output, 1_500))], unreadable: "no log" };
         try {
             const log = readVirLog(text);
             const own = log.functions.filter(entry => !isVstdPath(entry.owningModule) && crateOf(entry.owningModule) === crateName);
@@ -30232,7 +30267,7 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
         }
         catch (error) {
             const why = error instanceof VirLogError ? error.message : String(error);
-            return { ...outcome, lines: [...lines, `The VIR log can't be read: ${why}. Its format is the pinned Verus release's (${verusVersion}); read crate.vir by hand with \`--log vir\`.`, lastChars(result.stderr, 600)], unreadable: why };
+            return { ...outcome, lines: [...lines, `The VIR log can't be read: ${why}. Its format is the pinned Verus release's (${verusVersion}); read crate.vir by hand with \`--log vir\`.`, printedTail(lastChars(result.stderr, 600))], unreadable: why };
         }
     }
     finally {
@@ -30323,7 +30358,7 @@ async function checkResolutions(text, log, functions, crate, project, crateName,
         }
     }
     if (unchecked !== undefined)
-        problems.push(`UNCHECKED RESOLUTION ${label}: the log shows ${count} assume(has_resolved(…)) that read as Verus's own resolution inference, and Verus with --no-cheating, which finds any written in the crate, didn't check them: ${unchecked}; so whether the crate wrote one is unknown: ${lastChars(pass.output.trim(), 600)}`);
+        problems.push(`UNCHECKED RESOLUTION ${label}: the log shows ${count} assume(has_resolved(…)) that read as Verus's own resolution inference, and Verus with --no-cheating, which finds any written in the crate, didn't check them: ${unchecked}; so whether the crate wrote one is unknown: ${printedTail(lastChars(pass.output.trim(), 600))}`);
     else if (pass.reported > shown)
         problems.push(`WRITTEN RESOLUTION ${label}: Verus with --no-cheating, checked before its resolution inference adds assumes of its own, reports ${pass.reported} assume or admit written in the crate, and its log shows ${shown} as the crate's, so the crate wrote ${pass.reported - shown} of the assume(has_resolved(…)) the log reads as Verus's own (in ${inferred.map(fn => friendlyName(fn.path)).join(", ")}), as a macro can: each is an unproved assumption`);
     return { lines, problems };
@@ -30733,7 +30768,7 @@ async function plainExpansion(where, packageName, flags, run, metadata, crate = 
 async function verusToolchain(run, cwd) {
     const version = await run(["verus", "--version"], { cwd, timeoutMs: quickTimeoutMs });
     const toolchain = /^\s*Toolchain:\s*(\S+)/m.exec(`${version.stdout}${version.stderr}`)?.[1];
-    return toolchain === undefined ? { error: `\`verus --version\` names no toolchain: ${lastChars(`${version.stdout}${version.stderr}`.trim(), 300)}` } : { toolchain };
+    return toolchain === undefined ? { error: `\`verus --version\` names no toolchain: ${printedTail(lastChars(`${version.stdout}${version.stderr}`.trim(), 300))}` } : { toolchain };
 }
 /**
  * A note when the crate's own build compiles with another rustc than the one Verus checked the proofs with (its
@@ -30773,7 +30808,7 @@ async function compareExpansions(crate, packageName, flags, run, metadata, build
     if (shipped.exit_code === 0 && !expansionPrinted(shipped.stdout))
         return failed("the plain build printed no expansion, so there is nothing to compare: cargo may have found the crate fresh");
     if (shipped.exit_code !== 0)
-        return failed(`the crate as it ships doesn't expand, so it doesn't build (an attribute the build alone applies that doesn't exist fails here too): ${lastChars(shipped.stderr.trim(), 600)}`);
+        return failed(`the crate as it ships doesn't expand, so it doesn't build (an attribute the build alone applies that doesn't exist fails here too): ${printedTail(lastChars(shipped.stderr.trim(), 600))}`);
     const build = buildOnly.length ? buildFolders(crate, metadata) : undefined;
     const copy = build === undefined ? undefined : await copyBuild(build);
     try {
@@ -30789,7 +30824,7 @@ async function compareExpansions(crate, packageName, flags, run, metadata, build
             if (plain.exit_code === 0 && !expansionPrinted(plain.stdout))
                 return failed("the plain build of a copy without the build-only attributes printed no expansion, so there is nothing to compare");
             if (plain.exit_code !== 0)
-                return failed(`the expansion of a copy without the build-only attributes failed: ${lastChars(plain.stderr.trim(), 600)}`);
+                return failed(`the expansion of a copy without the build-only attributes failed: ${printedTail(lastChars(plain.stderr.trim(), 600))}`);
         }
         if (!besideLibrary)
             await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(accountTarget(crate, metadata))], { cwd: crate });
@@ -30806,7 +30841,7 @@ async function compareExpansions(crate, packageName, flags, run, metadata, build
         const erased = erasedPass(verifier.stdout);
         const first = firstPass(verifier.stdout);
         if (erased === undefined || first === undefined) {
-            const problem = `UNEXPANDED ${packageName} ${flags.join(" ")}: so whether the verifier compiles what the build does is unknown; Verus printed no ${erased === undefined ? "expansion with the ghost code erased" : "first pass before it"}: ${lastChars(`${verifier.stdout.slice(-300)}${verifier.stderr}`.trim(), 600)}`;
+            const problem = `UNEXPANDED ${packageName} ${flags.join(" ")}: so whether the verifier compiles what the build does is unknown; Verus printed no ${erased === undefined ? "expansion with the ghost code erased" : "first pass before it"}: ${printedTail(lastChars(`${verifier.stdout.slice(-300)}${verifier.stderr}`.trim(), 600))}`;
             return { lines: [`$ ${command}   (failed)`], problems: [problem] };
         }
         const plainItems = expandedItems(plain.stdout);
@@ -30937,7 +30972,7 @@ async function resolvingInBuild(crate, packageName, flags, run, metadata, root, 
         }
         const shown = `$ ${command.slice(0, 4 + flags.length).join(" ")}, on a copy whose crate root also asks, in a plain build, what is at the path of each ghost item a verifier-only use imports`;
         if (result.exit_code === null || (result.exit_code !== 0 && elsewhere))
-            return { ...all, lines: [`${shown}: it failed elsewhere, so every such path counts as one the build finds something else at: ${lastChars(result.stderr.trim(), 600)}`] };
+            return { ...all, lines: [`${shown}: it failed elsewhere, so every such path counts as one the build finds something else at: ${printedTail(lastChars(result.stderr.trim(), 600))}`] };
         const absent = (index) => said[index].missing && !said[index].found;
         // `::<crate>` names a crate: the crate's own paths may lead to another crate of its name.
         const twin = !absent(0);
@@ -30961,7 +30996,7 @@ async function newCrateVstd(run) {
         const made = await run(["cargo", "verus", "new", "--lib", "probe"], { cwd: scratch, timeoutMs: quickTimeoutMs });
         const manifest = made.exit_code === 0 ? await readFile(join(scratch, "probe", "Cargo.toml"), "utf8").catch(() => "") : "";
         const version = /^\s*vstd\s*=\s*"=([^"]+)"\s*$/m.exec(manifest)?.[1];
-        return version === undefined ? { error: `\`cargo verus new --lib\` wrote no vstd dependency from crates.io (exit ${made.exit_code ?? "none"}): ${lastChars(`${manifest}${made.stderr}`.trim(), 300)}` } : { version };
+        return version === undefined ? { error: `\`cargo verus new --lib\` wrote no vstd dependency from crates.io (exit ${made.exit_code ?? "none"}): ${printedTail(lastChars(`${manifest}${made.stderr}`.trim(), 300))}` } : { version };
     }
     finally {
         await rm(scratch, { recursive: true, force: true });
@@ -31298,7 +31333,7 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
         }
         const expanded = await plainExpansion(copy.at(crate), packageName, flags, run, metadata, crate);
         if (expanded.exit_code !== 0)
-            return { error: lastChars(expanded.stderr.trim(), 600) };
+            return { error: printedTail(lastChars(expanded.stderr.trim(), 600)) };
         if (!expansionPrinted(expanded.stdout))
             return { error: "the plain build printed no expansion, so no impl it compiles can be read" };
         const seen = new Map();
@@ -31413,7 +31448,7 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
             const recordedHeads = record === undefined ? [] : derivedHeads(recorded.stdout);
             const key = (output, head, read) => `${head.modules.join("::")}\0${implTraitWritten(head.head)}\0${implSelfWritten(head.head)}\0${read(output.slice(head.at, head.end))}`;
             const same = record !== undefined && compared.length === recordedHeads.length && compared.every((head, index) => key(text, head, part => recordFreeTokens(part)) === key(recorded.stdout, recordedHeads[index], part => recordFreeTokens(part)));
-            const why = recorded.exit_code !== 0 ? `rustc stopped: ${lastChars(recorded.stderr.trim(), 600)}`
+            const why = recorded.exit_code !== 0 ? `rustc stopped: ${printedTail(lastChars(recorded.stderr.trim(), 600))}`
                 : record === undefined ? "rustc printed no record of its expansions that reads as one"
                     : !same ? "the expansion rustc recorded doesn't hold the derived impls the account compared, one for one and token for token"
                         : references.writers === undefined ? `rustc's record of its own derives in a file with nothing imported can't be read: ${references.unread}`
@@ -31509,7 +31544,7 @@ async function referenceDerives(types, crate, edition, run) {
             const expand = (print) => run(["rustc", "--edition", edition, "--crate-type", "lib", "--crate-name", "pdd_kit_reference", ...print, join(scratch, "reference.rs")], { cwd: crate, timeoutMs: quickTimeoutMs, env });
             const expanded = await expand(["-Zunpretty=expanded"]);
             if (!expansionPrinted(expanded.stdout))
-                return { error: `rustc printed no expansion of the reference derives: ${lastChars(expanded.stderr.trim(), 600)}` };
+                return { error: `rustc printed no expansion of the reference derives: ${printedTail(lastChars(expanded.stderr.trim(), 600))}` };
             const unknown = new Set([...expanded.stderr.matchAll(/cannot find derive macro `([A-Za-z_][A-Za-z0-9_]*)`/g)].map(match => match[1]));
             if (unknown.size && attempt === 0) {
                 refused = unknown;
@@ -31528,7 +31563,7 @@ async function referenceDerives(types, crate, edition, run) {
             const recorded = await expand(expansionRecord);
             const record = readHygiene(recorded.stdout);
             if (record === undefined)
-                return { impls, unread: `rustc printed no record of them: ${lastChars(recorded.stderr.trim(), 600)}` };
+                return { impls, unread: `rustc printed no record of them: ${printedTail(lastChars(recorded.stderr.trim(), 600))}` };
             const writers = types.map(() => new Map());
             for (const impl of implsIn(recorded.stdout)) {
                 const index = /^pdd_kit_reference_(\d+)$/.exec(impl.modules[0] ?? "")?.[1];
@@ -31662,7 +31697,7 @@ async function langTraits(run, cwd) {
             const printed = await run(["rustc", "--print", "sysroot"], { cwd, timeoutMs: quickTimeoutMs, env: { RUSTUP_TOOLCHAIN: toolchain } });
             const sysroot = printed.stdout.trim();
             if (printed.exit_code !== 0 || !isAbsolute(sysroot))
-                return { error: `\`rustc --print sysroot\` for ${toolchain} exits ${printed.exit_code ?? "with no code"} and prints ${JSON.stringify(sysroot)}, not a folder: ${lastChars(printed.stderr.trim(), 300)}` };
+                return { error: `\`rustc --print sysroot\` for ${toolchain} exits ${printed.exit_code ?? "with no code"} and prints ${JSON.stringify(sysroot)}, not a folder: ${printedTail(lastChars(printed.stderr.trim(), 300))}` };
             const library = join(sysroot, "lib", "rustlib", "src", "rust", "library");
             const crates = await Promise.all(["core", "alloc", "std"].map(async (crate) => ({ crate, files: await rustSources(join(library, crate, "src")) })));
             const empty = crates.filter(entry => !entry.files.length).map(entry => entry.crate);
@@ -32042,7 +32077,7 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
             }
         }
         if (account.exit !== 0 || account.errors !== 0)
-            problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
+            problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${printedTail(lastChars(account.output.trim(), 800))}`);
     }
     if (gated.length) {
         const refuted = await refuteRuns(ledger, crate, entry, gated, run, metadata.workspace_root ?? crate, show, accountTarget(crate, metadata));
@@ -32649,7 +32684,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
     const ask = async (format) => run(["cargo", "config", "get", "-Zunstable-options", ...format], { cwd: crate, timeoutMs: quickTimeoutMs, env: { RUSTC_BOOTSTRAP: "1" } });
     const [json, shown] = [await ask(["--format", "json"]), await ask(["--show-origin"])];
     if (json.exit_code !== 0)
-        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${printedPath(crate)}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stderr.trim(), 400)}`] };
+        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${printedPath(crate)}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${printedTail(lastChars(json.stderr.trim(), 400))}`] };
     // Where each key was set: the file `--show-origin` names on its line; for an array, which cargo merges from every file
     // that sets it, the file of each element.
     const origins = new Map();
@@ -32666,7 +32701,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
         parsed = JSON.parse(json.stdout);
     }
     catch {
-        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${printedPath(crate)} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stdout.trim(), 200)}`] };
+        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${printedPath(crate)} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${printedTail(lastChars(json.stdout.trim(), 200))}`] };
     }
     const keys = [];
     const flatten = (value, path) => {
@@ -32987,7 +33022,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
             if (verifiedWhole(account, flags, entry))
                 ledger.evidence("verified", label, `Verus's run of ${label}`);
             if (account.exit !== 0 || (account.errors ?? 0) > 0)
-                problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
+                problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${printedTail(lastChars(account.output.trim(), 600))}`);
             if (account.items === undefined)
                 complete = false;
             else
@@ -33005,7 +33040,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 if (shipped.exit_code === 0 && !expansionPrinted(shipped.stdout))
                     problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the plain build printed no expansion, so its linking attributes can't be counted`);
                 else if (shipped.exit_code !== 0)
-                    problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${lastChars(shipped.stderr.trim(), 600)}`);
+                    problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${printedTail(lastChars(shipped.stderr.trim(), 600))}`);
                 else {
                     // Each linking attribute it builds is matched with its own TRUSTED site, never a total: a TRUSTED attribute on
                     // an item the build leaves out, or in another target's files, must not stand for another one.
@@ -33412,7 +33447,7 @@ async function installedVerus(cwd, run) {
     const version = /^\s*Version:\s*(\S+)/m.exec(result.stdout)?.[1];
     if (result.exit_code === 0 && version !== undefined)
         return { version };
-    return { problem: result.exit_code === null && !result.timed_out ? "there is no verus on PATH" : `\`verus --version\` printed no version (exit ${result.exit_code ?? "none"}): ${lastChars(`${result.stdout}${result.stderr}`.trim(), 300)}` };
+    return { problem: result.exit_code === null && !result.timed_out ? "there is no verus on PATH" : `\`verus --version\` printed no version (exit ${result.exit_code ?? "none"}): ${printedTail(lastChars(`${result.stdout}${result.stderr}`.trim(), 300))}` };
 }
 /**
 /**
