@@ -59,16 +59,17 @@ method coveredBy (reach : Array Int) (covered : Array Bool) returns (res : Array
       i := i + 1
     return out
 
-method maskedUnits (text : Array Int) (covered : Array Bool) (mask : Array Int) returns (res : Masked)
+method maskedUnits (text : Array Int) (covered : Array Bool) returns (res : Masked)
   requires require_1: (covered.size = text.size : Prop)
   ensures ensures_1: ((res.«at»).size = text.size + 1 : Prop)
   ensures ensures_2: (res.«at»[0]! = 0 : Prop)
   ensures ensures_3: (res.«at»[text.size]! = (res.units).size : Prop)
   ensures ensures_4: (∀ i : Nat, i < text.size → ¬(covered[i]!) → res.«at»[i + 1]! = res.«at»[i]! + 1 ∧ res.units[(res.«at»[i]!).toNat]! = text[i]! : Prop)
-  ensures ensures_5: (text.size > 0 → covered[0]! → res.«at»[1]! = mask.size ∧ (∀ j : Nat, j < mask.size → res.units[j]! = mask[j]!) : Prop)
-  ensures ensures_6: (∀ i : Nat, i + 1 < text.size → ¬(covered[i]!) → covered[i + 1]! → res.«at»[i + 2]! = res.«at»[i + 1]! + mask.size ∧ (∀ j : Nat, j < mask.size → res.units[(res.«at»[i + 1]! + j).toNat]! = mask[j]!) : Prop)
+  ensures ensures_5: (text.size > 0 → covered[0]! → res.«at»[1]! = 1 ∧ res.units[0]! = -1 : Prop)
+  ensures ensures_6: (∀ i : Nat, i + 1 < text.size → ¬(covered[i]!) → covered[i + 1]! → res.«at»[i + 2]! = res.«at»[i + 1]! + 1 ∧ res.units[(res.«at»[i + 1]!).toNat]! = -1 : Prop)
   ensures ensures_7: (∀ i : Nat, i + 1 < text.size → covered[i]! → covered[i + 1]! → res.«at»[i + 2]! = res.«at»[i + 1]! : Prop)
   do
+    let run := -1
     let mut units : Array Int := #[]
     let mut «at» : Array Int := #[0]
     let mut previous : Bool := false
@@ -82,16 +83,16 @@ method maskedUnits (text : Array Int) (covered : Array Bool) (mask : Array Int) 
       invariant invariant_6: (i = 0 → ¬(previous) : Prop)
       invariant invariant_7: (∀ p : Nat, p + 1 = i → (previous ↔ covered[p]!) : Prop)
       invariant invariant_8: (∀ p : Nat, p < i → ¬(covered[p]!) → «at»[p + 1]! = «at»[p]! + 1 ∧ units[(«at»[p]!).toNat]! = text[p]! : Prop)
-      invariant invariant_9: (i > 0 → covered[0]! → «at»[1]! = mask.size ∧ (∀ j : Nat, j < mask.size → units[j]! = mask[j]!) : Prop)
-      invariant invariant_10: (∀ p : Nat, p + 1 < i → ¬(covered[p]!) → covered[p + 1]! → «at»[p + 2]! = «at»[p + 1]! + mask.size ∧ (∀ j : Nat, j < mask.size → units[(«at»[p + 1]! + j).toNat]! = mask[j]!) : Prop)
+      invariant invariant_9: (i > 0 → covered[0]! → «at»[1]! = 1 ∧ units[0]! = -1 : Prop)
+      invariant invariant_10: (∀ p : Nat, p + 1 < i → ¬(covered[p]!) → covered[p + 1]! → «at»[p + 2]! = «at»[p + 1]! + 1 ∧ units[(«at»[p + 1]!).toNat]! = -1 : Prop)
       invariant invariant_11: (∀ p : Nat, p + 1 < i → covered[p]! → covered[p + 1]! → «at»[p + 2]! = «at»[p + 1]! : Prop)
       decreasing text.size - i
     do
       let here := covered[i]!
       if !(here) then
-        units := units ++ #[text[i]!]
+        units := Array.push units text[i]!
       else if !(previous) then
-        units := units ++ mask
+        units := Array.push units run
       «at» := Array.push «at» units.size
       previous := here
       i := i + 1
@@ -160,16 +161,16 @@ method spotCoveredReach  returns (res : String)
 method spotRunOneMask  returns (res : Int)
   ensures ensures_1: (res = 3 : Prop)
   do
-    let _t3 ← maskedUnits #[120, 97, 98, 121] #[false, true, true, false] #[42]
+    let _t3 ← maskedUnits #[120, 97, 98, 121] #[false, true, true, false]
     let masked := _t3
     return (masked.units).size
 
 method spotKeptAfterMask  returns (res : Int)
   ensures ensures_1: (res = 121 : Prop)
   do
-    let _t4 ← maskedUnits #[120, 97, 98, 121] #[false, true, true, false] #[42]
+    let _t4 ← maskedUnits #[120, 97, 98, 121] #[false, true, true, false]
     let masked := _t4
-    return if (masked.units).size = 3 then masked.units[2]! else -1
+    return if (masked.units).size = 3 then masked.units[2]! else -2
 
 method spotCarriageReturnControl  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)

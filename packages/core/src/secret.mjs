@@ -73,13 +73,22 @@ const headerRefused = {
   "control character": "Refused to send a credential that holds a control character, which no header may carry.",
 };
 
-/** `text`'s UTF-16 code units, the text secret-rules.ts reads. */
+/** `text`'s UTF-16 code units, the text secret-rules.ts reads: each 0 to 65535, never the -1 `maskedUnits` marks a run with. */
 const codeUnits = text => Array.from({ length: text.length }, (_, at) => text.charCodeAt(at));
 
-/** The text of UTF-16 code units `units`, a few thousand at a time, below any engine's limit on a call's arguments. */
-const fromCodeUnits = units => {
+/**
+ * The text `maskedUnits` writes as code units, with `mask` in place of each -1, where a run of covered units was: the
+ * units between, a few thousand at a time, below any engine's limit on a call's arguments.
+ */
+const maskedText = (units, mask) => {
   let text = "";
-  for (let at = 0; at < units.length; at += 4096) text += String.fromCharCode(...units.slice(at, at + 4096));
+  let start = 0;
+  for (let at = 0; at <= units.length; at++) {
+    if (at < units.length && units[at] !== -1) continue;
+    for (let from = start; from < at; from += 4096) text += String.fromCharCode(...units.slice(from, Math.min(at, from + 4096)));
+    if (at < units.length) text += mask;
+    start = at + 1;
+  }
   return text;
 };
 
@@ -248,5 +257,5 @@ function masked(text, values, mask) {
       if (span && span[1] > span[0] && !none?.(match)) reach[span[0]] = Math.max(reach[span[0]], span[1] - span[0]);
     }
   }
-  return fromCodeUnits(maskedUnits(units, coveredBy(reach, covered), codeUnits(mask)).units);
+  return maskedText(maskedUnits(units, coveredBy(reach, covered)).units, mask);
 }

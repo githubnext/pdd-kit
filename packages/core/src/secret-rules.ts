@@ -80,18 +80,22 @@ export interface Masked {
   at: number[];
 }
 
-/** `text` with each run of covered units, one unit long or more, written as one `mask`, and every other unit as it is. */
-export function maskedUnits(text: number[], covered: boolean[], mask: number[]): Masked {
+/**
+ * `text` with each run of covered units, one unit long or more, written as one -1, where the mask goes, and every other
+ * unit as it is. No code unit is -1, so the caller can put the mask in its place.
+ */
+export function maskedUnits(text: number[], covered: boolean[]): Masked {
   //@ type i nat
   //@ requires covered.length === text.length
   // Masking writes each unit that isn't covered as it is, in order, and each run of covered units as one mask, so it writes no covered unit
   //@ ensures \result.at.length === text.length + 1
   //@ ensures \result.at[0] === 0 && \result.at[text.length] === \result.units.length
   //@ ensures forall(i: nat, i < text.length && !covered[i] ==> \result.at[i + 1] === \result.at[i] + 1 && \result.units[\result.at[i]] === text[i])
-  //@ ensures text.length > 0 && covered[0] ==> \result.at[1] === mask.length && forall(j: nat, j < mask.length ==> \result.units[j] === mask[j])
-  //@ ensures forall(i: nat, i + 1 < text.length && !covered[i] && covered[i + 1] ==> \result.at[i + 2] === \result.at[i + 1] + mask.length && forall(j: nat, j < mask.length ==> \result.units[\result.at[i + 1] + j] === mask[j]))
+  //@ ensures text.length > 0 && covered[0] ==> \result.at[1] === 1 && \result.units[0] === -1
+  //@ ensures forall(i: nat, i + 1 < text.length && !covered[i] && covered[i + 1] ==> \result.at[i + 2] === \result.at[i + 1] + 1 && \result.units[\result.at[i + 1]] === -1)
   //@ ensures forall(i: nat, i + 1 < text.length && covered[i] && covered[i + 1] ==> \result.at[i + 2] === \result.at[i + 1])
-  let units: number[] = [];
+  const run = -1;
+  const units: number[] = [];
   const at: number[] = [0];
   let previous = false;
   let i = 0;
@@ -103,13 +107,13 @@ export function maskedUnits(text: number[], covered: boolean[], mask: number[]):
     //@ invariant i === 0 ==> !previous
     //@ invariant forall(p: nat, p + 1 === i ==> (previous <==> covered[p]))
     //@ invariant forall(p: nat, p < i && !covered[p] ==> at[p + 1] === at[p] + 1 && units[at[p]] === text[p])
-    //@ invariant i > 0 && covered[0] ==> at[1] === mask.length && forall(j: nat, j < mask.length ==> units[j] === mask[j])
-    //@ invariant forall(p: nat, p + 1 < i && !covered[p] && covered[p + 1] ==> at[p + 2] === at[p + 1] + mask.length && forall(j: nat, j < mask.length ==> units[at[p + 1] + j] === mask[j]))
+    //@ invariant i > 0 && covered[0] ==> at[1] === 1 && units[0] === -1
+    //@ invariant forall(p: nat, p + 1 < i && !covered[p] && covered[p + 1] ==> at[p + 2] === at[p + 1] + 1 && units[at[p + 1]] === -1)
     //@ invariant forall(p: nat, p + 1 < i && covered[p] && covered[p + 1] ==> at[p + 2] === at[p + 1])
     //@ decreases text.length - i
     const here = covered[i]!;
-    if (!here) units = units.concat([text[i]!]);
-    else if (!previous) units = units.concat(mask);
+    if (!here) units.push(text[i]!);
+    else if (!previous) units.push(run);
     at.push(units.length);
     previous = here;
     i = i + 1;
@@ -206,18 +210,18 @@ export function spotCoveredReach(): string {
   return (covered[0]! ? "1" : "0") + (covered[1]! ? "1" : "0") + (covered[2]! ? "1" : "0") + (covered[3]! ? "1" : "0");
 }
 
-// pdd_spot: two occurrences that touch make one run, written as one mask: "xaby" with "ab" covered and mask "*" is "x*y".
+// pdd_spot: two covered units that touch make one run, written as one mask: "xaby" with "ab" covered is "x", the mask, "y".
 //@ ensures \result === 3
 export function spotRunOneMask(): number {
-  const masked = maskedUnits([120, 97, 98, 121], [false, true, true, false], [42]);
+  const masked = maskedUnits([120, 97, 98, 121], [false, true, true, false]);
   return masked.units.length;
 }
 
 // pdd_spot: a unit that isn't covered is kept at its place: the "y" after the mask.
 //@ ensures \result === 121
 export function spotKeptAfterMask(): number {
-  const masked = maskedUnits([120, 97, 98, 121], [false, true, true, false], [42]);
-  return masked.units.length === 3 ? masked.units[2]! : -1;
+  const masked = maskedUnits([120, 97, 98, 121], [false, true, true, false]);
+  return masked.units.length === 3 ? masked.units[2]! : -2;
 }
 
 // pdd_spot: a carriage return is a control character.
