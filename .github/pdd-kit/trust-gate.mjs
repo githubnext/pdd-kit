@@ -11442,15 +11442,17 @@ function readRecords(entries) {
     //@ type i nat
     // Every entry that places a construct is a record, in order, as its module, construct, file and the start of its range, and nothing else is
     //@ ensures \result.length === readBefore(entries, entries.length)
-    //@ ensures forall(k: nat, k < entries.length && entryRead(entries[k]) ==> \result[readBefore(entries, k)].module === entries[k].module && \result[readBefore(entries, k)].construct === entries[k].construct && \result[readBefore(entries, k)].file === entries[k].file)
-    //@ ensures forall(k: nat, k < entries.length && entryRead(entries[k]) ==> \result[readBefore(entries, k)].line === entries[k].startLine && \result[readBefore(entries, k)].character === entries[k].startCharacter)
+    //@ ensures forall(k: nat, k < entries.length && entryRead(entries[k]) ==> readBefore(entries, k) < \result.length)
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && entryRead(entries[k]) && j === readBefore(entries, k) && j < \result.length ==> \result[j].module === entries[k].module && \result[j].construct === entries[k].construct && \result[j].file === entries[k].file))
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && entryRead(entries[k]) && j === readBefore(entries, k) && j < \result.length ==> \result[j].line === entries[k].startLine && \result[j].character === entries[k].startCharacter))
     const records = [];
     let i = 0;
     while (i < entries.length) {
         //@ invariant i <= entries.length
         //@ invariant records.length === readBefore(entries, i)
-        //@ invariant forall(k: nat, k < i && entryRead(entries[k]) ==> records[readBefore(entries, k)].module === entries[k].module && records[readBefore(entries, k)].construct === entries[k].construct && records[readBefore(entries, k)].file === entries[k].file)
-        //@ invariant forall(k: nat, k < i && entryRead(entries[k]) ==> records[readBefore(entries, k)].line === entries[k].startLine && records[readBefore(entries, k)].character === entries[k].startCharacter)
+        //@ invariant forall(k: nat, k < i && entryRead(entries[k]) ==> readBefore(entries, k) < records.length)
+        //@ invariant forall(k: nat, forall(j: nat, k < i && entryRead(entries[k]) && j === readBefore(entries, k) && j < records.length ==> records[j].module === entries[k].module && records[j].construct === entries[k].construct && records[j].file === entries[k].file))
+        //@ invariant forall(k: nat, forall(j: nat, k < i && entryRead(entries[k]) && j === readBefore(entries, k) && j < records.length ==> records[j].line === entries[k].startLine && records[j].character === entries[k].startCharacter))
         //@ decreases entries.length - i
         const entry = entries[i];
         if (entryRead(entry))
@@ -11464,13 +11466,15 @@ function unreadEntries(entries) {
     //@ type i nat
     // Every entry that places no construct is unread, by its index, in order, and nothing else is, so with the records every entry is told
     //@ ensures \result.length + readBefore(entries, entries.length) === entries.length
-    //@ ensures forall(k: nat, k < entries.length && !entryRead(entries[k]) ==> \result[k - readBefore(entries, k)] === k)
+    //@ ensures forall(k: nat, k < entries.length && !entryRead(entries[k]) ==> readBefore(entries, k) <= k && k < \result.length + readBefore(entries, k))
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && !entryRead(entries[k]) && j + readBefore(entries, k) === k && j < \result.length ==> \result[j] === k))
     const unread = [];
     let i = 0;
     while (i < entries.length) {
         //@ invariant i <= entries.length
         //@ invariant unread.length + readBefore(entries, i) === i
-        //@ invariant forall(k: nat, k < i && !entryRead(entries[k]) ==> unread[k - readBefore(entries, k)] === k)
+        //@ invariant forall(k: nat, k < i && !entryRead(entries[k]) ==> readBefore(entries, k) <= k && k < unread.length + readBefore(entries, k))
+        //@ invariant forall(k: nat, forall(j: nat, k < i && !entryRead(entries[k]) && j + readBefore(entries, k) === k && j < unread.length ==> unread[j] === k))
         //@ decreases entries.length - i
         if (!entryRead(entries[i]))
             unread.push(i);
@@ -11532,7 +11536,8 @@ function spotOriginRead() {
 // pdd_spot: a position at character -1 is not.
 //@ ensures \result === false
 function spotNegativeCharacter() {
-    return positionRead(4, -1);
+    const negative = -1;
+    return positionRead(4, negative);
 }
 // pdd_spot: no entries are neither records nor unread.
 //@ ensures \result === 0

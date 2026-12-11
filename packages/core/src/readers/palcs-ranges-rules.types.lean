@@ -44,6 +44,7 @@ def spotOriginRead  : Bool :=
   positionRead 0 0
 
 def spotNegativeCharacter  : Bool :=
-  positionRead 4 (-1)
+  let negative := -1
+  positionRead 4 negative
 
 end Pure

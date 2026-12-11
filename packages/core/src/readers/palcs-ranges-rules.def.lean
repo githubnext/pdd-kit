@@ -21,16 +21,18 @@ method readBefore (entries : Array RangeEntry) (n : Nat) returns (res : Nat)
 
 method readRecords (entries : Array RangeEntry) returns (res : Array PalcsConstruct)
   ensures ensures_1: (res.size = Pure.readBefore entries entries.size : Prop)
-  ensures ensures_2: (∀ k : Nat, k < entries.size → Pure.entryRead entries[k]! → (res[Pure.readBefore entries k]!).module = (entries[k]!).module ∧ (res[Pure.readBefore entries k]!).construct = (entries[k]!).construct ∧ (res[Pure.readBefore entries k]!).file = (entries[k]!).file : Prop)
-  ensures ensures_3: (∀ k : Nat, k < entries.size → Pure.entryRead entries[k]! → (res[Pure.readBefore entries k]!).line = (entries[k]!).startLine ∧ (res[Pure.readBefore entries k]!).character = (entries[k]!).startCharacter : Prop)
+  ensures ensures_2: (∀ k : Nat, k < entries.size → Pure.entryRead entries[k]! → Pure.readBefore entries k < res.size : Prop)
+  ensures ensures_3: (∀ k : Nat, ∀ j : Nat, k < entries.size → Pure.entryRead entries[k]! → j = Pure.readBefore entries k → j < res.size → (res[j]!).module = (entries[k]!).module ∧ (res[j]!).construct = (entries[k]!).construct ∧ (res[j]!).file = (entries[k]!).file : Prop)
+  ensures ensures_4: (∀ k : Nat, ∀ j : Nat, k < entries.size → Pure.entryRead entries[k]! → j = Pure.readBefore entries k → j < res.size → (res[j]!).line = (entries[k]!).startLine ∧ (res[j]!).character = (entries[k]!).startCharacter : Prop)
   do
     let mut records : Array PalcsConstruct := #[]
     let mut i : Nat := 0
     while i < entries.size
       invariant invariant_1: (i ≤ entries.size : Prop)
       invariant invariant_2: (records.size = Pure.readBefore entries i : Prop)
-      invariant invariant_3: (∀ k : Nat, k < i → Pure.entryRead entries[k]! → (records[Pure.readBefore entries k]!).module = (entries[k]!).module ∧ (records[Pure.readBefore entries k]!).construct = (entries[k]!).construct ∧ (records[Pure.readBefore entries k]!).file = (entries[k]!).file : Prop)
-      invariant invariant_4: (∀ k : Nat, k < i → Pure.entryRead entries[k]! → (records[Pure.readBefore entries k]!).line = (entries[k]!).startLine ∧ (records[Pure.readBefore entries k]!).character = (entries[k]!).startCharacter : Prop)
+      invariant invariant_3: (∀ k : Nat, k < i → Pure.entryRead entries[k]! → Pure.readBefore entries k < records.size : Prop)
+      invariant invariant_4: (∀ k : Nat, ∀ j : Nat, k < i → Pure.entryRead entries[k]! → j = Pure.readBefore entries k → j < records.size → (records[j]!).module = (entries[k]!).module ∧ (records[j]!).construct = (entries[k]!).construct ∧ (records[j]!).file = (entries[k]!).file : Prop)
+      invariant invariant_5: (∀ k : Nat, ∀ j : Nat, k < i → Pure.entryRead entries[k]! → j = Pure.readBefore entries k → j < records.size → (records[j]!).line = (entries[k]!).startLine ∧ (records[j]!).character = (entries[k]!).startCharacter : Prop)
       decreasing entries.size - i
     do
       let entry := entries[i]!
@@ -42,14 +44,16 @@ method readRecords (entries : Array RangeEntry) returns (res : Array PalcsConstr
 
 method unreadEntries (entries : Array RangeEntry) returns (res : Array Int)
   ensures ensures_1: (res.size + Pure.readBefore entries entries.size = entries.size : Prop)
-  ensures ensures_2: (∀ k : Nat, k < entries.size → ¬(Pure.entryRead entries[k]!) → res[k - Pure.readBefore entries k]! = k : Prop)
+  ensures ensures_2: (∀ k : Nat, k < entries.size → ¬(Pure.entryRead entries[k]!) → Pure.readBefore entries k ≤ k ∧ k < res.size + Pure.readBefore entries k : Prop)
+  ensures ensures_3: (∀ k : Nat, ∀ j : Nat, k < entries.size → ¬(Pure.entryRead entries[k]!) → j + Pure.readBefore entries k = k → j < res.size → res[j]! = k : Prop)
   do
     let mut unread : Array Int := #[]
     let mut i : Nat := 0
     while i < entries.size
       invariant invariant_1: (i ≤ entries.size : Prop)
       invariant invariant_2: (unread.size + Pure.readBefore entries i = i : Prop)
-      invariant invariant_3: (∀ k : Nat, k < i → ¬(Pure.entryRead entries[k]!) → unread[k - Pure.readBefore entries k]! = k : Prop)
+      invariant invariant_3: (∀ k : Nat, k < i → ¬(Pure.entryRead entries[k]!) → Pure.readBefore entries k ≤ k ∧ k < unread.size + Pure.readBefore entries k : Prop)
+      invariant invariant_4: (∀ k : Nat, ∀ j : Nat, k < i → ¬(Pure.entryRead entries[k]!) → j + Pure.readBefore entries k = k → j < unread.size → unread[j]! = k : Prop)
       decreasing entries.size - i
     do
       let _t1 ← entryRead entries[i]!
