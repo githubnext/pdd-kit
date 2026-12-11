@@ -14,11 +14,13 @@ import { commandCrate, inProject, pinnedVerus, verusSupports } from "./support.t
 import { verusTerms } from "./terms.ts";
 import { channelOf, entryStep, linkStep, rustFiles, stepVerdict, trustLine, type EntryKind, type StepVerdict } from "./backend-rules.ts";
 import { verusTools } from "./tools.ts";
-import { cargoPackages, refutedItems, refuteNameProblem, refuteRuns, specModulePaths, type RefutedPlace, type RunCommand } from "./account.ts";
+import { cargoPackages, refutedItems, refuteNameProblem, refuteRuns, specModulePaths, type CargoPackage, type RefutedPlace, type RunCommand } from "./account.ts";
+import { TrustLedger } from "../../trust/ledger.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { verusSources } from "./sources.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 export { verusRelease } from "./release.ts";
 export { verusBundle } from "./bundle.ts";
@@ -75,7 +77,7 @@ function crateRefutes(crate: string): { items: RefutedPlace[]; problems: string[
   const problems: string[] = [];
   if (!existsSync(join(crate, "Cargo.toml"))) return { items, problems };
   const shown = (path: string) => pathFrom(crate, path) || ".";
-  const unread = (path: string, why: string) => problems.push(`UNREAD     ${shown(path)}: ${why}, so the refuted tests in it can't be read and the check doesn't run`);
+  const unread = (path: string, why: string) => problems.push(`UNREAD     ${printedPath(shown(path))}: ${why}, so the refuted tests in it can't be read and the check doesn't run`);
   const walk = (dir: string) => {
     let entries;
     try {
@@ -98,7 +100,7 @@ function crateRefutes(crate: string): { items: RefutedPlace[]; problems: string[
           continue;
         }
         const read = refutedItems(text);
-        for (const line of read.unsupported) problems.push(`REFUTE FORM ${shown(path)} ${line}`);
+        for (const line of read.unsupported) problems.push(`REFUTE FORM ${printedPath(shown(path))} ${line}`);
         for (const item of read.items) items.push({ ...item, file: path });
       } else if (step === "statLink") {
         let folder = false;
@@ -124,6 +126,20 @@ const exitOf = (verdict: StepVerdict): number | null => ({ pass: 0, fail: 1, unj
  * run, ends the step as it ended. A spelling the checks don't read, or a source they can't read, fails it before
  * anything runs. With no refuted test, it passes at once.
  */
+/**
+ * The refuted-test check's account: each refuted test of `items`, in the crate at `folder`, enabled alone in each test
+ * target as Verus's trust account runs it (refuteRuns), each an obligation of its file that only Verus's rejection inside
+ * the test, in runs read whole, is evidence of. Its lines, and what they came to: refuted only when the check's ledger
+ * is justified, whose lines then say why it isn't.
+ */
+async function refutedTests(folder: string, entry: CargoPackage, items: readonly RefutedPlace[], run: RunCommand, workspace: string): Promise<Awaited<ReturnType<typeof refuteRuns>>> {
+  const ledger = new TrustLedger();
+  const refuted = await refuteRuns(ledger, folder, entry, items, run, workspace, path => pathFrom(folder, path));
+  const verdict = ledger.verdict();
+  if (verdict.justified) return refuted;
+  return { lines: [...refuted.lines, ...verdict.lines], problems: refuted.problems, outcome: refuted.outcome === "refuted" ? "unattributed" : refuted.outcome };
+}
+
 function verusCheckStep(unit: Pick<Unit, "files">, project?: string): CheckStep {
   const crate = commandCrate(unit, project);
   return {
@@ -146,7 +162,7 @@ function verusCheckStep(unit: Pick<Unit, "files">, project?: string): CheckStep 
       if (packages.error !== undefined) return { exitCode: exitOf(stepVerdict(0, items.length, false, false, "interrupted")), output: `${packages.error}\n` };
       const entry = packages.packages.find(candidate => candidate.manifest_path !== undefined && resolve(candidate.manifest_path) === resolve(folder, "Cargo.toml"));
       if (entry === undefined) return { exitCode: exitOf(stepVerdict(0, items.length, true, false, "interrupted")), output: `cargo metadata names no package at ${crate}, so its refuted tests can't be run\n` };
-      const refuted = await refuteRuns(folder, entry, items, run, packages.workspaceRoot ?? folder);
+      const refuted = await refutedTests(folder, entry, items, run, packages.workspaceRoot ?? folder);
       const output = [...refuted.lines, ...refuted.problems].map(line => `${line}\n`).join("");
       return { exitCode: exitOf(stepVerdict(0, items.length, true, true, refuted.outcome)), output };
     },

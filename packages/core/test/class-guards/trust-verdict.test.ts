@@ -1,8 +1,8 @@
 /**
  * Class guard: a trust account says `trust account: justified` only on positive evidence for every obligation, never
  * because it noticed nothing wrong. Every account records what it had to check and what the tools' output shows in a
- * ledger (packages/core/src/trust/ledger.ts), and the ledger's verdict, proved in ledger-rules.ts, makes
- * the last line. These rules keep that door the only one. They follow each name to the declaration it resolves to, so an
+ * ledger (packages/core/src/trust/ledger.ts), whose records ledger-record-rules.ts proves, and the ledger's verdict,
+ * proved in ledger-rules.ts, makes the last line. These rules keep that door the only one. They follow each name to the declaration it resolves to, so an
  * alias, a namespace import or a method reached through any binding counts as what it is.
  */
 import assert from "node:assert/strict";
@@ -16,7 +16,8 @@ import { guardRule, hit, plantedViolation, type GuardRule, type Hit } from "./su
 const allowlist = new URL("./trust-verdict.allow.json", import.meta.url);
 
 const isLedgerDoor = (file: SourceFile) => file.getFilePath().endsWith("/src/trust/ledger.ts");
-const isLedgerRules = (file: SourceFile) => file.getFilePath().endsWith("/src/trust/ledger-rules.ts");
+/** The door's proved rules: the verdict's decision, and what each record adds. */
+const isLedgerRules = (file: SourceFile) => /\/src\/trust\/ledger(-record)?-rules\.ts$/.test(file.getFilePath());
 /** Where trust accounts and the mutation scorer live: the backends, and the workflows' library. */
 const inAccounts = (file: SourceFile) => /\/(?:backends|workflows\/lib)\//.test(file.getFilePath());
 const isReader = (file: SourceFile) => /\/readers\/[^/]+$/.test(file.getFilePath());
@@ -158,6 +159,8 @@ const accounts: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "refuteSpots" },
   // Verus's account without a trust list: one ledger per account, each target Verus runs a source.
   { file: "packages/core/src/backends/verus/account.ts", symbol: "trustAccount" },
+  // The Verus backend's refuted-test check, which runs each refuted test as Verus's account does: one ledger per check.
+  { file: "packages/core/src/backends/verus/index.ts", symbol: "refutedTests" },
   // spec-quality's mutation gate: one ledger per gate run, its verdict the gate's.
   { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "judgeSpecQuality" },
 ];
@@ -239,6 +242,8 @@ const obligationSources: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/verus/account.ts", symbol: "targetObligation" },
   // Verus: each proof-oriented test (/// pdd_spot) the sources mark, which a test target's verified run must hold.
   { file: "packages/core/src/backends/verus/account.ts", symbol: "spotObligations" },
+  // Verus: each refuted test (#[cfg(pdd_refute = "<name>")]) the sources hold, which Verus must reject inside the test.
+  { file: "packages/core/src/backends/verus/account.ts", symbol: "refutedObligations" },
   // spec-quality's mutation gate: the mutants each full run chose, rebuilt from its files, seed and planned count.
   { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "mutationObligations" },
 ];
@@ -263,6 +268,7 @@ guardRule(obligationSource(obligationSources), allowlist);
 const ledger = {
   "src/trust/ledger.ts": readFileSync(new URL("../../src/trust/ledger.ts", import.meta.url), "utf8"),
   "src/trust/ledger-rules.ts": readFileSync(new URL("../../src/trust/ledger-rules.ts", import.meta.url), "utf8"),
+  "src/trust/ledger-record-rules.ts": readFileSync(new URL("../../src/trust/ledger-record-rules.ts", import.meta.url), "utf8"),
 };
 
 test("TV-1 finds every literal that makes a `trust account` line outside the door, and the door's justified line used outside it and a ToolHelp's expected output", () => {

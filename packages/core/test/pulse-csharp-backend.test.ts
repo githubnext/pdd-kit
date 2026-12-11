@@ -1,8 +1,8 @@
 import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { chmod, cp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -12,7 +12,7 @@ import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
 import { runPalcs } from "../src/backends/pulse-csharp/palcs.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkInstalledMark } from "../src/backends/pulse-csharp/setup.ts";
 import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
 import { boundMarkers, palcsBin, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
@@ -95,6 +95,15 @@ test("supports() takes C# palcs translates, warnings and all, and refuses what i
     await assert.rejects(pulseCsharp.supports(unit("Crash", crashing), signal()), /pulse-csharp can't translate Crash: palcs exited 3/, "a palcs that crashes without a diagnostic stops resolution");
     const none = await pulseCsharp.supports({ name: "Empty", language: "csharp", source: "x", files: ["x.txt"] }, signal());
     assert.ok(!none.ok && none.fallback === undefined && /names no \.cs file/.test(none.reasons.join()));
+});
+
+test("a palcs diagnostic is quoted with each C0 or C1 control in its id or text written as \\u{…}, and its file through printedPath", { skip: skipOnWindows }, async t => {
+    const { project } = await fakes(t);
+    const refused = await csFile(project, "src/S\u001b[2Jvc.cs", "using System.Linq;\n", { diagnostics: [{ severity: "error", code: "PALCS0622\u0007", message: "general LINQ\u001b[2J can't be translated\u009b31m", line: 1 }] });
+    const fallback = await resolveBackend(unit("Svc", refused), {}, undefined, signal());
+    assert.ok(fallback.backend === null);
+    assert.match(fallback.why, /palcs refuses it: PALCS0622\\u\{7\} "src\/S\\u001b\[2Jvc\.cs":1: general LINQ\\u\{1b\}\[2J can't be translated\\u\{9b\}31m/);
+    assert.doesNotMatch(fallback.why, /[\u0000-\u001f\u0080-\u009f]/);
 });
 
 test("a palcs that isn't built at the pinned commit is installed with pdd-setup's own commands first; one that can't be installed stops resolution instead of sending the unit elsewhere", { skip: skipOnWindows }, async t => {
@@ -183,7 +192,7 @@ test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\"
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const { readdir } = await import("node:fs/promises");
     const files = (await readdir(folder)).filter(name => name.endsWith(".cs")).sort();
-    assert.ok(files.length >= 131);
+    assert.ok(files.length >= 141);
     for (const name of files) {
         const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } })
             .then(() => 0, (error: { code: number }) => error.code);
@@ -326,6 +335,24 @@ test("the [Lemma] check refuses a using alias of a Lemma attribute, which it doe
         assert.deepEqual(out.split("\n").filter(Boolean), [`${file}:${line}: ${message}`], name);
     }
     for (const name of ["ok_using_palLang.cs", "ok_using_split.cs", "ok_alias_namespace.cs", "ok_alias_generic.cs", "ok_alias_other_attribute.cs", "ok_using_statement_split_non_ascii.cs", "ok_using_var_declaration_split.cs", "ok_alias_type_argument_named_lemma.cs", "ok_using_declaration_non_ascii.cs"]) await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } });
+});
+
+test("the [Lemma] check credits only Conditional itself or System.Diagnostics.Conditional, and names one qualified by anything else, a using alias too, naming the file and line", { skip: skipOnWindows }, async () => {
+    const folder = join(fixtures, "pulse-csharp", "lemmas");
+    const qualified = "a [Lemma] whose [Conditional(\"PAL\")] is qualified by a name other than System.Diagnostics, such as a using alias, which this check does not follow; write [Conditional(\"PAL\")] or [System.Diagnostics.Conditional(\"PAL\")]";
+    const lemma = "a [Lemma] without [Conditional(\"PAL\")], so a normal build keeps every call to it";
+    const cases: [string, number, string][] = [
+        ["bad_conditional_through_alias.cs", 4, qualified], ["bad_conditional_alias_scoped.cs", 8, qualified],
+        ["bad_conditional_other_namespace.cs", 4, qualified], ["bad_conditional_alias_other_namespace.cs", 5, qualified],
+        ["bad_conditional_longer_name.cs", 4, lemma],
+    ];
+    for (const [name, line, message] of cases) {
+        const file = join(folder, name);
+        const out: string = await execFileAsync("awk", [lemmaConditionalAwk, file], { env: { ...process.env, LC_ALL: "C" } })
+            .then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1, name); return error.stdout; });
+        assert.deepEqual(out.split("\n").filter(Boolean), [`${file}:${line}: ${message}`], name);
+    }
+    for (const name of ["ok_conditional_qualified.cs", "ok_using_palLang.cs", "ok_using_split.cs"]) await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } });
 });
 
 test("CI installs pal-csharp and, for each project that references Pal.Annotations, checks every [Lemma] is erased from a normal build and verifies the files MSBuild compiles for it, failing on a C# file naming PalLang that no such project compiles", () => {
@@ -625,6 +652,40 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
     assert.ok(typeof shadowed !== "string", String(shadowed));
     assert.deepEqual(shadowed.filter(marker => marker.kind === "member" && marker.name === "Fake.Fake(int)").map(marker => marker.message), [null]);
     assert.match(String(exempt("Node.Node(int)")), /^a \[Region\] class's constructor that only stores its parameters/);
+});
+
+// The trust check's own program is built in a temporary folder of its own, so its .csproj names palcs's assemblies by
+// absolute path: one relative to the folder pdd-kit runs in would be read from the temporary folder instead.
+test("the trust check's own program names palcs's assemblies by absolute path, for a pal-csharp checkout given relative to the folder pdd-kit runs in", { skip: skipOnWindows }, async t => {
+    const root = await realpath(temporary("pdd-kit-markers-relative-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const tools = join(root, "tools");
+    const dotnet = join(tools, "dotnet-sdk", palcsSdkPin.version, "dotnet");
+    const built = join(root, "built.csproj");
+    await mkdir(dirname(dotnet), { recursive: true });
+    // A dotnet with the pinned SDK that keeps the .csproj it is asked to build, and builds nothing.
+    await writeFile(dotnet, [
+        "#!/bin/sh",
+        `[ "$1" = --list-sdks ] && { echo "${palcsSdkPin.version} [${join(dirname(dotnet), "sdk")}]"; exit 0; }`,
+        `[ "$1" = --version ] && { echo "${palcsSdkPin.version}"; exit 0; }`,
+        `[ "$1" = build ] && cp "$2" "${built}"`,
+        "exit 1",
+        "",
+    ].join("\n"));
+    await chmod(dotnet, 0o755);
+    // An install that finished leaves its mark beside the dotnet; pdd-kit takes no SDK folder without it.
+    await writeFile(join(dirname(dotnet), sdkInstalledMark), "");
+    const saved = process.env.PDD_KIT_TOOLS_HOME;
+    process.env.PDD_KIT_TOOLS_HOME = tools;
+    try {
+        const refused = await boundMarkers(relative(process.cwd(), join(root, "pal-csharp")), [join(root, "A.cs")], root);
+        assert.equal(typeof refused, "string", "the stand-in builds nothing");
+    } finally {
+        if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
+        else process.env.PDD_KIT_TOOLS_HOME = saved;
+    }
+    const hints = [...(await readFile(built, "utf8")).matchAll(/<HintPath>([^<]*)<\/HintPath>/g)].map(match => match[1]);
+    assert.deepEqual(hints, ["Pal.Compiler", "Pal.Annotations", "Microsoft.CodeAnalysis", "Microsoft.CodeAnalysis.CSharp"].map(name => join(root, "pal-csharp", "src", "Pal.Tool", "bin", "Debug", "net10.0", `${name}.dll`)));
 });
 
 /** A project that compiles every C# file beside it against pal-csharp's annotations, its Release build checking overflow when `checked`. */

@@ -46,6 +46,7 @@ import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
+import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 export const trustedAttributes: readonly string[] = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
@@ -505,8 +506,8 @@ async function projectOf(file: string, root: string): Promise<string> {
   for (let dir = dirname(file); ; dir = dirname(dir)) {
     const projects = (await readdir(dir).catch(() => [] as string[])).filter(name => name.endsWith(".csproj"));
     if (projects.length === 1) return join(dir, projects[0]!);
-    if (projects.length > 1) throw new Error(`${dir} holds ${projects.length} projects, so which one compiles ${file} can't be told`);
-    if (dir === root || dirname(dir) === dir) throw new Error(`no project above ${file} compiles it`);
+    if (projects.length > 1) throw new Error(`${printedPath(dir)} holds ${projects.length} projects, so which one compiles ${printedPath(file)} can't be told`);
+    if (dir === root || dirname(dir) === dir) throw new Error(`no project above ${printedPath(file)} compiles it`);
   }
 }
 
@@ -555,10 +556,12 @@ export async function releaseBuild(files: readonly string[], root: string, proje
  * prints is the source of the account's obligations, and an empty answer would say a file holds nothing to verify. The
  * build reads none of the repository's .NET settings: its own global.json pins the .NET SDK pdd-kit pins, with no
  * roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file
- * above its folder is read. NuGet's configuration still applies, though the program has no package to restore.
+ * above its folder is read. NuGet's configuration still applies, though the program has no package to restore. Its
+ * .csproj names palcs's assemblies by absolute path, from `home` read in the folder pdd-kit runs in, since a relative
+ * one would be read from the program's own folder.
  */
 export async function boundMarkers(home: string, files: readonly string[], cwd: string, build?: ReleaseBuild): Promise<Marker[] | string> {
-  const bin = palcsBin(home);
+  const bin = palcsBin(resolve(home));
   const csproj = [
     "<Project Sdk=\"Microsoft.NET.Sdk\">",
     "  <PropertyGroup>",
@@ -688,12 +691,12 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
       entries = JSON.parse(diagnostics);
       if (!Array.isArray(entries)) throw new Error("not a list");
     } catch (error) {
-      lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`));
+      lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${printedText(error instanceof Error ? error.message : String(error))}`));
     }
     for (const entry of entries) {
       const at = `${show(resolve(root, entry.file ?? ""))}:${(entry.range?.start?.line ?? -1) + 1}`;
-      if (entry.code === "PALCS0900" || entry.code === "PALCS0902") fail(`ASSUMPTION ${entry.code} ${at}  ${entry.message ?? ""}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
-      else if (entry.severity === "error") fail(`PALCS      ${entry.code ?? "?"} ${at}  ${entry.message ?? ""}`);
+      if (entry.code === "PALCS0900" || entry.code === "PALCS0902") fail(`ASSUMPTION ${entry.code} ${at}  ${printedText(entry.message ?? "")}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
+      else if (entry.severity === "error") fail(`PALCS      ${printedText(entry.code ?? "?")} ${at}  ${printedText(entry.message ?? "")}`);
     }
   }
 
@@ -703,25 +706,25 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
   for (const name of modules) {
     const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
     let clean = messages !== undefined;
-    if (messages === undefined) lines.push(ledger.incomplete(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`));
+    if (messages === undefined) lines.push(ledger.incomplete(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`));
     else {
       const before = lines.length;
-      const read = ledger.records(readFStarOutput(messages), `${name}.messages`, lines);
+      const read = ledger.records(readFStarOutput(messages), printedPath(`${name}.messages`), lines);
       if (lines.length > before) clean = false;
       const issues = read.flatMap(record => record.kind === "issue" ? [record.issue] : []);
       const errorsReported = Math.max(0, ...read.flatMap(record => record.kind === "errors" ? [record.count] : []));
       // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
-      if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) { clean = false; fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); }
+      if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) { clean = false; fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); }
       for (const issue of issues) {
-        const at = `${basename(issue.file ?? name)}:${issue.line}`;
-        if (issue.level === "Error") { clean = false; fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${issue.text.slice(0, 300)}`); }
-        else if (issue.number === escapeReport || issue.number === tacticAdmit) { clean = false; fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${issue.text.slice(0, 300)}`); }
+        const at = `${printedPath(basename(issue.file ?? name))}:${issue.line}`;
+        if (issue.level === "Error") { clean = false; fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${printedText(issue.text.slice(0, 300))}`); }
+        else if (issue.number === escapeReport || issue.number === tacticAdmit) { clean = false; fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${printedText(issue.text.slice(0, 300))}`); }
       }
       if (clean) for (const record of read) if (record.kind === "verified" && !record.iface && `${record.module}.fst` === name) verified.add(record.module);
     }
     const escapes = scanFStarSource(await readFile(join(out, name), "utf8"));
     if (escapes.length) verified.delete(name.replace(/\.fsti?$/, ""));
-    for (const marker of escapes) fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+    for (const marker of escapes) fail(`ESCAPE     generated ${printedPath(name)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
   }
   // What palcs records of the C# each construct came from, read whole; matched to the members below.
   const ranges = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);
@@ -746,7 +749,7 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
     lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them, with .NET SDK ${build.sdk} as the project's own global.json selects`);
     // As written, as the compiler helper matches the Release build's trees to palcs's: a file the build reaches by another
     // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
-    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
+    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${printedPath(pathFrom(root, file))}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
   }
   const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
   if (typeof markers === "string") lines.push(ledger.incomplete(`PROBLEM    ${markers}`));
