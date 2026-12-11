@@ -3590,10 +3590,12 @@ function readExtract(stdout) {
     const functions = [];
     const signatures = new Map();
     const typed = new Map();
+    const contracts = new Map();
     for (const entry of report.functions) {
         if (typeof entry?.name !== "string")
             return "a function in its report has no name";
         functions.push(entry.name);
+        contracts.set(entry.name, { requires: strings(entry.requires) ? entry.requires : [], ensures: strings(entry.ensures) ? entry.ensures : [] });
         const own = signatureOf(entry);
         signatures.set(entry.name, own);
         const annotations = Array.isArray(entry.typeAnnotations) ? entry.typeAnnotations : [];
@@ -3611,7 +3613,7 @@ function readExtract(stdout) {
             return "an extern in its report has no name or contract";
         externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), requires: entry.requires, ensures: entry.ensures, signature: signatureOf(entry) });
     }
-    return { functions, signatures, typed, externs, types };
+    return { functions, signatures, typed, contracts, externs, types };
 }
 /** The declarations compared for each exporter and importer, by name: what `typeDifference` found, kept as long as the reports are. */
 const comparedDeclarations = new WeakMap();
@@ -3733,6 +3735,285 @@ function typedImport(extern, exporter, importer, name) {
     }
     return { typed: typed.length > 0, differs };
 }
+/** lsc's spec numbers, a bigint's first (tools/src/specparser.ts), read whole as lsc reads them, so no name hides in one. */
+const specNumbers = [
+    /^(?:(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*)|(?:0[bB][01](?:_?[01])*)|(?:0[oO][0-7](?:_?[0-7])*)|(?:[0-9](?:_?[0-9])*))n/,
+    /^(?:(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*)|(?:0[bB][01](?:_?[01])*)|(?:0[oO][0-7](?:_?[0-7])*)|(?:(?:[0-9](?:_?[0-9])*)(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.(?:[0-9](?:_?[0-9])*))(?:[eE][+-]?(?:[0-9](?:_?[0-9])*))?)/,
+];
+const specOperators = ["<==>", "==>", "===", "!==", "==", "!=", ">=", "<=", "&&", "||"];
+/** The types lsc's spec reads as its own, whatever a module declares (tools/src/spec-type-parser.ts), which a quantifier's variable may take. */
+const specBuiltinTypes = new Set(["number", "int", "bigint", "nat", "real", "boolean", "string"]);
+/**
+ * The names an imported function's //@ clause mentions beyond its parameters, as lsc's spec language reads the clause
+ * (tools/src/specparser.ts). lsc copies the clause's text into the importing file's Lean and resolves each name there,
+ * against that file's own functions, types and imports (tools/src/resolve.ts, resolveModule), so a name the definition's
+ * file resolves to one declaration may name another here, or none. A parameter, `\result`, a literal, a field or method
+ * after `.`, a record key, and a quantifier's variable and its built-in type are the clause's own; anything else, `new`
+ * included, is a name. A call `x.m(…)`, however its parts are grouped, is kept apart in `calls`, with `x` as its
+ * receiver when `x` is free: lsc looks a call of that shape up as an extern named `x.m` before it reads `x`
+ * (tools/src/resolve.ts, resolveExpr's extern dispatch). A type a quantifier names, other than a built-in one, is kept
+ * apart in `types`, since lsc reads it among the file's types, not its values. Undefined for text lsc's spec language
+ * doesn't hold, which lsc refuses too.
+ */
+function clauseNames(clause, params) {
+    const tokens = [];
+    for (let i = 0; i < clause.length;) {
+        const rest = clause.slice(i);
+        const space = /^\s+/.exec(rest);
+        if (space) {
+            i += space[0].length;
+            continue;
+        }
+        if (rest.startsWith("\\result")) {
+            tokens.push({ type: "literal", value: "\\result" });
+            i += 7;
+            continue;
+        }
+        if (rest[0] === "\"" || rest[0] === "'") {
+            let end = 1;
+            while (end < rest.length && rest[end] !== rest[0])
+                end += rest[end] === "\\" ? 2 : 1;
+            tokens.push({ type: "literal", value: "string" });
+            i += end + 1;
+            continue;
+        }
+        if (/^(?:[0-9]|\.[0-9])/.test(rest)) {
+            const number = specNumbers[0].exec(rest) ?? specNumbers[1].exec(rest);
+            if (number === null)
+                return undefined;
+            tokens.push({ type: "literal", value: number[0] });
+            i += number[0].length;
+            continue;
+        }
+        const word = /^[a-zA-Z_][a-zA-Z_0-9]*/.exec(rest);
+        if (word) {
+            tokens.push({ type: "ident", value: word[0] });
+            i += word[0].length;
+            continue;
+        }
+        const operator = rest.slice(0, 3) === "..." ? "..." : specOperators.find(op => rest.startsWith(op)) ?? ("+-*/%><!?".includes(rest[0]) ? rest[0] : undefined);
+        if (operator !== undefined) {
+            tokens.push({ type: operator === "..." ? "punc" : "op", value: operator });
+            i += operator.length;
+            continue;
+        }
+        if (!"()[],:.{}".includes(rest[0]))
+            return undefined;
+        tokens.push({ type: "punc", value: rest[0] });
+        i += 1;
+    }
+    const other = { kind: "other" };
+    const own = new Set(params);
+    const names = new Set();
+    const types = new Set();
+    const calls = new Map();
+    let bound = new Set();
+    let pos = 0;
+    const peek = () => tokens[pos];
+    const match = (type, value) => {
+        const token = tokens[pos];
+        if (token?.type !== type || token.value !== value)
+            return false;
+        pos++;
+        return true;
+    };
+    const expect = (type, value) => {
+        const token = tokens[pos++];
+        if (token?.type !== type || (value !== undefined && token.value !== value))
+            throw new Error("unread");
+        return token.value;
+    };
+    /** A name a node reads: a free one is the clause's to tie, unless lsc dispatches it as a qualified call's receiver. */
+    const use = (node) => {
+        if (node.kind === "var" && node.free)
+            names.add(node.name);
+        if (node.kind === "field")
+            use(node.obj);
+        return other;
+    };
+    const iff = () => {
+        const left = implies();
+        if (!match("op", "<==>"))
+            return left;
+        use(left);
+        return use(iff());
+    };
+    const implies = () => {
+        const left = ternary();
+        if (!match("op", "==>"))
+            return left;
+        use(left);
+        return use(implies());
+    };
+    const ternary = () => {
+        const condition = or();
+        if (!match("op", "?"))
+            return condition;
+        use(condition);
+        use(iff());
+        expect("punc", ":");
+        return use(iff());
+    };
+    const chain = (next, operators, once = false) => {
+        let left = next();
+        while (operators(peek())) {
+            pos++;
+            use(left);
+            left = use(next());
+            if (once)
+                break;
+        }
+        return left;
+    };
+    const or = () => chain(and, token => token?.type === "op" && token.value === "||");
+    const and = () => chain(cmp, token => token?.type === "op" && token.value === "&&");
+    const cmp = () => chain(add, token => (token?.type === "ident" && token.value === "in") || (token?.type === "op" && ["===", "!==", "==", "!=", ">=", "<=", ">", "<"].includes(token.value)), true);
+    const add = () => chain(mul, token => token?.type === "op" && (token.value === "+" || token.value === "-"));
+    const mul = () => chain(unary, token => token?.type === "op" && ["*", "/", "%"].includes(token.value));
+    const unary = () => {
+        if (match("op", "!"))
+            return use(unary());
+        const before = tokens[pos - 1];
+        if (peek()?.type === "op" && peek().value === "-" && (before === undefined || before.type === "op" || (before.type === "punc" && before.value !== ")"))) {
+            pos++;
+            return use(unary());
+        }
+        return postfix();
+    };
+    const postfix = () => {
+        let node = atom();
+        for (;;) {
+            if (match("punc", ".")) {
+                if (node.kind === "field")
+                    use(node.obj);
+                node = { kind: "field", obj: node.kind === "field" ? other : node, field: expect("ident") };
+            }
+            else if (match("punc", "[")) {
+                use(node);
+                use(iff());
+                expect("punc", "]");
+                node = other;
+            }
+            else if (match("punc", "(")) {
+                // lsc looks `x.m(…)` up as an extern named x.m before it reads x (resolve.ts, resolveExpr's extern dispatch).
+                // One spelling may be read with its receiver free in one place and bound in another: a free one is kept.
+                if (node.kind === "field" && node.obj.kind === "var")
+                    calls.set(`${node.obj.name}.${node.field}`, (node.obj.free ? node.obj.name : undefined) ?? calls.get(`${node.obj.name}.${node.field}`));
+                else
+                    use(node);
+                if (!match("punc", ")")) {
+                    use(iff());
+                    while (match("punc", ","))
+                        use(iff());
+                    expect("punc", ")");
+                }
+                node = other;
+            }
+            else
+                break;
+        }
+        return node;
+    };
+    const atom = () => {
+        const token = peek();
+        if (token === undefined)
+            throw new Error("unread");
+        if (token.type === "literal") {
+            pos++;
+            return other;
+        }
+        if (token.type === "ident") {
+            pos++;
+            if (token.value === "true" || token.value === "false")
+                return other;
+            if (token.value === "null")
+                return { kind: "var", name: "null", free: false };
+            if (token.value === "new") {
+                // new Set<T>() or new Map<K, V>(): its types are read in this file, so the clause names `new`.
+                names.add("new");
+                expect("ident");
+                if (match("op", "<"))
+                    for (let depth = 1; depth > 0;) {
+                        const next = tokens[pos++];
+                        if (next === undefined)
+                            throw new Error("unread");
+                        if (next.value === "<")
+                            depth++;
+                        else if (next.value === ">")
+                            depth--;
+                    }
+                expect("punc", "(");
+                expect("punc", ")");
+                return other;
+            }
+            if (token.value === "forall" || token.value === "exists") {
+                // forall(k, P) or forall(k: T, P): k is P's own, and T a type lsc reads in this file unless it is built in.
+                expect("punc", "(");
+                const binder = expect("ident");
+                if (match("punc", ":")) {
+                    const type = expect("ident");
+                    if (!specBuiltinTypes.has(type))
+                        types.add(type);
+                }
+                expect("punc", ",");
+                const outer = bound;
+                bound = new Set([...outer, binder]);
+                use(iff());
+                bound = outer;
+                expect("punc", ")");
+                return other;
+            }
+            return { kind: "var", name: token.value, free: !own.has(token.value) && !bound.has(token.value) };
+        }
+        if (match("punc", "(")) {
+            const inner = iff();
+            expect("punc", ")");
+            return inner;
+        }
+        if (match("punc", "[")) {
+            if (!match("punc", "]")) {
+                use(iff());
+                while (match("punc", ","))
+                    use(iff());
+                expect("punc", "]");
+            }
+            return other;
+        }
+        if (match("punc", "{")) {
+            if (match("punc", "}"))
+                return other;
+            const entry = () => {
+                if (match("punc", "...")) {
+                    use(iff());
+                    return;
+                }
+                const key = expect("ident");
+                if (match("punc", ":"))
+                    use(iff());
+                else
+                    use({ kind: "var", name: key, free: !own.has(key) && !bound.has(key) });
+            };
+            entry();
+            while (match("punc", ",")) {
+                if (peek()?.type === "punc" && peek().value === "}")
+                    break;
+                entry();
+            }
+            expect("punc", "}");
+            return other;
+        }
+        throw new Error("unread");
+    };
+    try {
+        use(iff());
+    }
+    catch {
+        return undefined;
+    }
+    if (pos < tokens.length)
+        return undefined;
+    return { names: [...names], types: [...types], calls: [...calls].map(([name, receiver]) => ({ name, ...receiver === undefined ? {} : { receiver } })) };
+}
 /** lsc's line directive, as it reads one: `//@ <keyword>` first on its line (tools/src/extract.ts, hasLineDirective). */
 const directive = (keyword) => new RegExp(`^[ \\t]*//@ ${keyword}\\b`);
 /** The name a line declares a function under: `function f`, `export async function f`, `const f =`, else nothing. */
@@ -3776,12 +4057,23 @@ const scriptKind = (ts, file) => {
     const extension = extname(file).toLowerCase();
     return extension === ".tsx" ? ts.ScriptKind.TSX : extension === ".jsx" ? ts.ScriptKind.JSX : [".js", ".mjs", ".cjs"].includes(extension) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
 };
-/** The value bindings a file's import declarations make, as TypeScript parses them: each local name, what it imports, from where, and the declaration's line. */
+/**
+ * The value bindings a file's import declarations make, as TypeScript parses them: each local name, what it imports, from
+ * where, and the declaration's line. An `import x = require("m")` binds the whole module, as `import * as x` does.
+ */
 function importBindings(ts, file, text) {
     const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
     const found = [];
     const kind = ts.SyntaxKind;
     ts.forEachChild(tree, statement => {
+        if (statement.kind === kind.ImportEqualsDeclaration) {
+            const reference = statement.moduleReference;
+            const name = statement.name;
+            if (statement.isTypeOnly !== true && reference?.kind === kind.ExternalModuleReference && typeof reference.expression?.text === "string" && typeof name?.text === "string") {
+                found.push({ local: name.text, imported: "*", specifier: reference.expression.text, line: tree.getLineAndCharacterOfPosition(statement.getStart()).line + 1 });
+            }
+            return;
+        }
         if (statement.kind !== kind.ImportDeclaration)
             return;
         const specifier = statement.moduleSpecifier;
@@ -3991,6 +4283,8 @@ async function lemmascriptTrust(options) {
     const extracted = new Map();
     const sources = new Map();
     const sites = [];
+    /** The imports that carry an imported function's assumption already, by file, line, extern and contract. */
+    const carried = new Set();
     // The pinned lsc pdd-kit installed, run by this Node.js: never an lsc on PATH.
     let lsc;
     try {
@@ -4008,6 +4302,172 @@ async function lemmascriptTrust(options) {
             fail(`PROBLEM    TypeScript's compiler, which the pinned lsc carries, can't be loaded, so ${why} can't be read`);
         }
         return typescript;
+    };
+    /**
+     * The TypeScript program lsc reads `file` in, as its SourceProjects loads one: the project of the nearest tsconfig.json,
+     * shared by the files it holds; a project of its own for a file that config doesn't hold (its files and that file); and
+     * for a file with no tsconfig.json, a project of its own with lsc's default options. Only the shared projects are kept
+     * for other files, so no file's globals or augmentations reach another's.
+     */
+    const configured = new Map();
+    /** Each folder's nearest tsconfig.json, and each one's files and options as TypeScript parses it, read once a run. */
+    const nearestConfig = new Map();
+    const parsedConfigs = new Map();
+    const projectConfig = (ts, file) => {
+        const folder = dirname(file);
+        if (!nearestConfig.has(folder))
+            nearestConfig.set(folder, ts.findConfigFile(folder, path => ts.sys.fileExists(path)));
+        const config = nearestConfig.get(folder);
+        if (config === undefined)
+            return undefined;
+        let parsed = parsedConfigs.get(config);
+        if (parsed === undefined) {
+            const read = ts.parseJsonConfigFileContent(ts.readConfigFile(config, path => ts.sys.readFile(path)).config, ts.sys, dirname(config));
+            const fileNames = read.fileNames ?? [];
+            parsed = { fileNames, held: new Set(fileNames.map(name => resolve(name))), options: read.options };
+            parsedConfigs.set(config, parsed);
+        }
+        return { config, ...parsed };
+    };
+    /**
+     * The project lsc reads `file` in when it shares one: the nearest tsconfig.json, when that config holds the file. A
+     * file it doesn't hold, or with no tsconfig.json, gets a project of its own from lsc, with its own ambient
+     * declarations and augmentations, so it shares none (undefined). Two files in one shared project see the same
+     * declarations; what an extern's contract names is read apart, since lsc resolves it in the caller's own Lean.
+     */
+    const sharedProject = (ts, file) => {
+        const project = projectConfig(ts, file);
+        return project?.held.has(resolve(file)) ? resolve(project.config) : undefined;
+    };
+    const programFor = (ts, file) => {
+        const project = projectConfig(ts, file);
+        if (project === undefined)
+            return ts.createProgram({ rootNames: [file], options: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
+        if (!project.held.has(resolve(file)))
+            return ts.createProgram({ rootNames: [...project.fileNames, file], options: project.options });
+        let program = configured.get(project.config);
+        if (program === undefined) {
+            program = ts.createProgram({ rootNames: project.fileNames, options: project.options });
+            configured.set(project.config, program);
+        }
+        return program;
+    };
+    /**
+     * The declarations lsc's Lean for `file` may take each extern from, keyed by the extern's name, as lsc's extract finds
+     * them: a call whose callee (a name, or `a.b`) TypeScript resolves, through any import, re-export or
+     * `import x = require(…)`, to a function declared in another file (not a declaration file) is an extern named by the
+     * callee's text, and the calls in that function's body are read the same way from its file, however deep. lsc keeps
+     * the first declaration it meets for a name, so a name two declarations reach can't be tied to one. Every call in
+     * `file` is read, not only those in its functions' bodies, so a name is refused rather than tied wrong. Each entry
+     * holds the declaration's file, its place there and its name, whether it is a function of that file's top level (the only kind lsc proves
+     * under its name: a method of the same name is another declaration), the file of the call that reached it, and the
+     * line of the import the call's first name is bound by there, when it is bound by one.
+     */
+    const externDeclarations = new Map();
+    const declarationsOf = (ts, file) => {
+        let found = externDeclarations.get(file);
+        if (found !== undefined)
+            return found;
+        found = new Map();
+        externDeclarations.set(file, found);
+        const program = programFor(ts, file);
+        const checker = program.getTypeChecker();
+        const kind = ts.SyntaxKind;
+        const read = new Set();
+        const calls = (node, site) => {
+            if (node.kind === kind.CallExpression) {
+                const callee = node.expression;
+                if (callee.kind === kind.Identifier || callee.kind === kind.PropertyAccessExpression)
+                    register(callee, site);
+            }
+            ts.forEachChild(node, child => calls(child, site));
+        };
+        const register = (callee, site) => {
+            const at = callee.kind === kind.PropertyAccessExpression ? callee.name : callee;
+            // The binding the call's first name resolves to at the call: an import there (a named or default import, a
+            // namespace import, `import x = require(…)`), whose line carries the assumption's TRUSTED comment.
+            let head = callee;
+            while (head.kind === kind.PropertyAccessExpression)
+                head = head.expression;
+            const bound = head.kind === kind.Identifier ? checker.getSymbolAtLocation(head) : undefined;
+            const binding = bound !== undefined && (bound.flags & ts.SymbolFlags.Alias) !== 0 ? bound.declarations?.[0] : undefined;
+            let statement = binding;
+            while (statement !== undefined && statement.kind !== kind.ImportDeclaration && statement.kind !== kind.ImportEqualsDeclaration)
+                statement = statement.parent;
+            const importLine = statement !== undefined && resolve(binding.getSourceFile().fileName) === site
+                ? binding.getSourceFile().getLineAndCharacterOfPosition(statement.getStart()).line + 1 : undefined;
+            let symbol = checker.getSymbolAtLocation(at);
+            if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0)
+                symbol = checker.getAliasedSymbol(symbol);
+            const declarations = symbol?.declarations ?? [];
+            if (declarations.length === 0 || declarations.some(declaration => resolve(declaration.getSourceFile().fileName) === site))
+                return;
+            const external = declarations[0];
+            const from = resolve(external.getSourceFile().fileName);
+            if (from.endsWith(".d.ts"))
+                return;
+            const text = (node) => String(node.getText());
+            const qualified = callee.kind === kind.PropertyAccessExpression ? `${text(callee.expression)}.${callee.name.text}` : text(callee);
+            const named = external.name;
+            const holder = (external.kind === kind.VariableDeclaration ? external.parent.parent.parent : external.parent);
+            const topLevel = (external.kind === kind.FunctionDeclaration || external.kind === kind.VariableDeclaration) && holder?.kind === kind.SourceFile;
+            const entries = found.get(qualified) ?? [];
+            // The declaration is the one at its place in its file: two of one name in a file (methods of two classes) are two.
+            const place = external.getStart();
+            if (!entries.some(entry => entry.file === from && entry.at === place && entry.site === site && entry.importLine === importLine))
+                entries.push({ file: from, at: place, name: named?.text ?? "", topLevel, site, ...importLine === undefined ? {} : { importLine } });
+            found.set(qualified, entries);
+            if (read.has(external))
+                return;
+            read.add(external);
+            const body = (external.body ?? external.initializer?.body);
+            if (body !== undefined)
+                calls(body, from);
+        };
+        const own = program.getSourceFile(file);
+        if (own !== undefined)
+            calls(own, resolve(file));
+        return found;
+    };
+    /**
+     * Where the extern named `qualified` in `file`'s Lean comes from (`declarationsOf`): the one declaration every call
+     * of that name reaches, or undefined when none does or two do. Its anchor, where a TRUSTED comment may carry the
+     * assumption, is the import the call's first name is bound by at a call that reaches it, in `file` itself or in another
+     * file this gate checks, never in a file it doesn't, whose comments it doesn't read. It has none when any call of the
+     * name is bound by something else there (a parameter, a local), which no import's comment speaks for.
+     */
+    const provenanceOf = (ts, file, qualified) => {
+        const entries = declarationsOf(ts, file).get(qualified) ?? [];
+        if (entries.length === 0 || !entries.every(entry => entry.file === entries[0].file && entry.at === entries[0].at))
+            return undefined;
+        const own = resolve(file);
+        const ordered = [...entries].sort((a, b) => (a.site === own ? -1 : b.site === own ? 1 : 0));
+        const declaration = { from: entries[0].file, at: entries[0].at, name: entries[0].name, topLevel: entries[0].topLevel };
+        if (entries.some(entry => entry.importLine === undefined))
+            return { ...declaration, via: ordered[0].site };
+        for (const entry of ordered) {
+            const named = entry.site === own ? file : checked(entry.site) === entry.site ? entry.site : undefined;
+            const source = named === undefined ? undefined : sources.get(named);
+            if (source !== undefined && entry.importLine !== undefined)
+                return { ...declaration, via: named, anchor: { line: entry.importLine, source } };
+        }
+        return { ...declaration, via: ordered[0].site };
+    };
+    /**
+     * The declaration `name` names at `file`'s top level, through any import, as TypeScript resolves it there: where a
+     * contract on one of the file's top-level functions takes the name from. Undefined when the name names nothing there.
+     */
+    const topLevelDeclaration = (ts, file, name) => {
+        const program = programFor(ts, file);
+        const own = program.getSourceFile(file);
+        if (own === undefined)
+            return undefined;
+        const checker = program.getTypeChecker();
+        let symbol = checker.getSymbolsInScope(own, ts.SymbolFlags.Value | ts.SymbolFlags.Alias).find(candidate => candidate.name === name);
+        if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0)
+            symbol = checker.getAliasedSymbol(symbol);
+        const declaration = symbol?.declarations?.[0];
+        return declaration === undefined ? undefined : { from: resolve(declaration.getSourceFile().fileName), at: declaration.getStart() };
     };
     for (const file of files) {
         const text = await readFile(file, "utf8").catch(() => undefined);
@@ -4078,28 +4538,98 @@ async function lemmascriptTrust(options) {
             const ts = needTypeScript(`the import ${extern.qualified} comes from`);
             if (ts === undefined)
                 continue;
-            const head = extern.qualified.split(".")[0];
-            const binding = importBindings(ts, file, source.lines.join("\n")).find(entry => entry.local === head);
-            const from = binding === undefined ? undefined : resolveWith(ts, resolutions, binding.specifier, file);
-            const name = binding?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : binding?.imported;
+            const bound = provenanceOf(ts, file, extern.qualified);
+            const binding = bound?.anchor;
+            const from = bound?.from;
+            const through = bound === undefined || bound.via === file || bound.via === resolve(file) ? "" : ` through ${show(bound.via)}`;
+            const name = bound?.name;
             const checkedAs = from === undefined ? undefined : checked(from);
             // The import is proved by the file this gate checked only under the very name it imports: each name of one source
             // reads its own imports from where that name puts it, so another name of it is another module of that source.
             const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
-            const proved = input !== undefined && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
+            // Proved only by the function of that name at the checked file's top level, the one lsc extracts under the name, and
+            // only when lsc reads that file in the one project it reads this one in.
+            const shared = sharedProject(ts, file);
+            const sameContext = input === undefined || (shared !== undefined && shared === sharedProject(ts, input));
+            const checkedHere = input !== undefined && sameContext && bound?.topLevel === true && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
+            // lsc resolves the contract's names in this file's Lean, against its own functions, types and imports, so the
+            // contract says here what was proved there only when each name beyond the function's parameters is resolved alike
+            // in both: `undefined`, which lsc reads before any binding (tools/src/resolve.ts, resolveExpr), or a function this
+            // file's Lean takes as an extern from the very declaration the name names in the checked file, which this gate
+            // proves or carries as an extern of this file in its own right. A call `x.m(…)` is an extern of either file's Lean
+            // when that file has one of the name `x.m`, so it is alike when neither has, or both take it from one declaration.
+            // A parameter is the clause's own only under the name both files bind at its place: lsc reports the call's labels
+            // here, which an overload can give otherwise than the definition the clause was written over.
+            const exporter = checkedHere ? extracted.get(input) : undefined;
+            const binders = exporter?.signatures.get(name)?.positions?.map(position => position.kind === "simple" || position.kind === "rest" ? position.binds[0] : undefined) ?? [];
+            const params = (extern.signature.params ?? []).map(param => param.name).filter((param, index) => binders[index] === param);
+            const read = checkedHere ? [...extern.requires, ...extern.ensures].map(clause => clauseNames(clause, params)) : [];
+            const same = (one, other) => one !== undefined && other !== undefined && one.from === other.from && one.at === other.at;
+            // A name an //@ extern of either file declares is that extern there, with the contract that file gives it, which
+            // lsc takes before any import of the name.
+            const placedThere = checkedHere ? externSites(sources.get(input)) : [];
+            const declaredHere = (named) => placed.some(site => site.name === named) || placedThere.some(site => site.name === named);
+            const alike = (named) => {
+                if (named === "undefined")
+                    return true;
+                if (declaredHere(named))
+                    return false;
+                if (!report.externs.some(other => other.qualified === named) || report.functions.includes(named))
+                    return false;
+                // The extern here is the checked file's declaration, and so is what the name means at this file's own top level,
+                // so no declaration of this file's own stands in for it.
+                const there = topLevelDeclaration(ts, input, named);
+                return same(provenanceOf(ts, file, named), there) && same(topLevelDeclaration(ts, file, named), there);
+            };
+            // A call x.m(…) is the extern x.m in a file whose Lean has one, else a call of x's member: alike when both files
+            // take the extern from one declaration, or neither has it and x is the clause's own or alike.
+            const callAlike = (call) => {
+                if (declaredHere(call.name))
+                    return false;
+                const here = report.externs.some(other => other.qualified === call.name);
+                const there = exporter.externs.some(other => other.qualified === call.name);
+                if (!here && !there)
+                    return call.receiver === undefined || alike(call.receiver);
+                return here && there && same(provenanceOf(ts, file, call.name), provenanceOf(ts, input, call.name));
+            };
+            const foreign = read.some(names => names === undefined) ? "holds text lsc's spec language doesn't" : [
+                ...[...new Set(read.flatMap(found => found?.names ?? []))].filter(named => !alike(named)),
+                ...[...read.flatMap(found => found?.calls ?? []).reduce((kept, call) => kept.set(call.name, kept.get(call.name)?.receiver === undefined ? call : kept.get(call.name)), new Map()).values()].filter(call => !callAlike(call)).map(call => call.name),
+            ].map(named => `\`${named}\``).concat([...new Set(read.flatMap(found => found?.types ?? []))].map(type => `the type \`${type}\``)).join(", ");
+            const proved = checkedHere && foreign === "";
             const which = checkedAs !== undefined && input === undefined
                 ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
-                : "which no file this gate checks proves";
+                : !sameContext ? `which this gate checks in ${show(input)}, but lsc reads the two in no one project (one tsconfig.json that holds both), so its contract may name other declarations here`
+                    : checkedHere && foreign.startsWith("holds") ? `which this gate checks in ${show(input)}, but its contract ${foreign}, so what it names here can't be read`
+                        : checkedHere ? `which this gate checks in ${show(input)}, but its contract names ${foreign}, which lsc resolves in this file's Lean against this file's own functions, types and imports, and this file doesn't import it from where ${show(input)} takes it, so the contract may say something else here than what was proved there`
+                            : "which no file this gate checks proves";
             // The importing file's Lean takes the function as an opaque over its TypeScript types, and its contract as an axiom
             // over every value of them: a binder the definition gives another type, as a //@ type line does (nat for a
             // number), makes that axiom say what the proof never covered, which can prove anything (upstream LemmaScript#469).
-            const mismatch = proved ? typedImport(extern, extracted.get(input), report, name) : { typed: false, differs: [] };
-            if (mismatch.differs.length)
-                fail(`IMPORT     ${show(file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
+            const mismatch = checkedHere ? typedImport(extern, extracted.get(input), report, name) : { typed: false, differs: [] };
+            // The axiom is the contract lsc writes here, which must be the one the checked file proves: an import lsc reads
+            // elsewhere than the gate does gives another.
+            const own = checkedHere ? extracted.get(input).contracts.get(name) : undefined;
+            const sameContract = own === undefined || (JSON.stringify(own.requires) === JSON.stringify(extern.requires) && JSON.stringify(own.ensures) === JSON.stringify(extern.ensures));
+            const clauses = (contract) => [...contract.requires.map(clause => `requires ${clause}`), ...contract.ensures.map(clause => `ensures ${clause}`)].join("; ") || "no contract";
+            if (!sameContract)
+                fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}${through}, but lsc's axiom ${extern.flat}_spec here states ${clauses(extern)}, and ${show(input)} proves ${clauses(own)}: lsc read the function from another import than the gate did, so the proof there doesn't cover the axiom here. Import the function under one name from one module everywhere the file reaches`);
+            else if (mismatch.differs.length)
+                fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}${through}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
             else if (proved)
-                lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
-            else
-                sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
+                lines.push(`proved     ${extern.qualified}  imported from ${show(input)}${through}, which this gate checks too`);
+            else {
+                // One import carries one assumption: a core's import of an unproved function, which its test's Lean declares too,
+                // is counted once for both files, so its one TRUSTED comment carries it.
+                // Counted once only for the same import line, extern, declaration and contract: two imports on one line, or two
+                // externs whose Lean names flatten alike (a_b and a.b), are two assumptions, each needing its own comment.
+                const carriedAt = bound?.anchor === undefined ? undefined : JSON.stringify([bound.via, bound.anchor.line, extern.qualified, bound.from, bound.at, extern.requires, extern.ensures]);
+                if (carriedAt !== undefined && carried.has(carriedAt))
+                    continue;
+                if (carriedAt !== undefined)
+                    carried.add(carriedAt);
+                sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
+            }
         }
     }
     // A refuted SPOT is never code anything outside the tests uses: no other file may import its test file at all, as
@@ -16949,6 +17479,12 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
     const byPath = new Map(sources.map(source => [source.path, source]));
     const sites = [];
     const lines = [];
+    /** The indexes in `lines` of the lines that count as missing or stray. */
+    const refused = [];
+    const refuse = (line) => {
+        refused.push(lines.length);
+        lines.push(line);
+    };
     let missing = 0;
     const claimedByAssumptions = new Set();
     const add = (site) => {
@@ -16965,7 +17501,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         if (item.id === "drop") {
             if (!resolved?.drops.has(item.path)) {
                 missing++;
-                lines.push(`MISSING    drop ${friendlyName(item.path)}  (rustc finds a Drop impl for it that Verus ignores, and which impl the build compiles for it is unknown, so it can't be placed)`);
+                refuse(`MISSING    drop ${friendlyName(item.path)}  (rustc finds a Drop impl for it that Verus ignores, and which impl the build compiles for it is unknown, so it can't be placed)`);
             }
             continue;
         }
@@ -16976,12 +17512,12 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
             if (source !== undefined)
                 for (const comment of trustedBetween(source, blockTop(source, item.line), item.line))
                     claimedByAssumptions.add(comment);
-            lines.push(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${item.file}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
+            refuse(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${item.file}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
             continue;
         }
         if (source === undefined) {
             missing++;
-            lines.push(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
+            refuse(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
             continue;
         }
         add({ label: `${item.id} ${friendlyName(item.path)}`, source, line: item.line, item: item.path });
@@ -16990,7 +17526,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         for (const attribute of attributes(source.code)) {
             if (/(?<![A-Za-z0-9_])automatically_derived(?![A-Za-z0-9_])/.test(plainAttribute(attribute.inner))) {
                 missing++;
-                lines.push(`HAND-WRITTEN #[automatically_derived]  ${where(source, lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
+                refuse(`HAND-WRITTEN #[automatically_derived]  ${where(source, lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
             }
             if (!/\bexternal_trait_specification\b/.test(attribute.inner))
                 continue;
@@ -17006,7 +17542,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         for (const found of buildOnlyAttributes(source)) {
             if (found.refused !== undefined) {
                 missing++;
-                lines.push(`REFUSED    #[cfg_attr(not(verus_keep_ghost), ${found.attribute})]  ${where(source, found.line)}  (${found.refused}: only a framework's macro on an item is taken on trust)`);
+                refuse(`REFUSED    #[cfg_attr(not(verus_keep_ghost), ${found.attribute})]  ${where(source, found.line)}  (${found.refused}: only a framework's macro on an item is taken on trust)`);
             }
             else
                 add({ label: `the build applies #[${found.attribute}] to ${found.item}, which Verus doesn't see`, source, line: found.line, item: `build-only ${found.attribute} on ${found.item} ${found.line}`, names: found.names });
@@ -17016,13 +17552,13 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         add({ label: site.label, source: site.source, line: site.line, item: site.item, tags: site.tags });
     for (const line of resolved?.missing ?? []) {
         missing++;
-        lines.push(line);
+        refuse(line);
     }
     for (const script of buildScripts) {
         const source = byPath.get(script);
         if (source === undefined) {
             missing++;
-            lines.push(`MISSING    build script ${relative(crate, script).split(sep).join("/")}  (it can't be read, so its TRUSTED comment can't be checked)`);
+            refuse(`MISSING    build script ${relative(crate, script).split(sep).join("/")}  (it can't be read, so its TRUSTED comment can't be checked)`);
         }
         else
             add({ label: `build script ${relative(crate, script).split(sep).join("/")}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
@@ -17066,7 +17602,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
                     : site.names !== undefined && all.length ? `the TRUSTED comment above it doesn't name ${site.names.join(" and ")}, what it takes on trust`
                         : all.length ? "the TRUSTED comment above it is another trusted item's, and each needs its own"
                             : "no \"// TRUSTED: <why>\" in the comments directly above it";
-            lines.push(`MISSING    ${site.label}  ${where(site.source, site.line)}  (${why})`);
+            refuse(`MISSING    ${site.label}  ${where(site.source, site.line)}  (${why})`);
         }
     }
     let stray = 0;
@@ -17081,10 +17617,10 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
                 continue;
             }
             stray++;
-            lines.push(`STRAY      ${where(source, comment.line)}  "${comment.text.trim()}" sits on nothing the verifier takes on trust`);
+            refuse(`STRAY      ${where(source, comment.line)}  "${comment.text.trim()}" sits on nothing the verifier takes on trust`);
         }
     }
-    return { lines, missing, stray, elsewhere };
+    return { lines, missing, stray, elsewhere, refused };
 }
 return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAttributes, listedBuildOnlyAttributes, buildOnlyModules, listedBuildOnlyModules, linkingAttributes, unmatchedLinking, realPathAsStored, resolveFile, justify };
 })();
@@ -18667,7 +19203,9 @@ function documentOf(value) {
     const results = value["verification-results"];
     if (!isCount(results.verified) || !isCount(results.errors) || typeof results["encountered-vir-error"] !== "boolean")
         return undefined;
-    return { functions: Object.keys(value["func-details"]), verified: results.verified, errors: results.errors, virError: results["encountered-vir-error"] };
+    if (typeof results["is-verifying-entire-crate"] !== "boolean" || (results.success !== undefined && typeof results.success !== "boolean"))
+        return undefined;
+    return { functions: Object.keys(value["func-details"]), verified: results.verified, errors: results.errors, virError: results["encountered-vir-error"], entire: results["is-verifying-entire-crate"], success: results.success === true };
 }
 /**
  * The standard output of `cargo verus verify --message-format=json -- --output-json`, read whole. It holds these lines,
@@ -18678,9 +19216,9 @@ function documentOf(value) {
  * - Verus's plain `verification results:: N verified, M errors` line for a crate it wasn't given that flag for, such as
  *   vstd, and blank lines.
  * Every other line, a record of another reason, and a record or document that doesn't hold what it must, is unread,
- * named in the words the caller prints.
+ * named in the words the caller prints. `quiet` is the reasons of the records read as saying nothing.
  */
-function readVerusRun(stdout) {
+function readVerusRun(stdout, quiet = quietReasons) {
     const diagnostics = [];
     const documents = [];
     const unread = [];
@@ -18721,7 +19259,7 @@ function readVerusRun(stdout) {
             unread.push(`"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`);
             continue;
         }
-        if (quietReasons.has(record.reason))
+        if (quiet.has(record.reason))
             continue;
         if (record.reason !== "compiler-message") {
             unread.push(`a cargo record of reason "${record.reason}"`);
@@ -18735,7 +19273,259 @@ function readVerusRun(stdout) {
     }
     return { records: { diagnostics, documents }, unread };
 }
-return { readVerusRun };
+/**
+ * The standard output of a plain `cargo verus verify -- --output-json` run, whose root package's crates alone are given
+ * `--output-json`, read whole: Verus's JSON document of each crate it was given the flag for, over many lines from a
+ * line `{` to a line `}`, and the plain `verification results:: N verified, M errors` lines of the crates of other
+ * packages. A cargo record of any reason or any other line, which a plain run's standard output never holds, is unread.
+ */
+function readVerusDocuments(stdout) {
+    const read = readVerusRun(stdout, new Set());
+    return { records: read.records.documents, unread: [...read.unread, ...read.records.diagnostics.map(diagnostic => `a cargo compiler-message, which a plain run never prints there: ${diagnostic.message.slice(0, 200)}`)] };
+}
+/**
+ * The atoms the pinned Verus's VIR printer stopped on, from a run's standard error read whole: each is its sise
+ * serializer's panic, Rust's `thread '…' panicked at …/sise-0.8.0/src/serializer.rs:146:9:` line (the pinned sise's
+ * `assert!(crate::check_atom(atom), "invalid atom {:?}", atom)`), and then, on the next line, `invalid atom "<atom>"`,
+ * the atom as Rust's Debug writes a string. Any other line, `invalid atom` without that panic before it among them,
+ * is none.
+ */
+function readPrinterStops(stderr) {
+    const lines = stderr.split(/\r?\n/);
+    return lines.flatMap((line, at) => {
+        if (!/^thread '[^']*'(?: \(\d+\))? panicked at .*[\\/]sise-0\.8\.0[\\/]src[\\/]serializer\.rs:146:9:$/.test(line))
+            return [];
+        const atom = /^invalid atom "((?:[^"\\]|\\.)*)"$/.exec(lines[at + 1] ?? "");
+        return atom === null ? [] : [atom[1]];
+    });
+}
+return { readVerusRun, readVerusDocuments, readPrinterStops };
+})();
+
+// ledger-rules.ts
+const module_trust_ledger_rules = (() => {
+/**
+ * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
+ * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
+ * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
+ * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
+ * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
+ */
+/** Whether `among` holds a fact of `fact`'s kind and key. */
+function hasMatch(fact, among) {
+    //@ type k nat
+    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
+    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
+    let found = false;
+    let k = 0;
+    while (k < among.length) {
+        //@ invariant k <= among.length
+        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
+        //@ decreases among.length - k
+        if (among[k].kind === fact.kind && among[k].key === fact.key)
+            found = true;
+        k = k + 1;
+    }
+    return found;
+}
+/** How many of `facts` have no fact of their kind and key in `among`. */
+function unmatchedCount(facts, among) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+    let count = 0;
+    let i = 0;
+    while (i < facts.length) {
+        //@ invariant i <= facts.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+        //@ decreases facts.length - i
+        if (!hasMatch(facts[i], among))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
+function accountedFor(name, obligations, empty) {
+    //@ type k nat
+    //@ type d nat
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
+    let found = false;
+    let k = 0;
+    while (k < obligations.length) {
+        //@ invariant k <= obligations.length
+        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
+        //@ decreases obligations.length - k
+        if (obligations[k].source === name)
+            found = true;
+        k = k + 1;
+    }
+    let listed = false;
+    let d = 0;
+    while (d < empty.length) {
+        //@ invariant d <= empty.length
+        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
+        //@ decreases empty.length - d
+        if (empty[d] === name)
+            listed = true;
+        d = d + 1;
+    }
+    return found || listed;
+}
+/** How many of `sources` aren't accounted for. */
+function unaccountedCount(sources, obligations, empty) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+    let count = 0;
+    let i = 0;
+    while (i < sources.length) {
+        //@ invariant i <= sources.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+        //@ decreases sources.length - i
+        if (!accountedFor(sources[i], obligations, empty))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/**
+ * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
+ * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
+ * evidence with no obligation.
+ */
+function problemCount(ledger) {
+    // Note: a count, never negative, which the verdict's last line names.
+    //@ ensures \result >= 0
+    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    let missing = 0;
+    if (ledger.sources.length === 0)
+        missing = 1;
+    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
+    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
+    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
+    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
+}
+/** Whether the account is justified: it has no problem at all. */
+function justified(ledger) {
+    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    return problemCount(ledger) === 0;
+}
+return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
+})();
+
+// ledger.ts
+const module_trust_ledger = (() => {
+const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+/**
+ * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
+ * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
+ * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
+ * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
+ * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
+ * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
+ * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
+ * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ */
+/** The last line of an account that holds, which the prove command and CI read. */
+const justifiedLine = "trust account: justified";
+/** The line for an obligation no evidence covers. */
+const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+/** The line for evidence that covers no obligation. */
+const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
+/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
+class TrustLedger {
+    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
+    /**
+     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
+     * by its obligation source's word that it holds nothing to check.
+     */
+    source(name) {
+        this.#facts.sources.push(name);
+    }
+    /**
+     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
+     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
+     * account wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    obligation(from, kind, key, where) {
+        this.#facts.obligations.push({ kind, key, source: from, where });
+        return this.#unknown(from);
+    }
+    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
+    evidence(kind, key, where) {
+        this.#facts.evidence.push({ kind, key, source: "", where });
+    }
+    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
+    refusal(line) {
+        this.#facts.refusals.push(line);
+        return line;
+    }
+    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
+    unread(line) {
+        this.#facts.unread.push(line);
+        return line;
+    }
+    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
+    incomplete(line) {
+        this.#facts.incomplete.push(line);
+        return line;
+    }
+    /**
+     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
+     * and `subject` before the reader's own words, added to `lines` for the account to print.
+     */
+    records(read, subject, lines) {
+        for (const entry of read.unread)
+            lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
+        return read.records;
+    }
+    /**
+     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
+     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
+     * wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    nothingToCheck(name) {
+        this.#facts.empty.push(name);
+        return this.#unknown(name);
+    }
+    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
+    #unknown(name) {
+        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+    }
+    /**
+     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
+     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
+     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
+     * has no problem at all, else how many.
+     */
+    verdict() {
+        const facts = this.#facts;
+        const lines = [];
+        if (facts.sources.length === 0)
+            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
+        for (const name of facts.sources)
+            if (!accountedFor(name, facts.obligations, facts.empty))
+                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
+        for (const fact of facts.obligations)
+            if (!hasMatch(fact, facts.evidence))
+                lines.push(uncoveredLine(fact));
+        for (const fact of facts.evidence)
+            if (!hasMatch(fact, facts.obligations))
+                lines.push(strayLine(fact));
+        const holds = justified(facts);
+        lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        return { lines, justified: holds };
+    }
+}
+return { justifiedLine, TrustLedger };
 })();
 
 // link-walk.ts
@@ -18801,8 +19591,9 @@ const { itemHeads } = module_backends_verus_expand_rules;
 const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
-const { readVerusRun } = module_readers_verus_run;
+const { readPrinterStops, readVerusDocuments, readVerusRun } = module_readers_verus_run;
 const { compareTrust, describeTrustItems, trustItems, trustMatches } = module_backends_verus_trust;
+const { TrustLedger } = module_trust_ledger;
 const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
  * Verus's trust account of a crate compared with the plan's list of trusted pieces, as `pdd-kit tool verus trust` prints
@@ -18827,6 +19618,8 @@ const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstd
  * so every `P.<extension>` any of them may add, in the crate's folder or anywhere on PATH, is one such file.
  */
 const quickTimeoutMs = 120_000;
+/** How long a command's output is read once it has exited, for a process it started that may still hold its output open. */
+const outputGraceMs = 1_000;
 const builtKinds = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
 const lastChars = (text, length) => text.length > length ? text.slice(-length) : text;
 async function cargoMetadata(crate, run, graph) {
@@ -18985,11 +19778,18 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
     const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-vir-"));
     try {
         await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: crate });
-        const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--log", "vir", "--log", "impl-names", "--log-dir", logs];
-        const result = await run(command, { cwd: crate });
+        // Only the crates of the target's package, the root, get `--output-json`: each writes its JSON document on standard
+        // output, whatever a crate of another package prints of its own.
+        const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--output-json", "--log", "vir", "--log", "impl-names", "--log-dir", logs];
+        // In the C locale, as the reader reads what the tools print.
+        const result = await run(command, { cwd: crate, env: { LC_ALL: "C" } });
         const output = `${result.stdout}${result.stderr}`;
-        const outcome = { exit: result.exit_code, output, ...verificationErrors(output) === undefined ? {} : { errors: verificationErrors(output) } };
         const lines = [`$ ${command.join(" ")}   (in ${crate})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
+        // Its standard output is read into the ledger only for the account the caller keeps (see settled).
+        // The atoms Verus's VIR printer stopped on (see renamedAccount): only from a run that exited 101, as cargo does when a
+        // panic stops the compiler, with its standard error kept whole.
+        const printerStops = result.exit_code === 101 && result.stderr_truncated !== true ? readPrinterStops(result.stderr) : [];
+        const outcome = { exit: result.exit_code, output, stdout: result.stdout, truncated: result.stdout_truncated === true, subject: `${packageName} ${flags.join(" ")}`, printerStops };
         const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
         if (text === undefined)
             return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
@@ -19121,7 +19921,7 @@ function cutShort(result) {
         return `it was stopped${result.timed_out ? " at its deadline" : " by a signal"} before it ran to its end`;
     // The runner keeps only so much output: a count of refusals read from part of it says nothing.
     if (result.stdout_truncated || result.stderr_truncated)
-        return "its output was more than the runner keeps, so the errors it printed can't all be counted";
+        return "the runner cut its output short, so the errors it printed can't all be counted";
     if (result.exit_code === 0)
         return undefined;
     const output = `${result.stdout}${result.stderr}`;
@@ -19405,16 +20205,37 @@ async function rustSources(dir) {
     return found;
 }
 /**
+ * The account the caller keeps, with its run's standard output read into the ledger: Verus's JSON documents of the
+ * package's crates, read whole, each line that can't be read unread; output the runner cut short incomplete, and none of
+ * it read as a document. The errors Verus counted are in the plain lines of the crates of other packages and in the
+ * documents of the package's.
+ */
+function settled(ledger, { stdout, truncated, subject, printerStops: _, ...account }) {
+    const lines = [...account.lines];
+    const documents = ledger.records(readVerusDocuments(stdout), `${subject}'s output`, lines);
+    if (truncated) {
+        lines.push(ledger.incomplete(`INCOMPLETE ${subject}: the runner cut its standard output short, so Verus's results for it can't be read whole`));
+        documents.length = 0;
+    }
+    const counted = [verificationErrors(account.output), ...documents.map(document => document.errors)].filter((count) => count !== undefined);
+    return { ...account, lines, documents, ...counted.length ? { errors: counted.reduce((sum, count) => sum + count, 0) } : {} };
+}
+/**
  * The same target's account from a copy of the project in which every non-ASCII identifier has an ASCII stand-in, since
  * Verus's VIR logger panics on such an identifier; every printed line names the source's own identifiers again. The copy
- * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along.
+ * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along. Only a first run
+ * the printer stopped on an atom that holds one of those identifiers (its `printerStops`, see readPrinterStops) is set
+ * aside for it: any other failure stays the account's, and this gives back undefined.
  */
-async function renamedAccount(crate, packageName, crateName, flags, run, verusVersion, metadata) {
+async function renamedAccount(crate, packageName, crateName, flags, run, verusVersion, metadata, printerStops) {
     const build = buildFolders(crate, metadata);
     const sources = (await Promise.all(build.folders.map(rustSources))).flat();
     const texts = await Promise.all(sources.map(path => readFile(path, "utf8")));
     const standIns = asciiStandIns(texts);
-    if (!standIns.size)
+    // The identifier the printer stopped on, whole, compared as rustc spells it, in NFC, whatever spelling the source uses
+    // (the copy renames the source's own): never one that is only part of a longer name in the atom.
+    const names = (atom, name) => new RegExp(`(?<!\\p{ID_Continue})${name.normalize("NFC").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{ID_Continue})`, "u").test(atom.normalize("NFC"));
+    if (!printerStops.some(atom => [...standIns.keys()].some(name => names(atom, name))))
         return undefined;
     const copy = await copyBuild(build);
     try {
@@ -19424,7 +20245,7 @@ async function renamedAccount(crate, packageName, crateName, flags, run, verusVe
         const account = await targetAccount(copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
         const back = (text) => fromStandIns(copy.original(text), standIns);
         return {
-            exit: account.exit, output: account.output, ...account.errors === undefined ? {} : { errors: account.errors },
+            exit: account.exit, output: account.output, stdout: back(account.stdout), truncated: account.truncated, subject: account.subject, printerStops: account.printerStops.map(back),
             lines: [`Verus's VIR log could not be read for ${packageName}, and its sources have ${standIns.size} non-ASCII identifier(s) (${[...standIns.keys()].join(", ")}), which this Verus's --log vir didn't get past. Read instead from a copy in which each has an ASCII stand-in; every name below is mapped back:`, ...account.lines.map(back)],
             ...account.items === undefined ? {} : { items: account.items.map(item => ({ ...item, path: back(item.path), file: back(item.file), detail: back(item.detail) })) },
             ...account.ghost === undefined ? {} : { ghost: new Set([...account.ghost].map(back)) },
@@ -20554,7 +21375,7 @@ function judgeRefute(run, at, items) {
     if (exitCode === null || exitCode >= 126)
         return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
     if (run.truncated)
-        return { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" };
+        return { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" };
     if (read.unread.length)
         return { verdict: "unattributed", why: `its output holds ${read.unread.length} record(s) that can't be read, each shown as UNREAD` };
     const { crate } = at;
@@ -20676,7 +21497,7 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
                 for (const entry of run.read.unread)
                     problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
                 if (run.truncated)
-                    problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: its output was more than the runner keeps, so it wasn't read whole`);
+                    problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: the runner cut its output short, so it wasn't read whole`);
                 if (run.read.unread.length || run.truncated)
                     partialRuns.push(flags.join(" "));
             };
@@ -20729,7 +21550,7 @@ const refuteNameProblem = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? unde
  * anywhere; and each refuted one (`#[cfg(pdd_refute = "<name>")]`, off by default) enabled alone, which Verus must
  * reject in some test target: a refuted test that verifies means the contract allows an answer it was meant to rule out.
  */
-async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
+async function proofTests(ledger, crate, entry, sources, run, verusVersion, metadata) {
     const packageName = entry.name;
     const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
     const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
@@ -20748,7 +21569,7 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
     const items = [];
     let complete = true;
     for (const { name, flags } of testTargets) {
-        const account = await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata);
+        const account = settled(ledger, await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata));
         lines.push(...account.lines);
         problems.push(...account.problems ?? []);
         if (account.items === undefined)
@@ -21464,8 +22285,6 @@ function configEntries(text) {
     }
     return entries;
 }
-/** The line `trust` ends with when every assumption carries its TRUSTED comment and nothing is compiled differently for the verifier. */
-const trustJustified = "trust account: justified";
 /**
  * The trusted items of one target's log (`items`) that are methods of an impl that target's build compiles and the
  * account trusts as the compiler's (`compilers`, each with its type, its trait and the place rustc's record gives the
@@ -21498,6 +22317,30 @@ function compilersItemsOf(items, implNames, compilers, crate, root) {
         return implsOf.get(key) === 1 && name.trait === friendlyName(item.trait) && path !== undefined && credited.has(`${key}\0${path}\0${name.line}`);
     });
 }
+/** The crate types Cargo links into a package's other targets (its `is_linkable`), so their runs build the library too. */
+const linkedKinds = ["lib", "rlib", "dylib", "proc-macro"];
+/**
+ * Whether the run of the target `flags` name, in `entry`, shows each crate it builds verified whole. `cargo verus` gives
+ * `--output-json` to every crate of the target's package the run builds, and each writes its own document: the
+ * target's and, for any target but the library, the library's when the target links it (a cdylib or staticlib alone it
+ * doesn't). A document names no crate and the crates may finish in either order, so there must be exactly one for each
+ * crate, each of the entire crate, a success with no error, from a run that exits 0 with its log read: then the
+ * target's is one of them. A run whose standard output the runner cut short holds none.
+ */
+function verifiedWhole(account, flags, entry) {
+    const documents = account.documents ?? [];
+    const linked = flags[0] !== "--lib" && (entry.targets ?? []).some(target => target.kind.some(kind => linkedKinds.includes(kind)));
+    return account.exit === 0 && account.items !== undefined && documents.length === (linked ? 2 : 1) && documents.every(each => each.entire && each.success && each.errors === 0 && !each.virError);
+}
+/**
+ * The obligation of one library or binary target the account runs Verus on, its source: `verified`, which only a run
+ * that shows each crate it builds verified whole (see verifiedWhole) is evidence of, whatever a crate of another
+ * package prints.
+ */
+function targetObligation(ledger, target) {
+    ledger.source(target);
+    return ledger.obligation(target, "verified", target, target);
+}
 /**
  * Verus's own account of what it trusts in each library and binary target of the crate at `opened`, read from its VIR log
  * (from a renamed copy when its logger panics on a non-ASCII identifier), with every check that keeps that account whole:
@@ -21517,9 +22360,15 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     const crate = realPath(opened);
     const { run, environment } = accountRunner(crate, spawner, verusVersion);
     // Without a verus it trusts, the account reads no log: say where the verus is, or that there is none, and the install.
+    // Without a trust list, the account's last line is its ledger's verdict: justified only on Verus's own evidence for
+    // every target it runs, with nothing refused, unread or incomplete.
+    const ledger = new TrustLedger();
+    /** The account of a crate whose VIR logs weren't read at all, for the reason `line` gives. */
+    const differs = `trust account: DIFFERS from ${expectFile}`;
+    const unread = (line) => expectFile === undefined ? { lines: [ledger.incomplete(line), ...ledger.verdict().lines], matches: false } : { lines: [line, differs], matches: false };
     const noVerus = missingVerus(environment, release);
     if (noVerus !== undefined)
-        return { lines: [`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return unread(`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`);
     // Cargo's metadata of the build graph, read once: the workspace's packages, and the folders every copy of it holds.
     const found = await cargoMetadata(crate, run, true);
     if (found.error !== undefined)
@@ -21527,13 +22376,13 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     // The folder the account builds and cleans in must be one it may use, before anything builds there.
     const placement = accountTargetProblem(crate, found.metadata);
     if (placement !== undefined)
-        return { lines: [placement, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return unread(placement);
     const members = new Set(found.metadata.workspace_members ?? found.metadata.packages.map(entry => entry.id));
     const workspace = found.metadata.packages.filter(entry => entry.id === undefined || members.has(entry.id));
     const here = workspace.filter(entry => entry.manifest_path === undefined || resolve(dirname(entry.manifest_path)) === resolve(crate));
     // A crate scaffold hasn't set up: Verus would check nothing in it, so say how to set it up instead of checking it.
     if (here.length && !here.some(verifies))
-        return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return unread(`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`);
     const lines = [];
     const packages = here.length ? here : workspace.filter(entry => {
         if (verifies(entry))
@@ -21580,9 +22429,13 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
             }
             if (flags === undefined)
                 continue;
-            let account = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
-            if (account.unreadable !== undefined)
-                account = await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata) ?? account;
+            const label = `${entry.name} ${flags.join(" ")}`;
+            const unknownTarget = targetObligation(ledger, label);
+            if (unknownTarget !== undefined)
+                lines.push(unknownTarget);
+            const first = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
+            // Only the run kept goes into the ledger: one set aside for a renamed copy's records nothing.
+            const account = settled(ledger, first.unreadable === undefined ? first : await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata, first.printerStops) ?? first);
             lines.push(...account.lines);
             problems.push(...account.problems ?? []);
             // The crate must verify: a log Verus wrote before it failed is no account of verified code, and Verus writes none
@@ -21591,6 +22444,12 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 refusedTargets++;
             if ((account.errors ?? 0) > 0)
                 failedTargets++;
+            // Verus's own account of the target is in the documents its run writes (see verifiedWhole); results of part of any
+            // crate say nothing of the rest.
+            if ((account.documents ?? []).some(each => !each.entire))
+                problems.push(`PARTIAL    ${label}: Verus verified only part of a crate (a --verify-* flag), so its results say nothing of the rest`);
+            if (verifiedWhole(account, flags, entry))
+                ledger.evidence("verified", label, `Verus's run of ${label}`);
             if (account.exit !== 0 || (account.errors ?? 0) > 0)
                 problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
             if (account.items === undefined)
@@ -21797,7 +22656,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${relative(dir, source.path).split(sep).join("/")}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/")}, the one place for it)`);
             }
         }
-        const tests = await proofTests(dir, entry, packageSources, run, verusVersion, found.metadata);
+        const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata);
         lines.push(...tests.lines);
         problems.push(...tests.problems);
         if (!tests.complete)
@@ -21823,7 +22682,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     if (glue.length)
         lines.push(`--- ${glue.length} target(s) of unverified glue, trusted as a whole`, ...glue);
     if (problems.length)
-        lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...problems);
+        lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...expectFile === undefined ? problems.map(problem => ledger.refusal(problem)) : problems);
     const ignored = all.filter(item => item.ignored);
     if (ignored.length)
         lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
@@ -21859,18 +22718,22 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     // A listed file or folder that holds no source read here would leave nothing to hold to its comments: a typo, or a
     // file a plan names that moved, fails, as justify decides what a file owns.
     const read = sources.map(source => source.path);
-    const unread = (files ?? []).filter(file => {
+    const unlisted = (files ?? []).filter(file => {
         const path = [...absoluteFiles(crate, [file])][0];
         return !read.some(source => source === path || (path.endsWith(sep) && source.startsWith(path)));
     });
     const listed = read.filter(path => path.startsWith(`${resolve(crate)}${sep}`)).map(path => relative(crate, path).split(sep).join("/")).sort();
-    for (const file of unread)
-        lines.push(`FILES      ${file} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`);
+    for (const file of unlisted)
+        lines.push(ledger.refusal(`FILES      ${file} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`));
     const justified = justify(all, sources, resolve(crate), root, files === undefined ? undefined : absoluteFiles(crate, files), buildScripts, resolved, complete);
-    lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines);
-    const ok = complete && !problems.length && !unread.length && justified.missing === 0 && justified.stray === 0;
-    lines.push(ok ? trustJustified : `trust account: NOT JUSTIFIED${complete ? "" : " (a VIR log couldn't be read)"}`);
-    return { lines, matches: ok, ...ok ? {} : refusal };
+    // Each assumption with no TRUSTED comment of its own, and each TRUSTED comment that sits on nothing, is refused.
+    const refused = new Set(justified.refused);
+    lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines.map((line, index) => refused.has(index) ? ledger.refusal(line) : line));
+    if (!complete)
+        lines.push(ledger.incomplete("INCOMPLETE a VIR log above couldn't be read, so what Verus verified and takes on trust there is unknown"));
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
 }
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
 const spawnCommand = (argv, options) => new Promise(done => {
@@ -21899,17 +22762,44 @@ const spawnCommand = (argv, options) => new Promise(done => {
     const stdout = [];
     const stderr = [];
     let timedOut = false;
+    let exited;
+    let grace;
+    let settled = false;
+    const ended = { stdout: false, stderr: false };
     const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
         timedOut = true;
-        child.kill("SIGKILL");
+        // Once the command has exited, what holds its output is a process it started, which killing it wouldn't end.
+        if (exited === undefined)
+            child.kill("SIGKILL");
+        else
+            finish(exited.code);
     }, options.timeoutMs);
     child.stdout.on("data", (chunk) => stdout.push(chunk));
     child.stderr.on("data", (chunk) => stderr.push(chunk));
+    child.stdout.on("end", () => { ended.stdout = true; });
+    child.stderr.on("end", () => { ended.stderr = true; });
+    // Output a process the command started still held open when reading stopped is cut short.
     const finish = (code, error) => {
+        if (settled)
+            return;
+        settled = true;
         clearTimeout(timer);
-        done({ exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut, ...error === undefined ? {} : { error: error.message } });
+        clearTimeout(grace);
+        child.stdout.destroy();
+        child.stderr.destroy();
+        const cut = error === undefined && exited !== undefined;
+        done({
+            exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut,
+            ...cut && !ended.stdout ? { stdout_truncated: true } : {}, ...cut && !ended.stderr ? { stderr_truncated: true } : {},
+            ...error === undefined ? {} : { error: error.message },
+        });
     };
     child.on("error", error => finish(null, error));
+    // Once the command has exited, its output is read for a short grace only.
+    child.on("exit", code => {
+        exited = { code };
+        grace = setTimeout(() => finish(code), outputGraceMs);
+    });
     child.on("close", code => finish(code));
 });
 /** How the committed gate is called for Verus. */
@@ -22015,7 +22905,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustJustified, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
 })();
 
 const verusGateModule = module_backends_verus_account;
