@@ -999,8 +999,17 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             // check's unknown-test rule, and a loop that has read declared[f - 1] (H-1278).
             lines("//@ pure", "export function isLastPart(name: string, part: string): boolean {", "  return name === part;", "}", "export function isUnknownTest(tags: string[], ran: string[], names: string[], declared: string[][]): boolean {", "  //@ ensures \\result <==> (names.length === 1 && exists(i: nat, i < tags.length && ran.includes(tags[i])) && forall(g: nat, g < declared.length ==> !exists(i: nat, i < declared[g].length && (declared[g][i] === names[0] || isLastPart(declared[g][i], names[0])))))", "  return names.length === 1 && tags.some(t => ran.includes(t)) && !declared.some(row => row.includes(names[0]!));", "}"),
             lines("export function anyDeclared(declared: string[][], name: string): boolean {", "  //@ type f nat", "  let f = 0;", "  let anywhere = false;", "  while (f < declared.length && !anywhere) {", "    //@ invariant f <= declared.length", "    //@ invariant anywhere ==> f >= 1 && exists(i: nat, i < declared[f - 1].length && declared[f - 1][i] === name)", "    //@ decreases declared.length - f", "    anywhere = declared[f]!.includes(name);", "    f = f + 1;", "  }", "  return anywhere;", "}"),
+            // A conjunct `b <==> E` before a read gives E's facts where b holds, and not E's where b doesn't: dispatch-rules.ts's
+            // planCall, as one clause inside a forall and as two clauses of a group (H-1291).
+            lines("export interface Plan {", "  hasRepo: boolean;", "  repo: string;", "}", "export function planOf(words: string[]): Plan {", "  //@ ensures forall(p: nat, p < words.length && words[p] === \"--repo\" && forall(k: nat, k < p ==> words[k] !== \"--repo\") ==> (\\result.hasRepo <==> p + 1 < words.length) && (\\result.hasRepo ==> \\result.repo === words[p + 1]))", "  return { hasRepo: false, repo: \"\" };", "}"),
+            lines("export interface Plan {", "  hasRepo: boolean;", "  repo: string;", "}", "export function repoAt(words: string[], p: number): Plan {", "  //@ type p nat", "  //@ ensures (\\result.hasRepo <==> p + 1 < words.length) && (\\result.hasRepo ==> \\result.repo === words[p + 1])", "  if (p + 1 < words.length) return { hasRepo: true, repo: words[p + 1]! };", "  return { hasRepo: false, repo: \"\" };", "}"),
+            lines("export function f(xs: string[], b: boolean, y: string): boolean {", "  //@ ensures (b <==> 2 < xs.length) ==> (!b || xs[2] === y)", "  return true;", "}"),
         ],
         refuses: [
+            // A biconditional gives its other side's facts only where it holds and before the read: not under !b, where the
+            // other side is false, and not from a conjunct after the read (H-1291).
+            lines("export interface Plan {", "  hasRepo: boolean;", "  repo: string;", "}", "export function f(words: string[], p: number): Plan {", "  //@ type p nat", "  //@ ensures (\\result.hasRepo <==> p + 1 < words.length) && (!\\result.hasRepo ==> \\result.repo === words[p + 1])", "  return { hasRepo: false, repo: \"\" };", "}"),
+            lines("export interface Plan {", "  hasRepo: boolean;", "  repo: string;", "}", "export function f(words: string[]): Plan {", "  //@ ensures forall(p: nat, p < words.length ==> (\\result.hasRepo ==> \\result.repo === words[p + 1]) && (\\result.hasRepo <==> p + 1 < words.length))", "  return { hasRepo: false, repo: \"\" };", "}"),
             // The element read through holds only where the element it is in does: declared[g] with g < 5, not g < declared.length,
             // a three-level read whose middle element isn't bounded, and an element's length read where the element isn't.
             lines("export function f(declared: string[][], name: string): boolean {", "  //@ ensures \\result <==> exists(g: nat, g < 5 && exists(i: nat, i < declared[g].length && declared[g][i] === name))", "  return declared.some(row => row.includes(name));", "}"),
@@ -1094,6 +1103,12 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
  * the clause's Lean on the Lean method's result and the predicate on Node's, for each input, and finds them the same. The
  * last function's clause is outside the subset, and its readings differ.
  */
+/** A result of repoAfter and repoFlag in clauseFamily: whether a word follows the flag, and which. */
+interface RepoAt {
+    hasRepo: boolean;
+    repo: string;
+}
+
 export const clauseFamily = {
     source: lines(
         "export function firstOr(xs: string[]): string {",
@@ -1234,6 +1249,29 @@ export const clauseFamily = {
         "  //@ ensures \\result <==> exists(i: nat, i < marks.length && marks[i].length <= text.length && text.slice(text.length - marks[i].length, text.length) === marks[i])",
         "  return marks.some(m => m.length <= text.length && text.slice(text.length - m.length, text.length) === m);",
         "}",
+        // A conjunct `b <==> E` gives E's facts where b holds: dispatch-rules.ts's planCall, as two clauses of a group and
+        // as one clause inside a forall (H-1291).
+        "export interface RepoAt {",
+        "  hasRepo: boolean;",
+        "  repo: string;",
+        "}",
+        "export function repoAfter(words: string[], p: number): RepoAt {",
+        "  //@ type p nat",
+        "  //@ ensures (\\result.hasRepo <==> p + 1 < words.length) && (\\result.hasRepo ==> \\result.repo === words[p + 1])",
+        "  if (p + 1 < words.length) return { hasRepo: true, repo: words[p + 1]! };",
+        "  return { hasRepo: false, repo: \"\" };",
+        "}",
+        "export function repoFlag(words: string[]): RepoAt {",
+        "  //@ ensures forall(p: nat, p < words.length && words[p] === \"--repo\" && forall(k: nat, k < p ==> words[k] !== \"--repo\") ==> (\\result.hasRepo <==> p + 1 < words.length) && (\\result.hasRepo ==> \\result.repo === words[p + 1]))",
+        "  //@ type p nat",
+        "  let p = 0;",
+        "  while (p < words.length && words[p] !== \"--repo\") {",
+        "    //@ decreases words.length - p",
+        "    p = p + 1;",
+        "  }",
+        "  if (p + 1 < words.length) return { hasRepo: true, repo: words[p + 1]! };",
+        "  return { hasRepo: false, repo: \"\" };",
+        "}",
         "export function head(xs: number[]): number {",
         "  //@ ensures \\result === xs[0]",
         "  if (xs.length > 0) return xs[0]!;",
@@ -1276,6 +1314,16 @@ export const clauseFamily = {
             { fn: "withinOne", ensures: 1, args: [text, marks], node: (r: unknown) => r === marks.some(m => m.length <= text.length && text.length - m.length < 2) },
             { fn: "endsWithOne", ensures: 1, args: [text, marks], node: (r: unknown) => r === marks.some(m => m.length <= text.length && text.slice(text.length - m.length, text.length) === m) },
         ]),
+        ...([[[], 0], [["--repo"], 0], [["--repo", "x"], 0], [["a", "--repo", "b"], 1], [["a", "--repo", "b"], 2], [["x", ""], 0], [["x", ""], 3]] as [string[], number][]).flatMap(([words, p]) => [
+            { fn: "repoAfter", ensures: 1, args: [words, p], node: (r: unknown) => (r as RepoAt).hasRepo === p + 1 < words.length },
+            { fn: "repoAfter", ensures: 2, args: [words, p], node: (r: unknown) => !(r as RepoAt).hasRepo || (r as RepoAt).repo === words[p + 1] },
+        ]),
+        ...[[], ["--repo"], ["--repo", "x"], ["a", "--repo", "b"], ["--repo", "--repo", "y"], ["a", "b"], ["a", "--repo"], ["--repo", ""]].map(words => ({
+            fn: "repoFlag",
+            ensures: 1,
+            args: [words],
+            node: (r: unknown) => words.every((w, p) => !(w === "--repo" && words.slice(0, p).every(k => k !== "--repo")) || (((r as RepoAt).hasRepo === p + 1 < words.length) && (!(r as RepoAt).hasRepo || (r as RepoAt).repo === words[p + 1]))),
+        })),
     ] as { fn: string; ensures: number; args: Value[]; node: (result: unknown) => boolean }[],
     /** The clause outside the subset, on an input where Lean's reading and Node's differ. */
     divergent: { fn: "head", ensures: 1, args: [[]] as Value[], node: (r: unknown) => r === ([] as number[])[0] },
