@@ -35,14 +35,21 @@ elab "grind_by_tag" : tactic => do
       let lctx := (← g.getDecl).lctx
       let drop := lctx.foldl (init := #[]) fun acc d =>
         if d.userName.toString.startsWith "invariant_" && !keep.contains d.userName.toString then acc.push d.fvarId else acc
+      -- Clearing assigns `g`, and an attempt that leaves goals open keeps what it assigned, so each attempt starts from
+      -- the state with `small` alone, and a goal neither closes goes back to the state before the clearing.
+      let before ← saveState
       let small ← g.tryClearMany drop
+      let cleared ← saveState
       let closed ← [← `(tactic| grind (splits := 12)), ← `(tactic| (intros; split_ifs <;> (try omega) <;> grind))].anyM fun t => do
+        cleared.restore
         setGoals [small]
         try
           evalTactic t
           pure (← getGoals).isEmpty
         catch _ => pure false
-      unless closed do rest := rest ++ [g]
+      unless closed do
+        before.restore
+        rest := rest ++ [g]
   setGoals rest
 
 set_option maxHeartbeats 4000000 in
