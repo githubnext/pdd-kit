@@ -1082,7 +1082,7 @@ function maskC(text) {
     });
     return { code, uncommented, comments };
 }
-return { cDialects, readC, maskC };
+return { cDialects, readC, blankedText, maskC };
 })();
 
 // backends/trust-kit/site-rules.ts
@@ -1394,7 +1394,7 @@ const module_backends_trust_kit_sites = (() => {
  * trust gate carries it.
  */
 const { shownPath } = module_workflows_lib_repository_paths;
-const { maskC } = module_backends_trust_kit_c_comments;
+const { blankedText, maskC } = module_backends_trust_kit_c_comments;
 const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
 /** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
 const writtenText = (source) => source.lines.map((line, index) => line + source.ends[index]).join("");
@@ -1406,17 +1406,14 @@ const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n
 function maskSource(text, language) {
     if (language === "c")
         return maskC(text);
-    const out = text.split("");
-    const plain = text.split("");
+    // A byte a character marks what each masked text blanks, 1 the code and 2 the uncommented text, and the texts are
+    // built from runs of it at the end, as the C reading builds them: no array element or string is held a character.
+    const blanks = new Uint8Array(text.length);
     const comments = [];
     const blank = (from, to, comment = false) => {
-        for (let index = from; index < to; index++) {
-            if (isLineBreak(text[index], language))
-                continue;
-            out[index] = " ";
-            if (comment)
-                plain[index] = " ";
-        }
+        for (let index = from; index < to; index++)
+            if (!isLineBreak(text[index], language))
+                blanks[index] |= comment ? 3 : 1;
     };
     let line = 1;
     const count = (from, to) => {
@@ -1495,7 +1492,7 @@ function maskSource(text, language) {
             lineStart = true;
         at = end;
     }
-    return { code: out.join(""), uncommented: plain.join(""), comments };
+    return { code: blankedText(text, blanks, 1), uncommented: blankedText(text, blanks, 2), comments };
 }
 /** The 1-based lines of C# `code` on which every character of code belongs to an attribute list, `[...]` opening a line. */
 function attributeOnlyLines(code) {
@@ -4257,6 +4254,26 @@ function inTurn(work) {
     lscGenTurn = turn.catch(() => undefined);
     return turn;
 }
+/**
+ * `file` named in the folder it really is in, spelled from `root`, when that folder is inside the project; else `file` as
+ * it is. lsc reads a file in its tsconfig.json's project only by the path that project lists it at, so a file named
+ * through a link to a folder inside the project is read as created, and the trust gate's account and mutate's check
+ * step are the same however its folder is named. The file's own name stays the one it was given, a link or not, so a
+ * file that isn't a test stays one; a folder whose real path is outside the project keeps its name, so no link leads the
+ * check out of the project.
+ */
+function inRealFolder(root, file) {
+    const real = (path) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return resolve(path);
+        }
+    };
+    const inside = relative(real(root), real(dirname(file)));
+    return leavesFolder(inside) ? file : join(root, inside, basename(file));
+}
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 async function lemmascriptTrust(options) {
     const run = options.run ?? spawnRun;
@@ -4284,18 +4301,9 @@ async function lemmascriptTrust(options) {
         else if (first !== file)
             twice.push([first, file]);
     }
-    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in,
-    // spelled from `root`, when that is inside the project: lsc reads a file in its tsconfig.json's project only by the path
-    // that project lists it at, so a file named through a link to a folder inside the project is read as created, and its
-    // account is the same however its folder is named. Its own name stays the one it was given, a link or not, so a file
-    // that isn't a test stays one. A folder whose real path is outside the project keeps its given name: no link leads the
-    // check out of the project.
-    const realRoot = identity(root);
-    for (const [at, file] of named) {
-        const inside = relative(realRoot, identity(dirname(file)));
-        if (!leavesFolder(inside))
-            named.set(at, join(root, inside, basename(file)));
-    }
+    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in.
+    for (const [at, file] of named)
+        named.set(at, inRealFolder(root, file));
     const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
     /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
     const checked = (path) => named.get(identity(path));
@@ -4825,7 +4833,7 @@ async function refuteSpots(options) {
         }
         return lsc;
     };
-    for (const file of options.files.map(file => resolve(root, file)).filter(isTestFile)) {
+    for (const file of options.files.map(file => inRealFolder(root, resolve(root, file))).filter(isTestFile)) {
         const text = await readFile(file, "utf8").catch(() => undefined);
         if (text === undefined) {
             problem(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`);
@@ -6415,9 +6423,10 @@ class TrustLedger {
      * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
      * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
      * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
-     * has no problem at all, else how many.
+     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
+     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
      */
-    verdict() {
+    verdict(against) {
         const facts = this.#facts;
         const lines = [];
         if (facts.sources.length === 0)
@@ -6432,7 +6441,10 @@ class TrustLedger {
             if (!hasMatch(fact, facts.obligations))
                 lines.push(strayLine(fact));
         const holds = justified(facts);
-        lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        if (against !== undefined)
+            lines.push(holds ? `trust account: matches ${against}` : `trust account: DIFFERS from ${against}`);
+        else
+            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
         return { lines, justified: holds };
     }
 }
@@ -10181,6 +10193,7 @@ const sdkArchive = (platform) => palcsSdkPin.archives[platform];
  * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 const dotnetInstall = {
+    lock: palcsSdkPin,
     argv: [posixSh, "-c", [
             ...palcsGuard,
             ...absolutePathLines,
@@ -10270,6 +10283,7 @@ const fstarBuiltLines = [
  * nothing where pal-csharp's F* at the pin is already built (see fstarBuiltLines), which needs no OCaml.
  */
 const ocamlInstall = {
+    lock: { tool: "ocaml", version: "5.3.0" },
     argv: [posixSh, "-c", [
             "set -eu",
             sh `d=${palcsCheckout}`.text,
@@ -10316,6 +10330,7 @@ const z3Pinned = (platform) => palcsFStar.z3Builds[platform].z3;
 const gitRepositoryVariables = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 const palcsInstall = {
+    lock: palcsPin,
     argv: [posixSh, "-c", [
             "set -eu",
             // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
@@ -15935,16 +15950,14 @@ function trustItems(log, scope = {}) {
 }
 /** One line per item, for a reader: its kind, its full path as Rust names it, where it is, and what Verus does with it. */
 const describeTrustItems = (items) => items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  ${item.detail}`);
-/** The line `trust --expect` ends with when Verus's trust account is exactly the list of trusted pieces. */
-const trustMatches = (file) => `trust account: matches ${file}`;
 /**
  * Verus's account of what it trusts, compared with a trust list, as the earlier layout keeps one beside its crate: one
  * `<id> <path>` per line, such as `external_body app::io::read_input`, blank lines and `#` comments ignored, each path
  * as Rust names it. Each line is one piece: two items Verus keeps apart that Rust names alike (in `mod m` and in `fn m`)
  * need a line each. Every item Verus trusts that the list doesn't name, and every listed piece Verus doesn't trust, is
  * printed; an assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
- * listed, and code Verus ignores that verified code can't reach needs no line. The last line is {@link trustMatches}
- * only when both agree.
+ * listed, and code Verus ignores that verified code can't reach needs no line. Gives back the comparison's heading and
+ * each difference, none when both agree; the account refuses on each.
  */
 function compareTrust(items, expected, file) {
     const listed = new Map();
@@ -15972,7 +15985,7 @@ function compareTrust(items, expected, file) {
             left.set(key, count - 1);
         taken.set(`${item.id} ${item.path}`, count > 0);
     }
-    const lines = [`--- the trusted items compared with ${file}, the plan's trusted pieces`];
+    const lines = [];
     for (const item of items) {
         const key = `${item.id} ${friendlyName(item.path)}`;
         const where = item.file ? `${item.file}:${item.line}` : "(no source location)";
@@ -15984,10 +15997,9 @@ function compareTrust(items, expected, file) {
     for (const [key, count] of left)
         if (count > 0)
             lines.push(`LISTED BUT NOT FOUND ${key}  (the list names it${listed.get(key) > count ? ` ${listed.get(key)} time(s), more than the ${listed.get(key) - count} item(s) of this name Verus has` : ", and Verus doesn't trust it under that name"})`);
-    lines.push(lines.length === 1 ? trustMatches(file) : `trust account: DIFFERS from ${file}`);
-    return lines;
+    return { header: `--- the trusted items compared with ${file}, the plan's trusted pieces`, differences: lines };
 }
-return { trustItems, describeTrustItems, trustMatches, compareTrust };
+return { trustItems, describeTrustItems, compareTrust };
 })();
 
 // attribute-rules.ts
@@ -17348,17 +17360,22 @@ function listedBuildOnlyModules(sources) {
 }
 /**
  * Whether the attribute at `start` of `source`, with text `inner`, is Verus's trigger for a quantifier, as in
- * `forall|i: int, j: int| #![trigger es[i], es[j]] …`: an inner attribute inside `verus!`, right after the `|` that ends a
- * quantifier's binders (comments and spaces between), whose text starts with the word `trigger`. Verus reads its terms
- * as the quantifier's own expressions, so it links and installs nothing. The same text anywhere else is no attribute
- * rustc reads, and stays unread.
+ * `forall|i: int, j: int| #![trigger es[i], es[j]] …`: an inner attribute inside `verus!`, whose text starts with the word
+ * `trigger`, right after the `|` that ends a quantifier's binders or right after another of the quantifier's triggers, as
+ * Verus chains them (`#![trigger a[i]] #![trigger b[j]]`), comments and spaces between. Verus reads its terms as the
+ * quantifier's own expressions, so it links and installs nothing. The same text anywhere else is no attribute rustc
+ * reads, and stays unread.
  */
 function quantifierTrigger(source, start, inner) {
+    if (!isInnerAttribute(source.code, start) || !inVerus(source, start) || !/^\s*trigger(?![A-Za-z0-9_])/.test(plainAttribute(inner)))
+        return false;
     let before = start - 1;
     while (before >= 0 && /\s/.test(source.code[before]))
         before--;
-    return before >= 0 && source.code[before] === "|" && isInnerAttribute(source.code, start) && inVerus(source, start)
-        && /^\s*trigger(?![A-Za-z0-9_])/.test(plainAttribute(inner));
+    if (before >= 0 && source.code[before] === "|")
+        return true;
+    const previous = before >= 0 && source.code[before] === "]" ? attributes(source.code).find(attribute => attribute.end === before + 1) : undefined;
+    return previous !== undefined && quantifierTrigger(source, previous.start, previous.inner);
 }
 /**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
@@ -19117,7 +19134,7 @@ function placesOf(code, positions) {
     const wanted = [...new Set([...mods.map(mod => mod.at), ...positions])].sort((a, b) => a - b);
     const stack = [];
     let next = 0;
-    for (let at = 0; at <= code.length && next < wanted.length; at++) {
+    const settle = (at) => {
         while (next < wanted.length && wanted[next] === at) {
             let inner;
             for (let index = stack.length - 1; index >= 0 && inner === undefined; index--)
@@ -19125,11 +19142,15 @@ function placesOf(code, positions) {
                     inner = stack[index];
             enclosing.set(wanted[next++], inner);
         }
+    };
+    for (let at = 0; at < code.length && next < wanted.length; at++) {
+        settle(at);
         if (code[at] === "{")
             stack.push(at);
         else if (code[at] === "}")
             stack.pop();
     }
+    settle(code.length);
     const moduleBraces = new Map();
     for (const mod of mods) {
         const around = enclosing.get(mod.at);
@@ -19670,9 +19691,10 @@ class TrustLedger {
      * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
      * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
      * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
-     * has no problem at all, else how many.
+     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
+     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
      */
-    verdict() {
+    verdict(against) {
         const facts = this.#facts;
         const lines = [];
         if (facts.sources.length === 0)
@@ -19687,7 +19709,10 @@ class TrustLedger {
             if (!hasMatch(fact, facts.obligations))
                 lines.push(strayLine(fact));
         const holds = justified(facts);
-        lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        if (against !== undefined)
+            lines.push(holds ? `trust account: matches ${against}` : `trust account: DIFFERS from ${against}`);
+        else
+            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
         return { lines, justified: holds };
     }
 }
@@ -19893,7 +19918,7 @@ const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttribut
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { readPrinterStops, readVerusDocuments, readVerusRun } = module_readers_verus_run;
-const { compareTrust, describeTrustItems, trustItems, trustMatches } = module_backends_verus_trust;
+const { compareTrust, describeTrustItems, trustItems } = module_backends_verus_trust;
 const { TrustLedger } = module_trust_ledger;
 const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
@@ -22730,8 +22755,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     // every target it runs, with nothing refused, unread or incomplete.
     const ledger = new TrustLedger();
     /** The account of a crate whose VIR logs weren't read at all, for the reason `line` gives. */
-    const differs = `trust account: DIFFERS from ${expectFile}`;
-    const unread = (line) => expectFile === undefined ? { lines: [ledger.incomplete(line), ...ledger.verdict().lines], matches: false } : { lines: [line, differs], matches: false };
+    const unread = (line) => ({ lines: [ledger.incomplete(line), ...ledger.verdict(expectFile).lines], matches: false });
     const noVerus = missingVerus(environment, release);
     if (noVerus !== undefined)
         return unread(`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`);
@@ -23060,7 +23084,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     if (glue.length)
         lines.push(`--- ${glue.length} target(s) of unverified glue, trusted as a whole`, ...glue);
     if (problems.length)
-        lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...expectFile === undefined ? problems.map(problem => ledger.refusal(problem)) : problems);
+        lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...problems.map(problem => ledger.refusal(problem)));
     const ignored = all.filter(item => item.ignored);
     if (ignored.length)
         lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
@@ -23068,17 +23092,18 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     if (expectFile !== undefined) {
         const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
         if (expected === undefined)
-            lines.push(`--- ${expectFile} can't be read, so nothing was compared`, `trust account: DIFFERS from ${expectFile}`);
+            lines.push(ledger.incomplete(`--- ${expectFile} can't be read, so nothing was compared`));
         else if (!complete)
-            lines.push(`--- a VIR log above couldn't be read, so the trust account is incomplete`, `trust account: DIFFERS from ${expectFile}`);
+            lines.push(ledger.incomplete(`--- a VIR log above couldn't be read, so the trust account is incomplete`));
         else {
+            // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
+            // target's run verified whole too.
             const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile);
-            if (problems.length && compared.at(-1) === trustMatches(expectFile))
-                compared[compared.length - 1] = `trust account: DIFFERS from ${expectFile}`;
-            lines.push(...compared);
+            lines.push(compared.header, ...compared.differences.map(difference => ledger.refusal(difference)));
         }
-        const matches = lines.at(-1) === trustMatches(expectFile);
-        return { lines, matches, ...matches ? {} : refusal };
+        const verdict = ledger.verdict(expectFile);
+        lines.push(...verdict.lines);
+        return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
     }
     // A file Verus places an item in, under the project but outside the crate's folder (a #[path] module), is read too.
     const known = new Set(sources.map(source => source.path));

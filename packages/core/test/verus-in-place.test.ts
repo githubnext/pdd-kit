@@ -1,4 +1,4 @@
-import { temporary } from "./support/hermetic.ts";
+import { temporary, withVariables } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -19,7 +19,7 @@ import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
 import { manifestInPlace, rootWithSpecModule, scaffoldCrate } from "../src/backends/verus/scaffold.ts";
 import { commandCrate, crateFolder } from "../src/backends/verus/support.ts";
-import { trustItems, trustMatches } from "../src/backends/verus/trust.ts";
+import { trustItems } from "../src/backends/verus/trust.ts";
 import { ghostPaths, readImplNames, readVirLog, rustName, type RustName, type VirFunction, type VirLog, type VirPathText } from "../src/backends/verus/vir.ts";
 import { runProcess } from "../src/workflows/lib/processes.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
@@ -598,6 +598,38 @@ test("Verus's trigger for a quantifier, #![trigger es[i], es[j]] after its binde
     const lines = justify([], [source], dir, dir).lines.join("\n");
     assert.doesNotMatch(lines, /trigger (?:es|v)\[/, "a quantifier's trigger inside verus! is reported nowhere");
     assert.match(lines, /^MISSING {4}#\[trigger no_mangle\] on the item here, whose name pdd-kit can't read.* {2}lib\.rs:11 /m);
+});
+
+// Verus chains a quantifier's triggers, `#![trigger a[i]] #![trigger b[j]]`, each right after the one before. Each is the
+// quantifier's trigger; anything else after one (a linking attribute, or text that isn't a trigger) is still read.
+test("a quantifier's triggers chained after its binders inside verus! link nothing; a non-trigger after them, or a trigger chained after anything else, is still read", async () => {
+    const dir = temporary("pdd-kit-linking-chained-trigger-");
+    const file = join(dir, "lib.rs");
+    await writeFile(file, [
+        "use vstd::prelude::*;",
+        "verus! {",
+        "pub open spec fn both(a: Seq<int>, b: Seq<int>) -> bool {",
+        "    forall|i: int, j: int| #![trigger a[i]] #![trigger b[j]] 0 <= i < a.len() && 0 <= j < b.len() ==> a[i] <= b[j]",
+        "}",
+        "pub open spec fn three(a: Seq<int>) -> bool {",
+        "    forall|i: int, j: int, k: int| #![trigger a[i]] /* then */ #![trigger a[j]]",
+        "        #![trigger a[k]] 0 <= i < j < k < a.len() ==> a[i] <= a[k]",
+        "}",
+        "pub open spec fn linked(a: Seq<int>) -> bool {",
+        "    forall|i: int| #![trigger a[i]] #![no_mangle] true",
+        "}",
+        "pub fn body() {",
+        "    #![allow(unused)] #![trigger b[j]]",
+        "}",
+        "}",
+        "",
+    ].join("\n"));
+    const source = await readSource(file);
+    assert.deepEqual(linkingAttributes(source).map(found => [found.name, found.how, found.line]), [
+        ["no_mangle", "applied", 11], ["trigger b[j]", "unread", 15],
+    ]);
+    const lines = justify([], [source], dir, dir).lines.join("\n");
+    assert.doesNotMatch(lines, /trigger a\[/, "a quantifier's chained triggers inside verus! are reported nowhere");
 });
 
 test("a glue binary's every linking attribute is matched with its own TRUSTED site by its name, its modules and its item, never a total: an unmatched one, one a cfg can leave out, and one on no item a module holds are each refused", async t => {
@@ -1424,14 +1456,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
     for (const [name, pattern] of Object.entries(expected)) {
         const dir = await realProbe(t, name, shared);
         const variables = await environments[name]?.(dir) ?? {};
-        const before = Object.fromEntries(Object.keys(variables).map(key => [key, process.env[key]]));
-        Object.assign(process.env, variables);
-        const account = await trustAccount(dir, undefined, spawnCommand, verusRelease).finally(() => {
-            for (const [key, value] of Object.entries(before)) {
-                if (value === undefined) delete process.env[key];
-                else process.env[key] = value;
-            }
-        });
+        const account = await withVariables(variables, () => trustAccount(dir, undefined, spawnCommand, verusRelease));
         assert.equal(account.matches, false, name);
         assert.match(account.lines.join("\n"), pattern, `${name}\n${account.lines.join("\n")}`);
     }
@@ -1695,7 +1720,7 @@ test("real Verus: everyday verus! code passes the account with nothing to justif
     const list = join(dir, "trusted.txt");
     await writeFile(list, "# nothing is trusted here\n");
     const listed = await trustAccount(dir, list, spawnCommand, verusRelease);
-    assert.equal(listed.lines.at(-1), trustMatches(list), listed.lines.join("\n"));
+    assert.equal(listed.lines.at(-1), `trust account: matches ${list}`, listed.lines.join("\n"));
     // An impl of another Verus-known trait by the same last name, written by hand for the same type through an alias,
     // is no derive's: it still needs its line, while the derive's PartialEq still needs none.
     await writeFile(join(dir, "src", "lib.rs"), `${everydayVerus}\nmod other {\n    use vstd::prelude::*;\n    verus! {\n    pub trait PartialEq { fn eq2(&self) -> u64; }\n    }\n}\n\npub type Alias = Kind;\n\nimpl other::PartialEq for Alias { fn eq2(&self) -> u64 { 7 } }\n`);
