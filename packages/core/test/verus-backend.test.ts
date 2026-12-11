@@ -2,7 +2,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, chownSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { accessSync, chownSync, constants, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { chmod, cp, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
@@ -1769,7 +1769,7 @@ test("real Verus: a plan's trusted external_body passes prove when Verus trusts 
 
 // The account built in a target folder inside the checkout, whose names the checkout controls: a folder swapped there
 // between a check and a removal sent the removal elsewhere. It builds in pdd-kit's own per-user state instead.
-test("the account builds in a private folder of pdd-kit's own per user, one per checkout, made 0700 and refused unless it is a folder of this user's with mode 0700; only CARGO_TARGET_DIR, which the operator sets, takes it elsewhere", async t => {
+test("the account builds in a private folder of pdd-kit's own per user, one per checkout, made 0700, marked as PDD Kit's, and refused unless it and the folders on its way are this user's alone; CARGO_TARGET_DIR, which the operator sets, takes it elsewhere only outside the checkout, under the same rule", async t => {
     const dir = realpathSync.native(temporary("pdd-kit-account-target-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const saved = { target: process.env.CARGO_TARGET_DIR, tools: process.env.PDD_KIT_TOOLS_HOME };
@@ -1792,6 +1792,13 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
         const found = statSync(folder);
         assert.ok(found.isDirectory(), `${folder} is made`);
         if (process.platform !== "win32") assert.equal(found.mode & 0o777, 0o700, `${folder} is private to this user`);
+    }
+    assert.equal(readFileSync(join(home, ".pdd-kit-verus-targets"), "utf8"), "PDD Kit's Verus trust account builds here.\n", "the folder is marked as PDD Kit's, so uninstall removes only that");
+    // A folder on the way that others can write in could be swapped: the state folder itself is held to it too.
+    if (process.platform !== "win32") {
+        await chmod(join(dir, "state"), 0o777);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state has mode 777, which lets others write in it/);
+        await chmod(join(dir, "state"), 0o700);
     }
     // Another checkout of the project has a folder of its own.
     const other = join(dir, "other");
@@ -1823,9 +1830,14 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
     process.env.CARGO_TARGET_DIR = shared;
     const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
     assert.equal(accountTarget(crates[1]!, {}), join(shared, "pdd-kit-account", checkout));
-    // A relative one is taken from the crate, as cargo run there takes it, so the copies the account builds elsewhere share it.
+    if (process.platform !== "win32") assert.equal(statSync(join(shared, "pdd-kit-account")).mode & 0o777, 0o700, "the account's own folder there is private too");
+    // A relative one is taken from the crate, as cargo run there takes it; inside the checkout, whose names the
+    // checkout controls, it is refused, and nothing is made there.
     process.env.CARGO_TARGET_DIR = join("..", "relative-target");
-    assert.equal(accountTarget(crates[1]!, {}), join(project, "packages", "natives", "relative-target", "pdd-kit-account", checkout));
+    assert.match(accountTargetProblem(crates[1]!, {}) ?? "", /^ACCOUNT TARGET: CARGO_TARGET_DIR, .*relative-target, is inside the checkout /);
+    assert.ok(!existsSync(join(project, "packages", "natives", "relative-target")), "nothing is made inside the checkout");
+    process.env.CARGO_TARGET_DIR = join("..", "..", "..", "..", "outside-target");
+    assert.equal(accountTarget(crates[1]!, {}), join(dir, "outside-target", "pdd-kit-account", checkout), "one outside it is taken from the crate too");
 });
 
 test("forgetting a binary removes every Cargo fingerprint folder that names it, and only those", async t => {

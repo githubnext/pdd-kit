@@ -22,7 +22,7 @@
  */
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync, writeFileSync } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -206,37 +206,85 @@ export const accountFolders = (checkout: string) => [checkout, `${checkout}-plai
 export const accountTargetsHome = (env: NodeJS.ProcessEnv = process.env) => join(dirname(toolsHome(env)), "verus", "targets");
 
 /**
- * Why the folder `folder` can't hold the account's builds, or nothing when it can: it is made, with the folders above
- * it, private to this user (mode 0700), and on every use must be a folder itself, not a link, and, where the system
- * says, owned by this user with mode 0700, so no one else can put anything in it.
+ * The file pdd-kit writes in the folder of the account's targets it made, and its text, so `pdd-kit uninstall --purge`
+ * removes that folder only when pdd-kit made it (setup's uninstall.ts reads the same mark).
  */
-function privateTargetProblem(folder: string): string | undefined {
-  try {
-    mkdirSync(folder, { recursive: true, mode: 0o700 });
-  } catch (error) {
-    return `ACCOUNT TARGET: ${folder} can't be made: ${(error as Error).message}`;
-  }
+export const accountTargetsMark = { name: ".pdd-kit-verus-targets", text: "PDD Kit's Verus trust account builds here.\n" };
+
+/**
+ * Why the folder `folder` can't be on the way to the account's builds, or nothing when it can: it must be a folder
+ * itself, not a link (or a junction), and, where the system has owners and modes, belong to this user and be writable
+ * by no one else; with `own`, a folder the account builds in, readable by no one else either (mode 0700).
+ */
+function folderProblem(folder: string, own: boolean): string | undefined {
   const found = lstatSync(folder, { throwIfNoEntry: false });
-  const fix = "remove it, so the account makes it again, or set CARGO_TARGET_DIR to a folder for the account's builds";
+  const fix = "remove it, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own for the account's builds";
   if (found === undefined || found.isSymbolicLink() || !found.isDirectory()) return `ACCOUNT TARGET: ${folder} isn't a folder of its own (a link, or not a folder): ${fix}`;
   const uid = process.getuid?.();
-  if (uid !== undefined && found.uid !== uid) return `ACCOUNT TARGET: ${folder} belongs to another user (uid ${found.uid}): ${fix}`;
-  if (uid !== undefined && (found.mode & 0o777) !== 0o700) return `ACCOUNT TARGET: ${folder} has mode ${(found.mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
+  if (uid === undefined) return undefined;
+  if (found.uid !== uid) return `ACCOUNT TARGET: ${folder} belongs to another user (uid ${found.uid}): ${fix}`;
+  const mode = found.mode & 0o777;
+  if (own ? mode !== 0o700 : (mode & 0o022) !== 0) return `ACCOUNT TARGET: ${folder} has mode ${mode.toString(8)}, ${own ? "not 700, so others can reach it" : "which lets others write in it"}: ${fix}`;
+  return undefined;
+}
+
+/**
+ * Why the account can't build in the folders `chain` names, from the outermost: each is made if missing, mode 0700,
+ * the outer ones are checked to be folders of this user's that no one else can write, and the last `own` of them
+ * private to this user. On Windows, where Node.js reads no owner or access list, the first must be inside the user's
+ * profile, whose access list keeps other users out, and none may be a link or a junction.
+ */
+function privateChainProblem(chain: readonly string[], own: number): string | undefined {
+  try {
+    mkdirSync(chain.at(-1)!, { recursive: true, mode: 0o700 });
+  } catch (error) {
+    return `ACCOUNT TARGET: ${chain.at(-1)} can't be made: ${(error as Error).message}`;
+  }
+  if (process.platform === "win32" && !under(realPath(chain[0]!), [realPath(homedir())])) {
+    return `ACCOUNT TARGET: ${chain[0]} isn't inside your user profile, ${homedir()}, whose access list keeps other users out, and on Windows pdd-kit can't read a folder's owner or access list: build the account below your profile`;
+  }
+  for (const [index, folder] of chain.entries()) {
+    const problem = folderProblem(folder, index >= chain.length - own);
+    if (problem !== undefined) return problem;
+  }
   return undefined;
 }
 
 function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
   const project = projectRootOf(crate);
   // A relative CARGO_TARGET_DIR is taken from the crate, as cargo run there takes it, so the account's builds of the
-  // crate and of its copies, which run in other folders, share one folder.
+  // crate and of its copies, which run in other folders, share one folder. It is held to the same rule: outside the
+  // checkout, whose names the checkout controls, and the account's own folder in it private to this user.
   if (process.env.CARGO_TARGET_DIR) {
+    const base = resolve(crate, process.env.CARGO_TARGET_DIR);
     const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
-    return { target: join(resolve(crate, process.env.CARGO_TARGET_DIR), "pdd-kit-account", checkout) };
-  }
-  const target = join(accountTargetsHome(), createHash("sha256").update(realPath(project)).digest("hex"));
-  for (const folder of accountFolders(target)) {
-    const problem = privateTargetProblem(folder);
+    const target = join(base, "pdd-kit-account", checkout);
+    const inside = { problem: `ACCOUNT TARGET: CARGO_TARGET_DIR, ${base}, is inside the checkout ${project}, whose names the checkout controls: set it to a folder of your own outside the checkout` };
+    // Before anything is made there, as written, and once it is, where it really is.
+    if (under(base, [project, realPath(project)])) return inside;
+    const problem = privateChainProblem([base, dirname(target), target], 2);
     if (problem !== undefined) return { problem };
+    if (under(realPath(base), [realPath(project)])) return inside;
+    for (const folder of accountFolders(target).slice(1)) {
+      const sibling = privateChainProblem([base, dirname(target), folder], 1);
+      if (sibling !== undefined) return { problem: sibling };
+    }
+    return { target };
+  }
+  const state = dirname(toolsHome());
+  const home = accountTargetsHome();
+  const target = join(home, createHash("sha256").update(realPath(project)).digest("hex"));
+  for (const folder of accountFolders(target)) {
+    const problem = privateChainProblem([state, join(state, "verus"), home, folder], 2);
+    if (problem !== undefined) return { problem };
+  }
+  // The mark that tells uninstall pdd-kit made this folder, written once, as a new file only.
+  if (lstatSync(join(home, accountTargetsMark.name), { throwIfNoEntry: false }) === undefined) {
+    try {
+      writeFileSync(join(home, accountTargetsMark.name), accountTargetsMark.text, { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return { problem: `ACCOUNT TARGET: ${home} can't be marked as pdd-kit's: ${(error as Error).message}` };
+    }
   }
   return { target };
 }

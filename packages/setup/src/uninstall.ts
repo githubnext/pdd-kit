@@ -28,9 +28,9 @@ export const uninstallHelp = [
   ].join("\n"),
   [
     "With --purge it also removes setup's record, each proof toolchain PDD Kit installed in ~/.pdd-kit/tools, and the",
-    "Verus account's build folders in ~/.pdd-kit/verus/targets. It keeps a folder PDD Kit didn't mark as its own install,",
-    "and anything else in ~/.pdd-kit. Before it removes anything, uninstall lists what it removes, with sizes, and what",
-    "it keeps.",
+    "Verus account's build folders in ~/.pdd-kit/verus/targets when PDD Kit marked them as its own. It keeps a folder",
+    "PDD Kit didn't mark as its own, and anything else in ~/.pdd-kit. Before it removes anything, uninstall lists what it",
+    "removes, with sizes, and what it keeps.",
   ].join("\n"),
   [
     "Options:",
@@ -143,15 +143,18 @@ const installRecords = ".pdd-kit";
 /** The folder in PDD Kit's data folder where the Verus account builds, one private folder per checkout (see the core's account.ts). */
 const verusTargets = join("verus", "targets");
 
-/**
- * The identity of a path --purge removes: setup's record, or a tool's folder by its mark; the Verus account's build
- * folders, which hold no mark, by the folder itself, a folder and never a link.
- */
+/** The mark the core's account.ts writes in the folder of the Verus account's builds it made (`accountTargetsMark`). */
+const verusTargetsMark = { name: ".pdd-kit-verus-targets", text: "PDD Kit's Verus trust account builds here.\n" };
+
+/** Whether `folder` is the Verus account's build folder that PDD Kit made: a folder, never a link, holding its mark exactly. */
+function markedTargets(folder: string): boolean {
+  if (!realFolder(folder)) return false;
+  return readRegularFile(join(folder, verusTargetsMark.name))?.toString("utf8") === verusTargetsMark.text;
+}
+
+/** The identity of a path --purge removes: setup's record, or a tool's folder or the Verus account's build folder by its mark. */
 function purgedIdentity(path: string): string | undefined {
-  if (path.endsWith(`${sep}${verusTargets}`)) {
-    const stat = lstatSync(path, { throwIfNoEntry: false });
-    return stat?.isDirectory() === true ? `${stat.dev}:${stat.ino}` : undefined;
-  }
+  if (path.endsWith(`${sep}${verusTargets}`)) return identity(path, join(path, verusTargetsMark.name));
   return identity(path, basename(path) === "setup.json" ? path : join(path, ".pdd-kit-tool.json"));
 }
 
@@ -171,8 +174,8 @@ function purgePlan(data: string, ownApp: boolean): { remove: string[]; keep: str
     if (entry.name === "setup.json" && entry.isFile()) {
       remove.push(path);
     } else if (entry.name === "verus" && entry.isDirectory()) {
-      // The Verus account's build folders go whole; anything else in verus stays.
-      for (const inner of entries(path)) (inner.name === "targets" && inner.isDirectory() ? remove : keep).push(join(path, inner.name));
+      // The Verus account's build folders go whole when PDD Kit marked them as its own; anything else in verus stays.
+      for (const inner of entries(path)) (inner.name === "targets" && markedTargets(join(path, inner.name)) ? remove : keep).push(join(path, inner.name));
     } else if (entry.name === "tools" && entry.isDirectory()) {
       for (const tool of entries(path)) {
         if (tool.name === installRecords) continue;
