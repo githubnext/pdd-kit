@@ -364,10 +364,21 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("export function f(s: string, xs: string[]): string {", "  if (s.length < 2) return xs.join(\",\");", "  return s.slice(1, s.length) + s.indexOf(\"a\");", "}"),
             // pop as a statement of its own, on a const array the function makes, empty or not.
             lines("export function f(): number {", "  const xs: number[] = [];", "  xs.pop();", "  xs.push(1);", "  xs.push(2);", "  xs.pop();", "  return xs.length;", "}"),
+            // A string's slice at any bound, computed as an integer: JSString.slice counts a negative one back from the end.
+            lines("export function f(s: string, k: number): string {", "  return s.slice(k) + s.slice(s.length - 3, s.indexOf(\"a\"));", "}"),
+            lines("export function f(s: string): string {", "  //@ type i nat", "  let out = \"\";", "  for (let i = 0; i < s.length; i++) {", "    //@ decreases s.length - i", "    out = out + s.slice(i - 2, i);", "  }", "  return out;", "}"),
         ],
         refuses: [
-            [lines("export function f(s: string): number {", "  return s.slice(-1).length;", "}"), "property"],
-            [lines("export function f(s: string, k: number): string {", "  return s.slice(k);", "}"), "property"],
+            // A string's slice at undefined or an optional number: lsc writes `none` or an Option where JSString.slice takes
+            // an integer, and its Lean doesn't build.
+            [lines("export function f(s: string): string {", "  return s.slice(undefined, 2) + s.slice(1, undefined);", "}"), "property"],
+            [lines("export function f(s: string, a: number | undefined): string {", "  return s.slice(a, 2);", "}"), "property"],
+            [lines("export function f(s: string, m: Map<string, number>): string {", "  return s.slice(m.get(\"k\"));", "}"), "property"],
+            // An element of an array of optional numbers, in range or after `!`: lsc writes it as an Option all the same.
+            [lines("export function f(s: string, xs: (number | undefined)[]): string {", "  if (xs.length < 1) return s;", "  return s.slice(xs[0]);", "}"), "property"],
+            [lines("export function f(s: string, xs: (number | undefined)[]): string {", "  if (xs.length < 1) return s;", "  return s.slice(1, xs[0]! + 1);", "}"), "property"],
+            [lines("export function f(xs: number[], k: number): number[] {", "  return xs.slice(k);", "}"), "property"],
+            [lines("export function f(xs: number[]): number[] {", "  return xs.slice(0, xs.length - 3);", "}"), "property"],
             [lines("export function f(): number {", "  const out: number[] = [];", "  const n = out.push(1);", "  return n;", "}"), "property"],
             [lines("export function f(xs: number[]): number {", "  xs.push(1);", "  return xs.length;", "}"), "property"],
             // pop's value used, pop on a parameter, on a field, and on a let another array was bound to.
@@ -406,10 +417,25 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("//@ type nat", "type Offset = number;", "export function f(units: string[], at: Offset): number {", "  let end: Offset = at;", "  while (end < units.length && units[end] !== \"x\") {", "    //@ decreases units.length - end", "    end = end + 1;", "  }", "  return end;", "}"),
             // `if (b)` just after `b = E` knows what E says.
             lines("export function f(lines: string[], start: number): number {", "  //@ type start nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! !== \"[\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]!.length > 0;", "  }", "  return k;", "}"),
+            // A non-negative literal times a natural number is a term of its own: at least 0, at least the name when the
+            // literal is at least 1, scaled from what bounds the name, and 0 for 0.
+            lines("export function f(xs: number[], n: number): number {", "  //@ type n nat", "  //@ type i nat", "  //@ requires 2 * n <= xs.length", "  let s = 0;", "  let i = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    s = s + xs[2 * i]! + xs[i * 2 + 1]! + xs[0 * i]!;", "    i = i + 1;", "  }", "  return s;", "}"),
+            lines("export function f(xs: string[], i: number): string {", "  //@ type i nat", "  if (i <= 2 && xs.length >= 7) return xs[3 * i]!;", "  return \"\";", "}"),
         ],
         refuses: [
             // lsc reads a //@ type line only when it is two words: here k is an Int.
             [lines("export function f(xs: number[], k: number): number {", "  //@ type k nat // note", "  //@ requires k < xs.length", "  return xs[k]!;", "}"), "element-read"],
+            // A product bounds its index only as a literal times a name shown to be at least 0, and only by what scaling
+            // that name's bounds gives: not twice the name below a length, a product of two names, a negative or named factor,
+            // or a name not shown to be at least 0.
+            [lines("export function f(xs: number[], i: number): number {", "  //@ type i nat", "  if (i < xs.length) return xs[2 * i]!;", "  return 0;", "}"), "element-read"],
+            [lines("export function f(xs: number[], i: number, j: number): number {", "  //@ type i nat", "  //@ type j nat", "  if (i < 2 && j < 2 && xs.length >= 4) return xs[i * j]!;", "  return 0;", "}"), "element-read"],
+            [lines("export function f(xs: number[], i: number): number {", "  //@ type i nat", "  if (i < 2 && xs.length >= 4) return xs[3 + -1 * i]!;", "  return 0;", "}"), "element-read"],
+            [lines("export function f(xs: number[], i: number, k: number): number {", "  //@ type i nat", "  //@ type k nat", "  if (i < 2 && k < 2 && xs.length >= 4) return xs[k * i]!;", "  return 0;", "}"), "element-read"],
+            [lines("export function f(xs: number[], i: number): number {", "  if (i < 2 && xs.length >= 4) return xs[2 * i]!;", "  return 0;", "}"), "element-read"],
+            // A factor spelled so that lsc reads it otherwise than Node, such as 010, which lsc writes as 10 and Node reads as 8,
+            // gives no product: a //@ requires on it shows nothing.
+            [lines("export function f(i: number): boolean {", "  //@ type i nat", "  //@ requires 010 * i >= 80", "  return 8 * i - 70 < 0;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Index = number;", "export function f(start: Index, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
             // Of two //@ type lines for a name, the last is the one lsc reads, as extract.ts's typeOverrideMap keeps it.
             [lines("//@ type start nat", "export function f(start: number, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
@@ -702,9 +728,9 @@ export const regressionRows: Record<string, Row> = {
         source: lines("export function f(xs: number[]): number {", "  return xs[3]!;", "}"),
         call: ["f", [[]]], atPin: "diverges", refusedBy: "element-read", upstream: "midspiral/LemmaScript#463",
     },
-    "a slice at a negative bound": {
-        source: lines("export function f(text: string): string {", "  return text.slice(text.length - 3, text.length);", "}"),
-        call: ["f", ["ab"]], atPin: "agrees", refusedBy: "property", upstream: "midspiral/LemmaScript#432",
+    "an array slice at a negative bound": {
+        source: lines("export function f(xs: number[]): number[] {", "  return xs.slice(xs.length - 3);", "}"),
+        call: ["f", [[1, 2]]], atPin: "diverges", refusedBy: "property",
     },
     "a length minus a number, compared": {
         source: lines("export function f(s: string): boolean {", "  return s.length - 3 < 0;", "}"),
@@ -1053,6 +1079,10 @@ export const families: Record<string, Family> = {
             // A name a //@ type nat alias types.
             "//@ type nat", "type Offset = number;",
             "export function lineEndAt(units: string[], at: Offset): number {", "  let end: Offset = at;", "  while (end < units.length && units[end] !== \"x\") {", "    //@ decreases units.length - end", "    end = end + 1;", "  }", "  return end;", "}",
+            // A literal times a natural number: 2 * i under i < n with 2 * n <= the length, i * 2 + 1, 0 * i, and 3 * i under
+            // i <= 2 with the length at least 7.
+            "export function pairs(xs: number[], n: number): number {", "  //@ type n nat", "  //@ type i nat", "  //@ requires 2 * n <= xs.length", "  let s = 0;", "  let i = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    s = s * 3 + xs[2 * i]! - xs[i * 2 + 1]! + xs[0 * i]!;", "    i = i + 1;", "  }", "  return s;", "}",
+            "export function thirds(xs: string[], i: number): string {", "  //@ type i nat", "  if (i <= 2 && xs.length >= 7) return xs[3 * i]!;", "  return \"-\";", "}",
         ),
         calls: [[], [4], [4, -2], [1, 2, 3], [9, 8, 7, 6]].flatMap((xs, i) => [
             ...(xs.length ? [["elementAt", [xs, xs.length - 1]] as Call] : []),
@@ -1066,6 +1096,8 @@ export const families: Record<string, Family> = {
             ["firstFilled", [["", "", "a"], 0]], ["firstFilled", [["a"], 0]], ["firstFilled", [[], 0]], ["firstFilled", [["", ""], 1]], ["firstFilled", [["", "b"], 5]],
             ["trimEnd", ["", 0, 0]], ["trimEnd", ["   ", 0, 3]], ["trimEnd", ["   ", 1, 3]], ["trimEnd", ["ab  ", 0, 4]], ["trimEnd", ["ab  ", 3, 4]], ["trimEnd", [" a ", 0, 3]], ["trimEnd", ["x", 0, 1]], ["trimEnd", ["  ", 0, 1]], ["trimEnd", ["abc", 0, 3]], ["trimEnd", [" ", 0, 1]],
             ["lineEndAt", [["a", "x"], 0]], ["lineEndAt", [["a", "b"], 1]], ["lineEndAt", [[], 0]], ["lineEndAt", [["x"], 0]], ["lineEndAt", [["a", "b", "x"], 2]], ["lineEndAt", [["a"], 3]],
+            ["pairs", [[], 0]], ["pairs", [[4, -2], 0]], ["pairs", [[4, -2], 1]], ["pairs", [[1, 2, 3], 1]], ["pairs", [[9, 8, 7, 6], 1]], ["pairs", [[9, 8, 7, 6], 2]], ["pairs", [[5, -1, 4, 2, 3, 0, 7, 8], 4]], ["pairs", [[5, -1, 4, 2, 3, 0, 7, 8, 1], 3]],
+            ["thirds", [["a", "b", "c", "d", "e", "f", "g"], 0]], ["thirds", [["a", "b", "c", "d", "e", "f", "g"], 1]], ["thirds", [["a", "b", "c", "d", "e", "f", "g"], 2]], ["thirds", [["a", "b", "c", "d", "e", "f", "g"], 3]], ["thirds", [["a", "b"], 1]], ["thirds", [["é", "", "x", "y", "z", "w", "v", "u"], 2]],
         ] as Call[]),
     },
     "optionals": {
@@ -1157,6 +1189,31 @@ export const families: Record<string, Family> = {
         ),
         calls: texts.map(s => ["spotLen", [s]] as Call).concat([["spotLen", ["abcdef"]], ["spotLen", ["é☃"]], ["spotLen", ["    "]], ["spotLen", ["x"]], ["spotLen", ["--x--"]], ["spotLen", ["\\"]], ["spotLen", ["\""]]]),
     },
+    // A string's slice at negative, reversed and past-the-end bounds, and at bounds computed from a length, an indexOf
+    // (-1 when it finds nothing) or a //@ type nat counter: lsc writes JSString.slice, whose bounds Lean computes as
+    // integers.
+    "slices": {
+        source: lines(
+            "export function cut(s: string, a: number, b: number): string {", "  return s.slice(a, b);", "}",
+            "export function rest(s: string, a: number): string {", "  return s.slice(a);", "}",
+            "export function last(s: string, k: number): string {", "  return s.slice(s.length - k);", "}",
+            "export function drop(s: string, k: number): string {", "  return s.slice(0, s.length - k);", "}",
+            "export function after(s: string, c: string): string {", "  return s.slice(s.indexOf(c) + 1);", "}",
+            "export function before(s: string, c: string): string {", "  return s.slice(0, s.indexOf(c));", "}",
+            "export function back(s: string): string {", "  return s.slice(0 - 2, 0 - 1) + \"|\" + s.slice(s.length - 1 - 3);", "}",
+            "export function around(s: string, c: string): string {", "  const p = s.indexOf(c);", "  return s.slice(p - 1, p + 2);", "}",
+            "export function steps(s: string): string {", "  //@ type i nat", "  let out = \"\";", "  for (let i = 0; i < s.length; i++) {", "    //@ decreases s.length - i", "    out = out + s.slice(i - 2, i + 1) + \"|\";", "  }", "  return out;", "}",
+        ),
+        calls: texts.flatMap((s, i) => {
+            const ints = [-7, -3, -2, -1, 0, 1, 2, 3, 5, 12];
+            return [
+                ["cut", [s, ints[i % 10]!, ints[(i * 3 + 1) % 10]!]], ["cut", [s, ints[(i + 5) % 10]!, ints[(i * 7 + 2) % 10]!]], ["rest", [s, ints[(i * 2) % 10]!]],
+                ["last", [s, [0, 1, 2, 5, 9][i % 5]!]], ["drop", [s, [0, 1, 2, 5, 9][(i + 2) % 5]!]],
+                ["after", [s, ["a", "b", "-", "z", ""][i % 5]!]], ["before", [s, ["a", "-", "z", "b", ""][i % 5]!]],
+                ["back", [s]], ["around", [s, ["a", "b", "-", "z"][i % 4]!]], ["steps", [s]],
+            ] as Call[];
+        }),
+    },
     // `e - 0` on a //@ type nat name, on an integer, negative ones among them, and on the elements of an array a call
     // returns, integers and natural numbers: e itself, in Lean as in Node.
     "zero-subtractions": {
@@ -1179,7 +1236,7 @@ export const families: Record<string, Family> = {
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "zero-subtractions", "astral-ranges", "naturals"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "slices", "zero-subtractions", "astral-ranges", "naturals"];
 
 // ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
