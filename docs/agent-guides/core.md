@@ -31,8 +31,8 @@ This guide is for contributors who change [`packages/core`](../../packages/core/
 <details>
 <summary>Each export</summary>
 
-- `sessionEnvironment({ cwd, env?, home? })`: a promise of `{ pathPrepend, env }`. `pathPrepend` lists the folders that an agent puts first on `PATH`, in order. `env` holds the variables that it sets.
-  - First the pinned Verus bundle, when installed where only the person writes (the tools folder, else `~/.local/verus`), then the `pdd-kit` folder. It sets `VERUS_Z3_PATH` unless set.
+- `sessionEnvironment({ cwd, env?, home? })`: a promise of `{ pathPrepend, env, notes? }`. `pathPrepend` lists the folders that an agent puts first on `PATH`, in order. `env` holds the variables that it sets. `notes` says why a pinned tool in the tools folder stays off `PATH`, one line each.
+  - First the pinned Verus bundle, when installed where only the person writes (the tools folder, else `~/.local/verus`). Then the pinned `lsc`'s programs folder (`node_modules/.bin` of its install in the tools folder), when `lscPackage` takes that install; when it doesn't, a note says why. Then the `pdd-kit` folder. It sets `VERUS_Z3_PATH` unless set.
   - It installs nothing, and never puts a project folder on `PATH`: a repository can hold a `.verus` folder with any `version.json`.
 - `pldbServer`: the `pldb` MCP server.
 - `pddKitBinDirectory`: the `pdd-kit` command's folder.
@@ -48,7 +48,7 @@ From a checkout, run the command as `node bin/pdd-kit.mjs`. `pdd-kit help` lists
 <summary>Each command, and the file that holds it</summary>
 
 - `pdd-kit tool [BACKEND TOOL [ARG…]]` (`src/backends/tool-cli.ts`): a backend's tools, such as `report`, `trust`, `tlc`, `mutate`, `spec-quality`, `knowledge` and `source`, plus `backend`, `plan check` and `env`. `pdd-kit tool --help` lists them.
-- `pdd-kit tool env [--shell sh|powershell]`: prints `sessionEnvironment` as shell lines. A session hook can run it, such as `pdd-kit tool env >> "$CLAUDE_ENV_FILE"`. The Claude Code and Droid integrations' `session-env` hooks do. It always exits `0`. On a problem it writes only a note on stderr.
+- `pdd-kit tool env [--shell sh|powershell]`: prints `sessionEnvironment` as shell lines. A session hook can run it, such as `pdd-kit tool env >> "$CLAUDE_ENV_FILE"`. The Claude Code and Droid integrations' `session-env` hooks do. It always exits `0`. On a problem it writes only a note on stderr. When the tools folder holds a lemmascript that pdd-kit doesn't take, it prints the lines without `lsc` and the note on stderr.
 - `pdd-kit mcp` (`src/mcp/server.ts`): serves `ast_grep` over MCP.
 - `pdd-kit setup` and `pdd-kit uninstall` (`packages/setup`): add PDD Kit to this machine's agents, and remove it.
 - `pdd-kit help [COMMAND]`, `--help` and `--version` (`src/cli.ts`).
