@@ -5,14 +5,14 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
-import { chmod, cp, lstat, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { basename, delimiter, dirname, join, relative, resolve, sep } from "node:path";
+import { chmod, cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { closureProblems, externContracts } from "../src/backends/lemmascript/closures.ts";
-import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, checkoutReducer, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
+import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
@@ -1641,6 +1641,21 @@ test("LemmaScript's check step reads the unit's //@ clauses first, and exits 125
     const unread = await withVariables({ PDD_KIT_TOOLS_HOME: temporary("pdd-kit-no-tools-") }, () => step.run(root, { PATH: "" }, AbortSignal.timeout(60_000)));
     assert.equal(unread.exitCode, 125, unread.output);
     assert.match(unread.output, /^PROBLEM {4}src\/clamp\.ts {2}can't have its \/\/@ clauses checked against the faithful subset: lsc info failed: /m);
+});
+
+// The step's lines name each unit file as an account names a path: one whose name holds a control character is quoted,
+// each control escaped, so a name can't drive the terminal the step's output is shown in.
+test("LemmaScript's check step names a unit file whose name holds a control character quoted, with the control escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async () => {
+    const root = temporary("pdd-kit-lemmascript-clauses-controls-");
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "package.json"), "{}\n");
+    const file = "src/cl\u001b[2Jamp.ts";
+    await writeFile(join(root, file), "//@ ensures \\result >= lo\nexport function clamp(x: number, lo: number, hi: number): number {\n  return x < lo ? lo : x;\n}\n");
+    const step = ls.commands.checkStep!(unit({ source: `${file}::clamp`, files: [file] }))!;
+    const unread = await withVariables({ PDD_KIT_TOOLS_HOME: temporary("pdd-kit-no-tools-") }, () => step.run(root, { PATH: "" }, AbortSignal.timeout(60_000)));
+    assert.equal(unread.exitCode, 125, unread.output);
+    assert.match(unread.output, /^PROBLEM {4}"src\/cl\\u001b\[2Jamp\.ts" {2}can't have its \/\/@ clauses checked against the faithful subset: /m);
+    assert.doesNotMatch(unread.output, /\u001b/);
 });
 
 test("a unit's Lean files are named as lsc names them, after the first //@ lean-module <name> anywhere in its text, else after the file without .ts, by leanBase and by the steps' lean_base alike; lean_unit finds the TypeScript file a committed .def.lean is named for", { skip: skipWithoutShell }, async () => {
