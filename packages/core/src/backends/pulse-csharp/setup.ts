@@ -234,15 +234,16 @@ export const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
 const macosBuildFormulae = ["bash", "gnu-getopt", "coreutils", "gnu-sed", "make"] as const;
 
 /**
- * The sh function that, on macOS, installs the {@link macosBuildFormulae} Homebrew lacks and puts their GNU programs
- * (`make`, coreutils', `sed`, `getopt` and `bash`) first on PATH for F*'s build. A Mac with no brew on PATH stops it.
+ * The sh function that, on macOS, installs the {@link macosBuildFormulae} Homebrew lacks, saying which and why first,
+ * and puts their GNU programs (`make`, coreutils', `sed`, `getopt` and `bash`) first on PATH for F*'s build. When none
+ * is missing it installs nothing. A Mac with no brew on PATH stops it, with the commands that install them.
  */
 const macosBuildToolsLine = [
     "macos_build_tools() {",
-    `brew="$(command -v brew)" || { printf '%s\\n' "F*'s build on macOS needs GNU make 4.2 or later and GNU's bash, getopt, coreutils and sed from Homebrew, and there is no brew on PATH, so pal-csharp was not installed: install Homebrew (https://brew.sh), then run setup again" >&2; exit 1; };`,
+    sh`brew="$(command -v brew)" || { printf '%s\\n' "F*'s build on macOS needs GNU make 4.2 or later (macOS's own make 3.81 stops it) and GNU's bash, getopt, coreutils and sed, from Homebrew, and there is no brew on PATH, so pal-csharp was not installed. Install Homebrew (https://brew.sh), run: brew install "${macosBuildFormulae.join(" ")}", then run setup again." >&2; exit 1; };`.text,
     "missing=;",
     sh`for formula in ${macosBuildFormulae}; do "$brew" list --versions "$formula" >/dev/null 2>&1 || missing="$missing $formula"; done;`.text,
-    '[ -z "$missing" ] || HOMEBREW_NO_AUTO_UPDATE=1 "$brew" install $missing;',
+    `[ -z "$missing" ] || { printf '%s\\n' "F*'s build on macOS needs GNU make 4.2 or later (macOS's own make 3.81 stops it) and GNU's bash, getopt, coreutils and sed, so setup installs the Homebrew formulae of those that are missing:$missing"; HOMEBREW_NO_AUTO_UPDATE=1 "$brew" install $missing; };`,
     'for formula in make coreutils gnu-sed; do PATH="$("$brew" --prefix "$formula")/libexec/gnubin:$PATH"; done;',
     'PATH="$("$brew" --prefix gnu-getopt)/bin:$("$brew" --prefix bash)/bin:$PATH";',
     "export PATH;",

@@ -907,7 +907,7 @@ test("on macOS, pal-csharp's F* builds with Homebrew's GNU make and tools first 
     .map(line => (line === systemLine ? `system=${system}` : /^git |^\[ -d "\$d\/\.git" \]|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line)).join("\n");
   const run = (script: string, path = `${bin}:/usr/bin:/bin`) => {
     const ran = spawnSync(posixSh, ["-c", `${script}\necho "sed: $(command -v sed)" >> "${log}"`], { cwd: join(root, "project"), env: { PATH: path, HOME: root }, encoding: "utf8" });
-    return { status: ran.status, stderr: ran.stderr, log: existsSync(log) ? readFile(log, "utf8") : Promise.resolve("") };
+    return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr, log: existsSync(log) ? readFile(log, "utf8") : Promise.resolve("") };
   };
 
   const mac = run(upToMake("Darwin-arm64"));
@@ -917,6 +917,15 @@ test("on macOS, pal-csharp's F* builds with Homebrew's GNU make and tools first 
     "GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools",
     `sed: ${root}/cellar/gnu-sed/libexec/gnubin/sed`,
   ]);
+  assert.match(mac.stdout, /^F\*'s build on macOS needs GNU make 4\.2 or later \(macOS's own make 3\.81 stops it\) and GNU's bash, getopt, coreutils and sed, so setup installs the Homebrew formulae of those that are missing: gnu-getopt gnu-sed$/m, "it says which formulae it installs, and why, first");
+
+  // With every formula there, it installs nothing and says nothing of Homebrew, and F* still builds with GNU make.
+  await rm(log);
+  await writeFile(join(bin, "brew"), (await readFile(join(bin, "brew"), "utf8")).replace("bash | coreutils | make) exit 0", "*) exit 0"));
+  const ready = run(upToMake("Darwin-arm64"));
+  assert.equal(ready.status, 0, ready.stderr);
+  assert.deepEqual((await ready.log).trim().split("\n").slice(0, 1), ["GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
+  assert.doesNotMatch(ready.stdout, /Homebrew/);
 
   // On Linux nothing of Homebrew's is asked for, and F* builds with PATH's make.
   await rm(log);
@@ -929,6 +938,6 @@ test("on macOS, pal-csharp's F* builds with Homebrew's GNU make and tools first 
   await rm(join(bin, "brew"));
   const noBrew = run(upToMake("Darwin-x86_64"));
   assert.equal(noBrew.status, 1);
-  assert.match(noBrew.stderr, /F\*'s build on macOS needs GNU make 4\.2 or later and GNU's bash, getopt, coreutils and sed from Homebrew, and there is no brew on PATH, so pal-csharp was not installed/);
+  assert.match(noBrew.stderr, /F\*'s build on macOS needs GNU make 4\.2 or later \(macOS's own make 3\.81 stops it\) and GNU's bash, getopt, coreutils and sed, from Homebrew, and there is no brew on PATH, so pal-csharp was not installed\. Install Homebrew \(https:\/\/brew\.sh\), run: brew install bash gnu-getopt coreutils gnu-sed make, then run setup again\./);
   assert.ok(!(await noBrew.log).includes("make -C"), "F*'s build never ran");
 });
