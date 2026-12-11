@@ -15,6 +15,7 @@ export function windowsFolder(env: NodeJS.ProcessEnv): string | undefined {
   const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
   const root = name === undefined ? undefined : env[name];
   if (root === undefined || !/^[A-Za-z]:\\[^\\]/.test(root) || /[;"/]/.test(root)) return undefined;
-  if (root.split("\\").slice(1).some(part => part === "." || part === "..")) return undefined;
+  // Windows' own reading of the path takes out each `.` and `..` part and each doubled `\`: one it changes had them.
+  if (win32.normalize(root) !== root) return undefined;
   return win32.join(root, "System32");
 }
