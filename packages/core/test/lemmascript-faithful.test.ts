@@ -1,0 +1,338 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { Project, ts } from "ts-morph";
+
+import { assumptionMessages, faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
+import { clauseEvidenceProblems, clauseProblems, conjunctCount, faithfulAssumptions, faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
+import { lscPin } from "../src/backends/lemmascript/lsc.ts";
+import { clauseCases, entryCases, families, handWritten, regressionRows } from "./support/faithful-cases.ts";
+
+// ts-morph is this checkout's devDependency, the version the pinned lsc carries, so these read TypeScript as lsc's own
+// compiler does. pdd-kit itself loads only the ts-morph of the lsc on PATH.
+
+const repository = fileURLToPath(new URL("../../..", import.meta.url));
+const helpers = {
+    "/double.ts": "export function double(x: number): number {\n  return x * 2;\n}\n",
+    "/helper.ts": "export function twice(x: number): number {\n  return x * 2;\n}\n",
+    "/offset.ts": "//@ type nat\nexport type Offset = number;\n",
+    "/setup.ts": "export {};\n",
+};
+
+/** The problems faithful.mjs finds in `source`, read as `file` beside the helpers, as `line construct`. */
+const problems = (source: string, subset: FaithfulSubset = faithfulSubset, file = "/case.ts", pin = faithfulSubset.lsc) => {
+    const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"], allowImportingTsExtensions: true, noEmit: true } });
+    for (const [name, text] of Object.entries(helpers)) project.createSourceFile(name, text);
+    project.createSourceFile(file, source);
+    const program = project.getProgram().compilerObject;
+    return faithfulProblems(ts, program, program.getSourceFile(file), subset, pin);
+};
+
+test("faithful-subset.json was checked against the pinned lsc, every entry at its commit", () => {
+    assert.deepEqual(faithfulSubset.lsc, { version: lscPin.version, commit: lscPin.commit });
+    for (const entry of faithfulSubset.entries) assert.equal(entry.checkedAt, lscPin.commit, `${entry.id} was checked at ${entry.checkedAt}`);
+});
+
+test("against another lsc version or commit, the subset admits nothing and says why, with no line", () => {
+    for (const pin of [{ ...faithfulSubset.lsc, version: "0.0.1" }, { ...faithfulSubset.lsc, commit: "0".repeat(40) }]) {
+        const found = problems("export function f(): number {\n  return 1;\n}\n", faithfulSubset, "/case.ts", pin);
+        assert.equal(found.length, 1);
+        assert.equal(found[0]!.line, undefined);
+        assert.match(found[0]!.detail, new RegExp(`and the pinned lsc is ${pin.version} at ${pin.commit}`));
+    }
+});
+
+test("an entry faithful.mjs has no rule for is an error, not an admission", () => {
+    const subset = { ...faithfulSubset, entries: [...faithfulSubset.entries, { id: "anything", kinds: ["ClassDeclaration"], construct: "", family: "", checkedAt: "" }] };
+    assert.throws(() => problems("export function f(): number {\n  return 1;\n}\n", subset), /names anything, which faithful\.mjs has no rule for/);
+});
+
+test("every entry of the subset has cases here, and every case names an entry", () => {
+    assert.deepEqual(Object.keys(entryCases).sort(), faithfulSubset.entries.filter(entry => !entry.clause).map(entry => entry.id).sort());
+    assert.deepEqual(Object.keys(clauseCases).sort(), faithfulSubset.entries.filter(entry => entry.clause).map(entry => entry.id).sort());
+    for (const entry of faithfulSubset.entries) assert.ok(entry.clause ? entry.family === "clauses" : entry.family in families, `${entry.id}'s family ${entry.family} has no programs`);
+});
+
+for (const [id, cases] of Object.entries(entryCases)) {
+    test(`faithful subset, ${id}: admits its forms and refuses the ones that differ from Node, naming the construct`, () => {
+        // A node:test call is read as part of a SPOT file, `<name>.test.ts`.
+        const file = id === "test-call" ? "/case.test.ts" : "/case.ts";
+        for (const source of cases.admits) assert.deepEqual(problems(source, faithfulSubset, file), [], source);
+        for (const [source, construct] of cases.refuses) {
+            const found = problems(source, faithfulSubset, file);
+            assert.ok(found.some(problem => problem.construct === construct), `${source}\nwas refused as ${JSON.stringify(found.map(problem => problem.construct))}, not ${construct}`);
+        }
+    });
+}
+
+/** What faithful.mjs admits in `source` only because a `//@` annotation holds. */
+const found = (source: string) => {
+    const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"], allowImportingTsExtensions: true, noEmit: true } });
+    project.createSourceFile("/case.ts", source);
+    const program = project.getProgram().compilerObject;
+    return faithfulAssumptions(ts, program, program.getSourceFile("/case.ts"), faithfulSubset, faithfulSubset.lsc);
+};
+
+/** The same, as `line kind text`. */
+const assumptions = (source: string) => {
+    return found(source).map(assumption => `${assumption.line} ${assumption.annotations.map(annotation => `${annotation.kind} ${annotation.text}`).join(" & ")}`);
+};
+
+test("an admission that rests on //@ requires or a callee's //@ ensures is an assumption naming annotations that are enough together; one a guard shows is none", () => {
+    const viaRequires = "export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i && i < xs.length\n  return xs[i]!;\n}\n";
+    assert.deepEqual(problems(viaRequires), []);
+    assert.deepEqual(assumptions(viaRequires), ["3 requires 0 <= i && i < xs.length"]);
+    const viaEnsures = [
+        "function last(xs: number[]): number {", "  //@ ensures \\result < xs.length", "  //@ ensures \\result >= 0", "  return xs.length > 0 ? xs.length - 1 : 0;", "}",
+        "export function f(xs: number[]): number {", "  if (xs.length === 0) return 0;", "  const k = last(xs);", "  return xs[k]!;", "}", "",
+    ].join("\n");
+    assert.deepEqual(problems(viaEnsures), []);
+    assert.deepEqual(assumptions(viaEnsures), ["9 ensures \\result < xs.length & ensures \\result >= 0"]);
+    // Of two interchangeable bounds, one is named, beside the bound that is needed: together they are enough.
+    const interchangeable = "export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i\n  //@ requires i < xs.length\n  //@ requires xs.length > i\n  return xs[i]!;\n}\n";
+    assert.deepEqual(problems(interchangeable), []);
+    assert.deepEqual(assumptions(interchangeable), ["5 requires 0 <= i & requires xs.length > i"]);
+    assert.deepEqual(problems("export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i\n  //@ requires xs.length > i\n  return xs[i]!;\n}\n"), []);
+    const viaGuard = "export function f(xs: number[], i: number): number {\n  //@ requires 0 <= i\n  if (i < xs.length) return xs[i]!;\n  return 0;\n}\n";
+    assert.deepEqual(problems(viaGuard), []);
+    assert.deepEqual(assumptions(viaGuard), ["3 requires 0 <= i"]);
+    // Two nodes of one line that rest on the same annotation, a subtraction and the read it indexes, are one line of report.
+    const oneLine = "export function f(xs: number[], i: number): number {\n  //@ type i nat\n  //@ requires 1 <= i && i <= xs.length\n  return xs[i - 1]!;\n}\n";
+    assert.deepEqual(problems(oneLine), []);
+    assert.deepEqual(assumptions(oneLine), ["4 requires 1 <= i && i <= xs.length", "4 requires 1 <= i && i <= xs.length"]);
+    assert.deepEqual(assumptionMessages(found(oneLine)).map(line => line.line), [4]);
+    const guardOnly = "export function f(xs: number[], i: number): number {\n  if (0 <= i && i < xs.length) return xs[i]!;\n  return 0;\n}\n";
+    assert.deepEqual(problems(guardOnly), []);
+    assert.deepEqual(assumptions(guardOnly), []);
+});
+
+test("every entry is needed: without it, what it admits is refused", () => {
+    for (const [id, cases] of Object.entries(entryCases)) {
+        const without = { ...faithfulSubset, entries: faithfulSubset.entries.filter(entry => entry.id !== id) };
+        assert.ok(cases.admits.some(source => problems(source, without, id === "test-call" ? "/case.test.ts" : "/case.ts").length > 0), `nothing ${id} admits is refused without it`);
+    }
+});
+
+test("every regression row the subset owns is refused, on its line, by the entry or syntax kind it names", () => {
+    for (const [name, row] of Object.entries(regressionRows)) {
+        // A row another soundness check refuses, or the Lean build of what lsc writes, is that check's to test.
+        if (row.refusedBy === "union-fields" || row.refusedBy === "lean-build") continue;
+        const found = problems(row.source);
+        assert.ok(found.some(problem => problem.construct === row.refusedBy && problem.line !== undefined), `${name}: refused as ${JSON.stringify(found)}`);
+    }
+});
+
+test("every differential family is inside the subset, and runs enough calls for each entry it backs", () => {
+    for (const [name, family] of Object.entries(families)) {
+        assert.deepEqual(problems(family.source, faithfulSubset, `/${family.file ?? "case.ts"}`), [], `${name}:\n${family.source}`);
+        assert.ok(family.calls.length >= faithfulSubset.minimumCases, `${name} runs ${family.calls.length} calls, fewer than ${faithfulSubset.minimumCases}`);
+    }
+    assert.ok(handWritten.every(name => name in families));
+});
+
+/**
+ * The LemmaScript units of this repository the subset doesn't admit yet: each with how many of its nodes it refuses,
+ * and the open subset rows those refusals wait on. supports() refuses with the subset once this is empty; until then the
+ * list only shrinks: a unit with more problems than it lists, or one it doesn't list, fails, and so does a count higher
+ * than the unit has now.
+ *
+ * A unit already here only goes down, with one exception: when a change removes a refusal of a whole function (LF-C5's
+ * rename of a name bound twice, say), the check reads a body it skipped before, and the unit's count may rise by the
+ * refusals that body shows, each covered by an open row its entry names. A new unit enters with the checker's exact
+ * count only when an open subset row (LF-C1 to LF-C9, each a construct family the subset will admit with evidence)
+ * covers every refusal, and the pull request names those rows.
+ *
+ * A unit's count and rows are one line, so two changes to the same unit's entry conflict in git, and a change of a
+ * count, a rise above all, is a change of the line that names its rows: none merges unseen.
+ *
+ * The rows: LF-C1 slices at computed bounds, LF-C2 element reads whose bound the check can't read, LF-C3 natural-number
+ * names, LF-C4 break and continue (admitted now, so no unit waits on it), LF-C5 names bound twice, LF-C6 bigints, LF-C7
+ * filter, map and library calls (filter, map and Math.trunc admitted now, so no unit waits on it), LF-C8 one-off
+ * rewrites. (Every refusal pendingClauses counts waits on LF-C9, clause reads.)
+ */
+const pending: Record<string, { count: number; rows: readonly string[] }> = {
+    "packages/core/src/backends/install-lock-rules.ts": { count: 1, rows: ["LF-C3"] },
+    "packages/core/src/backends/lean-kit/marker-rules.ts": { count: 10, rows: ["LF-C1"] },
+    "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/backends/lemmascript/drift-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/lemmascript/import-rules.ts": { count: 3, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/lemmascript/ts-marker-rules.ts": { count: 31, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/option-rules.test.ts": { count: 9, rows: ["LF-C2"] },
+    "packages/core/src/backends/option-rules.ts": { count: 3, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/path-folders.ts": { count: 1, rows: ["LF-C1"] },
+    "packages/core/src/backends/tla/tla-backend-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/backends/tla/tlc-config-rules.ts": { count: 7, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/trust-kit/gate-file-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/trust-kit/site-rules.ts": { count: 4, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/unit-rules.ts": { count: 11, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/ascii-rules.ts": { count: 7, rows: ["LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/attribute-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/verus/derive-rules.ts": { count: 18, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/expand-rules.ts": { count: 20, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
+    "packages/core/src/backends/verus/rust-text-rules.test.ts": { count: 3, rows: ["LF-C2"] },
+    "packages/core/src/backends/verus/rust-text-rules.ts": { count: 17, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/scaffold-rules.ts": { count: 14, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/verus-result-rules.ts": { count: 1, rows: ["LF-C3"] },
+    "packages/core/src/backends/verus/vir-rules.ts": { count: 3, rows: ["LF-C3"] },
+    "packages/core/src/plans/commit-link-rules.ts": { count: 10, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/plans/contract-name-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/plans/outline-rules.ts": { count: 33, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/plans/plan-verdict-rules.test.ts": { count: 4, rows: ["LF-C2"] },
+    "packages/core/src/plans/promise-rules.test.ts": { count: 9, rows: ["LF-C2"] },
+    "packages/core/src/plans/promise-rules.ts": { count: 6, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/plans/scenario-rules.ts": { count: 3, rows: ["LF-C1"] },
+    "packages/core/src/readers/nm-line.ts": { count: 1, rows: ["LF-C3"] },
+    "packages/core/src/release-rules.ts": { count: 5, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/workflows/lib/mask-rules.ts": { count: 22, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
+    "packages/core/src/workflows/lib/mutant-rules.test.ts": { count: 14, rows: ["LF-C2"] },
+    "packages/core/src/workflows/lib/mutant-rules.ts": { count: 5, rows: ["LF-C2"] },
+    "packages/core/src/workflows/lib/rust-lex-rules.ts": { count: 5, rows: ["LF-C1", "LF-C3"] },
+};
+
+test("every pending unit names the open subset rows its refusals wait on", () => {
+    for (const [unit, { rows }] of Object.entries(pending)) {
+        assert.ok(rows.length > 0, `${unit} names no row`);
+        for (const row of rows) assert.match(row, /^LF-C[1-8]$/, `${unit} names ${row}, which is no open code row`);
+    }
+});
+
+/** This repository's LemmaScript units: each TypeScript file under a package's src with a `//@` contract. */
+function unitFiles(): string[] {
+    const files: string[] = [];
+    const walk = (folder: string) => {
+        for (const entry of readdirSync(folder, { withFileTypes: true })) {
+            const path = join(folder, entry.name);
+            if (entry.isDirectory() && entry.name !== "node_modules") walk(path);
+            else if (entry.isFile() && path.endsWith(".ts") && /^\s*\/\/@ (?:requires|ensures|verify|contract)\b/m.test(readFileSync(path, "utf8"))) files.push(path);
+        }
+    };
+    for (const pkg of readdirSync(join(repository, "packages"))) walk(join(repository, "packages", pkg, "src"));
+    return files;
+}
+
+test("every LemmaScript unit of this repository is inside the faithful subset, or waits on a listed rewrite", () => {
+    const files = unitFiles();
+    assert.ok(files.length >= 10, `found only ${files.length} units`);
+    const project = new Project({ tsConfigFilePath: join(repository, "tsconfig.json"), skipAddingFilesFromTsConfig: true });
+    for (const file of files) project.addSourceFileAtPath(file);
+    project.resolveSourceFileDependencies();
+    const program = project.getProgram().compilerObject;
+    const refused: Record<string, number> = {};
+    for (const file of files) {
+        const found = faithfulProblems(ts, program, program.getSourceFile(file), faithfulSubset, faithfulSubset.lsc);
+        if (found.length) refused[relative(repository, file).split("\\").join("/")] = found.length;
+    }
+    assert.deepEqual(refused, Object.fromEntries(Object.entries(pending).map(([unit, { count }]) => [unit, count])));
+});
+
+/** The units whose `//@` clauses the subset doesn't admit yet, each with how many reads it refuses; the list only shrinks. */
+const pendingClauses: Record<string, number> = {
+    "packages/core/src/backends/lean-kit/toolchain-rules.ts": 1,
+    "packages/core/src/backends/tla/tla-backend-rules.ts": 2,
+    "packages/core/src/backends/trust-kit/gate-file-rules.ts": 1,
+    "packages/core/src/backends/trust-kit/site-rules.ts": 2,
+    "packages/core/src/backends/verus/derive-rules.ts": 2,
+    "packages/core/src/backends/verus/verus-result-rules.ts": 1,
+};
+
+test("every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite", { skip: process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to read the clauses with the pinned lsc" }, () => {
+    const refused: Record<string, number> = {};
+    for (const file of unitFiles()) {
+        const info: unknown = JSON.parse(execFileSync("lsc", ["info", "--typed", "--bodies", file], { cwd: dirname(file), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 300_000, maxBuffer: 1 << 28 }));
+        const found = clauseProblems(info, faithfulSubset, faithfulSubset.lsc);
+        if (found.length) refused[relative(repository, file).split("\\").join("/")] = found.length;
+    }
+    assert.deepEqual(refused, pendingClauses);
+});
+
+test("lsc's typed IR splits a clause into the conjuncts of its && chain, through parentheses and never inside quotes, as lsc 0.6.19 does", () => {
+    // Each count is what lsc info --typed --bodies gave for a //@ requires, ensures and invariant of that text at the pin.
+    const counted: [string, number][] = [
+        ["a > 0 && (b > 0 || c > 0)", 2], ["a > 0 ==> b > 0 && c > 0", 1], ["forall(k: nat, k < a && k < b) && c > 0", 2],
+        ["a > 0 || b > 0 && c > 0", 1], ["a > 0 && b > 0 && c > 0", 3], ["(a > 0 && b > 0)", 2],
+        ["a > 0 ? b > 0 && c > 0 : c > 0", 1], ["xs[a > 0 && b > 0 ? 0 : 1] === 1 && c > 0", 2],
+        // lsc flattens a conjunction in parentheses into its chain, and quotes are text.
+        ["a > 0 && (b > 0 && c > 0)", 3], ["((a > 0 && b > 0) && (c > 0 && a > 1))", 4], ["(s === \"a)\" && b > 0)", 2],
+        ["!(a > 0 && b > 0) && c > 0", 2], ["(a > 0 && b > 0) || c > 0", 1], ["s === \"x && y\" && a > 0", 2],
+        ["(a > 0) && ((b > 0))", 2], ["a > 0 && (b > 0 || c > 0 && a > 1)", 2],
+    ];
+    assert.deepEqual(counted.map(([text]) => [text, conjunctCount(text)]), counted);
+});
+
+test("every clause lsc extract reads is in lsc's typed IR: a function, its requires and ensures, each loop's invariants and the asserts", () => {
+    const extracted = [{ name: "f", requires: ["0 <= i && i < xs.length"], ensures: ["\\result >= 0"], body: [{ kind: "while", invariants: ["s <= 3 && s >= 0"], body: [{ kind: "assert", expr: "s === 3" }] }] }];
+    const clause = { kind: "bool", value: true, ty: { kind: "bool" } };
+    const typed = (change: Record<string, unknown> = {}, loop: Record<string, unknown> = {}) => ({ functions: [{ name: "f", requires: [clause, clause], ensures: [clause], body: [{ kind: "while", cond: clause, invariants: [clause, clause], decreases: null, doneWith: null, body: [{ kind: "assert", expr: clause }], ...loop }], ...change }] });
+    assert.deepEqual(clauseEvidenceProblems(typed(), extracted), []);
+    for (const info of [typed({ ensures: [] }), typed({ requires: [clause] }), typed({}, { invariants: [clause] }), typed({}, { body: [] }), typed({ name: "g" })]) {
+        const found = clauseEvidenceProblems(info, extracted);
+        assert.equal(found.length, 1, JSON.stringify(info));
+        assert.equal(found[0]!.construct, "lsc info");
+    }
+});
+
+test("an optional chain's index step in a clause is an element read of the value before it, refused unless shown in range, and its steps are never read as expressions of their own", () => {
+    const int = { kind: "int" };
+    const bool = { kind: "bool" };
+    const maybe = (inner: object) => ({ kind: "nullish", inner });
+    const xs = { kind: "var", name: "xs", ty: maybe({ kind: "array", elem: int }) };
+    const chain = (...steps: object[]) => ({ kind: "optChain", obj: xs, chain: steps, ty: maybe(int) });
+    const clause = (read: object) => ({ functions: [{ name: "f", requires: [], ensures: [{ kind: "binop", op: "===", left: read, right: { kind: "num", value: 3, ty: int }, ty: bool }], body: [] }] });
+    const zero = { kind: "num", value: 0, ty: int };
+    const indexed = clauseProblems(clause(chain({ kind: "index", idx: zero, ty: maybe(int) })), faithfulSubset, faithfulSubset.lsc);
+    assert.deepEqual(indexed.map(problem => [problem.construct, problem.read]), [["clause-element-read", "?.[0]"]]);
+    // A step's own expressions are read as any other: here a subtraction of natural numbers inside the index.
+    const nat = { kind: "nat" };
+    const less = { kind: "binop", op: "-", left: { kind: "var", name: "n", ty: nat }, right: { kind: "num", value: 1, ty: nat }, ty: nat };
+    assert.ok(clauseProblems(clause(chain({ kind: "index", idx: less, ty: maybe(int) })), faithfulSubset, faithfulSubset.lsc).some(problem => problem.construct === "clause-subtraction"));
+    // An optional receiver, as lsc keeps one with `fromNullish`, is unwrapped as a nullish one is: an array's element and a
+    // string's character read on it are refused too.
+    const optional = (inner: object, extra: object = {}) => ({ kind: "optional", inner, ...extra });
+    for (const [ty, construct] of [[optional({ kind: "array", elem: int }, { fromNullish: true }), "clause-element-read"], [optional({ kind: "string" }), "clause-element-read"]] as const) {
+        const read = { kind: "optChain", obj: { kind: "var", name: "xs", ty }, chain: [{ kind: "index", idx: zero, ty: maybe(int) }], ty: maybe(int) };
+        assert.deepEqual(clauseProblems(clause(read), faithfulSubset, faithfulSubset.lsc).map(problem => problem.construct), [construct], JSON.stringify(ty));
+    }
+    // A field's or a call's step reads no element.
+    assert.deepEqual(clauseProblems(clause(chain({ kind: "field", name: "length", ty: int })), faithfulSubset, faithfulSubset.lsc), []);
+    assert.deepEqual(clauseProblems(clause(chain({ kind: "call", args: [zero], ty: int, callKind: "method" })), faithfulSubset, faithfulSubset.lsc), []);
+});
+
+test("a typed IR with no function list, or a function with no clause lists or body, or a loop with no invariant list or an assert with no clause, or a clause that isn't an expression, is refused, not read as no clauses", () => {
+    const loop = (stmt: object) => ({ functions: [{ name: "f", requires: [], ensures: [], body: [stmt] }] });
+    const clauses = (lists: object) => ({ functions: [{ name: "f", requires: [], ensures: [], body: [], ...lists }] });
+    const extracted = [{ name: "f", requires: [], ensures: [], body: [] }];
+    const bool = { kind: "bool" };
+    const int = { kind: "int" };
+    const truth = { kind: "bool", value: true, ty: bool };
+    const name = (named: string) => ({ kind: "var", name: named, ty: int });
+    const forall = (body: object) => ({ kind: "forall", var: "k", varTy: { kind: "nat" }, body, ty: bool });
+    for (const info of [{}, { functions: "none" }, { functions: [{ name: "f" }] }, { functions: [{ name: "f", requires: [], ensures: [] }] }, null, loop({ kind: "while", body: [] }), loop({ kind: "assert" }),
+        clauses({ requires: [null] }), clauses({ ensures: [{ value: true }] }), loop({ kind: "while", invariants: [3], body: [] }), loop({ kind: "assert", expr: {} }),
+        // A kind that isn't one of the pinned lsc's expressions, even a type's or a statement's, is no clause it reads.
+        clauses({ requires: [{ kind: "bogus" }] }), clauses({ ensures: [{ kind: "nat" }] }), loop({ kind: "while", invariants: [{ kind: "let" }], body: [] }), loop({ kind: "assert", expr: { kind: "result" } }),
+        // A node of a kind lsc's typed IR defines but without the fields that kind has, at a clause's top or anywhere inside one.
+        clauses({ requires: [{ kind: "bool", ty: bool }] }), clauses({ requires: [{ kind: "binop", op: "&&", left: truth, ty: bool }] }),
+        clauses({ ensures: [{ kind: "call", fn: name("g"), args: "x", ty: bool, callKind: "pure" }] }),
+        clauses({ requires: [forall({ kind: "binop", op: "<", left: name("k"), right: { kind: "num", ty: int }, ty: bool })] }),
+        clauses({ requires: [forall({ kind: "binop", op: "<", left: { kind: "var", name: "k", ty: { kind: "bogus" } }, right: name("n"), ty: bool })] }),
+        loop({ kind: "if", cond: truth, then: [{ kind: "assert", expr: truth }], else: "none" }),
+        // Nor with a field its kind doesn't have, which a check that reads that field of any node would read unchecked.
+        loop({ kind: "while", cond: truth, invariants: [], decreases: null, doneWith: null, body: [], cases: "none" }), clauses({ requires: [{ ...truth, body: truth }] }),
+        // A field named as the shape spells an optional one, with its `?`, is no field of the node either.
+        clauses({ requires: [{ kind: "var", name: "x", ty: int, "freshClone?": { kind: "binop", op: "&&" } }] })]) {
+        const found = clauseProblems(info, faithfulSubset, faithfulSubset.lsc);
+        assert.equal(found.length, 1, JSON.stringify(info));
+        assert.equal(found[0]!.construct, "lsc info");
+        // The check that lsc's typed IR holds every clause lsc extract reads runs first, and refuses it alike.
+        assert.deepEqual(clauseEvidenceProblems(info, extracted), found, JSON.stringify(info));
+    }
+    assert.deepEqual(clauseProblems({ functions: [{ name: "f", requires: [], ensures: [], body: [] }] }, faithfulSubset, faithfulSubset.lsc), []);
+    // Whole, the same clause is read.
+    const whole = clauses({ requires: [forall({ kind: "binop", op: "<", left: name("k"), right: { kind: "num", value: 0, ty: int }, ty: bool })] });
+    assert.deepEqual(clauseEvidenceProblems(whole, [{ name: "f", requires: ["forall(k: nat, k < 0)"], ensures: [], body: [] }]), []);
+});
