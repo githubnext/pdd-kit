@@ -146,17 +146,18 @@ export interface PanelContent { heading?: string; now?: string; next?: string; g
 /**
  * The progress in a box titled PDD Kit and its heading, with the cue to close it in its bottom edge. It opens on what
  * is happening now and what is next, then each stage with its count at the right and its steps below it, each with its
- * mark and its status in words in one column, so the panel reads the same to a screen reader and in monochrome.
+ * mark and its status in words in one column, so the panel reads the same to a screen reader and in monochrome. It
+ * ends, as the printed checklist does, by saying the record is what pdd-kit noted on this machine.
  */
 export function panelRows(content: PanelContent, width: number, host: Pick<ProgressPanelHost, "measure" | "fit" | "paint">): string[] {
   const style: RenderStyle = host.paint === undefined ? {} : { paint: host.paint };
   const rows: ChecklistRow[] = content.groups.length === 0
     ? [{ kind: "heading", left: [{ text: "No verification in progress in this project." }] }]
-    : checklistRows({ now: content.now, next: content.next, groups: content.groups }, style);
+    : checklistRows({ now: content.now, next: content.next, groups: content.groups, footnote: true }, style);
   const heading = `PDD Kit${content.heading === undefined ? "" : ` · ${content.heading}`}`;
   const title = ` ${host.paint?.("strong", heading) ?? heading} `;
   const cue = ` ${panelCloseCue} `;
-  const natural = Math.max(...layoutRows(rows).map(line => host.measure(line)), host.measure(title) + 2, host.measure(cue) + 2);
+  const natural = Math.max(...layoutRows(rows.filter(row => row.kind !== "note")).map(line => host.measure(line)), host.measure(title) + 2, host.measure(cue) + 2);
   const inner = Math.max(1, Math.min(natural + 2, width - 2));
   const edge = (left: string, label: string, right: string) => `${left}─${label}${"─".repeat(Math.max(0, inner - host.measure(label) - 1))}${right}`;
   const lines = layoutRows(rows, style, Math.max(1, inner - 2));

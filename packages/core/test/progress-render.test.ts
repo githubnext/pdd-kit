@@ -123,7 +123,7 @@ test("the terminal decides the style: plain text off a terminal, no colour with 
   assert.equal(terminalStyle({ TERM: "xterm", LANG: "C", LC_ALL: "C.UTF-8" }, true).ascii, undefined, "LC_ALL wins over LANG");
 });
 
-test("the panel boxes now, next and the stages under a title with the plan and how far it is, and the cue to close it in its bottom edge", () => {
+test("the panel boxes now, next, the stages and the footnote under a title with the plan and how far it is, and the cue to close it in its bottom edge", () => {
   let record = applyClaim(emptyRecord(), { target: { kind: "setup", backend: "verus" }, step: "setup.ready" }, at);
   record = { ...record, plans: [{ slug: "refundable", step: "prove.attack", tries: { review: 0, attack: 1 }, backends: ["verus"], history: [{ step: "prove.attack", at }] }], active: { kind: "plan", slug: "refundable" } };
   const content = { heading: progressTitle(record), ...progressNowNext(record, { verus: "Verus" }), groups: progressGroups(record, { verus: "Verus" }) };
@@ -145,12 +145,16 @@ test("the panel boxes now, next and the stages under a title with the plan and h
     "│   ● Proof survives attempts to break it      now, try 1 of 10 │",
     "│ ○ Ship                                       0 of 1 done      │",
     "│   ○ Build and CI check the proof             to do            │",
+    "│                                                               │",
+    "│ Recorded by pdd-kit on this machine. CI's trust gate decides  │",
+    "│ what's proved.                                                │",
     "╰─ Esc to close ────────────────────────────────────────────────╯",
   ]);
   const narrow = panelRows(content, 44, plainHost);
   assert.ok(narrow.every(line => plainHost.measure(line) <= 44), "no line is wider than the screen");
   assert.ok(narrow.includes("│   ● Proof survives attempt…  now         │"), narrow.join("\n"));
   assert.ok(narrow.includes("│       try 1 of 10                        │"), "a try that doesn't fit beside its step goes on a line of its own");
+  assert.deepEqual(narrow.slice(-3, -1), ["│ Recorded by pdd-kit on this machine.     │", "│ CI's trust gate decides what's proved.   │"], "the footnote wraps to the panel; it never widens it");
   assert.equal(panelRows({ groups: [] }, 80, plainHost)[1], "│ No verification in progress in this project. │");
   const painted = panelRows(content, 100, { ...plainHost, measure: text => [...untagged(text)].length, paint: tags });
   assert.equal(painted[0], "╭─ <strong>PDD Kit · refundable · 81%</strong> ──────────────────────────────────╮");

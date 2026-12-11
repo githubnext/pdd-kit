@@ -267,10 +267,13 @@ export function progressGroups(record: ProgressRecord, titles: BackendTitles = {
 export interface Span { text: string; tone?: Tone }
 
 /** One row of a checklist: its label part, and at the right a status in words (or a stage's count). */
-export interface ChecklistRow { left: Span[]; right?: Span[]; kind: "heading" | "now" | "next" | "gap" | "stage" | "step" }
+export interface ChecklistRow { left: Span[]; right?: Span[]; kind: "heading" | "now" | "next" | "gap" | "stage" | "step" | "note" }
 
 /** What a checklist shows: its heading, what is happening now and next, and the stages. */
-export interface ChecklistContent { heading?: string; now?: string; next?: string; groups: readonly ProgressGroup[] }
+export interface ChecklistContent { heading?: string; now?: string; next?: string; groups: readonly ProgressGroup[]; footnote?: boolean }
+
+/** What a checklist ends with, in every surface: the record is pdd-kit's note of the run on this machine, not a proof of it. */
+const recordFootnote = "Recorded by pdd-kit on this machine. CI's trust gate decides what's proved.";
 
 /** The checklist's title: the plan (of how many), or the inline or setup work. */
 export function checklistHeading(record: ProgressRecord): string | undefined {
@@ -304,6 +307,7 @@ export function checklistRows(content: ChecklistContent, style: RenderStyle = {}
       });
     }
   }
+  if (content.footnote && content.groups.length > 0) rows.push({ kind: "gap", left: [] }, { kind: "note", left: [{ text: recordFootnote, tone: "muted" }] });
   return rows;
 }
 
@@ -356,6 +360,9 @@ export function layoutRows(rows: readonly ChecklistRow[], style: RenderStyle = {
   const shown = columns !== undefined && natural + rightOf(rows) > columns ? triesBelow(rows) : rows;
   const column = columns === undefined ? natural : Math.max(1, Math.min(natural, columns - rightOf(shown)));
   return shown.flatMap(row => {
+    if (row.kind === "note" && columns !== undefined) {
+      return wrap(spanText(row.left), Math.max(8, columns), style).map(line => paintSpans([{ text: line, tone: row.left[0]?.tone }], style));
+    }
     if ((row.kind === "now" || row.kind === "next") && columns !== undefined) {
       const [label, ...rest] = row.left;
       const indent = width(label!.text);
@@ -371,16 +378,10 @@ export function layoutRows(rows: readonly ChecklistRow[], style: RenderStyle = {
   });
 }
 
-/** What a printed checklist ends with: the record is pdd-kit's note of the run on this machine, not a proof of it. */
-const recordFootnote = "Recorded by pdd-kit on this machine. CI's trust gate decides what's proved.";
-
 /** The progress as text: the plan's title, what is happening now and next, then each stage with its steps below it. */
 export function progressChecklist(record: ProgressRecord, titles: BackendTitles = {}, options: { width?: number; style?: RenderStyle; footnote?: boolean } = {}): string[] {
   const groups = progressGroups(record, titles);
   if (groups.length === 0) return [];
   const { now, next } = progressNowNext(record, titles);
-  const rows = layoutRows(checklistRows({ heading: checklistHeading(record), now, next, groups }, options.style), options.style, options.width);
-  if (!options.footnote) return rows;
-  const style = options.style ?? {};
-  return [...rows, "", ...wrap(recordFootnote, options.width ?? Number.POSITIVE_INFINITY, style).map(line => paintWith(style)("muted", line))];
+  return layoutRows(checklistRows({ heading: checklistHeading(record), now, next, groups, footnote: options.footnote }, options.style), options.style, options.width);
 }
