@@ -9,7 +9,6 @@ import { firstSet } from "../packages/core/src/agent-variable-rules.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { agentVariablesModule, agentVariablesScript, coreSkillNames, coreSkillsDir, launcherDir, launcherScripts, mcpLauncher, mcpStartScripts, plugins, pluginsWithMcpLauncher, pluginsWithMcpStartScripts, pluginsWithSessionHook, pluginsWithSkillCopies, repoRoot, sessionHookScripts } from "../scripts/sync-skill-copies.ts";
 import { sessionFolders } from "../packages/core/src/session-rules.ts";
-import { pddKitBinDirectory } from "../packages/core/src/session.ts";
 
 type Json = Record<string, any>;
 
@@ -416,6 +415,7 @@ test("the session-start hook does nothing when the agent gives it no env file", 
 });
 
 test("each plugin's session-start hook gives the shell exactly the session rule's folders, then the shell's own PATH, and no folder of the session's own", { skip: posix ? false : "the hook writes sh exports on macOS and Linux" }, () => {
+  const pddKitBinDirectory = realpathSync(join(repoRoot, "packages", "core", "bin"));
   for (const plugin of pluginsWithSessionHook) {
     const home = scratch("home");
     const bin = join(home, "bin");
