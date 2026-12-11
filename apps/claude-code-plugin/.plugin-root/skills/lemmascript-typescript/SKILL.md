@@ -27,14 +27,16 @@ model if a state machine, else a trusted boundary with tests; the plan says why.
 Keep every part of a unit's files in the faithful subset: the TypeScript the pinned `lsc` translates to Lean that computes what
 `node` computes, each form backed by a test that runs both on the same inputs. `report` prints an `UNFAITHFUL` line for anything
 else, with the rewrite that brings it in, such as a guard that shows an index is in range before an element read. An `ASSUMES`
-line names the `//@ requires` or callee's `//@ ensures` lines a node's faithful verdict rests on: the node is faithful if the
+line names the `//@ requires`, `//@ invariant` or callee's `//@ ensures` lines a node's faithful verdict rests on: the node is faithful if the
 unit's proofs show they hold. The
 `//@` clauses count too, as `lsc` parses them: in a clause, put the bound before an element read (`i < xs.length ==> xs[i] === …`), and
 compare instead of subtracting from a length (`s.length < 3`, not `s.length - 3 < 0`), since the subset admits neither otherwise. The
 subset's tests run both only on numbers that are safe integers whose results stay within ±(2^53 − 1), and on strings with no character
 outside the Basic Multilingual Plane, so a proof says nothing about `node` outside them. A unit whose callers pass numbers from outside
 checks them at the boundary (`Number.isSafeInteger`, or a range), and the plan states each unit's domain. Bigints have no such bound,
-but divide one (`/` or `%`) only by a literal other than `0n`: by `0n`, `node` throws where the Lean gives a value.
+but divide one (`/` or `%`) only by a literal other than `0n`: by `0n`, `node` throws where the Lean gives a value. To compare a string
+with a character outside the Basic Multilingual Plane, write a range, `lo <= c && c <= hi`, whose two bounds are each one such
+character: one comparison alone orders the string differently in `node` and in Lean.
 
 ## Where things go
 
