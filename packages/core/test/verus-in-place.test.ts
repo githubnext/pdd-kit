@@ -1,4 +1,4 @@
-import { temporary } from "./support/hermetic.ts";
+import { temporary, withVariables } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
@@ -19,7 +19,7 @@ import { maskRust } from "../src/backends/verus/rusttext.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
 import { manifestInPlace, rootWithSpecModule, scaffoldCrate } from "../src/backends/verus/scaffold.ts";
 import { commandCrate, crateFolder } from "../src/backends/verus/support.ts";
-import { trustItems, trustMatches } from "../src/backends/verus/trust.ts";
+import { trustItems } from "../src/backends/verus/trust.ts";
 import { ghostPaths, readImplNames, readVirLog, rustName, type RustName, type VirFunction, type VirLog, type VirPathText } from "../src/backends/verus/vir.ts";
 import { runProcess } from "../src/workflows/lib/processes.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
@@ -1424,14 +1424,7 @@ test("real Verus: each of the reviewers' evasions makes the account fail, and a 
     for (const [name, pattern] of Object.entries(expected)) {
         const dir = await realProbe(t, name, shared);
         const variables = await environments[name]?.(dir) ?? {};
-        const before = Object.fromEntries(Object.keys(variables).map(key => [key, process.env[key]]));
-        Object.assign(process.env, variables);
-        const account = await trustAccount(dir, undefined, spawnCommand, verusRelease).finally(() => {
-            for (const [key, value] of Object.entries(before)) {
-                if (value === undefined) delete process.env[key];
-                else process.env[key] = value;
-            }
-        });
+        const account = await withVariables(variables, () => trustAccount(dir, undefined, spawnCommand, verusRelease));
         assert.equal(account.matches, false, name);
         assert.match(account.lines.join("\n"), pattern, `${name}\n${account.lines.join("\n")}`);
     }
@@ -1695,7 +1688,7 @@ test("real Verus: everyday verus! code passes the account with nothing to justif
     const list = join(dir, "trusted.txt");
     await writeFile(list, "# nothing is trusted here\n");
     const listed = await trustAccount(dir, list, spawnCommand, verusRelease);
-    assert.equal(listed.lines.at(-1), trustMatches(list), listed.lines.join("\n"));
+    assert.equal(listed.lines.at(-1), `trust account: matches ${list}`, listed.lines.join("\n"));
     // An impl of another Verus-known trait by the same last name, written by hand for the same type through an alias,
     // is no derive's: it still needs its line, while the derive's PartialEq still needs none.
     await writeFile(join(dir, "src", "lib.rs"), `${everydayVerus}\nmod other {\n    use vstd::prelude::*;\n    verus! {\n    pub trait PartialEq { fn eq2(&self) -> u64; }\n    }\n}\n\npub type Alias = Kind;\n\nimpl other::PartialEq for Alias { fn eq2(&self) -> u64 { 7 } }\n`);
