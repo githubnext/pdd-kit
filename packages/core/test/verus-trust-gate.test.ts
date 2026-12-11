@@ -51,7 +51,7 @@ test("the generator keeps each compiled module in a scope of its own, imports ea
         'import * as node_path from "node:path";', "",
         "// a.ts", "const module_backends_verus_a = (() => {", "const { join } = node_path;", "/** A. */", 'const a = join("x");', "return { a };", "})();", "",
         "// b.ts", "const module_backends_verus_b = (() => {", "const { a } = module_backends_verus_a;", "const { dirname, join: joined } = node_path;", 'function b() { return dirname(joined(a, "y")); }', "return { b };", "})();", "",
-        "const verusGateModule = module_backends_verus_b;", "",
+        "const verusGateModule = module_backends_verus_b;", "export { verusGateModule };", "",
     ].join("\n");
     assert.equal(joinEmitted(emitted("\n"), ["a", "b"]), joined);
     assert.equal(joinEmitted(emitted("\r\n"), ["a", "b"]), joined, "the same from CRLF");
@@ -186,6 +186,8 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "const args = process.argv.slice(2);",
         `appendFileSync(${JSON.stringify(calls)}, \`cargo \${args.join(' ')}\\n\${process.env.PDD_KIT_CALLER_ONLY ? 'leak cargo\\n' : ''}\`);`,
         `const packages = JSON.parse(readFileSync(${JSON.stringify(join(root, "packages.json"))}, 'utf8'));`,
+        // A build script of the crate's, which runs as the user, that lets others write in the account's target folder.
+        "if (args[0] === 'verus' && args.includes('--target-dir') && require('node:fs').existsSync(require('node:path').join(process.cwd(), 'loosen-target'))) require('node:fs').chmodSync(args[args.indexOf('--target-dir') + 1], 0o777);",
         "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ id: 'path+file:///x#' + p.name + '@0.1.0', name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: t.crateTypes ?? [t.kind], name: t.name, ...t.src ? { src_path: require('node:path').join(process.cwd(), t.src) } : {} })) })) }));",
         "else if (args[0] === 'clean') {}",
         "else if (args[0] === 'config') console.log(args.includes('json') ? '{}' : '');",
@@ -332,15 +334,34 @@ test("every command the account runs, from the tool and from the committed scrip
     const seen = await calls();
     assert.ok(["cargo metadata", "cargo config get", "cargo verus verify", "verus --version", "rustc --print sysroot"].every(command => seen.some(line => line.startsWith(command))), seen.join("\n"));
     assert.deepEqual(seen.filter(line => line.startsWith("leak")), [], seen.join("\n"));
-    // The only process the account's modules start is spawnCommand's, and nothing calls spawnCommand but through
-    // accountRunner, which trustAccount and checkTrust hand it to.
+    // The only processes the account's modules start are boundedRun's, the system's own tools by their absolute paths
+    // with the environment it is given (Windows' own folders for windowsTool's, LC_ALL=C alone for macOS's ls), and
+    // spawnCommand's; nothing calls spawnCommand but through accountRunner, which trustAccount and checkTrust hand it to.
     const sources = await Promise.all(["ascii", "ascii-rules", "vir-rules", "vir", "trust", "rusttext", "rust-text-rules", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
     const code = sources.join("\n");
-    assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawn("]);
+    assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawnSync(", "spawn("]);
+    const windowsTool = /^function windowsTool\([\s\S]*?\n\}$/m.exec(code)?.[0] ?? "";
+    assert.match(windowsTool, /const found = windowsToolPath\(name, process\.env, outside, realPath, loadedSystemFolder\(\)\);/, "windowsTool starts only the program windowsToolPath finds");
+    assert.match(windowsTool, /return boundedRun\(found\.program, args, \{ \.\.\.Object\.fromEntries\(own\), LC_ALL: "C", \.\.\.env \}, systemToolTimeoutMs\);/, "windowsTool's environment is Windows' own folders and what it is given");
+    const boundedRun = /^export function boundedRun\([\s\S]*?\n\}$/m.exec(code)?.[0] ?? "";
+    assert.match(boundedRun, /const ran = spawnSync\(program, \[\.\.\.args\], \{ encoding: "utf8", windowsHide: true, env, timeout: timeoutMs, killSignal: "SIGKILL" \}\);/, "the one spawnSync, bounded in time, with the environment it is given alone");
+    assert.deepEqual(code.match(/\bboundedRun\(\S+/g), ["boundedRun(program:", "boundedRun(\"/bin/ls\",", "boundedRun(found.program,"], "boundedRun runs macOS's /bin/ls and windowsTool's program alone");
+    assert.doesNotMatch(windowsTool, /\.\.\.process\.env/, "never the caller's whole environment");
     const runner = /^export const spawnCommand: RunCommand = \(argv, options\) => new Promise\(done => \{\n[\s\S]*?\n\}\);$/m.exec(code)?.[0] ?? "";
     assert.match(runner, /\n {2}const child = spawn\(/, "the one spawn is spawnCommand's");
     assert.deepEqual(code.match(/\bspawnCommand\b.{0,1}/g), ["spawnCommand:", "spawnCommand,", "spawnCommand,"]);
     assert.deepEqual(code.match(/\bspawner\(/g), ["spawner("], "accountRunner calls what it is handed once, with its environment");
+});
+
+test("a build of the crate that lets others write in the account's target folder stops the account before it cleans there again: each cleanup checks the folder first", { skip: process.platform === "win32" ? "modes are POSIX's" : false }, async t => {
+    const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
+    await writeFile(join(crate, "loosen-target"), "");
+    const run = await tool(env, "trust", ["--crate", crate]);
+    assert.match(run.out, /ACCOUNT TARGET: .* has mode 777, not 700, so others can reach it/, run.out);
+    const seen = await calls();
+    const verified = seen.findIndex(line => line.startsWith("cargo verus verify"));
+    assert.ok(verified >= 0, seen.join("\n"));
+    assert.deepEqual(seen.slice(verified).filter(line => line.startsWith("cargo clean")), [], "nothing is cleaned once the folder isn't the user's alone");
 });
 
 test("the committed script takes --expect and --crate as two words or as --name=value; with each form it compares, so an admit the list doesn't name fails it", async t => {
@@ -819,7 +840,12 @@ test("evidence ablation: each document a target's run writes, its exit status, i
     const runKey = (argv: readonly string[]) => argv.map((arg, at) => argv[at - 1] === "--log-dir" ? "<logs>" : arg).join(" ");
     /** Each variant the account still justified or matched. */
     const held: string[] = [];
-    for (const expect of [undefined, list]) {
+    // On Windows each account also reads its folders' access lists through PowerShell, which takes a second or more to
+    // start, at its first look and again before each cleanup, so all 38 accounts take over two minutes there. What the
+    // ablations check doesn't depend on the system, and other systems run them all; on Windows each run gets one
+    // ablation, a different one for each run, without a trust list: 5 accounts.
+    const windows = process.platform === "win32";
+    for (const expect of windows ? [undefined] : [undefined, list]) {
         const whole: { argv: readonly string[]; stdout: string }[] = [];
         const baseline = await withVariables(env, () => trustAccount(crate, expect, async (argv, options) => {
             const result = await spawnCommand(argv, options);
@@ -840,8 +866,9 @@ test("evidence ablation: each document a target's run writes, its exit status, i
                 return { ...result, stdout: [...lines.slice(0, block.start), ...lines.slice(block.end + 1)].join("\n") };
             } })),
         ];
-        for (const run of runs) {
-            for (const ablation of ablations(run.documents)) {
+        for (const [at, run] of runs.entries()) {
+            const each = ablations(run.documents);
+            for (const ablation of windows ? [each[at % each.length]!] : each) {
                 let applied = 0;
                 const ablated = await withVariables(env, () => trustAccount(crate, expect, async (argv, options) => {
                     const result = await spawnCommand(argv, options);
@@ -1223,7 +1250,8 @@ test("an account of a crate in a folder whose name holds a control character pri
     const ringing = join(dirname(crate), "ring\u0007ing");
     await cp(crate, ringing, { recursive: true });
     const run = await tool(env, "trust", ["--crate", ringing]);
-    assert.match(run.out, /^\$ cargo verus verify --target-dir "[^"]*ring\\u0007ing[^"]*" /m, run.out);
+    // The account builds in its own private folder, so the crate's folder is in where each command ran.
+    assert.match(run.out, /^\$ cargo verus verify --target-dir .* \(in "[^"]*ring\\u0007ing"\)$/m, run.out);
     assert.doesNotMatch(run.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 });
 

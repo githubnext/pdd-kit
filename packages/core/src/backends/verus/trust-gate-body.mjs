@@ -1,3 +1,4 @@
+import * as node_async_hooks from "node:async_hooks";
 import * as node_child_process from "node:child_process";
 import * as node_crypto from "node:crypto";
 import * as node_fs from "node:fs";
@@ -1631,7 +1632,7 @@ function entryAt(text, from, to) {
     }
     let back = to;
     let less = back > from && isSpace(text.slice(back - 1, back));
-    while (less) {
+    while (less && back > from) {
         //@ invariant spacesStart(text, from, to) === spacesStart(text, from, back)
         //@ invariant less === (back > from && isSpace(text.slice(back - 1, back)))
         //@ decreases back
@@ -1917,7 +1918,7 @@ function countAtOrBefore(starts, offset, n) {
     //@ decreases n
     if (n === 0)
         return 0;
-    if (starts[n - 1] <= offset)
+    if (n <= starts.length && starts[n - 1] <= offset)
         return countAtOrBefore(starts, offset, n - 1) + 1;
     return countAtOrBefore(starts, offset, n - 1);
 }
@@ -1939,7 +1940,7 @@ function countStartsUpTo(starts, offset) {
         //@ invariant forall(j: nat, high <= j && j < starts.length ==> starts[j] > offset)
         //@ decreases high - low
         const middle = Math.floor((low + high) / 2);
-        if (starts[middle] <= offset)
+        if (middle < starts.length && starts[middle] <= offset)
             low = middle + 1;
         else
             high = middle;
@@ -1995,11 +1996,11 @@ function aroundOf(starts, ends, differs, furthest, start, end) {
     //@ ensures \result >= 0 ==> \result < starts.length && differs[\result] && starts[\result] <= start && ends[\result] >= end
     //@ ensures \result < 0 ==> forall(j: nat, j < starts.length && differs[j] && starts[j] <= start ==> ends[j] < end)
     const count = countStartsUpTo(starts, start);
-    if (count === 0)
+    if (count <= 0 || count > furthest.length)
         return 0 - 1;
     const best = furthest[count - 1];
     // The key is best - 0, a number by how it is built, for the backend's check of element reads: best comes from a lookup.
-    if (best < 0 || ends[best - 0] < end)
+    if (best < 0 || best >= ends.length || ends[best - 0] < end)
         return 0 - 1;
     return best;
 }
@@ -2010,7 +2011,7 @@ function lengthsBefore(lengths, k) {
     //@ decreases k
     if (k === 0)
         return 0;
-    return lengthsBefore(lengths, k - 1) + lengths[k - 1];
+    return lengthsBefore(lengths, k - 1) + (k <= lengths.length ? lengths[k - 1] : 0);
 }
 /** Where each mark starts in the text with the marks put in: its offset in the text without them, plus the lengths of the marks before it. */
 function markedStarts(ats, lengths) {
@@ -2045,7 +2046,7 @@ function unmarkedAt(ats, lengths, starts, offset) {
     //@ ensures \result.inside === (countAtOrBefore(starts, offset, starts.length) > 0 && offset < starts[countAtOrBefore(starts, offset, starts.length) - 1] + lengths[countAtOrBefore(starts, offset, starts.length) - 1])
     //@ ensures !\result.inside ==> forall(c: nat, c === countAtOrBefore(starts, offset, starts.length) ==> \result.offset === offset - lengthsBefore(lengths, c))
     const count = countStartsUpTo(starts, offset);
-    if (count === 0)
+    if (count <= 0 || count > starts.length)
         return { inside: false, offset: offset };
     const last = count - 1;
     if (offset < starts[last] + lengths[last])
@@ -2151,7 +2152,7 @@ function spotPlaceAround() {
 //@ ensures \result === 0
 function spotEarliestOfEqualEnds() {
     const furthest = furthestDiffering([5, 5], [true, true]);
-    return furthest[1];
+    return furthest.length > 1 ? furthest[1] : 1;
 }
 // pdd_spot: a place around the stretch that doesn't differ is never found.
 //@ ensures \result === 0 - 1
@@ -2557,7 +2558,7 @@ function occursFrom(text, word, p, j) {
 /** A rule: whether `word` occurs whole in `text` at `p`: there, and with no identifier code point just before or just after it. */
 function wholeAt(text, partChars, word, p) {
     //@ type p nat
-    return word.length > 0 && occursFrom(text, word, p, 0) && (p === 0 || !partChars.includes(text[p - 1])) &&
+    return word.length > 0 && p + word.length <= text.length && occursFrom(text, word, p, 0) && (p === 0 || !partChars.includes(text[p - 1])) &&
         (p + word.length >= text.length || !partChars.includes(text.slice(p + word.length, p + word.length + 1)[0]));
 }
 /** A rule: `text` from `p` on with each whole `word` read as `name`, left to right, the first `skip` code points being the rest of one already read. */
@@ -2725,7 +2726,7 @@ function toStandInPoints(text, masked, startChars, partChars, names, index, stan
             const e = partEndAt(text, masked, parts, partChars, i + 1);
             const k = entryAt(index, names, text.slice(i, e));
             // The key is k - 0, a number by how it is built, for the backend's check of element reads: k comes from a lookup.
-            const piece = k < names.length && k < standIns.length ? standIns[k - 0] : text.slice(i, e);
+            const piece = k >= 0 && k < names.length && k < standIns.length ? standIns[k - 0] : text.slice(i, e);
             let j = 0;
             while (j < piece.length) {
                 //@ invariant j <= piece.length
@@ -2980,10 +2981,10 @@ function stringStop(text, at, escaped) {
 }
 /** The scan of the string whose quote is at `open`. */
 function scanVirString(text, open) {
-    // Reading a string stops at the first quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's end, and says which of the three it stopped at.
     //@ type open nat
     //@ type at nat
     //@ requires open < text.length && text.slice(open, open + 1) === "\""
+    // Reading a string stops at the first quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's end, and says which of the three it stopped at.
     //@ ensures \result.close === stringStop(text, open + 1, false)
     //@ ensures \result.closed <==> (\result.close < text.length && text.slice(\result.close, \result.close + 1) === "\"")
     //@ ensures \result.printable <==> (\result.close === text.length || isPrintable(text.slice(\result.close, \result.close + 1)))
@@ -3080,9 +3081,9 @@ function escapesFrom(raw, at, current, texts, codes) {
 }
 /** The escapes of `raw` read, as `VirEscapes` says. */
 function readVirEscapes(raw) {
-    // A string with no backslash reads back as exactly its text.
     //@ type at nat
     //@ type close nat
+    // A string with no backslash reads back as exactly its text.
     //@ ensures \result.ok ==> \result.texts.length === \result.codes.length + 1
     //@ ensures \result.ok ==> forall(k: nat, k < \result.codes.length ==> 0 <= \result.codes[k] && \result.codes[k] <= 1114111 && !(55296 <= \result.codes[k] && \result.codes[k] <= 57343))
     //@ ensures raw.indexOf("\\") < 0 ==> \result.ok && \result.texts.length === 1 && \result.texts[0] === raw && \result.codes.length === 0
@@ -4026,8 +4027,6 @@ function readVirLog(text) {
         throw new VirLogError("the log doesn't end with the arch_word_bits item Verus writes last, so it may be partial");
     return log;
 }
-/** Whether a path is vstd's, which Verus's own `--no-cheating` exempts and the pinned release provides. */
-const isVstdPath = (path) => path === "vstd" || path.startsWith("vstd::");
 /**
  * The trait impls of `crate.impl_names`, the file `--log impl-names` writes, by their path in `log`, the VIR log of the
  * same run: one line per impl, `<impl>   ###   <trait>   ###   <the trait's type arguments, Self first>   ###   <span>`.
@@ -4108,35 +4107,476 @@ function ghostPaths(log) {
         ghost.delete(friendlyName(path));
     return ghost;
 }
-return { VirLogError, eachVirForm, parseVir, fieldsOf, atomText, parseSpan, readVirPath, rustName, lastRustSegment, parentPath, friendlyName, printNode, pathText, readVirLog, isVstdPath, readImplNames, ghostTraitPaths, ghostPaths };
+return { VirLogError, eachVirForm, parseVir, fieldsOf, atomText, parseSpan, readVirPath, rustName, lastRustSegment, parentPath, friendlyName, printNode, pathText, readVirLog, readImplNames, ghostTraitPaths, ghostPaths };
+})();
+
+// trust-list-rules.ts
+const module_backends_verus_trust_list_rules = (() => {
+/**
+ * The rules the Verus trust list check decides by, on plain values: which items of Verus's log the account reports,
+ * which attributes are trust, the key each reported piece and each line of a trust list is matched by, and the order the
+ * pieces take lines in. trust.ts reads the log and prints the lines; this file only decides, so LemmaScript proves it.
+ */
+/** The crate a path of Verus's log is in: its text before the first `::`, or the whole path when it has none. */
+function crateOf(path) {
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result === (path.indexOf("::") < 0 ? path : path.slice(0, path.indexOf("::")))
+    const cut = path.indexOf("::");
+    return cut < 0 ? path : path.slice(0, cut);
+}
+/** Whether a path is vstd's, which Verus's own `--no-cheating` exempts and the pinned release provides. */
+function isVstdPath(path) {
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (path === "vstd" || path.slice(0, 6) === "vstd::")
+    return path === "vstd" || path.slice(0, 6) === "vstd::";
+}
+/** Whether `name` is a crate of the standard library's or vstd's, whose own items the log holds and nothing here reports. */
+function isToolchainCrate(name) {
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (name === "std" || name === "core" || name === "alloc" || name === "vstd" || name === "verus_builtin" || name === "verus_builtin_macros" || name === "verus_state_machines_macros")
+    return name === "std" || name === "core" || name === "alloc" || name === "vstd" || name === "verus_builtin" || name === "verus_builtin_macros" || name === "verus_state_machines_macros";
+}
+/**
+ * Whether a function of the log is audited, from the module that owns it (`owner`): not vstd's, and in the audited crate when the
+ * account names one (`named`, with its name in `crate`).
+ */
+function functionAudited(owner, crate, named) {
+    // The trust account audits a function only when vstd doesn't own it and, when the account names a crate, the function's own crate is that one
+    //@ ensures \result <==> (!(owner === "vstd" || owner.slice(0, 6) === "vstd::") && (!named || crateOf(owner) === crate))
+    return !isVstdPath(owner) && (!named || crateOf(owner) === crate);
+}
+/** Whether a datatype of the log is audited, from the module that owns it (`owner`): not vstd's or the toolchain's, and in the audited crate when the account names one. */
+function datatypeAudited(owner, crate, named) {
+    // The trust account audits a type only when neither vstd nor the standard library owns it and, when the account names a crate, the type's own crate is that one
+    //@ ensures \result <==> (!(owner === "vstd" || owner.slice(0, 6) === "vstd::") && !isToolchainCrate(crateOf(owner)) && (!named || crateOf(owner) === crate))
+    return !isVstdPath(owner) && !isToolchainCrate(crateOf(owner)) && (!named || crateOf(owner) === crate);
+}
+/**
+ * Whether a function or type the log lists as ignored by Verus is audited: not the toolchain's, not also declared to
+ * Verus (`declared`: the log holds it as a function or a datatype too), and in the audited crate when the account names one.
+ */
+function externalAudited(path, declared, crate, named) {
+    // The trust account audits code Verus ignores only when the standard library and vstd don't own it, Verus doesn't also declare it, and, when the account names a crate, it is in that crate
+    //@ ensures \result <==> (!isToolchainCrate(crateOf(path)) && !declared && (!named || crateOf(path) === crate))
+    return !isToolchainCrate(crateOf(path)) && !declared && (!named || crateOf(path) === crate);
+}
+/** The id of the trust item a `FunctionAttrs` flag adds when Verus prints it true, or "" when the flag isn't trust. */
+function trustFlagId(flag) {
+    // Note: the table itself, so a proof that imports this file can apply it.
+    //@ ensures \result === (flag === "is_external_body" ? "external_body" : flag === "exec_assume_termination" ? "assume_termination" : flag === "exec_allows_no_decreases_clause" ? "exec_allows_no_decreases_clause" : flag === "integer_ring" ? "integer_ring" : flag === "assume_compatibility_with_trait_spec" ? "assume_compatibility_with_trait_spec" : "")
+    if (flag === "is_external_body")
+        return "external_body";
+    if (flag === "exec_assume_termination")
+        return "assume_termination";
+    if (flag === "exec_allows_no_decreases_clause")
+        return "exec_allows_no_decreases_clause";
+    if (flag === "integer_ring")
+        return "integer_ring";
+    if (flag === "assume_compatibility_with_trait_spec")
+        return "assume_compatibility_with_trait_spec";
+    return "";
+}
+/** Whether the trust item a `FunctionAttrs` flag adds is an unproved assumption, which is never a trusted piece: only `assume_termination`'s is. */
+function trustFlagAssumes(flag) {
+    // Note: the table itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> flag === "exec_assume_termination"
+    return flag === "exec_assume_termination";
+}
+/**
+ * Whether a `FunctionAttrs` flag is proof strategy or Verus's modelling of the function, never trust; and
+ * `no_cheating_trusted`, which `#[verus::trusted]` sets to let `--no-cheating` accept the function's assumptions, each of
+ * which the account lists on its own.
+ */
+function isBenignAttribute(flag) {
+    // Note: the table itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (flag === "inline" || flag === "broadcast_forall" || flag === "broadcast_forall_only" || flag === "no_auto_trigger" || flag === "bit_vector" || flag === "atomic" || flag === "is_decrease_by" || flag === "check_recommends" || flag === "nonlinear" || flag === "spinoff_prover" || flag === "memoize" || flag === "print_zero_args" || flag === "print_as_method" || flag === "prophecy_dependent" || flag === "size_of_broadcast_proof" || flag === "is_type_invariant_fn" || flag === "is_unsafe" || flag === "impls_cannot_extend_spec" || flag === "is_async" || flag === "is_drop" || flag === "has_trivial_clone" || flag === "no_cheating_trusted")
+    return flag === "inline" || flag === "broadcast_forall" || flag === "broadcast_forall_only" || flag === "no_auto_trigger" || flag === "bit_vector" || flag === "atomic" || flag === "is_decrease_by" || flag === "check_recommends" || flag === "nonlinear" || flag === "spinoff_prover" || flag === "memoize" || flag === "print_zero_args" || flag === "print_as_method" || flag === "prophecy_dependent" || flag === "size_of_broadcast_proof" || flag === "is_type_invariant_fn" || flag === "is_unsafe" || flag === "impls_cannot_extend_spec" || flag === "is_async" || flag === "is_drop" || flag === "has_trivial_clone" || flag === "no_cheating_trusted";
+}
+/** Whether a `FunctionAttrs` field isn't a flag: a function or a set of places, a number, or none. */
+function isStructuralAttribute(flag) {
+    // Note: the table itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (flag === "auto_ext_equal" || flag === "autospec" || flag === "rlimit")
+    return flag === "auto_ext_equal" || flag === "autospec" || flag === "rlimit";
+}
+/** Whether `c` is one character a regular expression's `\w` matches: an ASCII letter or digit, or `_`. */
+function isWordChar(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && (c >= "A" && c <= "Z" || c >= "a" && c <= "z" || c >= "0" && c <= "9" || c === "_"))
+    return c.length === 1 && (c >= "A" && c <= "Z" || c >= "a" && c <= "z" || c >= "0" && c <= "9" || c === "_");
+}
+/**
+ * Whether a function is a spec function with no body Verus may read (`uninterp spec fn`, or `external_body` on a spec
+ * fn), from its `mode` and its `:item_kind` form as the log prints them: it states nothing, so it assumes nothing.
+ */
+function bodylessSpec(mode, itemKind) {
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (mode === "Spec" && itemKind.slice(0, 18) === "(ItemKind Function" && (itemKind.length === 18 || !isWordChar(itemKind.slice(18, 19))))
+    return mode === "Spec" && itemKind.slice(0, 18) === "(ItemKind Function" && (itemKind.length === 18 || !isWordChar(itemKind.slice(18, 19)));
+}
+/**
+ * What a `FunctionAttrs` field `flag`, which Verus printed as `value`, adds to the account: its trust item's id,
+ * `unknown-attribute` for one this audit can't judge, or "" for nothing. `bodyless` is {@link bodylessSpec} of the function.
+ */
+function attributeItem(flag, value, bodyless) {
+    // The trust account adds an item for every attribute Verus prints true that isn't proof strategy, and for every value it doesn't know, so no attribute is passed over unread
+    //@ ensures \result === "" <==> (value === "false" || (value === "true" ? isBenignAttribute(flag) || (flag === "is_external_body" && bodyless) : isStructuralAttribute(flag) || isBenignAttribute(flag) || trustFlagId(flag) !== ""))
+    //@ ensures value === "true" && trustFlagId(flag) !== "" && !(flag === "is_external_body" && bodyless) ==> \result === trustFlagId(flag)
+    //@ ensures \result !== "" && \result !== trustFlagId(flag) ==> \result === "unknown-attribute"
+    if (value !== "true") {
+        if (value === "false" || isStructuralAttribute(flag) || isBenignAttribute(flag) || trustFlagId(flag) !== "")
+            return "";
+        return "unknown-attribute";
+    }
+    if (flag === "is_external_body" && bodyless)
+        return "";
+    if (trustFlagId(flag) !== "")
+        return trustFlagId(flag);
+    if (isBenignAttribute(flag))
+        return "";
+    return "unknown-attribute";
+}
+/** The key a reported piece is matched by, its id and its Rust name with one space between; and, with its path in place of the name, the piece's identity. */
+function itemKey(id, name) {
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result === id + " " + name
+    return id + " " + name;
+}
+/**
+ * Whether `c` is one character a regular expression's `\s` matches, the white space and line ends JavaScript's trim
+ * takes off too.
+ */
+function isListSpace(c) {
+    // Note: no contract: the rule is this one expression, which a test compares with \s on every code unit.
+    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Whether `c` ends a comment: one of the line ends a regular expression's `.` doesn't match. */
+function endsComment(c) {
+    // Note: no contract: lsc reads no \u escape in a contract, and a test compares the rule with `.` on every code unit.
+    return c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
+}
+/**
+ * The key `line` names, read from its character `i` on, when `inComment` says a comment is open, `commentDone` says one
+ * has ended (a line has one comment: the first `#` to the next line end), `gap` says white space came since the last word
+ * and `key` holds the words so far: the words left once the comment is taken off, joined by single spaces.
+ */
+//@ pure
+function keyFrom(line, i, inComment, commentDone, gap, key) {
+    //@ type i nat
+    //@ decreases line.length - i
+    if (i >= line.length)
+        return key;
+    const c = line.slice(i, i + 1);
+    if (inComment) {
+        if (endsComment(c))
+            return keyFrom(line, i + 1, false, true, true, key);
+        return keyFrom(line, i + 1, true, commentDone, gap, key);
+    }
+    if (c === "#" && !commentDone)
+        return keyFrom(line, i + 1, true, commentDone, gap, key);
+    if (isListSpace(c))
+        return keyFrom(line, i + 1, false, commentDone, true, key);
+    if (gap && key.length > 0)
+        return keyFrom(line, i + 1, false, commentDone, false, key + " " + c);
+    return keyFrom(line, i + 1, false, commentDone, false, key + c);
+}
+/** The key a line of a trust list names: its words, without its comment, joined by single spaces, or "" for a line that names nothing. */
+function lineKey(line) {
+    //@ type i nat
+    // A trust list line names the words left once its comment is taken off, joined by single spaces, so spacing and comments never change which piece it names
+    //@ ensures \result === keyFrom(line, 0, false, false, false, "")
+    let key = "";
+    let gap = false;
+    let inComment = false;
+    let commentDone = false;
+    let i = 0;
+    while (i < line.length) {
+        //@ invariant i <= line.length
+        //@ invariant keyFrom(line, i, inComment, commentDone, gap, key) === keyFrom(line, 0, false, false, false, "")
+        //@ decreases line.length - i
+        const c = line.slice(i, i + 1);
+        if (inComment) {
+            if (endsComment(c)) {
+                inComment = false;
+                commentDone = true;
+                gap = true;
+            }
+        }
+        else if (c === "#" && !commentDone) {
+            inComment = true;
+        }
+        else if (isListSpace(c)) {
+            gap = true;
+        }
+        else {
+            key = gap && key.length > 0 ? key + " " + c : key + c;
+            gap = false;
+        }
+        i = i + 1;
+    }
+    return key;
+}
+/**
+ * The pieces of `items` in the order they take lines of the list: each trusted piece, then each piece of code Verus
+ * ignores, in the account's order and each identity once. An assumption is never a piece.
+ */
+function piecesInOrder(items) {
+    //@ type i nat
+    //@ type j nat
+    // Every reported piece other than an assumption is offered to the list once, and every trusted piece is offered before any code Verus ignores, so trusted pieces take lines first
+    //@ ensures forall(a: nat, forall(b: nat, a < b && b < \result.length && \result[a].ignored ==> \result[b].ignored))
+    //@ ensures forall(a: nat, forall(b: nat, a < b && b < \result.length ==> \result[a].identity !== \result[b].identity))
+    //@ ensures forall(m: nat, m < items.length && !items[m].assumption ==> exists(p: nat, p < \result.length && \result[p].identity === items[m].id + " " + items[m].path))
+    //@ ensures forall(m: nat, m < items.length && !items[m].assumption && !items[m].ignored ==> exists(p: nat, p < \result.length && \result[p].identity === items[m].id + " " + items[m].path && !\result[p].ignored))
+    //@ ensures forall(p: nat, p < \result.length ==> exists(m: nat, m < items.length && !items[m].assumption && \result[p].identity === items[m].id + " " + items[m].path && \result[p].key === items[m].id + " " + items[m].name && \result[p].ignored === items[m].ignored))
+    // Within the trusted pieces and within the code Verus ignores, each piece is offered in the order the account first reports it, and keyed by that first report
+    //@ ensures forall(a: nat, forall(b: nat, a < b && b < \result.length && \result[a].ignored === \result[b].ignored ==> forall(n: nat, n < items.length && !items[n].assumption && items[n].id + " " + items[n].path === \result[b].identity && items[n].ignored === \result[b].ignored ==> exists(m: nat, m < n && !items[m].assumption && items[m].id + " " + items[m].path === \result[a].identity && items[m].ignored === \result[a].ignored))))
+    //@ ensures forall(p: nat, p < \result.length ==> exists(m: nat, m < items.length && !items[m].assumption && items[m].id + " " + items[m].path === \result[p].identity && items[m].ignored === \result[p].ignored && \result[p].key === items[m].id + " " + items[m].name && forall(n: nat, n < m ==> !(!items[n].assumption && items[n].id + " " + items[n].path === \result[p].identity && items[n].ignored === \result[p].ignored))))
+    const pieces = [];
+    const seen = new Set();
+    let i = 0;
+    while (i < items.length) {
+        //@ invariant i <= items.length
+        //@ invariant forall(p: nat, p < pieces.length ==> !pieces[p].ignored)
+        //@ invariant forall(a: nat, forall(b: nat, a < b && b < pieces.length ==> pieces[a].identity !== pieces[b].identity))
+        //@ invariant forall(m: nat, m < i && !items[m].assumption && !items[m].ignored ==> exists(p: nat, p < pieces.length && pieces[p].identity === items[m].id + " " + items[m].path))
+        //@ invariant forall(p: nat, p < pieces.length ==> exists(m: nat, m < i && !items[m].assumption && items[m].id + " " + items[m].path === pieces[p].identity && items[m].ignored === pieces[p].ignored && pieces[p].key === items[m].id + " " + items[m].name && forall(n: nat, n < m ==> !(!items[n].assumption && items[n].id + " " + items[n].path === pieces[p].identity && items[n].ignored === pieces[p].ignored))))
+        //@ invariant forall(a: nat, forall(b: nat, a < b && b < pieces.length ==> forall(n: nat, n < items.length && !items[n].assumption && items[n].id + " " + items[n].path === pieces[b].identity && items[n].ignored === pieces[b].ignored ==> exists(m: nat, m < n && !items[m].assumption && items[m].id + " " + items[m].path === pieces[a].identity && items[m].ignored === pieces[a].ignored))))
+        //@ invariant forall(x: string, seen.has(x) <==> exists(p: nat, p < pieces.length && pieces[p].identity === x))
+        //@ decreases items.length - i
+        const item = items[i];
+        const identity = itemKey(item.id, item.path);
+        if (!item.assumption && !item.ignored && !seen.has(identity)) {
+            pieces.push({ key: itemKey(item.id, item.name), identity: identity, ignored: false });
+            seen.add(identity);
+        }
+        i = i + 1;
+    }
+    let j = 0;
+    while (j < items.length) {
+        //@ invariant j <= items.length
+        //@ invariant forall(a: nat, forall(b: nat, a < b && b < pieces.length && pieces[a].ignored ==> pieces[b].ignored))
+        //@ invariant forall(a: nat, forall(b: nat, a < b && b < pieces.length ==> pieces[a].identity !== pieces[b].identity))
+        //@ invariant forall(m: nat, m < items.length && !items[m].assumption && !items[m].ignored ==> exists(p: nat, p < pieces.length && pieces[p].identity === items[m].id + " " + items[m].path && !pieces[p].ignored))
+        //@ invariant forall(m: nat, m < j && !items[m].assumption ==> exists(p: nat, p < pieces.length && pieces[p].identity === items[m].id + " " + items[m].path))
+        //@ invariant forall(p: nat, p < pieces.length ==> exists(m: nat, m < items.length && (!pieces[p].ignored || m < j) && !items[m].assumption && items[m].id + " " + items[m].path === pieces[p].identity && items[m].ignored === pieces[p].ignored && pieces[p].key === items[m].id + " " + items[m].name && forall(n: nat, n < m ==> !(!items[n].assumption && items[n].id + " " + items[n].path === pieces[p].identity && items[n].ignored === pieces[p].ignored))))
+        //@ invariant forall(a: nat, forall(b: nat, a < b && b < pieces.length && pieces[a].ignored === pieces[b].ignored ==> forall(n: nat, n < items.length && !items[n].assumption && items[n].id + " " + items[n].path === pieces[b].identity && items[n].ignored === pieces[b].ignored ==> exists(m: nat, m < n && !items[m].assumption && items[m].id + " " + items[m].path === pieces[a].identity && items[m].ignored === pieces[a].ignored))))
+        //@ invariant forall(x: string, seen.has(x) <==> exists(p: nat, p < pieces.length && pieces[p].identity === x))
+        //@ decreases items.length - j
+        const later = items[j];
+        const laterIdentity = itemKey(later.id, later.path);
+        if (!later.assumption && later.ignored && !seen.has(laterIdentity)) {
+            pieces.push({ key: itemKey(later.id, later.name), identity: laterIdentity, ignored: true });
+            seen.add(laterIdentity);
+        }
+        j = j + 1;
+    }
+    return pieces;
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by trust-list-rules.test.ts.
+// They sit here, beside the reader their contracts name: lsc 0.6.6 writes an imported function's contract into a test
+// module with that reader unqualified and without its module, so a spot in trust-list-rules.test.ts can't build.
+// pdd_spot: a line with one space between the id and the name names that piece.
+//@ ensures \result === "external_body app::io::read_input"
+function spotLinePlain() {
+    return lineKey("external_body app::io::read_input");
+}
+// pdd_spot: spaces and tabs around and between the words don't change the piece a line names.
+//@ ensures \result === "external_body app::io::read_input"
+function spotLineSpacing() {
+    return lineKey("  external_body \t  app::io::read_input  ");
+}
+// pdd_spot: a comment after the words is no part of the piece a line names.
+//@ ensures \result === "external_body app::io::read_input"
+function spotLineComment() {
+    return lineKey("external_body app::io::read_input  # stated in the plan");
+}
+// pdd_spot: a carriage return at the end of a line, as a file with Windows line ends has, is no part of the piece.
+//@ ensures \result === "external_body app::io::read_input"
+function spotLineCarriageReturn() {
+    return lineKey("external_body app::io::read_input\r");
+}
+// pdd_spot: a line that is only a comment names nothing.
+//@ ensures \result === ""
+function spotLineOnlyComment() {
+    return lineKey("# the trusted pieces the plan states");
+}
+// pdd_spot: a line of only white space names nothing.
+//@ ensures \result === ""
+function spotLineBlank() {
+    return lineKey(" \t ");
+}
+// pdd_spot: a comment ends at a carriage return, and a hash after it is part of the words.
+//@ ensures \result === "x #z"
+function spotCommentEndsAtCarriageReturn() {
+    return lineKey("x # y\r#z");
+}
+// pdd_spot: an external_body flag Verus prints true adds its trusted piece.
+//@ ensures \result === "external_body"
+function spotExternalBody() {
+    return attributeItem("is_external_body", "true", false);
+}
+// pdd_spot: assume_termination's flag adds an item that is an assumption.
+//@ ensures \result === "assume_termination"
+function spotAssumeTermination() {
+    return attributeItem("exec_assume_termination", "true", false);
+}
+// pdd_spot: external_body on a spec function with no body Verus may read adds nothing.
+//@ ensures \result === ""
+function spotBodylessSpec() {
+    return attributeItem("is_external_body", "true", bodylessSpec("Spec", "(ItemKind Function)"));
+}
+// pdd_spot: a flag this audit doesn't know, printed true, adds an unknown-attribute item.
+//@ ensures \result === "unknown-attribute"
+function spotUnknownFlag() {
+    return attributeItem("is_new_kind_of_trust", "true", false);
+}
+// pdd_spot: a field this audit doesn't know, printed with a value other than true or false, adds an unknown-attribute item.
+//@ ensures \result === "unknown-attribute"
+function spotUnknownValue() {
+    return attributeItem("new_field", "Some(3)", false);
+}
+// pdd_spot: a structural field printed true is one this audit can't judge.
+//@ ensures \result === "unknown-attribute"
+function spotStructuralTrue() {
+    return attributeItem("rlimit", "true", false);
+}
+// pdd_spot: proof strategy printed true adds nothing.
+//@ ensures \result === ""
+function spotBenignTrue() {
+    return attributeItem("bit_vector", "true", false);
+}
+// pdd_spot: any flag printed false adds nothing.
+//@ ensures \result === ""
+function spotFlagFalse() {
+    return attributeItem("is_new_kind_of_trust", "false", false);
+}
+// pdd_spot: a structural field printed with a value other than true or false adds nothing.
+//@ ensures \result === ""
+function spotStructuralValue() {
+    return attributeItem("rlimit", "Some(10)", false);
+}
+// pdd_spot: a spec function's kind is read by its whole word: a longer kind name isn't a function's.
+//@ ensures \result === false
+function spotKindWholeWord() {
+    return bodylessSpec("Spec", "(ItemKind FunctionLike)");
+}
+// pdd_spot: a function vstd owns isn't audited.
+//@ ensures \result === false
+function spotVstdFunction() {
+    return functionAudited("vstd::seq", "app", true);
+}
+// pdd_spot: a function of another crate isn't audited when the account names its crate.
+//@ ensures \result === false
+function spotOtherCrateFunction() {
+    return functionAudited("dep::io", "app", true);
+}
+// pdd_spot: a function of the named crate is audited.
+//@ ensures \result === true
+function spotOwnFunction() {
+    return functionAudited("app::io", "app", true);
+}
+// pdd_spot: every crate's function is audited when the account names no crate.
+//@ ensures \result === true
+function spotUnnamedCrate() {
+    return functionAudited("dep::io", "", false);
+}
+// pdd_spot: a type the standard library owns isn't audited.
+//@ ensures \result === false
+function spotStdType() {
+    return datatypeAudited("std::net", "app", true);
+}
+// pdd_spot: a type the named crate owns is audited.
+//@ ensures \result === true
+function spotOwnType() {
+    return datatypeAudited("app::net", "app", true);
+}
+// pdd_spot: a type of another crate isn't audited when the account names its crate.
+//@ ensures \result === false
+function spotOtherCrateType() {
+    return datatypeAudited("dep::net", "app", true);
+}
+// pdd_spot: every crate's type is audited when the account names no crate.
+//@ ensures \result === true
+function spotUnnamedCrateType() {
+    return datatypeAudited("dep::net", "", false);
+}
+// pdd_spot: code Verus ignores that the log also declares isn't audited as ignored code.
+//@ ensures \result === false
+function spotDeclaredExternal() {
+    return externalAudited("app::io::read", true, "app", true);
+}
+// pdd_spot: code of the named crate that Verus ignores is audited.
+//@ ensures \result === true
+function spotOwnExternal() {
+    return externalAudited("app::io::read", false, "app", true);
+}
+// pdd_spot: code of the standard library that Verus ignores isn't audited, even when the account names no crate.
+//@ ensures \result === false
+function spotToolchainExternal() {
+    return externalAudited("core::mem", false, "", false);
+}
+// pdd_spot: code of another crate that Verus ignores isn't audited when the account names its crate.
+//@ ensures \result === false
+function spotOtherCrateExternal() {
+    return externalAudited("dep::io::read", false, "app", true);
+}
+// pdd_spot: code of every crate that Verus ignores is audited when the account names no crate.
+//@ ensures \result === true
+function spotUnnamedCrateExternal() {
+    return externalAudited("dep::io::read", false, "", false);
+}
+// pdd_spot: a trusted piece comes before code Verus ignores, whatever order the account lists them in.
+//@ ensures \result.length === 2 && !\result[0].ignored && \result[0].key === "external_body app::io::read_input" && \result[1].ignored
+function spotTrustedFirst() {
+    return piecesInOrder([
+        { id: "external", name: "app::io::helper", path: "app::io::helper", assumption: false, ignored: true },
+        { id: "external_body", name: "app::io::read_input", path: "app::io::read_input", assumption: false, ignored: false },
+    ]);
+}
+// pdd_spot: an assumption is never a piece.
+//@ ensures \result.length === 0
+function spotAssumptionNoPiece() {
+    return piecesInOrder([{ id: "assume", name: "app::io::read_input", path: "app::io::read_input", assumption: true, ignored: false }]);
+}
+// pdd_spot: an item the account lists twice is one piece.
+//@ ensures \result.length === 1
+function spotOnePiecePerIdentity() {
+    return piecesInOrder([
+        { id: "external_body", name: "app::io::read_input", path: "app::io::read_input", assumption: false, ignored: false },
+        { id: "external_body", name: "app::io::read_input", path: "app::io::read_input", assumption: false, ignored: false },
+    ]);
+}
+// pdd_spot: two trusted pieces Rust names alike take lines in the order the account reports them.
+//@ ensures \result.length === 2 && \result[0].identity === "external_body app::m%0::read" && \result[1].identity === "external_body app::m%1::read"
+function spotAccountOrder() {
+    return piecesInOrder([
+        { id: "external_body", name: "app::m::read", path: "app::m%0::read", assumption: false, ignored: false },
+        { id: "external_body", name: "app::m::read", path: "app::m%1::read", assumption: false, ignored: false },
+    ]);
+}
+// pdd_spot: a piece the account reports twice is keyed by its first report.
+//@ ensures \result.length === 1 && \result[0].key === "external_body app::first"
+function spotFirstReportKeys() {
+    return piecesInOrder([
+        { id: "external_body", name: "app::first", path: "app::f", assumption: false, ignored: false },
+        { id: "external_body", name: "app::second", path: "app::f", assumption: false, ignored: false },
+    ]);
+}
+return { crateOf, isVstdPath, isToolchainCrate, functionAudited, datatypeAudited, externalAudited, trustFlagId, trustFlagAssumes, isBenignAttribute, isStructuralAttribute, isWordChar, bodylessSpec, attributeItem, itemKey, isListSpace, endsComment, keyFrom, lineKey, piecesInOrder, spotLinePlain, spotLineSpacing, spotLineComment, spotLineCarriageReturn, spotLineOnlyComment, spotLineBlank, spotCommentEndsAtCarriageReturn, spotExternalBody, spotAssumeTermination, spotBodylessSpec, spotUnknownFlag, spotUnknownValue, spotStructuralTrue, spotBenignTrue, spotFlagFalse, spotStructuralValue, spotKindWholeWord, spotVstdFunction, spotOtherCrateFunction, spotOwnFunction, spotUnnamedCrate, spotStdType, spotOwnType, spotOtherCrateType, spotUnnamedCrateType, spotDeclaredExternal, spotOwnExternal, spotToolchainExternal, spotOtherCrateExternal, spotUnnamedCrateExternal, spotTrustedFirst, spotAssumptionNoPiece, spotOnePiecePerIdentity, spotAccountOrder, spotFirstReportKeys };
 })();
 
 // trust.ts
 const module_backends_verus_trust = (() => {
-const { fieldsOf, friendlyName, isVstdPath, parentPath, printNode } = module_backends_verus_vir;
+const { attributeItem, bodylessSpec, crateOf, datatypeAudited, externalAudited, functionAudited, itemKey, lineKey, piecesInOrder, trustFlagAssumes } = module_backends_verus_trust_list_rules;
+const { friendlyName, parentPath, printNode } = module_backends_verus_vir;
 const { printedPath } = module_workflows_lib_printed_path;
-/**
- * The `FunctionAttrs` flags that are proof strategy or Verus's modelling of the function, and never trust; and
- * `no_cheating_trusted`, which `#[verus::trusted]` sets to let `--no-cheating` accept the function's assumptions, each of
- * which this account lists on its own, and which changes nothing Verus checks without that flag.
- */
-const benignAttributes = new Set([
-    "inline", "broadcast_forall", "broadcast_forall_only", "no_auto_trigger", "bit_vector", "atomic", "is_decrease_by", "check_recommends", "nonlinear", "spinoff_prover", "memoize",
-    "print_zero_args", "print_as_method", "prophecy_dependent", "size_of_broadcast_proof", "is_type_invariant_fn", "is_unsafe", "impls_cannot_extend_spec", "is_async", "is_drop", "has_trivial_clone",
-    "no_cheating_trusted",
-]);
-/** The `FunctionAttrs` fields that aren't flags: a function or a set of places, a number, or none. */
-const structuralAttributes = new Set(["auto_ext_equal", "autospec", "rlimit"]);
-/** The crates whose own items the log holds and nothing here reports: the standard library's and vstd's. */
-const toolchainRoots = new Set(["std", "core", "alloc", "vstd", "verus_builtin", "verus_builtin_macros", "verus_state_machines_macros"]);
-const isToolchainPath = (path) => toolchainRoots.has(path.split("::")[0]);
-/** The `FunctionAttrs` flags that are trust, by their name, and whether each is an unproved assumption. */
-const trustFlags = {
-    is_external_body: { id: "external_body", assumption: false, detail: "the body is trusted, not verified" },
-    exec_assume_termination: { id: "assume_termination", assumption: true, detail: "#[verifier::assume_termination] assumes the function terminates, never a trusted piece" },
-    exec_allows_no_decreases_clause: { id: "exec_allows_no_decreases_clause", assumption: false, detail: "#[verifier::exec_allows_no_decreases_clause] lets the function not terminate, and --no-cheating doesn't reject it" },
-    integer_ring: { id: "integer_ring", assumption: false, detail: "#[verifier::integer_ring] hands the goal to Singular, a solver nothing here pins" },
-    assume_compatibility_with_trait_spec: { id: "assume_compatibility_with_trait_spec", assumption: false, detail: "#[verifier::assume_compatibility_with_trait_spec] takes the method as keeping its trait's specification, unchecked, and --no-cheating rejects it" },
+/** What each trust item a `FunctionAttrs` flag adds means, by the item's id ({@link trustFlagId}). */
+const trustDetails = {
+    external_body: "the body is trusted, not verified",
+    assume_termination: "#[verifier::assume_termination] assumes the function terminates, never a trusted piece",
+    exec_allows_no_decreases_clause: "#[verifier::exec_allows_no_decreases_clause] lets the function not terminate, and --no-cheating doesn't reject it",
+    integer_ring: "#[verifier::integer_ring] hands the goal to Singular, a solver nothing here pins",
+    assume_compatibility_with_trait_spec: "#[verifier::assume_compatibility_with_trait_spec] takes the method as keeping its trait's specification, unchecked, and --no-cheating rejects it",
 };
 /**
  * What the VIR log of a crate shows Verus trusting or assuming, read from Verus's own log and nothing else: every
@@ -4154,27 +4594,19 @@ function trustItems(log, scope = {}) {
     const items = [];
     const functions = new Set(log.functions.map(entry => entry.path));
     const datatypes = new Set(log.datatypes.map(entry => entry.path));
-    const ours = (path) => scope.crate === undefined || path.split("::")[0] === scope.crate;
+    const crate = scope.crate ?? "";
+    const scoped = scope.crate !== undefined;
     for (const fn of log.functions) {
-        if (isVstdPath(fn.owningModule) || !ours(fn.owningModule))
+        if (!functionAudited(fn.owningModule, crate, scoped))
             continue;
         const at = (id, assumption, detail, span = fn.span) => items.push({ id, path: fn.path, file: span.file, line: span.line, assumption, ignored: false, detail });
+        const bodyless = bodylessSpec(fn.mode, fn.itemKind);
         for (const [flag, value] of fn.attributes) {
-            if (value !== "true") {
-                if (value !== "false" && !structuralAttributes.has(flag) && !benignAttributes.has(flag) && !(flag in trustFlags))
-                    at("unknown-attribute", false, `Verus prints ${flag} = ${value}, which this audit doesn't know`);
-                continue;
-            }
-            const trust = trustFlags[flag];
-            // A spec function with no body Verus may read (`uninterp spec fn`, or `external_body` on a spec fn) is uninterpreted:
-            // it states nothing, so it assumes nothing; what the proofs assume of it is in the contracts that mention it. A
-            // const or a static is another matter, whatever mode Verus gives it: code that runs reads its value.
-            if (flag === "is_external_body" && fn.mode === "Spec" && /^\(ItemKind Function\b/.test(fn.itemKind))
-                continue;
-            if (trust)
-                at(trust.id, trust.assumption, trust.detail);
-            else if (!benignAttributes.has(flag))
-                at("unknown-attribute", false, `Verus prints ${flag} = true, a flag this audit doesn't know, so it can't tell whether it trusts the function`);
+            const id = attributeItem(flag, value, bodyless);
+            if (id === "unknown-attribute")
+                at(id, false, value === "true" ? `Verus prints ${flag} = true, a flag this audit doesn't know, so it can't tell whether it trusts the function` : `Verus prints ${flag} = ${value}, which this audit doesn't know`);
+            else if (id !== "")
+                at(id, trustFlagAssumes(flag), trustDetails[id]);
         }
         if (fn.proxy !== undefined)
             at("assume_specification", false, "the contract of a library function, taken on trust");
@@ -4191,7 +4623,7 @@ function trustItems(log, scope = {}) {
     for (const datatype of log.datatypes) {
         // Who wrote the spec decides, not the type it is about: vstd's specs of the standard library's types are the
         // toolchain's, and the project's own spec of one (an `external_type_specification` of `std::net::IpAddr`) is trust.
-        if (isVstdPath(datatype.owningModule) || isToolchainPath(datatype.owningModule) || !ours(datatype.owningModule))
+        if (!datatypeAudited(datatype.owningModule, crate, scoped))
             continue;
         if (!datatype.transparent)
             items.push({ id: "external_body", path: datatype.path, file: datatype.span.file, line: datatype.span.line, assumption: false, ignored: false, detail: "the type is opaque to Verus, an external_body, so what its functions say of it is trusted" });
@@ -4200,11 +4632,11 @@ function trustItems(log, scope = {}) {
         // A type of the crate Verus knows, which verified code can hold, with a Drop impl Verus doesn't check: its drop
         // runs wherever verified code lets such a value go. A spec of one of the crate's own types doesn't cover its drop,
         // which the crate writes too; another crate's type's drop is its spec's trust.
-        if (datatype.destructor && !verifiedDrops.has(datatype.path) && (!datatype.proxy || datatype.path.split("::")[0] === scope.crate))
+        if (datatype.destructor && !verifiedDrops.has(datatype.path) && (!datatype.proxy || scoped && crateOf(datatype.path) === crate))
             items.push({ id: "drop", path: datatype.path, file: datatype.span.file, line: datatype.span.line, assumption: false, ignored: false, trait: "core::t%ops::t%drop::t%Drop", detail: "the Drop impl of a type verified code can hold, which Verus ignores: it runs wherever verified code lets such a value go, unchecked" });
     }
     for (const path of log.externalFns) {
-        if (isToolchainPath(path) || functions.has(path) || !ours(path))
+        if (!externalAudited(path, functions.has(path), crate, scoped))
             continue;
         const owner = parentPath(path);
         const trait = log.traitImpls.get(owner);
@@ -4219,7 +4651,7 @@ function trustItems(log, scope = {}) {
             items.push({ id: "external", path, file: "", line: 1, assumption: false, ignored: true, detail: /::impl&%\d+::drop$/.test(path) ? "the drop of a Drop impl Verus ignores; when the type is one verified code can hold, its own `drop` item needs the TRUSTED comment" : "Verus ignores the function, which is declared outside verus! or marked external, and verified code can't call it without a contract" });
     }
     for (const path of log.externalTypes) {
-        if (isToolchainPath(path) || datatypes.has(path) || !ours(path))
+        if (!externalAudited(path, datatypes.has(path), crate, scoped))
             continue;
         items.push({ id: "external", path, file: "", line: 1, assumption: false, ignored: true, detail: "Verus ignores the type, which is declared outside verus! or marked external" });
     }
@@ -4239,7 +4671,7 @@ const describeTrustItems = (items) => items.map(item => `${item.assumption ? "AS
 function compareTrust(items, expected, file) {
     const listed = new Map();
     for (const line of expected.split("\n")) {
-        const key = line.replace(/#.*/, "").trim().split(/\s+/).join(" ");
+        const key = lineKey(line);
         if (key)
             listed.set(key, (listed.get(key) ?? 0) + 1);
     }
@@ -4248,27 +4680,24 @@ function compareTrust(items, expected, file) {
     for (const item of items) {
         if (item.assumption || item.ignored)
             continue;
-        const key = `${item.id} ${friendlyName(item.path)}`;
+        const key = itemKey(item.id, friendlyName(item.path));
         pieces.set(key, (pieces.get(key) ?? new Set()).add(item.path));
     }
-    // Each piece takes a line that names it: the trusted ones first, then code Verus ignores, which may be listed too.
+    // Each piece takes a line that names it, in the order piecesInOrder gives: the trusted ones, then code Verus ignores.
     const taken = new Map();
-    for (const item of [...items.filter(entry => !entry.ignored), ...items.filter(entry => entry.ignored)]) {
-        if (item.assumption || taken.has(`${item.id} ${item.path}`))
-            continue;
-        const key = `${item.id} ${friendlyName(item.path)}`;
-        const count = left.get(key) ?? 0;
+    for (const piece of piecesInOrder(items.map(item => ({ id: item.id, name: friendlyName(item.path), path: item.path, assumption: item.assumption, ignored: item.ignored })))) {
+        const count = left.get(piece.key) ?? 0;
         if (count)
-            left.set(key, count - 1);
-        taken.set(`${item.id} ${item.path}`, count > 0);
+            left.set(piece.key, count - 1);
+        taken.set(piece.identity, count > 0);
     }
     const lines = [];
     for (const item of items) {
-        const key = `${item.id} ${friendlyName(item.path)}`;
+        const key = itemKey(item.id, friendlyName(item.path));
         const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
         if (item.assumption)
             lines.push(`NOT LISTED ${key}  ${printedPath(item.file)}:${item.line}  an assumption is never a trusted piece`);
-        else if (!item.ignored && !taken.get(`${item.id} ${item.path}`))
+        else if (!item.ignored && !taken.get(itemKey(item.id, item.path)))
             lines.push(`NOT LISTED ${key}  ${where}${listed.has(key) ? `  (the list names it ${listed.get(key)} time(s), and Verus keeps ${pieces.get(key).size} item(s) of this name apart: name it once for each)` : ""}`);
     }
     for (const [key, count] of left)
@@ -8068,7 +8497,6 @@ return { negotiateVersion, insideFolder };
 
 // path-rules.ts
 const module_path_rules = (() => {
-const { insideFolder } = module_mcp_protocol_rules;
 /** The first `n` characters of `text`, each `separator` among them written as `/`. */
 //@ pure
 function slashedPrefix(text, separator, n) {
@@ -8082,20 +8510,23 @@ function slashedPrefix(text, separator, n) {
 /**
  * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
  * absolute, and the separator the system writes between names, `/` or `\` as `path.sep` gives it: `.` for the folder
- * itself, undefined for a path the folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * itself, undefined for a path outside it, and otherwise the same names with `/` between them. A path is outside when it
+ * is absolute, or its first name, up to the system's separator, is `..`. On POSIX a backslash is part of a name, so a
+ * file named `..\a.c` is inside and keeps its key. Whether a write may leave a folder is a different question, which the
+ * folder rule answers.
  * The proof reads strings as Unicode characters and Node as UTF-16 code units; they agree on well-formed strings with
  * either separator.
  */
 function fromRelative(relativePath, isAbsolute, separator) {
     //@ type at nat
     //@ requires separator === "/" || separator === "\\"
-    // A path as a repository shows it is . for the folder itself, nothing for a path the folder rule counts as outside, and otherwise its names with / for the separator
+    // A path as a repository shows it is . for the folder itself, nothing for a path that is absolute or whose first name up to the system's separator is .., and otherwise its names with / for the separator
     //@ ensures relativePath === "" ==> \result === "."
-    //@ ensures relativePath !== "" && !insideFolder(relativePath, isAbsolute) ==> \result === undefined
-    //@ ensures relativePath !== "" && insideFolder(relativePath, isAbsolute) ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
+    //@ ensures relativePath !== "" && (isAbsolute || relativePath === ".." || relativePath.slice(0, 3) === ".." + separator) ==> \result === undefined
+    //@ ensures relativePath !== "" && !isAbsolute && relativePath !== ".." && relativePath.slice(0, 3) !== ".." + separator ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
     if (relativePath === "")
         return ".";
-    if (!insideFolder(relativePath, isAbsolute))
+    if (isAbsolute || relativePath === ".." || relativePath.slice(0, 3) === ".." + separator)
         return undefined;
     let shown = "";
     let at = 0;
@@ -8144,12 +8575,17 @@ function spotParentItselfOutside() {
 function spotAbsoluteOutside() {
     return fromRelative("D:\\a", true, "\\");
 }
-// pdd_spot: on POSIX, a first name that starts with ..\ is outside too, as the folder rule says.
-//@ ensures \result === undefined
-function spotBackslashParentOnPosix() {
+// pdd_spot: on POSIX, a backslash is part of a name, so a file whose name starts with ..\ is inside and keeps its name.
+//@ ensures \result === "..\\a.c"
+function spotBackslashNameOnPosix() {
     return fromRelative("..\\a.c", false, "/");
 }
-return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
+// pdd_spot: on Windows, a first name .. ended by \ is outside.
+//@ ensures \result === undefined
+function spotBackslashParentOnWindows() {
+    return fromRelative("..\\a.c", false, "\\");
+}
+return { slashedPrefix, fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashNameOnPosix, spotBackslashParentOnWindows };
 })();
 
 // repository-paths.ts
@@ -8186,9 +8622,10 @@ function realPathAsStored(path, systemOnly = false) {
 /**
  * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
  * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
- * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
- * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
- * them alike.
+ * is outside: the path between them is absolute, or its first name, up to the system's separator, is `..`. On POSIX a
+ * backslash is part of a name, so a file named `..\a.c` keeps its repository path. Every spelling of one file (through
+ * a link, in another case on a case-blind file system, or by its Windows 8.3 short name) gives one repository path, so
+ * a trust account compares and shows them alike.
  */
 function repositoryPath(root, path) {
     let from;
@@ -8202,7 +8639,7 @@ function repositoryPath(root, path) {
 }
 /**
  * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
- * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * outside `root`, as repositoryPath counts it. A tool that must not act through a link (mutate writes only to a file
  * reached through none) names files by this, never by their real path, which would name the link's target instead.
  */
 function pathFrom(root, path) {
@@ -8217,15 +8654,314 @@ const shownPath = (root, path) => printedPath(repositoryPath(root, path) ?? path
 return { realPathAsStored, repositoryPath, pathFrom, shownPath };
 })();
 
+// link-walk.ts
+const module_backends_link_walk = (() => {
+const { lstatSync } = node_fs;
+const { dirname, resolve } = node_path;
+/**
+ * The one walk pdd-kit makes below a folder that a tool writes by path itself, before its own use there by path. It
+ * imports only Node's own modules, since the committed trust gates carry it.
+ */
+/**
+ * The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing: each part
+ * is read with `lstat`, synchronously, so a handler of the process's exit can ask too. It is a check before a use by
+ * path, for a folder a tool writes by path itself (Cargo's target, git's own folder, a TMPDIR), where folder handles
+ * would contain pdd-kit's writes and none of the tool's; changing the folder between the check and the use needs the
+ * right to write in it, which the person's own folder only they have.
+ */
+function linkBelow(from, path) {
+    // Each folder from `from` down to `path`, found by walking up from `path`: no part of the path is cut out by hand.
+    const chain = [];
+    for (let at = resolve(path); at !== resolve(from); at = dirname(at)) {
+        if (dirname(at) === at) {
+            throw new Error(`${path} isn't below ${from}, so no link on the way to it could be ruled out.`);
+        }
+        chain.unshift(at);
+    }
+    for (const at of chain) {
+        let found;
+        try {
+            found = lstatSync(at);
+        }
+        catch (error) {
+            // Only a part that isn't there ends the walk: nothing below it is there either. Any other failure, such as a
+            // folder that can't be read, rules nothing out, and stops the caller.
+            if (error.code === "ENOENT")
+                return undefined;
+            throw error;
+        }
+        if (found.isSymbolicLink())
+            return at;
+    }
+    return undefined;
+}
+return { linkBelow };
+})();
+
+// tools-home.ts
+const module_backends_tools_home = (() => {
+const { homedir } = node_os;
+const { join } = node_path;
+/**
+ * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
+ * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools. It imports only Node's own modules, since the committed
+ * trust gate finds the pinned lsc there too.
+ */
+const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
+return { toolsHome };
+})();
+
+// windows-folder.ts
+const module_backends_windows_folder = (() => {
+const { win32 } = node_path;
+/**
+ * Where Windows' own programs are. It imports only Node's own modules, since the committed Verus gate carries it.
+ */
+/**
+ * Windows' own programs' folder, `System32` in SystemRoot as `env` names it, in any spelling of its name; undefined
+ * when SystemRoot isn't an absolute folder on a drive letter, `X:\…`: a UNC path (`\\server\share`), a device or
+ * namespace path (`\\?\`, `\\.\`), a relative one, one with a `.` or `..` part or a `/`, and one holding `;` or `"`,
+ * which PATH would read as more than one folder, are never it. pdd-kit takes it from the caller's own environment, as
+ * it takes PATH: whoever can set it already runs programs as the caller. Every pdd-kit start of a Windows program finds
+ * the folder here.
+ */
+function windowsFolder(env) {
+    const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
+    const root = name === undefined ? undefined : env[name];
+    if (root === undefined || !/^[A-Za-z]:\\[^\\]/.test(root) || /[;"/]/.test(root))
+        return undefined;
+    // Windows' own reading of the path takes out each `.` and `..` part and each doubled `\`: one it changes had them.
+    if (win32.normalize(root) !== root)
+        return undefined;
+    return win32.join(root, "System32");
+}
+return { windowsFolder };
+})();
+
+// windows-acl.ts
+const module_readers_windows_acl = (() => {
+/**
+ * Readers of what Windows prints about this user and folders' access lists: `whoami /user /fo csv /nh`, and the lines
+ * the Verus account's PowerShell prints from .NET's own read of each folder's security descriptor, each account named
+ * by its full SID and each right by its number, never an alias or a name, so they read alike in every language. They import nothing, since the
+ * committed Verus gate carries them.
+ */
+/** A SID as Windows writes it in full: `S-1-` and its authority and parts. */
+const sidPattern = "S-1-[0-9]+(?:-[0-9]+)+";
+/** The SID `whoami /user /fo csv /nh` prints after the user's name, one line `"<domain>\<name>","<SID>"`. */
+function readWhoamiUser(output) {
+    const records = [];
+    const unread = [];
+    for (const line of output.split(/\r?\n/).map(entry => entry.trim()).filter(Boolean)) {
+        const user = new RegExp(`^"[^"]+","(${sidPattern})"$`).exec(line);
+        if (user)
+            records.push(user[1]);
+        else
+            unread.push(`"${line}" isn't a user's name and SID`);
+    }
+    return { records, unread };
+}
+/**
+ * The PowerShell that prints what readFolderAcls reads, for the folders `$env:PDD_KIT_ACL_FOLDERS` names, one a line:
+ * for each, `folder <its index>`, `owner <SID>`, `protected <True|False>`, then for each entry of its access list
+ * `rule <Allow|Deny> <inherited: True|False> <SID> <access mask> <propagation flags> <inheritance flags>`, all in
+ * numbers and SIDs. It reads
+ * each descriptor with .NET's own types, so it loads no PowerShell module, and stops at the first it can't read.
+ */
+const folderAclScript = [
+    "$ErrorActionPreference = 'Stop'",
+    "$sid = [System.Security.Principal.SecurityIdentifier]",
+    "$index = 0",
+    "foreach ($path in $env:PDD_KIT_ACL_FOLDERS.Split([char]10)) { "
+        + "$acl = ([System.IO.DirectoryInfo]::new($path)).GetAccessControl('Owner, Access'); "
+        + "'folder ' + $index; "
+        + "'owner ' + $acl.GetOwner($sid).Value; "
+        + "'protected ' + $acl.AreAccessRulesProtected; "
+        + "foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) { "
+        + "'rule ' + $rule.AccessControlType + ' ' + $rule.IsInherited + ' ' + $rule.IdentityReference.Value + ' ' "
+        + "+ ([int64][int]$rule.FileSystemRights -band 4294967295) + ' ' + [int]$rule.PropagationFlags + ' ' + [int]$rule.InheritanceFlags }; "
+        + "$index++ }",
+].join("; ");
+/** The access lists of `count` folders as folderAclScript prints them; any line this can't read is in `unread`. */
+function readFolderAcls(output, count) {
+    const records = [];
+    const unread = [];
+    let at;
+    const close = () => {
+        if (at === undefined)
+            return;
+        if (at.owner === undefined || at.protected === undefined)
+            unread.push(`folder ${records.length} names no owner, or doesn't say whether its access list inherits`);
+        else
+            records.push({ owner: at.owner, protected: at.protected, entries: at.entries });
+        at = undefined;
+    };
+    for (const line of output.split(/\r?\n/).map(entry => entry.trim()).filter(Boolean)) {
+        const folder = /^folder ([0-9]+)$/.exec(line);
+        const owned = new RegExp(`^owner (${sidPattern})$`).exec(line);
+        const guarded = /^protected (True|False)$/.exec(line);
+        const rule = new RegExp(`^rule (Allow|Deny) (True|False) (${sidPattern}) ([0-9]+) ([0-9]+) ([0-9]+)$`).exec(line);
+        if (folder) {
+            close();
+            if (Number(folder[1]) === records.length)
+                at = { entries: [] };
+            else
+                unread.push(`"${line}" isn't the next folder, ${records.length}`);
+        }
+        else if (at !== undefined && owned && at.owner === undefined)
+            at.owner = owned[1];
+        else if (at !== undefined && guarded && at.protected === undefined)
+            at.protected = guarded[1] === "True";
+        else if (at !== undefined && rule) {
+            // PropagationFlags.InheritOnly is 2; InheritanceFlags.ContainerInherit is 1.
+            at.entries.push({ allows: rule[1] === "Allow", inherited: rule[2] === "True", sid: rule[3], rights: Number(rule[4]), inheritOnly: (Number(rule[5]) & 2) !== 0, toFolders: (Number(rule[6]) & 1) !== 0, text: line });
+        }
+        else
+            unread.push(`"${line}" isn't a folder's owner, its protection or an entry of its access list`);
+    }
+    close();
+    if (records.length !== count)
+        unread.push(`it read ${records.length} of the ${count} folders asked`);
+    return { records, unread };
+}
+/** SYSTEM, Administrators and TrustedInstaller, which own and may change Windows' own folders. */
+const system = ["S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"];
+/**
+ * The rights that let an account move, remove or replace what a folder holds, or the folder itself, or change who may:
+ * DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER, MAXIMUM_ALLOWED, GENERIC_ALL and GENERIC_WRITE; and those that let it
+ * turn the folder into a junction or another reparse point leading elsewhere, which changes its data and attributes:
+ * FILE_WRITE_DATA (FILE_ADD_FILE, for a folder), FILE_WRITE_EA and FILE_WRITE_ATTRIBUTES.
+ */
+const replacing = 0x10000 | 0x40 | 0x40000 | 0x80000 | 0x2000000 | 0x10000000 | 0x40000000 | 0x2 | 0x10 | 0x100;
+/**
+ * Why the folder whose access list is `acl` can't be on the way to the account's builds for the user `sid`, or nothing
+ * when it can: it is owned by the user or the system (SYSTEM, Administrators, TrustedInstaller), and no entry that
+ * applies to the folder itself lets any other account move, remove or replace what it holds, turn it into a junction,
+ * or change its access list.
+ * Making a new folder in it is no such right: a folder on the way that someone else made is owned by them.
+ */
+function ancestorProblem(acl, sid) {
+    const trusted = [sid, ...system];
+    if (!trusted.includes(acl.owner))
+        return `it is owned by ${acl.owner}, who can change its access list`;
+    for (const entry of acl.entries) {
+        if (entry.allows && !entry.inheritOnly && !trusted.includes(entry.sid) && (entry.rights & replacing) !== 0) {
+            return `its access list lets ${entry.sid} move, remove or replace what it holds, turn it into a junction, or change the list: ${entry.text}`;
+        }
+    }
+    return undefined;
+}
+/**
+ * Why a folder made in the folder whose access list is `acl` could be moved, removed or replaced by another account
+ * from the moment it is made, or nothing when it couldn't: no entry a folder made inside inherits lets an account other
+ * than the user, the system or the folder's creator (CREATOR OWNER, which a made folder gives its maker) do so. The
+ * account makes its folders only in such a folder, so each is safe from the moment it is made, before its own list is
+ * set.
+ */
+function inheritanceProblem(acl, sid) {
+    const trusted = [sid, ...system, "S-1-3-0"];
+    for (const entry of acl.entries) {
+        if (entry.allows && entry.toFolders && !trusted.includes(entry.sid) && (entry.rights & replacing) !== 0) {
+            return `a folder made in it would let ${entry.sid} move, remove or replace it, or turn it into a junction, from the start: ${entry.text}`;
+        }
+    }
+    return undefined;
+}
+/**
+ * Why the folder whose access list is `acl` isn't the user `sid`'s alone, or nothing when it is: it is owned by the
+ * user (or, for an elevated run, Administrators or SYSTEM), its access list doesn't inherit from the folder above it,
+ * and every entry is an allow for the user or the system (SYSTEM, Administrators, TrustedInstaller, which Windows gives
+ * a folder an elevated run makes, and which may do anything there anyway), none of them inherited.
+ */
+function ownerOnlyProblem(acl, sid) {
+    if (![sid, "S-1-5-32-544", "S-1-5-18"].includes(acl.owner))
+        return `it is owned by ${acl.owner}, not by you (${sid})`;
+    if (!acl.protected)
+        return "its access list inherits from the folder above it";
+    if (acl.entries.length === 0)
+        return "its access list grants no one access";
+    for (const entry of acl.entries) {
+        if (!entry.allows)
+            return `its access list holds an entry of another kind than an allow: ${entry.text}`;
+        if (entry.inherited)
+            return `its access list holds an inherited entry: ${entry.text}`;
+        if (entry.sid !== sid && !system.includes(entry.sid))
+            return `its access list grants ${entry.sid} access: ${entry.text}`;
+    }
+    return undefined;
+}
+return { readWhoamiUser, folderAclScript, readFolderAcls, ancestorProblem, inheritanceProblem, ownerOnlyProblem };
+})();
+
+// macos-acl.ts
+const module_readers_macos_acl = (() => {
+/**
+ * The reader of what macOS's `/bin/ls -led <folder>` prints, with LC_ALL=C: the folder's long listing, whose third
+ * column is its owner, then one line for each entry of its access list, `<n>: <user|group>:<name> [inherited ]<allow|
+ * deny> <right>,<right>…`. macOS's mode bits don't show an access list, so this is where its entries are read. It
+ * imports nothing, since the committed Verus gate carries it.
+ */
+/** What `ls -led` printed for one folder, read whole: its owner and access list, and each line it can't read. */
+function readMacAcl(output) {
+    const lines = output.split("\n").filter(line => line !== "");
+    const listing = /^d[rwxsStT-]{9}[@+]? +[0-9]+ +(\S+) +\S+ /.exec(lines[0] ?? "");
+    if (listing === null)
+        return { records: [], unread: [`"${lines[0] ?? ""}" isn't a folder's long listing`, ...lines.slice(1).map(line => `"${line}" follows no listing`)] };
+    const entries = [];
+    const unread = [];
+    for (const line of lines.slice(1)) {
+        const entry = /^ *([0-9]+): ((?:user|group):\S+) (inherited )?(allow|deny) ([a-z_]+(?:,[a-z_]+)*)$/.exec(line);
+        if (entry === null || Number(entry[1]) !== entries.length)
+            unread.push(`"${line}" isn't the access list's next entry, ${entries.length}`);
+        else
+            entries.push({ principal: entry[2], inherited: entry[3] !== undefined, allows: entry[4] === "allow", rights: entry[5].split(","), text: line.trim() });
+    }
+    return { records: [{ owner: listing[1], entries }], unread };
+}
+/**
+ * The rights that let an account change what a folder holds, or the folder itself, or who may: write and append (their
+ * names for a file), add_file, add_subdirectory, delete_child, delete, writesecurity and chown.
+ */
+const changing = ["write", "append", "add_file", "add_subdirectory", "delete_child", "delete", "writesecurity", "chown"];
+/**
+ * Why the folder whose access list is `acl` lets an account other than its owner change it or, as `scope` says, what is
+ * made inside, or nothing when it doesn't: an allow entry that counts for anyone but the owner with a right that
+ * changes a folder or file. An entry only for what is made inside (only_inherit) counts only through what inherits it;
+ * a deny entry, as a home folder's "everyone deny delete", takes nothing away from the owner's guard.
+ */
+function macAclProblem(acl, scope = "itself") {
+    for (const entry of acl.entries) {
+        if (!entry.allows || entry.principal === `user:${acl.owner}`)
+            continue;
+        const itself = !entry.rights.includes("only_inherit");
+        const toFolders = scope !== "itself" && entry.rights.includes("directory_inherit");
+        const toFiles = scope === "all" && entry.rights.includes("file_inherit");
+        if (!itself && !toFolders && !toFiles)
+            continue;
+        const granted = entry.rights.filter(right => changing.includes(right));
+        if (granted.length)
+            return `its access list lets ${entry.principal} ${granted.join(", ")}${itself ? "" : " in what is made inside it"} (${entry.text})`;
+    }
+    return undefined;
+}
+return { readMacAcl, macAclProblem };
+})();
+
 // account.ts
 const module_backends_verus_account = (() => {
-const { spawn } = node_child_process;
+const { AsyncLocalStorage } = node_async_hooks;
+const { spawn, spawnSync } = node_child_process;
 const { createHash, randomBytes } = node_crypto;
-const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } = node_fs;
+const { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, statSync, writeFileSync } = node_fs;
 const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
 const { homedir, tmpdir } = node_os;
-const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } = node_path;
 const { shQuote } = module_shell_words;
+const { linkBelow } = module_backends_link_walk;
+const { ancestorProblem, folderAclScript, inheritanceProblem, ownerOnlyProblem, readFolderAcls, readWhoamiUser } = module_readers_windows_acl;
+const { macAclProblem, readMacAcl } = module_readers_macos_acl;
+const { toolsHome } = module_backends_tools_home;
+const { windowsFolder } = module_backends_windows_folder;
 const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
 const { pathFrom } = module_workflows_lib_repository_paths;
 const { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } = module_backends_verus_system;
@@ -8237,10 +8973,12 @@ const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttribut
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { readPrinterStops, readVerusDocuments, readVerusRun } = module_readers_verus_run;
+const { crateOf, isVstdPath } = module_backends_verus_trust_list_rules;
 const { compareTrust, describeTrustItems, trustItems } = module_backends_verus_trust;
 const { TrustLedger } = module_trust_ledger;
+const { insideFolder } = module_mcp_protocol_rules;
 const { printedPath } = module_workflows_lib_printed_path;
-const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
+const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
  * Verus's trust account of a crate compared with the plan's list of trusted pieces, as `pdd-kit tool verus trust` prints
  * it and as `node .github/pdd-kit/trust-gate.mjs verus`, the trust gate a project commits, runs it in CI. Both run this code: the
@@ -8335,80 +9073,467 @@ function lineIndex(text) {
 }
 /**
  * The target directory the account's own builds of the crate at `crate` use: one per checkout of its project, inside
- * `CARGO_TARGET_DIR`, which the operator sets, or else inside the `target` folder of the crate's workspace, as
- * `cargo metadata` reports the workspace in `metadata`, or of the crate itself. A Rust project keeps that folder out of
- * version control, and the account's source scans, build copies and trust checks treat any folder named `target` as
- * build output, never as the project's source. A `build.target-dir` the checkout configures is not used: the checkout
- * chose it, and a folder of another name would be read as source. The account builds and cleans in a `target` folder
- * only while it really is inside the checkout, links followed; outside it, only where the operator names. Cargo knows a
- * path package by its place in its workspace, not by its folder, so two checkouts of one project that share a target
- * directory, as a shared build cache is, share the crate's build: a build of one checkout leaves the other's
- * crate fresh, even between its `cargo clean -p` and its verification, and Verus doesn't run on it. The crates of one
- * workspace in a checkout share it, so the first run there builds vstd once. It throws when no such folder is inside
- * the checkout; trustAccount says why first (see accountTargetProblem).
+ * `CARGO_TARGET_DIR`, which the operator sets, or else in pdd-kit's own per-user state, beside the tools home:
+ * `~/.pdd-kit/verus/targets/<the SHA-256 of the checkout's real path>` (see accountTargetsHome). It is never under a name
+ * the checkout controls, so removing a fingerprint there (see forgetBinary) removes only pdd-kit's own build output. A
+ * `build.target-dir` the checkout configures is not used: the checkout chose it. Cargo knows a path package by its
+ * place in its workspace, not by its folder, so two checkouts of one project that share a target directory, as a
+ * shared build cache is, share the crate's build: a build of one checkout leaves the other's crate fresh, even between
+ * its `cargo clean -p` and its verification, and Verus doesn't run on it. The crates of one checkout share it, so the
+ * first run there builds vstd once. It throws when that folder can't be used; trustAccount says why first (see
+ * accountTargetProblem).
  */
 const accountTarget = (crate, metadata) => {
-    const placed = accountTargetPlace(crate, metadata);
+    const placed = placedTarget(crate, metadata);
     if ("problem" in placed)
         throw new Error(placed.problem);
     return placed.target;
 };
 /** Why the account has no folder to build the crate at `crate` in, or nothing when it has one (see accountTarget). */
 const accountTargetProblem = (crate, metadata) => {
-    const placed = accountTargetPlace(crate, metadata);
+    const placed = placedTarget(crate, metadata);
     return "problem" in placed ? placed.problem : undefined;
 };
 /** The folders, beside one another, in which the account builds and cleans for one checkout: see accountTarget. */
 const accountFolders = (checkout) => [checkout, `${checkout}-plain`, `${checkout}-ascii`];
-function accountTargetPlace(crate, metadata) {
-    const project = projectRootOf(crate);
-    const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
-    // A relative CARGO_TARGET_DIR is taken from the crate, as cargo run there takes it, so the account's builds of the
-    // crate and of its copies, which run in other folders, share one folder.
-    if (process.env.CARGO_TARGET_DIR)
-        return { target: join(resolve(crate, process.env.CARGO_TARGET_DIR), "pdd-kit-account", checkout) };
-    const root = realPath(project);
-    const candidates = [...new Set([...metadata.workspace_root === undefined ? [] : [join(metadata.workspace_root, "target")], join(resolve(crate), "target")])];
-    // Each folder the account builds and cleans in, where it really is: inside the checkout, below a folder named
-    // `target`, which the source scans, the build copies and resolveFile read as build output.
-    const usable = (folder) => accountFolders(checkout).every(name => buildOutputOf(join(folder, "pdd-kit-account", name), root));
-    const inside = candidates.find(usable);
-    if (inside !== undefined)
-        return { target: join(inside, "pdd-kit-account", checkout) };
-    const first = join(candidates[0], "pdd-kit-account");
-    return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${printedPath(first)}/${checkout} and those beside it, aren't all inside the checkout ${printedPath(project)} below a folder named target where they really are, with links followed (${printedPath(physicalPath(join(first, checkout)) ?? "a link there leads nowhere")}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
+/**
+ * The folder of the account's private targets, in pdd-kit's own per-user state beside the tools home:
+ * `~/.pdd-kit/verus/targets`, or `<PDD_KIT_TOOLS_HOME>/../verus/targets`.
+ */
+const accountTargetsHome = (env = process.env) => join(dirname(toolsHome(env)), "verus", "targets");
+/**
+ * The file pdd-kit writes in the folder of the account's targets it made, and its text, so `pdd-kit uninstall --purge`
+ * removes that folder only when pdd-kit made it (setup's uninstall.ts reads the same mark).
+ */
+const accountTargetsMark = { name: ".pdd-kit-verus-targets", text: "PDD Kit's Verus trust account builds here.\n" };
+/**
+ * Why the folder `folder`, which `found` describes, can't be on the way to the account's builds, or nothing when it
+ * can: it must be a folder itself, not a link (or a junction), and, where the system has owners and modes, with `own`
+ * (a folder the account builds in) this user's and private to them (mode 0700); else this user's or the system's
+ * (root's), and writable by no one else, its group included, unless it is sticky, as /tmp is, where no one can move
+ * another's folder.
+ */
+function folderProblem(folder, found, own) {
+    const fix = "remove it, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own for the account's builds";
+    if (found === undefined || found.isSymbolicLink() || !found.isDirectory())
+        return `ACCOUNT TARGET: ${printedPath(folder)} isn't a folder of its own (a link, or not a folder): ${fix}`;
+    const uid = process.getuid?.();
+    if (uid === undefined)
+        return undefined;
+    const mode = found.mode & 0o7777;
+    if (own) {
+        if (found.uid !== uid)
+            return `ACCOUNT TARGET: ${printedPath(folder)} belongs to another user (uid ${found.uid}): ${fix}`;
+        if ((mode & 0o777) !== 0o700)
+            return `ACCOUNT TARGET: ${printedPath(folder)} has mode ${(mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
+        // The account's builds make files and folders in it, so on macOS what they would inherit counts too.
+        return process.platform === "darwin" ? macAccessListProblem(folder, fix, "all") : undefined;
+    }
+    if (found.uid !== uid && found.uid !== 0)
+        return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
+    // A group can hold other users, so group write is others' write too; either needs the sticky bit. On Linux a POSIX
+    // access list shows its mask as the mode's group bits, and the mask bounds every named user's and group's entry, so
+    // this refuses any of them that may write too (and the 700 above, any that may reach one of the account's own).
+    if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0)
+        return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
+    return process.platform === "darwin" ? macAccessListProblem(folder, fix, "itself") : undefined;
+}
+/** How long one of the system's own tools the account asks about a folder may run before it is taken for one that hangs. */
+const systemToolTimeoutMs = 10_000;
+/**
+ * Runs the system's own program `program` with `args` and the environment `env` alone, stopped once it has run
+ * `timeoutMs`: a tool that doesn't answer by then is a failure that says so, never a wait without end.
+ */
+function boundedRun(program, args, env, timeoutMs) {
+    const ran = spawnSync(program, [...args], { encoding: "utf8", windowsHide: true, env, timeout: timeoutMs, killSignal: "SIGKILL" });
+    if (ran.error?.code === "ETIMEDOUT")
+        return { status: null, stdout: "", stderr: `${printedPath(program)} didn't answer within ${timeoutMs / 1000} seconds, so it was stopped` };
+    return { status: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr || ran.error?.message || "" };
+}
+/** The refusal when a tool can't say whether the account's build folder `folder` is the user's alone, and why. */
+const cannotTell = (why, folder) => `ACCOUNT TARGET: ${why}, so pdd-kit can't tell that the build folder ${printedPath(folder)} is yours alone, and the account, which cleans and removes there, doesn't run`;
+/**
+ * On macOS, whose mode bits don't show a folder's access list, why the folder `folder`'s list lets someone other than
+ * its owner change it, or what `scope` says is made inside (see macAclProblem), or nothing when it doesn't: read with
+ * `/bin/ls -led`, and a list that can't be read whole is a refusal.
+ */
+function macAccessListProblem(folder, fix, scope) {
+    const ran = boundedRun("/bin/ls", ["-led", folder], { LC_ALL: "C" }, systemToolTimeoutMs);
+    if (ran.status !== 0)
+        return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${ran.stderr.trim().slice(0, 300)})`, folder);
+    const read = readMacAcl(ran.stdout);
+    if (read.unread.length || read.records.length !== 1)
+        return cannotTell(`the access list of ${printedPath(folder)} can't be read (${read.unread.join("; ")})`, folder);
+    const problem = macAclProblem(read.records[0], scope);
+    return problem === undefined ? undefined : `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, can be changed by others: ${problem}; remove that entry (chmod -a), or ${fix}`;
+}
+/** Whether the Windows path `path` is the folder `folder` or inside it, by Windows' own comparison of paths. */
+const insideOnWindows = (path, folder) => {
+    const rest = win32.relative(folder, path);
+    return insideFolder(rest, win32.isAbsolute(rest));
+};
+/**
+ * The folder Windows loaded this process's ntdll.dll from, which is its own System32, as Node.js's report lists the
+ * process's loaded libraries: the system's own answer, which no environment variable sets. Undefined where the report
+ * names no ntdll.dll.
+ */
+let systemLoaded = null;
+function loadedSystemFolder() {
+    if (systemLoaded !== null)
+        return systemLoaded;
+    const report = process.report?.getReport();
+    const libraries = Array.isArray(report?.sharedObjects) ? report.sharedObjects.filter((entry) => typeof entry === "string") : [];
+    const ntdll = libraries.find(path => win32.basename(path).toLowerCase() === "ntdll.dll" && win32.isAbsolute(path));
+    systemLoaded = ntdll === undefined ? undefined : win32.dirname(ntdll);
+    return systemLoaded;
+}
+/** Whether two Windows paths name one folder, by Windows' own comparison of paths, without case. */
+const sameOnWindows = (one, other) => win32.normalize(one).toLowerCase() === win32.normalize(other).toLowerCase();
+/**
+ * Windows' own program `name`, in `System32` as `windowsFolder` finds it in `env`, or why it isn't run: SystemRoot isn't
+ * an absolute folder on a drive; that folder, or where it really is (`real`), isn't the one Windows loaded this
+ * process's own libraries from (`loaded`, see loadedSystemFolder), so a SystemRoot naming another folder, or a link on
+ * its way, never picks the program; or the folder or the program is inside one of `outside`, the checkout and the
+ * account's own folders, whose contents the checkout or the account's builds choose.
+ */
+function windowsToolPath(name, env, outside, real, loaded) {
+    const folder = windowsFolder(env);
+    if (folder === undefined)
+        return { problem: `SystemRoot isn't an absolute folder on a drive (X:\\…), so Windows' own ${name} wasn't run` };
+    if (loaded === undefined)
+        return { problem: `Node.js's report names no ntdll.dll Windows loaded, so pdd-kit can't tell that ${printedPath(folder)} is Windows' own folder, and Windows' own ${name} wasn't run` };
+    for (const path of [folder, real(folder)]) {
+        if (!sameOnWindows(path, loaded))
+            return { problem: `SystemRoot's System32 is ${printedPath(path)}, but Windows loaded its own libraries from ${printedPath(loaded)}, so Windows' own ${name} wasn't run` };
+    }
+    const program = win32.join(folder, name);
+    for (const path of [folder, real(folder), program, real(program)]) {
+        const within = outside.find(place => insideOnWindows(path, place));
+        if (within !== undefined)
+            return { problem: `Windows' own ${name} would be ${printedPath(path)}, inside ${printedPath(within)}, which the checkout or the account's builds fill, so it wasn't run` };
+    }
+    return { program };
 }
 /**
- * Whether `path` really is build output of the checkout at `root` (a real path): with its links followed, it is inside
- * `root`, below a folder named `target` there. A link on the way that can't be followed is never.
+ * Runs Windows' own program `name` (see windowsToolPath) with `args`. Its environment holds Windows' own folders and
+ * `env` alone, never the rest of the caller's: no PATH and no PSModulePath, so nothing the caller names is found or
+ * loaded.
  */
-function buildOutputOf(path, root) {
-    const physical = physicalPath(path);
-    return physical !== undefined && physical !== root && under(physical, [root]) && relative(root, physical).split(sep).includes("target");
+function windowsTool(name, args, outside, env = {}) {
+    const found = windowsToolPath(name, process.env, outside, realPath, loadedSystemFolder());
+    if ("problem" in found)
+        return { status: null, stdout: "", stderr: found.problem };
+    const { SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
+    const own = Object.entries({ SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP }).filter((entry) => entry[1] !== undefined);
+    return boundedRun(found.program, args, { ...Object.fromEntries(own), LC_ALL: "C", ...env }, systemToolTimeoutMs);
+}
+/** This user's SID, as `whoami /user` says it, read once it is read; else why it can't be. */
+let userSid = null;
+function currentSid(outside) {
+    if (userSid !== null)
+        return userSid;
+    const ran = windowsTool("whoami.exe", ["/user", "/fo", "csv", "/nh"], outside);
+    if (ran.status !== 0)
+        return { problem: ran.stderr.trim().slice(0, 300) || `whoami exited ${ran.status}` };
+    const read = readWhoamiUser(ran.stdout);
+    if (read.unread.length !== 0 || read.records.length !== 1)
+        return { problem: read.unread.join("; ") || "it printed no SID" };
+    userSid = read.records[0];
+    return userSid;
 }
 /**
- * Where `path` really is: its nearest part that exists (a link among them, even one that leads nowhere), with its links
- * followed (see realPathAsStored), and the rest of `path` as written below it; undefined when a link there can't be
- * followed.
+ * On Windows, why the account can't build below the folders `folders`, or nothing when it can: each folder's owner and
+ * access list, read afresh through .NET in PowerShell (folderAclScript), one PowerShell for them all, must pass
+ * ownerOnlyProblem for the account's own (`own`) and ancestorProblem for each on the way to them, so no other user can
+ * move, remove or replace a folder on the way; and each of `parents`, a folder the account is to make one in, must pass
+ * inheritanceProblem, so the folder made there is safe from the moment it is made. Each of the account's own folders this run made (`made`) is given an
+ * access list that is the user's alone first, `icacls /inheritance:r /grant:r *<SID>:(OI)(CI)F`, so what is made in it
+ * inherits it. A tool that doesn't answer, or a line this can't read, is a refusal.
  */
-function physicalPath(path) {
+function windowsAclProblem(folders, own, made, outside, parents = new Set()) {
+    if (folders.length === 0)
+        return undefined;
+    const fix = "the account builds only in a folder whose access list is yours alone, below folders no other user can change; remove the folder, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own";
+    const sid = currentSid(outside);
+    if (typeof sid !== "string")
+        return cannotTell(`pdd-kit can't read your SID with whoami (${sid.problem})`, folders.at(-1));
+    for (const folder of folders.filter(folder => made.has(folder) && own(folder))) {
+        const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], outside);
+        if (set.status !== 0)
+            return cannotTell(`icacls couldn't make ${printedPath(folder)} yours alone (${(set.stdout + set.stderr).trim().slice(0, 300)})`, folder);
+    }
+    const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], outside, { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
+    const { records, unread } = readFolderAcls(read.status === 0 ? read.stdout : "", folders.length);
+    if (read.status !== 0 || unread.length) {
+        return cannotTell(`the access lists of the folders on the way to ${printedPath(folders.at(-1))} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)})`, folders.at(-1));
+    }
+    for (const [index, folder] of folders.entries()) {
+        const mine = own(folder);
+        const problem = mine ? ownerOnlyProblem(records[index], sid) : ancestorProblem(records[index], sid) ?? (parents.has(folder) ? inheritanceProblem(records[index], sid) : undefined);
+        if (problem !== undefined)
+            return `ACCOUNT TARGET: ${printedPath(folder)} ${mine ? "isn't yours alone" : "is on the way to the account's builds, and other users can change it"}: ${problem}; ${fix}`;
+    }
+    return undefined;
+}
+/**
+ * Why the account can't build in the folders `leaves`, or the folders it made on the way when it can. Every folder from
+ * the file system's root down to each leaf is looked at before anything below it is made: one that is missing is made,
+ * one level at a time, private to this user (mode 0700), and each must pass folderProblem, `own` from the folder `own`
+ * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused; every folder
+ * already there is looked at, its access list included, before anything is made, and one the account is to make a
+ * folder in must give a folder made there nothing another user could replace it with, read again before a folder is
+ * made in one the first look didn't read so; each folder that isn't as the first look found it (not there then, made by
+ * this run, even where one was there before, or put in its place) is made private when it is one of the account's own
+ * and read before anything is made in it; and then every folder on the way is read again, at once (see
+ * windowsAclProblem).
+ */
+function privateChain(leaves, own, checkout) {
+    const chain = [];
+    for (const leaf of leaves) {
+        const path = [];
+        for (let at = resolve(leaf);; at = dirname(at)) {
+            path.unshift(at);
+            if (dirname(at) === at)
+                break;
+        }
+        for (const folder of path)
+            if (!chain.includes(folder))
+                chain.push(folder);
+    }
+    const mine = (folder) => folder === own || folder.startsWith(`${own}${sep}`);
+    const windows = process.platform === "win32";
+    // Where Windows' own tools may never be: the checkout and the account's own folders.
+    const outside = [...new Set([checkout, realPath(checkout), own])];
+    // On Windows, every folder already there is looked at, its access list included, before anything is made; each is
+    // kept by what it is (its device and number), so one put in its place since is told from it.
+    const there = new Map();
+    const identity = (folder) => {
+        const found = lstatSync(folder, { bigint: true, throwIfNoEntry: false });
+        return found === undefined ? undefined : `${found.dev}:${found.ino}`;
+    };
+    // The folders whose access lists show that what a folder made in them inherits is safe.
+    const parents = new Set();
+    if (windows) {
+        for (const folder of chain) {
+            const found = lstatSync(folder, { throwIfNoEntry: false });
+            if (found === undefined)
+                continue;
+            const problem = folderProblem(folder, found, mine(folder));
+            if (problem !== undefined)
+                return { problem };
+            there.set(folder, identity(folder) ?? "");
+        }
+        // A folder the account is to make one in passes only when what a folder made there inherits is safe.
+        for (const folder of chain)
+            if (!there.has(folder))
+                parents.add(dirname(folder));
+        const problem = windowsAclProblem([...there.keys()], mine, new Set(), outside, parents);
+        if (problem !== undefined)
+            return { problem };
+    }
+    const made = new Set();
+    // Whether a folder on the way wasn't as the first look found it: not there then, made by this run, or put in its place.
+    let unexpected = false;
+    for (const folder of chain) {
+        let found = lstatSync(folder, { throwIfNoEntry: false });
+        if (found === undefined) {
+            // On Windows, a folder to be made in one whose inheritance the first look didn't read (one that was there then,
+            // and is gone now) waits until that is read.
+            if (windows && !parents.has(dirname(folder))) {
+                const problem = windowsAclProblem([dirname(folder)], mine, new Set(), outside, new Set([dirname(folder)]));
+                if (problem !== undefined)
+                    return { problem };
+                parents.add(dirname(folder));
+            }
+            // On macOS, what a folder made here would inherit from the folder above counts before it is made.
+            const inherits = process.platform === "darwin" ? macAccessListProblem(dirname(folder), "set CARGO_TARGET_DIR to a folder of your own for the account's builds", "folders") : undefined;
+            if (inherits !== undefined)
+                return { problem: inherits };
+            try {
+                mkdirSync(folder, { mode: 0o700 });
+                made.add(folder);
+            }
+            catch (error) {
+                if (error.code !== "EEXIST")
+                    return { problem: `ACCOUNT TARGET: ${printedPath(folder)} can't be made: ${error.message}` };
+            }
+            found = lstatSync(folder, { throwIfNoEntry: false });
+        }
+        // On Windows, a folder that wasn't there at the first look, made by this run or by another since, is made private
+        // (one of the account's own) and read, what a folder made in it inherits included, before anything is made in it
+        // or changed through it.
+        const changed = windows && (!there.has(folder) || made.has(folder) || identity(folder) !== there.get(folder));
+        unexpected ||= changed;
+        const problem = folderProblem(folder, found, mine(folder)) ?? (changed ? windowsAclProblem([folder], mine, made, outside, new Set([folder])) : undefined);
+        if (problem !== undefined)
+            return { problem };
+    }
+    // Then, when a folder wasn't as the first look found it, the whole chain is read again, so a folder that appeared or
+    // was put in its place since, made by this run or not, is read too, and the account goes on only with every folder on
+    // the way read at once.
+    if (unexpected) {
+        const problem = windowsAclProblem(chain, mine, new Set(), outside);
+        if (problem !== undefined)
+            return { problem };
+    }
+    return { made };
+}
+/**
+ * Where `path` really is: its nearest folder that exists, where it really is (see realPath), and the rest of `path` as
+ * written below it, so the folders the account looks at and makes are the real ones, and a link the person has on the way
+ * to their home, as macOS's /var is, isn't taken for one put there.
+ */
+function physical(path) {
     const rest = [];
     let at = resolve(path);
-    for (; dirname(at) !== at; at = dirname(at)) {
+    while (lstatSync(at, { throwIfNoEntry: false }) === undefined && dirname(at) !== at) {
+        rest.unshift(basename(at));
+        at = dirname(at);
+    }
+    return join(realPath(at), ...rest);
+}
+/**
+ * The tag Cargo writes in a target folder it makes, which `cargo clean` requires before it removes anything there
+ * (https://bford.info/cachedir/): the account makes its folders itself, private, so it writes the tag in each.
+ */
+const cacheDirTag = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n# For information about cache directory tags see https://bford.info/cachedir/\n";
+/**
+ * Writes Cargo's cache directory tag, as a new file only, in each of the account's folders `folders` that has none;
+ * why one can't be written, or one there isn't Cargo's, or nothing. A tag already there is read, never written over: it
+ * must be a regular file that starts with the tag's signature, as Cargo checks before it cleans, or the account stops
+ * and says to remove it, since cargo clean would refuse the folder and leave stale builds the account would read.
+ */
+function tagged(folders) {
+    const signature = cacheDirTag.slice(0, cacheDirTag.indexOf("\n"));
+    for (const folder of folders) {
+        const tag = join(folder, "CACHEDIR.TAG");
         try {
-            lstatSync(at);
-            break;
+            writeFileSync(tag, cacheDirTag, { flag: "wx", mode: 0o600 });
+            continue;
+        }
+        catch (error) {
+            if (error.code !== "EEXIST")
+                return `ACCOUNT TARGET: Cargo's cache directory tag can't be written in ${printedPath(folder)}, so cargo clean wouldn't clean there: ${error.message}`;
+        }
+        // The tag there, read only from the regular file its name holds itself: opened without following a link or waiting
+        // on a pipe or device, then that same file by its name, looked at without following one (Windows has no O_NOFOLLOW),
+        // and no more of it than the signature.
+        let start = "";
+        try {
+            const descriptor = openSync(tag, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+            try {
+                const opened = fstatSync(descriptor, { bigint: true });
+                const named = lstatSync(tag, { bigint: true, throwIfNoEntry: false });
+                if (opened.isFile() && named?.isFile() === true && named.dev === opened.dev && named.ino === opened.ino) {
+                    const bytes = Buffer.alloc(signature.length);
+                    start = bytes.subarray(0, readSync(descriptor, bytes, 0, bytes.length, 0)).toString("latin1");
+                }
+            }
+            finally {
+                closeSync(descriptor);
+            }
         }
         catch {
-            rest.unshift(basename(at));
+            start = "";
+        }
+        if (start !== signature)
+            return `ACCOUNT TARGET: ${printedPath(tag)} isn't Cargo's cache directory tag (a regular file that starts with "${signature}"), so cargo clean wouldn't clean ${printedPath(folder)}: remove it, so the account writes it again`;
+    }
+    return undefined;
+}
+/**
+ * The targets one trust account has placed, each by its crate and the settings that place it, for that account alone:
+ * its first look checks the whole way to the folder (see privateChain), which no other user can change once it passed,
+ * so the rest of the same account builds and cleans there without asking the system again, as on Windows each look
+ * starts PowerShell. Each trustAccount starts with none; outside one, every call looks again.
+ */
+const placements = new AsyncLocalStorage();
+/** Where each target the account placed was checked from: the account's own folder above it and the checkout. */
+const placedFrom = new Map();
+/**
+ * The account's folder `folder`, one of a placed target's folders (see accountFolders), after the whole way to it is
+ * checked again, as its first look did (see privateChain), with Cargo's tag in it: each cleanup and removal there looks
+ * again first, since the account's own builds run the checkout's build scripts, which run as the user. Throws with the
+ * reason when it no longer passes, or when it isn't a folder the account placed, and nothing is cleaned.
+ */
+function checkedAgain(folder) {
+    const target = [...placedFrom.keys()].find(placed => accountFolders(placed).includes(folder));
+    if (target === undefined)
+        throw new Error(`ACCOUNT TARGET: ${printedPath(folder)} isn't a folder the account placed, so nothing is cleaned there`);
+    const { own, checkout } = placedFrom.get(target);
+    const placed = privateChain(accountFolders(target), own, checkout);
+    if ("problem" in placed)
+        throw new Error(placed.problem);
+    const untagged = tagged(accountFolders(target));
+    if (untagged !== undefined)
+        throw new Error(untagged);
+    return folder;
+}
+/** Where the account builds the crate at `crate` (see accountTargetPlace), looked up once a trust account. */
+function placedTarget(crate, metadata) {
+    const placed = placements.getStore();
+    const key = JSON.stringify([resolve(crate), process.env.CARGO_TARGET_DIR ?? null, toolsHome()]);
+    const known = placed?.get(key);
+    if (known !== undefined)
+        return { target: known };
+    const found = accountTargetPlace(crate, metadata);
+    if ("target" in found)
+        placed?.set(key, found.target);
+    return found;
+}
+function accountTargetPlace(crate, _metadata) {
+    const project = projectRootOf(crate);
+    const insideCheckout = (folder, what) => under(folder, [project, realPath(project)]) || under(realPath(folder), [realPath(project)])
+        ? { problem: `ACCOUNT TARGET: ${what}, ${printedPath(folder)}, is inside the checkout ${printedPath(project)}, whose names the checkout controls: name a folder of your own outside it` }
+        : undefined;
+    // A relative CARGO_TARGET_DIR is taken from the crate, as cargo run there takes it, so the account's builds of the
+    // crate and of its copies, which run in other folders, share one folder. It is held to the same rule: outside the
+    // checkout, every folder on its way this user's or the system's and writable by no one else, and the account's own
+    // folder in it private to this user.
+    if (process.env.CARGO_TARGET_DIR) {
+        const base = physical(resolve(crate, process.env.CARGO_TARGET_DIR));
+        const inside = insideCheckout(base, "CARGO_TARGET_DIR");
+        if (inside !== undefined)
+            return inside;
+        const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
+        const target = join(base, "pdd-kit-account", checkout);
+        const placed = privateChain(accountFolders(target), dirname(target), project);
+        if ("problem" in placed)
+            return placed;
+        const untagged = tagged(accountFolders(target));
+        if (untagged !== undefined)
+            return { problem: untagged };
+        const outside = insideCheckout(base, "CARGO_TARGET_DIR");
+        if (outside !== undefined)
+            return outside;
+        placedFrom.set(target, { own: dirname(target), checkout: project });
+        return { target };
+    }
+    const state = physical(dirname(toolsHome()));
+    const inside = insideCheckout(state, "pdd-kit's state folder (the folder above PDD_KIT_TOOLS_HOME)");
+    if (inside !== undefined)
+        return inside;
+    const home = join(state, "verus", "targets");
+    const target = join(home, createHash("sha256").update(realPath(project)).digest("hex"));
+    const placed = privateChain(accountFolders(target), home, project);
+    if ("problem" in placed)
+        return placed;
+    const untagged = tagged(accountFolders(target));
+    if (untagged !== undefined)
+        return { problem: untagged };
+    placedFrom.set(target, { own: home, checkout: project });
+    const marked = placed.made.has(home);
+    // Only a folder of the account's targets that this run made is marked as pdd-kit's, so uninstall removes only that;
+    // one that was there before stays unmarked, and uninstall keeps it.
+    if (marked) {
+        try {
+            writeFileSync(join(home, accountTargetsMark.name), accountTargetsMark.text, { flag: "wx", mode: 0o600 });
+        }
+        catch (error) {
+            return { problem: `ACCOUNT TARGET: ${printedPath(home)} can't be marked as pdd-kit's: ${error.message}` };
         }
     }
-    try {
-        return join(realPathAsStored(at), ...rest);
-    }
-    catch {
-        return undefined;
-    }
+    return { target };
 }
 /** The name a Cargo target's crate has in paths, `web_frontend` for the target `web-frontend`. */
 const crateNameOf = (target) => target.replace(/-/g, "_");
@@ -8423,7 +9548,7 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
     // holds, and one cut short leaves the crate fresh, so Verus wouldn't run and the account would fail for nothing.
     const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-vir-"));
     try {
-        await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: crate });
+        await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: crate });
         // Only the crates of the target's package, the root, get `--output-json`: each writes its JSON document on standard
         // output, whatever a crate of another package prints of its own.
         const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--output-json", "--log", "vir", "--log", "impl-names", "--log-dir", logs];
@@ -8441,7 +9566,7 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
             return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
         try {
             const log = readVirLog(text);
-            const own = log.functions.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName);
+            const own = log.functions.filter(entry => !isVstdPath(entry.owningModule) && crateOf(entry.owningModule) === crateName);
             lines.push(`--- ${own.length} function(s) Verus checked or trusts in ${crateName} (a function marked #[verifier::external], or outside verus!, is not in the log; a verified crate it depends on is audited on its own)`);
             for (const fn of own)
                 lines.push(`${printedPath(fn.span.file)}:${fn.span.line} ${fn.mode} ${friendlyName(fn.path)}`);
@@ -8451,7 +9576,7 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
             const items = trustItems(log, { crate: crateName, ...names instanceof Map ? { implNames: names } : {} });
             lines.push(`--- ${items.length} trusted or assumed item(s)`, ...items.length ? describeTrustItems(items) : ["none"]);
             // The crate's own functions and datatypes, each with the file it is in, which tells a binary's from its library's of one name.
-            const verified = new Set([...own.map(fn => `${fn.path} ${fn.span.file}`), ...log.datatypes.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName).map(entry => `${entry.path} ${entry.span.file}`)]);
+            const verified = new Set([...own.map(fn => `${fn.path} ${fn.span.file}`), ...log.datatypes.filter(entry => !isVstdPath(entry.owningModule) && crateOf(entry.owningModule) === crateName).map(entry => `${entry.path} ${entry.span.file}`)]);
             const resolutions = await checkResolutions(text, log, own, crate, project, crateName, packageName, flags, run, target, verusArgs, metadata);
             lines.push(...resolutions.lines);
             // The crate's own functions whose bodies Verus checked: no spec function, no assume_specification, no external_body,
@@ -8500,7 +9625,7 @@ async function checkResolutions(text, log, functions, crate, project, crateName,
     const noCheating = async (where, shownAs) => {
         const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-no-cheating-"));
         try {
-            await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: where });
+            await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: where });
             const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--no-verify", "--no-cheating", "--log", "vir", "--log-dir", logs];
             const result = await run(command, { cwd: where });
             const output = `${result.stdout}${result.stderr}`;
@@ -8957,7 +10082,7 @@ async function plainExpansion(where, packageName, flags, run, metadata, crate = 
     const target = `${accountTarget(crate, metadata)}-plain`;
     const verus = await verusToolchain(run, where);
     const env = { RUSTC_BOOTSTRAP: "1", ..."toolchain" in verus ? { RUSTUP_TOOLCHAIN: verus.toolchain } : {} };
-    await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: where, env });
+    await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: where, env });
     return run(["cargo", "rustc", "-q", "-p", packageName, ...flags, "--target-dir", target, "--", ...print], { cwd: where, env });
 }
 /** The Rust toolchain the Verus on PATH runs on, as `verus --version` names it (`1.100.0-x86_64-unknown-linux-gnu`), or why it names none. */
@@ -9023,11 +10148,13 @@ async function compareExpansions(crate, packageName, flags, run, metadata, build
                 return failed(`the expansion of a copy without the build-only attributes failed: ${lastChars(plain.stderr.trim(), 600)}`);
         }
         if (!besideLibrary)
-            await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
+            await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(accountTarget(crate, metadata))], { cwd: crate });
         else {
             // The library is built as it is verified, and only the binary is compiled again.
             await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, "--lib"], { cwd: crate });
-            await forgetBinary(accountTarget(crate, metadata), packageName, flags[1]);
+            const forgot = await forgetBinary(checkedAgain(accountTarget(crate, metadata)), packageName, flags[1]);
+            if (forgot !== undefined)
+                return failed(forgot);
         }
         const verifier = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "-Zunpretty=expanded"], { cwd: crate });
         const removed = buildOnly.map(found => `#[${found.attribute}] on ${found.item}`).join(", ");
@@ -9269,17 +10396,31 @@ async function trustedExterns(packageName, flags, run, metadata, root, names, ed
  * out, is removed. `cargo clean -p` would also clean the package's library, which Verus, taking its arguments per
  * package, would then compile only to print its expansion, leaving the binary nothing to link; and a newer time on the
  * binary's file isn't enough where Cargo checks sources by their content.
+ *
+ * `target` is the account's own: in pdd-kit's per-user state, private to this user (see accountTarget), or in the
+ * operator's CARGO_TARGET_DIR, never under a name the checkout controls; on Windows, a folder whose access list is
+ * yours alone. Below it, Cargo lays out plain folders, so a
+ * link on the way to a fingerprint folder isn't Cargo's. Every fingerprint folder that names the binary is walked
+ * before any is removed: when one is reached through a link, nothing is removed, and the problem says where it is.
  */
 async function forgetBinary(target, packageName, binary) {
+    const fingerprints = [];
     for (const profile of await readdir(target).catch(() => [])) {
         for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {
             for (const unit of await readdir(units).catch(() => [])) {
                 const dir = join(units, unit, "fingerprint");
-                if ((await readdir(dir).catch(() => [])).includes(`bin-${binary}`))
-                    await rm(dir, { recursive: true, force: true });
+                if (!(await readdir(dir).catch(() => [])).includes(`bin-${binary}`))
+                    continue;
+                const link = linkBelow(target, dir);
+                if (link !== undefined)
+                    return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${printedPath(dir)}, is reached through the symbolic link ${printedPath(link)}, so nothing was removed`;
+                fingerprints.push(dir);
             }
         }
     }
+    for (const dir of fingerprints)
+        await rm(dir, { recursive: true, force: true });
+    return undefined;
 }
 /**
  * The source item whose expansion holds an unmarked impl, a derive's or a macro's: the region from that item's mark to
@@ -9344,8 +10485,6 @@ const traitKey = (trait) => {
     const path = trait.includes("<") ? trait.slice(0, trait.indexOf("<")) : trait;
     return `${path.split("::").at(-1)}${trait.slice(path.length)}`;
 };
-/** Rust's tokens, whitespace and its spans aside: what two expansions of the same tokens print alike. */
-const tokens = (text) => text.replace(/\s+/g, " ").replace(/ (?=[^A-Za-z0-9_])|(?<=[^A-Za-z0-9_]) /g, "").trim();
 /** The full path a type written in the module `module` (`app::handlers`) names, as far as its words tell. */
 function typePath(written, module, crateName) {
     const path = withoutGenerics(written).replace(/^&\s*(?:mut\s+)?/, "").replace(/\s+/g, "");
@@ -10111,7 +11250,7 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
             // In the C locale, as the reader reads what the tools print.
             const verify = async (verusArgs, functions) => {
                 if (targetDir !== undefined)
-                    await run(["cargo", "clean", "-p", entry.name, ...dir], { cwd: crate });
+                    await run(["cargo", "clean", "-p", entry.name, "--target-dir", checkedAgain(targetDir)], { cwd: crate });
                 const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json", ...verusArgs], { cwd: crate, env: { LC_ALL: "C" } });
                 return { read: readVerusRun(result.stdout), truncated: result.stdout_truncated === true, exitCode: result.exit_code, functions: await functions?.() };
             };
@@ -11077,6 +12216,9 @@ function targetObligation(ledger, target) {
  * when every log was read and every check passed. Every command runs through accountRunner, with `spawner`.
  */
 async function trustAccount(opened, expectFile, spawner, release, files) {
+    // The account runs with targets of its own to place once (see placements).
+    if (placements.getStore() === undefined)
+        return await placements.run(new Map(), () => trustAccount(opened, expectFile, spawner, release, files));
     const verusVersion = release.version;
     // The crate as cargo and rustc name it, with its links followed, so a place either reports is one of the sources read here.
     const crate = realPath(opened);
@@ -11639,7 +12781,8 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, accountTargetsHome, accountTargetsMark, systemToolTimeoutMs, boundedRun, windowsToolPath, cutShort, logDrift, specModuleName, specModulePaths, forgetBinary, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
 })();
 
 const verusGateModule = module_backends_verus_account;
+export { verusGateModule };

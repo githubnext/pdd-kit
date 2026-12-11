@@ -15,9 +15,12 @@ untar() { # <archive> <folder> [<member>...]: Windows' own tar.exe there, which 
 	esac
 }
 record() { printf '%s\n' "$1" >>"$work/inputs-$row.txt"; }
-fetch() { # <name> <url> <sha256> <file>: downloaded once, checked, and recorded as an input of $row.
+download_from() { # <file> <url> [<mirror>]: from <url>, or from <mirror> when <url> doesn't answer. The caller checks the SHA-256.
+	curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$1" "$2" || { [ -n "${3:-}" ] && curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$1" "$3"; }
+}
+fetch() { # <name> <url> <sha256> <file> [<mirror>]: downloaded once, checked, and recorded as an input of $row by <url>.
 	if [ ! -f "$4" ] || [ "$(hash "$4")" != "$3" ]; then
-		curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o "$4" "$2"
+		download_from "$4" "$2" "${5:-}"
 	fi
 	check "$1 ($2)" "$(hash "$4")" "$3"
 	record "$1|$2|sha256|$3"
@@ -41,14 +44,17 @@ fetch_license_inputs() {
 library_source() { # <name> -> "version url sha256 dylib"
 	printf '%s\n' "$darwin_libraries" | while read -r name rest; do [ "$name" = "$1" ] && printf '%s\n' "$rest"; done
 }
+library_mirror() { # <name> -> the mirror its source is fetched from when its own server doesn't answer, or nothing
+	printf '%s\n' "$library_mirrors" | while read -r name mirror; do [ "$name" = "$1" ] && printf '%s\n' "$mirror"; done
+}
 fetch_library_inputs() { # GMP's source on Windows (its licenses) and macOS (built), zstd's on macOS (built).
 	local name version url sha256 dylib
 	case "$PLATFORM" in
-		win32-*) read -r version url sha256 dylib <<<"$(library_source gmp)"; fetch "gmp $version source" "$url" "$sha256" "$(download gmp.tar.xz)" ;;
+		win32-*) read -r version url sha256 dylib <<<"$(library_source gmp)"; fetch "gmp $version source" "$url" "$sha256" "$(download gmp.tar.xz)" "$(library_mirror gmp)" ;;
 		darwin-*)
 			for name in gmp zstd; do
 				read -r version url sha256 dylib <<<"$(library_source "$name")"
-				fetch "$name $version source" "$url" "$sha256" "$(download "$name.tar.${url##*.tar.}")"
+				fetch "$name $version source" "$url" "$sha256" "$(download "$name.tar.${url##*.tar.}")" "$(library_mirror "$name")"
 			done
 			;;
 	esac
@@ -95,13 +101,22 @@ gmp_licenses() { # <unpacked gmp source> <stage>: GMP is LGPL-3.0-or-later or GP
 	cp "$1/COPYINGv3" "$2/licenses/gmp-COPYINGv3"
 }
 
+# What the LGPL asks a GMP library the archive carries to come with: where its source is, which the tool set release
+# carries unchanged (build.sh's "any" phase), and that the person may relink.
+gmp_source_note() { # <library file> <version> <url> <sha256> [<how the programs find it>]
+	printf '%s is GMP %s (LGPL-3.0-or-later OR GPL-2.0-or-later). Its source: %s (sha256 %s).\n' "$1" "$2" "$3" "$4"
+	printf 'The same pdd-kit tool set release carries that source, unchanged, as %s.\n' "${3##*/}"
+	printf 'You may modify GMP and relink: build %s from this source, changed or not, and put your build in its place.\n' "${1##*/}"
+	printf 'The programs here load it as a shared library%s, so they use yours with no other change.\n' "${5:-}"
+}
+
 # Windows: the bin/libgmp-10.dll beside fstar.exe is GMP; the archive carries its licenses and where its source is.
 windows_gmp_licenses() { # <stage>
 	local gmp_version gmp_url gmp_sha256 _
 	read -r gmp_version gmp_url gmp_sha256 _ <<<"$(library_source gmp)"
 	untar "$(download gmp.tar.xz)" "$work" "gmp-$gmp_version/COPYING.LESSERv3" "gmp-$gmp_version/COPYINGv2" "gmp-$gmp_version/COPYINGv3"
 	gmp_licenses "$work/gmp-$gmp_version" "$1"
-	printf 'bin/libgmp-10.dll is GMP %s. GMP'"'"'s source: %s (sha256 %s).\n' "$gmp_version" "$gmp_url" "$gmp_sha256" >"$1/licenses/gmp-SOURCE.txt"
+	gmp_source_note bin/libgmp-10.dll "$gmp_version" "$gmp_url" "$gmp_sha256" >"$1/licenses/gmp-SOURCE.txt"
 }
 
 # macOS: F*'s binaries load GMP and zstd from Homebrew's folders by absolute path. Builds both from their pinned
@@ -127,8 +142,10 @@ bundle_darwin_libraries() { # <stage> <program, relative to stage>...
 	mkdir -p "$stage/licenses"
 	gmp_licenses "$work/gmp-$gmp_version" "$stage"
 	cp "$work/zstd-$zstd_version/LICENSE" "$stage/licenses/zstd-LICENSE"
-	printf 'lib/%s is GMP %s, built from %s (sha256 %s).\nlib/%s is zstd %s, built from %s (sha256 %s).\n' \
-		"$gmp_dylib" "$gmp_version" "$gmp_url" "$gmp_sha256" "$zstd_dylib" "$zstd_version" "$zstd_url" "$zstd_sha256" >"$stage/licenses/SOURCES.txt"
+	{
+		gmp_source_note "lib/$gmp_dylib" "$gmp_version" "$gmp_url" "$gmp_sha256" " (on Apple silicon, sign your build ad hoc: codesign -s -)"
+		printf 'lib/%s is zstd %s, built from %s (sha256 %s).\n' "$zstd_dylib" "$zstd_version" "$zstd_url" "$zstd_sha256"
+	} >"$stage/licenses/SOURCES.txt"
 	for dylib in "$gmp_dylib" "$zstd_dylib"; do
 		cp -L "$prefix/lib/$dylib" "$stage/lib/$dylib"
 		chmod 0755 "$stage/lib/$dylib"

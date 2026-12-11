@@ -3,18 +3,13 @@ import { posix, win32 } from "node:path";
 import type { Readable } from "node:stream";
 
 import { posixPathText, windowsPathText } from "./backends/path-folders.ts";
+import { argsAfterScript, scriptViaVariable } from "./launch-args-rules.ts";
 import { absolutePathFolders, pathName, programOnPath, qualified } from "./backends/path-program.ts";
 import { shProgram } from "./backends/sh.ts";
+import { windowsFolder } from "./backends/windows-folder.ts";
 
 /** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
 const scriptVariable = "PDD_KIT_SH_SCRIPT";
-
-/**
- * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
- * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
- * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
- */
-const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
 
 /**
  * The arguments and environment a start gives `file`, the program the door starts. They are `args` and `env` as
@@ -25,14 +20,16 @@ const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT
  * winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash, so pulse-c's check, longer than that,
  * reached sh cut short. The script goes to sh in an environment variable instead, which Windows passes whole, as the
  * only variable of that name in any case, and sh runs `scriptFromVariable`. The script, and every program it runs, sees
- * the same environment, `$0` and arguments as anywhere else.
+ * the same environment, `$0` and arguments as anywhere else. Which starts move their script, and the arguments sh then
+ * gets, are the proved rules of launch-args-rules.ts, which holds `scriptFromVariable` too: every argument after the
+ * script reaches sh as the same positional parameter, never as text sh runs.
  */
 export function launchArgs(file: string, args: readonly string[], env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, exists?: (path: string) => boolean): { args: string[]; env: NodeJS.ProcessEnv } {
-  const script = args[1];
   const sh = platform === "win32" ? shProgram(platform, env, exists) : undefined;
-  if (sh === undefined || args[0] !== "-c" || script === undefined || win32.normalize(file).toLowerCase() !== win32.normalize(sh).toLowerCase()) return { args: [...args], env };
+  const toSh = sh !== undefined && win32.normalize(file).toLowerCase() === win32.normalize(sh).toLowerCase();
+  if (!scriptViaVariable(platform === "win32", toSh, [...args])) return { args: [...args], env };
   const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
-  return { args: ["-c", scriptFromVariable, ...args.slice(2)], env: { ...Object.fromEntries(others), [scriptVariable]: script } };
+  return { args: argsAfterScript([...args]), env: { ...Object.fromEntries(others), [scriptVariable]: args[1]! } };
 }
 
 /** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
@@ -47,25 +44,15 @@ export const notOnPath = (program: string) => `${program} isn't in any absolute 
  * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs.
  * `windowsPathText` writes them, so the child's PATH reads back as exactly those folders. Each of the two is kept once:
  * of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such folder, or
- * none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a shell such as
- * Git for Windows' sh runs in, and Node hands a child with none the parent's own.
+ * none at all, becomes Windows' own folder (`windowsFolder`, else `C:\\Windows\\System32`): an empty or missing PATH
+ * names the folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the parent's own.
  */
 export function childEnv(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
   if (platform !== "win32") return env;
   const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
   const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
   const folders = absolutePathFolders({ [path]: env[path] }, platform);
-  return { ...Object.fromEntries(others), [path]: folders.length ? windowsPathText(folders) : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
-}
-
-/**
- * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
- * which PATH would read as more than one folder, else in `C:\Windows`.
- */
-function windowsFolder(env: NodeJS.ProcessEnv): string {
-  const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
-  const root = name === undefined ? undefined : env[name];
-  return win32.join(root !== undefined && qualified(root) && !/[;"]/.test(root) ? root : "C:\\Windows", "System32");
+  return { ...Object.fromEntries(others), [path]: folders.length ? windowsPathText(folders) : windowsFolder(env) ?? "C:\\Windows\\System32", NoDefaultCurrentDirectoryInExePath: "1" };
 }
 
 /**
@@ -172,8 +159,7 @@ function commandInterpreter(env: NodeJS.ProcessEnv): string {
   const named = (wanted: string) => Object.entries(env).find(([name]) => name.toUpperCase() === wanted)?.[1];
   const comSpec = named("COMSPEC");
   if (comSpec !== undefined && qualified(comSpec)) return comSpec;
-  const root = named("SYSTEMROOT");
-  return win32.join(root !== undefined && qualified(root) ? root : "C:\\Windows", "System32", "cmd.exe");
+  return win32.join(windowsFolder(env) ?? "C:\\Windows\\System32", "cmd.exe");
 }
 
 /** What starting a program runs: the file, its arguments, and whether Windows hands them on as they are, unquoted. */
