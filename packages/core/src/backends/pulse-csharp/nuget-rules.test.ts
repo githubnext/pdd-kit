@@ -114,3 +114,13 @@ export function refuteOtherPinsHashMatches(): boolean {
 export function refutePinnedRestoreRefused(): boolean {
   return copyAllowed(["a/1", "b/2"], ["aa", "bb"], ["b/2", "a/1"], [true, true], ["bb", "aa"], [true, true]);
 }
+
+// pdd_refute: short_found_list_accepted
+// One SHA-256 per restored package is what the contract asks for. Here the restore names one package and no SHA-256 is
+// given: Lean would read the missing one as "" and match a pin of "", while Node reads undefined and refuses. So the
+// contract can't promise this call is copied.
+//@ skip
+//@ ensures \result === true
+export function refuteShortFoundAccepted(): boolean {
+  return copyAllowed(["a/1"], [""], ["a/1"], [true], [], [true]);
+}
