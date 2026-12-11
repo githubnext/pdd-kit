@@ -80,11 +80,11 @@ prove_correct sdkVersion by
        rintro ⟨h, _⟩
        omega)
     -- The check for a line end inside the brackets reads one character at a time.
-    | (rw [← invariant_5, DotnetSdkLines.noLineEnd_step line p (line.length - 1) h_loop]; subst ensures_1; simp_all)
+    | (rw [← invariant_4, DotnetSdkLines.noLineEnd_step line p (line.length - 1) h_loop]; subst ensures_1; simp_all)
     -- Otherwise the line names its version exactly when no character inside the brackets ends a line.
     | (have hp : p = line.length - 1 := by omega
        subst hp
-       rw [DotnetSdkLines.noLineEnd_self] at invariant_5
+       rw [DotnetSdkLines.noLineEnd_self] at invariant_4
        unfold Pure.sdkVersionSpec
        rw [h_done_with]
        by_cases hok : ok = true <;> simp_all)

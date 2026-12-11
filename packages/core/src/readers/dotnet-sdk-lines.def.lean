@@ -92,9 +92,8 @@ method sdkVersion (line : String) returns (res : String)
     let mut ok : Bool := true
     let mut p : Nat := w + 2
     while p < last
-      invariant invariant_3: (w + 2 ≤ p : Prop)
-      invariant invariant_4: (p ≤ last : Prop)
-      invariant invariant_5: ((ok ∧ Pure.noLineEnd line p last) = Pure.noLineEnd line (w + 2) last : Prop)
+      invariant invariant_3: (p ≤ last : Prop)
+      invariant invariant_4: ((ok ∧ Pure.noLineEnd line p last) = Pure.noLineEnd line (w + 2) last : Prop)
       decreasing last - p
     do
       let _t3 ← isLineEnd (JSString.slice line p (p + 1))

@@ -14592,7 +14592,7 @@ function sdkVersion(line) {
     let ok = true;
     let p = w + 2;
     while (p < last) {
-        //@ invariant w + 2 <= p && p <= last
+        //@ invariant p <= last
         //@ invariant (ok && noLineEnd(line, p, last)) === noLineEnd(line, w + 2, last)
         //@ decreases last - p
         if (isLineEnd(line.slice(p, p + 1)))
