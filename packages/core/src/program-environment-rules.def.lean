@@ -48,7 +48,8 @@ method pathIndex (names : Array String) (spelled : Array String) returns (res : 
   requires require_1: (names.size = spelled.size : Prop)
   ensures ensures_1: (res = -1 ↔ (∀ k : Nat, k < spelled.size → spelled[k]! ≠ "PATH") : Prop)
   ensures ensures_2: (res ≥ 0 → res < spelled.size ∧ spelled[res.toNat]! = "PATH" ∧ (∀ k : Nat, k < names.size → spelled[k]! = "PATH" → names[res.toNat]! ≤ names[k]!) : Prop)
-  ensures ensures_3: (res ≥ -1 : Prop)
+  ensures ensures_3: (res ≥ 0 → res < names.size → ∀ k : Nat, k < res → k < names.size → spelled[k]! = "PATH" → names[res.toNat]! < names[k]! : Prop)
+  ensures ensures_4: (res ≥ -1 : Prop)
   do
     let mut «at» : Int := -1
     let mut first : String := ""
@@ -59,6 +60,7 @@ method pathIndex (names : Array String) (spelled : Array String) returns (res : 
       invariant invariant_3: («at» < i : Prop)
       invariant invariant_4: («at» = -1 ↔ (∀ k : Nat, k < i → spelled[k]! ≠ "PATH") : Prop)
       invariant invariant_5: («at» ≥ 0 → spelled[«at».toNat]! = "PATH" ∧ first = names[«at».toNat]! ∧ (∀ k : Nat, k < i → spelled[k]! = "PATH" → first ≤ names[k]!) : Prop)
+      invariant invariant_6: («at» ≥ 0 → ∀ k : Nat, k < «at» → spelled[k]! = "PATH" → first < names[k]! : Prop)
       decreasing names.size - i
     do
       let name := names[i]!
@@ -94,47 +96,59 @@ method spotShellStateOlderFunction  returns (res : Bool)
     let _t3 ← shellState "BASH_FUNC_git()"
     return _t3
 
-method spotShellStateNames  returns (res : Bool)
+method spotShellStateEnv  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
     let _t4 ← shellState "BASH_ENV"
-    let mut _branch1 : Bool := _t4
-    if _branch1 then
-      let _t5 ← shellState "SHELLOPTS"
-      _branch1 := _t5
-    let mut _branch2 : Bool := _branch1
-    if _branch2 then
-      let _t6 ← shellState "BASHOPTS"
-      _branch2 := _t6
-    return _branch2
+    return _t4
+
+method spotShellStateShellOptions  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t5 ← shellState "SHELLOPTS"
+    return _t5
+
+method spotShellStateBashOptions  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t6 ← shellState "BASHOPTS"
+    return _t6
 
 method spotShellStateNoName  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let _t7 ← shellState "BASH_FUNC_%%"
-    let mut _branch3 : Bool := _t7
-    if !(_branch3) then
-      let _t8 ← shellState "BASH_FUNC_a\nb%%"
-      _branch3 := _t8
-    let mut _branch4 : Bool := _branch3
-    if !(_branch4) then
-      let _t9 ← shellState "BASH_FUNC_ab()"
-      _branch4 := _t9
-    return _branch4
+    return _t7
 
-method spotShellStateOthers  returns (res : Bool)
+method spotShellStateLineFeed  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t8 ← shellState "BASH_FUNC_a\nb%%"
+    return _t8
+
+method spotShellStateReturn  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t9 ← shellState "BASH_FUNC_ab()"
+    return _t9
+
+method spotShellStateNoEnding  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let _t10 ← shellState "BASH_FUNC_git"
-    let mut _branch5 : Bool := _t10
-    if !(_branch5) then
-      let _t11 ← shellState "BASH_ENVX"
-      _branch5 := _t11
-    let mut _branch6 : Bool := _branch5
-    if !(_branch6) then
-      let _t12 ← shellState "HOME"
-      _branch6 := _t12
-    return _branch6
+    return _t10
+
+method spotShellStateLonger  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t11 ← shellState "BASH_ENVX"
+    return _t11
+
+method spotShellStateHome  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t12 ← shellState "HOME"
+    return _t12
 
 method spotProgramKeepsHome  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
@@ -142,12 +156,14 @@ method spotProgramKeepsHome  returns (res : Bool)
     let _t13 ← programKeeps "HOME"
     return _t13
 
-method spotProgramDropsPathAndFunction  returns (res : Bool)
+method spotProgramDropsPath  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     let _t14 ← programKeeps "PATH"
-    let mut _branch7 : Bool := _t14
-    if !(_branch7) then
-      let _t15 ← programKeeps "BASH_FUNC_ls%%"
-      _branch7 := _t15
-    return _branch7
+    return _t14
+
+method spotProgramDropsFunction  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t15 ← programKeeps "BASH_FUNC_ls%%"
+    return _t15

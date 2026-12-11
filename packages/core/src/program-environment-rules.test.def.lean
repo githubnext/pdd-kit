@@ -11,6 +11,11 @@ method spotPathFirstInSortOrder  returns (res : Int)
   do
     return Pure.spotPathFirstInSortOrder
 
+method spotPathFirstPlace  returns (res : Int)
+  ensures ensures_1: (res = 0 : Prop)
+  do
+    return Pure.spotPathFirstPlace
+
 method spotPathNone  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)
   do

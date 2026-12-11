@@ -74,6 +74,8 @@ export function pathIndex(names: string[], spelled: string[]): number {
   // Of PATH's spellings a program gets exactly one, the first in sort order, and when the environment spells none it gets no PATH from it
   //@ ensures \result === -1 <==> forall(k: nat, k < spelled.length ==> spelled[k] !== "PATH")
   //@ ensures \result >= 0 ==> (\result < spelled.length && spelled[\result] === "PATH" && forall(k: nat, k < names.length && spelled[k] === "PATH" ==> names[\result] <= names[k]))
+  // Note: of names spelled PATH that sort alike, the first place; an environment's names never repeat, so this decides nothing there.
+  //@ ensures \result >= 0 && \result < names.length ==> forall(k: nat, k < \result && k < names.length && spelled[k] === "PATH" ==> names[\result] < names[k])
   //@ ensures \result >= -1
   let at = -1;
   let first = "";
@@ -83,6 +85,7 @@ export function pathIndex(names: string[], spelled: string[]): number {
     //@ invariant at >= -1 && at < i
     //@ invariant at === -1 <==> forall(k: nat, k < i ==> spelled[k] !== "PATH")
     //@ invariant at >= 0 ==> (spelled[at] === "PATH" && first === names[at] && forall(k: nat, k < i && spelled[k] === "PATH" ==> first <= names[k]))
+    //@ invariant at >= 0 ==> forall(k: nat, k < at && spelled[k] === "PATH" ==> first < names[k])
     //@ decreases names.length - i
     const name = names[i]!;
     if (spelled[i] === "PATH" && (at === -1 || name < first)) {
@@ -125,22 +128,58 @@ export function spotShellStateOlderFunction(): boolean {
   return shellState("BASH_FUNC_git()");
 }
 
-// pdd_spot: BASH_ENV, SHELLOPTS and BASHOPTS are each a shell's startup state.
+// pdd_spot: BASH_ENV, a file bash runs first, is a shell's startup state.
 //@ ensures \result === true
-export function spotShellStateNames(): boolean {
-  return shellState("BASH_ENV") && shellState("SHELLOPTS") && shellState("BASHOPTS");
+export function spotShellStateEnv(): boolean {
+  return shellState("BASH_ENV");
 }
 
-// pdd_spot: an exported function needs a name, one with no line end in it.
+// pdd_spot: SHELLOPTS, options bash turns on, is a shell's startup state.
+//@ ensures \result === true
+export function spotShellStateShellOptions(): boolean {
+  return shellState("SHELLOPTS");
+}
+
+// pdd_spot: BASHOPTS, options bash turns on, is a shell's startup state.
+//@ ensures \result === true
+export function spotShellStateBashOptions(): boolean {
+  return shellState("BASHOPTS");
+}
+
+// pdd_spot: an exported function needs a name.
 //@ ensures \result === false
 export function spotShellStateNoName(): boolean {
-  return shellState("BASH_FUNC_%%") || shellState("BASH_FUNC_a\nb%%") || shellState("BASH_FUNC_a\rb()");
+  return shellState("BASH_FUNC_%%");
 }
 
-// pdd_spot: other names are no shell state: one without the ending, a name only like one, and HOME.
+// pdd_spot: a name with a line feed in it is no exported function.
 //@ ensures \result === false
-export function spotShellStateOthers(): boolean {
-  return shellState("BASH_FUNC_git") || shellState("BASH_ENVX") || shellState("HOME");
+export function spotShellStateLineFeed(): boolean {
+  return shellState("BASH_FUNC_a\nb%%");
+}
+
+// pdd_spot: a name with a carriage return in it is no exported function either.
+//@ ensures \result === false
+export function spotShellStateReturn(): boolean {
+  return shellState("BASH_FUNC_a\rb()");
+}
+
+// pdd_spot: a name without the ending is no exported function.
+//@ ensures \result === false
+export function spotShellStateNoEnding(): boolean {
+  return shellState("BASH_FUNC_git");
+}
+
+// pdd_spot: a name that only starts like BASH_ENV is no shell state.
+//@ ensures \result === false
+export function spotShellStateLonger(): boolean {
+  return shellState("BASH_ENVX");
+}
+
+// pdd_spot: HOME is no shell state.
+//@ ensures \result === false
+export function spotShellStateHome(): boolean {
+  return shellState("HOME");
 }
 
 // pdd_spot: a started program keeps HOME as it is.
@@ -149,8 +188,14 @@ export function spotProgramKeepsHome(): boolean {
   return programKeeps("HOME");
 }
 
-// pdd_spot: a started program never keeps PATH as it is, nor an exported function.
+// pdd_spot: a started program never keeps PATH as it is.
 //@ ensures \result === false
-export function spotProgramDropsPathAndFunction(): boolean {
-  return programKeeps("PATH") || programKeeps("BASH_FUNC_ls%%");
+export function spotProgramDropsPath(): boolean {
+  return programKeeps("PATH");
+}
+
+// pdd_spot: a started program never gets an exported function.
+//@ ensures \result === false
+export function spotProgramDropsFunction(): boolean {
+  return programKeeps("BASH_FUNC_ls%%");
 }

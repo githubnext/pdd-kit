@@ -15,6 +15,18 @@ prove_correct spotPathFirstInSortOrder by
   · rfl
   · exact absurd (hle 1 (by decide) (by decide)) (by decide)
 
+prove_correct spotPathFirstPlace by
+  velvet_vcgen [spotPathFirstPlace] with (expose_names; try finish)
+  unfold Pure.spotPathFirstPlace
+  obtain ⟨h1, h2, h3, h4⟩ := pathIndex_spec #["PATH", "PATH"] #["PATH", "PATH"] rfl
+  generalize pathIndex #["PATH", "PATH"] #["PATH", "PATH"] = r at *
+  have hne : r ≠ -1 := fun e => (h1.mp e) 0 (by decide) (by decide)
+  obtain ⟨hlt, -, -⟩ := h2 (by omega)
+  have : r = 0 ∨ r = 1 := by simp at hlt; omega
+  rcases this with rfl | rfl
+  · rfl
+  · exact absurd (h3 (by omega) (by decide) 0 (by omega) (by decide) (by decide)) (by decide)
+
 prove_correct spotPathNone by
   velvet_vcgen [spotPathNone] with (expose_names; try finish)
   unfold Pure.spotPathNone

@@ -47,22 +47,49 @@ prove_correct spotShellStateOlderFunction by
   velvet_vcgen [spotShellStateOlderFunction] with (expose_names; try finish)
   all_goals simp_all [state_git_older]
 
-prove_correct spotShellStateNames by
-  velvet_vcgen [spotShellStateNames] with (expose_names; try finish)
-  all_goals simp_all [state_env, state_shellopts, state_bashopts]
+prove_correct spotShellStateEnv by
+  velvet_vcgen [spotShellStateEnv] with (expose_names; try finish)
+  all_goals simp_all [state_env]
+
+prove_correct spotShellStateShellOptions by
+  velvet_vcgen [spotShellStateShellOptions] with (expose_names; try finish)
+  all_goals simp_all [state_shellopts]
+
+prove_correct spotShellStateBashOptions by
+  velvet_vcgen [spotShellStateBashOptions] with (expose_names; try finish)
+  all_goals simp_all [state_bashopts]
 
 prove_correct spotShellStateNoName by
   velvet_vcgen [spotShellStateNoName] with (expose_names; try finish)
-  all_goals simp_all [state_no_name, state_line_feed, state_return]
+  all_goals simp_all [state_no_name]
 
-prove_correct spotShellStateOthers by
-  velvet_vcgen [spotShellStateOthers] with (expose_names; try finish)
-  all_goals simp_all [state_no_ending, state_envx, state_home]
+prove_correct spotShellStateLineFeed by
+  velvet_vcgen [spotShellStateLineFeed] with (expose_names; try finish)
+  all_goals simp_all [state_line_feed]
+
+prove_correct spotShellStateReturn by
+  velvet_vcgen [spotShellStateReturn] with (expose_names; try finish)
+  all_goals simp_all [state_return]
+
+prove_correct spotShellStateNoEnding by
+  velvet_vcgen [spotShellStateNoEnding] with (expose_names; try finish)
+  all_goals simp_all [state_no_ending]
+
+prove_correct spotShellStateLonger by
+  velvet_vcgen [spotShellStateLonger] with (expose_names; try finish)
+  all_goals simp_all [state_envx]
+
+prove_correct spotShellStateHome by
+  velvet_vcgen [spotShellStateHome] with (expose_names; try finish)
+  all_goals simp_all [state_home]
 
 prove_correct spotProgramKeepsHome by
   velvet_vcgen [spotProgramKeepsHome] with (expose_names; try finish)
   all_goals simp_all [state_home]
 
-prove_correct spotProgramDropsPathAndFunction by
-  velvet_vcgen [spotProgramDropsPathAndFunction] with (expose_names; try finish)
+prove_correct spotProgramDropsPath by
+  velvet_vcgen [spotProgramDropsPath] with finish
+
+prove_correct spotProgramDropsFunction by
+  velvet_vcgen [spotProgramDropsFunction] with (expose_names; try finish)
   all_goals simp_all [state_ls]
