@@ -268,7 +268,7 @@ const cannotTell = (why: string, folder: string) => `ACCOUNT TARGET: ${why}, so 
  */
 function macAccessListProblem(folder: string, fix: string, scope: MacAclScope): string | undefined {
   const ran = boundedRun("/bin/ls", ["-led", folder], { LC_ALL: "C" }, systemToolTimeoutMs);
-  if (ran.status !== 0) return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${ran.stderr.trim().slice(0, 300)})`, folder);
+  if (ran.status !== 0) return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${printedTail(ran.stderr.trim().slice(0, 300))})`, folder);
   const read = readMacAcl(ran.stdout);
   if (read.unread.length || read.records.length !== 1) return cannotTell(`the access list of ${printedPath(folder)} can't be read (${read.unread.join("; ")})`, folder);
   const problem = macAclProblem(read.records[0]!, scope);

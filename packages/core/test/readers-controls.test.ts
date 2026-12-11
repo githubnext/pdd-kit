@@ -13,6 +13,8 @@ import { readLeanCommands } from "../src/readers/lean-commands.ts";
 import { coffSymbols, machOSymbols, posixSymbols } from "../src/readers/nm.ts";
 import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
 import { readProcessList } from "../src/readers/process-list.ts";
+import { readLscGen } from "../src/readers/lsc-gen.ts";
+import { readMacAcl } from "../src/readers/macos-acl.ts";
 import { readFolderAcls, readWhoamiUser } from "../src/readers/windows-acl.ts";
 
 // A reader names what it can't read, and pdd-kit prints those names, and a report of what a tool said, to a person. A
@@ -68,6 +70,11 @@ test("a C0 or C1 control in a tool's output is written as \\u{…} in each line 
     noRawControl(readWhoamiUser(whoami).unread, whoami);
     const acls = `folder 0\nowner S-1-5-21-1\n${pick(["protected True\n", ""])}${word()}\nfolder ${pick(["1", word()])}`;
     noRawControl(readFolderAcls(acls, 2).unread, acls);
+    // macOS's access lists as ls prints them, and the lines a captured lsc gen printed.
+    const macListing = `${pick(["drwx------  2 me  staff  64 Dec 11 09:00 /t\n", ""])}${word()}\n${word()}`;
+    noRawControl(readMacAcl(macListing).unread, macListing);
+    const generated = `n0 ${word()}\nGenerated: ${word()}`;
+    noRawControl(readLscGen(generated, "", "n0").unread, generated);
     // nm's listings in each format, and the weak externals of a COFF object.
     const symbol = word() || "s";
     noRawControl(posixSymbols(`0000 T main\n${word()}\n0000 ${pick(["T", "U", "?"])} ${symbol}`, "").unread, symbol);
@@ -94,6 +101,9 @@ test("a C0 or C1 control in a tool's output is written as \\u{…} in each line 
 test("a reader quotes the tool's text it can't read with each control written as \\u{…} and every other character as the tool wrote it", () => {
   assert.deepEqual(readDotnetSdks("8.0.100 [/usr/share/dotnet/sdk]\n\u001b[2Jcafé\u009b31m\n").unread, ["\"\\u{1b}[2Jcafé\\u{9b}31m\" isn't an SDK's version and folder"]);
   assert.deepEqual(readWhoamiUser("\"host\\\\me\",\"S-1-5-21-1\"\r\n\u001b[2Jcafé\u009b31m\r\n").unread, ["\"\\u{1b}[2Jcafé\\u{9b}31m\" isn't a user's name and SID"]);
+  assert.deepEqual(readMacAcl("\u001b[2Jdrwx\n").unread, ["\"\\u{1b}[2Jdrwx\" isn't a folder's long listing"]);
+  assert.deepEqual(readMacAcl("drwx------  2 me  staff  64 Dec 11 09:00 /t\n 0: user:me allow\u009b31m\n").unread, ["\" 0: user:me allow\\u{9b}31m\" isn't the access list's next entry, 0"]);
+  assert.deepEqual(readLscGen("n0 {\"path\": 1}\u001b[2J\n", "", "n0").unread, ["\"{\"path\": 1}\\u{1b}[2J\" isn't a file lsc wrote or a change the capture refused"]);
   assert.deepEqual(readFolderAcls("folder \u009b0\nfolder 0\nowner S-1-5-21-1\nprotected True\nrule Allow\u001b[2J\n", 1).unread, [
     "\"folder \\u{9b}0\" isn't a folder's owner, its protection or an entry of its access list",
     "\"rule Allow\\u{1b}[2J\" isn't a folder's owner, its protection or an entry of its access list",

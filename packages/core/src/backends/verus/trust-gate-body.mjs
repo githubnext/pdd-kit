@@ -9006,24 +9006,25 @@ return { readWhoamiUser, folderAclScript, readFolderAcls, ancestorProblem, inher
 
 // macos-acl.ts
 const module_readers_macos_acl = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The reader of what macOS's `/bin/ls -led <folder>` prints, with LC_ALL=C: the folder's long listing, whose third
  * column is its owner, then one line for each entry of its access list, `<n>: <user|group>:<name> [inherited ]<allow|
  * deny> <right>,<right>…`. macOS's mode bits don't show an access list, so this is where its entries are read. It
- * imports nothing, since the committed Verus gate carries it.
+ * imports only printed-path.ts, which imports nothing, since the committed Verus gate carries it.
  */
 /** What `ls -led` printed for one folder, read whole: its owner and access list, and each line it can't read. */
 function readMacAcl(output) {
     const lines = output.split("\n").filter(line => line !== "");
     const listing = /^d[rwxsStT-]{9}[@+]? +[0-9]+ +(\S+) +\S+ /.exec(lines[0] ?? "");
     if (listing === null)
-        return { records: [], unread: [`"${lines[0] ?? ""}" isn't a folder's long listing`, ...lines.slice(1).map(line => `"${line}" follows no listing`)] };
+        return { records: [], unread: [`"${printedText(lines[0] ?? "")}" isn't a folder's long listing`, ...lines.slice(1).map(line => `"${printedText(line)}" follows no listing`)] };
     const entries = [];
     const unread = [];
     for (const line of lines.slice(1)) {
         const entry = /^ *([0-9]+): ((?:user|group):\S+) (inherited )?(allow|deny) ([a-z_]+(?:,[a-z_]+)*)$/.exec(line);
         if (entry === null || Number(entry[1]) !== entries.length)
-            unread.push(`"${line}" isn't the access list's next entry, ${entries.length}`);
+            unread.push(`"${printedText(line)}" isn't the access list's next entry, ${entries.length}`);
         else
             entries.push({ principal: entry[2], inherited: entry[3] !== undefined, allows: entry[4] === "allow", rights: entry[5].split(","), text: line.trim() });
     }
@@ -9271,7 +9272,7 @@ const cannotTell = (why, folder) => `ACCOUNT TARGET: ${why}, so pdd-kit can't te
 function macAccessListProblem(folder, fix, scope) {
     const ran = boundedRun("/bin/ls", ["-led", folder], { LC_ALL: "C" }, systemToolTimeoutMs);
     if (ran.status !== 0)
-        return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${ran.stderr.trim().slice(0, 300)})`, folder);
+        return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${printedTail(ran.stderr.trim().slice(0, 300))})`, folder);
     const read = readMacAcl(ran.stdout);
     if (read.unread.length || read.records.length !== 1)
         return cannotTell(`the access list of ${printedPath(folder)} can't be read (${read.unread.join("; ")})`, folder);
