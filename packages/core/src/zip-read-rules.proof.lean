@@ -160,13 +160,13 @@ prove_correct centralEntries by
     rw [walk_taken d count «at» n invariant_3 hn hOk, ensures_1_8]
     rfl)
   all_goals try (
-    intro k hk h1 h2 h3 h4 h5
+    intro k h1 h2 h3 h4 h5
     simp only [Array.size_push] at h1 h2 h3 h4 h5
     rw [push_get _ _ _ h1, push_get _ _ _ h2, push_get _ _ _ h3, push_get _ _ _ h4, push_get _ _ _ h5]
     simp only [invariant_4, invariant_5, invariant_6, invariant_7, invariant_8]
     by_cases hkn : k < n
     · simp only [hkn, ite_true]
-      exact invariant_9 k hkn (by omega) (by omega) (by omega) (by omega) (by omega)
+      exact invariant_9 k (by omega) (by omega) (by omega) (by omega) (by omega)
     · simp only [hkn, ite_false]
       have hk' : k = n := by omega
       have hb : Pure.zip64BlockOf d «at» = a_2 := by rw [ensures_1_2, ensures_1, ensures_1_1]; rfl
@@ -306,7 +306,7 @@ prove_correct spotOneHeader by
   all_goals
     have hok : a.ok = true := ensures_1.mpr (by simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]; decide)
     have hs := ensures_2 hok
-    have hv := ensures_3 hok 0 (by decide) (by omega) (by omega) (by omega) (by omega) (by omega)
+    have hv := ensures_3 hok 0 (by omega) (by omega) (by omega) (by omega) (by omega)
     simp (disch := decide) only [headerAt_zero, Pure.zip64BlockOf, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next] at hv
     simp only [hok, hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2, hv.1, hv.2.1, hv.2.2.1, hv.2.2.2.1, hv.2.2.2.2]
     try decide
@@ -337,13 +337,20 @@ prove_correct spotZip64Header by
   all_goals
     have hok : a.ok = true := ensures_1.mpr (by simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]; decide)
     have hs := ensures_2 hok
-    have hv := ensures_3 hok 0 (by decide) (by omega) (by omega) (by omega) (by omega) (by omega)
+    have hv := ensures_3 hok 0 (by omega) (by omega) (by omega) (by omega) (by omega)
     simp (disch := decide) only [headerAt_zero, Pure.zip64BlockOf, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next] at hv
     simp only [hok, hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2, hv.1, hv.2.1, hv.2.2.1, hv.2.2.2.1, hv.2.2.2.2]
     try decide
 
 prove_correct spotZip64BlockShortRefused by
   velvet_vcgen [spotZip64BlockShortRefused] with (expose_names; try finish)
+  all_goals
+    rw [ensures_1]
+    simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]
+    try decide
+
+prove_correct spotZip64BlockByteShortRefused by
+  velvet_vcgen [spotZip64BlockByteShortRefused] with (expose_names; try finish)
   all_goals
     rw [ensures_1]
     simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]
@@ -361,7 +368,7 @@ prove_correct spotEntriesBackToBack by
   all_goals
     have hok : a.ok = true := ensures_1.mpr (by decide)
     have hs := ensures_4 hok
-    simp only [hok, hs.1, hs.2 0 (by decide) (by rw [hs.1]; decide), hs.2 1 (by decide) (by rw [hs.1]; decide)]
+    simp only [hok, hs.1, hs.2 0 (by rw [hs.1]; decide), hs.2 1 (by rw [hs.1]; decide)]
     try decide
 
 prove_correct spotEntriesOverlapRefused by

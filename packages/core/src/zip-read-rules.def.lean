@@ -192,7 +192,7 @@ method headersFrom (d : Array Byte) («at» : Nat) (left : Nat) returns (res : B
 method centralEntries (d : Array Byte) (count : Nat) returns (res : Central)
   ensures ensures_1: (res.ok ↔ Pure.headersFrom d 0 count : Prop)
   ensures ensures_2: (res.ok → (res.methods).size = count ∧ (res.compressed).size = count ∧ (res.locals).size = count ∧ (res.names).size = count ∧ (res.nameLengths).size = count : Prop)
-  ensures ensures_3: (res.ok → ∀ k : Nat, k < count → k < (res.methods).size → k < (res.compressed).size → k < (res.locals).size → k < (res.names).size → k < (res.nameLengths).size → res.methods[k]! = Pure.u16 d (Pure.headerAt d 0 k + 10) ∧ res.compressed[k]! = Pure.compressedWith d (Pure.headerAt d 0 k) (Pure.zip64BlockOf d (Pure.headerAt d 0 k)) ∧ res.locals[k]! = Pure.localWith d (Pure.headerAt d 0 k) (Pure.zip64BlockOf d (Pure.headerAt d 0 k)) ∧ res.names[k]! = Pure.headerAt d 0 k + 46 ∧ res.nameLengths[k]! = Pure.u16 d (Pure.headerAt d 0 k + 28) : Prop)
+  ensures ensures_3: (res.ok → ∀ k : Nat, k < (res.methods).size → k < (res.compressed).size → k < (res.locals).size → k < (res.names).size → k < (res.nameLengths).size → res.methods[k]! = Pure.u16 d (Pure.headerAt d 0 k + 10) ∧ res.compressed[k]! = Pure.compressedWith d (Pure.headerAt d 0 k) (Pure.zip64BlockOf d (Pure.headerAt d 0 k)) ∧ res.locals[k]! = Pure.localWith d (Pure.headerAt d 0 k) (Pure.zip64BlockOf d (Pure.headerAt d 0 k)) ∧ res.names[k]! = Pure.headerAt d 0 k + 46 ∧ res.nameLengths[k]! = Pure.u16 d (Pure.headerAt d 0 k + 28) : Prop)
   do
     let mut methods : Array Int := #[]
     let mut compressed : Array Int := #[]
@@ -211,7 +211,7 @@ method centralEntries (d : Array Byte) (count : Nat) returns (res : Central)
       invariant invariant_6: (locals.size = n : Prop)
       invariant invariant_7: (names.size = n : Prop)
       invariant invariant_8: (nameLengths.size = n : Prop)
-      invariant invariant_9: (∀ k : Nat, k < n → k < methods.size → k < compressed.size → k < locals.size → k < names.size → k < nameLengths.size → methods[k]! = Pure.u16 d (Pure.headerAt d 0 k + 10) ∧ compressed[k]! = Pure.compressedWith d (Pure.headerAt d 0 k) (Pure.zip64BlockOf d (Pure.headerAt d 0 k)) ∧ locals[k]! = Pure.localWith d (Pure.headerAt d 0 k) (Pure.zip64BlockOf d (Pure.headerAt d 0 k)) ∧ names[k]! = Pure.headerAt d 0 k + 46 ∧ nameLengths[k]! = Pure.u16 d (Pure.headerAt d 0 k + 28) : Prop)
+      invariant invariant_9: (∀ k : Nat, k < methods.size → k < compressed.size → k < locals.size → k < names.size → k < nameLengths.size → methods[k]! = Pure.u16 d (Pure.headerAt d 0 k + 10) ∧ compressed[k]! = Pure.compressedWith d (Pure.headerAt d 0 k) (Pure.zip64BlockOf d (Pure.headerAt d 0 k)) ∧ locals[k]! = Pure.localWith d (Pure.headerAt d 0 k) (Pure.zip64BlockOf d (Pure.headerAt d 0 k)) ∧ names[k]! = Pure.headerAt d 0 k + 46 ∧ nameLengths[k]! = Pure.u16 d (Pure.headerAt d 0 k + 28) : Prop)
       decreasing count - n + (if ok then 1 else 0)
     do
       let _t4 ← extraStart d «at»
@@ -267,7 +267,7 @@ method entrySpans (locals : Array Int) (compressed : Array Int) (headers : Array
   ensures ensures_1: (res.ok ↔ compressed.size = locals.size ∧ headers.size = 30 * locals.size ∧ (∀ k : Nat, k < locals.size → Pure.entryFits locals compressed headers k directoryStart) : Prop)
   ensures ensures_2: (res.ok → ∀ i : Nat, ∀ j : Nat, i < j → j < locals.size → Pure.spanEndOf locals compressed headers i ≤ locals[j]! : Prop)
   ensures ensures_3: (res.ok → ∀ k : Nat, k < locals.size → 0 ≤ locals[k]! ∧ locals[k]! ≤ Pure.dataStartOf locals headers k ∧ Pure.dataStartOf locals headers k ≤ Pure.spanEndOf locals compressed headers k ∧ Pure.spanEndOf locals compressed headers k ≤ directoryStart : Prop)
-  ensures ensures_4: (res.ok → (res.data).size = locals.size ∧ (∀ k : Nat, k < locals.size → k < (res.data).size → res.data[k]! = Pure.dataStartOf locals headers k) : Prop)
+  ensures ensures_4: (res.ok → (res.data).size = locals.size ∧ (∀ k : Nat, k < (res.data).size → res.data[k]! = Pure.dataStartOf locals headers k) : Prop)
   do
     if compressed.size ≠ locals.size || headers.size ≠ 30 * locals.size then
       return { ok := false, data := #[] }
@@ -277,7 +277,7 @@ method entrySpans (locals : Array Int) (compressed : Array Int) (headers : Array
     while ok && k < locals.size
       invariant invariant_1: (k ≤ locals.size : Prop)
       invariant invariant_2: (data.size = k : Prop)
-      invariant invariant_3: (∀ j : Nat, j < k → j < data.size → data[j]! = Pure.dataStartOf locals headers j : Prop)
+      invariant invariant_3: (∀ j : Nat, j < data.size → data[j]! = Pure.dataStartOf locals headers j : Prop)
       invariant invariant_4: (∀ j : Nat, j < k → Pure.entryFits locals compressed headers j directoryStart : Prop)
       invariant invariant_5: (¬(ok) → k < locals.size ∧ ¬(Pure.entryFits locals compressed headers k directoryStart) : Prop)
       decreasing locals.size - k + (if ok then 1 else 0)
@@ -449,11 +449,17 @@ method spotZip64BlockShortRefused  returns (res : Central)
     let _t21 ← centralEntries #[80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 97, 1, 0, 8, 0, 7, 0, 0, 0, 0, 0, 0, 0] 1
     return _t21
 
+method spotZip64BlockByteShortRefused  returns (res : Central)
+  ensures ensures_1: (¬(res.ok) : Prop)
+  do
+    let _t22 ← centralEntries #[80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97, 1, 0, 7, 0, 7, 0, 0, 0, 0, 0, 0] 1
+    return _t22
+
 method spotZip64BlockMissingRefused  returns (res : Central)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t22 ← centralEntries #[80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97] 1
-    return _t22
+    let _t23 ← centralEntries #[80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97] 1
+    return _t23
 
 method spotEntriesBackToBack  returns (res : Spans)
   ensures ensures_1: (res.ok : Prop)
@@ -461,23 +467,23 @@ method spotEntriesBackToBack  returns (res : Spans)
   ensures ensures_3: (res.data[0]! = 35 : Prop)
   ensures ensures_4: (res.data[1]! = 74 : Prop)
   do
-    let _t23 ← entrySpans #[0, 40] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 80
-    return _t23
+    let _t24 ← entrySpans #[0, 40] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 80
+    return _t24
 
 method spotEntriesOverlapRefused  returns (res : Spans)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t24 ← entrySpans #[0, 39] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 80
-    return _t24
+    let _t25 ← entrySpans #[0, 39] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 80
+    return _t25
 
 method spotEntryIntoDirectoryRefused  returns (res : Spans)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t25 ← entrySpans #[0, 40] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 79
-    return _t25
+    let _t26 ← entrySpans #[0, 40] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 79
+    return _t26
 
 method spotLocalSignatureRefused  returns (res : Spans)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t26 ← entrySpans #[0, 40] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 5, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 80
-    return _t26
+    let _t27 ← entrySpans #[0, 40] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 5, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 80
+    return _t27

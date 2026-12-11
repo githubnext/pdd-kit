@@ -436,7 +436,7 @@ export function centralEntries(d: Byte[], count: number): Central {
   // A central directory is read only when it holds exactly its count of headers, one after another and each one this reader takes, filling it exactly, and each entry's fields are its header's
   //@ ensures \result.ok <==> headersFrom(d, 0, count)
   //@ ensures \result.ok ==> \result.methods.length === count && \result.compressed.length === count && \result.locals.length === count && \result.names.length === count && \result.nameLengths.length === count
-  //@ ensures \result.ok ==> forall(k: nat, k < count && k < \result.methods.length && k < \result.compressed.length && k < \result.locals.length && k < \result.names.length && k < \result.nameLengths.length ==> \result.methods[k] === u16(d, headerAt(d, 0, k) + 10) && \result.compressed[k] === compressedWith(d, headerAt(d, 0, k), zip64BlockOf(d, headerAt(d, 0, k))) && \result.locals[k] === localWith(d, headerAt(d, 0, k), zip64BlockOf(d, headerAt(d, 0, k))) && \result.names[k] === headerAt(d, 0, k) + 46 && \result.nameLengths[k] === u16(d, headerAt(d, 0, k) + 28))
+  //@ ensures \result.ok ==> forall(k: nat, k < \result.methods.length && k < \result.compressed.length && k < \result.locals.length && k < \result.names.length && k < \result.nameLengths.length ==> \result.methods[k] === u16(d, headerAt(d, 0, k) + 10) && \result.compressed[k] === compressedWith(d, headerAt(d, 0, k), zip64BlockOf(d, headerAt(d, 0, k))) && \result.locals[k] === localWith(d, headerAt(d, 0, k), zip64BlockOf(d, headerAt(d, 0, k))) && \result.names[k] === headerAt(d, 0, k) + 46 && \result.nameLengths[k] === u16(d, headerAt(d, 0, k) + 28))
   //@ type at nat
   //@ type n nat
   const methods: number[] = [];
@@ -452,7 +452,7 @@ export function centralEntries(d: Byte[], count: number): Central {
     //@ invariant at === headerAt(d, 0, n)
     //@ invariant ok ? headersFrom(d, 0, count) === headersFrom(d, at, count - n) : !headersFrom(d, 0, count)
     //@ invariant methods.length === n && compressed.length === n && locals.length === n && names.length === n && nameLengths.length === n
-    //@ invariant forall(k: nat, k < n && k < methods.length && k < compressed.length && k < locals.length && k < names.length && k < nameLengths.length ==> methods[k] === u16(d, headerAt(d, 0, k) + 10) && compressed[k] === compressedWith(d, headerAt(d, 0, k), zip64BlockOf(d, headerAt(d, 0, k))) && locals[k] === localWith(d, headerAt(d, 0, k), zip64BlockOf(d, headerAt(d, 0, k))) && names[k] === headerAt(d, 0, k) + 46 && nameLengths[k] === u16(d, headerAt(d, 0, k) + 28))
+    //@ invariant forall(k: nat, k < methods.length && k < compressed.length && k < locals.length && k < names.length && k < nameLengths.length ==> methods[k] === u16(d, headerAt(d, 0, k) + 10) && compressed[k] === compressedWith(d, headerAt(d, 0, k), zip64BlockOf(d, headerAt(d, 0, k))) && locals[k] === localWith(d, headerAt(d, 0, k), zip64BlockOf(d, headerAt(d, 0, k))) && names[k] === headerAt(d, 0, k) + 46 && nameLengths[k] === u16(d, headerAt(d, 0, k) + 28))
     //@ decreases count - n + (ok ? 1 : 0)
     const block = zip64Block(d, extraStart(d, at), extraEnd(d, at));
     if (headerOkWith(d, at, block)) {
@@ -538,7 +538,7 @@ export function entrySpans(locals: number[], compressed: number[], headers: Byte
   //@ ensures \result.ok <==> (compressed.length === locals.length && headers.length === 30 * locals.length && forall(k: nat, k < locals.length ==> entryFits(locals, compressed, headers, k, directoryStart)))
   //@ ensures \result.ok ==> forall(i: nat, forall(j: nat, i < j && j < locals.length ==> spanEndOf(locals, compressed, headers, i) <= locals[j]))
   //@ ensures \result.ok ==> forall(k: nat, k < locals.length ==> 0 <= locals[k] && locals[k] <= dataStartOf(locals, headers, k) && dataStartOf(locals, headers, k) <= spanEndOf(locals, compressed, headers, k) && spanEndOf(locals, compressed, headers, k) <= directoryStart)
-  //@ ensures \result.ok ==> \result.data.length === locals.length && forall(k: nat, k < locals.length && k < \result.data.length ==> \result.data[k] === dataStartOf(locals, headers, k))
+  //@ ensures \result.ok ==> \result.data.length === locals.length && forall(k: nat, k < \result.data.length ==> \result.data[k] === dataStartOf(locals, headers, k))
   if (compressed.length !== locals.length || headers.length !== 30 * locals.length) return { ok: false, data: [] };
   const data: number[] = [];
   let ok = true;
@@ -546,7 +546,7 @@ export function entrySpans(locals: number[], compressed: number[], headers: Byte
   while (ok && k < locals.length) {
     //@ invariant k <= locals.length
     //@ invariant data.length === k
-    //@ invariant forall(j: nat, j < k && j < data.length ==> data[j] === dataStartOf(locals, headers, j))
+    //@ invariant forall(j: nat, j < data.length ==> data[j] === dataStartOf(locals, headers, j))
     //@ invariant forall(j: nat, j < k ==> entryFits(locals, compressed, headers, j, directoryStart))
     //@ invariant !ok ==> k < locals.length && !entryFits(locals, compressed, headers, k, directoryStart)
     //@ decreases locals.length - k + (ok ? 1 : 0)
@@ -703,6 +703,12 @@ export function spotZip64Header(): Central {
 //@ ensures !\result.ok
 export function spotZip64BlockShortRefused(): Central {
   return centralEntries([80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 97, 1, 0, 8, 0, 7, 0, 0, 0, 0, 0, 0, 0], 1);
+}
+
+// pdd_spot: a ZIP64 block a byte short of the 8 bytes its one value takes is refused.
+//@ ensures !\result.ok
+export function spotZip64BlockByteShortRefused(): Central {
+  return centralEntries([80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97, 1, 0, 7, 0, 7, 0, 0, 0, 0, 0, 0], 1);
 }
 
 // pdd_spot: a header that leaves a value to ZIP64 with no ZIP64 block is refused.

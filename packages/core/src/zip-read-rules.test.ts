@@ -22,6 +22,7 @@ import {
   spotSecondDiskRefused,
   spotUnsaturatedLocator,
   spotZip64AgreesWithEnd,
+  spotZip64BlockByteShortRefused,
   spotZip64BlockMissingRefused,
   spotZip64BlockShortRefused,
   spotZip64DisagreesRefused,
@@ -198,6 +199,13 @@ export function refuteZip64ShortBlockRead(): Central {
   return spotZip64BlockShortRefused();
 }
 
+// pdd_refute: zip64_byte_short_block_read
+//@ skip
+//@ ensures \result.ok
+export function refuteZip64ByteShortBlockRead(): Central {
+  return spotZip64BlockByteShortRefused();
+}
+
 // pdd_refute: zip64_missing_block_read
 //@ skip
 //@ ensures \result.ok
@@ -256,6 +264,7 @@ test("spotCountTooLargeRefused", () => assert.equal(spotCountTooLargeRefused().o
 test("spotHeaderSignatureRefused", () => assert.equal(spotHeaderSignatureRefused().ok, false));
 test("spotZip64Header", () => assert.deepEqual(spotZip64Header(), { ok: true, methods: [8], compressed: [7], locals: [9], names: [46], nameLengths: [1] } satisfies Central));
 test("spotZip64BlockShortRefused", () => assert.equal(spotZip64BlockShortRefused().ok, false));
+test("spotZip64BlockByteShortRefused", () => assert.equal(spotZip64BlockByteShortRefused().ok, false));
 test("spotZip64BlockMissingRefused", () => assert.equal(spotZip64BlockMissingRefused().ok, false));
 test("spotEntriesBackToBack", () => assert.deepEqual(spotEntriesBackToBack(), { ok: true, data: [35, 74] } satisfies Spans));
 test("spotEntriesOverlapRefused", () => assert.deepEqual(spotEntriesOverlapRefused(), { ok: false, data: [] } satisfies Spans));
