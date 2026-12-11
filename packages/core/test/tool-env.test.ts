@@ -3,7 +3,7 @@ import { fakeLscPackage } from "./support/lemmascript-project.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -175,7 +175,7 @@ test("tool env leaves lsc off PATH, sets no PDD_KIT_LSC_HOME and says why in one
       const tools = join(folders.project, "tools");
       await fakeLscPackage(tools, echoLsc);
       return { folders: { ...folders, tools } };
-    }, /is inside .*project, the folder lsc would run in, and a repository's files never run as lsc/],
+    }, /is inside .*project, the folder lsc would run in, and no file there runs as lsc\. Set PDD_KIT_TOOLS_HOME to an absolute folder outside it$/],
     ["a tools folder inside the Git checkout of a folder below it", async folders => {
       const tools = join(folders.project, "tools");
       await fakeLscPackage(tools, echoLsc);
@@ -197,13 +197,68 @@ test("tool env leaves lsc off PATH, sets no PDD_KIT_LSC_HOME and says why in one
   }
 });
 
-test("a session in the home folder, even one that is a Git checkout, still gets lsc from the default tools folder in it: the home folder is no repository's", { skip: posix }, async t => {
+/** Runs git with `args` in `cwd`, as a test sets a checkout up. */
+function git(cwd: string, ...args: string[]) {
+  const ran = spawnSync("git", args, { cwd, encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: cwd } });
+  assert.equal(ran.status, 0, ran.stderr);
+}
+
+test("a session folder or Git checkout that holds the home folder, such as a dotfiles checkout of ~, is checked for what it supplies, never skipped: a tools folder it tracks no file in keeps lsc, and one it tracks a file in, or that is a link, gets none", { skip: posix }, async t => {
+  const arrange = async (track: boolean, link: boolean) => {
+    const folders = scratch(t);
+    const tools = join(folders.home, ".pdd-kit", "tools");
+    if (link) {
+      await fakeLscPackage(join(folders.home, "real tools"), echoLsc);
+      mkdirSync(join(folders.home, ".pdd-kit"));
+      symlinkSync(join(folders.home, "real tools"), tools);
+    } else await fakeLscPackage(tools, echoLsc);
+    git(folders.home, "init", "-q");
+    if (track) git(folders.home, "add", "-f", join(".pdd-kit", "tools", "lemmascript", lscPin.version, "node_modules", "lemmascript", "package.json"));
+    const work = join(folders.home, "work");
+    mkdirSync(work);
+    return { folders, work };
+  };
+  // A checkout of ~ that tracks nothing in the tools folder: a session in ~ itself, and one in a plain folder below it, whose checkout is ~.
+  const clean = await arrange(false, false);
+  for (const cwd of [clean.folders.home, clean.work]) {
+    const taken = toolEnv([], { ...clean.folders, project: cwd }, { PDD_KIT_TOOLS_HOME: "" });
+    assert.equal(taken.stderr, "", cwd);
+    assert.deepEqual(sourcedLsc(taken.stdout).PATH, [pinnedLscDirectory, pddKitBinDirectory, "/usr/bin", "/bin"], cwd);
+  }
+  const refusals: [boolean, boolean, string, RegExp][] = [
+    [true, false, "work", /tracks files in the tools folder .*, and no file a repository supplies runs as lsc$/],
+    [true, false, "home", /tracks files in the tools folder /],
+    [false, true, "home", /^the tools folder .* is a link, inside .*, which holds the home folder/],
+  ];
+  for (const [track, link, where, why] of refusals) {
+    const { folders, work } = await arrange(track, link);
+    const refused = toolEnv([], { ...folders, project: where === "work" ? work : folders.home }, { PDD_KIT_TOOLS_HOME: "" });
+    assert.deepEqual(sourcedLsc(refused.stdout).PATH, [pddKitBinDirectory, "/usr/bin", "/bin"], `${where}: ${refused.stderr}`);
+    const lines = refused.stderr.split("\n").filter(Boolean);
+    assert.equal(lines.length, 1, refused.stderr);
+    assert.match(lines[0]!.replace("pdd-kit tool env leaves lsc off PATH: ", ""), why);
+  }
+});
+
+test("the launcher runs only the lemmascript folder tool env checked: after a link in the tools folder is swapped to another install, it runs neither", { skip: posix }, async t => {
   const folders = scratch(t);
-  mkdirSync(join(folders.home, ".git"));
-  await fakeLscPackage(join(folders.home, ".pdd-kit", "tools"), echoLsc);
-  const taken = toolEnv([], { ...folders, project: folders.home }, { PDD_KIT_TOOLS_HOME: "" });
-  assert.equal(taken.stderr, "");
-  assert.deepEqual(sourcedLsc(taken.stdout).PATH, [pinnedLscDirectory, pddKitBinDirectory, "/usr/bin", "/bin"]);
+  const versions = join(folders.tools, "lemmascript");
+  mkdirSync(versions, { recursive: true });
+  for (const [name, says] of [["checked", "checked"], ["swapped", "swapped"]] as const) {
+    const stage = join(folders.root, `stage ${name}`);
+    await fakeLscPackage(stage, `console.log(${JSON.stringify(says)});`);
+    renameSync(join(stage, "lemmascript", lscPin.version), join(versions, name));
+  }
+  symlinkSync("checked", join(versions, lscPin.version));
+  const lines = toolEnv([], folders).stdout;
+  assert.equal(sourcedLsc(lines).lscHome, realpathSync.native(join(versions, "checked")));
+  const env = { HOME: folders.home, PDD_KIT_TOOLS_HOME: folders.tools };
+  assert.equal(inSession(lines, "lsc", env, folders.project).stdout, "checked\n");
+  unlinkSync(join(versions, lscPin.version));
+  symlinkSync("swapped", join(versions, lscPin.version));
+  const ran = inSession(lines, "lsc", env, folders.project);
+  assert.deepEqual([ran.code, ran.stdout], [1, ""]);
+  assert.match(ran.stderr, /^lsc: PDD Kit runs no lsc here: this session's lsc is the one in .*checked, but the tools folder now leads to .*swapped\. Load pdd-kit tool env's lines again\.\n$/);
 });
 
 test("PDD Kit's lsc runs no lsc, and exits 1 with one line on stderr, in a shell that never loaded tool env's lines, after the tools folder changed, after the install broke, or with a relative PDD_KIT_TOOLS_HOME", { skip: posix }, async t => {

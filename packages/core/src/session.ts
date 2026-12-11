@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,7 @@ import { lscPackage } from "./backends/lemmascript/lsc-package.ts";
 import { lscPin } from "./backends/lemmascript/pins.ts";
 import { userPinnedVerus } from "./backends/verus/bundle.ts";
 import { leavesFolder } from "./leaves-folder.ts";
+import { resolveProgram, spawnProgramSync } from "./program-launch.ts";
 import { realPathAsStored } from "./workflows/lib/repository-paths.ts";
 import { powershellPathLine, powershellQuote, shPathLine, shQuote } from "./shell-words.ts";
 
@@ -66,13 +67,36 @@ function checkoutTop(folder: string): string | undefined {
 }
 
 /**
+ * Whether the Git checkout at `top` tracks a file in `folder`, a real path inside it, as its index lists them: git from
+ * PATH's absolute folders, with no GIT_ variable and no file monitor, so nothing but `top`'s own repository answers and
+ * none of its commands run. A string says why git couldn't tell.
+ */
+function tracksFilesIn(top: string, folder: string, env: NodeJS.ProcessEnv): boolean | string {
+  const clean = { ...Object.fromEntries(Object.entries(env).filter(([name]) => !name.toUpperCase().startsWith("GIT_"))), LC_ALL: "C" };
+  const git = resolveProgram("git", clean);
+  if (git === undefined) return `git isn't in any absolute folder of PATH, so whether ${top}, a Git checkout that holds the home folder, tracks files in the tools folder ${folder} can't be told`;
+  const listed = spawnProgramSync(git, ["--literal-pathspecs", "-c", "core.fsmonitor=false", "-C", top, "ls-files", "-z", "--", folder], { env: clean, encoding: "utf8" });
+  const failed = `git couldn't list what ${top}, a Git checkout that holds the home folder, tracks in the tools folder ${folder}`;
+  if (listed.error !== undefined) return `${failed}: ${listed.error.message}`;
+  if (listed.status !== 0) return `${failed}: it exited ${listed.status ?? listed.signal} with ${JSON.stringify(listed.stderr.trim())}`;
+  // Any output at all is a path git tracks there: whether there is one is all this asks, so nothing reads the listing.
+  return listed.stdout.length > 0;
+}
+
+/**
  * The pinned lsc that pdd-kit installed in its tools folder, when a shell in `cwd` may run it: `entry`, the file
- * `lscPackage` checked, and `home`, the real path of its `lemmascript/<version>` folder. The tools folder is
- * PDD_KIT_TOOLS_HOME, which must be an absolute path, else `.pdd-kit/tools` in `home`. The lemmascript folder's real path
- * stays inside the tools folder's, and neither is in `cwd` or the Git checkout it is in, so a repository's files never
- * run as lsc; a folder that is `home` or holds it, such as a shell started there, is no repository's. Else `problem` says
- * why; undefined when the tools folder holds no lemmascript, as a person who doesn't use LemmaScript has no reason to
- * hear about it.
+ * `lscPackage` found in `home`, the real path of its `lemmascript/<version>` folder. The tools folder is
+ * PDD_KIT_TOOLS_HOME, which must be an absolute path, else `.pdd-kit/tools` in `home`.
+ *
+ * The tools and lemmascript folders are followed to their real paths once, and every check runs on those: the
+ * lemmascript folder stays inside the tools folder; neither is inside `cwd` or the Git checkout it is in, so a
+ * repository's files never run as lsc; `lscPackage` reads the package in that real lemmascript folder, and its entry
+ * and ts-morph must lie inside it, so what runs is what was checked. A folder that is the home folder or holds it, as a
+ * dotfiles checkout of `~` does, holds every path in the home folder, so for it the check is what it supplies instead:
+ * the tools folder may not be a link, and a checkout may track no file in it.
+ *
+ * Else `problem` says why; undefined when the tools folder holds no lemmascript, as a person who doesn't use LemmaScript
+ * has no reason to hear about it.
  */
 export function pinnedLsc(env: NodeJS.ProcessEnv, cwd: string, home: string = homedir()): { entry: string; home: string } | { problem: string } | undefined {
   const given = env.PDD_KIT_TOOLS_HOME?.trim();
@@ -80,24 +104,38 @@ export function pinnedLsc(env: NodeJS.ProcessEnv, cwd: string, home: string = ho
   if (!existsSync(join(resolve(cwd, tools), "lemmascript"))) return undefined;
   if (!isAbsolute(tools)) return { problem: `${given ? "PDD_KIT_TOOLS_HOME" : "the home folder"} is ${given || home}, a relative path, which names another folder in each folder a command runs in. Set it to an absolute path` };
   const folder = join(tools, "lemmascript", lscPin.version);
-  let entry: string;
-  try {
-    entry = lscPackage(lscPin.version, folder).entry;
-  } catch (error) {
-    return { problem: error instanceof Error ? error.message : String(error) };
-  }
   const realTools = realOrUndefined(tools);
   const realLsc = realOrUndefined(folder);
-  if (realTools === undefined || realLsc === undefined) return { problem: `${folder} can't be followed to the file it names` };
+  if (realTools === undefined || realLsc === undefined) return { problem: `lemmascript ${lscPin.version} isn't installed as PDD Kit installs it in ${folder}: the folder isn't there. Install it there with the command PDD Kit's LemmaScript knowledge prints` };
   if (realLsc === realTools || !within(realTools, realLsc)) return { problem: `${folder} leads to ${realLsc}, outside the tools folder ${realTools}` };
   const realHome = realOrUndefined(home) ?? resolve(home);
   const realCwd = realOrUndefined(cwd) ?? resolve(cwd);
   const top = checkoutTop(realCwd);
-  for (const project of [realCwd, ...top === undefined ? [] : [top]]) {
-    if (within(project, realHome)) continue;
-    if (within(project, realTools) || within(project, realLsc)) return { problem: `the tools folder ${realTools} is inside ${project}, ${project === realCwd ? "the folder lsc would run in" : "the Git checkout of the folder lsc would run in"}, and a repository's files never run as lsc. Set PDD_KIT_TOOLS_HOME to a folder outside it` };
+  for (const project of new Set([realCwd, ...top === undefined ? [] : [top]])) {
+    if (!within(project, realTools) && !within(project, realLsc)) continue;
+    const role = project === realCwd ? "the folder lsc would run in" : "the Git checkout of the folder lsc would run in";
+    if (!within(project, realHome)) return { problem: `the tools folder ${realTools} is inside ${project}, ${role}, and no file there runs as lsc. Set PDD_KIT_TOOLS_HOME to an absolute folder outside it` };
+    let link: boolean;
+    try {
+      link = lstatSync(tools).isSymbolicLink();
+    } catch {
+      link = true;
+    }
+    if (link) return { problem: `the tools folder ${tools} is a link, inside ${project}, ${role}, which holds the home folder: only a tools folder of its own there runs as lsc` };
+    if (project === top) {
+      const tracked = tracksFilesIn(top, realTools, env);
+      if (typeof tracked === "string") return { problem: tracked };
+      if (tracked) return { problem: `${top}, ${role}, tracks files in the tools folder ${realTools}, and no file a repository supplies runs as lsc` };
+    }
   }
-  return { entry, home: realLsc };
+  let checked: { entry: string; morph: string };
+  try {
+    checked = lscPackage(lscPin.version, realLsc);
+  } catch (error) {
+    return { problem: error instanceof Error ? error.message : String(error) };
+  }
+  if (!within(realLsc, checked.entry) || !within(realLsc, checked.morph)) return { problem: `lscPackage found lsc at ${checked.entry} and ts-morph at ${checked.morph}, not both inside ${realLsc}, the folder its checks ran on` };
+  return { entry: checked.entry, home: realLsc };
 }
 
 /**
