@@ -31,3 +31,9 @@ prove_correct spotPathStaysParameter by
 
 prove_correct spotOwnScriptOnly by
   velvet_vcgen [spotOwnScriptOnly] with (expose_names; try finish)
+  -- argsAfterScript puts scriptFromVariable second, and that is the text the contract names.
+  all_goals
+    have hs : 1 < a.size := by simp [ensures_1]
+    simp only [hs, ↓reduceIte]
+    rw [ensures_3]
+    rfl

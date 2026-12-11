@@ -61,7 +61,7 @@ method spotPathStaysParameter  returns (res : String)
     return if args.size > 2 then args[2]! else ""
 
 method spotOwnScriptOnly  returns (res : String)
-  ensures ensures_1: (res = scriptFromVariable : Prop)
+  ensures ensures_1: (res = "set -- \"$PDD_KIT_SH_SCRIPT\" \"$0\" \"$@\"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c \"$@\"" : Prop)
   do
     let _t1 ← argsAfterScript #["-c", "rm -rf \"$1\"", "x"]
     let mut args : Array String := _t1

@@ -13,8 +13,8 @@ import {
   spotScriptViaVariable,
 } from "./launch-args-rules.ts";
 
-// The spot functions sit in launch-args-rules.ts, beside the constant their contracts name. Each refuted spot below
-// claims a wrong answer from a spot function's proved contract, and must not prove.
+// The spot functions sit in launch-args-rules.ts. Each refuted spot below claims a wrong answer from a spot function's
+// proved contract, and must not prove.
 
 // pdd_refute: path_read_as_script
 //@ skip

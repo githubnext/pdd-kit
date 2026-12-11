@@ -78,7 +78,7 @@ export function spotPathStaysParameter(): string {
 }
 
 // pdd_spot: sh's own command line holds pdd-kit's script, never the one it is handed.
-//@ ensures \result === scriptFromVariable
+//@ ensures \result === "set -- \"$PDD_KIT_SH_SCRIPT\" \"$0\" \"$@\"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c \"$@\""
 export function spotOwnScriptOnly(): string {
   const args = argsAfterScript(["-c", "rm -rf \"$1\"", "x"]);
   return args.length > 1 ? args[1]! : "";
