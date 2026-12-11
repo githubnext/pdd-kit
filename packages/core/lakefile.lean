@@ -56,6 +56,11 @@ lean_lib CLexRules where
   srcDir := "src/workflows/lib"
   roots := #[`«c-lex-rules.types», `«c-lex-rules.def», `«c-lex-rules.proof», `«c-lex-rules.test.def»]
 
+-- src/backends/trust-kit/c-rules.ts and its tests
+lean_lib CRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«c-rules.types», `«c-rules.def», `«c-rules.proof», `«c-rules.test.def»]
+
 -- src/readers/clang-ast-rules.ts and its tests
 lean_lib ClangAstRules where
   srcDir := "src/readers"
@@ -248,6 +253,11 @@ lean_lib PalAnnotationRules where
   srcDir := "src/backends/pulse-c"
   roots := #[`«pal-annotation-rules.types», `«pal-annotation-rules.def», `«pal-annotation-rules.spec», `«pal-annotation-rules.proof», `«pal-annotation-rules.test.def»]
 
+-- src/backends/pulse-c/pal-output-rules.ts and its tests
+lean_lib PalOutputRules where
+  srcDir := "src/backends/pulse-c"
+  roots := #[`«pal-output-rules.types», `«pal-output-rules.def», `«pal-output-rules.spec», `«pal-output-rules.proof», `«pal-output-rules.test.def»]
+
 -- src/readers/palcs-ranges-rules.ts and its tests
 lean_lib PalcsRangesRules where
   srcDir := "src/readers"
@@ -414,6 +424,11 @@ lean_lib TlcOutcomeRules where
   srcDir := "src/backends/tla"
   roots := #[`«tlc-outcome-rules.types», `«tlc-outcome-rules.def», `«tlc-outcome-rules.proof», `«tlc-outcome-rules.test.types»,
     `«tlc-outcome-rules.test.def», `«tlc-outcome-rules.test.proof»]
+
+-- src/tool-manifest-rules.ts and its tests
+lean_lib ToolManifestRules where
+  srcDir := "src"
+  roots := #[`«tool-manifest-rules.types», `«tool-manifest-rules.def», `«tool-manifest-rules.proof», `«tool-manifest-rules.test.types», `«tool-manifest-rules.test.spec», `«tool-manifest-rules.test.def», `«tool-manifest-rules.test.proof»]
 
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where

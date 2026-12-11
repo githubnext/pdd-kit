@@ -49,8 +49,11 @@ import { realPathAsStored, shownPath } from "../../workflows/lib/repository-path
 import { linkBelow } from "../link-walk.ts";
 import { writeNewFile } from "../new-file.ts";
 import { leanBase, leanFile, leanModule } from "./lean-modules.ts";
+import type { LscReport } from "./lsc.ts";
+import { lscReason } from "./lsc-gen.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { lscPin } from "./pins.ts";
+import { soundnessProblems, type SoundnessLsc, type SoundnessProblem } from "./soundness.ts";
 import { printedTail } from "../../workflows/lib/printed-path.ts";
 
 export type RunResult = { code: number | null; stdout: string; stderr: string };
@@ -85,6 +88,12 @@ type Extern = { qualified: string; flat: string; requires: string[]; ensures: st
  * declares (`typeDecls`), by name, which a `user` type names.
  */
 type Extracted = { functions: string[]; signatures: Map<string, Signature>; typed: Map<string, { name: string; type: string }[]>; contracts: Map<string, { requires: string[]; ensures: string[] }>; externs: Extern[]; types: Map<string, unknown> };
+
+/**
+ * What lsc assumes of every extern beside its contract: it writes the extern as an opaque Lean function of its
+ * arguments, which gives the same result for the same arguments and leaves them, and any other state, as they were.
+ */
+const assumesPure = "lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state";
 
 /** The signature of a function or an extern in lsc's report. */
 function signatureOf(entry: { params?: unknown; tsParams?: unknown; returnTy?: unknown }): Signature {
@@ -681,6 +690,8 @@ export type LemmascriptTrustOptions = {
   run?: Run;
   /** The TypeScript compiler API; by default the one the pinned lsc carries (see `lscTypeScript`). */
   typescript?: Ts;
+  /** The soundness checks on the files, with how they ask lsc; by default every one (soundness.ts), as resolution runs them. */
+  soundness?: (files: readonly string[], root: string, lsc: SoundnessLsc) => Promise<SoundnessProblem[]>;
   /**
    * How many files' Lean runs go at once, 1 by default: one Lean run already keeps more than a core busy and takes
    * 5 GiB or more, so on a 4-core, 16 GB machine more at once gain nothing and can run it out of memory.
@@ -809,6 +820,8 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   for (const [first, second] of twice) fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
   const env = { ...process.env, LSC_RUN_LOG: "false" };
   const extracted = new Map<string, Extracted>();
+  /** lsc extract's report of each file, as the soundness checks read it. */
+  const reports = new Map<string, LscReport>();
   const sources = new Map<string, SourceText>();
   const sites: Site[] = [];
   /** The imports that carry an imported function's assumption already, by file, line, extern and contract. */
@@ -984,6 +997,59 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${printedTail((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "))}`;
     if (typeof report === "string") { lines.push(ledger.incomplete(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes or proves can be read: ${report}`)); continue; }
     extracted.set(file, report);
+    reports.set(file, JSON.parse(result.stdout) as LscReport);
+  }
+
+  // Every soundness check resolution runs (soundness.ts), on the files this gate credits, as one unit: a unit routed to
+  // LemmaScript before a check existed, or changed since, meets each check again here, and its proof doesn't count while
+  // one refuses it. A check that can't run refuses, as it does in resolution.
+  if (lsc !== undefined && files.every(file => extracted.has(file))) {
+    const entry = lsc;
+    const asked: SoundnessLsc = {
+      extract: async file => ({ report: reports.get(resolve(root, file))! }),
+      // With Node.js flags, as generateLeanWith gives them, the run takes none of Node.js's settings from the environment.
+      run: async (args, given = {}) => {
+        const base = given.node === undefined ? env : Object.fromEntries(Object.entries(env).filter(([name]) => !/^NODE_/i.test(name)));
+        const ran = await run([process.execPath, ...given.node ?? [], entry, ...args], root, { ...base, ...given.env });
+        return { ok: ran.code === 0, stdout: ran.stdout, stderr: ran.stderr, why: ran.code === 0 ? "" : lscReason(ran.stderr, ran.stdout, `it exited ${ran.code ?? "without starting"}`) };
+      },
+    };
+    // The checks read a unit's files together, as resolution does, and only them: one unit's code, such as a dynamic
+    // import in another unit's test, never counts in another's checks. A unit here is a file that isn't a test, the test
+    // beside it, and each file this gate checks that those import, however deep, as TypeScript resolves the imports; a
+    // test whose code this gate doesn't check is a unit of its own.
+    const ts = needTypeScript("which files each unit's soundness checks read");
+    const importsOf = new Map<string, string[]>();
+    const imported = (file: string) => {
+      let found = importsOf.get(file);
+      if (found === undefined) {
+        const text = sources.get(file)?.lines.join("\n") ?? "";
+        found = ts === undefined ? [] : [...new Set(moduleSpecifiers(ts, file, text).map(specifier => resolveWith(ts, resolutions, specifier, file)).map(target => target === undefined ? undefined : checked(target)).filter((target): target is string => target !== undefined && target !== file))];
+        importsOf.set(file, found);
+      }
+      return found;
+    };
+    const testOf = (file: string) => checked(file.replace(/(\.[cm]?ts)$/, ".test$1"));
+    const units = files.filter(file => !isTestFile(file) || !files.includes(checked(file.replace(/\.test(\.[cm]?ts)$/, "$1")) ?? "")).map(file => {
+      const own = isTestFile(file) ? [file] : [file, ...[testOf(file)].filter((test): test is string => test !== undefined && test !== file)];
+      const unit = new Set(own);
+      const queue = [...own];
+      while (queue.length) for (const next of imported(queue.pop()!)) if (!isTestFile(next) && !unit.has(next)) { unit.add(next); queue.push(next); }
+      return [...unit];
+    });
+    const seen = new Set<string>();
+    for (const unit of ts === undefined ? [] : units) {
+      let found: SoundnessProblem[];
+      try {
+        found = await (options.soundness ?? ((checked, at, how) => soundnessProblems(checked, at, how, new AbortController().signal, { importsAccounted: true })))(unit, root, asked);
+      } catch (error) {
+        found = [{ file: unit[0]!, check: "soundness", detail: `the checks couldn't run: ${error instanceof Error ? error.message : String(error)}`, reason: "" }];
+      }
+      for (const problem of found) {
+        const line = `UNSOUND    ${show(resolve(root, problem.file))}${problem.line === undefined ? "" : `:${problem.line}`}  ${problem.check}: ${problem.detail}`;
+        if (!seen.has(line)) { seen.add(line); fail(line); }
+      }
+    }
   }
 
   /** The refuted SPOTs of each test file that holds one, which nothing outside the tests may import. */
@@ -1014,12 +1080,13 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
         await rm(copy, { force: true });
       }
     }
-    // Each extern lsc assumes: an //@ extern site with its TRUSTED comment, or a function a checked file proves.
+    // Each extern lsc assumes: an //@ extern site with its TRUSTED comment, or a function a checked file proves. lsc's
+    // opaque for it is a Lean function of its arguments, so the account says what that assumes beside the contract.
     const placed = externSites(source);
     for (const extern of report.externs) {
       const at = placed.filter(site => site.name === extern.qualified).map(site => site.line);
       const contract = extern.requires.length || extern.ensures.length ? `whose contract is the axiom ${extern.flat}_spec` : "with no contract";
-      if (at.length) { sites.push({ label: `//@ extern ${extern.qualified} (lsc's opaque ${extern.flat}, ${contract})`, source, anchors: at }); continue; }
+      if (at.length) { sites.push({ label: `//@ extern ${extern.qualified} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure})`, source, anchors: at }); continue; }
       // Not an //@ extern: a function imported from another file, which the code calls. It is proved only when the file
       // it comes from is one this gate checks and lsc reads the function there; otherwise lsc assumes it, an opaque
       // function (deterministic and pure) and any contract an axiom, and the import carries its TRUSTED comment.
@@ -1105,7 +1172,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
         const carriedAt = bound?.anchor === undefined ? undefined : JSON.stringify([bound.via, bound.anchor.line, extern.qualified, bound.from, bound.at, extern.requires, extern.ensures]);
         if (carriedAt !== undefined && carried.has(carriedAt)) continue;
         if (carriedAt !== undefined) carried.add(carriedAt);
-        sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
+        sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, ${contract}; ${assumesPure})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
       }
     }
   }
@@ -1340,10 +1407,11 @@ type LeanMessage = { severity: string; line: number; column: number; text: strin
  * lines, which are left out. Lake names the file by its real path, which differs from `path` when a link is on the way (as
  * macOS's /var is to /private/var), so a message is about `path` when it names either. `elsewhere` holds the errors Lean
  * reports about any other file, each with its file's name, which no account of `path` may pass over; other files'
- * information and warnings are left out. `malformed` when a line about `path` doesn't have the shape Lean gives a
- * message, so what Lean said can't be read.
+ * information and warnings are left out. `malformed` names the first line that is a message Lean can't have printed
+ * whole: one that starts as a JSON object and isn't JSON, which may be about any file, or one about `path` that doesn't
+ * have the shape Lean gives a message. Either way what Lean said can't be read.
  */
-function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; elsewhere: (LeanMessage & { file: string })[]; malformed: boolean } {
+function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; elsewhere: (LeanMessage & { file: string })[]; malformed: string | undefined } {
   const names = new Set([path]);
   try {
     names.add(realPathAsStored(path));
@@ -1352,13 +1420,16 @@ function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; 
   }
   const messages: LeanMessage[] = [];
   const elsewhere: (LeanMessage & { file: string })[] = [];
-  let malformed = false;
-  for (const line of stdout.split("\n")) {
+  let malformed: string | undefined;
+  /** What line `at` (from 0) is, as the account says it: its number, why, and its first 80 characters, each control written out. */
+  const quoted = (at: number, why: string, line: string) => `line ${at + 1} ${why}: ${printedTail(line.slice(0, 80))}`;
+  for (const [at, line] of stdout.split("\n").entries()) {
     if (!line.startsWith("{")) continue;
     let value: unknown;
     try {
       value = JSON.parse(line);
     } catch {
+      malformed ??= quoted(at, "isn't JSON", line);
       continue;
     }
     const message = value as { fileName?: unknown; severity?: unknown; pos?: { line?: unknown; column?: unknown }; data?: unknown };
@@ -1368,7 +1439,7 @@ function leanMessages(stdout: string, path: string): { messages: LeanMessage[]; 
       if (typeof message?.fileName === "string" && message.severity === "error") elsewhere.push({ ...read ?? { severity: "error", line: 0, column: 0, text: "" }, file: message.fileName });
       continue;
     }
-    if (read === undefined) malformed = true;
+    if (read === undefined) malformed ??= quoted(at, "isn't one of Lean's messages", line);
     else messages.push(read);
   }
   return { messages, elsewhere, malformed };
@@ -1753,7 +1824,7 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
       const read = leanMessages(built.stdout, path);
       const error = read.messages.find(message => message.severity === "error");
       const other = read.elsewhere[0];
-      if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed) return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
+      if (built.code !== 0 || error !== undefined || other !== undefined || read.malformed !== undefined) return whole(`the scratch copy's ${part} doesn't build: ${error !== undefined ? `line ${error.line}: ${shown(error.text)}` : other !== undefined ? `Lean reports an error in ${shown(other.file)}: ${shown(other.text)}` : read.malformed !== undefined ? `a message Lean printed doesn't have the shape of one: ${read.malformed}` : `lake lean exited ${built.code ?? "without starting"}: ${tail(built)}`}`);
     }
 
     const text = (await readFile(ownFile("proof"), "utf8").catch(() => "")).replace(/\r\n/g, "\n");
@@ -1823,7 +1894,7 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     const ran = await run([lean.lake, "lean", paths.check, "--", "-R", dir, "--json"], pkg, leanEnv);
     const read = leanMessages(ran.stdout, paths.check);
     const errors = read.messages.filter(message => message.severity === "error");
-    if (read.malformed) return whole("a message Lean printed about the check doesn't have the shape of one");
+    if (read.malformed !== undefined) return whole(`a message Lean printed about the check doesn't have the shape of one: ${read.malformed}`);
     if (read.elsewhere.length) return whole(`Lean reports an error in ${shown(read.elsewhere[0]!.file)}, not the check: ${shown(read.elsewhere[0]!.text)}`);
     if ((ran.code !== 0 && ran.code !== 1) || (ran.code === 1) !== (errors.length > 0)) return whole(`lake lean exited ${ran.code ?? "without starting"} with ${errors.length} error(s): ${tail(ran)}`);
     const inside = (message: LeanMessage, at: { start: number; end: number }) => message.line >= at.start && message.line <= at.end;
