@@ -25,12 +25,13 @@ import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
-import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
+import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "../src/backends/verus/trust.ts";
+import { TrustLedger } from "../src/trust/ledger.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
-import { temporary } from "./support/hermetic.ts";
+import { temporary, withVariables } from "./support/hermetic.ts";
 import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
@@ -960,20 +961,18 @@ test("Verus's impl names place each impl at its own line, the impls of two const
 test("a crate of the earlier layout has its account compared with its trusted.txt only exactly: an unlisted external_body, a listed piece Verus doesn't trust, or any assume differs, and code Verus ignores needs no line", () => {
     const item = (id: string, path: string, assumption = false, ignored = false): TrustItem => ({ id, path: path as VirPathText, file: "src/io.rs", line: 3, assumption, ignored, detail: "" });
     const io = item("external_body", "app::io::read_input");
-    assert.deepEqual(compareTrust([io, item("external", "app::router", false, true)], "# stated in the plan's Trusted Computing Base subsection in round 2\nexternal_body   app::io::read_input\n\n", "trusted.txt").at(-1), trustMatches("trusted.txt"));
+    assert.deepEqual(compareTrust([io, item("external", "app::router", false, true)], "# stated in the plan's Trusted Computing Base subsection in round 2\nexternal_body   app::io::read_input\n\n", "trusted.txt").differences, []);
     const extra = compareTrust([io, item("external_body", "app::io::write_output")], "external_body app::io::read_input\n", "trusted.txt");
-    assert.match(extra.join("\n"), /NOT LISTED external_body app::io::write_output/);
-    assert.equal(extra.at(-1), "trust account: DIFFERS from trusted.txt");
-    assert.match(compareTrust([], "external_body app::io::read_input\n", "trusted.txt").join("\n"), /LISTED BUT NOT FOUND external_body app::io::read_input[\s\S]*DIFFERS/);
+    assert.match(extra.differences.join("\n"), /NOT LISTED external_body app::io::write_output/);
+    assert.match(compareTrust([], "external_body app::io::read_input\n", "trusted.txt").differences.join("\n"), /LISTED BUT NOT FOUND external_body app::io::read_input/);
     const assumed = compareTrust([io, item("assume", "app::io::read_input", true)], "external_body app::io::read_input\nassume app::io::read_input\n", "trusted.txt");
-    assert.match(assumed.join("\n"), /NOT LISTED assume app::io::read_input .* an assumption is never a trusted piece/);
-    assert.equal(assumed.at(-1), "trust account: DIFFERS from trusted.txt", "listing an assume never trusts it");
-    assert.equal(compareTrust([item("external_body", "app::t%io::read_input")], "external_body app::io::read_input\n", "trusted.txt").at(-1), trustMatches("trusted.txt"), "a path of the log is listed by its Rust name");
+    assert.match(assumed.differences.join("\n"), /^NOT LISTED assume app::io::read_input .* an assumption is never a trusted piece$/m, "listing an assume never trusts it");
+    assert.deepEqual(compareTrust([item("external_body", "app::t%io::read_input")], "external_body app::io::read_input\n", "trusted.txt").differences, [], "a path of the log is listed by its Rust name");
     // Two items Verus keeps apart that Rust names alike, mod m's f and fn m's f, are two pieces: the list names each.
     const twins = [item("external_body", "app::t%m::f"), item("external_body", "app::m::f")];
-    assert.equal(compareTrust(twins, "external_body app::m::f\nexternal_body app::m::f\n", "trusted.txt").at(-1), trustMatches("trusted.txt"));
-    assert.match(compareTrust(twins, "external_body app::m::f\n", "trusted.txt").join("\n"), /^NOT LISTED external_body app::m::f {2}src\/io\.rs:3 {2}\(the list names it 1 time\(s\), and Verus keeps 2 item\(s\) of this name apart: name it once for each\)$/m);
-    assert.match(compareTrust([io], "external_body app::io::read_input\nexternal_body app::io::read_input\n", "trusted.txt").join("\n"), /^LISTED BUT NOT FOUND external_body app::io::read_input {2}\(the list names it 2 time\(s\), more than the 1 item\(s\) of this name Verus has\)$/m);
+    assert.deepEqual(compareTrust(twins, "external_body app::m::f\nexternal_body app::m::f\n", "trusted.txt").differences, []);
+    assert.match(compareTrust(twins, "external_body app::m::f\n", "trusted.txt").differences.join("\n"), /^NOT LISTED external_body app::m::f {2}src\/io\.rs:3 {2}\(the list names it 1 time\(s\), and Verus keeps 2 item\(s\) of this name apart: name it once for each\)$/m);
+    assert.match(compareTrust([io], "external_body app::io::read_input\nexternal_body app::io::read_input\n", "trusted.txt").differences.join("\n"), /^LISTED BUT NOT FOUND external_body app::io::read_input {2}\(the list names it 2 time\(s\), more than the 1 item\(s\) of this name Verus has\)$/m);
 });
 
 test("the account lists every assumption the proofs rest on, wherever it is written: the project's own spec of a standard-library type or function, an external_body outside the spec module, and none of vstd's", async () => {
@@ -986,7 +985,7 @@ test("the account lists every assumption the proofs rest on, wherever it is writ
         ["external_type_specification", "core::t%net::t%ip_addr::t%IpAddr", "src/verus_specs.rs:7"],
     ], "the project wrote these specs of core's IpAddr, so they are its assumptions, however standard the type");
     const unlisted = compareTrust(items, "assume_specification core::net::ip_addr::impl&%2::is_ipv4\nexternal_body core::net::ip_addr::IpAddr\nexternal_type_specification core::net::ip_addr::IpAddr\n", "trusted.txt");
-    assert.match(unlisted.join("\n"), /NOT LISTED external_body corespec::handlers::clock {2}src\/handlers\.rs:25/, "an external_body in a handler's file, outside the spec module, still counts");
+    assert.match(unlisted.differences.join("\n"), /NOT LISTED external_body corespec::handlers::clock {2}src\/handlers\.rs:25/, "an external_body in a handler's file, outside the spec module, still counts");
 });
 
 test("the VIR reader knows each trait impl, so a method of one written outside verus! stays trust, and the rest of the code Verus ignores is apart", async () => {
@@ -1074,19 +1073,12 @@ test("a trusted folder with a program in it that leads into the project or the t
     const linked = await realpath(join(crate, "verus"));
     assert.ok(environment.problems.some(problem => problem.startsWith(`BUILD ENV PATH: verus is ${linked} (${join(bin, "verus")}), in a folder of the project or the temporary folder`)), environment.problems.join("\n"));
     const ran: string[] = [];
-    const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
-    Object.assign(process.env, env);
-    try {
+    await withVariables(env, async () => {
         const account = await trustAccount(crate, undefined, (argv, options) => { ran.push(argv.join(" ")); return spawnCommand(argv, options); }, verusRelease);
         assert.deepEqual(ran, [], "nothing ran");
         assert.match(account.lines[0]!, /^VERUS: the verus on PATH, \S+crate\/verus, is in a folder of the project or the temporary folder, where the account never runs a program, so no VIR log was read\. Take \S+cargo-home\/bin off PATH, and install Verus /);
         assert.match(account.lines.at(-1) ?? "", /^trust account: \d+ problem\(s\): read the lines above$/);
-    } finally {
-        for (const [key, value] of Object.entries(saved)) {
-            if (value === undefined) delete process.env[key];
-            else process.env[key] = value;
-        }
-    }
+    });
 });
 
 test("a folder of the project is one however a path names it, in another case where names compare without case or by its 8.3 short name on Windows: a CARGO_HOME there is refused, and no program in it is on the account's PATH", async t => {
@@ -1877,12 +1869,19 @@ test("the Verus account prints a source file whose name holds a control characte
     const clearing = item("src/io\u001b[2J.rs");
     assert.equal(describeTrustItems([clearing])[0]!.trimEnd(), "trusted    external_body  app::io::read_input  \"src/io\\u001b[2J.rs\":3");
     const compared = compareTrust([clearing, { ...item("src/bell\u0007.rs"), path: "app::io::write_output" as VirPathText }], "external_body app::io::read_input\n", "trusted\u009b.txt");
-    assert.deepEqual(compared, [
-        "--- the trusted items compared with \"trusted\\u009b.txt\", the plan's trusted pieces",
-        "NOT LISTED external_body app::io::write_output  \"src/bell\\u0007.rs\":3",
-        "trust account: DIFFERS from \"trusted\\u009b.txt\"",
-    ]);
-    assert.equal(trustMatches("trusted\u009b.txt"), "trust account: matches \"trusted\\u009b.txt\"");
+    assert.deepEqual(compared, {
+        header: "--- the trusted items compared with \"trusted\\u009b.txt\", the plan's trusted pieces",
+        differences: ["NOT LISTED external_body app::io::write_output  \"src/bell\\u0007.rs\":3"],
+    });
+    // The account's last line, compared with the list, names the list's file the same way, whether it holds or not.
+    const differs = new TrustLedger();
+    differs.source("src/io.rs");
+    differs.refusal(compared.differences[0]!);
+    assert.equal(differs.verdict("trusted\u009b.txt").lines.at(-1), "trust account: DIFFERS from \"trusted\\u009b.txt\"");
+    const matches = new TrustLedger();
+    matches.source("src/io.rs");
+    matches.nothingToCheck("src/io.rs");
+    assert.equal(matches.verdict("trusted\u009b.txt").lines.at(-1), "trust account: matches \"trusted\\u009b.txt\"");
 });
 
 test("an account that stops before it reads a VIR log prints the trust list it was given quoted, with the control in its name escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
