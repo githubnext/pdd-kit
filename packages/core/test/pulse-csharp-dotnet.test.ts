@@ -920,21 +920,33 @@ test("on macOS, pal-csharp's F* builds with Homebrew's GNU make and tools first 
   assert.match(mac.stdout, /^F\*'s build on macOS needs GNU make 4\.2 or later \(macOS's own make 3\.81 stops it\) and GNU's bash, getopt, coreutils and sed, so setup installs the Homebrew formulae of those that are missing: gnu-getopt gnu-sed$/m, "it says which formulae it installs, and why, first");
 
   // With every formula there, it installs nothing and says nothing of Homebrew, and F* still builds with GNU make.
-  await rm(log);
+  await rm(log, { force: true });
   await writeFile(join(bin, "brew"), (await readFile(join(bin, "brew"), "utf8")).replace("bash | coreutils | make) exit 0", "*) exit 0"));
   const ready = run(upToMake("Darwin-arm64"));
   assert.equal(ready.status, 0, ready.stderr);
   assert.deepEqual((await ready.log).trim().split("\n").slice(0, 1), ["GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
   assert.doesNotMatch(ready.stdout, /Homebrew/);
 
+  // A prefix brew can't name, or one that isn't an absolute folder that's there, stops the install before F*'s build.
+  const brewScript = await readFile(join(bin, "brew"), "utf8");
+  for (const [prefix, folder] of [[`[ "$2" = gnu-getopt ] && exit 1; echo "${root}/cellar/$2"`, "/bin"], [`echo "cellar/$2"`, "cellar/make/libexec/gnubin"]] as const) {
+    await rm(log, { force: true });
+    await writeFile(join(bin, "brew"), brewScript.replace(`echo "${root}/cellar/$2"`, prefix));
+    const broken = run(upToMake("Darwin-arm64"));
+    assert.equal(broken.status, 1, broken.stderr);
+    assert.match(broken.stderr, new RegExp(`no folder (bin|libexec/gnubin) under the prefix brew names for it \\(${folder.replaceAll("/", "\\/")}\\), so pal-csharp was not installed`));
+    assert.ok(!(await broken.log).includes("make -C"), "F*'s build never ran");
+  }
+  await writeFile(join(bin, "brew"), brewScript);
+
   // On Linux nothing of Homebrew's is asked for, and F* builds with PATH's make.
-  await rm(log);
+  await rm(log, { force: true });
   const linux = run(upToMake("Linux-x86_64"));
   assert.equal(linux.status, 0, linux.stderr);
   assert.deepEqual((await linux.log).trim().split("\n").slice(0, 1), ["macOS make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
 
   // A Mac with no brew stops before F*'s build, and says what it needs.
-  await rm(log);
+  await rm(log, { force: true });
   await rm(join(bin, "brew"));
   const noBrew = run(upToMake("Darwin-x86_64"));
   assert.equal(noBrew.status, 1);
