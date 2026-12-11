@@ -6710,6 +6710,30 @@ function samplePlaces() {
         { fileGiven: true, file: "b.h", lineGiven: false, line: 0, offset: 40 },
     ];
 }
+// pdd_spot: the first place is on the line it printed.
+//@ ensures \result === 3
+function spotFirstLine() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[0].line;
+}
+// pdd_spot: a place that prints nothing keeps its own offset.
+//@ ensures \result === 20
+function spotSecondOffset() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[1].offset;
+}
+// pdd_spot: a place that prints a line alone keeps its own offset.
+//@ ensures \result === 30
+function spotThirdOffset() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[2].offset;
+}
 // pdd_spot: a place that prints no file is in the file printed before it.
 //@ ensures \result === "a.c"
 function spotCarriedFile() {
@@ -6805,12 +6829,17 @@ function spotNoName() {
 function spotBadEarlier() {
     return functionVerdict(false, true, true, true, false, true);
 }
+// pdd_spot: a function with an earlier declaration but no start in a file is unread for its start.
+//@ ensures \result === "no-start"
+function spotEarlierNoStart() {
+    return functionVerdict(false, true, true, true, true, false);
+}
 // pdd_spot: a function that starts at no place in a file is unread.
 //@ ensures \result === "no-start"
 function spotNoStart() {
     return functionVerdict(false, true, true, false, false, false);
 }
-return { fileBefore, lastFile, lineBefore, lastLine, readPlaces, rootVerdict, nodeVerdict, functionVerdict, samplePlaces, spotCarriedFile, spotCarriedLine, spotNewFileKeepsLine, spotOwnOffset, spotNoFileYet, spotRootRead, spotRootNotTranslationUnit, spotRootCutShort, spotNodeRead, spotNodeNotObject, spotNodeChildrenNotListed, spotFunctionRecord, spotFirstDeclaration, spotImplicitLeftOut, spotNoName, spotBadEarlier, spotNoStart };
+return { fileBefore, lastFile, lineBefore, lastLine, readPlaces, rootVerdict, nodeVerdict, functionVerdict, samplePlaces, spotFirstLine, spotSecondOffset, spotThirdOffset, spotCarriedFile, spotCarriedLine, spotNewFileKeepsLine, spotOwnOffset, spotNoFileYet, spotRootRead, spotRootNotTranslationUnit, spotRootCutShort, spotNodeRead, spotNodeNotObject, spotNodeChildrenNotListed, spotFunctionRecord, spotFirstDeclaration, spotImplicitLeftOut, spotNoName, spotBadEarlier, spotEarlierNoStart, spotNoStart };
 })();
 
 // readers/clang-ast.ts

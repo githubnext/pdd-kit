@@ -82,12 +82,42 @@ method samplePlaces  returns (res : Array PrintedPlace)
   do
     return Pure.samplePlaces
 
-method spotCarriedFile  returns (res : String)
-  ensures ensures_1: (res = "a.c" : Prop)
+method spotFirstLine  returns (res : Int)
+  ensures ensures_1: (res = 3 : Prop)
   do
     let _t1 ← samplePlaces
     let _t0 ← readPlaces _t1
     let mut read : Array ReadPlace := _t0
+    if read.size ≠ 4 then
+      return 0
+    return (read[0]!).line
+
+method spotSecondOffset  returns (res : Int)
+  ensures ensures_1: (res = 20 : Prop)
+  do
+    let _t3 ← samplePlaces
+    let _t2 ← readPlaces _t3
+    let mut read : Array ReadPlace := _t2
+    if read.size ≠ 4 then
+      return 0
+    return (read[1]!).offset
+
+method spotThirdOffset  returns (res : Int)
+  ensures ensures_1: (res = 30 : Prop)
+  do
+    let _t5 ← samplePlaces
+    let _t4 ← readPlaces _t5
+    let mut read : Array ReadPlace := _t4
+    if read.size ≠ 4 then
+      return 0
+    return (read[2]!).offset
+
+method spotCarriedFile  returns (res : String)
+  ensures ensures_1: (res = "a.c" : Prop)
+  do
+    let _t7 ← samplePlaces
+    let _t6 ← readPlaces _t7
+    let mut read : Array ReadPlace := _t6
     if read.size ≠ 4 then
       return ""
     return (read[1]!).file
@@ -95,9 +125,9 @@ method spotCarriedFile  returns (res : String)
 method spotCarriedLine  returns (res : Int)
   ensures ensures_1: (res = 5 : Prop)
   do
-    let _t3 ← samplePlaces
-    let _t2 ← readPlaces _t3
-    let mut read : Array ReadPlace := _t2
+    let _t9 ← samplePlaces
+    let _t8 ← readPlaces _t9
+    let mut read : Array ReadPlace := _t8
     if read.size ≠ 4 then
       return 0
     return (read[2]!).line
@@ -105,9 +135,9 @@ method spotCarriedLine  returns (res : Int)
 method spotNewFileKeepsLine  returns (res : Int)
   ensures ensures_1: (res = 5 : Prop)
   do
-    let _t5 ← samplePlaces
-    let _t4 ← readPlaces _t5
-    let mut read : Array ReadPlace := _t4
+    let _t11 ← samplePlaces
+    let _t10 ← readPlaces _t11
+    let mut read : Array ReadPlace := _t10
     if read.size ≠ 4 then
       return 0
     return (read[3]!).line
@@ -115,9 +145,9 @@ method spotNewFileKeepsLine  returns (res : Int)
 method spotOwnOffset  returns (res : Int)
   ensures ensures_1: (res = 40 : Prop)
   do
-    let _t7 ← samplePlaces
-    let _t6 ← readPlaces _t7
-    let mut read : Array ReadPlace := _t6
+    let _t13 ← samplePlaces
+    let _t12 ← readPlaces _t13
+    let mut read : Array ReadPlace := _t12
     if read.size ≠ 4 then
       return 0
     return (read[3]!).offset
@@ -125,8 +155,8 @@ method spotOwnOffset  returns (res : Int)
 method spotNoFileYet  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
-    let _t8 ← readPlaces #[{ fileGiven := false, file := "", lineGiven := true, line := 1, offset := 0 }]
-    let mut read : Array ReadPlace := _t8
+    let _t14 ← readPlaces #[{ fileGiven := false, file := "", lineGiven := true, line := 1, offset := 0 }]
+    let mut read : Array ReadPlace := _t14
     if read.size ≠ 1 then
       return true
     return (read[0]!).known
@@ -185,6 +215,11 @@ method spotBadEarlier  returns (res : String)
   ensures ensures_1: (res = "bad-earlier" : Prop)
   do
     return Pure.spotBadEarlier
+
+method spotEarlierNoStart  returns (res : String)
+  ensures ensures_1: (res = "no-start" : Prop)
+  do
+    return Pure.spotEarlierNoStart
 
 method spotNoStart  returns (res : String)
   ensures ensures_1: (res = "no-start" : Prop)

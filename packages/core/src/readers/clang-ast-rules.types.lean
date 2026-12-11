@@ -129,6 +129,9 @@ def spotNoName  : String :=
 def spotBadEarlier  : String :=
   functionVerdict false true true true false true
 
+def spotEarlierNoStart  : String :=
+  functionVerdict false true true true true false
+
 def spotNoStart  : String :=
   functionVerdict false true true false false false
 

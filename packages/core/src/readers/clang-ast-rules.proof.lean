@@ -127,3 +127,25 @@ prove_correct spotBadEarlier by
 prove_correct spotNoStart by
   velvet_vcgen [spotNoStart] with (expose_names; try finish)
   simp [Pure.spotNoStart, Pure.functionVerdict]
+
+prove_correct spotFirstLine by
+  velvet_vcgen [spotFirstLine] with (expose_names; try finish)
+  · exact absurd (by rw [ensures_1_1, ensures_1]; rfl) if_cond
+  · rw [(ensures_3 0 (by rw [ensures_1]; decide)).2, ensures_1]
+    simp (config := { decide := true }) [Pure.samplePlaces, Pure.lastLine]
+
+prove_correct spotSecondOffset by
+  velvet_vcgen [spotSecondOffset] with (expose_names; try finish)
+  · exact absurd (by rw [ensures_1_1, ensures_1]; rfl) if_cond
+  · rw [(ensures_2 1 (by rw [ensures_1]; decide)).2, ensures_1]
+    simp (config := { decide := true })
+
+prove_correct spotThirdOffset by
+  velvet_vcgen [spotThirdOffset] with (expose_names; try finish)
+  · exact absurd (by rw [ensures_1_1, ensures_1]; rfl) if_cond
+  · rw [(ensures_2 2 (by rw [ensures_1]; decide)).2, ensures_1]
+    simp (config := { decide := true })
+
+prove_correct spotEarlierNoStart by
+  velvet_vcgen [spotEarlierNoStart] with (expose_names; try finish)
+  simp [Pure.spotEarlierNoStart, Pure.functionVerdict]

@@ -159,6 +159,30 @@ export function samplePlaces(): PrintedPlace[] {
   ];
 }
 
+// pdd_spot: the first place is on the line it printed.
+//@ ensures \result === 3
+export function spotFirstLine(): number {
+  const read = readPlaces(samplePlaces());
+  if (read.length !== 4) return 0;
+  return read[0]!.line;
+}
+
+// pdd_spot: a place that prints nothing keeps its own offset.
+//@ ensures \result === 20
+export function spotSecondOffset(): number {
+  const read = readPlaces(samplePlaces());
+  if (read.length !== 4) return 0;
+  return read[1]!.offset;
+}
+
+// pdd_spot: a place that prints a line alone keeps its own offset.
+//@ ensures \result === 30
+export function spotThirdOffset(): number {
+  const read = readPlaces(samplePlaces());
+  if (read.length !== 4) return 0;
+  return read[2]!.offset;
+}
+
 // pdd_spot: a place that prints no file is in the file printed before it.
 //@ ensures \result === "a.c"
 export function spotCarriedFile(): string {
@@ -263,6 +287,12 @@ export function spotNoName(): string {
 //@ ensures \result === "bad-earlier"
 export function spotBadEarlier(): string {
   return functionVerdict(false, true, true, true, false, true);
+}
+
+// pdd_spot: a function with an earlier declaration but no start in a file is unread for its start.
+//@ ensures \result === "no-start"
+export function spotEarlierNoStart(): string {
+  return functionVerdict(false, true, true, true, true, false);
 }
 
 // pdd_spot: a function that starts at no place in a file is unread.

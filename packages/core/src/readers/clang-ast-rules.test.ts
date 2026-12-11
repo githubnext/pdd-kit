@@ -2,6 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  spotEarlierNoStart,
+  spotFirstLine,
+  spotSecondOffset,
+  spotThirdOffset,
   spotBadEarlier,
   spotCarriedFile,
   spotCarriedLine,
@@ -100,3 +104,7 @@ test("spotImplicitLeftOut", () => assert.equal(spotImplicitLeftOut(), "left-out"
 test("spotNoName", () => assert.equal(spotNoName(), "no-id-or-name"));
 test("spotBadEarlier", () => assert.equal(spotBadEarlier(), "bad-earlier"));
 test("spotNoStart", () => assert.equal(spotNoStart(), "no-start"));
+test("spotFirstLine", () => assert.equal(spotFirstLine(), 3));
+test("spotSecondOffset", () => assert.equal(spotSecondOffset(), 20));
+test("spotThirdOffset", () => assert.equal(spotThirdOffset(), 30));
+test("spotEarlierNoStart", () => assert.equal(spotEarlierNoStart(), "no-start"));
