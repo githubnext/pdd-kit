@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { runProcess, shellQuote } from "../../workflows/lib/processes.ts";
+import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { lakeBuildWithoutSorry } from "../lean-kit/build.ts";
 import { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines } from "../lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../lean-kit/pins.ts";
@@ -10,6 +11,7 @@ import { posixSh } from "../sh.ts";
 import { sh } from "../../shell-lines.ts";
 import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Translator, Unit } from "../types.ts";
 import { lscInstallLines, lscPin, pinnedLsc, pinnedLscLines } from "./lsc.ts";
+import { faithfulClauseProblemsIn } from "./faithful.ts";
 import { lemmascriptSupports } from "./support.ts";
 import { lemmascriptTerms } from "./terms.ts";
 import { lemmascriptTools } from "./tools.ts";
@@ -210,7 +212,8 @@ const listTracked = String.raw`const cp = require("node:child_process"); const m
  * text, or else the file's name without a final `.ts` (so `x.mts` keeps its extension, as lsc names it), and fails
  * when it can't read the file, which may hold a directive;
  * `lean_unit <x.def.lean>` prints the one `.ts`, `.mts` or `.cts` file git tracks in its folder (a dot-prefixed one
- * included) whose `lean_base` is `x`, nothing when none is, and fails, naming both, when two are. Each reads a path
+ * included) whose `lean_base` is `x`, and fails, naming the `.def.lean`, when none is, and naming both when two are, so
+ * no committed unit is left out of a step that pairs them. Each reads a path
  * that starts with `-` as `./<path>`, so no command takes it for an option. It lists them with
  * `listTracked`, so each path stays whole and the folder matches literally, and fails when that list can't be read whole.
  * `lean_defs` lists every committed `.def.lean` the same way.
@@ -237,7 +240,8 @@ export const leanBaseFunctions = [
   `      [ -z "$lean_found" ] || { printf '%s\\n' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }`,
   '      lean_found="$lean_ts"',
   "    done",
-  `    [ -z "$lean_found" ] || printf '%s\\n' "$lean_found"`,
+  `    [ -n "$lean_found" ] || { printf '%s\\n' "$1: no TypeScript file git tracks beside it is named for it (by its //@ lean-module name, else by its file name without .ts), so its unit can't be checked: commit its source, or remove it" >&2; exit 1; }`,
+  `    printf '%s\\n' "$lean_found"`,
   "  }",
   "}",
   "lean_defs() {",
@@ -374,6 +378,42 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
 }
 
 /**
+ * The step of LemmaScript's check that pdd-kit runs after its line: the clause check, then the refuted SPOTs
+ * (refutedSpotsStep). The clause check reads the `//@` clauses of each unit file, the files a spec mutant changes, as
+ * CI's clause check reads them (faithfulClauseProblemsIn: the pinned lsc's typed IR, run in the file's folder), and the
+ * faithful subset must admit every read. Lean reads an element read past an array's end as the type's default, so a
+ * spec mutant that loosens the bound before a read can still prove and pass the line; the clause check refuses it, and
+ * the step exits 1, as a check that judged the mutant does, before any refuted SPOT runs. A file whose clauses can't be
+ * read exits 125, as a check that can't test what it was given does. A run the signal stops ends the step with it.
+ */
+function checkStep(unit: Pick<Unit, "source" | "files">): CheckStep {
+  const files = unitFiles(unit);
+  const spots = refutedSpotsStep(unit);
+  return {
+    describe: `the //@ clauses of each unit file, read with the pinned lsc as CI's clause check reads them, which the faithful subset must admit; then ${spots.describe}`,
+    run: async (root, env, signal, onLeftRunning) => {
+      const lines: string[] = [];
+      let refused = false;
+      let unread = false;
+      for (const file of [...new Set(files.map(file => resolve(root, file)))]) {
+        const problems = await faithfulClauseProblemsIn(file, dirname(file), undefined, signal);
+        signal.throwIfAborted();
+        const shown = pathFrom(root, file);
+        for (const problem of problems) {
+          if (problem.unread) unread = true;
+          else refused = true;
+          lines.push(problem.unread ? `PROBLEM    ${shown}  ${problem.detail}` : `UNFAITHFUL ${shown}${problem.line === undefined ? "" : `:${problem.line}`}  ${problem.detail}`);
+        }
+      }
+      const output = lines.map(line => `${line}\n`).join("");
+      if (refused || unread) return { exitCode: refused ? 1 : 125, output };
+      const checked = await spots.run(root, env, signal, onLeftRunning);
+      return { exitCode: checked.exitCode, output: `${output}${checked.output}` };
+    },
+  };
+}
+
+/**
  * The step of LemmaScript's check that pdd-kit runs after its line, in the project at `root`: each refuted SPOT of the
  * test files the line built (each unit file, and the `.test.ts` beside it), with its `//@ skip` off, which Lean must not
  * prove, checked as the trust account checks it (refuteSpots). Every refuted SPOT Lean doesn't prove passes; one it
@@ -430,7 +470,7 @@ const regenerate: Command = {
     'for generated in $lean_all; do',
     '  IFS="$lean_ifs"; set +f',
     '  source="$(lean_unit "$generated")"',
-    '  [ -z "$source" ] || [ ! -f "$source" ] || lsc gen --backend=lean "$source"',
+    '  lsc gen --backend=lean "$source"',
     "done",
     'IFS="$lean_ifs"; set +f',
     "git diff --exit-code -- '*.types.lean' '*.def.lean'",
@@ -445,12 +485,12 @@ const buildStrict: Command = {
     ...leanBaseFunctions,
     "top=\"$(pwd)\"",
     "status=0",
-    // Each unit's TypeScript file, found here, in this shell, so a .def.lean two files are named for stops the step, and
-    // kept whole as a positional parameter.
+    // Each unit's TypeScript file, found here, in this shell, so a .def.lean no file or two files are named for stops the
+    // step, and kept whole as a positional parameter.
     'lean_all="$(lean_defs)"',
     "set --",
     'IFS="$lean_nl"; set -f',
-    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; [ -z "$f" ] || set -- "$@" "$f"; done',
+    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; set -- "$@" "$f"; done',
     'IFS="$lean_ifs"; set +f',
     'lean_pkgs="$(for f in "$@"; do lake_package "$f"; done | sort -u)"',
     'IFS="$lean_nl"; set -f',
@@ -482,7 +522,7 @@ const trustGateStep: Command = {
     'lean_all="$(lean_defs)"',
     "set --",
     'IFS="$lean_nl"; set -f',
-    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; [ -z "$f" ] || [ ! -f "$f" ] || set -- "$@" "$f"; done',
+    'for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; set -- "$@" "$f"; done',
     'IFS="$lean_ifs"; set +f',
     `for f in "$@"; do (${['cd "$(lake_package "$f")"', ...pinnedLeanPackageLines()].join("\n")}\n); done`,
     `[ "$#" = 0 ] || node ${trustGateFolder}/${trustGateFile} lemmascript --audit ${trustGateFolder}/${auditProgramFile} "$@"`,
@@ -520,7 +560,7 @@ export const lemmascript = {
   ensureTool: (_cwd, signal) => pinnedLsc(signal),
   setup: { pins, layout: lemmascriptLayout, install: [lscInstall, elan, toolchain, checkouts], ready },
   translators: [lsc],
-  commands: { check: unit => generateAndBuild(unit, false), checkStep: unit => refutedSpotsStep(unit), prove: unit => generateAndBuild(unit, true) },
+  commands: { check: unit => generateAndBuild(unit, false), checkStep: unit => checkStep(unit), prove: unit => generateAndBuild(unit, true) },
   ci: {
     install: [
       { name: "Install the pinned lemmascript npm package into pdd-kit's tools folder", run: lscInstall, cacheKey: [lscPin.version] },

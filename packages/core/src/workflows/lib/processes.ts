@@ -2,6 +2,7 @@ import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { commandProgram, notOnPath, spawnProgram, type ResolvedProgram } from "../../program-launch.ts";
 import { killProcessTree, signalProcessGroup, stopChildProcessGroup } from "../../process-group.ts";
+import { processFailure as processFailureOf, stderrExcerpt, truncationNote as truncationNoteOf } from "./process-result-rules.ts";
 
 export { shellQuote } from "../../shell-lines.ts";
 
@@ -24,8 +25,8 @@ export type ProcessResult = {
   stderr_truncated?: true;
   error?: string;
   /**
-   * Set when the command was stopped but what its job held may still run: on Windows, why its job didn't end them. A
-   * process the command started before its job held it is never counted here ({@link runProcess}).
+   * Set when the command was stopped but what its job held may still run: on Windows, why its job didn't end them, what
+   * the command started before its job held it among them ({@link runProcess}).
    */
   left_running?: string;
 };
@@ -88,8 +89,9 @@ const loadJobs = () => jobsLoaded ??= loadNativeBinding().then(binding => bindin
  * as {@link killProcessTree} ends it: what its processes started in process groups of their own too.
  * Windows has no process group: there the command is put in a job object of its own just after it starts, while Node
  * still holds its process, unless its `gate` puts it in its owner's job. The job holds what the command starts from then
- * on. Node can't start a process suspended, so a process the command starts in the moment before, and one its job lets
- * go of, isn't held: a timeout or abort doesn't end it, and `left_running` doesn't count it.
+ * on, and what it started in the moment before: Node runs the command first in a job of Node's own, which lets go of
+ * what the command starts, so the native module finds those by their parent links and puts them in the command's job
+ * too, and a timeout or abort ends them with it.
  * A timeout resolves with `timed_out`; an abort rejects with the signal's reason. Once the command itself has exited,
  * its output is read for at most a short grace period, so a descendant that left the group and kept stdout open can't
  * hold the call past the command's end or its timeout. Stdout past `maxStdoutBytes` is drained and dropped, and the
@@ -346,24 +348,14 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
 
 /** What of a command's output was cut, in plain words, or undefined when all of it was kept. */
 export function truncationNote(result: ProcessResult): string | undefined {
-  const cut = [
-    ...(result.stdout_truncated ? ["its stdout was cut short"] : []),
-    ...(result.stderr_truncated ? [`only the last ${stderrKept} characters of its stderr were kept`] : []),
-  ];
-  return cut.length ? cut.join(" and ") : undefined;
+  return truncationNoteOf(result.stdout_truncated === true, result.stderr_truncated === true, stderrKept) || undefined;
 }
 
 /** The plain reason a command failed, or undefined when it exited 0 with all its output kept. */
 export function processFailure(result: ProcessResult, timeoutMs?: number): string | undefined {
-  if (result.error) return `could not start: ${result.error}`;
-  if (result.timed_out) return `timed out after ${timeoutMs} ms${result.left_running ? `, and ${result.left_running}` : ""}`;
-  if (result.exit_code !== 0) {
-    const stderr = result.stderr.trim();
-    const shown = stderr.length > 500 || result.stderr_truncated ? ` (stderr cut to its last ${Math.min(stderr.length, 500)} characters)` : "";
-    return `exited ${result.exit_code ?? "by signal"}${stderr ? `${shown}: ${stderr.slice(-500)}` : ""}`;
-  }
-  if (result.stdout_truncated) return "printed more output than is kept, so its output was cut short";
-  return undefined;
+  const failed = result.exit_code !== 0;
+  const excerpt = failed ? stderrExcerpt(result.stderr.trim(), result.stderr_truncated === true) : "";
+  return processFailureOf(result.error || "", result.timed_out, `${timeoutMs}`, result.left_running || "", failed, `${result.exit_code ?? "by signal"}`, excerpt, result.stdout_truncated === true) || undefined;
 }
 
 /** The last `length` characters of `text`, where a failing command says why. */
