@@ -9,7 +9,8 @@
 # Rows:
 #   fstar/<release>  pulse-c's F*: F*'s own release, checked against pdd-kit's pins and repackaged (build-release.sh).
 #   fstar/<commit>   pal-csharp's F*: built from source at the pinned merge (build-source.sh). Not on win32 yet.
-# F* uses no other tool, so ZIPS is unused, and it has no platform-independent row, so PLATFORM=any stages nothing.
+# F* uses no other tool, so ZIPS is unused, and it has no platform-independent row. PLATFORM=any stages GMP's source,
+# which the release carries unchanged because the Windows and macOS archives bundle GMP, under the LGPL.
 #
 # A fetch phase downloads and checks every input; the stage phase that follows reads only those, with no network (on
 # Linux in a network namespace of its own). The fetch phase also installs what the runner must provide to build from
@@ -21,7 +22,18 @@ set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
-[ "$PLATFORM" != any ] || { echo "F* has no platform-independent archive; nothing to stage for 'any'"; exit 0; }
+if [ "$PLATFORM" = any ]; then
+	mkdir -p "$OUT"
+	eval "$(node "$here/pins.mjs" sources)"
+	. "$here/lib.sh"
+	while read -r file url sha256 mirror; do
+		download_from "$OUT/$file.part" "$url" "$mirror"
+		found="$(node "$here/sha256.mjs" file "$OUT/$file.part")"
+		[ "$found" = "$sha256" ] || { echo "$url has SHA-256 $found, not the pinned $sha256" >&2; rm -f "$OUT/$file.part"; exit 1; }
+		mv "$OUT/$file.part" "$OUT/$file"
+	done <<<"$sources"
+	exit 0
+fi
 
 rows="${ROW:-release source}"
 case "$PLATFORM" in win32-*) [ "${ROW:-}" = source ] || rows="release" ;; esac
@@ -45,7 +57,16 @@ if [ "${FSTAR_PHASE:-fetch}" = fetch ]; then
 			darwin-*)
 				missing=""
 				for formula in bash gnu-getopt coreutils gnu-sed make gmp zstd pkg-config; do brew list --versions "$formula" >/dev/null 2>&1 || missing="$missing $formula"; done
-				if [ -n "$missing" ]; then echo "installing the build environment:$missing"; brew install $missing >/dev/null; fi
+				# Homebrew builds no packages of some formulae's newest versions for Intel macOS 26, which it supports at Tier 3:
+				# what it couldn't pour is built from source.
+				if [ -n "$missing" ]; then
+					echo "installing the build environment:$missing"
+					if ! brew install $missing >/dev/null; then
+						unpoured=""
+						for formula in $missing; do brew list --versions "$formula" >/dev/null 2>&1 || unpoured="$unpoured $formula"; done
+						if [ -n "$unpoured" ]; then echo "building from source what Homebrew has no package of for this Mac:$unpoured"; brew install --build-from-source $unpoured >/dev/null; fi
+					fi
+				fi
 				for formula in make coreutils gnu-sed; do PATH="$(brew --prefix "$formula")/libexec/gnubin:$PATH"; done
 				export PATH="$(brew --prefix gnu-getopt)/bin:$PATH"
 				;;

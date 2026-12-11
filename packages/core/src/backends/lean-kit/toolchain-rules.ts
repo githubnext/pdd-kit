@@ -51,7 +51,7 @@ export function keptVariables(uppers: string[]): boolean[] {
  */
 export function pathIndex(uppers: string[]): number {
   // The PATH rule picks the first variable named PATH in any case, the one whose value a Lean process keeps after the toolchain's bin, and none when the environment has none
-  //@ ensures \result <= uppers.length
+  //@ ensures 0 <= \result && \result <= uppers.length
   //@ ensures \result < uppers.length ==> uppers[\result] === "PATH"
   //@ ensures forall(k: nat, k < \result ==> uppers[k] !== "PATH")
   //@ type at nat
@@ -159,7 +159,7 @@ function digitsEnd(s: string, p: number): number {
  * {@link releaseNumberOf} decides it with loops.
  */
 //@ pure
-function isReleaseNumber(t: string): boolean {
+export function isReleaseNumber(t: string): boolean {
   // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
   //@ ensures \result <==> exists(p: nat, exists(q: nat, exists(r: nat, 0 < p && p + 1 < q && q + 1 < r && r <= t.length && forall(k: nat, k < p ==> isDigit(t.slice(k, k + 1))) && t.slice(p, p + 1) === "." && forall(k: nat, p < k && k < q ==> isDigit(t.slice(k, k + 1))) && t.slice(q, q + 1) === "." && forall(k: nat, q < k && k < r ==> isDigit(t.slice(k, k + 1))) && (r === t.length || (t.slice(r, r + 3) === "-rc" && r + 3 < t.length && forall(k: nat, r + 3 <= k && k < t.length ==> isDigit(t.slice(k, k + 1))))))))
   const major = digitsEnd(t, 0);

@@ -26,6 +26,7 @@ import { registry } from "../packages/core/src/backends/registry.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
 import { dotnetSdkHome } from "../packages/core/src/backends/pulse-csharp/dotnet.ts";
 import type { Setup } from "../packages/core/src/backends/types.ts";
+import { printedPath } from "../packages/core/src/workflows/lib/printed-path.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -140,7 +141,7 @@ export interface Cell {
   realTests?: { file: string; names: string; env(project: string): Record<string, string>; path?(env: NodeJS.ProcessEnv): string[] };
 }
 
-/** pdd-kit's tool env lines, which put the pinned Verus and the pdd-kit command on PATH, as a person's session loads them. */
+/** pdd-kit's tool env lines, which put the pinned Verus, the pinned lsc and the pdd-kit command on PATH, as a person's session loads them. */
 const toolEnv = `eval "$('${process.execPath.replaceAll("\\", "/")}' '${join(root, "bin", "pdd-kit.mjs").replaceAll("\\", "/")}' tool env --shell sh)"`;
 
 const verusCrate = (claim: string, ensures: string) => [
@@ -224,7 +225,8 @@ export const cells: Readonly<Record<string, Cell>> = {
       "src/pddwrong.ts": clamp("wrong", "\\result > hi"),
       "src/pddwrong.proof.lean": clampProof("pddwrong", "wrong"),
     },
-    after: ["cp .pdd-kit/vendor/LemmaScript/lean-toolchain lean-toolchain", "lsc gen --backend=lean src/pddclamp.ts"],
+    // lsc as an agent's session runs it: pdd-kit tool env puts the pinned one in pdd-kit's tools folder on PATH.
+    after: ["cp .pdd-kit/vendor/LemmaScript/lean-toolchain lean-toolchain", `${toolEnv} && lsc gen --backend=lean src/pddclamp.ts`],
     proved: ["src/pddclamp.ts"],
     refuted: { files: ["src/pddwrong.ts"], says: /error: src\/pddwrong\.proof\.lean:\d+:\d+: `finish` failed/ },
     realTests: {
@@ -312,7 +314,7 @@ async function main(args: readonly string[]): Promise<number> {
   if (phase === "install") {
     await mkdir(project, { recursive: true });
     const init = await sh("git init -q", project, process.env);
-    if (init.code !== 0) throw new Error(`git init exited ${init.code} in ${project}`);
+    if (init.code !== 0) throw new Error(`git init exited ${init.code} in ${printedPath(project)}`);
     const outcome = await install(backend, project, layOutFor(cell, project));
     await writeFile(stateFile(project), `${JSON.stringify(outcome, null, 2)}\n`);
     await summary(`**${where}** install: ${outcome.state.toUpperCase()}: ${outcome.reason}`);

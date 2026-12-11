@@ -4,7 +4,7 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -1999,6 +1999,53 @@ test("LemmaScript: a file named through a link in the project has its //@ verify
   assert.match(twice.text, /^PROBLEM {4}src\/a\.ts is named twice, as .* and .*: name each file once, since each name is read as a module of its own$/m, twice.text);
 });
 
+test("LemmaScript: a //@ verify file whose folder is reached through a link in the project gets no copy, which the link would put where it leads", { skip: needsLinks }, async t => {
+  const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "" });
+  const outside = temporary("pdd-kit-trust-gate-outside-");
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, "a.ts"), "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n");
+  for (const lean of ["a.def.lean", "a.spec.lean", "a.proof.lean"]) await writeFile(join(outside, lean), "");
+  await symlink(outside, join(root, "src"), process.platform === "win32" ? "junction" : "dir");
+  const fake = fakeRun({ extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { a: provedAudit("a", "checked") } });
+  const copies: string[][] = [];
+  const run: Run = async (argv, cwd, env) => {
+    const [tool, , file] = asLsc(argv);
+    if (tool === "lsc" && /(^|[\\/])\.pdd-kit-noverify-[0-9a-f]{16}\.ts$/.test(file ?? "")) copies.push(await readdir(outside));
+    return fake(argv, cwd, env);
+  };
+  const result = await lemmascriptTrust({ files: [join(root, "src", "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
+  assert.equal(result.ok, false, result.text);
+  assert.match(result.text, /^PROBLEM {4}src\/a\.ts has \/\/@ verify, and its copy without it can't be written beside it \(src\/\.pdd-kit-noverify-[0-9a-f]{16}\.ts is reached through the symbolic link src\), so what it leaves out can't be read$/m, result.text);
+  assert.deepEqual(copies, [], "lsc is asked about no copy, which would be in the folder the link leads to");
+  assert.deepEqual((await readdir(outside)).sort(), ["a.def.lean", "a.proof.lean", "a.spec.lean", "a.ts"]);
+});
+
+test("LemmaScript: a refuted SPOT's test file whose folder is reached through a link in the project gets no scratch files, which the link would put where it leads", { skip: needsTypeScript || needsLinks }, async t => {
+  const spots = [
+    "import { clamp } from \"./clamp\";", "//@ lean-module clampspots", "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+  ].join("\n");
+  const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "" });
+  const outside = temporary("pdd-kit-trust-gate-outside-");
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  const placed = {
+    "clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n", "clamp.def.lean": "", "clamp.proof.lean": "",
+    "clamp.test.ts": spots, "clamp.test.def.lean": "", "clampspots.spec.lean": "import «clampspots.types»\n",
+    "clampspots.proof.lean": "import «clampspots.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n",
+  };
+  for (const [name, text] of Object.entries(placed)) await writeFile(join(outside, name), text);
+  await symlink(outside, join(root, "src"), process.platform === "win32" ? "junction" : "dir");
+  const files = ["src/clamp.ts", "src/clamp.test.ts"];
+  const answers = { extract: { "clamp.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { "clamp.test": provedAudit("clamp.test", "inside"), clamp: provedAudit("clamp", "clamp") }, files };
+  const runs: string[][] = [];
+  const result = await lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: (argv, cwd, env) => { runs.push(asLsc(argv)); return fakeRun(answers)(argv, cwd, env); } });
+  assert.equal(result.ok, false, result.text);
+  assert.match(result.text, /^PROBLEM {4}the refuted SPOTs of src\/clamp\.test\.ts can't be checked: its scratch files can't be written beside it: src\/pdd-kit-refute-\d+-[0-9a-f]{12}\.ts is reached through the symbolic link src$/m, result.text);
+  assert.deepEqual(runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen"), [], "lsc writes nothing there either");
+  assert.deepEqual((await readdir(outside)).sort(), Object.keys(placed).sort(), "nothing is written in the folder the link leads to");
+});
+
 test("LemmaScript: a file named through a link to a folder inside the project is read where it really is, so its account is the one it has as created", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "",
@@ -2570,7 +2617,7 @@ test("the bundler gives each module a scope of its own after the modules it impo
   assert.ok(bundle.indexOf("// lib/helper.ts") < bundle.indexOf("// entry.ts"), "a module comes after what it imports");
   assert.match(bundle, /const \{ helper: help, shared \} = module_lib_helper;/);
   assert.match(bundle, /return \{ shared, helper \};/);
-  assert.match(bundle, /\nconst trustGateModule = module_entry;\n$/);
+  assert.match(bundle, /\nconst trustGateModule = module_entry;\nexport \{ trustGateModule \};\n$/);
   assert.throws(() => bundleEmitted(new Map([["entry.js", "import ts from \"typescript\";\n"]]), "entry.js"), /entry\.js imports something trust-gate\.mjs can't carry: import ts from "typescript";/);
   assert.throws(() => bundleEmitted(new Map([["entry.js", "import { a } from \"./missing.js\";\n"]]), "entry.js"), /missing\.js wasn't emitted/);
 });
@@ -2861,26 +2908,45 @@ test("the committed gate's --help prints how to call it for each backend it serv
 });
 
 test("writing the trust gate for the backends in any order serves exactly those backends, carries each body only when one of them needs it and Lean's audit program only with LemmaScript, and --check passes exactly for a backend it serves", async t => {
-  const sequences = (left: readonly GateBackend[]): GateBackend[][] => [[], ...left.flatMap(first => sequences(left.filter(other => other !== first)).map(rest => [first, ...rest]))];
-  const all = sequences(gateBackends).filter(sequence => sequence.length);
-  assert.equal(all.length, 64, "every order of every non-empty set of the four backends");
-  const parsed = new Set<string>();
-  for (const sequence of all) {
-    const folder = join(await project(t, {}), ".github", "pdd-kit");
-    for (const backend of sequence) assert.equal((await writeTrustGate(folder, backend)).exitCode, 0, sequence.join(" "));
-    const served = gateBackends.filter(backend => sequence.includes(backend));
-    const gate = await readFile(join(folder, "trust-gate.mjs"), "utf8");
-    assert.match(gate, new RegExp(`^// pdd-kit trust gate for: ${served.join(", ")}$`, "m"), `${sequence.join(" ")}: the union, never fewer`);
-    assert.equal(/^const kitGate = /m.test(gate), served.some(backend => backend !== "verus"), `${sequence.join(" ")}: the shared body`);
-    assert.equal(/^const verusGate = /m.test(gate), served.includes("verus"), `${sequence.join(" ")}: Verus's body`);
-    assert.equal(existsSync(join(folder, "PddKitAudit.lean")), served.includes("lemmascript"), `${sequence.join(" ")}: the audit program`);
-    for (const backend of gateBackends) assert.equal((await writeTrustGate(folder, backend, true)).exitCode, served.includes(backend) ? 0 : 1, `${sequence.join(" ")}: --check for ${backend}`);
-    if (!parsed.has(served.join())) {
-      parsed.add(served.join());
-      await execFileAsync(process.execPath, ["--check", join(folder, "trust-gate.mjs")]);
+  // What writing a backend's gate leaves in the folder depends only on the folder's files and the backend. So writing each
+  // backend a gate doesn't serve yet into a copy of the folder of each set of backends reached, and finding the same files
+  // for a set however it was reached, shows that every order of every set leaves that set's files, which are then checked
+  // once per set.
+  const filesOf = async (folder: string) => Object.fromEntries(await Promise.all((await readdir(folder)).sort().map(async name => [name, await readFile(join(folder, name), "utf8")])));
+  const folders = new Map<string, string>();
+  const files = new Map<string, Record<string, string>>();
+  const sets: GateBackend[][] = [[]];
+  let writes = 0;
+  for (let at = 0; at < sets.length; at++) {
+    const served = sets[at]!;
+    for (const backend of gateBackends.filter(other => !served.includes(other))) {
+      const folder = join(await project(t, {}), ".github", "pdd-kit");
+      if (served.length) await cp(folders.get(served.join())!, folder, { recursive: true });
+      assert.equal((await writeTrustGate(folder, backend)).exitCode, 0, `${served.join(" ")} then ${backend}`);
+      writes++;
+      const union = gateBackends.filter(other => other === backend || served.includes(other));
+      const written = await filesOf(folder);
+      const known = files.get(union.join());
+      if (known) assert.deepEqual(written, known, `${served.join(" ")} then ${backend}: the files another order left for ${union.join(", ")}`);
+      else {
+        folders.set(union.join(), folder);
+        files.set(union.join(), written);
+        sets.push(union);
+      }
     }
   }
-  assert.equal(parsed.size, 15, "each of the 15 sets parses");
+  assert.equal(writes, 32, "each backend written into the folder of each set that doesn't serve it, the empty one included");
+  assert.equal(sets.length - 1, 15, "every non-empty set of the four backends");
+  for (const served of sets.slice(1)) {
+    const folder = folders.get(served.join())!;
+    const gate = files.get(served.join())!["trust-gate.mjs"]!;
+    assert.match(gate, new RegExp(`^// pdd-kit trust gate for: ${served.join(", ")}$`, "m"), `${served.join(" ")}: the union, never fewer`);
+    assert.equal(/^const kitGate = /m.test(gate), served.some(backend => backend !== "verus"), `${served.join(" ")}: the shared body`);
+    assert.equal(/^const verusGate = /m.test(gate), served.includes("verus"), `${served.join(" ")}: Verus's body`);
+    assert.equal("PddKitAudit.lean" in files.get(served.join())!, served.includes("lemmascript"), `${served.join(" ")}: the audit program`);
+    for (const backend of gateBackends) assert.equal((await writeTrustGate(folder, backend, true)).exitCode, served.includes(backend) ? 0 : 1, `${served.join(" ")}: --check for ${backend}`);
+    await execFileAsync(process.execPath, ["--check", join(folder, "trust-gate.mjs")]);
+  }
 });
 
 test("pdd-kit tool <backend> trust-gate without --dir writes and checks .github/pdd-kit in the repository's top folder, from any folder inside it", async t => {

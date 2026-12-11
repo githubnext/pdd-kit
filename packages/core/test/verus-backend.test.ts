@@ -2,9 +2,10 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, chownSync, constants, existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import fs, { accessSync, chownSync, constants, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { chmod, cp, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -22,7 +23,7 @@ import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
-import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
+import { accountTarget, accountTargetProblem, boundedRun, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "../src/backends/verus/trust.ts";
 import { TrustLedger } from "../src/trust/ledger.ts";
@@ -35,6 +36,13 @@ import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
 import { otherSpellings } from "./support/spellings.ts";
+import { pathFrom } from "../src/workflows/lib/repository-paths.ts";
+
+/** A Verus run's output as a refuted test's run holds it once the ledger has its unread records: whole when it has none. */
+const whole = (text: string) => {
+    const { unread, ...rest } = readVerusRun(text);
+    return { ...rest, complete: unread.length === 0 };
+};
 
 const fixtures = fileURLToPath(new URL("./fixtures/verus-backend/", import.meta.url));
 const repository = fileURLToPath(new URL("..", import.meta.url));
@@ -121,7 +129,7 @@ test("a refuted test's run in a target whose crate's name another target the run
     // The workspace as the system names "/x", since a run's places are read from it: on Windows, on the current drive.
     const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["bin"] }, crate: "counter", workspace: resolve("/x"), shared: true };
     const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: resolve("/x", "src", "main.rs") }];
-    const read = readVerusRun(verusRunOutput({ crate: "counter", target: { name: "counter", kind: ["bin"] }, errors: [{ file: "src/main.rs", line: 3 }] }));
+    const read = whole(verusRunOutput({ crate: "counter", target: { name: "counter", kind: ["bin"] }, errors: [{ file: "src/main.rs", line: 3 }] }));
     assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, { ...at, shared: false }, items).verdict, "rejected");
     assert.match(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).why, /also builds another target of the package whose crate is counter/);
 });
@@ -136,11 +144,16 @@ test("a refuted test with a run whose output the runner cut short isn't refuted,
     const run: RunCommand = async argv => argv.includes("--lib")
         ? { exit_code: 1, stdout: verusRunOutput({ crate: "counter", errors: [{ file: "src/other.rs", line: 1 }] }), stderr: "", timed_out: false, stdout_truncated: true }
         : { exit_code: 1, stdout: verusRunOutput({ crate: "spots", package: "counter", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 3 }] }), stderr: "", timed_out: false };
-    const ran = await refuteRuns(workspace, entry, items, run, workspace);
-    assert.equal(ran.outcome, "unattributed", ran.problems.join("\n"));
-    assert.deepEqual(ran.lines, []);
-    assert.match(ran.problems.join("\n"), /^INCOMPLETE --lib --profile test run of t: the runner cut its output short, so it wasn't read whole$/m);
-    assert.match(ran.problems.join("\n"), /^NOT REFUTED t: Verus rejects it inside the test, but the output of its --lib --profile test run couldn't be read whole/m);
+    const ledger = new TrustLedger();
+    const ran = await refuteRuns(ledger, workspace, entry, items, run, workspace, path => pathFrom(workspace, path));
+    assert.equal(ran.outcome, "unattributed", ran.lines.join("\n"));
+    assert.deepEqual(ran.problems, []);
+    assert.match(ran.lines.join("\n"), /^INCOMPLETE --lib --profile test run of t: the runner cut its output short, so it wasn't read whole$/m);
+    assert.match(ran.lines.join("\n"), /^NOT REFUTED t: Verus rejects it inside the test, but the output of its --lib --profile test run couldn't be read whole/m);
+    // The ledger holds the cut-short run, and no evidence for the test, whose obligation it counts.
+    const verdict = ledger.verdict();
+    assert.equal(verdict.justified, false);
+    assert.match(verdict.lines.join("\n"), /refuted src\/lib\.rs::t/);
 });
 
 // A plain run's standard output holds Verus's documents and plain lines alone: a cargo record there, of any reason, isn't
@@ -183,17 +196,20 @@ test("a refuted test runs first in the target whose root file holds it, and in e
             ? { exit_code: 1, stdout: verusRunOutput({ crate: target, package: "counter", target: { name: target, kind }, errors: [{ file: "tests/beta.rs", line: 3 }] }), stderr: "", timed_out: false }
             : { exit_code: 1, stdout: verusRunOutput({ crate: target, package: "counter", target: { name: target, kind }, errors: [{ file: "src/lib.rs", line: 9 }] }), stderr: "", timed_out: false };
     };
-    const ran = await refuteRuns(workspace, entry, items, run, workspace);
+    const ledger = new TrustLedger();
+    const ran = await refuteRuns(ledger, workspace, entry, items, run, workspace, path => pathFrom(workspace, path));
     assert.deepEqual(calls, ["in_beta beta", "only_in_alpha beta", "only_in_alpha counter", "only_in_alpha alpha"]);
     assert.equal(ran.outcome, "refuted", ran.problems.join("\n"));
     assert.deepEqual(ran.lines, ["refuted    in_beta  (Verus rejects it, as it must)", "refuted    only_in_alpha  (Verus rejects it, as it must)"]);
+    // Each refuted test is an obligation of tests/beta.rs, and Verus's rejection of it its evidence.
+    assert.deepEqual(ledger.verdict(), { lines: ["trust account: justified"], justified: true });
 });
 
 // The runner keeps only so much of a run's output; what it cut short may have held anything, so it is no evidence.
 test("a refuted test's run whose output the runner cut short judges nothing, whatever the part kept holds", () => {
     const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["lib"] }, crate: "counter", workspace: resolve("/x") };
     const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: resolve("/x", "src", "lib.rs") }];
-    const read = readVerusRun(verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 3 }] }));
+    const read = whole(verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 3 }] }));
     assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).verdict, "rejected");
     assert.deepEqual(judgeRefute({ read, truncated: true, exitCode: 1, functions: undefined }, at, items), { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" });
 });
@@ -276,7 +292,7 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         await unattributed(verusRunOutput({ crate: "other", errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /Verus wrote no results for counter/);
         await unattributed(verusRunOutput({ crate: "counter", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /none of them inside the refuted test/);
         await unattributed(verusRunOutput({ crate: "counter", package: "other", errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /none of them inside the refuted test/);
-        await unattributed(`${inside(4)}error: aborting\n`, 1, /its output holds 1 record\(s\) that can't be read, each shown as UNREAD/);
+        await unattributed(`${inside(4)}error: aborting\n`, 1, /its output holds records that can't be read, each shown as UNREAD/);
         // Each record a run holds that can't be read is a line of its own.
         assert.match((await check()).output, /^UNREAD {5}--lib --profile test run of verifies: "error: aborting"$/m);
         await unattributed("", 101, /Verus wrote no results for counter/);
@@ -1804,6 +1820,41 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
         assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, has mode 777, which lets others write in it/);
         await chmod(join(dir, "state"), 0o700);
     }
+    // On Linux, a POSIX access list's entry for another user shows in the mode's group bits, its mask, so the same rule
+    // refuses it: one that may write in a folder on the way, and one that may reach one of the account's own.
+    if (process.platform === "linux" && spawnSync("setfacl", ["--version"]).status === 0) {
+        const acl = (args: string[]) => execFileSync("setfacl", args, { stdio: "pipe" });
+        acl(["-m", "u:65534:rwx", join(dir, "state")]);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, has mode 770, which lets others write in it/);
+        acl(["-b", join(dir, "state")]);
+        acl(["-m", "u:65534:rx", mine]);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .* has mode 750, not 700, so others can reach it/);
+        acl(["-b", mine]);
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    }
+    // On macOS, an access list doesn't show in the mode, so it is read too: an entry that lets everyone make a folder in
+    // one on the way is refused, and a deny entry, as a home folder has, is no problem.
+    if (process.platform === "darwin") {
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_subdirectory", join(dir, "state")], { stdio: "pipe" });
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_subdirectory/);
+        execFileSync("/bin/chmod", ["-N", join(dir, "state")], { stdio: "pipe" });
+        execFileSync("/bin/chmod", ["+a", "group:everyone deny delete", join(dir, "state")], { stdio: "pipe" });
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+        execFileSync("/bin/chmod", ["-N", join(dir, "state")], { stdio: "pipe" });
+        // One of the account's own, where its builds make files and folders, counts what they would inherit too.
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_file,file_inherit,only_inherit", mine], { stdio: "pipe" });
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_file in what is made inside it/);
+        execFileSync("/bin/chmod", ["-N", mine], { stdio: "pipe" });
+        // A folder the account is to make one in counts what that folder would inherit, before it is made.
+        const fresh = join(dir, "fresh");
+        await mkdir(fresh, { mode: 0o700 });
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_subdirectory,directory_inherit,only_inherit", fresh], { stdio: "pipe" });
+        process.env.PDD_KIT_TOOLS_HOME = join(fresh, "state", "tools");
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*fresh, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_subdirectory in what is made inside it/);
+        assert.ok(!existsSync(join(fresh, "state")), "nothing was made in it");
+        process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    }
     // Another checkout of the project has a folder of its own.
     const other = join(dir, "other");
     await mkdir(join(other, ".git"), { recursive: true });
@@ -1854,6 +1905,48 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
     assert.ok(!existsSync(join(project, "packages", "natives", "relative-target")), "nothing is made inside the checkout");
     process.env.CARGO_TARGET_DIR = join("..", "..", "..", "..", "outside-target");
     assert.equal(accountTarget(crates[1]!, {}), join(dir, "outside-target", "pdd-kit-account", checkout), "one outside it is taken from the crate too");
+});
+
+test("a system tool the account asks about a folder that doesn't answer in time is stopped, and says so, never waited on", () => {
+  const ran = boundedRun(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], {}, 300);
+  assert.equal(ran.status, null);
+  assert.match(ran.stderr, /didn't answer within 0\.3 seconds, so it was stopped$/);
+});
+
+// The account read only the folders that weren't there at its first look again: one there then, gone, and made again by
+// the account itself kept the access list it inherited.
+test("on Windows, one of the account's own folders that was there at the first look, gone and made again by the account, is made private and read before anything is made in it", { skip: process.platform !== "win32" && "access lists are Windows'" }, async t => {
+    const dir = realpathSync.native(temporary("pdd-kit-account-again-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const saved = { target: process.env.CARGO_TARGET_DIR, tools: process.env.PDD_KIT_TOOLS_HOME };
+    t.after(() => {
+        for (const [name, value] of [["CARGO_TARGET_DIR", saved.target], ["PDD_KIT_TOOLS_HOME", saved.tools]] as const) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+    });
+    delete process.env.CARGO_TARGET_DIR;
+    process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+    const project = join(dir, "project");
+    await mkdir(join(project, ".git"), { recursive: true });
+    const target = accountTarget(project, {});
+    const plain = `${target}-plain`;
+    // At the account's second look at the -plain folder, after its first look found it, the folder goes, so the account
+    // makes it again, with what it inherits from the folder above.
+    const real = fs.lstatSync;
+    let looks = 0;
+    t.mock.method(fs, "lstatSync", (path: fs.PathLike, options?: fs.StatSyncOptions) => {
+        // The first look, then the look before the folder would be made: the second is when it goes.
+        if (String(path) === plain && options?.bigint !== true && ++looks === 2) rmSync(plain, { recursive: true });
+        return real(path, options as never);
+    });
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    assert.equal(accountTarget(project, {}), target);
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    // Looked at afresh, it is the user's alone: made private when it was made again.
+    assert.equal(accountTargetProblem(project, {}), undefined);
 });
 
 test("forgetting a binary removes every Cargo fingerprint folder that names it, and only those", async t => {

@@ -75,11 +75,15 @@ The workflow sets these environment variables:
 
 For `palcs/`, `build.sh` downloads Microsoft's archive of the .NET SDK that `palcsSdkPin` names. It checks the archive
 by its SHA-256 and SHA-512 before it unpacks it, builds pal-csharp with that SDK alone, and records the archive as a
-build input.
+build input. It downloads the .NET runtime with `palcs/fetch.mjs`, which keeps a download only from an https URL whose
+SHA-256, and SHA-512 when one is pinned, are the pinned ones. Which arguments it takes and which digests are wrong are
+`packages/core/src/backends/pinned-download-rules.ts`'s proved rules. A run that fails leaves no file where it writes.
 
 The script does these things:
 
-- It downloads each upstream input, and stops unless the input's SHA-256, or its Git commit, is the one in code.
+- It downloads each upstream input, and stops unless the input's SHA-256, or its Git commit, is the one in code. When
+  the code gives an input a `mirror`, such as GMP's and libiconv's sources from GNU, it downloads the input from the
+  mirror if the input's own server doesn't answer. The same SHA-256 applies.
 - It builds with no network after that.
 - It stages each tool folder as `$OUT/<archive name without .zip>/`. Each folder holds `pdd-kit-build.json` (the tool,
   version, platform, inputs, and the tools it uses) and `licenses/`.

@@ -18,13 +18,13 @@ import { printedPath } from "../src/workflows/lib/printed-path.ts";
  * `pdd-kit tool verus trust` runs: TypeScript's own compiler emits account.ts and the modules it imports as JavaScript,
  * and this joins them, in the order they import each other, into one module that keeps each in a scope of its own.
  *
- *   node scripts/verus-trust-gate.ts   after a change to src/backends/verus/{account,vir,vir-rules,trust,ascii,ascii-rules,rusttext,rust-text-rules,derive-rules,derives,justify,expand,system,platform-rules}.ts,
+ *   node scripts/verus-trust-gate.ts   after a change to src/backends/verus/{account,vir,vir-rules,trust-list-rules,trust,ascii,ascii-rules,rusttext,rust-text-rules,derive-rules,derives,justify,expand,system,platform-rules}.ts,
  *   src/backends/unzip-rules.ts or src/readers/verus-run.ts
  */
 
 const repository = fileURLToPath(new URL("..", import.meta.url));
 /** The modules in the order each one's imports come before it, each by its path from src/backends/verus. */
-export const verusGateModules = ["../../workflows/lib/printed-path", "../../shell-words", "platform-rules", "system", "../unzip-rules", "rust-text-rules", "rusttext", "derive-rules", "derives", "ascii-rules", "ascii", "vir-rules", "vir", "trust", "attribute-rules", "justify", "expand-rules", "expand", "../../readers/verus-run", "../../trust/ledger-rules", "../../trust/ledger", "../../mcp/protocol-rules", "../../path-rules", "../../workflows/lib/repository-paths", "../link-walk", "../tools-home", "../windows-folder", "../../readers/windows-acl", "account"];
+export const verusGateModules = ["../../workflows/lib/printed-path", "../../shell-words", "platform-rules", "system", "../unzip-rules", "rust-text-rules", "rusttext", "derive-rules", "derives", "ascii-rules", "ascii", "vir-rules", "vir", "trust-list-rules", "trust", "attribute-rules", "justify", "expand-rules", "expand", "../../readers/verus-run", "../../trust/ledger-record-rules", "../../trust/ledger-rules", "../../trust/ledger", "../../mcp/protocol-rules", "../../path-rules", "../../workflows/lib/repository-paths", "../link-walk", "../tools-home", "../windows-folder", "../../readers/windows-acl", "../../readers/macos-acl", "account"];
 
 /** The name the gate gives a module's scope, from its path from src/backends/verus. */
 const moduleVariable = (name: string) => `module_${posix.normalize(posix.join("backends/verus", name)).replace(/[^A-Za-z0-9]/g, "_")}`;
@@ -39,9 +39,9 @@ const nodeVariable = (module: string) => `node_${module.slice("node:".length).re
  * Each module keeps a scope of its own, as it was compiled: its code runs in a function whose result holds its exports,
  * a Node module it imports is imported once as a namespace and read from there, and an import of another module reads
  * that module's result, which must come first. So no module's name can reach another's, and the last module's result,
- * `verusGateModule`, is what the gate calls. Each module is read with TypeScript's parser; an import or export the join can't carry
- * exactly, or a name of the gate's own (`module_…`, `node_…`), stops it, and so does a name one scope of the result
- * declares twice (`refuseRedeclared`).
+ * `verusGateModule`, which the file exports, is what the gate calls. Each module is read with TypeScript's parser; an
+ * import or export the join can't carry exactly, or a name of the gate's own (`module_…`, `node_…`), stops it, and so
+ * does a name one scope of the result declares twice (`refuseRedeclared`).
  */
 export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: readonly string[] = verusGateModules): string {
   const expected = modules.map(name => `${name}.js`);
@@ -152,7 +152,7 @@ export function joinEmitted(emitted: ReadonlyMap<string, string>, modules: reado
   }
   const last = modules[modules.length - 1]!;
   const head = [...nodeModules].sort().map(module => `import * as ${nodeVariable(module)} from "${module}";`).join("\n");
-  const joined = `${head}\n\n${bodies.join("\n")}\nconst verusGateModule = ${moduleVariable(last)};\n`;
+  const joined = `${head}\n\n${bodies.join("\n")}\nconst verusGateModule = ${moduleVariable(last)};\nexport { verusGateModule };\n`;
   refuseRedeclared(joined);
   return joined;
 }
