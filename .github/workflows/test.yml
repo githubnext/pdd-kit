@@ -155,6 +155,32 @@ jobs:
           scripts=(scripts/*.sh)
           if [ ${#scripts[@]} -gt 0 ]; then shellcheck "${scripts[@]}"; fi
 
+      # The tests that read what the pinned lsc carries, its TypeScript compiler, read it here, in pdd-kit's tools folder as
+      # the runner has it (pinnedTools in packages/core/test/support/hermetic.ts): without it they skip, and no runner ran
+      # them. Linux runners only; the proofs job below runs this same step, on Linux too.
+      - &lemmascript-lsc
+        name: 'Install the pinned lemmascript npm package into pdd-kit''s tools folder'
+        if: runner.os == 'Linux'
+        run: |
+          /bin/sh -c 'set -eu
+          path_left="${PATH:-}:"
+          path_kept=
+          while [ -n "$path_left" ]; do
+            path_folder="${path_left%%:*}"
+            path_left="${path_left#*:}"
+            case "$path_folder" in /*) path_kept="${path_kept:+$path_kept:}$path_folder" ;; esac
+          done
+          [ -n "$path_kept" ] || { printf '\''%s\n'\'' "PATH names no absolute folder, so no program can be found outside the folder this runs in: nothing ran" >&2; exit 1; }
+          PATH="$path_kept"
+          export PATH
+          unset path_left path_kept path_folder
+          system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="${pdd_rest%%:*}"; pdd_rest="${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '\''%s\n'\'' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '\''%s\n'\'' "there is no $1 in the system'\''s folders, so it didn'\''t run" >&2; return 127; }; shift; "$pdd_program" "$@"; }
+          lsc_home="$(node -e '\''process.stdout.write(require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19"))'\'')"
+          case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(system_run cygpath -u -- "$lsc_home")" ;; esac
+          mkdir -p -- "$lsc_home"
+          cd -- "$lsc_home"
+          npm install --prefix . --no-save --no-audit --no-fund lemmascript@0.6.19'
+
       # This runner's part of the test files the plan chose, by position in the list. On Windows, the install job runs
       # the Windows installer tests, so they're left out here.
       - name: Test
@@ -611,26 +637,7 @@ jobs:
             if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
             console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
 
-      - name: 'Install the pinned lemmascript npm package into pdd-kit''s tools folder'
-        run: |
-          /bin/sh -c 'set -eu
-          path_left="${PATH:-}:"
-          path_kept=
-          while [ -n "$path_left" ]; do
-            path_folder="${path_left%%:*}"
-            path_left="${path_left#*:}"
-            case "$path_folder" in /*) path_kept="${path_kept:+$path_kept:}$path_folder" ;; esac
-          done
-          [ -n "$path_kept" ] || { printf '\''%s\n'\'' "PATH names no absolute folder, so no program can be found outside the folder this runs in: nothing ran" >&2; exit 1; }
-          PATH="$path_kept"
-          export PATH
-          unset path_left path_kept path_folder
-          system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="${pdd_rest%%:*}"; pdd_rest="${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '\''%s\n'\'' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '\''%s\n'\'' "there is no $1 in the system'\''s folders, so it didn'\''t run" >&2; return 127; }; shift; "$pdd_program" "$@"; }
-          lsc_home="$(node -e '\''process.stdout.write(require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19"))'\'')"
-          case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(system_run cygpath -u -- "$lsc_home")" ;; esac
-          mkdir -p -- "$lsc_home"
-          cd -- "$lsc_home"
-          npm install --prefix . --no-save --no-audit --no-fund lemmascript@0.6.19'
+      - *lemmascript-lsc
 
       - name: 'Install the pinned elan'
         run: |
@@ -798,8 +805,9 @@ jobs:
           node .github/scripts/unit-backends.ts
 
       # A speed-up, not a check: the Lean steps below prove this runner's part of the units a pull request's change
-      # touches, each with every unit in its group; a push, a merge group, or a change to CI, the trust gate, the proof
-      # backends, a Lake package, the dependencies or tsconfig, proves them all. The check above takes every unit.
+      # touches, each with every unit in its group; a push, a merge group, or a change to CI, the trust gate, the trust
+      # ledger, the proof backends, a Lake package, the dependencies or tsconfig, proves them all. The check above takes
+      # every unit.
       - name: Keep this runner's part of the units the change touches
         id: touched
         run: |
@@ -882,7 +890,43 @@ jobs:
           if (!inside(home, morph)) stop("lsc would load ts-morph from " + morph + ", outside the folder");
           process.stdout.write(entry);'\'')" || exit 1
           lsc() { node "$lsc_entry" "$@"; }
-          git ls-files '\''*.def.lean'\'' | while read -r generated; do source="${generated%.def.lean}.ts"; [ ! -f "$source" ] || lsc gen --backend=lean "$source"; done
+          lean_base() {
+            case "$1" in -*) set -- "./$1" ;; esac
+            lean_name="$(grep -a -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' -- "$1" 2>/dev/null)" || [ "$?" -eq 1 ] || { printf '\''%s\n'\'' "$1 can'\''t be read, so the name lsc gives its Lean files is unknown" >&2; return 1; }
+            lean_name="$(printf '\''%s\n'\'' "$lean_name" | head -n 1)"
+            if [ -n "$lean_name" ]; then printf '\''%s/%s\n'\'' "$(dirname "$1")" "${lean_name#//@ lean-module }"; else printf '\''%s\n'\'' "${1%.ts}"; fi
+          }
+          lean_unit() {
+            case "$1" in -*) set -- "./$1" ;; esac
+            lean_want="$(basename "$1" .def.lean)"
+            lean_list="$(node -e '\''const cp = require("node:child_process"); const mode = process.argv[1]; let dir = process.argv[2] === undefined ? "." : process.argv[2]; while (dir.startsWith("./")) dir = dir.slice(2); if (dir === "") dir = "."; const sources = mode === "sources"; const r = cp.spawnSync("git", sources ? ["ls-files", "-z", "--", ":(literal)" + dir] : ["ls-files", "-z"], { maxBuffer: 1 << 30 }); if (r.error || r.status !== 0) { process.stderr.write("git ls-files failed in " + dir + "\n"); process.exit(2); } const out = r.stdout; const prefix = sources && dir !== "." ? dir + "/" : ""; const loose = new TextDecoder("utf-8", { ignoreBOM: true }); const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); const found = []; for (let at = 0; at < out.length;) { const end = out.indexOf(0, at); if (end < 0) { process.stderr.write("git ls-files ended a name without a NUL\n"); process.exit(2); } const raw = out.subarray(at, end); at = end + 1; const seen = loose.decode(raw); const rest = seen.startsWith(prefix) ? seen.slice(prefix.length) : undefined; if (rest === undefined || (sources ? rest.includes("/") || !/[.](ts|mts|cts)$/.test(rest) : !rest.endsWith(".def.lean"))) continue; let name; try { name = utf8.decode(raw); } catch { process.stderr.write("a path git tracks is not UTF-8, so the step cannot name it\n"); process.exit(2); } if (/[\r\n]/.test(name)) { process.stderr.write("a path git tracks has a line break in it, which the step cannot keep whole\n"); process.exit(2); } found.push(name.startsWith("-") || (sources && dir === ".") ? "./" + name : name); } process.stdout.write(found.map(name => name + "\n").join(""));'\'' sources "$(dirname "$1")")" || { printf '\''%s\n'\'' "the sources beside $1 can not be listed whole, so which one it is named for is unknown" >&2; return 1; }
+            printf '\''%s\n'\'' "$lean_list" | {
+              lean_found=
+              while IFS= read -r lean_ts; do
+                [ -n "$lean_ts" ] && [ -f "$lean_ts" ] || continue
+                lean_b="$(lean_base "$lean_ts")" || exit 1
+                [ "${lean_b##*/}" = "$lean_want" ] || continue
+                [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }
+                lean_found="$lean_ts"
+              done
+              [ -n "$lean_found" ] || { printf '\''%s\n'\'' "$1: no TypeScript file git tracks beside it is named for it (by its //@ lean-module name, else by its file name without .ts), so its unit can'\''t be checked: commit its source, or remove it" >&2; exit 1; }
+              printf '\''%s\n'\'' "$lean_found"
+            }
+          }
+          lean_defs() {
+            node -e '\''const cp = require("node:child_process"); const mode = process.argv[1]; let dir = process.argv[2] === undefined ? "." : process.argv[2]; while (dir.startsWith("./")) dir = dir.slice(2); if (dir === "") dir = "."; const sources = mode === "sources"; const r = cp.spawnSync("git", sources ? ["ls-files", "-z", "--", ":(literal)" + dir] : ["ls-files", "-z"], { maxBuffer: 1 << 30 }); if (r.error || r.status !== 0) { process.stderr.write("git ls-files failed in " + dir + "\n"); process.exit(2); } const out = r.stdout; const prefix = sources && dir !== "." ? dir + "/" : ""; const loose = new TextDecoder("utf-8", { ignoreBOM: true }); const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); const found = []; for (let at = 0; at < out.length;) { const end = out.indexOf(0, at); if (end < 0) { process.stderr.write("git ls-files ended a name without a NUL\n"); process.exit(2); } const raw = out.subarray(at, end); at = end + 1; const seen = loose.decode(raw); const rest = seen.startsWith(prefix) ? seen.slice(prefix.length) : undefined; if (rest === undefined || (sources ? rest.includes("/") || !/[.](ts|mts|cts)$/.test(rest) : !rest.endsWith(".def.lean"))) continue; let name; try { name = utf8.decode(raw); } catch { process.stderr.write("a path git tracks is not UTF-8, so the step cannot name it\n"); process.exit(2); } if (/[\r\n]/.test(name)) { process.stderr.write("a path git tracks has a line break in it, which the step cannot keep whole\n"); process.exit(2); } found.push(name.startsWith("-") || (sources && dir === ".") ? "./" + name : name); } process.stdout.write(found.map(name => name + "\n").join(""));'\'' defs || { printf '\''%s\n'\'' "the committed .def.lean files can not be listed whole, so which units there are is unknown" >&2; return 1; }
+          }
+          lean_ifs="$IFS"
+          lean_nl='\''
+          '\''
+          lean_all="$(lean_defs)"
+          IFS="$lean_nl"; set -f
+          for generated in $lean_all; do
+            IFS="$lean_ifs"; set +f
+            source="$(lean_unit "$generated")"
+            lsc gen --backend=lean "$source"
+          done
+          IFS="$lean_ifs"; set +f
           git diff --exit-code -- '\''*.types.lean'\'' '\''*.def.lean'\'''
 
       - name: 'Build every committed unit''s modules in its package''s Lake package'
@@ -934,27 +978,65 @@ jobs:
             if [ ! -e "$dir/lakefile.lean" ] && [ ! -e "$dir/lakefile.toml" ] && { [ -e "$top/verified/lemmascript/lakefile.lean" ] || [ -e "$top/verified/lemmascript/lakefile.toml" ]; }; then dir="$top/verified/lemmascript"; fi
             printf '\''%s\n'\'' "$dir"
           }
+          lean_base() {
+            case "$1" in -*) set -- "./$1" ;; esac
+            lean_name="$(grep -a -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' -- "$1" 2>/dev/null)" || [ "$?" -eq 1 ] || { printf '\''%s\n'\'' "$1 can'\''t be read, so the name lsc gives its Lean files is unknown" >&2; return 1; }
+            lean_name="$(printf '\''%s\n'\'' "$lean_name" | head -n 1)"
+            if [ -n "$lean_name" ]; then printf '\''%s/%s\n'\'' "$(dirname "$1")" "${lean_name#//@ lean-module }"; else printf '\''%s\n'\'' "${1%.ts}"; fi
+          }
+          lean_unit() {
+            case "$1" in -*) set -- "./$1" ;; esac
+            lean_want="$(basename "$1" .def.lean)"
+            lean_list="$(node -e '\''const cp = require("node:child_process"); const mode = process.argv[1]; let dir = process.argv[2] === undefined ? "." : process.argv[2]; while (dir.startsWith("./")) dir = dir.slice(2); if (dir === "") dir = "."; const sources = mode === "sources"; const r = cp.spawnSync("git", sources ? ["ls-files", "-z", "--", ":(literal)" + dir] : ["ls-files", "-z"], { maxBuffer: 1 << 30 }); if (r.error || r.status !== 0) { process.stderr.write("git ls-files failed in " + dir + "\n"); process.exit(2); } const out = r.stdout; const prefix = sources && dir !== "." ? dir + "/" : ""; const loose = new TextDecoder("utf-8", { ignoreBOM: true }); const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); const found = []; for (let at = 0; at < out.length;) { const end = out.indexOf(0, at); if (end < 0) { process.stderr.write("git ls-files ended a name without a NUL\n"); process.exit(2); } const raw = out.subarray(at, end); at = end + 1; const seen = loose.decode(raw); const rest = seen.startsWith(prefix) ? seen.slice(prefix.length) : undefined; if (rest === undefined || (sources ? rest.includes("/") || !/[.](ts|mts|cts)$/.test(rest) : !rest.endsWith(".def.lean"))) continue; let name; try { name = utf8.decode(raw); } catch { process.stderr.write("a path git tracks is not UTF-8, so the step cannot name it\n"); process.exit(2); } if (/[\r\n]/.test(name)) { process.stderr.write("a path git tracks has a line break in it, which the step cannot keep whole\n"); process.exit(2); } found.push(name.startsWith("-") || (sources && dir === ".") ? "./" + name : name); } process.stdout.write(found.map(name => name + "\n").join(""));'\'' sources "$(dirname "$1")")" || { printf '\''%s\n'\'' "the sources beside $1 can not be listed whole, so which one it is named for is unknown" >&2; return 1; }
+            printf '\''%s\n'\'' "$lean_list" | {
+              lean_found=
+              while IFS= read -r lean_ts; do
+                [ -n "$lean_ts" ] && [ -f "$lean_ts" ] || continue
+                lean_b="$(lean_base "$lean_ts")" || exit 1
+                [ "${lean_b##*/}" = "$lean_want" ] || continue
+                [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }
+                lean_found="$lean_ts"
+              done
+              [ -n "$lean_found" ] || { printf '\''%s\n'\'' "$1: no TypeScript file git tracks beside it is named for it (by its //@ lean-module name, else by its file name without .ts), so its unit can'\''t be checked: commit its source, or remove it" >&2; exit 1; }
+              printf '\''%s\n'\'' "$lean_found"
+            }
+          }
+          lean_defs() {
+            node -e '\''const cp = require("node:child_process"); const mode = process.argv[1]; let dir = process.argv[2] === undefined ? "." : process.argv[2]; while (dir.startsWith("./")) dir = dir.slice(2); if (dir === "") dir = "."; const sources = mode === "sources"; const r = cp.spawnSync("git", sources ? ["ls-files", "-z", "--", ":(literal)" + dir] : ["ls-files", "-z"], { maxBuffer: 1 << 30 }); if (r.error || r.status !== 0) { process.stderr.write("git ls-files failed in " + dir + "\n"); process.exit(2); } const out = r.stdout; const prefix = sources && dir !== "." ? dir + "/" : ""; const loose = new TextDecoder("utf-8", { ignoreBOM: true }); const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); const found = []; for (let at = 0; at < out.length;) { const end = out.indexOf(0, at); if (end < 0) { process.stderr.write("git ls-files ended a name without a NUL\n"); process.exit(2); } const raw = out.subarray(at, end); at = end + 1; const seen = loose.decode(raw); const rest = seen.startsWith(prefix) ? seen.slice(prefix.length) : undefined; if (rest === undefined || (sources ? rest.includes("/") || !/[.](ts|mts|cts)$/.test(rest) : !rest.endsWith(".def.lean"))) continue; let name; try { name = utf8.decode(raw); } catch { process.stderr.write("a path git tracks is not UTF-8, so the step cannot name it\n"); process.exit(2); } if (/[\r\n]/.test(name)) { process.stderr.write("a path git tracks has a line break in it, which the step cannot keep whole\n"); process.exit(2); } found.push(name.startsWith("-") || (sources && dir === ".") ? "./" + name : name); } process.stdout.write(found.map(name => name + "\n").join(""));'\'' defs || { printf '\''%s\n'\'' "the committed .def.lean files can not be listed whole, so which units there are is unknown" >&2; return 1; }
+          }
+          lean_ifs="$IFS"
+          lean_nl='\''
+          '\''
           top="$(pwd)"
           status=0
-          for pkg in $(for g in $(git ls-files '\''*.def.lean'\''); do lake_package "${g%.def.lean}.ts"; done | sort -u); do
+          lean_all="$(lean_defs)"
+          set --
+          IFS="$lean_nl"; set -f
+          for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; set -- "$@" "$f"; done
+          IFS="$lean_ifs"; set +f
+          lean_pkgs="$(for f in "$@"; do lake_package "$f"; done | sort -u)"
+          IFS="$lean_nl"; set -f
+          for pkg in $lean_pkgs; do
+            IFS="$lean_ifs"; set +f
             mods=""
-            for g in $(git ls-files '\''*.def.lean'\''); do
-              f="${g%.def.lean}.ts"
+            for f in "$@"; do
               [ "$(lake_package "$f")" = "$pkg" ] || continue
-              b="${f%.*}"
-              for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods +«$(basename "$b").${part}»"; done
+              b="$(lean_base "$f")"
+              for part in types def spec proof; do [ ! -e "$b.$part.lean" ] || mods="$mods$lean_nl+«$(basename "$b").${part}»"; done
             done
             echo "== $pkg"
             ( cd "$pkg"
           named="$(system_run sed -n '\''1s/[[:space:]]*$//p'\'' lean-toolchain 2>/dev/null || :)"
           [ "$named" = leanprover/lean4:v4.34.0 ] || { here="$(pwd | system_run tr -d '\''[:cntrl:]'\'')"; if printf '\''%s\n'\'' "$named" | system_run grep -Eqx '\''leanprover/lean4:v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'\''; then printf '\''%s\n'\'' "$here/lean-toolchain names $named, not leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn'\''t run and downloaded nothing: name leanprover/lean4:v4.34.0 there" >&2; else printf '\''%s\n'\'' "$here/lean-toolchain doesn'\''t name leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn'\''t run and downloaded nothing: name leanprover/lean4:v4.34.0 there" >&2; fi; exit 1; }
-          out="$("$LAKE" build $mods 2>&1)" && status=0 || status=$?
+          IFS="$lean_nl"; set -f; set -- $mods; IFS="$lean_ifs"; set +f
+          out="$("$LAKE" build "$@" 2>&1)" && status=0 || status=$?
           printf "%s\n" "$out"
           [ "$status" -eq 0 ] || exit "$status"
           if printf "%s\n" "$out" | grep -Eq "declaration uses .?sorry"; then echo "a declaration uses sorry" >&2; exit 1; fi
             ) || status=1
             cd "$top"
           done
+          IFS="$lean_ifs"; set +f
           exit "$status"'
 
       # The faithful subset's evidence: Node and the Lean the pinned lsc generates answer the same calls of every family
@@ -1034,8 +1116,40 @@ jobs:
             if [ ! -e "$dir/lakefile.lean" ] && [ ! -e "$dir/lakefile.toml" ] && { [ -e "$top/verified/lemmascript/lakefile.lean" ] || [ -e "$top/verified/lemmascript/lakefile.toml" ]; }; then dir="$top/verified/lemmascript"; fi
             printf '\''%s\n'\'' "$dir"
           }
+          lean_base() {
+            case "$1" in -*) set -- "./$1" ;; esac
+            lean_name="$(grep -a -o -e '\''//@ lean-module [A-Za-z0-9_.-][A-Za-z0-9_.-]*'\'' -- "$1" 2>/dev/null)" || [ "$?" -eq 1 ] || { printf '\''%s\n'\'' "$1 can'\''t be read, so the name lsc gives its Lean files is unknown" >&2; return 1; }
+            lean_name="$(printf '\''%s\n'\'' "$lean_name" | head -n 1)"
+            if [ -n "$lean_name" ]; then printf '\''%s/%s\n'\'' "$(dirname "$1")" "${lean_name#//@ lean-module }"; else printf '\''%s\n'\'' "${1%.ts}"; fi
+          }
+          lean_unit() {
+            case "$1" in -*) set -- "./$1" ;; esac
+            lean_want="$(basename "$1" .def.lean)"
+            lean_list="$(node -e '\''const cp = require("node:child_process"); const mode = process.argv[1]; let dir = process.argv[2] === undefined ? "." : process.argv[2]; while (dir.startsWith("./")) dir = dir.slice(2); if (dir === "") dir = "."; const sources = mode === "sources"; const r = cp.spawnSync("git", sources ? ["ls-files", "-z", "--", ":(literal)" + dir] : ["ls-files", "-z"], { maxBuffer: 1 << 30 }); if (r.error || r.status !== 0) { process.stderr.write("git ls-files failed in " + dir + "\n"); process.exit(2); } const out = r.stdout; const prefix = sources && dir !== "." ? dir + "/" : ""; const loose = new TextDecoder("utf-8", { ignoreBOM: true }); const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); const found = []; for (let at = 0; at < out.length;) { const end = out.indexOf(0, at); if (end < 0) { process.stderr.write("git ls-files ended a name without a NUL\n"); process.exit(2); } const raw = out.subarray(at, end); at = end + 1; const seen = loose.decode(raw); const rest = seen.startsWith(prefix) ? seen.slice(prefix.length) : undefined; if (rest === undefined || (sources ? rest.includes("/") || !/[.](ts|mts|cts)$/.test(rest) : !rest.endsWith(".def.lean"))) continue; let name; try { name = utf8.decode(raw); } catch { process.stderr.write("a path git tracks is not UTF-8, so the step cannot name it\n"); process.exit(2); } if (/[\r\n]/.test(name)) { process.stderr.write("a path git tracks has a line break in it, which the step cannot keep whole\n"); process.exit(2); } found.push(name.startsWith("-") || (sources && dir === ".") ? "./" + name : name); } process.stdout.write(found.map(name => name + "\n").join(""));'\'' sources "$(dirname "$1")")" || { printf '\''%s\n'\'' "the sources beside $1 can not be listed whole, so which one it is named for is unknown" >&2; return 1; }
+            printf '\''%s\n'\'' "$lean_list" | {
+              lean_found=
+              while IFS= read -r lean_ts; do
+                [ -n "$lean_ts" ] && [ -f "$lean_ts" ] || continue
+                lean_b="$(lean_base "$lean_ts")" || exit 1
+                [ "${lean_b##*/}" = "$lean_want" ] || continue
+                [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }
+                lean_found="$lean_ts"
+              done
+              [ -n "$lean_found" ] || { printf '\''%s\n'\'' "$1: no TypeScript file git tracks beside it is named for it (by its //@ lean-module name, else by its file name without .ts), so its unit can'\''t be checked: commit its source, or remove it" >&2; exit 1; }
+              printf '\''%s\n'\'' "$lean_found"
+            }
+          }
+          lean_defs() {
+            node -e '\''const cp = require("node:child_process"); const mode = process.argv[1]; let dir = process.argv[2] === undefined ? "." : process.argv[2]; while (dir.startsWith("./")) dir = dir.slice(2); if (dir === "") dir = "."; const sources = mode === "sources"; const r = cp.spawnSync("git", sources ? ["ls-files", "-z", "--", ":(literal)" + dir] : ["ls-files", "-z"], { maxBuffer: 1 << 30 }); if (r.error || r.status !== 0) { process.stderr.write("git ls-files failed in " + dir + "\n"); process.exit(2); } const out = r.stdout; const prefix = sources && dir !== "." ? dir + "/" : ""; const loose = new TextDecoder("utf-8", { ignoreBOM: true }); const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }); const found = []; for (let at = 0; at < out.length;) { const end = out.indexOf(0, at); if (end < 0) { process.stderr.write("git ls-files ended a name without a NUL\n"); process.exit(2); } const raw = out.subarray(at, end); at = end + 1; const seen = loose.decode(raw); const rest = seen.startsWith(prefix) ? seen.slice(prefix.length) : undefined; if (rest === undefined || (sources ? rest.includes("/") || !/[.](ts|mts|cts)$/.test(rest) : !rest.endsWith(".def.lean"))) continue; let name; try { name = utf8.decode(raw); } catch { process.stderr.write("a path git tracks is not UTF-8, so the step cannot name it\n"); process.exit(2); } if (/[\r\n]/.test(name)) { process.stderr.write("a path git tracks has a line break in it, which the step cannot keep whole\n"); process.exit(2); } found.push(name.startsWith("-") || (sources && dir === ".") ? "./" + name : name); } process.stdout.write(found.map(name => name + "\n").join(""));'\'' defs || { printf '\''%s\n'\'' "the committed .def.lean files can not be listed whole, so which units there are is unknown" >&2; return 1; }
+          }
+          lean_ifs="$IFS"
+          lean_nl='\''
+          '\''
+          lean_all="$(lean_defs)"
           set --
-          for g in $(git ls-files '\''*.def.lean'\''); do f="${g%.def.lean}.ts"; [ ! -f "$f" ] || set -- "$@" "$f"; done
+          IFS="$lean_nl"; set -f
+          for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; set -- "$@" "$f"; done
+          IFS="$lean_ifs"; set +f
           for f in "$@"; do (cd "$(lake_package "$f")"
           named="$(system_run sed -n '\''1s/[[:space:]]*$//p'\'' lean-toolchain 2>/dev/null || :)"
           [ "$named" = leanprover/lean4:v4.34.0 ] || { here="$(pwd | system_run tr -d '\''[:cntrl:]'\'')"; if printf '\''%s\n'\'' "$named" | system_run grep -Eqx '\''leanprover/lean4:v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?'\''; then printf '\''%s\n'\'' "$here/lean-toolchain names $named, not leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn'\''t run and downloaded nothing: name leanprover/lean4:v4.34.0 there" >&2; else printf '\''%s\n'\'' "$here/lean-toolchain doesn'\''t name leanprover/lean4:v4.34.0, the toolchain PDD Kit pins and checks, so elan didn'\''t run and downloaded nothing: name leanprover/lean4:v4.34.0 there" >&2; fi; exit 1; }
@@ -1055,6 +1169,75 @@ jobs:
           RUNNERS: ${{ needs.proofs-lemmascript.result }}
         run: |
           echo "LemmaScript runners: $RUNNERS"
+          [ "$RUNNERS" = success ]
+
+  # Every LemmaScript unit's //@ clauses, as the pinned lsc parses them, are inside the faithful subset or on the pending
+  # list lemmascript-faithful.test.ts holds (pendingClauses), so a unit or a change of the subset that adds a refused clause
+  # read fails here. It reads every unit, as the proofs above do, and needs nothing they make, so it runs beside them. An
+  # lsc info takes about 20 s on a hosted runner, so six runners share the units (about 16 minutes on one).
+  lemmascript-clauses:
+    name: lemmascript clause check (${{ matrix.shard }}/6)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
+
+      # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
+      # the Node it got is still below package.json's engines floor.
+      - name: Check Node.js against engines
+        shell: bash
+        run: |
+          node -e '
+            const floor = require("./package.json").engines.node;
+            const want = /^>=(\d+)\.(\d+)\.(\d+)$/.exec(floor);
+            if (!want) throw new Error(`engines.node is "${floor}", not >=X.Y.Z`);
+            const have = process.versions.node.split(".").map(Number);
+            const order = [0, 1, 2].map(i => Math.sign(have[i] - Number(want[i + 1]))).find(sign => sign !== 0) ?? 0;
+            if (order < 0) { console.error(`Node.js ${process.versions.node} is below engines.node ${floor}`); process.exit(1); }
+            console.log(`Node.js ${process.versions.node} meets engines.node ${floor}`);'
+
+      - *lemmascript-lsc
+
+      - name: Install dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # lsc info per unit, as many at once as the runner has cores.
+      - name: Check every LemmaScript unit's //@ clauses against the faithful subset with the pinned lsc
+        run: node --test --test-name-pattern="clauses are inside the faithful subset" packages/core/test/lemmascript-faithful.test.ts
+        env:
+          PDD_KIT_REAL_LEMMASCRIPT: '1'
+          PDD_KIT_CLAUSE_SHARD: ${{ matrix.shard }}/6
+
+  # Passes only when every clause check runner passes; it runs even when one fails, so it never shows as skipped.
+  lemmascript-clauses-result:
+    name: lemmascript clause check
+    needs: lemmascript-clauses
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check that every clause check runner passed
+        env:
+          RUNNERS: ${{ needs.lemmascript-clauses.result }}
+        run: |
+          echo "clause check runners: $RUNNERS"
           [ "$RUNNERS" = success ]
 
   proofs-verus:

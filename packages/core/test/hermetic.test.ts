@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { home, shortSocketFolder, temporary } from "./support/hermetic.ts";
+import { home, setVariables, shortSocketFolder, temporary, withVariables } from "./support/hermetic.ts";
 
 const hermetic = new URL("./support/hermetic.ts", import.meta.url).href;
 const windows = process.platform === "win32";
@@ -83,8 +83,7 @@ test("a folder from temporary() or shortSocketFolder() is there for the test's a
     "});",
   ].join("\n"));
   // A test runner of its own, not one inside this file's: Node skips a run whose environment says it's inside a test file.
-  const { NODE_TEST_CONTEXT: _, ...env } = process.env;
-  const run = spawnSync(process.execPath, ["--test", "--test-reporter=spec", fixture], { env, encoding: "utf8" });
+  const run = spawnSync(process.execPath, ["--test", "--test-reporter=spec", fixture], { env: { ...process.env, NODE_TEST_CONTEXT: undefined }, encoding: "utf8" });
   assert.match(run.stdout, /after hook sees its folders: true/, run.stdout + run.stderr);
 });
 
@@ -108,6 +107,86 @@ test("shortSocketFolder() holds a Unix socket with an 80-byte name, however long
   await new Promise(closed => server.close(closed));
 });
 
+test("setVariables gives a test's variables back the values they had before it first set them, however often it set them; withVariables once its run settles", async () => {
+  process.env.PDD_KIT_HERMETIC_A = "before";
+  delete process.env.PDD_KIT_HERMETIC_B;
+  const hooks: Array<() => void> = [];
+  const t = { after: (hook: () => void) => void hooks.push(hook) };
+  setVariables(t, { PDD_KIT_HERMETIC_A: "first", PDD_KIT_HERMETIC_B: "set" });
+  setVariables(t, { PDD_KIT_HERMETIC_A: undefined });
+  setVariables(t, { PDD_KIT_HERMETIC_A: "last" });
+  assert.deepEqual([process.env.PDD_KIT_HERMETIC_A, process.env.PDD_KIT_HERMETIC_B], ["last", "set"]);
+  assert.equal(hooks.length, 1, "one hook puts back all of a test's variables");
+  hooks[0]!();
+  assert.deepEqual([process.env.PDD_KIT_HERMETIC_A, "PDD_KIT_HERMETIC_B" in process.env], ["before", false]);
+  await assert.rejects(withVariables({ PDD_KIT_HERMETIC_A: undefined, PDD_KIT_HERMETIC_B: "inside" }, async () => {
+    assert.deepEqual(["PDD_KIT_HERMETIC_A" in process.env, process.env.PDD_KIT_HERMETIC_B], [false, "inside"]);
+    throw new Error("the run failed");
+  }), /the run failed/);
+  assert.deepEqual([process.env.PDD_KIT_HERMETIC_A, "PDD_KIT_HERMETIC_B" in process.env], ["before", false]);
+  delete process.env.PDD_KIT_HERMETIC_A;
+});
+
+test("where the environment reads names in any case, as Windows' does, setVariables saves a variable once however a test spells it, so PATH set as PATH and then as Path ends as it began", () => {
+  const real = process.env;
+  const store: Record<string, string> = { Path: "original" };
+  const named = (key: string | symbol) => typeof key === "string" ? Object.keys(store).find(own => own.toUpperCase() === key.toUpperCase()) ?? key : key;
+  process.env = new Proxy(store, {
+    get: (target, key) => typeof key === "string" ? target[named(key) as string] : undefined,
+    set: (target, key, value) => { target[named(key) as string] = String(value); return true; },
+    deleteProperty: (target, key) => delete target[named(key) as string],
+    has: (target, key) => named(key) in target,
+  }) as NodeJS.ProcessEnv;
+  try {
+    const hooks: Array<() => void> = [];
+    const t = { after: (hook: () => void) => void hooks.push(hook) };
+    setVariables(t, { PATH: "first" });
+    setVariables(t, { Path: "second" });
+    assert.equal(store.Path, "second");
+    hooks[0]!();
+    assert.deepEqual(store, { Path: "original" }, "one variable, back to its value before the test");
+  } finally {
+    process.env = real;
+  }
+});
+
+test("a test file's process gets a home of its own, HOME, USERPROFILE and the XDG folders, that os.homedir() reads too, and keeps the person's rustup and Elan homes and pdd-kit's tools folder", () => {
+  const person = temporary("pdd-kit-person-");
+  const script = [
+    'import { existsSync } from "node:fs";',
+    'import { homedir } from "node:os";',
+    'import { join } from "node:path";',
+    `import { personal } from ${JSON.stringify(hermetic)};`,
+    "const env = process.env;",
+    'console.log(JSON.stringify({ homedir: homedir(), personal, home: env.HOME, profile: env.USERPROFILE, config: env.XDG_CONFIG_HOME, state: env.XDG_STATE_HOME, rustup: env.RUSTUP_HOME, elan: env.ELAN_HOME, cargo: env.CARGO_HOME, tools: env.PDD_KIT_TOOLS_HOME, identity: existsSync(join(env.HOME, ".gitconfig")) }));',
+  ].join("\n");
+  const env = { ...process.env, HOME: person, USERPROFILE: person, RUSTUP_HOME: undefined, ELAN_HOME: undefined, CARGO_HOME: undefined, PDD_KIT_TOOLS_HOME: undefined };
+  const seen = JSON.parse(execFileSync(process.execPath, ["--import", hermetic, "--input-type=module", "-e", script], { env, encoding: "utf8" })) as Record<string, string | undefined> & { personal: Record<string, string>; identity: boolean };
+  assert.notEqual(seen.home, person, "HOME is the process's own");
+  assert.deepEqual([seen.homedir, seen.profile, seen.config, seen.state], [seen.home, seen.home, join(seen.home!, ".config"), join(seen.home!, ".local", "state")]);
+  assert.equal(seen.identity, true, "a home() of its own, with a git identity");
+  assert.deepEqual([seen.rustup, seen.elan, seen.tools, seen.cargo], [join(person, ".rustup"), join(person, ".elan"), join(person, ".pdd-kit", "tools"), undefined], "rustup's and Elan's homes and pdd-kit's tools folder stay the person's; Cargo's home isn't set");
+  assert.deepEqual(seen.personal, { home: person, rustup: join(person, ".rustup"), cargo: join(person, ".cargo"), elan: join(person, ".elan"), tools: join(person, ".pdd-kit", "tools") });
+});
+
+test("an environment that already holds the case probe's lower-case name still reads as one that tells names apart, so two names differing only in case each get their value back", { skip: windows && "Windows reads a name in any case" }, () => {
+  process.env.pdd_kit_hermetic_case_probe = "1";
+  delete process.env.PDD_KIT_HERMETIC_TWIN;
+  process.env.pdd_kit_hermetic_twin = "lower";
+  const hooks: Array<() => void> = [];
+  const t = { after: (hook: () => void) => void hooks.push(hook) };
+  try {
+    setVariables(t, { PDD_KIT_HERMETIC_TWIN: "upper set" });
+    setVariables(t, { pdd_kit_hermetic_twin: "lower set" });
+    hooks[0]!();
+    assert.deepEqual([process.env.PDD_KIT_HERMETIC_TWIN, process.env.pdd_kit_hermetic_twin], [undefined, "lower"], "each name back to what it was");
+  } finally {
+    delete process.env.pdd_kit_hermetic_case_probe;
+    delete process.env.pdd_kit_hermetic_twin;
+    delete process.env.PDD_KIT_HERMETIC_TWIN;
+  }
+});
+
 test("preloaded, hermetic.ts fails a test file whose module never ran to its end, as --test-force-exit leaves one with a module-level await after a test in it or in a module it imports, and passes one that registers every test first, #! line and all", () => {
   const dir = temporary("pdd-kit-force-exit-");
   // Each late await never settles: once the tests before it are done, --test-force-exit ends the file there, every time.
@@ -125,4 +204,19 @@ test("preloaded, hermetic.ts fails a test file whose module never ran to its end
   const early = run("early.test.mjs");
   assert.equal(early.status, 0, early.stdout + early.stderr);
   assert.match(early.stdout, /ℹ tests 2\n/);
+  assert.doesNotMatch(early.stdout + early.stderr, /DeprecationWarning/, "its hooks run in the process, through registerHooks, which no Node version deprecates");
+});
+
+test("preloaded, hermetic.ts leaves a test file that already failed with its own failure and exit code, not one it says a late await caused", () => {
+  const dir = temporary("pdd-kit-load-fails-");
+  writeFileSync(join(dir, "syntax.test.mjs"), 'import { test } from "node:test";\ntest("first", () => {});\nconst x = ;\n');
+  writeFileSync(join(dir, "exits.test.mjs"), 'import { test } from "node:test";\ntest("first", () => {});\nprocess.exit(2);\n');
+  const env = { ...process.env, NODE_TEST_CONTEXT: undefined };
+  for (const file of ["syntax.test.mjs", "exits.test.mjs"]) {
+    const ran = spawnSync(process.execPath, ["--import", hermetic, "--test", "--test-force-exit", "--test-reporter=spec", file], { cwd: dir, env, encoding: "utf8" });
+    assert.notEqual(ran.status, 0, ran.stdout + ran.stderr);
+    assert.doesNotMatch(ran.stdout + ran.stderr, /ended before the end of its module ran/, file);
+  }
+  const exits = spawnSync(process.execPath, ["--import", hermetic, "exits.test.mjs"], { cwd: dir, env, encoding: "utf8" });
+  assert.equal(exits.status, 2, exits.stdout + exits.stderr);
 });
