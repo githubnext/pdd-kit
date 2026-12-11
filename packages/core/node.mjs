@@ -2,4 +2,4 @@
 // before it loads src/index.ts. Every name src/index.ts exports is listed here too; a test fails when the two differ.
 await import("./register-typescript.mjs");
 
-export const { astGrepDoc, astGrepParams, astGrepSummary, astGrepTool, pddKitBinDirectory, pldbServer, runAstGrep, sessionEnvironment, ToolError } = await import("./src/index.ts");
+export const { astGrepDoc, astGrepParams, astGrepSummary, astGrepTool, backendTitles, pddKitBinDirectory, pldbServer, progressChecklist, progressDisplay, progressKey, progressLine, progressRoot, progressView, readProgress, runAstGrep, sessionEnvironment, ToolError, watchProgress } = await import("./src/index.ts");

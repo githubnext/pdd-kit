@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
-import { astGrepSummary, astGrepTool, pldbServer, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
+import { astGrepSummary, astGrepTool, progressDisplay, pldbServer, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
 
 /** The PDD Kit skills: vendored into the published package, or the repository's own copy in a checkout. */
 function skillsRoot(): string | undefined {
@@ -55,9 +55,20 @@ export default function pddKit(pi: ExtensionAPI): void {
 
   pi.on("resources_discover", () => ({ skillPaths: pddKitSkillPaths() }));
 
+  const progress = progressDisplay();
+
   pi.on("session_start", async (_event, ctx) => {
     const environment = await sessionEnvironment({ cwd: ctx.cwd });
     prependPath(environment.pathPrepend);
     Object.assign(process.env, environment.env);
+    if (ctx.hasUI) await progress.start(ctx.cwd, ctx.ui);
+  });
+
+  pi.on("tool_execution_end", async () => {
+    await progress.refresh();
+  });
+
+  pi.on("session_shutdown", () => {
+    progress.stop();
   });
 }

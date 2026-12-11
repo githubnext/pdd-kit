@@ -73,6 +73,43 @@ describe("PDD Kit for Atomic", () => {
     });
   });
 
+  test("a session with no terminal UI, as in print mode, draws no progress", async () => {
+    const project = join(scratch, "progress-project-print");
+    await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-11T10:00:00.000Z" }] }] }));
+    const drawn: string[] = [];
+    const ui = { setStatus: (key: string) => drawn.push(key), setWidget: (key: string) => drawn.push(key) };
+    const extension = loadExtension();
+    await inScratchHome(["/usr/bin"], async () => {
+      await extension.fire("session_start", { cwd: project, hasUI: false, ui });
+    });
+    await extension.fire("tool_execution_end", {});
+    assert.deepEqual(drawn, []);
+  });
+
+  test("the footer and the checklist show the project's verification progress, follow its record, and clear at shutdown", async () => {
+    const project = join(scratch, "progress-project");
+    await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
+    const record = (step: string) => JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step, tries: { review: 0, attack: 0 }, backends: [], history: [{ step, at: "2026-12-11T10:00:00.000Z" }] }] });
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("plan.spec"));
+    const status = new Map<string, string | undefined>();
+    const widgets = new Map<string, string[] | undefined>();
+    const ui = { setStatus: (key: string, text: string | undefined) => status.set(key, text), setWidget: (key: string, lines: string[] | undefined) => widgets.set(key, lines) };
+    const extension = loadExtension();
+    await inScratchHome(["/usr/bin"], async () => {
+      await extension.fire("session_start", { cwd: project, hasUI: true, ui });
+    });
+    assert.equal(status.get("pdd-kit"), "PDD · refunds · Writing the contracts · Next: check them");
+    assert.equal(widgets.get("pdd-kit")?.[0], "refunds");
+    assert.equal(widgets.get("pdd-kit")?.[2], "● Contracts written and checked");
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("plan.check"));
+    await extension.fire("tool_execution_end", {});
+    assert.equal(status.get("pdd-kit"), "PDD · refunds · Checking the contracts · Next: reviewers check them");
+    await extension.fire("session_shutdown", {});
+    assert.equal(status.get("pdd-kit"), undefined);
+    assert.equal(widgets.get("pdd-kit"), undefined);
+  });
+
   test("the package offers the research-paper server the core names", async () => {
     const manifest = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
     assert.deepEqual(manifest.atomic.mcpServers[pldbServer.name], { url: pldbServer.url, description: pldbServer.description });

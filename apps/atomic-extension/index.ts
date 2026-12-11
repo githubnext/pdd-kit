@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@bastani/atomic";
 import { Text } from "@bastani/atomic-tui";
-import { astGrepSummary, astGrepTool, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
+import { astGrepSummary, astGrepTool, progressDisplay, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
 
 /** The PDD Kit skills: vendored into the published package, or the repository's own copy in a checkout. */
 function skillsRoot(): string | undefined {
@@ -53,9 +53,20 @@ export default function pddKit(atomic: ExtensionAPI): void {
 
   atomic.on("resources_discover", () => ({ skillPaths: pddKitSkillPaths() }));
 
+  const progress = progressDisplay();
+
   atomic.on("session_start", async (_event, ctx) => {
     const environment = await sessionEnvironment({ cwd: ctx.cwd });
     prependPath(environment.pathPrepend);
     Object.assign(process.env, environment.env);
+    if (ctx.hasUI) await progress.start(ctx.cwd, ctx.ui);
+  });
+
+  atomic.on("tool_execution_end", async () => {
+    await progress.refresh();
+  });
+
+  atomic.on("session_shutdown", () => {
+    progress.stop();
   });
 }

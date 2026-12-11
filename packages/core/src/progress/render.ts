@@ -1,0 +1,119 @@
+import { finishesMilestone, milestoneOf, milestones, tryCaps, waitingOn, type PlanStep, type WaitingOn } from "./progress-rules.ts";
+import type { PlanProgress, ProgressRecord, SetupProgress } from "./progress-record.ts";
+
+/** A backend's name as people know it, such as Verus for verus; the id when no title is given. */
+export type BackendTitles = Readonly<Record<string, string>>;
+
+const titleOf = (titles: BackendTitles, backend: string) => titles[backend] ?? backend;
+
+const tries = (plan: PlanProgress, kind: "review" | "attack") => `try ${plan.tries[kind]} of ${tryCaps[kind]}`;
+
+/** What `plan`'s current step says, and what comes after it. Plain words: no stage, round or adversary. */
+function planWords(plan: PlanProgress, step: PlanStep): { now: string; next?: string } {
+  switch (step) {
+    case "plan.intent": return { now: "Working out what it should do", next: "choose how to check it" };
+    case "plan.backend": return { now: "Choosing how to check it", next: "write the contracts" };
+    case "plan.spec": return { now: "Writing the contracts", next: "check them" };
+    case "plan.check": return { now: "Checking the contracts", next: "reviewers check them" };
+    case "plan.review": return { now: `Reviewers are checking the contracts (${tries(plan, "review")})`, next: "write the plan" };
+    case "plan.write": return { now: "Writing the plan for you to read", next: "you check it says what you meant" };
+    case "plan.intent-review": return { now: "Waiting for you: does the plan say what you meant?" };
+    case "plan.ready": return { now: `Waiting for you: approve the plan to start proving (.pdd-kit/plans/${plan.slug}/plan.md)` };
+    case "approved": return { now: "You approved the plan", next: "write the code and its proof" };
+    case "prove.implement": return { now: "Writing the code and its proof", next: "try to break the proof" };
+    case "prove.attack": return { now: `Trying to break the proof (${tries(plan, "attack")})`, next: "fix what it finds, or finish" };
+    case "prove.repair": return { now: "Fixing what the last try found", next: "try to break it again" };
+    case "proved": return { now: "Proved", next: "make the build and CI check the proof" };
+    case "blocked": return { now: `Blocked: ${plan.note ?? "see the chat"}` };
+    case "failed": return { now: `Couldn't prove it: ${plan.note ?? "see the chat"}` };
+    case "ship.build": return { now: "Wiring the proof into the build", next: "add it to CI" };
+    case "ship.ci": return { now: "Adding the proof to CI", next: "check that CI runs it" };
+    case "ship.done": return { now: "Done: CI checks the proof" };
+  }
+}
+
+function setupWords(setup: SetupProgress, titles: BackendTitles): string {
+  const title = titleOf(titles, setup.backend);
+  if (setup.step === "setup.install") return `Setting up ${title}: installing it`;
+  if (setup.step === "setup.connect") return `Setting up ${title}: connecting it to the project`;
+  return `${title} is set up`;
+}
+
+/** The plan the person is most likely looking at: the active one, else the one that moved last, else the first. */
+export function focusPlan(record: ProgressRecord): PlanProgress | undefined {
+  const active = record.active;
+  if (active?.kind === "plan") return record.plans.find(plan => plan.slug === active.slug);
+  const moved = record.plans.filter(plan => plan.history.length > 0);
+  const lastAt = (plan: PlanProgress) => plan.history.at(-1)!.at;
+  const last = moved.reduce<PlanProgress | undefined>((latest, plan) => latest === undefined || lastAt(plan) > lastAt(latest) ? plan : latest, undefined);
+  return last ?? record.plans[0];
+}
+
+const ofPlans = (record: ProgressRecord, plan: PlanProgress) =>
+  record.plans.length > 1 ? ` (${record.plans.indexOf(plan) + 1} of ${record.plans.length})` : "";
+
+/** `text` cut to `width` characters, ending in an ellipsis when cut. */
+function fit(text: string, width: number | undefined): string {
+  if (width === undefined || width < 2 || [...text].length <= width) return text;
+  return `${[...text].slice(0, width - 1).join("")}…`;
+}
+
+/** Who the progress waits on now: the active entry's step decides. */
+export function progressWaitingOn(record: ProgressRecord): WaitingOn {
+  const active = record.active;
+  if (active?.kind === "quick") return record.quick === undefined ? "nobody" : waitingOn(record.quick.step);
+  if (active?.kind === "setup") {
+    const setup = record.setup.find(entry => entry.backend === active.backend);
+    return setup === undefined ? "nobody" : waitingOn(setup.step);
+  }
+  const plan = focusPlan(record);
+  return plan?.step === undefined ? "nobody" : waitingOn(plan.step);
+}
+
+/** The progress as one status line, cut to `width` characters when given. */
+export function progressLine(record: ProgressRecord, titles: BackendTitles = {}, width?: number): string {
+  const active = record.active;
+  if (active?.kind === "quick" && record.quick !== undefined) return fit(`PDD · quick check · ${record.quick.note ?? "checking"}`, width);
+  if (active?.kind === "setup") {
+    const setup = record.setup.find(entry => entry.backend === active.backend);
+    if (setup !== undefined) return fit(`PDD · ${setupWords(setup, titles)}`, width);
+  }
+  const plan = focusPlan(record);
+  if (plan === undefined) return fit("PDD · No verification in progress", width);
+  if (plan.step === undefined) return fit(`PDD · ${plan.slug}${ofPlans(record, plan)} · Not started`, width);
+  const words = planWords(plan, plan.step);
+  return fit(`PDD · ${plan.slug}${ofPlans(record, plan)} · ${words.now}${words.next === undefined ? "" : ` · Next: ${words.next}`}`, width);
+}
+
+type Mark = "✓" | "●" | "○" | "✗";
+
+function milestoneMarks(step: PlanStep | undefined): Mark[] {
+  if (step === undefined) return milestones.map(() => "○");
+  const at = milestoneOf(step);
+  return milestones.map((_, index) => {
+    if (index < at) return "✓";
+    if (index > at) return "○";
+    if (finishesMilestone(step)) return "✓";
+    return step === "blocked" || step === "failed" ? "✗" : "●";
+  });
+}
+
+/** The progress as a short checklist: the plan's title, its backends' setup, and its eight milestones. At most ten lines. */
+export function progressChecklist(record: ProgressRecord, titles: BackendTitles = {}): string[] {
+  const plan = focusPlan(record);
+  const setup = record.setup.length === 0 ? [] : [
+    record.setup.every(entry => entry.step === "setup.ready")
+      ? `✓ ${record.setup.map(entry => titleOf(titles, entry.backend)).join(", ")} set up`
+      : `● ${record.setup.filter(entry => entry.step !== "setup.ready").map(entry => setupWords(entry, titles)).join("; ")}`,
+  ];
+  if (record.active?.kind === "quick" && record.quick !== undefined) return ["Quick check", ...setup, `● ${record.quick.note ?? "Checking"}`];
+  if (plan === undefined) return setup.length === 0 ? [] : ["Setup", ...setup];
+  const marks = milestoneMarks(plan.step);
+  const lines = milestones.map((milestone, index) => {
+    const step = plan.step;
+    const counting = marks[index] === "●" && (step === "plan.review" || step === "prove.attack");
+    return `${marks[index]} ${milestone.label}${counting ? ` (${tries(plan, step === "plan.review" ? "review" : "attack")})` : ""}`;
+  });
+  const title = record.plans.length > 1 ? `${plan.slug}, plan ${record.plans.indexOf(plan) + 1} of ${record.plans.length}` : plan.slug;
+  return [title, ...setup, ...lines];
+}
