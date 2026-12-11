@@ -871,3 +871,64 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
     await mkdir(join(fstar, "bin", "fstar.exe"));
   });
 });
+
+// F*'s source build reads `.SHELLSTATUS` (karamel's visitors.mk), which macOS's own make 3.81 never sets, so with it the
+// build stops at "'ocamlfind query' failed, please install OCaml". On macOS, setup builds F* with Homebrew's GNU make
+// and GNU tools first on PATH, as F*'s own macOS build installs them, and installs only the formulae Homebrew lacks.
+test("on macOS, pal-csharp's F* builds with Homebrew's GNU make and tools first on PATH, installing the formulae that are missing", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-palcs-gnu-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, "bin");
+  const log = join(root, "log");
+  await mkdir(join(root, "project"), { recursive: true });
+  await mkdir(bin);
+  // macOS's own make is first on PATH; each formula's GNU programs are under the prefix brew prints for it.
+  await writeFile(join(bin, "make"), `#!/bin/sh\necho "macOS make $*" >> "${log}"\n`);
+  for (const formula of ["make", "coreutils", "gnu-sed"]) {
+    await mkdir(join(root, "cellar", formula, "libexec", "gnubin"), { recursive: true });
+    await writeFile(join(root, "cellar", formula, "libexec", "gnubin", formula === "make" ? "make" : formula === "gnu-sed" ? "sed" : "date"), `#!/bin/sh\necho "GNU ${formula} $*" >> "${log}"\n`);
+  }
+  for (const formula of ["gnu-getopt", "bash"]) await mkdir(join(root, "cellar", formula, "bin"), { recursive: true });
+  // Homebrew has bash, coreutils and make, and lacks gnu-getopt and gnu-sed.
+  await writeFile(join(bin, "brew"), [
+    "#!/bin/sh",
+    `case "$1" in`,
+    `  list) case "$3" in bash | coreutils | make) exit 0 ;; *) exit 1 ;; esac ;;`,
+    `  install) shift; echo "brew install $* HOMEBREW_NO_AUTO_UPDATE=$HOMEBREW_NO_AUTO_UPDATE" >> "${log}" ;;`,
+    `  --prefix) echo "${root}/cellar/$2" ;;`,
+    "esac",
+    "",
+  ].join("\n"));
+  for (const program of ["make", "brew"]) await chmod(join(bin, program), 0o755);
+  for (const formula of ["make", "coreutils", "gnu-sed"]) for (const file of await readdir(join(root, "cellar", formula, "libexec", "gnubin"))) await chmod(join(root, "cellar", formula, "libexec", "gnubin", file), 0o755);
+  // palcsInstall's lines up to make tools on a Mac, with git and opam's environment stood in for.
+  const lines = palcsInstall.argv[2]!.split("\n");
+  const upToMake = (system: string) => lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 1)
+    .map(line => (line === systemLine ? `system=${system}` : /^git |^\[ -d "\$d\/\.git" \]|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line)).join("\n");
+  const run = (script: string, path = `${bin}:/usr/bin:/bin`) => {
+    const ran = spawnSync(posixSh, ["-c", `${script}\necho "sed: $(command -v sed)" >> "${log}"`], { cwd: join(root, "project"), env: { PATH: path, HOME: root }, encoding: "utf8" });
+    return { status: ran.status, stderr: ran.stderr, log: existsSync(log) ? readFile(log, "utf8") : Promise.resolve("") };
+  };
+
+  const mac = run(upToMake("Darwin-arm64"));
+  assert.equal(mac.status, 0, mac.stderr);
+  assert.deepEqual((await mac.log).trim().split("\n"), [
+    "brew install gnu-getopt gnu-sed HOMEBREW_NO_AUTO_UPDATE=1",
+    "GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools",
+    `sed: ${root}/cellar/gnu-sed/libexec/gnubin/sed`,
+  ]);
+
+  // On Linux nothing of Homebrew's is asked for, and F* builds with PATH's make.
+  await rm(log);
+  const linux = run(upToMake("Linux-x86_64"));
+  assert.equal(linux.status, 0, linux.stderr);
+  assert.deepEqual((await linux.log).trim().split("\n").slice(0, 1), ["macOS make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
+
+  // A Mac with no brew stops before F*'s build, and says what it needs.
+  await rm(log);
+  await rm(join(bin, "brew"));
+  const noBrew = run(upToMake("Darwin-x86_64"));
+  assert.equal(noBrew.status, 1);
+  assert.match(noBrew.stderr, /F\*'s build on macOS needs GNU make 4\.2 or later and GNU's bash, getopt, coreutils and sed from Homebrew, and there is no brew on PATH, so pal-csharp was not installed/);
+  assert.ok(!(await noBrew.log).includes("make -C"), "F*'s build never ran");
+});
