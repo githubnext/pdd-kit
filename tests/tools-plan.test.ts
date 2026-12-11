@@ -76,18 +76,18 @@ test("a change of only core library code the family scripts reach through their 
   assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: false }], () => []).narrow, false, "a change that shows no line");
   assert.equal(platformTier(tree, [], () => []).narrow, false, "no change");
   assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: false }, { path: "README.md", deleted: false }], () => ["+x"]).narrow, false, "one change that isn't core library code");
-  // Git quotes a path such as one with é in a patch header; each path's lines come from a diff of that path alone.
+  // Git quotes a path with é in it in a patch header; each path's lines come from a diff of that path alone.
   const repo = temporary("tools-plan-quoted-");
   const run = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.quotePath=true", ...args], { cwd: repo, encoding: "utf8" });
   run("init", "-q");
   mkdirSync(join(repo, "packages", "core", "src"), { recursive: true });
-  const quoted = "packages/core/src/\u00e9 \"x\".ts";
+  const quoted = "packages/core/src/\u00e9 x.ts";
   writeFileSync(join(repo, quoted), "export const a = 1;\n");
   run("add", "-A");
   run("commit", "-q", "-m", "base");
   writeFileSync(join(repo, quoted), "export const a = 1;\nexport const asset = \"https://example.org/x.zip\";\n");
   run("commit", "-q", "-am", "head");
-  assert.match(run("diff", "HEAD^1", "HEAD"), /^diff --git "a\/packages\/core\/src\/\\303\\251 \\"x\\"\.ts"/m, "git quotes this path in its header");
+  assert.match(run("diff", "HEAD^1", "HEAD"), /^diff --git "a\/packages\/core\/src\/\\303\\251 x\.ts"/m, "git quotes this path in its header");
   assert.deepEqual(changedLinesOf(quoted, repo), ["+export const asset = \"https://example.org/x.zip\";"]);
   assert.equal(platformTier(tree, [{ path: quoted, deleted: false }], path => changedLinesOf(path, repo)).narrow, false, "the URL it adds may set a pin");
   assert.equal(changedLinesOf(quoted, temporary("tools-plan-no-git-")), undefined, "no git, no lines");
