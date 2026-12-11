@@ -78,7 +78,40 @@ theorem blankCharacter_newline (state : LexState) (c next : String) :
       · simp only [h, iff_false]
         decide
 
-theorem lexStateAt_zero (s : String) : Pure.lexStateAt s 0 = { depth := 0, mode := 0 } := by
+/-! The dot scan writes one character for each it reads, and a newline exactly for a newline. -/
+
+theorem dotRawCharacter_length (state : LexState) (c next after : String) :
+    (Pure.dotRawCharacter state c next after).length = 1 := by
+  simp only [Pure.dotRawCharacter]
+  split_ifs <;> rfl
+
+theorem dotRawCharacter_newline (state : LexState) (c next after : String) :
+    Pure.dotRawCharacter state c next after = "\n" ↔ c = "\n" := by
+  simp only [Pure.dotRawCharacter]
+  split_ifs <;> simp_all
+
+/-! The brace scan writes one character for each it reads, and a newline exactly for a newline. -/
+
+theorem braceCharacter_length (state : LexState) (c : String) :
+    (Pure.braceCharacter state c).length = 1 := by
+  unfold Pure.braceCharacter
+  split
+  · rfl
+  · split <;> rfl
+
+theorem braceCharacter_newline (state : LexState) (c : String) :
+    Pure.braceCharacter state c = "\n" ↔ c = "\n" := by
+  unfold Pure.braceCharacter
+  split
+  · simp_all
+  · rename_i h
+    split
+    · simp only [h, iff_false]
+      decide
+    · simp only [h, iff_false]
+      decide
+
+theorem lexStateAt_zero (s : String) : Pure.lexStateAt s 0 = { depth := 0, mode := 0, word := 0, count := 0, seen := 0, stack := "", name := "" } := by
   rw [Pure.lexStateAt]
   simp
 
