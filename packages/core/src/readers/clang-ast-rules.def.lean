@@ -70,10 +70,7 @@ method nodeVerdict (object : Bool) (childrenGiven : Bool) (childrenListed : Bool
 method functionVerdict (implicit : Bool) (idText : Bool) (nameText : Bool) (earlierGiven : Bool) (earlierText : Bool) (started : Bool) returns (res : String)
   ensures ensures_1: (res = "left-out" ↔ implicit : Prop)
   ensures ensures_2: (res = "record" ↔ ¬(implicit) ∧ idText ∧ nameText ∧ (¬(earlierGiven) ∨ earlierText) ∧ started : Prop)
-  ensures ensures_3: (res = "left-out" ∨ res = "record" ∨ res = "no-id-or-name" ∨ res = "bad-earlier" ∨ res = "no-start" : Prop)
-  ensures ensures_4: (¬(implicit) → ¬(idText ∧ nameText) → res = "no-id-or-name" : Prop)
-  ensures ensures_5: (¬(implicit) → idText → nameText → earlierGiven → ¬(earlierText) → res = "bad-earlier" : Prop)
-  ensures ensures_6: (¬(implicit) → idText → nameText → ¬(earlierGiven) ∨ earlierText → ¬(started) → res = "no-start" : Prop)
+  ensures ensures_3: (res = (if implicit then "left-out" else if ¬(idText ∧ nameText) then "no-id-or-name" else if earlierGiven ∧ ¬(earlierText) then "bad-earlier" else if ¬(started) then "no-start" else "record") : Prop)
   do
     return Pure.functionVerdict implicit idText nameText earlierGiven earlierText started
 

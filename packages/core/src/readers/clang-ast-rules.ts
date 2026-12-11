@@ -130,11 +130,8 @@ export function functionVerdict(implicit: boolean, idText: boolean, nameText: bo
   // A function clang made up is left out, and any other is a record exactly when it has an id, a name, an earlier declaration as clang names one, and a start, and is unread otherwise
   //@ ensures \result === "left-out" <==> implicit
   //@ ensures \result === "record" <==> (!implicit && idText && nameText && (!earlierGiven || earlierText) && started)
-  //@ ensures \result === "left-out" || \result === "record" || \result === "no-id-or-name" || \result === "bad-earlier" || \result === "no-start"
-  // Note: which reason an unread one is given, the first that holds.
-  //@ ensures !implicit && !(idText && nameText) ==> \result === "no-id-or-name"
-  //@ ensures !implicit && idText && nameText && earlierGiven && !earlierText ==> \result === "bad-earlier"
-  //@ ensures !implicit && idText && nameText && (!earlierGiven || earlierText) && !started ==> \result === "no-start"
+  // Note: the exact verdict, with the first unread reason that holds.
+  //@ ensures \result === (implicit ? "left-out" : !(idText && nameText) ? "no-id-or-name" : earlierGiven && !earlierText ? "bad-earlier" : !started ? "no-start" : "record")
   if (implicit) return "left-out";
   if (!idText || !nameText) return "no-id-or-name";
   if (earlierGiven && !earlierText) return "bad-earlier";
