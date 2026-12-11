@@ -182,6 +182,7 @@ const pending: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/backends/option-rules.ts": { count: 2, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/path-folders.ts": { count: 1, rows: ["LF-C1"] },
     "packages/core/src/backends/tla/tla-backend-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/backends/trust-kit/c-rules.ts": { count: 7, rows: ["LF-C2", "LF-C3", "LF-C5"] },
     "packages/core/src/backends/trust-kit/gate-file-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/trust-kit/site-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/trust-kit/trust-mask-rules.ts": { count: 8, rows: ["LF-C1", "LF-C5"] },
@@ -246,6 +247,7 @@ test("every LemmaScript unit of this repository is inside the faithful subset, o
 const pendingClauses: Record<string, number> = {
     "packages/core/src/backends/lean-kit/toolchain-rules.ts": 1,
     "packages/core/src/backends/tla/tla-backend-rules.ts": 2,
+    "packages/core/src/backends/trust-kit/c-rules.ts": 4,
     "packages/core/src/backends/trust-kit/gate-file-rules.ts": 1,
     "packages/core/src/backends/trust-kit/site-rules.ts": 2,
     "packages/core/src/backends/trust-kit/trust-mask-rules.ts": 6,
