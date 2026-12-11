@@ -382,9 +382,11 @@ function windowsAclProblem(folders: readonly string[], own: (folder: string) => 
  * one level at a time, private to this user (mode 0700), and each must pass folderProblem, `own` from the folder `own`
  * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused; every folder
  * already there is looked at, its access list included, before anything is made, and one the account is to make a
- * folder in must give a folder made there nothing another user could replace it with; each folder that wasn't there,
- * made by this run or by another since, is made private when it is one of the account's own and read before anything
- * is made in it; and then every folder on the way is read again, at once (see windowsAclProblem).
+ * folder in must give a folder made there nothing another user could replace it with, read again before a folder is
+ * made in one the first look didn't read so; each folder that isn't as the first look found it (not there then, made by
+ * this run, even where one was there before, or put in its place) is made private when it is one of the account's own
+ * and read before anything is made in it; and then every folder on the way is read again, at once (see
+ * windowsAclProblem).
  */
 function privateChain(leaves: readonly string[], own: string, checkout: string): { problem: string } | { made: Set<string> } {
   const chain: string[] = [];
@@ -400,25 +402,41 @@ function privateChain(leaves: readonly string[], own: string, checkout: string):
   const windows = process.platform === "win32";
   // Where Windows' own tools may never be: the checkout and the account's own folders.
   const outside = [...new Set([checkout, realPath(checkout), own])];
-  // On Windows, every folder already there is looked at, its access list included, before anything is made.
-  const there = new Set<string>();
+  // On Windows, every folder already there is looked at, its access list included, before anything is made; each is
+  // kept by what it is (its device and number), so one put in its place since is told from it.
+  const there = new Map<string, string>();
+  const identity = (folder: string) => {
+    const found = lstatSync(folder, { bigint: true, throwIfNoEntry: false });
+    return found === undefined ? undefined : `${found.dev}:${found.ino}`;
+  };
+  // The folders whose access lists show that what a folder made in them inherits is safe.
+  const parents = new Set<string>();
   if (windows) {
     for (const folder of chain) {
       const found = lstatSync(folder, { throwIfNoEntry: false });
       if (found === undefined) continue;
       const problem = folderProblem(folder, found, mine(folder));
       if (problem !== undefined) return { problem };
-      there.add(folder);
+      there.set(folder, identity(folder) ?? "");
     }
     // A folder the account is to make one in passes only when what a folder made there inherits is safe.
-    const parents = new Set(chain.filter(folder => !there.has(folder)).map(folder => dirname(folder)));
-    const problem = windowsAclProblem([...there], mine, new Set(), outside, parents);
+    for (const folder of chain) if (!there.has(folder)) parents.add(dirname(folder));
+    const problem = windowsAclProblem([...there.keys()], mine, new Set(), outside, parents);
     if (problem !== undefined) return { problem };
   }
   const made = new Set<string>();
+  // Whether a folder on the way wasn't as the first look found it: not there then, made by this run, or put in its place.
+  let unexpected = false;
   for (const folder of chain) {
     let found = lstatSync(folder, { throwIfNoEntry: false });
     if (found === undefined) {
+      // On Windows, a folder to be made in one whose inheritance the first look didn't read (one that was there then,
+      // and is gone now) waits until that is read.
+      if (windows && !parents.has(dirname(folder))) {
+        const problem = windowsAclProblem([dirname(folder)], mine, new Set(), outside, new Set([dirname(folder)]));
+        if (problem !== undefined) return { problem };
+        parents.add(dirname(folder));
+      }
       // On macOS, what a folder made here would inherit from the folder above counts before it is made.
       const inherits = process.platform === "darwin" ? macAccessListProblem(dirname(folder), "set CARGO_TARGET_DIR to a folder of your own for the account's builds", "folders") : undefined;
       if (inherits !== undefined) return { problem: inherits };
@@ -433,12 +451,15 @@ function privateChain(leaves: readonly string[], own: string, checkout: string):
     // On Windows, a folder that wasn't there at the first look, made by this run or by another since, is made private
     // (one of the account's own) and read, what a folder made in it inherits included, before anything is made in it
     // or changed through it.
-    const problem = folderProblem(folder, found, mine(folder)) ?? (windows && !there.has(folder) ? windowsAclProblem([folder], mine, made, outside, new Set([folder])) : undefined);
+    const changed = windows && (!there.has(folder) || made.has(folder) || identity(folder) !== there.get(folder));
+    unexpected ||= changed;
+    const problem = folderProblem(folder, found, mine(folder)) ?? (changed ? windowsAclProblem([folder], mine, made, outside, new Set([folder])) : undefined);
     if (problem !== undefined) return { problem };
   }
-  // Then, when a folder wasn't there at the first look, the whole chain is read again, so a folder that appeared since,
-  // made by this run or not, is read too, and the account goes on only with every folder on the way read at once.
-  if (windows && chain.some(folder => !there.has(folder))) {
+  // Then, when a folder wasn't as the first look found it, the whole chain is read again, so a folder that appeared or
+  // was put in its place since, made by this run or not, is read too, and the account goes on only with every folder on
+  // the way read at once.
+  if (unexpected) {
     const problem = windowsAclProblem(chain, mine, new Set(), outside);
     if (problem !== undefined) return { problem };
   }
