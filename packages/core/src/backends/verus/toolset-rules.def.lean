@@ -61,17 +61,9 @@ method valueOf (line : String) returns (res : String)
   do
     return Pure.valueOf line
 
-method headerAfter (lines : Array String) (header : String) (k : Nat) returns (res : Nat)
+method scanFrom (lines : Array String) (header : String) (key : String) (i : Nat) («open» : Bool) (found : Bool) (value : String) returns (res : Found)
   do
-    return Pure.headerAfter lines header k
-
-method sectionEnd (lines : Array String) (i : Nat) returns (res : Nat)
-  do
-    return Pure.sectionEnd lines i
-
-method lastValue (lines : Array String) (key : String) (lo : Nat) (hi : Nat) returns (res : Found)
-  do
-    return Pure.lastValue lines key lo hi
+    return Pure.scanFrom lines header key i «open» found value
 
 method valueIn (lines : Array String) (header : String) (key : String) returns (res : Found)
   do
@@ -124,60 +116,40 @@ method lookup (lines : Array String) (header : String) (key : String) returns (r
   ensures ensures_1: (res.found = (Pure.valueIn lines header key).found : Prop)
   ensures ensures_2: (res.value = (Pure.valueIn lines header key).value : Prop)
   do
-    let mut lo : Nat := 0
+    let mut «open» : Bool := false
+    let mut found : Bool := false
+    let mut value : String := ""
     let mut i : Nat := 0
     while i < lines.size
       invariant invariant_1: (i ≤ lines.size : Prop)
-      invariant invariant_2: (lo = Pure.headerAfter lines header i : Prop)
+      invariant invariant_2: ((Pure.scanFrom lines header key i «open» found value).found = (Pure.valueIn lines header key).found : Prop)
+      invariant invariant_3: ((Pure.scanFrom lines header key i «open» found value).value = (Pure.valueIn lines header key).value : Prop)
       decreasing lines.size - i
     do
       let _t0 ← headerOf lines[i]!
-      if _t0 = header then
-        lo := i + 1
-      i := i + 1
-    if lo < 1 then
-      return { found := false, value := "" }
-    let mut j : Nat := lo
-    let mut hi : Nat := lines.size
-    let mut «open» : Bool := true
-    while j < lines.size
-      invariant invariant_3: (lo ≤ j : Prop)
-      invariant invariant_4: (j ≤ lines.size : Prop)
-      invariant invariant_5: («open» → hi = lines.size ∧ Pure.sectionEnd lines j = Pure.sectionEnd lines lo : Prop)
-      invariant invariant_6: (¬(«open») → hi = Pure.sectionEnd lines lo : Prop)
-      decreasing lines.size - j
-    do
-      let mut _branch0 : Bool := «open»
-      if _branch0 then
-        let _t1 ← headerOf lines[j]!
-        _branch0 := _t1 ≠ ""
-      if _branch0 then
-        hi := j
+      let title := _t0
+      if title = header then
+        «open» := true
+        found := false
+        value := ""
+      else if title ≠ "" then
         «open» := false
-      j := j + 1
-    let mut found : Bool := false
-    let mut value : String := ""
-    let mut m : Nat := lo
-    while m < hi && m < lines.size
-      invariant invariant_7: (lo ≤ m : Prop)
-      invariant invariant_8: (m ≤ hi : Prop)
-      invariant invariant_9: (hi ≤ lines.size : Prop)
-      invariant invariant_10: (found = (Pure.lastValue lines key lo m).found : Prop)
-      invariant invariant_11: (value = (Pure.lastValue lines key lo m).value : Prop)
-      decreasing hi - m
-    do
-      let _t2 ← keyOf lines[m]!
-      if _t2 = key then
-        found := true
-        value ← valueOf lines[m]!
-      m := m + 1
+      else
+        let mut _branch0 : Bool := «open»
+        if _branch0 then
+          let _t1 ← keyOf lines[i]!
+          _branch0 := _t1 = key
+        if _branch0 && key ≠ "" then
+          found := true
+          value ← valueOf lines[i]!
+      i := i + 1
     return { found := found, value := value }
 
 method renamed (lines : Array String) (name : String) returns (res : String)
   ensures ensures_1: (res = Pure.renamedIn lines name : Prop)
   do
-    let _t3 ← lookup lines ("renames." ++ name) "to"
-    let newName := _t3
+    let _t2 ← lookup lines ("renames." ++ name) "to"
+    let newName := _t2
     if newName.found then
       return newName.value
     return name
@@ -189,24 +161,24 @@ method archiveOf (lines : Array String) (name : String) (target : String) return
   ensures ensures_4: (res.status = "listed" → res.url = Pure.urlIn lines (Pure.sectionOf name target) ∧ res.sha256 = Pure.hashIn lines (Pure.sectionOf name target) : Prop)
   do
     let «section» := "pkg." ++ name ++ ".target." ++ target
-    let _t4 ← lookup lines «section» "available"
-    let available := _t4
+    let _t3 ← lookup lines «section» "available"
+    let available := _t3
     if !(available.found && available.value = "true") then
       return { status := "unavailable", url := "", sha256 := "" }
-    let _t5 ← lookup lines «section» "xz_url"
-    let xzUrl := _t5
-    let _t6 ← lookup lines «section» "url"
-    let plainUrl := _t6
-    let _t7 ← lookup lines «section» "xz_hash"
-    let xzHash := _t7
-    let _t8 ← lookup lines «section» "hash"
-    let plainHash := _t8
+    let _t4 ← lookup lines «section» "xz_url"
+    let xzUrl := _t4
+    let _t5 ← lookup lines «section» "url"
+    let plainUrl := _t5
+    let _t6 ← lookup lines «section» "xz_hash"
+    let xzHash := _t6
+    let _t7 ← lookup lines «section» "hash"
+    let plainHash := _t7
     let url := if xzUrl.found then xzUrl.value else plainUrl.value
     let sha256 := if xzHash.found then xzHash.value else plainHash.value
     let mut _branch1 : Bool := url = ""
     if !(_branch1) then
-      let _t9 ← isSha256 sha256
-      _branch1 := !(_t9)
+      let _t8 ← isSha256 sha256
+      _branch1 := !(_t8)
     if _branch1 then
       return { status := "unlisted", url := "", sha256 := "" }
     return { status := "listed", url := url, sha256 := sha256 }
@@ -215,13 +187,13 @@ method componentName (lines : Array String) (k : Int) returns (res : String)
   ensures ensures_1: (res = Pure.needName lines k : Prop)
   do
     if k = 4 then
-      let _t10 ← renamed lines "rustfmt"
-      return _t10
+      let _t9 ← renamed lines "rustfmt"
+      return _t9
     if k = 5 then
-      let _t11 ← renamed lines "clippy"
-      return _t11
-    let _t12 ← needName lines k
-    return _t12
+      let _t10 ← renamed lines "clippy"
+      return _t10
+    let _t11 ← needName lines k
+    return _t11
 
 method toolchainArchives (lines : Array String) (found : String) (pinned : String) (triple : String) returns (res : Toolchain)
   ensures ensures_1: (res.status = "hash" ∨ res.status = "listed" ∨ res.status = "unavailable" ∨ res.status = "unlisted" : Prop)
@@ -229,12 +201,11 @@ method toolchainArchives (lines : Array String) (found : String) (pinned : Strin
   ensures ensures_3: (res.status = "hash" ↔ found ≠ pinned : Prop)
   ensures ensures_4: (found ≠ pinned → (res.names).size = 0 ∧ (res.urls).size = 0 ∧ (res.hashes).size = 0 : Prop)
   ensures ensures_5: (found = pinned → (res.status = "listed" ↔ (∀ j : Nat, j < 6 → Pure.listedIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j)))) : Prop)
-  ensures ensures_6: (res.status = "listed" → (res.names).size = 6 ∧ (res.urls).size = 6 ∧ (res.hashes).size = 6 : Prop)
-  ensures ensures_7: (res.status = "listed" → ∀ j : Nat, j < 6 → res.names[j]! = Pure.needName lines j ∧ res.urls[j]! = Pure.urlIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j)) ∧ res.hashes[j]! = Pure.hashIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j)) : Prop)
-  ensures ensures_8: (res.status = "unavailable" ∨ res.status = "unlisted" → res.failed < 6 ∧ ¬(Pure.listedIn lines (Pure.sectionOf (Pure.needName lines res.failed) (Pure.needTarget triple res.failed))) ∧ (∀ j : Nat, j < res.failed → Pure.listedIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j))) : Prop)
-  ensures ensures_9: (res.status = "unavailable" → res.failed < 6 ∧ ¬(Pure.availableIn lines (Pure.sectionOf (Pure.needName lines res.failed) (Pure.needTarget triple res.failed))) : Prop)
-  ensures ensures_10: (res.status = "unlisted" → res.failed < 6 ∧ Pure.availableIn lines (Pure.sectionOf (Pure.needName lines res.failed) (Pure.needTarget triple res.failed)) : Prop)
-  ensures ensures_11: (res.status = "unavailable" ∨ res.status = "unlisted" → res.failedName = Pure.needName lines res.failed : Prop)
+  ensures ensures_6: (res.status = "listed" → (res.names).size = 6 ∧ (res.urls).size = 6 ∧ (res.hashes).size = 6 ∧ (∀ j : Nat, j < 6 → res.names[j]! = Pure.needName lines j ∧ res.urls[j]! = Pure.urlIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j)) ∧ res.hashes[j]! = Pure.hashIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j))) : Prop)
+  ensures ensures_7: (res.status = "unavailable" ∨ res.status = "unlisted" → res.failed < 6 ∧ ¬(Pure.listedIn lines (Pure.sectionOf (Pure.needName lines res.failed) (Pure.needTarget triple res.failed))) ∧ (∀ j : Nat, j < res.failed → Pure.listedIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j))) : Prop)
+  ensures ensures_8: (res.status = "unavailable" → res.failed < 6 ∧ ¬(Pure.availableIn lines (Pure.sectionOf (Pure.needName lines res.failed) (Pure.needTarget triple res.failed))) : Prop)
+  ensures ensures_9: (res.status = "unlisted" → res.failed < 6 ∧ Pure.availableIn lines (Pure.sectionOf (Pure.needName lines res.failed) (Pure.needTarget triple res.failed)) : Prop)
+  ensures ensures_10: (res.status = "unavailable" ∨ res.status = "unlisted" → res.failedName = Pure.needName lines res.failed : Prop)
   do
     if found ≠ pinned then
       return { status := "hash", failed := 0, failedName := "", names := #[], urls := #[], hashes := #[] }
@@ -250,20 +221,19 @@ method toolchainArchives (lines : Array String) (found : String) (pinned : Strin
       invariant invariant_2: (status = "listed" ∨ status = "unavailable" ∨ status = "unlisted" : Prop)
       invariant invariant_3: (failed ≥ 0 : Prop)
       invariant invariant_4: (status ≠ "listed" → failed < k : Prop)
-      invariant invariant_5: (status = "listed" → names.size = k ∧ urls.size = k ∧ hashes.size = k : Prop)
-      invariant invariant_6: (status = "listed" → ∀ j : Nat, j < k → names[j]! = Pure.needName lines j ∧ urls[j]! = Pure.urlIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j)) ∧ hashes[j]! = Pure.hashIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j)) : Prop)
-      invariant invariant_7: (status = "listed" → ∀ j : Nat, j < k → Pure.listedIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j)) : Prop)
-      invariant invariant_8: (status ≠ "listed" → failed < 6 ∧ ¬(Pure.listedIn lines (Pure.sectionOf (Pure.needName lines failed) (Pure.needTarget triple failed))) ∧ (∀ j : Nat, j < failed → Pure.listedIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j))) : Prop)
-      invariant invariant_9: (status = "unavailable" → ¬(Pure.availableIn lines (Pure.sectionOf (Pure.needName lines failed) (Pure.needTarget triple failed))) : Prop)
-      invariant invariant_10: (status = "unlisted" → Pure.availableIn lines (Pure.sectionOf (Pure.needName lines failed) (Pure.needTarget triple failed)) : Prop)
-      invariant invariant_11: (status ≠ "listed" → failedName = Pure.needName lines failed : Prop)
+      invariant invariant_5: (status = "listed" → names.size = k ∧ urls.size = k ∧ hashes.size = k ∧ (∀ j : Nat, j < k → names[j]! = Pure.needName lines j ∧ urls[j]! = Pure.urlIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j)) ∧ hashes[j]! = Pure.hashIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j))) : Prop)
+      invariant invariant_6: (status = "listed" → ∀ j : Nat, j < k → Pure.listedIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j)) : Prop)
+      invariant invariant_7: (status ≠ "listed" → failed < 6 ∧ ¬(Pure.listedIn lines (Pure.sectionOf (Pure.needName lines failed) (Pure.needTarget triple failed))) ∧ (∀ j : Nat, j < failed → Pure.listedIn lines (Pure.sectionOf (Pure.needName lines j) (Pure.needTarget triple j))) : Prop)
+      invariant invariant_8: (status = "unavailable" → ¬(Pure.availableIn lines (Pure.sectionOf (Pure.needName lines failed) (Pure.needTarget triple failed))) : Prop)
+      invariant invariant_9: (status = "unlisted" → Pure.availableIn lines (Pure.sectionOf (Pure.needName lines failed) (Pure.needTarget triple failed)) : Prop)
+      invariant invariant_10: (status ≠ "listed" → failedName = Pure.needName lines failed : Prop)
       decreasing 6 - k
     do
-      let _t13 ← componentName lines k
-      let name := _t13
-      let _t15 ← needTarget triple k
-      let _t14 ← archiveOf lines name _t15
-      let archive := _t14
+      let _t12 ← componentName lines k
+      let name := _t12
+      let _t14 ← needTarget triple k
+      let _t13 ← archiveOf lines name _t14
+      let archive := _t13
       if archive.status = "listed" then
         names := Array.push names name
         urls := Array.push urls archive.url
@@ -286,14 +256,14 @@ method spotTriples  returns (res : Array String)
   ensures ensures_7: (res[5]! = "aarch64-pc-windows-msvc" : Prop)
   ensures ensures_8: (res[6]! = "" : Prop)
   do
-    let _t16 ← tripleOf "linux-x64"
-    let _t17 ← tripleOf "linux-arm64"
-    let _t18 ← tripleOf "darwin-arm64"
-    let _t19 ← tripleOf "darwin-x64"
-    let _t20 ← tripleOf "win32-x64"
-    let _t21 ← tripleOf "win32-arm64"
-    let _t22 ← tripleOf "linux-x64-musl"
-    let mut triples : Array String := #[_t16, _t17, _t18, _t19, _t20, _t21, _t22]
+    let _t15 ← tripleOf "linux-x64"
+    let _t16 ← tripleOf "linux-arm64"
+    let _t17 ← tripleOf "darwin-arm64"
+    let _t18 ← tripleOf "darwin-x64"
+    let _t19 ← tripleOf "win32-x64"
+    let _t20 ← tripleOf "win32-arm64"
+    let _t21 ← tripleOf "linux-x64-musl"
+    let mut triples : Array String := #[_t15, _t16, _t17, _t18, _t19, _t20, _t21]
     return triples
 
 method spotBundles  returns (res : Array String)
@@ -306,14 +276,14 @@ method spotBundles  returns (res : Array String)
   ensures ensures_7: (res[5]! = "arm64-win" : Prop)
   ensures ensures_8: (res[6]! = "" : Prop)
   do
-    let _t23 ← bundleOf "linux-x64"
-    let _t24 ← bundleOf "linux-arm64"
-    let _t25 ← bundleOf "darwin-arm64"
-    let _t26 ← bundleOf "darwin-x64"
-    let _t27 ← bundleOf "win32-x64"
-    let _t28 ← bundleOf "win32-arm64"
-    let _t29 ← bundleOf "linux-arm64-musl"
-    let mut bundles : Array String := #[_t23, _t24, _t25, _t26, _t27, _t28, _t29]
+    let _t22 ← bundleOf "linux-x64"
+    let _t23 ← bundleOf "linux-arm64"
+    let _t24 ← bundleOf "darwin-arm64"
+    let _t25 ← bundleOf "darwin-x64"
+    let _t26 ← bundleOf "win32-x64"
+    let _t27 ← bundleOf "win32-arm64"
+    let _t28 ← bundleOf "linux-arm64-musl"
+    let mut bundles : Array String := #[_t22, _t23, _t24, _t25, _t26, _t27, _t28]
     return bundles
 
 method spotLookups  returns (res : Array Found)
@@ -326,11 +296,11 @@ method spotLookups  returns (res : Array Found)
   ensures ensures_7: ((res[3]!).value = "true" : Prop)
   do
     let mut lines : Array String := #["[pkg.a]", "url = \"first\"", "[pkg.b]", "url = \"b\"", "[pkg.a] ", "url = \"second\"", "url = \"third\"", "x = 1", "available = true"]
-    let _t30 ← lookup lines "pkg.a" "url"
-    let _t31 ← lookup lines "pkg.b" "available"
-    let _t32 ← lookup lines "pkg.c" "url"
-    let _t33 ← lookup lines "pkg.a" "available"
-    let mut found : Array Found := #[_t30, _t31, _t32, _t33]
+    let _t29 ← lookup lines "pkg.a" "url"
+    let _t30 ← lookup lines "pkg.b" "available"
+    let _t31 ← lookup lines "pkg.c" "url"
+    let _t32 ← lookup lines "pkg.a" "available"
+    let mut found : Array Found := #[_t29, _t30, _t31, _t32]
     return found
 
 method spotArchives  returns (res : Array Archive)
@@ -342,10 +312,10 @@ method spotArchives  returns (res : Array Archive)
   ensures ensures_6: ((res[2]!).status = "unlisted" : Prop)
   do
     let mut lines : Array String := #["[pkg.rustc.target.t]", "available = true", "url = \"u\"", "hash = \"h\"", "xz_url = \"u.xz\"", "xz_hash = \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"", "[pkg.cargo.target.t]", "available = false", "url = \"c\"", "[pkg.rust-std.target.t]", "available = true", "url = \"s\"", "hash = \"not hex\""]
-    let _t34 ← archiveOf lines "rustc" "t"
-    let _t35 ← archiveOf lines "cargo" "t"
-    let _t36 ← archiveOf lines "rust-std" "t"
-    let mut archives : Array Archive := #[_t34, _t35, _t36]
+    let _t33 ← archiveOf lines "rustc" "t"
+    let _t34 ← archiveOf lines "cargo" "t"
+    let _t35 ← archiveOf lines "rust-std" "t"
+    let mut archives : Array Archive := #[_t33, _t34, _t35]
     return archives
 
 method spotUnpinnedManifest  returns (res : Toolchain)
@@ -353,8 +323,8 @@ method spotUnpinnedManifest  returns (res : Toolchain)
   ensures ensures_2: ((res.names).size = 0 : Prop)
   do
     let mut lines : Array String := #["[pkg.rustc.target.t]", "available = true"]
-    let _t37 ← toolchainArchives lines "aa" "bb" "t"
-    let mut toolchain : Toolchain := _t37
+    let _t36 ← toolchainArchives lines "aa" "bb" "t"
+    let mut toolchain : Toolchain := _t36
     return toolchain
 
 method spotFirstMissing  returns (res : Toolchain)
@@ -363,6 +333,6 @@ method spotFirstMissing  returns (res : Toolchain)
   ensures ensures_3: (res.failedName = "rustc" : Prop)
   do
     let mut lines : Array String := #["[pkg.cargo.target.t]", "available = true"]
-    let _t38 ← toolchainArchives lines "aa" "aa" "t"
-    let mut toolchain : Toolchain := _t38
+    let _t37 ← toolchainArchives lines "aa" "aa" "t"
+    let mut toolchain : Toolchain := _t37
     return toolchain

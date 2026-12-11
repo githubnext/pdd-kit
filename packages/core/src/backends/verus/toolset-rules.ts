@@ -85,7 +85,7 @@ export function trimmedEnd(line: string, n: number): number {
 /** The header of `line` when it is a `[header]` line, its header at least one character; "" for any other line. */
 //@ pure
 export function headerOf(line: string): string {
-  // Note: a call is the function itself, which lookup's loops rely on.
+  // Note: a call is the function itself, which lookup's loop relies on.
   //@ ensures \result === headerOf(line)
   const stop = trimmedEnd(line, line.length);
   if (stop < 3 || line.slice(0, 1) !== "[" || line.slice(stop - 1, stop) !== "]") return "";
@@ -114,7 +114,7 @@ export function keyEnd(line: string, i: number): number {
 /** The key `line` sets when it is a `key = "value"` or `key = true|false` line; "" for any other line. */
 //@ pure
 export function keyOf(line: string): string {
-  // Note: a call is the function itself, which lookup's loops rely on.
+  // Note: a call is the function itself, which lookup's loop relies on.
   //@ ensures \result === keyOf(line)
   const e = keyEnd(line, 0);
   const stop = trimmedEnd(line, line.length);
@@ -127,53 +127,38 @@ export function keyOf(line: string): string {
 /** The value `line` sets its key to, when keyOf takes it: the text between the quotes, or true or false. */
 //@ pure
 export function valueOf(line: string): string {
-  // Note: a call is the function itself, which lookup's loops rely on.
+  // Note: a call is the function itself, which lookup's loop relies on.
   //@ ensures \result === valueOf(line)
-  const e = keyEnd(line, 0);
+  const key = keyOf(line);
+  const e = key.length;
   const stop = trimmedEnd(line, line.length);
   if (line.slice(e + 3, e + 4) === "\"" && stop >= e + 5) return line.slice(e + 4, stop - 1);
   return line.slice(e + 3, stop);
 }
 
-/** The line after the last of the first `k` lines whose header is `header`, or 0 when none is. */
+/**
+ * What `key` is set to, read from line `i` on, as the build's sections read it: `open` when the lines before were in a
+ * `[header]` section, and `found` and `value` what that section, the last one so far, set `key` to.
+ */
 //@ pure
-export function headerAfter(lines: string[], header: string, k: number): number {
-  //@ type k nat
-  //@ type \result nat
-  //@ decreases k
-  if (k < 1 || k > lines.length) return 0;
-  if (headerOf(lines[k - 1]!) === header) return k;
-  return headerAfter(lines, header, k - 1);
-}
-
-/** The first line from `i` on that is a header line, or the number of lines when none is. */
-//@ pure
-export function sectionEnd(lines: string[], i: number): number {
+export function scanFrom(lines: string[], header: string, key: string, i: number, open: boolean, found: boolean, value: string): Found {
   //@ type i nat
-  //@ type \result nat
   //@ decreases lines.length - i
-  if (i >= lines.length) return lines.length;
-  if (headerOf(lines[i]!) !== "") return i;
-  return sectionEnd(lines, i + 1);
+  if (i >= lines.length) return { found: found, value: value };
+  if (headerOf(lines[i]!) === header) return scanFrom(lines, header, key, i + 1, true, false, "");
+  if (headerOf(lines[i]!) !== "") return scanFrom(lines, header, key, i + 1, false, found, value);
+  if (open && keyOf(lines[i]!) === key && key !== "") return scanFrom(lines, header, key, i + 1, true, true, valueOf(lines[i]!));
+  return scanFrom(lines, header, key, i + 1, open, found, value);
 }
 
-/** The value the last line of lines `lo` hi `hi` that sets `key` gives it, when one does. */
-//@ pure
-export function lastValue(lines: string[], key: string, lo: number, hi: number): Found {
-  //@ type lo nat
-  //@ type hi nat
-  //@ decreases hi
-  if (hi <= lo || hi > lines.length) return { found: false, value: "" };
-  if (keyOf(lines[hi - 1]!) === key) return { found: true, value: valueOf(lines[hi - 1]!) };
-  return lastValue(lines, key, lo, hi - 1);
-}
-
-/** The value of `key` in the manifest's `[header]` section: the last such section's last line setting it. */
+/**
+ * The value of `key` in the manifest's `[header]` section: a header line opens a section, and a later one with the same
+ * header replaces it; a line in it setting `key` sets it, and a later one replaces it; lines before any header set nothing,
+ * and an empty key or header is never found.
+ */
 //@ pure
 export function valueIn(lines: string[], header: string, key: string): Found {
-  const lo = headerAfter(lines, header, lines.length);
-  if (lo < 1) return { found: false, value: "" };
-  return lastValue(lines, key, lo, sectionEnd(lines, lo));
+  return scanFrom(lines, header, key, 0, false, false, "");
 }
 
 /** Whether every character of `s` from `i` on is a lowercase hexadecimal digit. */
@@ -256,53 +241,33 @@ export function needTarget(triple: string, k: number): string {
   return triple;
 }
 
-/** The value of `key` in the manifest's `[header]` section, found in three passes over its lines. */
+/** The value of `key` in the manifest's `[header]` section, found in one pass over its lines. */
 export function lookup(lines: string[], header: string, key: string): Found {
   // The lookup rule gives a key the value the last [header] section's last line setting it gives, and none when no such section or line is there
-  //@ type lo nat
   //@ type i nat
-  //@ type j nat
-  //@ type hi nat
-  //@ type m nat
   //@ ensures \result.found === valueIn(lines, header, key).found
   //@ ensures \result.value === valueIn(lines, header, key).value
-  let lo = 0;
+  let open = false;
+  let found = false;
+  let value = "";
   let i = 0;
   while (i < lines.length) {
     //@ invariant i <= lines.length
-    //@ invariant lo === headerAfter(lines, header, i)
+    //@ invariant scanFrom(lines, header, key, i, open, found, value).found === valueIn(lines, header, key).found
+    //@ invariant scanFrom(lines, header, key, i, open, found, value).value === valueIn(lines, header, key).value
     //@ decreases lines.length - i
-    if (headerOf(lines[i]!) === header) lo = i + 1;
-    i = i + 1;
-  }
-  if (lo < 1) return { found: false, value: "" };
-  let j = lo;
-  let hi = lines.length;
-  let open = true;
-  while (j < lines.length) {
-    //@ invariant lo <= j && j <= lines.length
-    //@ invariant open ==> hi === lines.length && sectionEnd(lines, j) === sectionEnd(lines, lo)
-    //@ invariant !open ==> hi === sectionEnd(lines, lo)
-    //@ decreases lines.length - j
-    if (open && headerOf(lines[j]!) !== "") {
-      hi = j;
+    const title = headerOf(lines[i]!);
+    if (title === header) {
+      open = true;
+      found = false;
+      value = "";
+    } else if (title !== "") {
       open = false;
-    }
-    j = j + 1;
-  }
-  let found = false;
-  let value = "";
-  let m = lo;
-  while (m < hi && m < lines.length) {
-    //@ invariant lo <= m && m <= hi && hi <= lines.length
-    //@ invariant found === lastValue(lines, key, lo, m).found
-    //@ invariant value === lastValue(lines, key, lo, m).value
-    //@ decreases hi - m
-    if (keyOf(lines[m]!) === key) {
+    } else if (open && keyOf(lines[i]!) === key && key !== "") {
       found = true;
-      value = valueOf(lines[m]!);
+      value = valueOf(lines[i]!);
     }
-    m = m + 1;
+    i = i + 1;
   }
   return { found: found, value: value };
 }
@@ -338,7 +303,7 @@ export function archiveOf(lines: string[], name: string, target: string): Archiv
 
 /** The name of the component the toolchain needs `k`th, as needName names it, the renamed ones found with lookup. */
 export function componentName(lines: string[], k: number): string {
-  // Note: needName run: rustfmt and clippy by the names the manifest renames them to, found in passes over its lines.
+  // Note: needName run: rustfmt and clippy by the names the manifest renames them to, found in a pass over its lines.
   //@ ensures \result === needName(lines, k)
   if (k === 4) return renamed(lines, "rustfmt");
   if (k === 5) return renamed(lines, "clippy");
@@ -358,8 +323,7 @@ export function toolchainArchives(lines: string[], found: string, pinned: string
   //@ ensures (\result.status === "hash") <==> found !== pinned
   //@ ensures found !== pinned ==> \result.names.length === 0 && \result.urls.length === 0 && \result.hashes.length === 0
   //@ ensures found === pinned ==> ((\result.status === "listed") <==> forall(j: nat, j < 6 ==> listedIn(lines, sectionOf(needName(lines, j), needTarget(triple, j)))))
-  //@ ensures \result.status === "listed" ==> \result.names.length === 6 && \result.urls.length === 6 && \result.hashes.length === 6
-  //@ ensures \result.status === "listed" ==> forall(j: nat, j < 6 ==> \result.names[j] === needName(lines, j) && \result.urls[j] === urlIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))) && \result.hashes[j] === hashIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))))
+  //@ ensures \result.status === "listed" ==> \result.names.length === 6 && \result.urls.length === 6 && \result.hashes.length === 6 && forall(j: nat, j < 6 ==> \result.names[j] === needName(lines, j) && \result.urls[j] === urlIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))) && \result.hashes[j] === hashIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))))
   //@ ensures (\result.status === "unavailable" || \result.status === "unlisted") ==> \result.failed < 6 && !listedIn(lines, sectionOf(needName(lines, \result.failed), needTarget(triple, \result.failed))) && forall(j: nat, j < \result.failed ==> listedIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))))
   //@ ensures \result.status === "unavailable" ==> \result.failed < 6 && !availableIn(lines, sectionOf(needName(lines, \result.failed), needTarget(triple, \result.failed)))
   //@ ensures \result.status === "unlisted" ==> \result.failed < 6 && availableIn(lines, sectionOf(needName(lines, \result.failed), needTarget(triple, \result.failed)))
@@ -377,8 +341,7 @@ export function toolchainArchives(lines: string[], found: string, pinned: string
     //@ invariant status === "listed" || status === "unavailable" || status === "unlisted"
     //@ invariant failed >= 0
     //@ invariant status !== "listed" ==> failed < k
-    //@ invariant status === "listed" ==> names.length === k && urls.length === k && hashes.length === k
-    //@ invariant status === "listed" ==> forall(j: nat, j < k ==> names[j] === needName(lines, j) && urls[j] === urlIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))) && hashes[j] === hashIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))))
+    //@ invariant status === "listed" ==> names.length === k && urls.length === k && hashes.length === k && forall(j: nat, j < k ==> names[j] === needName(lines, j) && urls[j] === urlIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))) && hashes[j] === hashIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))))
     //@ invariant status === "listed" ==> forall(j: nat, j < k ==> listedIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))))
     //@ invariant status !== "listed" ==> failed < 6 && !listedIn(lines, sectionOf(needName(lines, failed), needTarget(triple, failed))) && forall(j: nat, j < failed ==> listedIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))))
     //@ invariant status === "unavailable" ==> !availableIn(lines, sectionOf(needName(lines, failed), needTarget(triple, failed)))

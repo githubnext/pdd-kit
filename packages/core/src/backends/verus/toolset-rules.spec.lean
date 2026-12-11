@@ -1,69 +1,23 @@
 import «toolset-rules.types»
 
 /-!
-Lemmas for the proofs of `toolset-rules.ts`: one step of `Pure.headerAfter`, `Pure.sectionEnd` and `Pure.lastValue`,
-which the three loops of `lookup` follow.
+Lemmas for the proofs of `toolset-rules.ts`: the end and one step of `Pure.scanFrom`, which `lookup`'s loop follows.
 -/
 
 namespace VerusToolsetRules
 
-theorem headerAfter_zero (lines : Array String) (header : String) : Pure.headerAfter lines header 0 = 0 := by
-  rw [Pure.headerAfter]; simp
+theorem scanFrom_end (lines : Array String) (header key : String) (o f : Bool) (v : String) :
+    Pure.scanFrom lines header key lines.size o f v = { found := f, value := v } := by
+  rw [Pure.scanFrom]; simp
 
-theorem headerAfter_succ (lines : Array String) (header : String) (i : Nat) (hi : i < lines.size) :
-    Pure.headerAfter lines header (i + 1) =
-      if Pure.headerOf lines[i]! = header then i + 1 else Pure.headerAfter lines header i := by
-  conv_lhs => rw [Pure.headerAfter]
-  simp [show ¬ (i + 1 > lines.size) by omega]
-
-theorem sectionEnd_step (lines : Array String) (i : Nat) (hi : i < lines.size) (h : Pure.headerOf lines[i]! = "") :
-    Pure.sectionEnd lines i = Pure.sectionEnd lines (i + 1) := by
-  conv_lhs => rw [Pure.sectionEnd]
-  simp [show ¬ (i ≥ lines.size) by omega, h]
-
-theorem sectionEnd_here (lines : Array String) (i : Nat) (hi : i < lines.size) (h : Pure.headerOf lines[i]! ≠ "") :
-    Pure.sectionEnd lines i = i := by
-  rw [Pure.sectionEnd]
-  simp [show ¬ (i ≥ lines.size) by omega, h]
-
-theorem sectionEnd_end (lines : Array String) : Pure.sectionEnd lines lines.size = lines.size := by
-  rw [Pure.sectionEnd]; simp
-
-theorem lastValue_empty (lines : Array String) (key : String) (lo : Nat) :
-    Pure.lastValue lines key lo lo = { found := false, value := "" } := by
-  rw [Pure.lastValue]; simp
-
-theorem lastValue_succ (lines : Array String) (key : String) (lo m : Nat) (hlo : lo ≤ m) (hm : m < lines.size) :
-    Pure.lastValue lines key lo (m + 1) =
-      if Pure.keyOf lines[m]! = key then { found := true, value := Pure.valueOf lines[m]! } else Pure.lastValue lines key lo m := by
-  conv_lhs => rw [Pure.lastValue]
-  simp [show ¬ (m + 1 ≤ lo) by omega, show ¬ (m + 1 > lines.size) by omega]
-
-theorem headerAfter_le (lines : Array String) (header : String) (k : Nat) : Pure.headerAfter lines header k ≤ lines.size := by
-  induction k with
-  | zero => rw [headerAfter_zero]; omega
-  | succ n ih =>
-    rw [Pure.headerAfter]
-    split_ifs <;> simp_all
-
-theorem sectionEnd_le (lines : Array String) (i : Nat) : Pure.sectionEnd lines i ≤ lines.size := by
-  rw [Pure.sectionEnd]
-  split_ifs with h1 h2
-  · omega
-  · omega
-  · exact sectionEnd_le lines (i + 1)
-termination_by lines.size - i
-decreasing_by omega
-
-theorem sectionEnd_ge (lines : Array String) (i : Nat) (hi : i ≤ lines.size) : i ≤ Pure.sectionEnd lines i := by
-  rw [Pure.sectionEnd]
-  split_ifs with h1 h2
-  · omega
-  · omega
-  · have := sectionEnd_ge lines (i + 1) (by omega)
-    omega
-termination_by lines.size - i
-decreasing_by omega
+theorem scanFrom_step (lines : Array String) (header key : String) (i : Nat) (o f : Bool) (v : String) (hi : i < lines.size) :
+    Pure.scanFrom lines header key i o f v =
+      if Pure.headerOf lines[i]! = header then Pure.scanFrom lines header key (i + 1) true false ""
+      else if Pure.headerOf lines[i]! ≠ "" then Pure.scanFrom lines header key (i + 1) false f v
+      else if o = true ∧ Pure.keyOf lines[i]! = key ∧ key ≠ "" then Pure.scanFrom lines header key (i + 1) true true (Pure.valueOf lines[i]!)
+      else Pure.scanFrom lines header key (i + 1) o f v := by
+  conv_lhs => rw [Pure.scanFrom]
+  simp [show ¬ (i ≥ lines.size) by omega]
 
 theorem push_get (a : Array String) (x : String) (j : Nat) :
     (a.push x)[j]! = if j < a.size then a[j]! else if j = a.size then x else "" := by

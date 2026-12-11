@@ -116,49 +116,32 @@ def keyOf (line : String) : String :=
         ""
 
 def valueOf (line : String) : String :=
-  let e := keyEnd line 0
+  let key := keyOf line
+  let e := key.length
   let stop := trimmedEnd line line.length
   if JSString.slice line (e + 3) (e + 4) = "\"" ∧ stop ≥ e + 5 then
     JSString.slice line (e + 4) (stop - 1)
   else
     JSString.slice line (e + 3) stop
 
-def headerAfter (lines : Array String) (header : String) (k : Nat) : Nat :=
-  if k < 1 ∨ k > lines.size then
-    0
-  else
-    if headerOf lines[k - 1]! = header then
-      k
-    else
-      headerAfter lines header (k - 1)
-termination_by k
-
-def sectionEnd (lines : Array String) (i : Nat) : Nat :=
+def scanFrom (lines : Array String) (header : String) (key : String) (i : Nat) («open» : Bool) (found : Bool) (value : String) : Found :=
   if i ≥ lines.size then
-    lines.size
+    { found := found, value := value }
   else
-    if headerOf lines[i]! ≠ "" then
-      i
+    if headerOf lines[i]! = header then
+      scanFrom lines header key (i + 1) true false ""
     else
-      sectionEnd lines (i + 1)
+      if headerOf lines[i]! ≠ "" then
+        scanFrom lines header key (i + 1) false found value
+      else
+        if «open» ∧ keyOf lines[i]! = key ∧ key ≠ "" then
+          scanFrom lines header key (i + 1) true true (valueOf lines[i]!)
+        else
+          scanFrom lines header key (i + 1) «open» found value
 termination_by lines.size - i
 
-def lastValue (lines : Array String) (key : String) (lo : Nat) (hi : Nat) : Found :=
-  if hi ≤ lo ∨ hi > lines.size then
-    { found := false, value := "" }
-  else
-    if keyOf lines[hi - 1]! = key then
-      { found := true, value := valueOf lines[hi - 1]! }
-    else
-      lastValue lines key lo (hi - 1)
-termination_by hi
-
 def valueIn (lines : Array String) (header : String) (key : String) : Found :=
-  let lo := headerAfter lines header lines.size
-  if lo < 1 then
-    { found := false, value := "" }
-  else
-    lastValue lines key lo (sectionEnd lines lo)
+  scanFrom lines header key 0 false false ""
 
 def hexFrom (s : String) (i : Nat) : Bool :=
   if i ≥ s.length then
