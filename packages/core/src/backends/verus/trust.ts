@@ -1,4 +1,5 @@
 import { friendlyName, isVstdPath, parentPath, printNode, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** A piece of the verified crate that Verus's own log shows is taken on trust, or an assumption. */
 export type TrustItem = {
@@ -142,10 +143,7 @@ export type TrustScope = { crate?: string; implNames?: ReadonlyMap<string, ImplN
 
 /** One line per item, for a reader: its kind, its full path as Rust names it, where it is, and what Verus does with it. */
 export const describeTrustItems = (items: readonly TrustItem[]): string[] =>
-  items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  ${item.detail}`);
-
-/** The line `trust --expect` ends with when Verus's trust account is exactly the list of trusted pieces. */
-export const trustMatches = (file: string) => `trust account: matches ${file}`;
+  items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  ${item.detail}`);
 
 /**
  * Verus's account of what it trusts, compared with a trust list, as the earlier layout keeps one beside its crate: one
@@ -153,10 +151,10 @@ export const trustMatches = (file: string) => `trust account: matches ${file}`;
  * as Rust names it. Each line is one piece: two items Verus keeps apart that Rust names alike (in `mod m` and in `fn m`)
  * need a line each. Every item Verus trusts that the list doesn't name, and every listed piece Verus doesn't trust, is
  * printed; an assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
- * listed, and code Verus ignores that verified code can't reach needs no line. The last line is {@link trustMatches}
- * only when both agree.
+ * listed, and code Verus ignores that verified code can't reach needs no line. Gives back the comparison's heading and
+ * each difference, none when both agree; the account refuses on each.
  */
-export function compareTrust(items: readonly TrustItem[], expected: string, file: string): string[] {
+export function compareTrust(items: readonly TrustItem[], expected: string, file: string): { header: string; differences: string[] } {
   const listed = new Map<string, number>();
   for (const line of expected.split("\n")) {
     const key = line.replace(/#.*/, "").trim().split(/\s+/).join(" ");
@@ -178,14 +176,13 @@ export function compareTrust(items: readonly TrustItem[], expected: string, file
     if (count) left.set(key, count - 1);
     taken.set(`${item.id} ${item.path}`, count > 0);
   }
-  const lines = [`--- the trusted items compared with ${file}, the plan's trusted pieces`];
+  const lines: string[] = [];
   for (const item of items) {
     const key = `${item.id} ${friendlyName(item.path)}`;
-    const where = item.file ? `${item.file}:${item.line}` : "(no source location)";
-    if (item.assumption) lines.push(`NOT LISTED ${key}  ${item.file}:${item.line}  an assumption is never a trusted piece`);
+    const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
+    if (item.assumption) lines.push(`NOT LISTED ${key}  ${printedPath(item.file)}:${item.line}  an assumption is never a trusted piece`);
     else if (!item.ignored && !taken.get(`${item.id} ${item.path}`)) lines.push(`NOT LISTED ${key}  ${where}${listed.has(key) ? `  (the list names it ${listed.get(key)} time(s), and Verus keeps ${pieces.get(key)!.size} item(s) of this name apart: name it once for each)` : ""}`);
   }
   for (const [key, count] of left) if (count > 0) lines.push(`LISTED BUT NOT FOUND ${key}  (the list names it${listed.get(key)! > count ? ` ${listed.get(key)} time(s), more than the ${listed.get(key)! - count} item(s) of this name Verus has` : ", and Verus doesn't trust it under that name"})`);
-  lines.push(lines.length === 1 ? trustMatches(file) : `trust account: DIFFERS from ${file}`);
-  return lines;
+  return { header: `--- the trusted items compared with ${printedPath(file)}, the plan's trusted pieces`, differences: lines };
 }
