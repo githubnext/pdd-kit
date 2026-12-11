@@ -17,7 +17,11 @@ export interface ProgressView { root: string; line: string; checklist: string[];
  * integration then shows nothing. A record it can't read is shown as such, never hidden.
  */
 export async function progressView(cwd: string, width?: number): Promise<ProgressView | undefined> {
-  const root = await progressRoot(cwd);
+  return await progressViewAt(await progressRoot(cwd), width);
+}
+
+/** The same, for a project whose root is already known: it reads one file and starts no program. */
+export async function progressViewAt(root: string, width?: number): Promise<ProgressView | undefined> {
   try {
     const record = await readProgress(root);
     if (record.plans.length === 0 && record.setup.length === 0 && record.quick === undefined) return undefined;
@@ -61,12 +65,14 @@ export interface ProgressDisplay {
 export const progressKey = "pdd-kit";
 
 export function progressDisplay(): ProgressDisplay {
-  let current: { cwd: string; surface: ProgressSurface; unwatch: () => void } | undefined;
+  let current: { root: string; surface: ProgressSurface; unwatch: () => void; line?: string } | undefined;
   const draw = async () => {
     const shown = current;
     if (shown === undefined) return;
-    const view = await progressView(shown.cwd).catch(() => undefined);
-    if (current === shown) shown.surface.setStatus(progressKey, view?.line);
+    const view = await progressViewAt(shown.root).catch(() => undefined);
+    if (current !== shown || (view?.line === shown.line && "line" in shown)) return;
+    shown.line = view?.line;
+    shown.surface.setStatus(progressKey, view?.line);
   };
   const stop = () => {
     if (current === undefined) return;
@@ -78,7 +84,7 @@ export function progressDisplay(): ProgressDisplay {
     async start(cwd, surface) {
       stop();
       const root = await progressRoot(cwd).catch(() => cwd);
-      current = { cwd, surface, unwatch: watchProgress(root, () => void draw()) };
+      current = { root, surface, unwatch: watchProgress(root, () => void draw()) };
       await draw();
     },
     refresh: draw,
@@ -113,7 +119,7 @@ export const panelCloseCue = "Esc to close";
  * The checklist in a box titled PDD Kit and `heading` (the plan and how far it is), with the cue to close it in its
  * bottom edge. The checklist's own first line, its title, gives way to the heading.
  */
-export function panelLines(heading: string | undefined, checklist: readonly string[], width: number, host: Pick<ProgressPanelHost, "measure" | "fit" | "dim">): string[] {
+export function panelRows(heading: string | undefined, checklist: readonly string[], width: number, host: Pick<ProgressPanelHost, "measure" | "fit" | "dim">): string[] {
   const body = checklist.length === 0 ? ["No verification in progress in this project."] : checklist.slice(1);
   const title = ` PDD Kit${heading === undefined ? "" : ` · ${heading}`} `;
   const cue = ` ${panelCloseCue} `;
@@ -137,15 +143,16 @@ export function progressPanel(cwd: string, host: ProgressPanelHost): ProgressPan
   let heading: string | undefined;
   let unwatch: (() => void) | undefined;
   let closed = false;
+  const root = progressRoot(cwd).catch(() => cwd);
   const load = async () => {
-    const view = await progressView(cwd).catch(() => undefined);
+    const view = await progressViewAt(await root).catch(() => undefined);
     if (closed) return;
     checklist = view?.checklist ?? [];
     heading = view?.title;
     host.requestRender();
   };
-  void progressRoot(cwd).catch(() => cwd).then(root => {
-    if (!closed) unwatch = watchProgress(root, () => void load());
+  void root.then(found => {
+    if (!closed) unwatch = watchProgress(found, () => void load());
   });
   void load();
   const dispose = () => {
@@ -153,7 +160,7 @@ export function progressPanel(cwd: string, host: ProgressPanelHost): ProgressPan
     unwatch?.();
   };
   return {
-    render: width => panelLines(heading, checklist, width, host),
+    render: width => panelRows(heading, checklist, width, host),
     invalidate() {},
     handleInput(data) {
       if (!host.isClose(data)) return false;

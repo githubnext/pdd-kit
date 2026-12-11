@@ -1,8 +1,12 @@
-import { createHash, type Hash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { lstat, readFile, readlink } from "node:fs/promises";
 import { join } from "node:path";
+import { Writable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 import { notOnPath, resolveProgram, spawnProgram } from "../program-launch.ts";
+import { readIndexEntries } from "../readers/git-index.ts";
 import { readNulList } from "../readers/git-list.ts";
 import { keepsProgress, stateFolder, writeState } from "./progress-record.ts";
 
@@ -17,44 +21,84 @@ export const receiptTools: ReadonlySet<string> = new Set(["trust", "tlc", "ready
 
 const receiptName = (backend: string, tool: string) => join("receipts", `${backend}-${tool}.json`);
 
-/** Feeds git's output for `args`, run in `root`, into `hash`; rejects when git fails or there is none. */
-function hashGit(root: string, args: readonly string[], hash: Hash, signal?: AbortSignal): Promise<Buffer> {
+/** What git prints for `args`, run in `root` with no locale of the user's; rejects when git fails or there is none. */
+function gitOutput(root: string, args: readonly string[], signal?: AbortSignal): Promise<Buffer> {
   return new Promise((done, fail) => {
     const git = resolveProgram("git");
     if (git === undefined) return fail(new Error(notOnPath("git")));
-    const child = spawnProgram(git, ["-C", root, ...args], { signal, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(git, ["-C", root, ...args], { signal, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C" } });
     const kept: Buffer[] = [];
     let errors = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      hash.update(chunk);
-      kept.push(chunk);
-    });
+    child.stdout.on("data", (chunk: Buffer) => void kept.push(chunk));
     child.stderr.on("data", (chunk: Buffer) => void (errors += chunk.toString()));
     child.on("error", fail);
     child.on("close", code => code === 0 ? done(Buffer.concat(kept)) : fail(new Error(`git ${args[0]} exited ${code}: ${errors.trim()}`)));
   });
 }
 
+/**
+ * The git blob id of what is at `path` now, computed as git computes it (`blob <size>\0` then the content, by the
+ * repository's hash, SHA-1 or SHA-256), streaming the file so a large one never sits in memory. A link's id is its
+ * target's text, as git stores a link; anything that isn't a file or a link, or isn't there, is named instead.
+ */
+async function blobIdOf(path: string, algorithm: "sha1" | "sha256"): Promise<string> {
+  const found = await lstat(path).catch(() => undefined);
+  if (found === undefined) return "missing";
+  const hash = createHash(algorithm);
+  if (found.isSymbolicLink()) {
+    const target = Buffer.from(await readlink(path));
+    return hash.update(`blob ${target.length}\0`).update(target).digest("hex");
+  }
+  if (!found.isFile()) return found.isDirectory() ? "folder" : "other";
+  hash.update(`blob ${found.size}\0`);
+  if (found.size <= smallFile) return hash.update(await readFile(path)).digest("hex");
+  await pipeline(createReadStream(path, { highWaterMark: 1 << 20 }), new Writable({ write(chunk: Buffer, _encoding, next) { hash.update(chunk); next(); } }));
+  return hash.digest("hex");
+}
+
+const smallFile = 1 << 20;
+const hashingAtOnce = 8;
+
+/** `work` on each of `items`, at most `limit` at a time, with each result at its item's place. */
+async function eachAtMost<T, R>(items: readonly T[], limit: number, work: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const at = next++;
+      results[at] = await work(items[at]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 const outsideState = [".", ":(exclude).pdd-kit"];
 
 /**
- * One SHA-256 over every file of the project git doesn't ignore, as it is on disk, leaving out .pdd-kit (plans and
- * state): the index's entries, the working tree's changes against them, and each untracked file. Undefined when the
- * project isn't a git repository or git can't read it, so no receipt can be matched to its files.
+ * One SHA-256 over every file of the project git doesn't ignore, by content, leaving out .pdd-kit (plans and state).
+ * Each file is named by its git blob id: git's index gives it for a file git sees unchanged, and only the files git
+ * lists as modified or untracked are read, streamed, so the cost follows what changed and a file whose content is the
+ * same gets the same id however its timestamps moved. Undefined when the project isn't a git repository, or git's
+ * listing of it can't all be read, so no receipt can match files it didn't read.
  */
 export async function worktreeState(root: string, signal?: AbortSignal): Promise<string | undefined> {
-  const hash = createHash("sha256");
+  const ids = new Map<string, string>();
   try {
-    await hashGit(root, ["ls-files", "-s", "-z", "--", ...outsideState], hash, signal);
-    await hashGit(root, ["diff", "--no-ext-diff", "--no-textconv", "--binary", "--", ...outsideState], hash, signal);
-    const untracked = await hashGit(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", ...outsideState], hash, signal);
-    const listed = readNulList(untracked);
-    if (listed.unread.length > 0) return undefined;
-    for (const path of listed.records) hash.update(await readFile(join(root, path)).catch(() => Buffer.from("unreadable")));
+    const index = readIndexEntries(await gitOutput(root, ["ls-files", "-s", "-z", "--", ...outsideState], signal));
+    const changed = readNulList(await gitOutput(root, ["ls-files", "-z", "--modified", "--others", "--exclude-standard", "--", ...outsideState], signal));
+    if (index.unread.length > 0 || changed.unread.length > 0) return undefined;
+    const algorithm = index.records[0]?.object.length === 64 ? "sha256" : "sha1";
+    for (const entry of index.records) ids.set(`${entry.path}\0${entry.stage}`, entry.object);
+    const paths = [...new Set(changed.records)];
+    const blobs = await eachAtMost(paths, hashingAtOnce, path => blobIdOf(join(root, path), algorithm));
+    paths.forEach((path, at) => ids.set(`${path}\u00000`, blobs[at]!));
   } catch (error) {
     if (signal?.aborted) throw error;
     return undefined;
   }
+  const hash = createHash("sha256");
+  for (const key of [...ids.keys()].sort()) hash.update(`${key}\0${ids.get(key)}\n`);
   return hash.digest("hex");
 }
 

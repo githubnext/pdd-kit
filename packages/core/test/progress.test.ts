@@ -2,16 +2,17 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { applyClaim, emptyRecord, progressFile, readProgress, type ProgressRecord } from "../src/progress/progress-record.ts";
-import { issueReceipt } from "../src/progress/receipts.ts";
+import { issueReceipt, worktreeState } from "../src/progress/receipts.ts";
+import { readIndexEntries } from "../src/readers/git-index.ts";
 import { progressBar, progressChecklist, progressLine, progressPercent, progressTitle } from "../src/progress/render.ts";
-import { panelLines, progressDisplay, progressPanel } from "../src/progress/view.ts";
+import { panelRows, progressDisplay, progressPanel } from "../src/progress/view.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const native = { skip: needsNativeAddon };
@@ -237,14 +238,14 @@ test("a display draws the record's line, redraws it when the record changes with
 const plainHost = { measure: (text: string) => [...text].length, fit: (text: string, width: number) => [...text].slice(0, width).join("") };
 
 test("the panel boxes the checklist under a title with the plan and how far it is, with the cue to close it in its bottom edge", () => {
-  const lines = panelLines("refunds · 31%", ["refunds", "● Reviewers agree with the contracts (try 2 of 5)"], 80, plainHost);
+  const lines = panelRows("refunds · 31%", ["refunds", "● Reviewers agree with the contracts (try 2 of 5)"], 80, plainHost);
   assert.deepEqual(lines, [
     "╭─ PDD Kit · refunds · 31% ─────────────────────────╮",
     "│ ● Reviewers agree with the contracts (try 2 of 5) │",
     "╰─ Esc to close ────────────────────────────────────╯",
   ]);
-  assert.ok(panelLines(undefined, ["t", "x".repeat(200)], 40, plainHost).every(line => plainHost.measure(line) <= 40), "no line is wider than the screen");
-  assert.equal(panelLines(undefined, [], 80, plainHost)[1], "│ No verification in progress in this project. │");
+  assert.ok(panelRows(undefined, ["t", "x".repeat(200)], 40, plainHost).every(line => plainHost.measure(line) <= 40), "no line is wider than the screen");
+  assert.equal(panelRows(undefined, [], 80, plainHost)[1], "│ No verification in progress in this project. │");
 });
 
 test("a plan's percentage counts each of its eight milestones the same, the current one half, and tries not at all", () => {
@@ -282,4 +283,38 @@ test("the panel follows the record while open and closes on Esc, and only on Esc
   assert.equal(closed, false);
   assert.equal(panel.handleInput("\x1b"), true);
   assert.equal(closed, true);
+});
+
+test("the files' fingerprint follows their content: a touched file keeps it; an edit, a new file or a removed one changes it; .pdd-kit never does", native, async t => {
+  const root = await project(t, true);
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+  const base = await worktreeState(root);
+  assert.match(base ?? "", /^[0-9a-f]{64}$/);
+  await utimes(join(root, "lib.rs"), new Date(2001, 1, 1), new Date(2001, 1, 1));
+  assert.equal(await worktreeState(root), base, "a new timestamp on the same content");
+  await mkdir(join(root, ".pdd-kit", "plans", "p"), { recursive: true });
+  await writeFile(join(root, ".pdd-kit", "plans", "p", "plan.md"), "# a plan\n");
+  assert.equal(await worktreeState(root), base, "plans and state are left out");
+  await writeFile(join(root, "lib.rs"), "fn f() { 1 }\n");
+  const edited = await worktreeState(root);
+  assert.notEqual(edited, base);
+  await writeFile(join(root, "lib.rs"), "fn f() {}\n");
+  assert.equal(await worktreeState(root), base, "the same content again");
+  await writeFile(join(root, "new.rs"), "fn g() {}\n");
+  assert.notEqual(await worktreeState(root), base);
+  await rm(join(root, "new.rs"));
+  await rm(join(root, "lib.rs"));
+  assert.notEqual(await worktreeState(root), base);
+  assert.equal(await worktreeState(await project(t)), undefined, "a folder outside git has none");
+});
+
+test("git's index reads entry by entry, and an entry of another shape is unread", () => {
+  const sha = "a".repeat(40);
+  assert.deepEqual(readIndexEntries(`100644 ${sha} 0\tsrc/a b.rs\u0000120000 ${"b".repeat(64)} 2\tlink\0`).records, [
+    { mode: "100644", object: sha, stage: "0", path: "src/a b.rs" },
+    { mode: "120000", object: "b".repeat(64), stage: "2", path: "link" },
+  ]);
+  assert.equal(readIndexEntries(`100644 ${sha} 0 no tab\0`).unread.length, 1);
+  assert.equal(readIndexEntries(`100644 ${sha} 0\tcut`).unread.length, 1);
 });
