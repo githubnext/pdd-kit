@@ -868,16 +868,20 @@ export function onPath(dir: string) {
   process.env.PATH = [dir, ...entries].join(delimiter);
 }
 
-/** Whether `home` is a git checkout of `commit` (its HEAD detached at it, as a setup install leaves it) with `binary` built and executable. */
 /** Whether `a` and `b` are one folder that is there: the same device and inode, whatever links or spellings name it. */
 async function sameFolder(a: string, b: string): Promise<boolean> {
   const [first, second] = await Promise.all([a, b].map(path => stat(path, { bigint: true }).catch(() => undefined)));
   return first !== undefined && second !== undefined && first.dev === second.dev && first.ino === second.ino;
 }
 
-export async function isBuiltCheckout(home: string, commit: string, binary: string): Promise<boolean> {
+/**
+ * Whether `home` is a git checkout of `commit` (its HEAD detached at it, as a setup install leaves it) with `binary` built
+ * and executable; or, with `executable` false, built as a file another program runs, such as a .NET assembly dotnet runs.
+ */
+export async function isBuiltCheckout(home: string, commit: string, binary: string, executable = true): Promise<boolean> {
   const head = await readFile(join(home, ".git", "HEAD"), "utf8").then(text => text.trim(), () => undefined);
-  return head === commit && await access(binary, constants.X_OK).then(() => true, () => false);
+  if (head !== commit) return false;
+  return executable ? access(binary, constants.X_OK).then(() => true, () => false) : stat(binary).then(found => found.isFile(), () => false);
 }
 
 /**
@@ -885,10 +889,10 @@ export async function isBuiltCheckout(home: string, commit: string, binary: stri
  * pdd-kit installs in its tools folder with the backend's own setup commands (which install into `variable`), named in
  * `variable` from then on so this process's commands and sessions use it.
  */
-export async function pinnedCheckout(home: string, variable: string, tool: PinnedTool, binary: (home: string) => string, signal: AbortSignal): Promise<string> {
+export async function pinnedCheckout(home: string, variable: string, tool: PinnedTool, binary: (home: string) => string, signal: AbortSignal, executable = true): Promise<string> {
   // pdd-kit's own copy is taken only through pinnedToolHome, which never takes one whose install isn't finished: also
   // when `home` names it through a link or another spelling of its path.
-  if (!await sameFolder(home, join(toolsHome(), tool.tool, tool.version)) && await isBuiltCheckout(home, tool.version, binary(home))) return home;
+  if (!await sameFolder(home, join(toolsHome(), tool.tool, tool.version)) && await isBuiltCheckout(home, tool.version, binary(home), executable)) return home;
   const installed = await pinnedToolHome(tool, signal);
   process.env[variable] = installed;
   return installed;

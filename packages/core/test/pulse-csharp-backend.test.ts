@@ -1,6 +1,7 @@
 import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -12,7 +13,8 @@ import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
 import { runPalcs } from "../src/backends/pulse-csharp/palcs.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkInstalledMark } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkGlobalJson, sdkInstalledMark } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetEnv, dotnetSdk, dotnetSdkHome } from "../src/backends/pulse-csharp/dotnet.ts";
 import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
 import { boundMarkers, palcsBin } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
@@ -113,9 +115,12 @@ test("a palcs that isn't built at the pinned commit is installed with pdd-setup'
     const { project, home } = await fakes(t);
     await offlineWithNoTools(t);
     const clean = await csFile(project, "src/Inc.cs", incCs, { modules: [module("Counter_Inc")] });
+    const notInstalled = (error: unknown) => error instanceof ToolInstallStop && error.message.startsWith(`pal-csharp ${palcsPin.version} isn't installed in `) && /this session is offline/.test(error.message);
+    // palcs runs as palcs.dll, so a checkout with its launcher and no palcs.dll isn't built.
+    await rm(join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs.dll"));
+    await assert.rejects(pulseCsharp.supports(unit("Inc", clean), signal()), notInstalled);
     await rm(join(home, "src"), { recursive: true });
-    await assert.rejects(pulseCsharp.supports(unit("Inc", clean), signal()), (error: unknown) =>
-        error instanceof ToolInstallStop && error.message.startsWith(`pal-csharp ${palcsPin.version} isn't installed in `) && /this session is offline/.test(error.message));
+    await assert.rejects(pulseCsharp.supports(unit("Inc", clean), signal()), notInstalled);
     assert.deepEqual(palcsTool.install("x").map(command => command.argv.join(" ")), [...pulseCsharp.setup.install].map(command => command.argv.join(" ")), "the install is pdd-setup's");
     // The install runs in its own folder; the tools folder it puts the pinned SDK in is the one pdd-kit reads, absolute.
     assert.deepEqual(palcsTool.env?.("/tools/palcs"), { PDD_KIT_PALCS_HOME: "/tools/palcs", PDD_KIT_TOOLS_HOME: resolve(toolsHome()) });
@@ -473,6 +478,27 @@ test("real palcs and F*: setup's readiness check passes, the check command verif
 
 // An initializer is code-free only when it calls the framework's own Array.Empty<T>(), as the compiler knows it: a
 // System.Array the project declares itself shares the name, not the member.
+test("real palcs: the pinned SDK builds a project of pdd-kit's own under an empty HOME, its CLI's first-run setup kept in the tools folder and never in that HOME", { skip: realPalcs, timeout: 600_000 }, async t => {
+    useInstalledTools(t);
+    const root = temporary("pdd-kit-empty-home-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const home = join(root, "home");
+    const project = join(root, "project");
+    for (const dir of [home, project]) await mkdir(dir, { recursive: true });
+    await writeFile(join(project, "Unit.csproj"), "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n");
+    await writeFile(join(project, "A.cs"), "public static class A { public static int F() => 1; }\n");
+    await writeFile(join(project, "global.json"), sdkGlobalJson);
+    const dotnet = await dotnetSdk();
+    // HOME and every folder that falls back on it, an empty folder of the build's own.
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home, ...dotnetEnv(dotnet) };
+    for (const name of ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "NUGET_PACKAGES"]) delete env[name];
+    const built = await execFileAsync(dotnet, ["build", "-c", "Release", "-nologo", "--disable-build-servers"], { cwd: project, env }).then(() => "", (error: { stdout: string; stderr: string }) => `${error.stdout}${error.stderr}`);
+    assert.equal(built, "", "dotnet build under an empty HOME");
+    const sentinel = `${palcsSdkPin.version}.dotnetFirstUseSentinel`;
+    assert.ok(existsSync(join(dotnetSdkHome(), "cli-home", ".dotnet", sentinel)), "the first-run setup is the tools folder's own");
+    assert.ok(!existsSync(join(home, ".dotnet", sentinel)), "and not the HOME's");
+});
+
 test("real palcs: an initializer that calls an Empty of a System.Array the project declares is code the account asks about, and the framework's Array.Empty<T>() isn't", { skip: realPalcs, timeout: 600_000 }, async t => {
     useInstalledTools(t);
     const home = process.env.PDD_KIT_PALCS_HOME!;
@@ -533,7 +559,7 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
         // A program palcs refuses is one no trust account sees justified, so only the ones it translates are compared. A
         // refusal names a C# or palcs error; palcs failing without one didn't read the program, and the test says so,
         // rather than comparing nothing.
-        // palcs runs as the backend runs it, through the tools folder's dotnet when that has the pinned SDK.
+        // palcs runs as the backend runs it: on the pinned SDK's dotnet in the tools folder, the only one it runs on.
         const ran = await runPalcs(home, files, out, dir, AbortSignal.timeout(900_000));
         if (ran.exitCode !== 0) {
             assert.match(ran.output, /: error (?:CS|PALCS)\d+:/, `${name}: palcs failed without refusing the program (${ran.command}):\n${ran.output}${ran.startError ?? ""}`);

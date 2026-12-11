@@ -11604,12 +11604,17 @@ const dotnetSdkFolder = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${palcsSd
  */
 const sdkInstalledMark = ".pdd-kit-installed";
 /**
+ * The folder, inside the pinned SDK's own, that its dotnet keeps its state in (DOTNET_CLI_HOME): the first-run setup it
+ * does once, and NuGet's packages. Whatever HOME is, a fresh or sandboxed one included, no run of it sets itself up there.
+ */
+const sdkCliHome = "cli-home";
+/**
  * Shell lines that set `sdk` to that folder as tools-home.ts's `toolsHome` makes it: PDD_KIT_TOOLS_HOME without the
  * whitespace around it, else ~/.pdd-kit/tools when it is unset or blank, and absolute and normalized as `path.resolve` makes it;
  * and define `pinned_sdk`, which succeeds when `$sdk/dotnet --list-sdks`, run with the environment a build there gets
  * (`pinnedEnv`), exits 0 and lists the pinned SDK.
  */
-const pinnedEnv = 'DOTNET_ROOT="$sdk" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1';
+const pinnedEnv = sh `DOTNET_ROOT="$sdk" DOTNET_CLI_HOME="$sdk"/${sdkCliHome} DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1`.text;
 const pinnedSdkLines = [
     'tools="${PDD_KIT_TOOLS_HOME:-}"',
     'tools="${tools#"${tools%%[![:space:]]*}"}"',
@@ -11629,15 +11634,16 @@ const pinnedSdkLines = [
 ];
 /**
  * Shell lines that set `dotnet` to the program pdd-kit's own .NET builds run: the pinned folder's, when it lists the
- * pinned SDK (`pinned_sdk`), with DOTNET_ROOT on that folder and no telemetry or first-run setup, so no other
- * installation's SDKs or workloads mix in; else `dotnet` from PATH, whose SDK the build's global.json then checks.
+ * pinned SDK (`pinned_sdk`), with DOTNET_ROOT on that folder, its CLI's home inside it (`sdkCliHome`), and no logo,
+ * telemetry or first-run setup, so no other installation's SDKs or workloads mix in and HOME plays no part; else
+ * `dotnet` from PATH, whose SDK the build's global.json then checks.
  */
 const pinnedDotnetLines = [
     ...pinnedSdkLines,
     "if pinned_sdk; then",
     '    dotnet="$sdk/dotnet"',
     `    ${pinnedEnv}`,
-    "    export DOTNET_ROOT DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+    "    export DOTNET_ROOT DOTNET_CLI_HOME DOTNET_NOLOGO DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
     "else",
     "    dotnet=dotnet",
     "fi",
@@ -11996,7 +12002,7 @@ const palcsSmoke = {
             `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
         ].join("\n")],
 };
-return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, sdkInstalledMark, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
+return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, sdkInstalledMark, sdkCliHome, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
 })();
 
 // backends/pulse-csharp/dotnet.ts
@@ -12005,18 +12011,19 @@ const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { readDotnetSdks } = module_readers_dotnet_sdks;
 const { programOnPath } = module_backends_path_program;
 const { toolsHome } = module_backends_tools_home;
-const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson, sdkInstalledMark } = module_backends_pulse_csharp_setup;
+const { dotnetSdkFolder, palcsSdkPin, sdkCliHome, sdkGlobalJson, sdkInstalledMark } = module_backends_pulse_csharp_setup;
 /** How to get the pinned SDK, for a refusal. */
 const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
 /** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
 const dotnetSdkHome = (env = process.env) => resolve(toolsHome(env), palcsSdkPin.tool, palcsSdkPin.version);
 /**
- * What `program` runs with besides `env`: for the pinned folder's dotnet, DOTNET_ROOT on that folder and no telemetry or
- * first-run setup, so no other installation's SDKs or workloads mix in; nothing for any other dotnet.
+ * What `program` runs with besides `env`: for the pinned folder's dotnet, DOTNET_ROOT on that folder, its CLI's home
+ * inside it (`sdkCliHome`), and no logo, telemetry or first-run setup, so no other installation's SDKs or workloads mix in
+ * and a fresh HOME sets nothing up; nothing for any other dotnet.
  */
 function dotnetEnv(program, env = process.env) {
     const home = dotnetSdkHome(env);
-    return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
+    return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_HOME: join(home, sdkCliHome), DOTNET_NOLOGO: "1", DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
 }
 const run = (argv, cwd, env) => new Promise(done => {
     const file = commandProgram(argv[0], cwd, env);

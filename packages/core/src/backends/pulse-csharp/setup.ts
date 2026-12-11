@@ -138,12 +138,18 @@ export const dotnetSdkFolder = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${
 export const sdkInstalledMark = ".pdd-kit-installed";
 
 /**
+ * The folder, inside the pinned SDK's own, that its dotnet keeps its state in (DOTNET_CLI_HOME): the first-run setup it
+ * does once, and NuGet's packages. Whatever HOME is, a fresh or sandboxed one included, no run of it sets itself up there.
+ */
+export const sdkCliHome = "cli-home";
+
+/**
  * Shell lines that set `sdk` to that folder as tools-home.ts's `toolsHome` makes it: PDD_KIT_TOOLS_HOME without the
  * whitespace around it, else ~/.pdd-kit/tools when it is unset or blank, and absolute and normalized as `path.resolve` makes it;
  * and define `pinned_sdk`, which succeeds when `$sdk/dotnet --list-sdks`, run with the environment a build there gets
  * (`pinnedEnv`), exits 0 and lists the pinned SDK.
  */
-const pinnedEnv = 'DOTNET_ROOT="$sdk" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1';
+const pinnedEnv = sh`DOTNET_ROOT="$sdk" DOTNET_CLI_HOME="$sdk"/${sdkCliHome} DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1`.text;
 const pinnedSdkLines = [
     'tools="${PDD_KIT_TOOLS_HOME:-}"',
     'tools="${tools#"${tools%%[![:space:]]*}"}"',
@@ -164,15 +170,16 @@ const pinnedSdkLines = [
 
 /**
  * Shell lines that set `dotnet` to the program pdd-kit's own .NET builds run: the pinned folder's, when it lists the
- * pinned SDK (`pinned_sdk`), with DOTNET_ROOT on that folder and no telemetry or first-run setup, so no other
- * installation's SDKs or workloads mix in; else `dotnet` from PATH, whose SDK the build's global.json then checks.
+ * pinned SDK (`pinned_sdk`), with DOTNET_ROOT on that folder, its CLI's home inside it (`sdkCliHome`), and no logo,
+ * telemetry or first-run setup, so no other installation's SDKs or workloads mix in and HOME plays no part; else
+ * `dotnet` from PATH, whose SDK the build's global.json then checks.
  */
 const pinnedDotnetLines = [
     ...pinnedSdkLines,
     "if pinned_sdk; then",
     '    dotnet="$sdk/dotnet"',
     `    ${pinnedEnv}`,
-    "    export DOTNET_ROOT DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+    "    export DOTNET_ROOT DOTNET_CLI_HOME DOTNET_NOLOGO DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
     "else",
     "    dotnet=dotnet",
     "fi",

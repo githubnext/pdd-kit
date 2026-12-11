@@ -173,7 +173,7 @@ async function sdkStandIn(program: string, listed: string, log: string) {
   await mkdir(join(program, ".."), { recursive: true });
   await writeFile(program, [
     "#!/bin/sh",
-    `printf '%s|%s|%s|%s|%s\\n' "$*" "$(pwd)" "\${DOTNET_ROOT:-}" "\${DOTNET_CLI_TELEMETRY_OPTOUT:-}" "\${DOTNET_SKIP_FIRST_TIME_EXPERIENCE:-}" >> "${log}"`,
+    `printf '%s|%s|%s|%s|%s|%s|%s\\n' "$*" "$(pwd)" "\${DOTNET_ROOT:-}" "\${DOTNET_CLI_TELEMETRY_OPTOUT:-}" "\${DOTNET_SKIP_FIRST_TIME_EXPERIENCE:-}" "\${DOTNET_CLI_HOME:-}" "\${DOTNET_NOLOGO:-}" >> "${log}"`,
     `[ "$1" = --list-sdks ] && { echo "${listed} [${join(program, "..", "sdk")}]"; exit 0; }`,
     `[ "$1" = --version ] && { echo "${listed}"; exit 0; }`,
     "exit 0",
@@ -372,13 +372,14 @@ test("with a system dotnet that lacks the pinned SDK, setup installs it into the
   assert.equal(built.status, 0, built.stderr);
   const runs = (await readFile(log, "utf8")).trim().split("\n");
   const home = join(tools, "dotnet-sdk", "10.0.405");
-  assert.deepEqual(runs.filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|${home}|1|1`], runs.join("\n"));
+  // Its CLI keeps its own state (first-run setup, NuGet's packages) in a folder inside that one, whatever HOME is.
+  assert.deepEqual(runs.filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|${home}|1|1|${home}/cli-home|1`], runs.join("\n"));
   assert.ok(!runs.some(line => line.startsWith("build ") && !line.includes(home)), "the system's dotnet builds nothing");
 
   // pdd-kit's own projects take the same dotnet, with the same environment.
   assert.equal(dotnetSdkHome(env), home);
   assert.equal(await dotnetSdk(env), pinned);
-  assert.deepEqual(dotnetEnv(pinned, env), { DOTNET_ROOT: home, DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" });
+  assert.deepEqual(dotnetEnv(pinned, env), { DOTNET_ROOT: home, DOTNET_CLI_HOME: join(home, "cli-home"), DOTNET_NOLOGO: "1", DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" });
   assert.deepEqual(dotnetEnv(join(bin, "dotnet"), env), {}, "a dotnet from PATH runs with the environment as it is");
   assert.ok((await readFile(log, "utf8")).includes(`--version|`), "dotnetSdk checked the pinned folder's dotnet under pdd-kit's global.json");
 });
@@ -401,7 +402,7 @@ test("a tools folder whose dotnet lacks the pinned SDK is passed over for PATH's
   const { spawnSync } = await import("node:child_process");
   const built = spawnSync(posixSh, ["-c", script], { cwd: project, env, encoding: "utf8" });
   assert.equal(built.status, 0, built.stderr);
-  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n").filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|||`]);
+  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n").filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|||||`]);
 });
 
 /** What `script`'s `sdk` comes to under `env`, run from `cwd`. */
@@ -487,7 +488,7 @@ test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK o
     await writeFile(log, "");
     const built = spawnSync(posixSh, ["-c", build], { cwd: project, env, encoding: "utf8" });
     assert.equal(built.status, 0, `${what}: ${built.stderr}`);
-    assert.deepEqual((await readFile(log, "utf8")).trim().split("\n").filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|||`], `${what}: palcs builds with PATH's dotnet`);
+    assert.deepEqual((await readFile(log, "utf8")).trim().split("\n").filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|||||`], `${what}: palcs builds with PATH's dotnet`);
     await assert.rejects(dotnetSdk(env), new RegExp(`${join(root, "bin", "dotnet").replaceAll("/", "\\/")}, under a global\\.json that pins it, runs SDK 10\\.0\\.404`), what);
   }
 });
@@ -510,7 +511,7 @@ async function palcsStandIns(root: string) {
   await writeFile(join(home, "dotnet"), [
     "#!/bin/sh",
     `[ "$1" = --list-sdks ] && { echo "10.0.405 [${home}/sdk]"; exit 0; }`,
-    `echo "muxer $* root=\${DOTNET_ROOT:-}" >> "${log}"`,
+    `echo "muxer $* root=\${DOTNET_ROOT:-} cli=\${DOTNET_CLI_HOME:-} nologo=\${DOTNET_NOLOGO:-}" >> "${log}"`,
     "shift",
     writeOut,
     "",
@@ -541,7 +542,7 @@ async function systemDotnet(root: string, log: string) {
   return bin;
 }
 
-test("palcs runs only as palcs.dll under the tools folder's dotnet, with DOTNET_ROOT on that folder, in setup's smoke, check, prove, CI and the report tool; without the pinned SDK there it refuses, and runs neither its own launcher nor the system's dotnet", { skip: skipOnWindows }, async t => {
+test("palcs runs only as palcs.dll under the tools folder's dotnet, with DOTNET_ROOT on that folder and its CLI's home inside it, in setup's smoke, check, prove, CI and the report tool; without the pinned SDK there it refuses, and runs neither its own launcher nor the system's dotnet", { skip: skipOnWindows }, async t => {
   const root = await realpath(temporary("pdd-kit-palcs-runtime-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { checkout, log, home } = await palcsStandIns(root);
@@ -551,7 +552,7 @@ test("palcs runs only as palcs.dll under the tools folder's dotnet, with DOTNET_
   const env = { PATH: `${await systemDotnet(root, log)}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: join(root, "tools") };
   const pinned = await shellPalcs(root, checkout, log, env);
   assert.equal(pinned.status, 0, pinned.stderr);
-  assert.equal(pinned.log, `muxer ${dll} -o ${join(root, "out")} A.cs root=${home}`);
+  assert.equal(pinned.log, `muxer ${dll} -o ${join(root, "out")} A.cs root=${home} cli=${home}/cli-home nologo=1`);
   // No SDK in the tools folder, or one an install left unfinished, with no mark, whatever its dotnet lists: palcs
   // refuses with 127, as a program that can't run, naming the SDK and the folder it runs only from.
   const refusal = (folder: string) => new RegExp(`^palcs runs only on \\.NET SDK 10\\.0\\.405 in ${folder.replaceAll("/", "\\/")}, and that folder doesn't have it: run pdd-setup, which installs it there$`, "m");
@@ -586,7 +587,7 @@ test("palcs runs only as palcs.dll under the tools folder's dotnet, with DOTNET_
   await writeFile(log, "");
   const ran = await runPalcs(checkout, ["A.cs"], join(root, "out2"), root, new AbortController().signal);
   assert.equal(ran.command.split(" ")[0], join(home, "dotnet"), ran.command);
-  assert.equal((await readFile(log, "utf8")).trim(), `muxer ${dll} -o ${join(root, "out2")} A.cs root=${home}`);
+  assert.equal((await readFile(log, "utf8")).trim(), `muxer ${dll} -o ${join(root, "out2")} A.cs root=${home} cli=${home}/cli-home nologo=1`);
 });
 
 test("dotnet --list-sdks is read whole: each SDK's version, and each line that isn't one", async () => {
@@ -641,6 +642,27 @@ test("where the tools folder has no pinned SDK, runPalcs installs it there as se
   assert.equal(ran.length, 1, ran.join("\n"));
   assert.match(ran[0]!, /^curl -fsSL https:\/\/builds\.dotnet\.microsoft\.com\/dotnet\/Sdk\/10\.0\.405\/dotnet-sdk-10\.0\.405-(linux|osx)-(x64|arm64)\.tar\.gz -o /, "setup's own install ran, and only its download");
   assert.equal(existsSync(join(home, sdkInstalledMark)), false);
+});
+
+test("runPalcs installs the SDK into the tools folder it then looks in: a relative PDD_KIT_TOOLS_HOME is read from where pdd-kit runs, never from the folder palcs runs in", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-palcs-relative-tools-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { checkout, log } = await palcsStandIns(root);
+  const project = join(root, "project");
+  const bin = join(root, "bin");
+  for (const folder of [project, bin]) await mkdir(folder);
+  // A curl that says which tools folder the install was given, and can't download.
+  await writeFile(join(bin, "curl"), `#!/bin/sh\necho "tools=$PDD_KIT_TOOLS_HOME" >> "${log}"\nexit 6\n`);
+  await chmod(join(bin, "curl"), 0o755);
+  const cwd = process.cwd();
+  process.chdir(root);
+  t.after(() => process.chdir(cwd));
+  setVariables(t, { PATH: `${bin}:/usr/bin:/bin`, PDD_KIT_TOOLS_HOME: "no-tools", ATOMIC_OFFLINE: undefined, PI_OFFLINE: undefined });
+  await writeFile(log, "");
+  const { runPalcs } = await import("../src/backends/pulse-csharp/palcs.ts");
+  const folder = join(root, "no-tools", "dotnet-sdk", "10.0.405");
+  await assert.rejects(runPalcs(checkout, ["A.cs"], join(root, "out"), project, new AbortController().signal), { name: "ToolInstallStop", message: new RegExp(`^palcs runs only on \\.NET SDK 10\\.0\\.405 in ${folder.replaceAll("/", "\\/")}, which doesn't have it, and installing it there failed: `) });
+  assert.equal((await readFile(log, "utf8")).trim(), `tools=${join(root, "no-tools")}`, "the install was given the same tools folder, absolute");
 });
 
 /**

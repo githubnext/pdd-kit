@@ -152,7 +152,8 @@ async function projectSources(unit: Unit, project: string, signal: AbortSignal):
 export const palcsTool: PinnedTool = {
     tool: "pal-csharp",
     version: palcsPin.version,
-    installed: async dir => isBuiltCheckout(dir, palcsPin.version, palcsPaths(dir).palcs),
+    // palcs runs as palcs.dll under the pinned SDK's dotnet (see palcsDotnet), so that is what a build must leave.
+    installed: async dir => isBuiltCheckout(dir, palcsPin.version, palcsPaths(dir).palcsDll, false),
     install: () => {
         // pal-csharp's F* checks with its Z3: where that Z3 has no build, it stops before it downloads anything.
         requireBuild({ tool: "pal-csharp", version: palcsPin.version }, `pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds));
@@ -186,7 +187,7 @@ async function supports(unit: Unit, signal: AbortSignal, project?: string): Prom
     const inPlace: Support = { ok: true, relation: { kind: "in-place", erasure: { argv: ["dotnet", "build", "-c", "Release"], cwd: relative(cwd, dirname(all[0]!)) || "." } } };
     const { existing: files } = await filesOnDisk(all, cwd);
     if (!files.length) return inPlace;
-    const palcsHome_ = await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcs, signal);
+    const palcsHome_ = await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcsDll, signal, false);
     const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-supports-"));
     try {
         const translation = await runPalcs(palcsHome_, files, join(scratch, "out"), cwd, signal);
@@ -206,7 +207,7 @@ export const pulseCsharp = {
     languages: ["csharp"],
     supports,
     // The check and prove commands run palcs only on the tools folder's SDK, so it is installed there too.
-    ensureTool: async (cwd, signal) => { await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcs, signal); await palcsDotnet(cwd, signal); },
+    ensureTool: async (cwd, signal) => { await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcsDll, signal, false); await palcsDotnet(cwd, signal); },
     setup: { pins, layout: pulseCsharpLayout, install: [dotnetInstall, ocamlInstall, palcsInstall], ready: palcsSmoke },
     translators: [{
         id: "palcs",

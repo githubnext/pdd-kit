@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
-import { installRemedy, sessionOffline, setupCommand, ToolInstallStop } from "../install.ts";
+import { installRemedy, sessionOffline, setupCommand, ToolInstallStop, toolsHome } from "../install.ts";
 import type { Unit } from "../types.ts";
 import { dotnetEnv, dotnetSdkHome, pinnedDotnetProgram } from "./dotnet.ts";
 import { dotnetInstall, palcsCheckout, palcsPaths, palcsSdkPin } from "./setup.ts";
@@ -14,7 +14,7 @@ export const palcsHome = (cwd: string, env: NodeJS.ProcessEnv = process.env) => 
 export interface PalcsDiagnostic { severity: string; code: string; message: string; file: string; line: number }
 
 /** What one palcs run produced in `out`: the F* files it wrote, every interface before its implementation. */
-export interface PalcsRun { command: string; exitCode: number | null; startError?: string; problems: string[]; diagnostics: PalcsDiagnostic[]; modules: string[]; out: string; output: string }
+export interface PalcsRun { command: string; program: string; exitCode: number | null; startError?: string; problems: string[]; diagnostics: PalcsDiagnostic[]; modules: string[]; out: string; output: string }
 
 /** The pinned SDK as palcs installs it: by setup's own install (`dotnetInstall`), from Microsoft's servers. */
 const sdkTool = { tool: palcsSdkPin.tool, version: palcsSdkPin.version, hosts: ["builds.dotnet.microsoft.com"] };
@@ -34,9 +34,11 @@ export async function palcsDotnet(cwd: string, signal: AbortSignal): Promise<str
         throw new ToolInstallStop(sdkTool.tool, sdkTool.version, `${missing}, and this session is offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing: install it with pdd-setup, or run online.`);
     }
     // pdd-setup's command, through install-lock.mjs, run by the Node.js running pdd-kit, whose warnings about loading
-    // TypeScript would only stand between a failure and what the install said.
+    // TypeScript would only stand between a failure and what the install said. It installs into the tools folder this
+    // process reads, made absolute from where pdd-kit runs, not from `cwd`.
     const [, ...locked] = setupCommand(dotnetInstall).argv;
-    const install = await runProcess([process.execPath, ...locked], { cwd, signal, env: { ...process.env, NODE_NO_WARNINGS: "1" } });
+    const install = await runProcess([process.execPath, ...locked], { cwd, signal, env: { ...process.env, PDD_KIT_TOOLS_HOME: resolve(toolsHome()), NODE_NO_WARNINGS: "1" } });
+    signal.throwIfAborted();
     const installed = await pinnedDotnetProgram(cwd);
     if (installed !== undefined) return installed;
     const failure = processFailure(install);
@@ -69,7 +71,7 @@ export async function runPalcs(home: string, files: readonly string[], out: stri
     }
     const written = (await readdir(out).catch(() => [] as string[])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti")).sort();
     const modules = [...written.filter(name => name.endsWith(".fsti")), ...written.filter(name => name.endsWith(".fst"))];
-    return { command: argv.map(shellQuote).join(" "), exitCode: run.exit_code, ...run.error === undefined ? {} : { startError: run.error }, problems, diagnostics, modules, out, output: `${run.stdout}${run.stderr}` };
+    return { command: argv.map(shellQuote).join(" "), program: dotnet, exitCode: run.exit_code, ...run.error === undefined ? {} : { startError: run.error }, problems, diagnostics, modules, out, output: `${run.stdout}${run.stderr}` };
 }
 
 /** A diagnostic as one line to quote: its PALCS id, where it is and what palcs said. */

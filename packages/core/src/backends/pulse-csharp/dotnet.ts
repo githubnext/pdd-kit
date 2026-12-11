@@ -7,7 +7,7 @@ import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts
 import { readDotnetSdks } from "../../readers/dotnet-sdks.ts";
 import { programOnPath } from "../path-program.ts";
 import { toolsHome } from "../tools-home.ts";
-import { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson, sdkInstalledMark } from "./setup.ts";
+import { dotnetSdkFolder, palcsSdkPin, sdkCliHome, sdkGlobalJson, sdkInstalledMark } from "./setup.ts";
 
 /** How to get the pinned SDK, for a refusal. */
 export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
@@ -16,12 +16,13 @@ export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (
 export const dotnetSdkHome = (env: NodeJS.ProcessEnv = process.env) => resolve(toolsHome(env), palcsSdkPin.tool, palcsSdkPin.version);
 
 /**
- * What `program` runs with besides `env`: for the pinned folder's dotnet, DOTNET_ROOT on that folder and no telemetry or
- * first-run setup, so no other installation's SDKs or workloads mix in; nothing for any other dotnet.
+ * What `program` runs with besides `env`: for the pinned folder's dotnet, DOTNET_ROOT on that folder, its CLI's home
+ * inside it (`sdkCliHome`), and no logo, telemetry or first-run setup, so no other installation's SDKs or workloads mix in
+ * and a fresh HOME sets nothing up; nothing for any other dotnet.
  */
 export function dotnetEnv(program: string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
     const home = dotnetSdkHome(env);
-    return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
+    return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_HOME: join(home, sdkCliHome), DOTNET_NOLOGO: "1", DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
 }
 
 type Ran = { code: number | null; stdout: string; stderr: string };
