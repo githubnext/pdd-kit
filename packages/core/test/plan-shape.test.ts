@@ -994,6 +994,18 @@ test("a file that declares a test only by a name a linked file declares too isn'
   ], "a name no linked file declares still makes a file that declares it one of the unit's tests files");
 });
 
+// Only a linked file's tests count: an ordinary function there that shares a test's name leaves the tests file that
+// declares that test one of the unit's tests files.
+test("a helper in a linked file that shares a test's name still leaves the test's own file one of the tests files", { skip: needsNativeAddon }, async () => {
+  const code = entrypoint.replace(/^```rust\n|\n```$/g, "").concat("\n{\n    unimplemented!()\n}\n\nfn checks_overdue() -> bool {\n    true\n}\n");
+  const tests = "verus! {\n/// pdd_spot: an overdue loan is refused.\nproof fn checks_overdue() {}\n\nproof fn spot_unshown() {}\n}\n";
+  const named = plan({ spec: spec(formalSpec(), proved.replace("@spot_overdue_refused", "@checks_overdue")) });
+  const onlyDay3 = "verus! {\nproof fn spot_renew_on_day_3() {}\n}\n";
+  assert.deepEqual(await testProblems(named, { "src/loans.rs": code, "tests/loans.rs": onlyDay3, "tests/overdue.rs": tests }), [
+    { at: "plan", problem: "test-missing", found: "spot_unshown", expected: "tests/overdue.rs:5" },
+  ]);
+});
+
 test("refuted tests, TLA+ tests, and links at any ref are read the same way", { skip: needsNativeAddon }, async () => {
   const refutedFile = "verus! {\n#[cfg(pdd_refute = \"renewing overdue\")]\nproof fn refuted_overdue_renewed() {}\n\nproof fn refuted_twice_a_day() {}\n}\n";
   const withRefuted = proved.replace(/```$/, "\n@test @refuted @refuted_overdue_renewed\nScenario: a renewal of an overdue loan is refused by Verus\n  Given a loan due on day 10\n  When  a proof claims renew_loan renews it on day 11\n  Then  Verus refuses the claim\n```");

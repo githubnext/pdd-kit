@@ -120,8 +120,8 @@ export function isUnknownTest(tags: string[], ran: string[], names: string[], de
 /**
  * Whether a file whose declarations have the names `names` is one of the unit's tests files: a formal group links it
  * (`linked`), or it declares a test one of the scenarios names (`scenarioTests`) that no linked file declares
- * (`linkedNames`, the names the linked files' declarations have). A name a linked file declares is that file's test, so
- * another unit's file that declares the same name isn't one of this unit's tests files on that account.
+ * (`linkedNames`, the names of the tests the linked files declare). A test a linked file declares is that file's, so
+ * another unit's file that declares a test of the same name isn't one of this unit's tests files on that account.
  */
 export function isTestsFile(linked: boolean, names: string[], scenarioTests: string[], linkedNames: string[]): boolean {
   //@ type k nat
