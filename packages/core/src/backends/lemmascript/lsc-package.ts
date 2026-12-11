@@ -147,9 +147,9 @@ export function lscPackage(version: string, given: string): { entry: string; dis
   facts.entryBelow = holds(8) && inside(pkg!, entry!);
   facts.entryFile = holds(8) && facts.entryBelow && statSync(entry!).isFile();
   let morph: string | undefined;
-  if (holds(9)) {
+  if (holds(9) && entry !== undefined) {
     try {
-      morph = realPathAsStored(createRequire(entry!).resolve("ts-morph"));
+      morph = realPathAsStored(createRequire(entry).resolve("ts-morph"));
     } catch {
       morph = undefined;
     }

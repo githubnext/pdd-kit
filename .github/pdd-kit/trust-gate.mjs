@@ -7008,7 +7008,7 @@ function lscPackage(version, given) {
     facts.entryBelow = holds(8) && inside(pkg, entry);
     facts.entryFile = holds(8) && facts.entryBelow && statSync(entry).isFile();
     let morph;
-    if (holds(9)) {
+    if (holds(9) && entry !== undefined) {
         try {
             morph = realPathAsStored(createRequire(entry).resolve("ts-morph"));
         }
