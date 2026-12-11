@@ -3051,11 +3051,38 @@ function shArgv(line, platform = process.platform, env = process.env, exists = e
 return { posixSh, shProgram, shArgv };
 })();
 
+// backends/windows-folder.ts
+const module_backends_windows_folder = (() => {
+/**
+ * Where Windows' own programs are. It imports only Node's own modules, since the committed Verus gate carries it.
+ */
+/**
+ * Windows' own programs' folder, `System32` in SystemRoot as `env` names it, in any spelling of its name; undefined
+ * when SystemRoot isn't an absolute folder on a drive letter, `X:\…`: a UNC path (`\\server\share`), a device or
+ * namespace path (`\\?\`, `\\.\`), a relative one, one with a `.` or `..` part or a `/`, and one holding `;` or `"`,
+ * which PATH would read as more than one folder, are never it. pdd-kit takes it from the caller's own environment, as
+ * it takes PATH: whoever can set it already runs programs as the caller. Every pdd-kit start of a Windows program finds
+ * the folder here.
+ */
+function windowsFolder(env) {
+    const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
+    const root = name === undefined ? undefined : env[name];
+    if (root === undefined || !/^[A-Za-z]:\\[^\\]/.test(root) || /[;"/]/.test(root))
+        return undefined;
+    // Windows' own reading of the path takes out each `.` and `..` part and each doubled `\`: one it changes had them.
+    if (win32.normalize(root) !== root)
+        return undefined;
+    return win32.join(root, "System32");
+}
+return { windowsFolder };
+})();
+
 // program-launch.ts
 const module_program_launch = (() => {
 const { posixPathText, windowsPathText } = module_backends_path_folders;
 const { absolutePathFolders, pathName, programOnPath, qualified } = module_backends_path_program;
 const { shProgram } = module_backends_sh;
+const { windowsFolder } = module_backends_windows_folder;
 /** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
 const scriptVariable = "PDD_KIT_SH_SCRIPT";
 /**
@@ -3094,8 +3121,8 @@ const notOnPath = (program) => `${program} isn't in any absolute folder of PATH,
  * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs.
  * `windowsPathText` writes them, so the child's PATH reads back as exactly those folders. Each of the two is kept once:
  * of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such folder, or
- * none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a shell such as
- * Git for Windows' sh runs in, and Node hands a child with none the parent's own.
+ * none at all, becomes Windows' own folder (`windowsFolder`, else `C:\\Windows\\System32`): an empty or missing PATH
+ * names the folder a shell such as Git for Windows' sh runs in, and Node hands a child with none the parent's own.
  */
 function childEnv(env = process.env, platform = process.platform) {
     if (platform !== "win32")
@@ -3103,16 +3130,7 @@ function childEnv(env = process.env, platform = process.platform) {
     const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
     const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
     const folders = absolutePathFolders({ [path]: env[path] }, platform);
-    return { ...Object.fromEntries(others), [path]: folders.length ? windowsPathText(folders) : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
-}
-/**
- * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
- * which PATH would read as more than one folder, else in `C:\Windows`.
- */
-function windowsFolder(env) {
-    const name = Object.keys(env).filter(key => key.toUpperCase() === "SYSTEMROOT").sort()[0];
-    const root = name === undefined ? undefined : env[name];
-    return win32.join(root !== undefined && qualified(root) && !/[;"]/.test(root) ? root : "C:\\Windows", "System32");
+    return { ...Object.fromEntries(others), [path]: folders.length ? windowsPathText(folders) : windowsFolder(env) ?? "C:\\Windows\\System32", NoDefaultCurrentDirectoryInExePath: "1" };
 }
 /**
  * Sets {@link childEnv}'s variable in `env`, pdd-kit's own environment unless another is given. Node's own search for a
@@ -3208,8 +3226,7 @@ function commandInterpreter(env) {
     const comSpec = named("COMSPEC");
     if (comSpec !== undefined && qualified(comSpec))
         return comSpec;
-    const root = named("SYSTEMROOT");
-    return win32.join(root !== undefined && qualified(root) ? root : "C:\\Windows", "System32", "cmd.exe");
+    return win32.join(windowsFolder(env) ?? "C:\\Windows\\System32", "cmd.exe");
 }
 /**
  * How `program` starts with `args` on `platform`: as itself, except for a .cmd or .bat file on Windows, which only
@@ -7464,9 +7481,9 @@ function nameSpan(start, end) {
  * backslash that ends the rule escapes nothing, and is `dangling`.
  */
 function ruleNames(rule) {
-    // Any rule text splits in order into names at exactly the blanks no backslash escapes, every other character kept in its name, and an unescaped backslash at its end left over as dangling.
     //@ type i nat
     //@ type start nat
+    // Any rule text splits in order into names at exactly the blanks no backslash escapes, every other character kept in its name, and an unescaped backslash at its end left over as dangling.
     //@ ensures \result.escapes.length === rule.length && (rule.length > 0 ==> \result.escapes[0] === false)
     //@ ensures forall(p: nat, p + 1 < rule.length ==> (\result.escapes[p + 1] <==> (rule.slice(p, p + 1) === "\\" && !\result.escapes[p])))
     //@ ensures \result.dangling <==> (rule.length > 0 && rule.slice(rule.length - 1, rule.length) === "\\" && !\result.escapes[rule.length - 1])
@@ -7529,9 +7546,9 @@ function ruleNames(rule) {
  * is the name's own and stays.
  */
 function unescapeName(word) {
-    // Any name with no blank, no #, no $ and no backslash at its end, such as a Windows path with none of these, reads back exactly as written, every backslash kept.
     //@ type i nat
     //@ type j nat
+    // Any name with no blank, no #, no $ and no backslash at its end, such as a Windows path with none of these, reads back exactly as written, every backslash kept.
     //@ ensures (forall(k: nat, k < word.length ==> !isBlank(word.slice(k, k + 1)) && word.slice(k, k + 1) !== "#" && word.slice(k, k + 1) !== "$") && (word === "" || word.slice(word.length - 1, word.length) !== "\\")) ==> \result === word
     let out = "";
     let i = 0;
@@ -7776,12 +7793,12 @@ function isHexDigit(c) {
  * no value is one the object needs from another: a definition always has its address, so one without is not read.
  */
 function readPosixLine(line) {
-    // Any line of text reads as an nm -P symbol exactly when it is spaces, a name, a space, an nm letter, a hex value with an optional hex size or neither, then spaces, with a value unless it is needed.
     //@ type at nat
     //@ type end nat
     //@ type valueEnd nat
     //@ type sizeEnd nat
     //@ type i nat
+    // Any line of text reads as an nm -P symbol exactly when it is spaces, a name, a space, an nm letter, a hex value with an optional hex size or neither, then spaces, with a value unless it is needed.
     //@ ensures \result.at <= line.length && forall(i: nat, i < \result.at ==> line.slice(i, i + 1) === " ") && (\result.at === line.length || line.slice(\result.at, \result.at + 1) !== " ")
     //@ ensures \result.at + \result.name.length <= line.length && \result.name === line.slice(\result.at, \result.at + \result.name.length)
     //@ ensures forall(i: nat, \result.at <= i && i < \result.at + \result.name.length ==> line.slice(i, i + 1) !== " ") && (\result.at + \result.name.length === line.length || line.slice(\result.at + \result.name.length, \result.at + \result.name.length + 1) === " ")
