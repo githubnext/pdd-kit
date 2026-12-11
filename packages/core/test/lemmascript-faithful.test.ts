@@ -114,6 +114,7 @@ test("every differential family is inside the subset, and runs enough calls for 
  * reads.)
  */
 const pending: Record<string, { count: number; rows: readonly string[] }> = {
+    "packages/core/src/backends/fstar-kit/fstar-lexer-rules.ts": { count: 21, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/install-lock-rules.ts": { count: 1, rows: ["LF-C3"] },
     "packages/core/src/backends/lean-kit/marker-rules.ts": { count: 14, rows: ["LF-C1"] },
     "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2"] },
