@@ -22,7 +22,7 @@ import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
 import type { ArtifactRelation, BackendGate, BackendTool, CheckStep, ToolContext, ToolPin } from "./types.ts";
-import { printedPath } from "../workflows/lib/printed-path.ts";
+import { printedPath, printedTail } from "../workflows/lib/printed-path.ts";
 
 /**
  * The three tools every backend shares for judging a spec's quality: `mutate`, which runs a check on each small mutant
@@ -207,7 +207,7 @@ async function freshTree(snapshot: string, tree: string): Promise<void> {
 }
 
 /** Why mutate refuses a backend's own check whose folder, `cwd`, isn't one of the copy it checks. */
-const outsideCopy = (cwd: string) => `the backend's own check runs in ${cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
+const outsideCopy = (cwd: string) => `the backend's own check runs in ${printedPath(cwd)}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
 
 /** What mutate makes in --work, each removed and made again: the project must never be among them. */
 const madeInWork = /^(snapshot|tree-\d+(-\d+)?|tmp-\d+(-\d+)?|cargo-\d+(-\d+)?(-[0-9a-f]{12})?|git|git-\d+(-\d+)?|bin|cache|in-use-\d+-\d+)$/;
@@ -232,10 +232,10 @@ const inside = (directory: string, path: string) => {
 };
 
 /** Why mutate refuses a backend's own check when the copy holds a link, `link`, that leads out of it. */
-const linkOutOfCopy = (link: string) => `${link} is a link out of the project's copy, so the backend's own check could read files there that mutate never changed: make it a folder or a link inside the project, or pass --check with a command of your own.`;
+const linkOutOfCopy = (link: string) => `${printedPath(link)} is a link out of the project's copy, so the backend's own check could read files there that mutate never changed: make it a folder or a link inside the project, or pass --check with a command of your own.`;
 
 /** Why mutate refuses a backend's own check when the copy holds a link, `link`, whose end it can't read, as a loop's. */
-const linkUnfollowed = (link: string) => `${link} is a link mutate can't follow to its end in the project's copy, so the backend's own check could read files mutate never changed: remove it, or pass --check with a command of your own.`;
+const linkUnfollowed = (link: string) => `${printedPath(link)} is a link mutate can't follow to its end in the project's copy, so the backend's own check could read files mutate never changed: remove it, or pass --check with a command of your own.`;
 
 /**
  * Where the link at `path` leads, every link on the way followed, as the system's own lookup says; null when that says
@@ -285,7 +285,7 @@ async function projectGit(root: string, directory: string, git: string, env: Nod
     const run = (args: string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}) => runProcess([git, ...args], { cwd: root, env, signal, ...options });
     const ran = async (what: string, args: string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}) => {
         const result = await run(args, options);
-        if (result.exit_code !== 0 || result.stdout_truncated) throw new Error(`git can't ${what} for mutate's copies of ${printedPath(root)}: ${tail(`${result.stdout}${result.stderr}`, 2_000)}`);
+        if (result.exit_code !== 0 || result.stdout_truncated) throw new Error(`git can't ${what} for mutate's copies of ${printedPath(root)}: ${printedTail(tail(`${result.stdout}${result.stderr}`, 2_000))}`);
         return result.stdout;
     };
     if ((await run(["rev-parse", "--is-inside-work-tree"])).stdout.trim() !== "true") return undefined;
@@ -293,7 +293,7 @@ async function projectGit(root: string, directory: string, git: string, env: Nod
     const format = (await ran("read the project's object format", ["rev-parse", "--show-object-format"])).trim();
     // Exit 1 is no such setting.
     const settings = await run(["config", "-z", "--get-regexp", "^core\\.(autocrlf|eol|safecrlf|ignorecase|precomposeunicode|symlinks|filemode)$"]);
-    if (settings.exit_code !== 0 && settings.exit_code !== 1) throw new Error(`git can't read the project's config for mutate's copies of ${printedPath(root)}: ${tail(settings.stderr, 2_000)}`);
+    if (settings.exit_code !== 0 && settings.exit_code !== 1) throw new Error(`git can't read the project's config for mutate's copies of ${printedPath(root)}: ${printedTail(tail(settings.stderr, 2_000))}`);
     const branch = (await run(["symbolic-ref", "-q", "HEAD"])).stdout.trim();
     const commit = (await run(["rev-parse", "-q", "--verify", "HEAD"])).stdout.trim();
     // Its file monitor, a command the project's config may name, never runs for mutate's read of the index.
@@ -726,7 +726,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // git's variables that name a repository, which would take the backend's own check's git past its copy's: those
         // its git lists, and the ones git documents when there is no git to ask.
         const variables = git === undefined ? undefined : await runProcess([git, "rev-parse", "--local-env-vars"], { cwd: root, signal });
-        if (variables !== undefined && (variables.exit_code !== 0 || variables.stdout_truncated || !variables.stdout.trim())) throw new Error(`git can't list its repository variables for mutate's copies: ${tail(`${variables.stdout}${variables.stderr}`, 2_000)}`);
+        if (variables !== undefined && (variables.exit_code !== 0 || variables.stdout_truncated || !variables.stdout.trim())) throw new Error(`git can't list its repository variables for mutate's copies: ${printedTail(tail(`${variables.stdout}${variables.stderr}`, 2_000))}`);
         const dropped = new Set(["CDPATH", ...gitRepositoryVariables, ...variables?.stdout.split("\n").map(name => name.trim()).filter(Boolean) ?? []].map(name => name.toUpperCase()));
         /** `env` for the backend's own check: no CDPATH, which could take a script's cd to another checkout, and none of git's variables that name a repository, whatever their case (Windows reads names in any). */
         const ownEnv = (env: NodeJS.ProcessEnv = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !dropped.has(name.toUpperCase())));
@@ -892,7 +892,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const measure = await measured(async onSpawn => heldCheck(1, command, { signal, env: await workerEnv(1, "", command), onSpawn }));
             const { result } = measure;
             if (result.exit_code !== 0) {
-                throw new Error([`the check fails on the unmutated files (exit ${result.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${command?.line ?? given!}`, tail(`${result.stdout}${result.stderr}`, 4_000)].join("\n"));
+                throw new Error([`the check fails on the unmutated files (exit ${result.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${command?.line ?? given!}`, printedTail(tail(`${result.stdout}${result.stderr}`, 4_000))].join("\n"));
             }
             baselineMs = Math.max(baselineMs, measure.ms);
             loads.push(measure.load);
@@ -1205,7 +1205,7 @@ const differential: BackendTool = {
         const run = async (argv: readonly string[], input: string, name: string) => {
             const result = await runProcess(argv, { cwd: dir, timeoutMs: limit, signal, env, input });
             if (result.timed_out) errors.push(`${name} timed out after ${(limit ?? 0) / 1000} s`);
-            else if (result.exit_code !== 0) errors.push(`${name} exited ${result.exit_code ?? "by signal"}: ${tail(result.stderr.trim() || result.stdout.trim(), 300)}`);
+            else if (result.exit_code !== 0) errors.push(`${name} exited ${result.exit_code ?? "by signal"}: ${printedTail(tail(result.stderr.trim() || result.stdout.trim(), 300))}`);
             return result;
         };
         if (pairwise) {
