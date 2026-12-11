@@ -204,6 +204,31 @@ method spotWaitingOnAgent  returns (res : String)
   do
     return Pure.spotWaitingOnAgent
 
+method spotWaitingOnAttackers  returns (res : String)
+  ensures ensures_1: (res = "attackers" : Prop)
+  do
+    return Pure.spotWaitingOnAttackers
+
+method spotWaitingOnTools  returns (res : String)
+  ensures ensures_1: (res = "tools" : Prop)
+  do
+    return Pure.spotWaitingOnTools
+
+method spotWaitingOnNobody  returns (res : String)
+  ensures ensures_1: (res = "nobody" : Prop)
+  do
+    return Pure.spotWaitingOnNobody
+
+method spotApprovalFinishes  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotApprovalFinishes
+
+method spotBlockedFinishesNothing  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotBlockedFinishesNothing
+
 method spotMilestoneResult  returns (res : Int)
   ensures ensures_1: (res = 6 : Prop)
   do

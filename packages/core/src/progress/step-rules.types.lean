@@ -285,6 +285,21 @@ def spotWaitingOnReviewers  : String :=
 def spotWaitingOnAgent  : String :=
   waitingOn "prove.implement"
 
+def spotWaitingOnAttackers  : String :=
+  waitingOn "prove.attack"
+
+def spotWaitingOnTools  : String :=
+  waitingOn "setup.install"
+
+def spotWaitingOnNobody  : String :=
+  waitingOn "ship.done"
+
+def spotApprovalFinishes  : Bool :=
+  finishesMilestone "approved"
+
+def spotBlockedFinishesNothing  : Bool :=
+  finishesMilestone "blocked"
+
 def spotMilestoneResult  : Int :=
   milestoneOf "blocked"
 

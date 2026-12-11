@@ -370,6 +370,36 @@ export function spotWaitingOnAgent(): string {
   return waitingOn("prove.implement");
 }
 
+// pdd_spot: attempts to break the proof wait on the attackers.
+//@ ensures \result === "attackers"
+export function spotWaitingOnAttackers(): string {
+  return waitingOn("prove.attack");
+}
+
+// pdd_spot: installing a backend waits on the tools.
+//@ ensures \result === "tools"
+export function spotWaitingOnTools(): string {
+  return waitingOn("setup.install");
+}
+
+// pdd_spot: a shipped plan waits on nobody.
+//@ ensures \result === "nobody"
+export function spotWaitingOnNobody(): string {
+  return waitingOn("ship.done");
+}
+
+// pdd_spot: approval finishes its milestone.
+//@ ensures \result === true
+export function spotApprovalFinishes(): boolean {
+  return finishesMilestone("approved");
+}
+
+// pdd_spot: a blocked proof finishes no milestone.
+//@ ensures \result === false
+export function spotBlockedFinishesNothing(): boolean {
+  return finishesMilestone("blocked");
+}
+
 // pdd_spot: a blocked proof sits under the attempts to break it.
 //@ ensures \result === 6
 export function spotMilestoneResult(): number {

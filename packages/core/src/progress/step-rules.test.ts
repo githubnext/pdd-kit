@@ -3,9 +3,11 @@ import { test } from "node:test";
 
 import {
   spotApprovalElsewhere,
+  spotApprovalFinishes,
   spotApprovalFromReady,
   spotAttackCap,
   spotAttackTenth,
+  spotBlockedFinishesNothing,
   spotClaimBadSlug,
   spotClaimFits,
   spotClaimNeedsTry,
@@ -36,7 +38,10 @@ import {
   spotTryStartsOver,
   spotTryZero,
   spotWaitingOnAgent,
+  spotWaitingOnAttackers,
+  spotWaitingOnNobody,
   spotWaitingOnReviewers,
+  spotWaitingOnTools,
   spotWaitingOnYou,
 } from "./step-rules.ts";
 
@@ -116,6 +121,13 @@ export function refuteNotAStepCounts(): boolean {
   return spotNotAStep();
 }
 
+// pdd_refute: blocked_finishes
+//@ skip
+//@ ensures \result === true
+export function refuteBlockedFinishes(): boolean {
+  return spotBlockedFinishesNothing();
+}
+
 test("spotProvingBeforeApproval", () => assert.equal(spotProvingBeforeApproval(), "proving starts only after the person approves the plan: record approved once they say to prove it"));
 test("spotApprovalFromReady", () => assert.equal(spotApprovalFromReady(), ""));
 test("spotApprovalElsewhere", () => assert.equal(spotApprovalElsewhere(), "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove"));
@@ -152,3 +164,8 @@ test("spotNotAStep", () => assert.equal(spotNotAStep(), false));
 test("spotTriesResetOnApproval", () => assert.equal(spotTriesResetOnApproval(), 0));
 test("spotTriesTakeTheTry", () => assert.equal(spotTriesTakeTheTry(), 4));
 test("spotTriesResetOnResult", () => assert.equal(spotTriesResetOnResult(), 0));
+test("spotWaitingOnAttackers", () => assert.equal(spotWaitingOnAttackers(), "attackers"));
+test("spotWaitingOnTools", () => assert.equal(spotWaitingOnTools(), "tools"));
+test("spotWaitingOnNobody", () => assert.equal(spotWaitingOnNobody(), "nobody"));
+test("spotApprovalFinishes", () => assert.equal(spotApprovalFinishes(), true));
+test("spotBlockedFinishesNothing", () => assert.equal(spotBlockedFinishesNothing(), false));

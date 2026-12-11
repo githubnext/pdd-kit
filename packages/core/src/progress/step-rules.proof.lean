@@ -155,6 +155,26 @@ prove_correct spotWaitingOnAgent by
   velvet_vcgen [spotWaitingOnAgent] with (expose_names; try finish)
   all_goals decide
 
+prove_correct spotWaitingOnAttackers by
+  velvet_vcgen [spotWaitingOnAttackers] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotWaitingOnTools by
+  velvet_vcgen [spotWaitingOnTools] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotWaitingOnNobody by
+  velvet_vcgen [spotWaitingOnNobody] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotApprovalFinishes by
+  velvet_vcgen [spotApprovalFinishes] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotBlockedFinishesNothing by
+  velvet_vcgen [spotBlockedFinishesNothing] with (expose_names; try finish)
+  all_goals decide
+
 prove_correct spotMilestoneResult by
   velvet_vcgen [spotMilestoneResult] with (expose_names; try finish)
   all_goals decide
