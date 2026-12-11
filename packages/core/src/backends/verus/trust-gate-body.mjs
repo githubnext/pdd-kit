@@ -4242,18 +4242,14 @@ function trustItems(log, scope = {}) {
 }
 /** One line per item, for a reader: its kind, its full path as Rust names it, where it is, and what Verus does with it. */
 const describeTrustItems = (items) => items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  ${item.detail}`);
-/** The line `trust --expect` ends with when Verus's trust account is exactly the list of trusted pieces. */
-const trustMatches = (file) => `trust account: matches ${printedPath(file)}`;
-/** The line `trust --expect` ends with when Verus's trust account isn't the list of trusted pieces, or wasn't read. */
-const trustDiffers = (file) => `trust account: DIFFERS from ${printedPath(file)}`;
 /**
  * Verus's account of what it trusts, compared with a trust list, as the earlier layout keeps one beside its crate: one
  * `<id> <path>` per line, such as `external_body app::io::read_input`, blank lines and `#` comments ignored, each path
  * as Rust names it. Each line is one piece: two items Verus keeps apart that Rust names alike (in `mod m` and in `fn m`)
  * need a line each. Every item Verus trusts that the list doesn't name, and every listed piece Verus doesn't trust, is
  * printed; an assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
- * listed, and code Verus ignores that verified code can't reach needs no line. The last line is {@link trustMatches}
- * only when both agree.
+ * listed, and code Verus ignores that verified code can't reach needs no line. Gives back the comparison's heading and
+ * each difference, none when both agree; the account refuses on each.
  */
 function compareTrust(items, expected, file) {
     const listed = new Map();
@@ -4281,7 +4277,7 @@ function compareTrust(items, expected, file) {
             left.set(key, count - 1);
         taken.set(`${item.id} ${item.path}`, count > 0);
     }
-    const lines = [`--- the trusted items compared with ${printedPath(file)}, the plan's trusted pieces`];
+    const lines = [];
     for (const item of items) {
         const key = `${item.id} ${friendlyName(item.path)}`;
         const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
@@ -4293,10 +4289,9 @@ function compareTrust(items, expected, file) {
     for (const [key, count] of left)
         if (count > 0)
             lines.push(`LISTED BUT NOT FOUND ${key}  (the list names it${listed.get(key) > count ? ` ${listed.get(key)} time(s), more than the ${listed.get(key) - count} item(s) of this name Verus has` : ", and Verus doesn't trust it under that name"})`);
-    lines.push(lines.length === 1 ? trustMatches(file) : trustDiffers(file));
-    return lines;
+    return { header: `--- the trusted items compared with ${printedPath(file)}, the plan's trusted pieces`, differences: lines };
 }
-return { trustItems, describeTrustItems, trustMatches, trustDiffers, compareTrust };
+return { trustItems, describeTrustItems, compareTrust };
 })();
 
 // attribute-rules.ts
@@ -7905,6 +7900,7 @@ return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount,
 // ledger.ts
 const module_trust_ledger = (() => {
 const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
  * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
@@ -7985,9 +7981,10 @@ class TrustLedger {
      * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
      * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
      * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
-     * has no problem at all, else how many.
+     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
+     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
      */
-    verdict() {
+    verdict(against) {
         const facts = this.#facts;
         const lines = [];
         if (facts.sources.length === 0)
@@ -8002,7 +7999,10 @@ class TrustLedger {
             if (!hasMatch(fact, facts.obligations))
                 lines.push(strayLine(fact));
         const holds = justified(facts);
-        lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        if (against !== undefined)
+            lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
+        else
+            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
         return { lines, justified: holds };
     }
 }
@@ -8209,7 +8209,7 @@ const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttribut
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { readPrinterStops, readVerusDocuments, readVerusRun } = module_readers_verus_run;
-const { compareTrust, describeTrustItems, trustDiffers, trustItems, trustMatches } = module_backends_verus_trust;
+const { compareTrust, describeTrustItems, trustItems } = module_backends_verus_trust;
 const { TrustLedger } = module_trust_ledger;
 const { printedPath } = module_workflows_lib_printed_path;
 const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
@@ -11052,8 +11052,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     // every target it runs, with nothing refused, unread or incomplete.
     const ledger = new TrustLedger();
     /** The account of a crate whose VIR logs weren't read at all, for the reason `line` gives. */
-    const differs = expectFile === undefined ? "" : trustDiffers(expectFile);
-    const unread = (line) => expectFile === undefined ? { lines: [ledger.incomplete(line), ...ledger.verdict().lines], matches: false } : { lines: [line, differs], matches: false };
+    const unread = (line) => ({ lines: [ledger.incomplete(line), ...ledger.verdict(expectFile).lines], matches: false });
     const noVerus = missingVerus(environment, release);
     if (noVerus !== undefined)
         return unread(`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`);
@@ -11382,7 +11381,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     if (glue.length)
         lines.push(`--- ${glue.length} target(s) of unverified glue, trusted as a whole`, ...glue);
     if (problems.length)
-        lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...expectFile === undefined ? problems.map(problem => ledger.refusal(problem)) : problems);
+        lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...problems.map(problem => ledger.refusal(problem)));
     const ignored = all.filter(item => item.ignored);
     if (ignored.length)
         lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
@@ -11390,17 +11389,18 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     if (expectFile !== undefined) {
         const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
         if (expected === undefined)
-            lines.push(`--- ${printedPath(expectFile)} can't be read, so nothing was compared`, trustDiffers(expectFile));
+            lines.push(ledger.incomplete(`--- ${printedPath(expectFile)} can't be read, so nothing was compared`));
         else if (!complete)
-            lines.push(`--- a VIR log above couldn't be read, so the trust account is incomplete`, trustDiffers(expectFile));
+            lines.push(ledger.incomplete(`--- a VIR log above couldn't be read, so the trust account is incomplete`));
         else {
+            // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
+            // target's run verified whole too.
             const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile);
-            if (problems.length && compared.at(-1) === trustMatches(expectFile))
-                compared[compared.length - 1] = trustDiffers(expectFile);
-            lines.push(...compared);
+            lines.push(compared.header, ...compared.differences.map(difference => ledger.refusal(difference)));
         }
-        const matches = lines.at(-1) === trustMatches(expectFile);
-        return { lines, matches, ...matches ? {} : refusal };
+        const verdict = ledger.verdict(expectFile);
+        lines.push(...verdict.lines);
+        return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
     }
     // A file Verus places an item in, under the project but outside the crate's folder (a #[path] module), is read too.
     const known = new Set(sources.map(source => source.path));
