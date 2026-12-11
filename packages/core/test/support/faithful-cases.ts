@@ -108,22 +108,58 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         refuses: [[lines("export function f(): number {", "  continue;", "  return 1;", "}"), "continue"]],
     },
     "local-declaration": {
-        admits: [lines("export function f(x: number): number {", "  const a = x + 1;", "  let b = a;", "  b = b * 2;", "  return b;", "}")],
+        admits: [
+            lines("export function f(x: number): number {", "  const a = x + 1;", "  let b = a;", "  b = b * 2;", "  return b;", "}"),
+            // A natural-number name given a value lsc's Lean holds as a natural number: a parameter of a `//@ type nat` alias,
+            // a callee's `\\result nat` (with no requires), a `//@ type nat` field, a const bound to one, or `+` of them.
+            lines("/** An offset. */", "//@ type nat", "type Index = number;", "export function f(s: string, start: Index): number {", "  //@ type at nat", "  let at = start;", "  at = at + s.length;", "  return at;", "}"),
+            lines("function g(s: string): number {", "  //@ type \\result nat", "  return s.length;", "}", "export function f(s: string): number {", "  //@ type k nat", "  //@ type j nat", "  const m = g(s);", "  const k = g(s) + 1;", "  let j = m;", "  j = k * 2;", "  return j;", "}"),
+            lines("export interface Span {", "  end: number; //@ type nat", "}", "export function f(span: Span, c: boolean): number {", "  //@ type at nat", "  let at = span.end;", "  at = c ? at + 2 : span.end + 1;", "  return at;", "}"),
+            // A `nat[]` type line types an array, not a natural-number name.
+            lines("export function f(n: number): number[] {", "  //@ type found nat[]", "  const found: number[] = [];", "  return found;", "}"),
+        ],
         refuses: [
+            [lines("function g(s: string): number {", "  //@ type \\result nat", "  //@ requires s.length > 0", "  return s.length - 1;", "}", "export function f(s: string): number {", "  //@ type k nat", "  const k = g(s);", "  return k;", "}"), "local-declaration"],
+            [lines("export interface Span {", "  end: number;", "}", "export function f(span: Span): number {", "  //@ type at nat", "  let at = span.end;", "  return at;", "}"), "local-declaration"],
             [lines("export function f(x: number): number {", "  var a = x;", "  return a;", "}"), "local-declaration"],
             [lines("export function f(x: number): number {", "  let a: number;", "  a = x;", "  return a;", "}"), "local-declaration"],
             [lines("export function f(xs: number[]): number {", "  const [a] = xs;", "  return a ?? 0;", "}"), "local-declaration"],
         ],
     },
     "assignment": {
-        admits: [lines("export function f(x: number): number {", "  let a = x;", "  a = a + 1;", "  a++;", "  return a;", "}")],
+        admits: [
+            // `while (b)` with b given its value E just before the loop and again last in the body knows what E says.
+            lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"),
+            lines("export function f(x: number): number {", "  let a = x;", "  a = a + 1;", "  a++;", "  return a;", "}"),
+            // A chain of consts of the function, however long, holds a natural number when each step does.
+            lines("export interface Span {", "  end: number; //@ type nat", "}", "export function f(span: Span): number {", "  //@ type at nat", "  let at = 0;", "  const a = at + span.end;", "  const b = a + span.end;", "  const c = b + span.end;", "  const d = c + span.end;", "  const e = d + span.end;", "  const g = e + span.end;", "  const h = g + span.end;", "  const k = h + span.end;", "  const m = k + span.end;", "  const n = m + span.end;", "  at = n + 1;", "  return at;", "}"),
+            // A `//@ invariant` holds at the top of the loop's body, so `depth >= 1` and the else of `depth === 1` give 2.
+            lines("export function f(s: string): number {", "  //@ type depth nat", "  //@ type at nat", "  let depth = 1;", "  let at = 0;", "  while (at < s.length) {", "    //@ invariant depth >= 1", "    //@ decreases s.length - at", "    if (s.slice(at, at + 1) === \"(\") depth = depth + 1;", "    else if (s.slice(at, at + 1) === \")\") {", "      if (depth === 1) at = s.length;", "      else depth = depth - 1;", "    }", "    at = at + 1;", "  }", "  return depth;", "}"),
+        ],
         refuses: [
+            // A continue skips the last assignment, so the head can see a stale b.
+            [lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    if (e === 0) continue;", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"), "assignment"],
+            // The last assignment gives b another value than the one before the loop.
+            [lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    trailing = e >= from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"), "assignment"],
+            // A write of E's name in the body comes before the read.
+            [lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"), "assignment"],
             [lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  //@ type at Index", "  let at: Index = 0;", "  at = x;", "  return at;", "}"), "assignment"],
             [lines("export function f(x: number): number {", "  x = x + 1;", "  return x;", "}"), "assignment"],
+            // With no invariant, the else of `depth === 1` shows nothing: depth may be 0.
+            [lines("export function f(s: string): number {", "  //@ type depth nat", "  //@ type at nat", "  let depth = 1;", "  let at = 0;", "  while (at < s.length) {", "    //@ decreases s.length - at", "    if (s.slice(at, at + 1) === \")\") {", "      if (depth === 1) at = s.length;", "      else depth = depth - 1;", "    }", "    at = at + 1;", "  }", "  return depth;", "}"), "assignment"],
+            // A //@ type line comes before the alias it overrides: g's result is an integer in lsc's Lean.
+            [lines("//@ type nat", "type Index = number;", "function g(): Index {", "  //@ type \\result int", "  return 0 - 1;", "}", "export function f(): number {", "  //@ type m nat", "  let m = 0;", "  m = g();", "  return m;", "}"), "assignment"],
             // A let of a `//@ type nat` alias is a natural number in lsc's Lean.
             [lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  let at: Index = 0;", "  at = 0 - 1;", "  return at + x;", "}"), "assignment"],
             // An imported //@ type nat alias is a natural number in Lean too (offset.ts is a helper file of the cases).
             [lines("import type { Offset } from \"./offset.ts\";", "export function f(x: number): number {", "  let at: Offset = 0;", "  at = x;", "  return at;", "}"), "assignment"],
+            // A requires' subtraction is Lean's too: `k - 1 >= 0` holds there for k = 0.
+            [lines("export function f(k: number): number {", "  //@ type k nat", "  //@ requires k - 1 >= 0", "  //@ type m nat", "  let m = 0;", "  m = k - 1;", "  return m;", "}"), "assignment"],
+            // An invariant's subtraction is Lean's, which stops at 0 for natural numbers: `k - 1 >= 0` holds there for k = 0.
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  //@ type k nat", "  //@ type t nat", "  let k = n;", "  let t = 0;", "  while (t < 1) {", "    //@ invariant k - 1 >= 0", "    //@ decreases 1 - t", "    k = k - 1;", "    t = t + 1;", "  }", "  return k;", "}"), "assignment"],
+            // An invariant holds only until something it names is written.
+            [lines("export function f(n: number): number {", "  //@ type k nat", "  //@ type n nat", "  let k = n;", "  while (k > 1) {", "    //@ invariant k >= 2", "    //@ decreases k", "    k = k - 1;", "    k = k - 1;", "    k = k - 1;", "  }", "  return k;", "}"), "assignment"],
+            [lines("export function f(x: number): number {", "  x = x + 1;", "  return x;", "}"), "assignment"],
             // A natural-number name below 0 is 0 in Lean.
             [lines("export function f(): number {", "  //@ type i nat", "  let i = 0;", "  i = 0 - 1;", "  return i;", "}"), "assignment"],
             [lines("export function f(): number {", "  //@ type i nat", "  let i = 0;", "  i--;", "  return i;", "}"), "assignment"],
@@ -154,6 +190,33 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         admits: [lines("export function f(s: string): string {", "  return s + \"é☃\";", "}")],
         refuses: [[lines("export function f(s: string): number {", "  return (s + \"😀\").length;", "}"), "string-literal"]],
     },
+    "astral-range": {
+        admits: [
+            lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\";", "}"),
+            lines("export function f(c: string): boolean {", "  return \"\\u{1d49b}\" < c && \"\\u{1d5a0}\" > c;", "}"),
+            lines("export function f(c: string): boolean {", "  return (c > \"\\u{1d49b}\") && (\"\\u{1d59f}\" >= c);", "}"),
+            // As the Lean marker scan reads a letter of Lean's script range: one pair among other tests.
+            lines("export function f(u: string): boolean {", "  return (u >= \"\\u{1d49c}\" && u <= \"\\u{1d59f}\") || (u >= \"a\" && u <= \"z\");", "}"),
+        ],
+        refuses: [
+            // One comparison alone: a string that starts in U+E000 to U+FFFF is after it in JavaScript's UTF-16 order and
+            // before it in Lean's order of code points.
+            [lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\";", "}"), "astral-range"],
+            [lines("export function f(c: string): boolean {", "  return c < \"\\u{1d59f}\";", "}"), "astral-range"],
+            // A pair whose other bound is in the BMP, or outside it with a second character.
+            [lines("export function f(c: string): boolean {", "  return c >= \"a\" && c <= \"\\u{1d59f}\";", "}"), "astral-range"],
+            [lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\\u{1d59f}\";", "}"), "astral-range"],
+            // A pair joined by ||, two bounds of the same side, or bounds on two strings.
+            [lines("export function f(c: string): boolean {", "  return c < \"\\u{1d49c}\" || c > \"\\u{1d59f}\";", "}"), "astral-range"],
+            [lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c > \"\\u{1d4a0}\";", "}"), "astral-range"],
+            [lines("export function f(c: string, d: string): boolean {", "  return c >= \"\\u{1d49c}\" && d <= \"\\u{1d59f}\";", "}"), "astral-range"],
+            // A pair inside a longer conjunction, which reads as (x && lo <= c) && c <= hi.
+            [lines("export function f(p: boolean, c: string): boolean {", "  return p && c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\";", "}"), "astral-range"],
+            // Equality, and a character outside the BMP anywhere but a comparison.
+            [lines("export function f(c: string): boolean {", "  return c === \"\\u{1d49c}\";", "}"), "astral-range"],
+            [lines("export function f(s: string): number {", "  return (s + \"\\u{1d49c}\").length;", "}"), "string-literal"],
+        ],
+    },
     "boolean-literal": {
         admits: [lines("export function f(p: boolean): boolean {", "  return p === true;", "}")],
         refuses: [],
@@ -163,8 +226,26 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         refuses: [[lines("export function f(p: boolean): string {", "  return `${p}`;", "}"), "template"]],
     },
     "arithmetic": {
-        admits: [lines("export function f(x: number, y: number, s: string): string {", "  return s + (x * y - 3) + (x % 4);", "}")],
+        admits: [
+            lines("export function f(x: number, y: number, s: string): string {", "  return s + (x * y - 3) + (x % 4);", "}"),
+            // `e - 0` is `e` in Lean, whether lsc types `e` as a Nat or an Int, and in Node.
+            lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 0;", "  const q = order[1]! - (0);", "  return p + q;", "}"),
+            // A sum is at least its terms' least values: `w !== 0` and w, a natural number, give w >= 1.
+            lines("//@ type nat", "type Index = number;", "function width(s: string, at: number): Index {", "  //@ type at nat", "  if (s.slice(at, at + 1) === \"'\") return 1;", "  return s.slice(at, at + 2) === \"b'\" ? 2 : 0;", "}", "export function f(s: string, at: number): number {", "  //@ type at nat", "  const w = width(s, at);", "  if (w === 0) return at;", "  const o = at + w - 1;", "  return o;", "}"),
+            // `0 - 1` where lsc's Lean target is an integer: a let it writes as `let mut d : Int`, a value given to one, a return.
+            lines("export function f(x: number, c: boolean): number {", "  let d = 0 - 1;", "  if (c) d = 0 - 2;", "  return x > 0 ? x + d : 0 - 1;", "}"),
+        ],
         refuses: [
+            // The rule admits only `0` as written: not 1, not a name that holds 0, not 0 - e, not -0, and not another spelling of
+            // 0 such as 0.0 or 1e-400.
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 1;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const z = 0;", "  const p = order[0]! - z;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = 0 - order[0]!;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - -0;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 0.0;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 1e-400;", "  return p;", "}"), "arithmetic"],
+            // The element `e - 0` subtracts from is still read only where it is shown to be there.
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  const p = order[0]! - 0;", "  return p;", "}"), "element-read"],
             // A //@ type line naming a //@ type nat alias makes the name a natural number, as the alias does.
             [lines("//@ type nat", "type Index = number;", "export function g(s: string): Index {", "  //@ type \\result Index", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Index = number;", "export function f(): Index {", "  //@ type \\result Index", "  return 0 - 1;", "}"), "arithmetic"],
@@ -176,9 +257,7 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("//@ type nat", "type Index = number;", "export interface R {", "  n: number; //@ type Index", "}", "export function f(r: R): boolean {", "  return r.n - 2 < 0;", "}"), "arithmetic"],
             // lsc reads `//@ type` only after exactly one space: `//@  type \result int` overrides nothing.
             [lines("//@ type nat", "type Index = number;", "export function g(s: string): Index {", "  //@  type \\result int", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"), "arithmetic"],
-            [lines("export function f(x: number, y: number): number {", "  return x / y;", "}"), "BinaryExpression"],
-            [lines("export function f(x: number, y: number): number {", "  return x % y;", "}"), "arithmetic"],
-            [lines("export function f(s: string): boolean {", "  return s.length - 3 < 0;", "}"), "arithmetic"],
+            [lines("//@ type nat", "type Index = number;", "function width(s: string, at: number): Index {", "  //@ type at nat", "  if (s.slice(at, at + 1) === \"'\") return 1;", "  return s.slice(at, at + 2) === \"b'\" ? 2 : 0;", "}", "export function f(s: string, at: number): number {", "  //@ type at nat", "  const w = width(s, at);", "  const o = at + w - 1;", "  return o;", "}"), "arithmetic"],
             // lsc's Lean holds a `//@ type nat` alias's value, and a `//@ type nat` field, as natural numbers.
             [lines("//@ type nat", "type Index = number;", "function g(s: string): Index {", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Index = number;", "export function f(start: Index): number {", "  const d = start - 5;", "  return d;", "}"), "arithmetic"],
@@ -187,6 +266,20 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("//@ type nat", "type Offset = number;", "export function f(xs: Offset[], i: number): number {", "  //@ requires 0 <= i && i < xs.length", "  const d = xs[i]! - 5;", "  return d;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Offset = number;", "export function f(xs: readonly Offset[]): number {", "  //@ requires xs.length > 0", "  const d = xs[0]! - 5;", "  return d;", "}"), "arithmetic"],
             [lines("import type { Offset } from \"./offset.ts\";", "export function f(xs: Array<Offset>): number {", "  //@ requires xs.length > 0", "  const d = xs[0]! - 5;", "  return d;", "}"), "arithmetic"],
+            // A ?: that is an operand of arithmetic or a comparison is elaborated from its branches, a natural number when one is.
+            [lines("export function f(c: boolean, s: string, x: number): number {", "  return (c ? s.length - 5 : 0 - 4) + x;", "}"), "arithmetic"],
+            [lines("export function f(c: boolean, s: string): number {", "  return (c ? 0 - 3 : s.length) + 1;", "}"), "arithmetic"],
+            [lines("export function f(c: boolean, s: string, x: number): boolean {", "  return (c ? s.length - 5 : 0 - 4) < x;", "}"), "arithmetic"],
+            [lines("export function f(c: boolean, s: string): number {", "  let d = (c ? s.length - 5 : 0 - 4) + 1;", "  return d;", "}"), "arithmetic"],
+            // A const lsc writes with no type, a let of a `//@ pure` function (also written with none), and a natural-number
+            // target are no integer targets.
+            [lines("//@ pure", "export function f(): boolean {", "  let x = 0 - 1;", "  return x < 0;", "}"), "arithmetic"],
+            [lines("export function f(): number {", "  const e = 0 - 1;", "  return e;", "}"), "arithmetic"],
+            [lines("export function f(): number {", "  //@ type k nat", "  let k = 0 - 1;", "  return k;", "}"), "local-declaration"],
+            [lines("function g(n: number): number {", "  //@ type n nat", "  return n;", "}", "export function f(): number {", "  return g(0 - 1);", "}"), "arithmetic"],
+            [lines("export function f(x: number, y: number): number {", "  return x / y;", "}"), "BinaryExpression"],
+            [lines("export function f(x: number, y: number): number {", "  return x % y;", "}"), "arithmetic"],
+            [lines("export function f(s: string): boolean {", "  return s.length - 3 < 0;", "}"), "arithmetic"],
             [lines("export function f(n: number): boolean {", "  //@ type n nat", "  return n - 1 < 0;", "}"), "arithmetic"],
             // lsc reads a requires' 010 as 10, so n may be 10 there and 9 - n stops at 0, where Node's -1 is below it.
             [lines("export function f(n: number): boolean {", "  //@ type n nat", "  //@ requires n <= 010", "  return 9 - n < 0;", "}"), "arithmetic"],
@@ -315,6 +408,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("export function f(lines: string[], start: number): number {", "  //@ type start nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! !== \"[\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]!.length > 0;", "  }", "  return k;", "}"),
         ],
         refuses: [
+            // lsc reads a //@ type line only when it is two words: here k is an Int.
+            [lines("export function f(xs: number[], k: number): number {", "  //@ type k nat // note", "  //@ requires k < xs.length", "  return xs[k]!;", "}"), "element-read"],
             [lines("//@ type nat", "type Index = number;", "export function f(start: Index, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
             // Of two //@ type lines for a name, the last is the one lsc reads, as extract.ts's typeOverrideMap keeps it.
             [lines("//@ type start nat", "export function f(start: number, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
@@ -325,6 +420,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("//@ type nat", "type Index = number;", "export function f(cb: (i: Index) => number, xs: number[], i: number): number {", "  if (i < xs.length) return xs[i]!;", "  return 0;", "}"), "element-read"],
             // The other way round: a function type's parameter of an array type doesn't make a record's length a length.
             [lines("export interface R {", "  length: number;", "}", "export function f(unused: (r: number[]) => number, xs: number[], r: R): number {", "  //@ requires r.length < xs.length", "  return xs[r.length]!;", "}"), "element-read"],
+            // A record's field named length is a number like any other, never below 0 only for a string or an array.
+            [lines("export interface Box {", "  length: number;", "}", "export function f(b: Box, xs: number[], k: number): number {", "  //@ requires k >= b.length && k < xs.length", "  return xs[k]!;", "}"), "element-read"],
             [lines("export function f(xs: number[]): number {", "  //@ requires xs.length === 0", "  //@ ensures \\result === 0", "  return xs[3]!;", "}"), "element-read"],
             [lines("export function f(xs: string[]): boolean {", "  return xs[0] === \"\";", "}"), "element-read"],
             [lines("export function f(s: string): string {", "  return s[0]!;", "}"), "element-read"],
@@ -517,6 +614,22 @@ export const regressionRows: Record<string, Row> = {
         source: lines("const i = 10;", "export function f(): number {", "  //@ type i nat", "  let s = 0;", "  for (let i = 0; i < 0; i++) {", "    //@ decreases 0 - i", "    s = s + i;", "  }", "  return i;", "}"),
         call: ["f", []], atPin: "agrees", refusedBy: "function-declaration",
     },
+    "a natural-number name stepped below 0": {
+        source: lines("export function f(n: number): number {", "  //@ type n nat", "  //@ type k nat", "  let k = n;", "  k = k - 2;", "  return k;", "}"),
+        call: ["f", [1]], atPin: "diverges", refusedBy: "assignment",
+    },
+    "a natural-number name given an integer below 0": {
+        source: lines("export function f(x: number): number {", "  //@ type k nat", "  let k = 0;", "  k = x;", "  return k;", "}"),
+        call: ["f", [-3]], atPin: "fails", failsWith: "Type mismatch", refusedBy: "assignment",
+    },
+    "0 - 1 given to a const, then added to an integer": {
+        source: lines("export function f(): number {", "  const e = 0 - 1;", "  let k = 5;", "  k = k + e;", "  return k;", "}"),
+        call: ["f", []], atPin: "agrees", refusedBy: "arithmetic",
+    },
+    "0 - 1 given to a natural-number name": {
+        source: lines("export function f(): number {", "  //@ type k nat", "  let k = 0 - 1;", "  return k;", "}"),
+        call: ["f", []], atPin: "diverges", refusedBy: "local-declaration",
+    },
     "a natural-number alias's result minus a number": {
         source: lines("//@ type nat", "type Index = number;", "function g(s: string): Index {", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"),
         call: ["f", ["ab"]], atPin: "diverges", refusedBy: "arithmetic",
@@ -560,6 +673,30 @@ export const regressionRows: Record<string, Row> = {
     "a subtraction from an interface field typed by a nat alias's name": {
         source: lines("//@ type nat", "type Index = number;", "export interface R {", "  n: number; //@ type Index", "}", "export function f(r: R): boolean {", "  return r.n - 2 < 0;", "}"),
         call: ["f", [{ n: 1 }]], atPin: "diverges", refusedBy: "arithmetic",
+    },
+    "0 - 1 given to a let of a //@ pure function": {
+        source: lines("//@ pure", "export function f(): boolean {", "  let x = 0 - 1;", "  return x < 0;", "}"),
+        call: ["f", []], atPin: "diverges", refusedBy: "arithmetic",
+    },
+    "a natural-number subtraction in a loop invariant, read as a bound": {
+        source: lines("export function f(n: number): number {", "  //@ type n nat", "  //@ type k nat", "  //@ type t nat", "  let k = n;", "  let t = 0;", "  while (t < 1) {", "    //@ invariant k - 1 >= 0", "    //@ decreases 1 - t", "    k = k - 1;", "    t = t + 1;", "  }", "  return k;", "}"),
+        call: ["f", [0]], atPin: "diverges", refusedBy: "assignment",
+    },
+    "a natural-number subtraction in a requires, read as a bound": {
+        source: lines("export function f(k: number): number {", "  //@ type k nat", "  //@ requires k - 1 >= 0", "  //@ type m nat", "  let m = 0;", "  m = k - 1;", "  return m;", "}"),
+        call: ["f", [0]], atPin: "diverges", refusedBy: "assignment",
+    },
+    "a record's field named length, read as a length": {
+        source: lines("export interface Box {", "  length: number;", "}", "export function f(b: Box, xs: number[], k: number): number {", "  //@ requires k >= b.length && k < xs.length", "  return xs[k]!;", "}"),
+        call: ["f", [{ length: -5 }, [7], -1]], atPin: "diverges", refusedBy: "element-read",
+    },
+    "a ?: of a natural-number subtraction as an operand of +": {
+        source: lines("export function f(c: boolean, s: string, x: number): number {", "  return (c ? s.length - 5 : 0 - 4) + x;", "}"),
+        call: ["f", [true, "ab", 10]], atPin: "diverges", refusedBy: "arithmetic",
+    },
+    "a ?: of a negative and a length as an operand of +": {
+        source: lines("export function f(c: boolean, s: string): number {", "  return (c ? 0 - 3 : s.length) + 1;", "}"),
+        call: ["f", [true, "ab"]], atPin: "diverges", refusedBy: "arithmetic",
     },
     "an element read out of range": {
         source: lines("export function f(xs: number[]): number {", "  return xs[3]!;", "}"),
@@ -617,6 +754,10 @@ export const regressionRows: Record<string, Row> = {
     "bigint literals subtracted where nothing makes the Lean an integer": {
         source: lines("export function f(): boolean {", "  const d = 0n - 3n;", "  return d < 0n;", "}"),
         call: ["f", []], atPin: "diverges", refusedBy: "bigint-arithmetic",
+    },
+    "a string compared with one character outside the BMP alone": {
+        source: lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\";", "}"),
+        call: ["f", ["\ue000"]], atPin: "diverges", refusedBy: "astral-range",
     },
     "an array changed through another name": {
         source: lines("function add(xs: number[]): void {", "  xs.push(1);", "}", "export function f(): number {", "  const xs: number[] = [];", "  add(xs);", "  return xs.length;", "}"),
@@ -906,6 +1047,9 @@ export const families: Record<string, Family> = {
             "export function sumDown(xs: number[]): number {", "  //@ type j nat", "  if (xs.length === 0) return 0;", "  let s = 0;", "  let j = xs.length - 1;", "  while (j > 0) {", "    //@ decreases j", "    s = s + xs[j]!;", "    j = j - 1;", "  }", "  return s;", "}",
             // `if (b)` just after `b = E`.
             "export function firstFilled(lines: string[], start: number): number {", "  //@ type start nat", "  //@ type k nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! === \"\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]! === \"\";", "  }", "  return k;", "}",
+            // `while (b)` with b given its value just before the loop and again last in the body.
+            "function isSpace(c: string): boolean {", "  return c === \" \";", "}",
+            "export function trimEnd(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}",
             // A name a //@ type nat alias types.
             "//@ type nat", "type Offset = number;",
             "export function lineEndAt(units: string[], at: Offset): number {", "  let end: Offset = at;", "  while (end < units.length && units[end] !== \"x\") {", "    //@ decreases units.length - end", "    end = end + 1;", "  }", "  return end;", "}",
@@ -920,6 +1064,7 @@ export const families: Record<string, Family> = {
             ["occursAt", [["a", "b", "c"], ["b", "c"], 1, 0]], ["occursAt", [["a", "b", "c"], ["b", "c"], 1, 1]], ["occursAt", [["a", "b", "c"], ["b", "c"], 2, 1]], ["occursAt", [[], ["a"], 0, 0]], ["occursAt", [["a"], [], 0, 0]], ["occursAt", [["a", "b"], ["a", "b"], 0, 3]],
             ["startsWord", [["a", "b"], ["b"], 1]], ["startsWord", [["b", "b"], ["b"], 1]], ["startsWord", [["a"], [], 0]], ["startsWord", [["a", "b"], ["a", "b", "c"], 0]], ["startsWord", [["x", "a"], ["a"], 1]], ["startsWord", [["a", "b"], ["b"], 0]],
             ["firstFilled", [["", "", "a"], 0]], ["firstFilled", [["a"], 0]], ["firstFilled", [[], 0]], ["firstFilled", [["", ""], 1]], ["firstFilled", [["", "b"], 5]],
+            ["trimEnd", ["", 0, 0]], ["trimEnd", ["   ", 0, 3]], ["trimEnd", ["   ", 1, 3]], ["trimEnd", ["ab  ", 0, 4]], ["trimEnd", ["ab  ", 3, 4]], ["trimEnd", [" a ", 0, 3]], ["trimEnd", ["x", 0, 1]], ["trimEnd", ["  ", 0, 1]], ["trimEnd", ["abc", 0, 3]], ["trimEnd", [" ", 0, 1]],
             ["lineEndAt", [["a", "x"], 0]], ["lineEndAt", [["a", "b"], 1]], ["lineEndAt", [[], 0]], ["lineEndAt", [["x"], 0]], ["lineEndAt", [["a", "b", "x"], 2]], ["lineEndAt", [["a"], 3]],
         ] as Call[]),
     },
@@ -958,6 +1103,51 @@ export const families: Record<string, Family> = {
         files: { "helper.ts": lines("export function twice(x: number): number {", "  return x * 2;", "}") },
         calls: [-5, -1, 0, 1, 2, 3, 9, 12, 40, -40, 7, 6, 5, 4, 8, 10, 11, -2, -3, -4].map((x, i) => [i % 2 ? "g" : "f", [x]] as Call),
     },
+    // A range whose bounds are each one character outside the BMP, in each form the astral-range entry admits, on strings
+    // on both sides of the two orders' split: the empty string, ASCII, the last BMP character before the surrogates and
+    // the first and last after them, characters outside the BMP below, at, inside, at the top of and above the range,
+    // and longer strings that start with one of them. Unlike the other families, these inputs hold characters outside the
+    // BMP, which is what the entry is about; none holds a lone surrogate, which Lean's String can't hold.
+    "astral-ranges": {
+        source: lines(
+            "export function inRange(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\";", "}",
+            "export function inOpenRange(c: string): boolean {", "  return \"\\u{1d49b}\" < c && \"\\u{1d5a0}\" > c;", "}",
+            "export function inMixedRange(c: string): boolean {", "  return (c > \"\\u{1d49b}\") && (\"\\u{1d59f}\" >= c);", "}",
+            "export function letterLike(u: string): boolean {", "  return (u >= \"\\u{1d49c}\" && u <= \"\\u{1d59f}\") || (u >= \"a\" && u <= \"z\");", "}",
+        ),
+        calls: ["", "a", "z", "~", "\ud7ff", "\ue000", "\uffff", "\u{10000}", "\u{1d49b}", "\u{1d49c}", "\u{1d500}", "\u{1d59f}", "\u{1d5a0}", "\u{1f600}",
+            "\u{1d49c}x", "\u{1d59f}a", "\u{1d49b}\u{1d500}", "\u{1d49c}\ue000", "a\u{1d49c}", "\ue000\u{1d49c}", "\u{1d500}\u{1d500}", "\uffff\uffff"]
+            .flatMap(c => [["inRange", [c]], ["inOpenRange", [c]], ["inMixedRange", [c]], ["letterLike", [c]]] as Call[]),
+    },
+    // Natural-number names (`//@ type x nat`) given values and subtracted from, as the units do: from another natural
+    // number, a callee's natural-number result or a field its ensures bounds; plus a length or a conditional step; down
+    // by one under a loop invariant, a guard or `x === 1`'s else; and `0 - 1` where the name it goes to is an integer.
+    "naturals": {
+        source: lines(
+            "export function lastIndex(s: string, c: string): number {", "  //@ type i nat", "  let found = 0 - 1;", "  let i = 0;", "  while (i < s.length) {", "    //@ invariant i <= s.length", "    //@ decreases s.length - i", "    if (s.slice(i, i + 1) === c) found = i;", "    i = i + 1;", "  }", "  return found;", "}",
+            "export function orMinusOne(x: number): number {", "  return x > 0 ? x : 0 - 1;", "}",
+            "function skipSpaces(s: string, from: number): number {", "  //@ type from nat", "  //@ type at nat", "  //@ type \\result nat", "  //@ ensures \\result >= from", "  let at = from;", "  while (at < s.length && s.slice(at, at + 1) === \" \") {", "    //@ invariant at >= from", "    //@ decreases s.length - at", "    at = at + 1;", "  }", "  return at;", "}",
+            "export function wordAfter(s: string, from: number): number {", "  //@ type from nat", "  //@ type w nat", "  //@ type e nat", "  const w = skipSpaces(s, from);", "  let e = w;", "  while (e < s.length && s.slice(e, e + 1) !== \" \") {", "    //@ invariant e >= w", "    //@ decreases s.length - e", "    e = e + 1;", "  }", "  return e - w;", "}",
+            "export interface Step {", "  end: number; //@ type nat", "  depth: number; //@ type nat", "}",
+            "function stepAt(s: string, at: number, depth: number): Step {", "  //@ type at nat", "  //@ type depth nat", "  //@ ensures \\result.end > at && \\result.depth >= 0", "  const c = s.slice(at, at + 1);", "  if (c === \"(\") return { end: at + 1, depth: depth + 1 };", "  if (c === \")\" && depth > 0) return { end: at + 1, depth: depth - 1 };", "  return { end: at + 1, depth };", "}",
+            "export function deepest(s: string): number {", "  //@ type at nat", "  //@ type depth nat", "  //@ type most nat", "  let at = 0;", "  let depth = 0;", "  let most = 0;", "  while (at < s.length) {", "    //@ decreases s.length - at", "    const step = stepAt(s, at, depth);", "    depth = step.depth;", "    at = step.end;", "    if (depth > most) most = depth;", "  }", "  return most;", "}",
+            "export function escapedCount(s: string): number {", "  //@ type scan nat", "  //@ type n nat", "  let scan = 0;", "  let n = 0;", "  while (scan < s.length) {", "    //@ decreases s.length - scan", "    scan = s.slice(scan, scan + 1) === \"\\\\\" ? scan + 2 : scan + 1;", "    n = n + 1;", "  }", "  return n;", "}",
+            "export function lengths(s: string, t: string): number {", "  //@ type p nat", "  let p = 0;", "  p = p + s.length;", "  p = p + (t === \"\" ? 1 : t.length);", "  return p;", "}",
+            "export function closeAt(s: string): number {", "  //@ type depth nat", "  //@ type at nat", "  let depth = 1;", "  let at = 0;", "  let end = 0 - 1;", "  let open = true;", "  while (at < s.length && open) {", "    //@ invariant depth >= 1", "    //@ decreases s.length - at", "    const c = s.slice(at, at + 1);", "    if (c === \"(\") depth = depth + 1;", "    else if (c === \")\") {", "      if (depth === 1) {", "        open = false;", "        end = at;", "      } else depth = depth - 1;", "    }", "    at = at + 1;", "  }", "  return end;", "}",
+            "export function countDown(n: number): number {", "  //@ type n nat", "  //@ type k nat", "  let k = n;", "  let steps = 0;", "  while (k > 0) {", "    //@ decreases k", "    k = k - 1;", "    steps = steps + 1;", "  }", "  return steps;", "}",
+            "export function spaceStart(s: string, j: number): number {", "  //@ type j nat", "  //@ type k nat", "  //@ requires j <= s.length", "  let k = j;", "  while (k > 0 && s.slice(k - 1, k) === \" \") {", "    //@ invariant k <= j", "    //@ decreases k", "    k = k - 1;", "  }", "  return k;", "}",
+            "export function before(at: number): number {", "  //@ type at nat", "  if (at > 0) return at - 1;", "  return 0;", "}",
+            "/** A position. */", "//@ type nat", "type Index = number;",
+            "export function advance(s: string, start: Index): number {", "  let at: Index = start;", "  at = at + s.length;", "  return start > 0 ? at - start + (start - 1) : at;", "}",
+            "function width(s: string, at: number): Index {", "  //@ type at nat", "  if (s.slice(at, at + 1) === \"(\") return 1;", "  return s.slice(at, at + 2) === \"a \" ? 2 : 0;", "}",
+            "export function opener(s: string, at: number): number {", "  //@ type at nat", "  const w = width(s, at);", "  if (w === 0) return at;", "  const o = at + w - 1;", "  return o;", "}",
+        ),
+        calls: ["", "a", "a b", "  x", "x  ", "(a)", "((b)c)", "a\\b", "\\\\x", "(()", ")(", "ab  cd", "é é"].flatMap((s, i) => [
+            ["lastIndex", [s, i % 2 ? " " : "("]], ["orMinusOne", [i - 6]], ["wordAfter", [s, i % 3]], ["deepest", [s]], ["escapedCount", [s]],
+            ["lengths", [s, texts[i]!]], ["closeAt", [s]], ["countDown", [i]], ["spaceStart", [s, Math.min(i % 4, s.length)]], ["before", [i % 3]],
+            ["advance", [s, i % 3]], ["opener", [s, i % 3]],
+        ] as Call[]),
+    },
     "spots": {
         file: "case.test.ts",
         source: lines(
@@ -967,10 +1157,29 @@ export const families: Record<string, Family> = {
         ),
         calls: texts.map(s => ["spotLen", [s]] as Call).concat([["spotLen", ["abcdef"]], ["spotLen", ["é☃"]], ["spotLen", ["    "]], ["spotLen", ["x"]], ["spotLen", ["--x--"]], ["spotLen", ["\\"]], ["spotLen", ["\""]]]),
     },
+    // `e - 0` on a //@ type nat name, on an integer, negative ones among them, and on the elements of an array a call
+    // returns, integers and natural numbers: e itself, in Lean as in Node.
+    "zero-subtractions": {
+        source: lines(
+            "//@ type nat", "type Offset = number;",
+            "function keyOrder(n: number): number[] {", "  return [n, 0 - n, 2];", "}",
+            "function offsets(n: Offset): Offset[] {", "  return [n, n + 1];", "}",
+            "export function natLess(n: Offset): number {", "  return n - 0;", "}",
+            "export function intLess(x: number): number {", "  return x - 0;", "}",
+            "export function firstTwo(n: number): number {", "  const order = keyOrder(n);", "  if (order.length < 2) return 0;", "  const p = order[0]! - 0;", "  const q = order[1]! - (0);", "  return p * 10 + q;", "}",
+            "export function natFirst(n: Offset): number {", "  const os = offsets(n);", "  if (os.length < 1) return -1;", "  return os[0]! - 0;", "}",
+        ),
+        calls: [
+            ...[0, 1, 5, 123].map(n => ["natLess", [n]] as Call),
+            ...[-7, -1, 0, 1, 7, 9007199254740991].map(x => ["intLess", [x]] as Call),
+            ...[-4, -1, 0, 3, 9, 40].map(n => ["firstTwo", [n]] as Call),
+            ...[0, 2, 8, 1000].map(n => ["natFirst", [n]] as Call),
+        ],
+    },
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "zero-subtractions", "astral-ranges", "naturals"];
 
 // ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -999,8 +1208,26 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             // check's unknown-test rule, and a loop that has read declared[f - 1] (H-1278).
             lines("//@ pure", "export function isLastPart(name: string, part: string): boolean {", "  return name === part;", "}", "export function isUnknownTest(tags: string[], ran: string[], names: string[], declared: string[][]): boolean {", "  //@ ensures \\result <==> (names.length === 1 && exists(i: nat, i < tags.length && ran.includes(tags[i])) && forall(g: nat, g < declared.length ==> !exists(i: nat, i < declared[g].length && (declared[g][i] === names[0] || isLastPart(declared[g][i], names[0])))))", "  return names.length === 1 && tags.some(t => ran.includes(t)) && !declared.some(row => row.includes(names[0]!));", "}"),
             lines("export function anyDeclared(declared: string[][], name: string): boolean {", "  //@ type f nat", "  let f = 0;", "  let anywhere = false;", "  while (f < declared.length && !anywhere) {", "    //@ invariant f <= declared.length", "    //@ invariant anywhere ==> f >= 1 && exists(i: nat, i < declared[f - 1].length && declared[f - 1][i] === name)", "    //@ decreases declared.length - f", "    anywhere = declared[f]!.includes(name);", "    f = f + 1;", "  }", "  return anywhere;", "}"),
+            // A conjunct `b <==> E` before a read gives E's facts where b holds, and not E's where b doesn't: dispatch-rules.ts's
+            // planCall, as one clause inside a forall and as two clauses of a group (H-1291).
+            lines("export interface Plan {", "  hasRepo: boolean;", "  repo: string;", "}", "export function planOf(words: string[]): Plan {", "  //@ ensures forall(p: nat, p < words.length && words[p] === \"--repo\" && forall(k: nat, k < p ==> words[k] !== \"--repo\") ==> (\\result.hasRepo <==> p + 1 < words.length) && (\\result.hasRepo ==> \\result.repo === words[p + 1]))", "  return { hasRepo: false, repo: \"\" };", "}"),
+            lines("export interface Plan {", "  hasRepo: boolean;", "  repo: string;", "}", "export function repoAt(words: string[], p: number): Plan {", "  //@ type p nat", "  //@ ensures (\\result.hasRepo <==> p + 1 < words.length) && (\\result.hasRepo ==> \\result.repo === words[p + 1])", "  if (p + 1 < words.length) return { hasRepo: true, repo: words[p + 1]! };", "  return { hasRepo: false, repo: \"\" };", "}"),
+            lines("export function f(xs: string[], b: boolean, y: string): boolean {", "  //@ ensures (b <==> 2 < xs.length) ==> (!b || xs[2] === y)", "  return true;", "}"),
+            // ... and where b doesn't hold, the facts of E's negation: here xs.length > 2.
+            lines("export function f(xs: string[], b: boolean, y: string): boolean {", "  //@ ensures (b <==> xs.length <= 2) ==> (b || xs[2] === y)", "  return true;", "}"),
         ],
         refuses: [
+            // A biconditional gives its other side's facts only where it holds and before the read: not under !b, where the
+            // other side is false, and not from a conjunct after the read (H-1291).
+            lines("export interface Plan {", "  hasRepo: boolean;", "  repo: string;", "}", "export function f(words: string[], p: number): Plan {", "  //@ type p nat", "  //@ ensures (\\result.hasRepo <==> p + 1 < words.length) && (!\\result.hasRepo ==> \\result.repo === words[p + 1])", "  return { hasRepo: false, repo: \"\" };", "}"),
+            lines("export interface Plan {", "  hasRepo: boolean;", "  repo: string;", "}", "export function f(words: string[]): Plan {", "  //@ ensures forall(p: nat, p < words.length ==> (\\result.hasRepo ==> \\result.repo === words[p + 1]) && (\\result.hasRepo <==> p + 1 < words.length))", "  return { hasRepo: false, repo: \"\" };", "}"),
+            // A quantifier's name is a new one, which lsc names p': a biconditional about the parameter p says nothing of it.
+            lines("export function f(xs: string[], b: boolean, p: number, y: string): boolean {", "  //@ type p nat", "  //@ ensures (b <==> p + 1 < xs.length) && forall(p: nat, p < 3 ==> (b ==> xs[p + 1] === y))", "  return true;", "}"),
+            // A side whose truth no list of facts says exactly gives nothing: a sum, whose facts a weaker comparison also
+            // gives, a !==, whose facts p <= 3 doesn't make true, and an || on the other side.
+            lines("export function f(xs: string[], ys: string[], zs: string[], ws: string[], p: number, y: string): boolean {", "  //@ type p nat", "  //@ ensures (xs.length >= ys.length + zs.length <==> p + 1 < ws.length) && (ys.length <= xs.length && zs.length <= xs.length ==> ws[p + 1] === y)", "  return true;", "}"),
+            lines("export function f(xs: string[], p: number, y: string): boolean {", "  //@ type p nat", "  //@ ensures (p !== 3 <==> p + 1 < xs.length) && (p <= 3 ==> xs[p + 1] === y)", "  return true;", "}"),
+            lines("export function f(xs: string[], b: boolean, p: number, q: number, y: string): boolean {", "  //@ type p nat", "  //@ ensures (b <==> (p + 1 < xs.length || q < 0)) && (b ==> xs[p + 1] === y)", "  return true;", "}"),
             // The element read through holds only where the element it is in does: declared[g] with g < 5, not g < declared.length,
             // a three-level read whose middle element isn't bounded, and an element's length read where the element isn't.
             lines("export function f(declared: string[][], name: string): boolean {", "  //@ ensures \\result <==> exists(g: nat, g < 5 && exists(i: nat, i < declared[g].length && declared[g][i] === name))", "  return declared.some(row => row.includes(name));", "}"),
@@ -1094,6 +1321,12 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
  * the clause's Lean on the Lean method's result and the predicate on Node's, for each input, and finds them the same. The
  * last function's clause is outside the subset, and its readings differ.
  */
+/** A result of repoAfter and repoFlag in clauseFamily: whether a word follows the flag, and which. */
+interface RepoAt {
+    hasRepo: boolean;
+    repo: string;
+}
+
 export const clauseFamily = {
     source: lines(
         "export function firstOr(xs: string[]): string {",
@@ -1234,6 +1467,38 @@ export const clauseFamily = {
         "  //@ ensures \\result <==> exists(i: nat, i < marks.length && marks[i].length <= text.length && text.slice(text.length - marks[i].length, text.length) === marks[i])",
         "  return marks.some(m => m.length <= text.length && text.slice(text.length - m.length, text.length) === m);",
         "}",
+        // A conjunct `b <==> E` gives E's facts where b holds: dispatch-rules.ts's planCall, as two clauses of a group and
+        // as one clause inside a forall (H-1291).
+        "export interface RepoAt {",
+        "  hasRepo: boolean;",
+        "  repo: string;",
+        "}",
+        "export function repoAfter(words: string[], p: number): RepoAt {",
+        "  //@ type p nat",
+        "  //@ ensures (\\result.hasRepo <==> p + 1 < words.length) && (\\result.hasRepo ==> \\result.repo === words[p + 1])",
+        "  if (p + 1 < words.length) return { hasRepo: true, repo: words[p + 1]! };",
+        "  return { hasRepo: false, repo: \"\" };",
+        "}",
+        "export function repoFlag(words: string[]): RepoAt {",
+        "  //@ ensures forall(p: nat, p < words.length && words[p] === \"--repo\" && forall(k: nat, k < p ==> words[k] !== \"--repo\") ==> (\\result.hasRepo <==> p + 1 < words.length) && (\\result.hasRepo ==> \\result.repo === words[p + 1]))",
+        "  //@ type p nat",
+        "  let p = 0;",
+        "  while (p < words.length && words[p] !== \"--repo\") {",
+        "    //@ decreases words.length - p",
+        "    p = p + 1;",
+        "  }",
+        "  if (p + 1 < words.length) return { hasRepo: true, repo: words[p + 1]! };",
+        "  return { hasRepo: false, repo: \"\" };",
+        "}",
+        "export interface Third {",
+        "  short: boolean;",
+        "  third: string;",
+        "}",
+        "export function thirdOf(xs: string[]): Third {",
+        "  //@ ensures (\\result.short <==> xs.length <= 2) && (\\result.short || \\result.third === xs[2])",
+        "  if (xs.length <= 2) return { short: true, third: \"\" };",
+        "  return { short: false, third: xs[2]! };",
+        "}",
         "export function head(xs: number[]): number {",
         "  //@ ensures \\result === xs[0]",
         "  if (xs.length > 0) return xs[0]!;",
@@ -1276,6 +1541,20 @@ export const clauseFamily = {
             { fn: "withinOne", ensures: 1, args: [text, marks], node: (r: unknown) => r === marks.some(m => m.length <= text.length && text.length - m.length < 2) },
             { fn: "endsWithOne", ensures: 1, args: [text, marks], node: (r: unknown) => r === marks.some(m => m.length <= text.length && text.slice(text.length - m.length, text.length) === m) },
         ]),
+        ...([[[], 0], [["--repo"], 0], [["--repo", "x"], 0], [["a", "--repo", "b"], 1], [["a", "--repo", "b"], 2], [["x", ""], 0], [["x", ""], 3]] as [string[], number][]).flatMap(([words, p]) => [
+            { fn: "repoAfter", ensures: 1, args: [words, p], node: (r: unknown) => (r as RepoAt).hasRepo === p + 1 < words.length },
+            { fn: "repoAfter", ensures: 2, args: [words, p], node: (r: unknown) => !(r as RepoAt).hasRepo || (r as RepoAt).repo === words[p + 1] },
+        ]),
+        ...[[], ["a"], ["a", "b"], ["a", "b", "c"], ["a", "b", ""], ["", "", "", "d"]].flatMap(xs => [
+            { fn: "thirdOf", ensures: 1, args: [xs], node: (r: unknown) => (r as { short: boolean }).short === xs.length <= 2 },
+            { fn: "thirdOf", ensures: 2, args: [xs], node: (r: unknown) => (r as { short: boolean }).short || (r as { third: string }).third === xs[2] },
+        ]),
+        ...[[], ["--repo"], ["--repo", "x"], ["a", "--repo", "b"], ["--repo", "--repo", "y"], ["a", "b"], ["a", "--repo"], ["--repo", ""]].map(words => ({
+            fn: "repoFlag",
+            ensures: 1,
+            args: [words],
+            node: (r: unknown) => words.every((w, p) => !(w === "--repo" && words.slice(0, p).every(k => k !== "--repo")) || (((r as RepoAt).hasRepo === p + 1 < words.length) && (!(r as RepoAt).hasRepo || (r as RepoAt).repo === words[p + 1]))),
+        })),
     ] as { fn: string; ensures: number; args: Value[]; node: (result: unknown) => boolean }[],
     /** The clause outside the subset, on an input where Lean's reading and Node's differ. */
     divergent: { fn: "head", ensures: 1, args: [[]] as Value[], node: (r: unknown) => r === ([] as number[])[0] },
