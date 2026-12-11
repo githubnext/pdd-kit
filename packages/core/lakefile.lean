@@ -208,6 +208,11 @@ lean_lib PalAnnotationRules where
   srcDir := "src/backends/pulse-c"
   roots := #[`«pal-annotation-rules.types», `«pal-annotation-rules.def», `«pal-annotation-rules.spec», `«pal-annotation-rules.proof», `«pal-annotation-rules.test.def»]
 
+-- src/part-rules.ts and its tests
+lean_lib PartRules where
+  srcDir := "src"
+  roots := #[`«part-rules.types», `«part-rules.def», `«part-rules.spec», `«part-rules.proof», `«part-rules.test.def»]
+
 -- src/backends/path-folders.ts and its tests
 lean_lib PathFolders where
   srcDir := "src/backends"
