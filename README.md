@@ -10,7 +10,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/tagline-dark.webp" />
-    <img src=".github/assets/tagline-light.webp" alt="Formal verification to make agent code trustable." width="100%" />
+    <img src=".github/assets/tagline-light.webp" alt="Proof infrastructure to make agent code trustable" width="100%" />
   </picture>
 </p>
 
@@ -24,15 +24,17 @@
 
 # PDD Kit
 
-Proof-Driven Development Kit (PDD Kit) adds formal verification to the coding agent you already use. It plans a [spec](docs/reference/glossary.md#spec) with you, proves your code against it, and reports what is [proven, tested, trusted and not applicable](#ship-it-and-report-honestly).
+Proof-Driven Development Kit (PDD Kit) adds formal verification to the coding agent of your choice. It plans a [spec](docs/reference/glossary.md#spec) with you, proves your code against it, and ships that verified code while reporting what is [proven, tested, and trusted](#ship-it-and-report-honestly).
 
-**It plugs into your agent.** One installer adds PDD Kit to each agent it finds. Every agent gets the same [skills](docs/reference/glossary.md#skill), the [`pdd-kit` command](docs/reference/glossary.md#pdd-kit-command) and the [`ast_grep`](docs/reference/glossary.md#ast_grep) code-search tool. You work in your agent, with no separate app.
+## What is formal verification?
 
-## Why formal verification?
+Formal verification is a methodology that lets you mathematically prove that every case you defined is correct.
 
-Formal verification is a methodology that lets you mathematically prove that every case you defined is correct. Tests check only the examples someone thought to write. A proof checks every input your spec covers, catching the edge cases your coding agent missed before the code ships.
+### Why should I care?
 
-If this sounds like what you want, [try it now](#install).
+Your coding agent writes code faster than anyone can review it, and tests check only the examples someone thought to write. A proof checks every case you defined, so you can trust what your agent ships without reading every line.
+
+PDD Kit lets you write correct code with the coding agent you already use. If this sounds like something you'd like, **[Try it now →](#install)**.
 
 ## What it does
 
@@ -175,7 +177,7 @@ For walkthroughs, more example prompts and CLI commands, see [Demos](docs/gettin
 
 ## Supported agents
 
-One installer configures every supported agent it finds on your `PATH`. To add PDD Kit to an agent you install later, run `pdd-kit setup`.
+One installer adds PDD Kit to every supported agent it finds on your `PATH`, giving each the same [skills](docs/reference/glossary.md#skill), the [`pdd-kit` command](docs/reference/glossary.md#pdd-kit-command) and [`ast_grep`](docs/reference/glossary.md#ast_grep) code search. To add PDD Kit to an agent you install later, run `pdd-kit setup`.
 
 | Agent | What setup does | Check | Guide |
 | --- | --- | --- | --- |
