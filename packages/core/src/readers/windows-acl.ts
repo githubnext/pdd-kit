@@ -25,9 +25,10 @@ export function readWhoamiUser(output: string): WhoamiUser {
 
 /**
  * One entry of a folder's access list: whether it allows or denies, whether it is inherited, the SID it names, the
- * rights it gives (its access mask) and whether it is only for what is made inside the folder (inherit-only).
+ * rights it gives (its access mask), whether it is only for what is made inside the folder (inherit-only), and whether
+ * a folder made inside inherits it (container-inherit).
  */
-export type AclEntry = { allows: boolean; inherited: boolean; sid: string; rights: number; inheritOnly: boolean; text: string };
+export type AclEntry = { allows: boolean; inherited: boolean; sid: string; rights: number; inheritOnly: boolean; toFolders: boolean; text: string };
 
 /** A folder's owner, whether its access list is protected from inheritance, and its entries. */
 export type FolderAcl = { owner: string; protected: boolean; entries: AclEntry[] };
@@ -38,7 +39,8 @@ export type FolderAcls = { records: FolderAcl[]; unread: string[] };
 /**
  * The PowerShell that prints what readFolderAcls reads, for the folders `$env:PDD_KIT_ACL_FOLDERS` names, one a line:
  * for each, `folder <its index>`, `owner <SID>`, `protected <True|False>`, then for each entry of its access list
- * `rule <Allow|Deny> <inherited: True|False> <SID> <access mask> <propagation flags>`, all in numbers and SIDs. It reads
+ * `rule <Allow|Deny> <inherited: True|False> <SID> <access mask> <propagation flags> <inheritance flags>`, all in
+ * numbers and SIDs. It reads
  * each descriptor with .NET's own types, so it loads no PowerShell module, and stops at the first it can't read.
  */
 export const folderAclScript = [
@@ -52,7 +54,7 @@ export const folderAclScript = [
   + "'protected ' + $acl.AreAccessRulesProtected; "
   + "foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) { "
   + "'rule ' + $rule.AccessControlType + ' ' + $rule.IsInherited + ' ' + $rule.IdentityReference.Value + ' ' "
-  + "+ ([int64][int]$rule.FileSystemRights -band 4294967295) + ' ' + [int]$rule.PropagationFlags }; "
+  + "+ ([int64][int]$rule.FileSystemRights -band 4294967295) + ' ' + [int]$rule.PropagationFlags + ' ' + [int]$rule.InheritanceFlags }; "
   + "$index++ }",
 ].join("; ");
 
@@ -71,7 +73,7 @@ export function readFolderAcls(output: string, count: number): FolderAcls {
     const folder = /^folder ([0-9]+)$/.exec(line);
     const owned = new RegExp(`^owner (${sidPattern})$`).exec(line);
     const guarded = /^protected (True|False)$/.exec(line);
-    const rule = new RegExp(`^rule (Allow|Deny) (True|False) (${sidPattern}) ([0-9]+) ([0-9]+)$`).exec(line);
+    const rule = new RegExp(`^rule (Allow|Deny) (True|False) (${sidPattern}) ([0-9]+) ([0-9]+) ([0-9]+)$`).exec(line);
     if (folder) {
       close();
       if (Number(folder[1]) === records.length) at = { entries: [] };
@@ -79,8 +81,8 @@ export function readFolderAcls(output: string, count: number): FolderAcls {
     } else if (at !== undefined && owned && at.owner === undefined) at.owner = owned[1]!;
     else if (at !== undefined && guarded && at.protected === undefined) at.protected = guarded[1] === "True";
     else if (at !== undefined && rule) {
-      // PropagationFlags.InheritOnly is 2.
-      at.entries.push({ allows: rule[1] === "Allow", inherited: rule[2] === "True", sid: rule[3]!, rights: Number(rule[4]), inheritOnly: (Number(rule[5]) & 2) !== 0, text: line });
+      // PropagationFlags.InheritOnly is 2; InheritanceFlags.ContainerInherit is 1.
+      at.entries.push({ allows: rule[1] === "Allow", inherited: rule[2] === "True", sid: rule[3]!, rights: Number(rule[4]), inheritOnly: (Number(rule[5]) & 2) !== 0, toFolders: (Number(rule[6]) & 1) !== 0, text: line });
     } else unread.push(`"${line}" isn't a folder's owner, its protection or an entry of its access list`);
   }
   close();
@@ -109,6 +111,23 @@ export function ancestorProblem(acl: FolderAcl, sid: string): string | undefined
   for (const entry of acl.entries) {
     if (entry.allows && !entry.inheritOnly && !trusted.includes(entry.sid) && (entry.rights & replacing) !== 0) {
       return `its access list lets ${entry.sid} move, remove or replace what it holds, or change the list: ${entry.text}`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Why a folder made in the folder whose access list is `acl` could be moved, removed or replaced by another account
+ * from the moment it is made, or nothing when it couldn't: no entry a folder made inside inherits lets an account other
+ * than the user, the system or the folder's creator (CREATOR OWNER, which a made folder gives its maker) do so. The
+ * account makes its folders only in such a folder, so each is safe from the moment it is made, before its own list is
+ * set.
+ */
+export function inheritanceProblem(acl: FolderAcl, sid: string): string | undefined {
+  const trusted = [sid, ...system, "S-1-3-0"];
+  for (const entry of acl.entries) {
+    if (entry.allows && entry.toFolders && !trusted.includes(entry.sid) && (entry.rights & replacing) !== 0) {
+      return `a folder made in it would let ${entry.sid} move, remove or replace it from the start: ${entry.text}`;
     }
   }
   return undefined;

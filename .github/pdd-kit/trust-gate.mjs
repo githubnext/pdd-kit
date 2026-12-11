@@ -20093,7 +20093,8 @@ function readWhoamiUser(output) {
 /**
  * The PowerShell that prints what readFolderAcls reads, for the folders `$env:PDD_KIT_ACL_FOLDERS` names, one a line:
  * for each, `folder <its index>`, `owner <SID>`, `protected <True|False>`, then for each entry of its access list
- * `rule <Allow|Deny> <inherited: True|False> <SID> <access mask> <propagation flags>`, all in numbers and SIDs. It reads
+ * `rule <Allow|Deny> <inherited: True|False> <SID> <access mask> <propagation flags> <inheritance flags>`, all in
+ * numbers and SIDs. It reads
  * each descriptor with .NET's own types, so it loads no PowerShell module, and stops at the first it can't read.
  */
 const folderAclScript = [
@@ -20107,7 +20108,7 @@ const folderAclScript = [
         + "'protected ' + $acl.AreAccessRulesProtected; "
         + "foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) { "
         + "'rule ' + $rule.AccessControlType + ' ' + $rule.IsInherited + ' ' + $rule.IdentityReference.Value + ' ' "
-        + "+ ([int64][int]$rule.FileSystemRights -band 4294967295) + ' ' + [int]$rule.PropagationFlags }; "
+        + "+ ([int64][int]$rule.FileSystemRights -band 4294967295) + ' ' + [int]$rule.PropagationFlags + ' ' + [int]$rule.InheritanceFlags }; "
         + "$index++ }",
 ].join("; ");
 /** The access lists of `count` folders as folderAclScript prints them; any line this can't read is in `unread`. */
@@ -20128,7 +20129,7 @@ function readFolderAcls(output, count) {
         const folder = /^folder ([0-9]+)$/.exec(line);
         const owned = new RegExp(`^owner (${sidPattern})$`).exec(line);
         const guarded = /^protected (True|False)$/.exec(line);
-        const rule = new RegExp(`^rule (Allow|Deny) (True|False) (${sidPattern}) ([0-9]+) ([0-9]+)$`).exec(line);
+        const rule = new RegExp(`^rule (Allow|Deny) (True|False) (${sidPattern}) ([0-9]+) ([0-9]+) ([0-9]+)$`).exec(line);
         if (folder) {
             close();
             if (Number(folder[1]) === records.length)
@@ -20141,8 +20142,8 @@ function readFolderAcls(output, count) {
         else if (at !== undefined && guarded && at.protected === undefined)
             at.protected = guarded[1] === "True";
         else if (at !== undefined && rule) {
-            // PropagationFlags.InheritOnly is 2.
-            at.entries.push({ allows: rule[1] === "Allow", inherited: rule[2] === "True", sid: rule[3], rights: Number(rule[4]), inheritOnly: (Number(rule[5]) & 2) !== 0, text: line });
+            // PropagationFlags.InheritOnly is 2; InheritanceFlags.ContainerInherit is 1.
+            at.entries.push({ allows: rule[1] === "Allow", inherited: rule[2] === "True", sid: rule[3], rights: Number(rule[4]), inheritOnly: (Number(rule[5]) & 2) !== 0, toFolders: (Number(rule[6]) & 1) !== 0, text: line });
         }
         else
             unread.push(`"${line}" isn't a folder's owner, its protection or an entry of its access list`);
@@ -20177,6 +20178,22 @@ function ancestorProblem(acl, sid) {
     return undefined;
 }
 /**
+ * Why a folder made in the folder whose access list is `acl` could be moved, removed or replaced by another account
+ * from the moment it is made, or nothing when it couldn't: no entry a folder made inside inherits lets an account other
+ * than the user, the system or the folder's creator (CREATOR OWNER, which a made folder gives its maker) do so. The
+ * account makes its folders only in such a folder, so each is safe from the moment it is made, before its own list is
+ * set.
+ */
+function inheritanceProblem(acl, sid) {
+    const trusted = [sid, ...system, "S-1-3-0"];
+    for (const entry of acl.entries) {
+        if (entry.allows && entry.toFolders && !trusted.includes(entry.sid) && (entry.rights & replacing) !== 0) {
+            return `a folder made in it would let ${entry.sid} move, remove or replace it from the start: ${entry.text}`;
+        }
+    }
+    return undefined;
+}
+/**
  * Why the folder whose access list is `acl` isn't the user `sid`'s alone, or nothing when it is: it is owned by the
  * user (or, for an elevated run, Administrators or SYSTEM), its access list doesn't inherit from the folder above it,
  * and every entry is an allow for the user alone, none of them inherited.
@@ -20198,7 +20215,7 @@ function ownerOnlyProblem(acl, sid) {
     }
     return undefined;
 }
-return { readWhoamiUser, folderAclScript, readFolderAcls, ancestorProblem, ownerOnlyProblem };
+return { readWhoamiUser, folderAclScript, readFolderAcls, ancestorProblem, inheritanceProblem, ownerOnlyProblem };
 })();
 
 // account.ts
@@ -20211,7 +20228,7 @@ const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } = node_path;
 const { shQuote } = module_shell_words;
 const { linkBelow } = module_backends_link_walk;
-const { ancestorProblem, folderAclScript, ownerOnlyProblem, readFolderAcls, readWhoamiUser } = module_readers_windows_acl;
+const { ancestorProblem, folderAclScript, inheritanceProblem, ownerOnlyProblem, readFolderAcls, readWhoamiUser } = module_readers_windows_acl;
 const { toolsHome } = module_backends_tools_home;
 const { windowsFolder } = module_backends_windows_folder;
 const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
@@ -20464,11 +20481,12 @@ function currentSid(outside) {
  * On Windows, why the account can't build below the folders `folders`, or nothing when it can: each folder's owner and
  * access list, read afresh through .NET in PowerShell (folderAclScript), one PowerShell for them all, must pass
  * ownerOnlyProblem for the account's own (`own`) and ancestorProblem for each on the way to them, so no other user can
- * move, remove or replace a folder on the way. Each of the account's own folders this run made (`made`) is given an
+ * move, remove or replace a folder on the way; and each of `parents`, a folder the account is to make one in, must pass
+ * inheritanceProblem, so the folder made there is safe from the moment it is made. Each of the account's own folders this run made (`made`) is given an
  * access list that is the user's alone first, `icacls /inheritance:r /grant:r *<SID>:(OI)(CI)F`, so what is made in it
  * inherits it. A tool that doesn't answer, or a line this can't read, is a refusal.
  */
-function windowsAclProblem(folders, own, made, outside) {
+function windowsAclProblem(folders, own, made, outside, parents = new Set()) {
     if (folders.length === 0)
         return undefined;
     const fix = "the account builds only in a folder whose access list is yours alone, below folders no other user can change; remove the folder, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own";
@@ -20487,7 +20505,7 @@ function windowsAclProblem(folders, own, made, outside) {
     }
     for (const [index, folder] of folders.entries()) {
         const mine = own(folder);
-        const problem = mine ? ownerOnlyProblem(records[index], sid) : ancestorProblem(records[index], sid);
+        const problem = mine ? ownerOnlyProblem(records[index], sid) : ancestorProblem(records[index], sid) ?? (parents.has(folder) ? inheritanceProblem(records[index], sid) : undefined);
         if (problem !== undefined)
             return `ACCOUNT TARGET: ${printedPath(folder)} ${mine ? "isn't yours alone" : "is on the way to the account's builds, and other users can change it"}: ${problem}; ${fix}`;
     }
@@ -20498,9 +20516,10 @@ function windowsAclProblem(folders, own, made, outside) {
  * the file system's root down to each leaf is looked at before anything below it is made: one that is missing is made,
  * one level at a time, private to this user (mode 0700), and each must pass folderProblem, `own` from the folder `own`
  * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused; every folder
- * already there is looked at, its access list included, before anything is made; each folder made, or found made by
- * another, is made private when it is one of the account's own and read before anything is made in it; and then every
- * folder on the way is read again, at once (see windowsAclProblem).
+ * already there is looked at, its access list included, before anything is made, and one the account is to make a
+ * folder in must give a folder made there nothing another user could replace it with; each folder that wasn't there,
+ * made by this run or by another since, is made private when it is one of the account's own and read before anything
+ * is made in it; and then every folder on the way is read again, at once (see windowsAclProblem).
  */
 function privateChain(leaves, own, checkout) {
     const chain = [];
@@ -20520,8 +20539,8 @@ function privateChain(leaves, own, checkout) {
     // Where Windows' own tools may never be: the checkout and the account's own folders.
     const outside = [...new Set([checkout, realPath(checkout), own])];
     // On Windows, every folder already there is looked at, its access list included, before anything is made.
+    const there = new Set();
     if (windows) {
-        const there = [];
         for (const folder of chain) {
             const found = lstatSync(folder, { throwIfNoEntry: false });
             if (found === undefined)
@@ -20529,9 +20548,11 @@ function privateChain(leaves, own, checkout) {
             const problem = folderProblem(folder, found, mine(folder));
             if (problem !== undefined)
                 return { problem };
-            there.push(folder);
+            there.add(folder);
         }
-        const problem = windowsAclProblem(there, mine, new Set(), outside);
+        // A folder the account is to make one in passes only when what a folder made there inherits is safe.
+        const parents = new Set(chain.filter(folder => !there.has(folder)).map(folder => dirname(folder)));
+        const problem = windowsAclProblem([...there], mine, new Set(), outside, parents);
         if (problem !== undefined)
             return { problem };
     }
@@ -20548,14 +20569,11 @@ function privateChain(leaves, own, checkout) {
                     return { problem: `ACCOUNT TARGET: ${printedPath(folder)} can't be made: ${error.message}` };
             }
             found = lstatSync(folder, { throwIfNoEntry: false });
-            // On Windows, a folder that wasn't there is made private (one of the account's own) and read before anything is
-            // made in it or changed through it, so no folder on the way is used while another user may still replace it.
-            const problem = folderProblem(folder, found, mine(folder)) ?? (windows ? windowsAclProblem([folder], mine, made, outside) : undefined);
-            if (problem !== undefined)
-                return { problem };
-            continue;
         }
-        const problem = folderProblem(folder, found, mine(folder));
+        // On Windows, a folder that wasn't there at the first look, made by this run or by another since, is made private
+        // (one of the account's own) and read, what a folder made in it inherits included, before anything is made in it
+        // or changed through it.
+        const problem = folderProblem(folder, found, mine(folder)) ?? (windows && !there.has(folder) ? windowsAclProblem([folder], mine, made, outside, new Set([folder])) : undefined);
         if (problem !== undefined)
             return { problem };
     }
