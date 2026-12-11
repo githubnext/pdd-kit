@@ -26,7 +26,9 @@ model if a state machine, else a trusted boundary with tests; the plan says why.
 
 Keep every part of a unit's files in the faithful subset: the TypeScript the pinned `lsc` translates to Lean that computes what
 `node` computes, each form backed by a test that runs both on the same inputs. `report` prints an `UNFAITHFUL` line for anything
-else, with the rewrite that brings it in, such as a guard that shows an index is in range before an element read. The
+else, with the rewrite that brings it in, such as a guard that shows an index is in range before an element read. An `ASSUMES`
+line names the `//@ requires` or callee's `//@ ensures` lines a node's faithful verdict rests on: the node is faithful if the
+unit's proofs show they hold. The
 `//@` clauses count too, as `lsc` parses them: in a clause, put the bound before an element read (`i < xs.length ==> xs[i] === …`), and
 compare instead of subtracting from a length (`s.length < 3`, not `s.length - 3 < 0`), since the subset admits neither otherwise. The
 subset's tests run both only on numbers that are safe integers whose results stay within ±(2^53 − 1), and on strings with no character
@@ -160,7 +162,9 @@ extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED co
 gate also checks, in one project with it, which proves it there over the types the importing file's Lean gives it, under
 a contract that names only its parameters, with no TRUSTED comment anywhere else; and no file outside the tests imports a
 test file that holds a refuted SPOT, as TypeScript, the one `lsc` reads with, resolves the imports, re-exports,
-`import()`s and `require`s of every tracked script.
+`import()`s and `require`s of every tracked script. The gate is justified only on evidence. Each function, each refuted
+SPOT and each file's audit is something it must check, and only Lean's own output covers one. A file it can't read, or
+whose `lsc extract` fails, ends in a `SKIPPED` line. Anything left with no evidence ends in an `UNPROVED` line.
 
 ## What lsc's translation means: check it, then write inside it
 
@@ -277,7 +281,7 @@ reports its own `prove_correct`. Fix a failing goal by reading which clause or i
 
 **Attack**, as a verifier or an adversary:
 1. Run `check` and `prove` yourself. `lake build` passing is not enough: read the modules it built and that a `prove_correct` exists for each function.
-2. Run `pdd-kit tool lemmascript report <the unit's files> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `SCOPE`, `MODULE STATE`, `ACCESSOR`, `UNFAITHFUL`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
+2. Run `pdd-kit tool lemmascript report <the unit's files> --axioms`. Read every `WARNING`, `NO PROOF`, `DEFAULT`, `CLOSURE`, `SCOPE`, `MODULE STATE`, `ACCESSOR`, `UNFAITHFUL`, `ASSUMES`, `MUTATION`, `UNION`, `DIFFERS` and marker line, and the axioms.
 3. Run the TypeScript in `node` on the inputs the proof treats as impossible or special: an empty array, an index past the end, a negative index, `-7n / 2n`, `2**53`, an astral character, `NaN`. A proof that disagrees with `node` is a mistranslation.
 4. Compare each `//@` clause and SPOT with the plan's accepted commit (`git show <commit>:<the user's file>`), never with the worktree's copy.
 5. Write your own SPOTs, each with the exact answer. Negate the goal, install a violating input as a `requires` and try to prove it: a proof is the counterexample.
