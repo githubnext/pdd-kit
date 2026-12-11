@@ -30,6 +30,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { shQuote } from "../../shell-words.ts";
 import { linkBelow } from "../link-walk.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
+import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } from "./system.ts";
 import { findUnzipLines, unzipLine } from "../unzip-rules.ts";
 import { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset, type DeriveEntry, type Expansion, type HygieneRecord } from "./derives.ts";
@@ -38,11 +39,17 @@ import { itemHeads } from "./expand-rules.ts";
 import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
-import { readVerusRun, type VerusRun } from "../../readers/verus-run.ts";
+import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "./trust.ts";
+import { TrustLedger } from "../../trust/ledger.ts";
 import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
 
 /** What running a command gives back: its exit code (null when a signal ended it), its output, and whether it ran out of time. */
+/**
+ * What a command the account runs did. `stdout_truncated` when the runner cut its standard output short: it kept only
+ * part, or stopped reading while a process the command started still held it open; `stderr_truncated` when it kept
+ * only part of its standard error.
+ */
 export type CommandResult = { exit_code: number | null; stdout: string; stderr: string; timed_out: boolean; error?: string; stdout_truncated?: true; stderr_truncated?: true };
 /**
  * Runs one command in `cwd`, with no shell, with `env` added to this process's environment (or, with `clean`, as its whole
@@ -51,6 +58,8 @@ export type CommandResult = { exit_code: number | null; stdout: string; stderr: 
 export type RunCommand = (argv: readonly string[], options: { cwd: string; timeoutMs?: number; env?: Readonly<Record<string, string>>; clean?: boolean }) => Promise<CommandResult>;
 
 const quickTimeoutMs = 120_000;
+/** How long a command's output is read once it has exited, for a process it started that may still hold its output open. */
+const outputGraceMs = 1_000;
 const builtKinds = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
 const lastChars = (text: string, length: number) => text.length > length ? text.slice(-length) : text;
 
@@ -90,7 +99,17 @@ export async function cargoPackages(crate: string, run: RunCommand, graph: boole
  * One crate target's account from Verus's VIR log: the lines to print, the trusted items and what else fails it
  * (`problems`), or why the log can't be read.
  */
-type TargetAccount = { lines: string[]; items?: TrustItem[]; implNames?: ReadonlyMap<VirPathText, ImplName>; ghost?: Set<RustName>; ghostTraits?: Set<RustName>; verified?: Set<string>; vir?: VirFacts; problems?: string[]; unreadable?: string; exit: number | null; errors?: number; output: string };
+/**
+ * A target's account before its run's standard output is read into the ledger (see settled): that output, whether the
+ * runner cut it short, and the target it is of, `<package> <flags>`.
+ */
+type UnsettledAccount = Omit<TargetAccount, "documents" | "errors"> & { stdout: string; truncated: boolean; subject: string; printerStops: string[] };
+/**
+ * A function whose body Verus checked (see targetAccount): its file as Verus names it, the line and column (in
+ * characters, from 1) its declaration starts at, and its name.
+ */
+type CheckedFunction = { file: string; line: number; column: number; name: RustName };
+type TargetAccount = { lines: string[]; documents?: VerusDocument[]; items?: TrustItem[]; implNames?: ReadonlyMap<VirPathText, ImplName>; ghost?: Set<RustName>; ghostTraits?: Set<RustName>; verified?: Set<string>; checked?: CheckedFunction[]; vir?: VirFacts; problems?: string[]; unreadable?: string; exit: number | null; errors?: number; output: string };
 
 /**
  * What Verus's log says of a crate's trait impls, to be matched with the impls the build compiles: the last segment of
@@ -238,18 +257,25 @@ const crateNameOf = (target: string) => target.replace(/-/g, "_");
  * counting only that crate's own items, with where rustc places each trait impl (`--log impl-names`). `project` is the
  * project the crate belongs to (see projectRootOf).
  */
-async function targetAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, target: string, verusArgs: readonly string[] = [], project = projectRootOf(crate), metadata?: CargoMetadata): Promise<TargetAccount> {
+async function targetAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, target: string, verusArgs: readonly string[] = [], project = projectRootOf(crate), metadata?: CargoMetadata): Promise<UnsettledAccount> {
   // Verus empties its log directory at the start of every invocation, so each crate target gets a run and a directory of its own.
   // Every `cargo clean -p` here runs with no time limit: it waits for cargo's lock on a target directory another build
   // holds, and one cut short leaves the crate fresh, so Verus wouldn't run and the account would fail for nothing.
   const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-vir-"));
   try {
     await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: crate });
-    const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--log", "vir", "--log", "impl-names", "--log-dir", logs];
-    const result = await run(command, { cwd: crate });
+    // Only the crates of the target's package, the root, get `--output-json`: each writes its JSON document on standard
+    // output, whatever a crate of another package prints of its own.
+    const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--output-json", "--log", "vir", "--log", "impl-names", "--log-dir", logs];
+    // In the C locale, as the reader reads what the tools print.
+    const result = await run(command, { cwd: crate, env: { LC_ALL: "C" } });
     const output = `${result.stdout}${result.stderr}`;
-    const outcome = { exit: result.exit_code, output, ...verificationErrors(output) === undefined ? {} : { errors: verificationErrors(output)! } };
     const lines = [`$ ${command.join(" ")}   (in ${crate})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
+    // Its standard output is read into the ledger only for the account the caller keeps (see settled).
+    // The atoms Verus's VIR printer stopped on (see renamedAccount): only from a run that exited 101, as cargo does when a
+    // panic stops the compiler, with its standard error kept whole.
+    const printerStops = result.exit_code === 101 && result.stderr_truncated !== true ? readPrinterStops(result.stderr) : [];
+    const outcome = { exit: result.exit_code, output, stdout: result.stdout, truncated: result.stdout_truncated === true, subject: `${packageName} ${flags.join(" ")}`, printerStops };
     const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
     if (text === undefined) return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
     try {
@@ -265,7 +291,12 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
       const verified = new Set([...own.map(fn => `${fn.path} ${fn.span.file}`), ...log.datatypes.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName).map(entry => `${entry.path} ${entry.span.file}`)]);
       const resolutions = await checkResolutions(text, log, own, crate, project, crateName, packageName, flags, run, target, verusArgs, metadata);
       lines.push(...resolutions.lines);
-      return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, vir: virFacts(log, crateName), problems: resolutions.problems };
+      // The crate's own functions whose bodies Verus checked: no spec function, no assume_specification, no external_body,
+      // and none holding an assumption, each where its declaration starts. One whose start the log doesn't place to the
+      // column can't be told from another on its line, so it is none.
+      const checked = own.filter(fn => fn.mode !== "Spec" && fn.proxy === undefined && fn.attributes.get("is_external_body") !== "true" && !fn.assumptions.length)
+        .flatMap(fn => fn.span.column === undefined ? [] : [{ file: fn.span.file, line: fn.span.line, column: fn.span.column, name: lastRustSegment(friendlyName(fn.path)) }]);
+      return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName), problems: resolutions.problems };
     } catch (error) {
       const why = error instanceof VirLogError ? error.message : String(error);
       return { ...outcome, lines: [...lines, `The VIR log can't be read: ${why}. Its format is the pinned Verus release's (${verusVersion}); read crate.vir by hand with \`--log vir\`.`, lastChars(result.stderr, 600)], unreadable: why };
@@ -363,7 +394,7 @@ export function cutShort(result: CommandResult): string | undefined {
   if (result.error !== undefined) return `it couldn't be run: ${result.error}`;
   if (result.timed_out || result.exit_code === null) return `it was stopped${result.timed_out ? " at its deadline" : " by a signal"} before it ran to its end`;
   // The runner keeps only so much output: a count of refusals read from part of it says nothing.
-  if (result.stdout_truncated || result.stderr_truncated) return "its output was more than the runner keeps, so the errors it printed can't all be counted";
+  if (result.stdout_truncated || result.stderr_truncated) return "the runner cut its output short, so the errors it printed can't all be counted";
   if (result.exit_code === 0) return undefined;
   const output = `${result.stdout}${result.stderr}`;
   const closings = [...output.matchAll(/^error: could not compile `[^`]+` \([^)]*\) due to (\d+) previous errors?(?:; \d+ warnings? emitted)?$/gm)].map(match => Number(match[1]));
@@ -635,16 +666,38 @@ async function rustSources(dir: string): Promise<string[]> {
 }
 
 /**
+ * The account the caller keeps, with its run's standard output read into the ledger: Verus's JSON documents of the
+ * package's crates, read whole, each line that can't be read unread; output the runner cut short incomplete, and none of
+ * it read as a document. The errors Verus counted are in the plain lines of the crates of other packages and in the
+ * documents of the package's.
+ */
+function settled(ledger: TrustLedger, { stdout, truncated, subject, printerStops: _, ...account }: UnsettledAccount): TargetAccount {
+  const lines = [...account.lines];
+  const documents = ledger.records(readVerusDocuments(stdout), `${subject}'s output`, lines);
+  if (truncated) {
+    lines.push(ledger.incomplete(`INCOMPLETE ${subject}: the runner cut its standard output short, so Verus's results for it can't be read whole`));
+    documents.length = 0;
+  }
+  const counted = [verificationErrors(account.output), ...documents.map(document => document.errors)].filter((count): count is number => count !== undefined);
+  return { ...account, lines, documents, ...counted.length ? { errors: counted.reduce((sum, count) => sum + count, 0) } : {} };
+}
+
+/**
  * The same target's account from a copy of the project in which every non-ASCII identifier has an ASCII stand-in, since
  * Verus's VIR logger panics on such an identifier; every printed line names the source's own identifiers again. The copy
- * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along.
+ * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along. Only a first run
+ * the printer stopped on an atom that holds one of those identifiers (its `printerStops`, see readPrinterStops) is set
+ * aside for it: any other failure stays the account's, and this gives back undefined.
  */
-async function renamedAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<TargetAccount | undefined> {
+async function renamedAccount(crate: string, packageName: string, crateName: string, flags: readonly string[], run: RunCommand, verusVersion: string, metadata: CargoMetadata, printerStops: readonly string[]): Promise<UnsettledAccount | undefined> {
   const build = buildFolders(crate, metadata);
   const sources = (await Promise.all(build.folders.map(rustSources))).flat();
   const texts = await Promise.all(sources.map(path => readFile(path, "utf8")));
   const standIns = asciiStandIns(texts);
-  if (!standIns.size) return undefined;
+  // The identifier the printer stopped on, whole, compared as rustc spells it, in NFC, whatever spelling the source uses
+  // (the copy renames the source's own): never one that is only part of a longer name in the atom.
+  const names = (atom: string, name: string) => new RegExp(`(?<!\\p{ID_Continue})${name.normalize("NFC").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{ID_Continue})`, "u").test(atom.normalize("NFC"));
+  if (!printerStops.some(atom => [...standIns.keys()].some(name => names(atom, name)))) return undefined;
   const copy = await copyBuild(build);
   try {
     for (const [index, path] of sources.entries()) await writeFile(copy.at(path), toStandIns(texts[index]!, standIns));
@@ -652,12 +705,13 @@ async function renamedAccount(crate: string, packageName: string, crateName: str
     const account = await targetAccount(copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
     const back = <Text extends string>(text: Text): Text => fromStandIns(copy.original(text), standIns) as Text;
     return {
-      exit: account.exit, output: account.output, ...account.errors === undefined ? {} : { errors: account.errors },
+      exit: account.exit, output: account.output, stdout: back(account.stdout), truncated: account.truncated, subject: account.subject, printerStops: account.printerStops.map(back),
       lines: [`Verus's VIR log could not be read for ${packageName}, and its sources have ${standIns.size} non-ASCII identifier(s) (${[...standIns.keys()].join(", ")}), which this Verus's --log vir didn't get past. Read instead from a copy in which each has an ASCII stand-in; every name below is mapped back:`, ...account.lines.map(back)],
       ...account.items === undefined ? {} : { items: account.items.map(item => ({ ...item, path: back(item.path), file: back(item.file), detail: back(item.detail) })) },
       ...account.ghost === undefined ? {} : { ghost: new Set([...account.ghost].map(back)) },
       ...account.ghostTraits === undefined ? {} : { ghostTraits: new Set([...account.ghostTraits].map(back)) },
       ...account.verified === undefined ? {} : { verified: new Set([...account.verified].map(back)) },
+      ...account.checked === undefined ? {} : { checked: account.checked.map(fn => ({ ...fn, file: back(fn.file), name: back(fn.name) })) },
       ...account.vir === undefined ? {} : { vir: { traits: new Set([...account.vir.traits].map(back)), types: new Set([...account.vir.types].map(back)), methods: account.vir.methods.map(method => ({ ...method, file: back(method.file), impl: back(method.impl), trait: back(method.trait), ...method.self === undefined ? {} : { self: back(method.self) } })) } },
       ...account.problems === undefined ? {} : { problems: account.problems.map(back) },
       ...account.unreadable === undefined ? {} : { unreadable: account.unreadable },
@@ -1775,7 +1829,7 @@ const sameIdentifier = (a: string, b: string) => a.normalize("NFC") === b.normal
 export function judgeRefute(run: RefuteRun, at: RefuteTarget, items: readonly RefutedPlace[]): RefuteVerdict {
   const { read, exitCode } = run;
   if (exitCode === null || exitCode >= 126) return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
-  if (run.truncated) return { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" };
+  if (run.truncated) return { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" };
   if (read.unread.length) return { verdict: "unattributed", why: `its output holds ${read.unread.length} record(s) that can't be read, each shown as UNREAD` };
   const { crate } = at;
   if (at.shared) return { verdict: "unattributed", why: `the run also builds another target of the package whose crate is ${crate}, and Verus's results name a crate, so this target's can't be told apart` };
@@ -1811,7 +1865,7 @@ export function judgeRefute(run: RefuteRun, at: RefuteTarget, items: readonly Re
  * same name: a binary's or an integration test's run also builds the library, and an integration test's builds each
  * binary, and Verus's results name a crate, never a target, so those of two crates of one name can't be told apart.
  */
-export function refuteTargets(entry: CargoPackage): { target: { name: string; kind: string[] }; crate: string; flags: string[]; shared: boolean }[] {
+export function refuteTargets(entry: CargoPackage): { target: { name: string; kind: string[]; src_path?: string }; crate: string; flags: string[]; shared: boolean }[] {
   const isLib = (target: { kind: string[] }) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
   const all = entry.targets ?? [];
   const sharedWith = (target: { kind: string[]; name: string }, kinds: (other: { kind: string[] }) => boolean) =>
@@ -1834,8 +1888,11 @@ const verdictOrder: RefuteVerdict["verdict"][] = ["rejected", "absent", "interru
  * Each refuted test of `items` enabled alone in each test target of the package `entry` at `crate`, until one target's
  * run rejects it (judgeRefute): its lines and problems as the account prints them, and what the runs came to over all
  * the tests: refuted when Verus rejected each; else verified when it verified one in a target that compiles it; else
- * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. `targetDir`, when given, is where cargo builds, cleaned of the package
- * before each run; else cargo builds where its environment says.
+ * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. A test runs
+ * first in the target whose root file holds it, where it is compiled, then in each other target in refuteTargets'
+ * order; the order changes only how many runs it takes, since the first rejection ends the test's runs and the other
+ * outcomes count by verdictOrder whatever their order. `targetDir`, when given, is where cargo builds, cleaned of the
+ * package before each run; else cargo builds where its environment says.
  */
 export async function refuteRuns(crate: string, entry: CargoPackage, items: readonly RefutedPlace[], run: RunCommand, workspace: string, targetDir?: string): Promise<{ lines: string[]; problems: string[]; outcome: "refuted" | Exclude<RefuteVerdict["verdict"], "rejected" | "absent"> }> {
   const lines: string[] = [];
@@ -1860,7 +1917,8 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
     /** The runs whose output wasn't read whole (a record that can't be read, or cut short): with one, no outcome of the test's runs is taken as whole. */
     const partialRuns: string[] = [];
     let found: RefuteVerdict["verdict"] | undefined;
-    for (const { target, crate: crateName, flags, shared } of targets) {
+    const holdsTest = (entry: { target: { src_path?: string } }) => entry.target.src_path !== undefined && named.some(item => resolve(entry.target.src_path!) === item.file);
+    for (const { target, crate: crateName, flags, shared } of [...targets.filter(holdsTest), ...targets.filter(entry => !holdsTest(entry))]) {
       const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
       // In the C locale, as the reader reads what the tools print.
       const verify = async (verusArgs: readonly string[], functions?: () => Promise<RefuteFunction[] | undefined>): Promise<RefuteRun> => {
@@ -1883,7 +1941,7 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
       // so is an output the runner cut short; either way the run wasn't read whole.
       const unread = (run: RefuteRun) => {
         for (const entry of run.read.unread) problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
-        if (run.truncated) problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: its output was more than the runner keeps, so it wasn't read whole`);
+        if (run.truncated) problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: the runner cut its output short, so it wasn't read whole`);
         if (run.read.unread.length || run.truncated) partialRuns.push(flags.join(" "));
       };
       let ran = await logged();
@@ -1932,13 +1990,13 @@ export const refuteNameProblem = (name: string): string | undefined => /^[A-Za-z
  * anywhere; and each refuted one (`#[cfg(pdd_refute = "<name>")]`, off by default) enabled alone, which Verus must
  * reject in some test target: a refuted test that verifies means the contract allows an answer it was meant to rule out.
  */
-async function proofTests(crate: string, entry: CargoPackage, sources: readonly Source[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<{ lines: string[]; problems: string[]; items: TrustItem[]; complete: boolean }> {
+async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackage, sources: readonly Source[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<{ lines: string[]; problems: string[]; items: TrustItem[]; complete: boolean; verified: CheckedFunction[] }> {
   const packageName = entry.name;
   const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
   const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
   const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
   const refutes = [...new Set(gated.map(item => item.name))].sort();
-  if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text))) return { lines: [], problems: [], items: [], complete: true };
+  if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text))) return { lines: [], problems: [], items: [], complete: true, verified: [] };
   const isLib = (target: { kind: string[] }) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
   const testTargets = [...entry.targets ?? []]
     .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
@@ -1949,13 +2007,23 @@ async function proofTests(crate: string, entry: CargoPackage, sources: readonly 
   const lines: string[] = [];
   const problems: string[] = [...unsupported];
   const items: TrustItem[] = [];
+  /** Each function whose body a test target's run checked, with no error and its log read: its file, read from the crate, where it starts, and its name. */
+  const verified: CheckedFunction[] = [];
   let complete = true;
   for (const { name, flags } of testTargets) {
-    const account = await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata);
+    const account = settled(ledger, await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata));
     lines.push(...account.lines);
     problems.push(...account.problems ?? []);
     if (account.items === undefined) complete = false;
     else items.push(...account.items);
+    // A run that shows each crate it builds verified whole (see verifiedWhole) shows the bodies its log says Verus checked
+    // verified. Each function's name is as Rust code names it: Verus's path may add a disambiguator (`vdis%1%spot_x`).
+    if (verifiedWhole(account, flags, entry)) {
+      for (const fn of account.checked ?? []) {
+        const file = resolveFile(fn.file, crate, projectRootOf(crate));
+        if (file !== undefined) verified.push({ ...fn, file });
+      }
+    }
     if (account.exit !== 0 || account.errors !== 0) problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
   }
   if (gated.length) {
@@ -1963,7 +2031,69 @@ async function proofTests(crate: string, entry: CargoPackage, sources: readonly 
     lines.push(...refuted.lines);
     problems.push(...refuted.problems);
   }
-  return { lines, problems, items, complete };
+  return { lines, problems, items, complete, verified };
+}
+
+/**
+ * The proof-oriented tests the sources mark, each a function whose doc comment opens `/// pdd_spot`: the file, the
+ * function's name and the line its doc comment is on; or, for a mark with no function after it, that line, `refused`.
+ */
+export function spotsIn(source: Source): ({ file: string; name: string; line: number; at: { line: number; column: number } } | { refused: number })[] {
+  const spots: ({ file: string; name: string; line: number; at: { line: number; column: number } } | { refused: number })[] = [];
+  // The code with each attribute blanked, nested brackets and all: only attributes, other comments and a function's
+  // qualifiers stand between the mark and its function.
+  // In UTF-16 code units, as the attribute ranges and comment offsets count; only the column is counted in characters.
+  const blank = source.code.split("");
+  for (const attribute of attributes(source.code)) blank.fill(" ", attribute.start, attribute.end);
+  const code = blank.join("");
+  for (const comment of source.comments) {
+    if (!/^\/\/\/\s*pdd_spot\b/.test(comment.text.trim())) continue;
+    // A function's head as refutedItems reads one, its name any Unicode identifier, raw (`r#type`) or not.
+    const fn = /^(\s*)(?:(pub(?:\s*\([^)]*\))?)\s+)?((?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?|exec|proof|spec|open|closed|default)\s+)*)fn\s+(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/u.exec(code.slice(comment.end));
+    if (fn === null) spots.push({ refused: comment.line });
+    else {
+      // Where its declaration starts, past its attributes, as Verus's log places a function: at its visibility; with none,
+      // at its first Rust qualifier (const, async, unsafe, extern, default), or at `fn`, past Verus's own exec, proof,
+      // spec, open or closed. Its line, and its column in characters from 1.
+      const rust = /\b(?:const|async|unsafe|extern|default)\b/.exec(fn[3]!);
+      const start = comment.end + fn[1]!.length + (fn[2] !== undefined ? 0 : rust !== null ? rust.index : fn[3]!.length);
+      const before = source.text.slice(0, start).split("\n");
+      spots.push({ file: source.path, name: fn[4]!.normalize("NFC"), line: comment.line, at: { line: before.length, column: [...before.at(-1)!].length + 1 } });
+    }
+  }
+  return spots;
+}
+
+/** A SPOT's key: its file, the line and column its declaration starts at, and its name, so no other item of its file can stand for it. */
+const spotKey = (file: string, line: number, column: number, name: string) => `${file}:${line}:${column}::${name}`;
+
+/**
+ * The obligations of the proof-oriented tests in a package's sources: each SPOT, keyed by its file, as the account
+ * shows it, the line and column its declaration starts at and its name (see spotKey), which only a test target's run
+ * that checked its body, with no error and its log read, is evidence of. A SPOT no test target compiles, or one outside
+ * verus!, which Verus never verifies, stays unproved. Each file that marks one is a source of the account. Gives back
+ * the lines to print, and the keys of the SPOTs.
+ */
+function spotObligations(ledger: TrustLedger, sources: readonly Source[], show: (path: string) => string): { lines: string[]; keys: Set<string> } {
+  const lines: string[] = [];
+  const keys = new Set<string>();
+  for (const source of sources) {
+    const spots = spotsIn(source);
+    // Each file by its path from the crate, with `/` between names on every system, as the account shows it.
+    const from = show(source.path);
+    if (spots.length) ledger.source(from);
+    for (const spot of spots) {
+      if ("refused" in spot) {
+        lines.push(ledger.refusal(`SPOT FORM  ${from}:${spot.refused}  a /// pdd_spot doc line that no function follows, so no proof-oriented test is there for Verus to verify`));
+        continue;
+      }
+      const key = spotKey(show(spot.file), spot.at.line, spot.at.column, spot.name);
+      keys.add(key);
+      const unknown = ledger.obligation(from, "spot", key, `${show(spot.file)}:${spot.line}`);
+      if (unknown !== undefined) lines.push(unknown);
+    }
+  }
+  return { lines, keys };
 }
 
 /** The `-C` keys of rustflags that change only how code is generated or which warnings rustc gives, never what it compiles. */
@@ -2599,9 +2729,6 @@ export function configEntries(text: string): string[] {
   return entries;
 }
 
-/** The line `trust` ends with when every assumption carries its TRUSTED comment and nothing is compiled differently for the verifier. */
-export const trustJustified = "trust account: justified";
-
 /**
  * The trusted items of one target's log (`items`) that are methods of an impl that target's build compiles and the
  * account trusts as the compiler's (`compilers`, each with its type, its trait and the place rustc's record gives the
@@ -2632,6 +2759,33 @@ function compilersItemsOf(items: readonly TrustItem[], implNames: ReadonlyMap<Vi
   });
 }
 
+/** The crate types Cargo links into a package's other targets (its `is_linkable`), so their runs build the library too. */
+const linkedKinds = ["lib", "rlib", "dylib", "proc-macro"];
+
+/**
+ * Whether the run of the target `flags` name, in `entry`, shows each crate it builds verified whole. `cargo verus` gives
+ * `--output-json` to every crate of the target's package the run builds, and each writes its own document: the
+ * target's and, for any target but the library, the library's when the target links it (a cdylib or staticlib alone it
+ * doesn't). A document names no crate and the crates may finish in either order, so there must be exactly one for each
+ * crate, each of the entire crate, a success with no error, from a run that exits 0 with its log read: then the
+ * target's is one of them. A run whose standard output the runner cut short holds none.
+ */
+function verifiedWhole(account: TargetAccount, flags: readonly string[], entry: CargoPackage): boolean {
+  const documents = account.documents ?? [];
+  const linked = flags[0] !== "--lib" && (entry.targets ?? []).some(target => target.kind.some(kind => linkedKinds.includes(kind)));
+  return account.exit === 0 && account.items !== undefined && documents.length === (linked ? 2 : 1) && documents.every(each => each.entire && each.success && each.errors === 0 && !each.virError);
+}
+
+/**
+ * The obligation of one library or binary target the account runs Verus on, its source: `verified`, which only a run
+ * that shows each crate it builds verified whole (see verifiedWhole) is evidence of, whatever a crate of another
+ * package prints.
+ */
+function targetObligation(ledger: TrustLedger, target: string): string | undefined {
+  ledger.source(target);
+  return ledger.obligation(target, "verified", target, target);
+}
+
 /**
  * A trust account, and whether it fails only because cargo or rustc refused the crate: `refused` when some target's Verus
  * run failed (1 to 125) with no verification result counting an error, and no target's verification failed. A
@@ -2659,19 +2813,25 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   const crate = realPath(opened);
   const { run, environment } = accountRunner(crate, spawner, verusVersion);
   // Without a verus it trusts, the account reads no log: say where the verus is, or that there is none, and the install.
+  // Without a trust list, the account's last line is its ledger's verdict: justified only on Verus's own evidence for
+  // every target it runs, with nothing refused, unread or incomplete.
+  const ledger = new TrustLedger();
+  /** The account of a crate whose VIR logs weren't read at all, for the reason `line` gives. */
+  const differs = `trust account: DIFFERS from ${expectFile}`;
+  const unread = (line: string): TrustAccount => expectFile === undefined ? { lines: [ledger.incomplete(line), ...ledger.verdict().lines], matches: false } : { lines: [line, differs], matches: false };
   const noVerus = missingVerus(environment, release);
-  if (noVerus !== undefined) return { lines: [`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+  if (noVerus !== undefined) return unread(`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`);
   // Cargo's metadata of the build graph, read once: the workspace's packages, and the folders every copy of it holds.
   const found = await cargoMetadata(crate, run, true);
   if (found.error !== undefined) return { lines: [found.error], matches: false };
   // The folder the account builds and cleans in must be one it may use, before anything builds there.
   const placement = accountTargetProblem(crate, found.metadata);
-  if (placement !== undefined) return { lines: [placement, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+  if (placement !== undefined) return unread(placement);
   const members = new Set(found.metadata.workspace_members ?? found.metadata.packages.map(entry => entry.id));
   const workspace = found.metadata.packages.filter(entry => entry.id === undefined || members.has(entry.id));
   const here = workspace.filter(entry => entry.manifest_path === undefined || resolve(dirname(entry.manifest_path)) === resolve(crate));
   // A crate scaffold hasn't set up: Verus would check nothing in it, so say how to set it up instead of checking it.
-  if (here.length && !here.some(verifies)) return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+  if (here.length && !here.some(verifies)) return unread(`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shQuote(crate)}, which sets it up, then run this again.`);
   const lines: string[] = [];
   const packages = here.length ? here : workspace.filter(entry => {
     if (verifies(entry)) return true;
@@ -2714,14 +2874,22 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         if (problem !== undefined) problems.push(problem);
       }
       if (flags === undefined) continue;
-      let account = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
-      if (account.unreadable !== undefined) account = await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata) ?? account;
+      const label = `${entry.name} ${flags.join(" ")}`;
+      const unknownTarget = targetObligation(ledger, label);
+      if (unknownTarget !== undefined) lines.push(unknownTarget);
+      const first = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
+      // Only the run kept goes into the ledger: one set aside for a renamed copy's records nothing.
+      const account = settled(ledger, first.unreadable === undefined ? first : await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata, first.printerStops) ?? first);
       lines.push(...account.lines);
       problems.push(...account.problems ?? []);
       // The crate must verify: a log Verus wrote before it failed is no account of verified code, and Verus writes none
       // for a crate it refuses before its solver runs.
       if ((account.errors ?? 0) === 0 && account.exit !== null && account.exit > 0 && account.exit < 126) refusedTargets++;
       if ((account.errors ?? 0) > 0) failedTargets++;
+      // Verus's own account of the target is in the documents its run writes (see verifiedWhole); results of part of any
+      // crate say nothing of the rest.
+      if ((account.documents ?? []).some(each => !each.entire)) problems.push(`PARTIAL    ${label}: Verus verified only part of a crate (a --verify-* flag), so its results say nothing of the rest`);
+      if (verifiedWhole(account, flags, entry)) ledger.evidence("verified", label, `Verus's run of ${label}`);
       if (account.exit !== 0 || (account.errors ?? 0) > 0) problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
       if (account.items === undefined) complete = false;
       else own.push(...account.items);
@@ -2891,8 +3059,19 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         for (const match of source.code.matchAll(/#\s*\[\s*verifier\s*(?:::|\()\s*external_trait_specification\b/g)) problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${relative(dir, source.path).split(sep).join("/")}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/")}, the one place for it)`);
       }
     }
-    const tests = await proofTests(dir, entry, packageSources, run, verusVersion, found.metadata);
+    const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata);
     lines.push(...tests.lines);
+    // Without a trust list, each SPOT the package's sources mark is an obligation, and a test target's verified run that
+    // holds it its evidence.
+    if (expectFile === undefined) {
+      const show = (path: string) => pathFrom(crate, path);
+      const spots = spotObligations(ledger, packageSources, show);
+      lines.push(...spots.lines);
+      for (const fn of tests.verified) {
+        const key = spotKey(show(fn.file), fn.line, fn.column, fn.name);
+        if (spots.keys.has(key)) ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
+      }
+    }
     problems.push(...tests.problems);
     if (!tests.complete) complete = false;
     // What the tests' logs add: the items of test code, and of anything else only test builds compile.
@@ -2907,7 +3086,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   const declared = all.filter(item => outsideSpecs.has(item.id));
   if (declared.length) lines.push("--- outside specs the crate declares (a plan reuses these and never declares one again)", ...declared.map(item => `declared   ${item.id} ${friendlyName(item.path)}`));
   if (glue.length) lines.push(`--- ${glue.length} target(s) of unverified glue, trusted as a whole`, ...glue);
-  if (problems.length) lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...problems);
+  if (problems.length) lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...expectFile === undefined ? problems.map(problem => ledger.refusal(problem)) : problems);
   const ignored = all.filter(item => item.ignored);
   if (ignored.length) lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
   const refusal = refusedTargets > 0 && failedTargets === 0 ? { refused: true as const } : {};
@@ -2936,17 +3115,20 @@ export async function trustAccount(opened: string, expectFile: string | undefine
   // A listed file or folder that holds no source read here would leave nothing to hold to its comments: a typo, or a
   // file a plan names that moved, fails, as justify decides what a file owns.
   const read = sources.map(source => source.path);
-  const unread = (files ?? []).filter(file => {
+  const unlisted = (files ?? []).filter(file => {
     const path = [...absoluteFiles(crate, [file])][0]!;
     return !read.some(source => source === path || (path.endsWith(sep) && source.startsWith(path)));
   });
   const listed = read.filter(path => path.startsWith(`${resolve(crate)}${sep}`)).map(path => relative(crate, path).split(sep).join("/")).sort();
-  for (const file of unread) lines.push(`FILES      ${file} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`);
+  for (const file of unlisted) lines.push(ledger.refusal(`FILES      ${file} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`));
   const justified = justify(all, sources, resolve(crate), root, files === undefined ? undefined : absoluteFiles(crate, files), buildScripts, resolved, complete);
-  lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines);
-  const ok = complete && !problems.length && !unread.length && justified.missing === 0 && justified.stray === 0;
-  lines.push(ok ? trustJustified : `trust account: NOT JUSTIFIED${complete ? "" : " (a VIR log couldn't be read)"}`);
-  return { lines, matches: ok, ...ok ? {} : refusal };
+  // Each assumption with no TRUSTED comment of its own, and each TRUSTED comment that sits on nothing, is refused.
+  const refused = new Set(justified.refused);
+  lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines.map((line, index) => refused.has(index) ? ledger.refusal(line) : line));
+  if (!complete) lines.push(ledger.incomplete("INCOMPLETE a VIR log above couldn't be read, so what Verus verified and takes on trust there is unknown"));
+  const verdict = ledger.verdict();
+  lines.push(...verdict.lines);
+  return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
 }
 
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
@@ -2974,17 +3156,41 @@ export const spawnCommand: RunCommand = (argv, options) => new Promise(done => {
   const stdout: Buffer[] = [];
   const stderr: Buffer[] = [];
   let timedOut = false;
+  let exited: { code: number | null } | undefined;
+  let grace: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+  const ended = { stdout: false, stderr: false };
   const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
     timedOut = true;
-    child.kill("SIGKILL");
+    // Once the command has exited, what holds its output is a process it started, which killing it wouldn't end.
+    if (exited === undefined) child.kill("SIGKILL");
+    else finish(exited.code);
   }, options.timeoutMs);
   child.stdout.on("data", (chunk: Buffer) => stdout.push(chunk));
   child.stderr.on("data", (chunk: Buffer) => stderr.push(chunk));
+  child.stdout.on("end", () => { ended.stdout = true; });
+  child.stderr.on("end", () => { ended.stderr = true; });
+  // Output a process the command started still held open when reading stopped is cut short.
   const finish = (code: number | null, error?: Error) => {
+    if (settled) return;
+    settled = true;
     clearTimeout(timer);
-    done({ exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut, ...error === undefined ? {} : { error: error.message } });
+    clearTimeout(grace);
+    child.stdout.destroy();
+    child.stderr.destroy();
+    const cut = error === undefined && exited !== undefined;
+    done({
+      exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut,
+      ...cut && !ended.stdout ? { stdout_truncated: true as const } : {}, ...cut && !ended.stderr ? { stderr_truncated: true as const } : {},
+      ...error === undefined ? {} : { error: error.message },
+    });
   };
   child.on("error", error => finish(null, error));
+  // Once the command has exited, its output is read for a short grace only.
+  child.on("exit", code => {
+    exited = { code };
+    grace = setTimeout(() => finish(code), outputGraceMs);
+  });
   child.on("close", code => finish(code));
 });
 

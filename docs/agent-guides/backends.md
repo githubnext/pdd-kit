@@ -113,6 +113,8 @@ node --test --test-force-exit packages/core/test/trust-gate.test.ts packages/cor
 
 Commit both files. The tests fail when a committed body differs from what the compiler writes from the code.
 
+The LemmaScript, Pulse for C and Pulse for C# gates read a source in `trust-kit/sites.ts`, and count its lines as each language's own tools do. A line ends at `\n`, `\r\n` or a lone `\r`. TypeScript also ends a line, and a `//` comment, at U+2028 and U+2029, but a TypeScript string can hold either and continues past it. C# also ends a line, and a `//` comment, at U+0085, U+2028 and U+2029. A source keeps each line's own line end (`ends`), so `writtenText` gives back the file byte for byte, as the LemmaScript gate's copies of a test file need.
+
 This repository's CI also runs PDD Kit's proofs of itself, with its own copy of the gate in `.github/pdd-kit/`: `trust-gate.mjs` and `PddKitAudit.lean`. After the commands above, write that copy again from the repository root, and commit it:
 
 ```bash
@@ -145,7 +147,7 @@ A new backend needs a `cells` entry in `scripts/install-matrix.ts` for its layou
 
 ### Verus trust account
 
-[`verus/account.ts`](../../packages/core/src/backends/verus/account.ts) reads Verus's VIR log after macros, and the build's macro expansion (`-Zunpretty=expanded`, with the Rust of Verus). [`verus/justify.ts`](../../packages/core/src/backends/verus/justify.ts) matches each assumption with its `// TRUSTED:` comment. It prints `justified`, `MISSING`, or `STRAY` lines, and ends with `trust account: justified` or `trust account: NOT JUSTIFIED`.
+[`verus/account.ts`](../../packages/core/src/backends/verus/account.ts) reads Verus's VIR log after macros, and the build's macro expansion (`-Zunpretty=expanded`, with the Rust of Verus). [`verus/justify.ts`](../../packages/core/src/backends/verus/justify.ts) matches each assumption with its `// TRUSTED:` comment. It prints `justified`, `MISSING`, or `STRAY` lines. Without a trust list, the account ends with the trust ledger's verdict: `trust account: justified` only when the run of every library and binary target shows each crate it builds verified whole, and nothing is refused, unread or incomplete. Verus's own results (`--output-json`) are that evidence: one document for each crate of the target's package the run builds, each of the entire crate and a success with no error. Each proof-oriented test, a function whose doc comment opens `/// pdd_spot`, is an obligation too. Its evidence is a test target's run that shows each crate it builds verified whole and whose log holds that function. Otherwise the account prints `UNPROVED` for each target with no such run and each SPOT that no test target verifies (such as one no test target compiles, or one outside `verus!`), and ends `trust account: <n> problem(s): read the lines above`. A `/// pdd_spot` line that no function follows is refused as `SPOT FORM`.
 
 <details>
 <summary>Build-versus-Verus parity (<code>expand.ts</code>)</summary>
@@ -245,7 +247,13 @@ Each backend's own checks, beside routing and the trust gate:
 <details>
 <summary>LemmaScript (<code>lemmascript/</code>, with <code>lean-kit/</code>)</summary>
 
-LemmaScript translates TypeScript `//@` contracts to Lean with `lsc` (Velvet), inside the Lake project of the TypeScript package. It has three checks:
+LemmaScript translates TypeScript `//@` contracts to Lean with `lsc` (Velvet), inside the Lake project of the TypeScript package. It has four checks:
+
+- **Faithful subset (`faithful.ts`, `faithful.mjs`, `faithful-subset.json`):** Admits a unit only when every node in its files stays in the TypeScript subset where the pinned `lsc` matches Node. Each entry in `faithful-subset.json` names an admitted form, its `faithful.mjs` rule, and its differential test family. Those rules require in-range element reads, non-negative slice bounds, and non-negative length subtractions. `packages/core/test/lemmascript-faithful-differential.test.ts` runs each family through Node and the generated Lean in `proofs-lemmascript`.
+
+  It reads the `//@` clauses as `lsc` parses them (`lsc info --typed --bodies`). In a clause, it refuses an element read with no bound before it, and a natural-number subtraction not shown non-negative.
+
+  The manifest records the checked `lsc` version and commit, admitting nothing under another pin until the differential test runs again. Its guarantee holds for safe integers, for bigints of any size, and for strings with no character outside the BMP. `report` runs it and prints `UNFAITHFUL` lines. `supports()` refuses with it once every committed unit is inside the subset: `lemmascript-faithful.test.ts` holds the units still outside, a list that only shrinks. A unit already on that list only goes down. Its count may rise only when a change removes a whole-function refusal and the check reads a body it skipped before; open rows must then cover every newly visible refusal. A new unit joins the list with the checker's exact count only when open subset rows (LF-C1 to LF-C9) cover every refusal, and the pull request names those rows. Each entry holds a unit's count and its rows on one line, so two pull requests that change the same unit's entry conflict in git rather than merge into counts that disagree. `class-guards/lsc-fidelity.test.ts` keeps every door using it.
 
 - **Soundness checks (`support.ts`):** Catches four things that `lsc` accepts unsoundly: mutable closure captures, non-literal default parameters, module-scope state, and union reads outside an allowlist (`union-fields.ts`). The closure and module-state check (`closures.ts`) reads the TypeScript with the compiler of the pinned `lsc`, which parses it as `lsc` does, so it needs no native module. It also refuses a bare block that declares a name, a `for` counter named like any outer binding, and shadowing inside functions. Also refuses array or object mutations that `lsc` does not follow and calls it cannot read (`mutations.ts`). Also refuses anything that could define or redefine a property, which `lsc` reads as plain data (`accessors.ts`). Also refuses importing a function with a `//@ type` line on a parameter or result, because callers assume the TypeScript types.
 - **Axiom audit (`report --axioms`):** Replays the file's compiled `.olean` modules through the Lean kernel. It runs no project command.

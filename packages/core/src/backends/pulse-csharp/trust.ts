@@ -32,7 +32,7 @@
  *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
@@ -177,7 +177,8 @@ bool NoCode(ExpressionSyntax value, SemanticModel model, ITypeSymbol? target)
         value = value is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)value).Expression;
     if (model.GetConstantValue(value).HasValue || value.IsKind(SyntaxKind.DefaultLiteralExpression) || value is DefaultExpressionSyntax) return true;
     if (value is ArrayCreationExpressionSyntax { Initializer: null } array && array.Type.RankSpecifiers.Count == 1 && array.Type.RankSpecifiers[0].Sizes is [var size] && model.GetConstantValue(size) is { HasValue: true, Value: 0 }) return true;
-    return value is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call && model.GetSymbolInfo(call).Symbol is IMethodSymbol { Name: "Empty", ContainingType: var type } && type.ToDisplayString() == "System.Array";
+    // The framework's own Array.Empty<T>(), as the compiler knows it: corlib's System.Array, never a type that only shares its name.
+    return value is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call && model.GetSymbolInfo(call).Symbol is IMethodSymbol { Name: "Empty", IsStatic: true, Arity: 1, Parameters.Length: 0, ContainingType.SpecialType: SpecialType.System_Array };
 }
 // Whether a field's or a property's initializer is code the account asks about: not a specification's, and under
 // [assembly: TranslateAnnotatedOnly] only in a type pal-csharp's annotations reach.
@@ -531,12 +532,12 @@ export async function releaseBuild(files: readonly string[], root: string, proje
 /**
  * The PalLang attributes of `files` as the compiler binds them in palcs's own compilation, and with `build`, how each
  * member drifts from what that build compiles, by a program built against the pal-csharp checkout's compiler; or why
- * they can't be read. The program is built in a folder of its own, made private to this user for the call and removed
- * after it, so nothing is written into the project, whose .pdd-kit/vendor can hold the checkout, and no other user can
- * put a file in the build. The build reads no .NET settings around it: its own global.json pins the .NET SDK pdd-kit
- * pins, with no roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild
- * response file above its folder is read. NuGet's configuration still applies, though the program has no package to
- * restore.
+ * they can't be read. The program is built for each read in a folder of the read's own, which mkdtemp makes for this
+ * user alone, and removed after, so no program a checkout, a repository or an earlier run left is ever run: what it
+ * prints is the source of the account's obligations, and an empty answer would say a file holds nothing to verify. The
+ * build reads none of the repository's .NET settings: its own global.json pins the .NET SDK pdd-kit pins, with no
+ * roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file
+ * above its folder is read. NuGet's configuration still applies, though the program has no package to restore.
  */
 export async function boundMarkers(home: string, files: readonly string[], cwd: string, build?: ReleaseBuild): Promise<Marker[] | string> {
   const bin = palcsBin(home);
@@ -566,34 +567,33 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
   } catch (error) {
     return error instanceof Error ? error.message : String(error);
   }
-  // The program is built in a private folder of its own each time, never in the project: the pal-csharp checkout under
-  // its .pdd-kit/vendor is the project's, and the folder, with dotnet's obj and bin in it, is removed afterwards.
   const project = await mkdtemp(join(tmpdir(), "pdd-kit-trust-markers-"));
+  const program = join(project, "bin", "TrustMarkers.dll");
+  let read: Ran;
   try {
-    const program = join(project, "bin", "TrustMarkers.dll");
     await writeFile(join(project, "TrustMarkers.csproj"), csproj);
     await writeFile(join(project, "Program.cs"), markersProgram);
     await writeFile(join(project, "global.json"), globalJson);
     const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
     if (built.code !== 0) return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
-    const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
+    read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
       ...dotnetEnv(dotnet),
       PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
     });
-    if (read.code !== 0) return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
-    const markers: Marker[] = [];
-    for (const line of read.stdout.split("\n").filter(Boolean)) {
-      try {
-        const value = JSON.parse(line) as Marker;
-        markers.push({ ...value, file: resolve(cwd, value.file) });
-      } catch {
-        return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
-      }
-    }
-    return markers;
   } finally {
     await rm(project, { recursive: true, force: true });
   }
+  if (read.code !== 0) return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
+  const markers: Marker[] = [];
+  for (const line of read.stdout.split("\n").filter(Boolean)) {
+    try {
+      const value = JSON.parse(line) as Marker;
+      markers.push({ ...value, file: resolve(cwd, value.file) });
+    } catch {
+      return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
+    }
+  }
+  return markers;
 }
 
 /** Each `Pal.InlinePulse` palcs's IR shows, by the file and line palcs gives it, once each. */

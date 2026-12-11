@@ -86,6 +86,8 @@ The differential bars apply only to a unit with a TLA+ model or extracted C:
 
 A pass is strong evidence, not a mathematical proof: it checks only small one-place changes, and only the inputs that ran.
 
+A file whose only code is the exact text of its strings has no site to mutate, because `mutate` changes no string's text, except a spec's. A rule that returns a fixed shell line is one example. `spec-quality` refuses such a file's `code` run with "no site to mutate", and nothing waives that refusal. The unit's evidence is then its `spec` run and hand-written code mutants that its adversarial reviewers record. Each hand-written mutant changes the text to other valid text: for example, it changes one character, swaps two lines or drops one. Each one must be killed. List the refusal and the hand-written mutants in the pull request.
+
 ## Run the checks by hand
 
 Each backend has the same three commands: `mutate`, `differential`, and `spec-quality`. Run them from your project's root folder. They need the `pdd-kit` command, which the [installer](../../../docs/reference/glossary.md#the-installer) adds.
@@ -121,11 +123,14 @@ Replace the following:
 - `CROSSCHECK_DIR`: The unit's crosscheck folder, such as `models/tla/MODULE/crosscheck/`, or its `manifest.json`.
 - `UNIT`: The unit's name. `SEED`, `SECONDS`, and `COUNT` are a random seed, a time limit, and a count.
 - The spec file is the one that `--kind spec` changes. For Verus, it is the unit's own source file, plus `src/verus_specs.rs`. For TLA+, it is in `models/tla/<Module>/`.
+- `mutate` never changes a comment or a string. In TypeScript and JavaScript, the code inside a template literal's `${…}` is code, and only the template's text is a string.
 - A file can hold its own spec. Then `--kind spec` changes only that spec, and `--kind code` changes only the rest. A file holds its own spec in these places:
   - TypeScript: LemmaScript's `//@` lines.
   - C#: pal-csharp's spec attributes.
   - C: PAL's annotation macros, such as `_requires`, `_ensures`, `_invariant` and `_ghost_stmt`. `mutate` reads C as GNU C and C23 do, without trigraphs. In strict pre-C23 ISO C (such as `-std=c11`), a trailing `??/` continues a comment for the compiler, but not for `mutate`.
   - Rust: inside `verus!`, Verus's clauses (such as `requires`, `ensures`, `invariant` and `decreases`), spec and proof functions, proof blocks, and ghost `assert`, `assume` and `let`. Anywhere in the file, the `#[verus_spec]` attribute and Verus's proof and state machine macros.
+
+For Verus, `--kind spec` changes only the contract: the clauses that state a promise (such as `requires`, `ensures`, `recommends` and a loop's invariants), spec functions whole, and a proof function's signature. Neither kind changes the proof. That covers proof blocks and the `proof!` macros, a proof function's body, ghost `assert`, `assert forall`, `assume` and `let`, `Ghost(…)` and `Tracked(…)`, and outside a spec function, `decreases` (with its `when` and `via`), a prover such as `by (nonlinear_arith)`, and `with` ghost parameters. A survivor in the proof only shows that a hint wasn't needed, not that a contract is weak.
 
   In any other file, a `//@` line is a comment and a spec-like attribute string is a string, so neither kind changes it.
 - Each backend's own check exits `125` when its tool refuses the mutated files:
