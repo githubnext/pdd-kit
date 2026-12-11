@@ -842,6 +842,8 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             lines("export function f(s: string, e: number): number {", "  //@ type e nat", "  //@ type i nat", "  //@ type stop nat", "  let i = e;", "  let stop = 0;", "  while (i > stop) {", "    //@ invariant stop === 0 || (stop === i && i - 1 < s.length)", "    //@ decreases i - stop", "    if (s.slice(i - 1, i) === \" \") i = i - 1;", "    else stop = i;", "  }", "  return i;", "}"),
             // A field lsc types as a natural number is never negative.
             lines("export interface Span {", "  lo: number; //@ type nat", "  hi: number; //@ type nat", "}", "export function f(s: string, sp: Span): boolean {", "  //@ ensures \\result <==> (sp.hi === sp.lo + 1 && sp.hi - 1 < s.length)", "  return true;", "}"),
+            // An element of the result is of the type lsc writes for the result, here an integer, so Lean computes 0 - 1 beside it.
+            lines("export function f(xs: number[]): number[] {", "  //@ ensures forall(k: nat, k < \\result.length ==> \\result[k] >= 0 - 1)", "  return xs;", "}"),
         ],
         refuses: [
             lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length - 3 < 0", "  return s.length < 3;", "}"),
@@ -857,6 +859,8 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             lines("export function f(s: string, head: string, tail: string): boolean {", "  //@ ensures \\result <==> (s.length + head.length >= tail.length && s.length - tail.length > 0)", "  return true;", "}"),
             lines("export function f(s: string, e: number): number {", "  //@ type e nat", "  //@ type i nat", "  let i = e;", "  let stop = 0;", "  while (i > stop) {", "    //@ invariant stop === 5 || (stop === i && i - 1 < s.length)", "    //@ decreases i - stop", "    if (s.slice(i - 1, i) === \" \") i = i - 1;", "    else stop = i;", "  }", "  return i;", "}"),
             lines("export interface Span {", "  lo: number;", "  hi: number; //@ type nat", "}", "export function f(s: string, sp: Span): boolean {", "  //@ ensures \\result <==> (sp.hi === sp.lo + 1 && sp.hi - 1 < s.length)", "  return true;", "}"),
+            // A result whose elements lsc types as natural numbers subtracts them as natural numbers.
+            lines("//@ type nat", "type Index = number;", "export function f(xs: Index[]): Index[] {", "  //@ ensures forall(k: nat, k < \\result.length ==> \\result[k] - 1 >= 0 - 1)", "  return xs;", "}"),
         ],
     },
 };
@@ -975,6 +979,20 @@ export const clauseFamily = {
         "  if (s.length + w >= 3) return s.slice(s.length + w - 3, w);",
         "  return s.slice(0, w);",
         "}",
+        // Each element of the result is an integer, so 0 - 1 is -1 beside it in Lean, as in JavaScript.
+        "export function lastSeen(xs: boolean[]): number[] {",
+        "  //@ ensures \\result.length === xs.length",
+        "  //@ ensures forall(k: nat, k < \\result.length ==> \\result[k] >= 0 - 1 && \\result[k] <= k)",
+        "  //@ type k nat",
+        "  const out: number[] = [];",
+        "  let last = 0 - 1;",
+        "  for (let k = 0; k < xs.length; k++) {",
+        "    //@ decreases xs.length - k",
+        "    if (xs[k]!) last = k;",
+        "    out.push(last);",
+        "  }",
+        "  return out;",
+        "}",
         "export function head(xs: number[]): number {",
         "  //@ ensures \\result === xs[0]",
         "  if (xs.length > 0) return xs[0]!;",
@@ -1010,6 +1028,7 @@ export const clauseFamily = {
         ...([["x", 0, 1], ["ax", 1, 2], ["ab", 1, 2], ["x", 0, 0], ["", 0, 1]] as [string, number, number][]).map(([text, lo, hi]) => ({ fn: "markAt", ensures: 1, args: [text, { lo, hi }], node: (r: unknown) => r === (hi === lo + 1 && hi - 1 === lo && text.slice(hi - 1, hi) === "x") })),
         ...([["*)", 0], ["a*)", 1], ["ab", 0], ["(* x *)", 5], ["", 0], ["*)", 1]] as [string, number][]).map(([text, start]) => ({ fn: "closeAt", ensures: 1, args: [text, start], node: (r: unknown) => r === text.length || (start + 2 <= (r as number) && (r as number) - 2 >= start && text.slice((r as number) - 2, r as number) === "*)") })),
         ...["", "a", "ab", "});", "abcdef"].flatMap(text => [0, 1, 2, 3, 4, 5, 6].map(w => ({ fn: "sliceBack", ensures: 1, args: [text, w], node: (r: unknown) => r === text.slice(w - 3, w) }))),
+        ...[[], [false], [true], [false, true, false], [true, false, true], [false, false]].map(xs => ({ fn: "lastSeen", ensures: 2, args: [xs], node: (r: unknown) => (r as number[]).every((v, k) => v >= 0 - 1 && v <= k) })),
     ] as { fn: string; ensures: number; args: Value[]; node: (result: unknown) => boolean }[],
     /** The clause outside the subset, on an input where Lean's reading and Node's differ. */
     divergent: { fn: "head", ensures: 1, args: [[]] as Value[], node: (r: unknown) => r === ([] as number[])[0] },

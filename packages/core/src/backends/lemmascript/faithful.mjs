@@ -1826,9 +1826,10 @@ function integerTrees(fn) {
       case "conditional": return intLeaf(e.then, bound, depth) && intLeaf(e.else, bound, depth);
       case "var": return intVar(e.name, bound, depth);
       case "field": return !(e.field === "length" && ["array", "string"].includes(e.obj.ty?.kind)) && e.ty?.kind === "int";
-      // An element of an array whose type lsc writes: a parameter's, a field's (a structure's fields carry their types), or
-      // a `let mut`'s. A `const`'s array literal carries none, and Lean may hold its elements as natural numbers.
-      case "index": return e.ty?.kind === "int" && (e.obj.kind === "field" || (e.obj.kind === "var" && (params.get(e.obj.name) === "array" || (lets.get(e.obj.name) ?? []).some(stmt => stmt.mutable && stmt.ty?.kind === "array") && (lets.get(e.obj.name) ?? []).every(stmt => stmt.mutable))));
+      // An element of an array whose type lsc writes: a parameter's, the result's, a field's (a structure's fields carry
+      // their types), or a `let mut`'s. A `const`'s array literal carries none, and Lean may hold its elements as natural
+      // numbers.
+      case "index": return e.ty?.kind === "int" && (e.obj.kind === "field" || (e.obj.kind === "var" && (params.get(e.obj.name) === "array" || (e.obj.name === "\\result" && !bound.has(e.obj.name) && fn.returnTy?.kind === "array") || (lets.get(e.obj.name) ?? []).some(stmt => stmt.mutable && stmt.ty?.kind === "array") && (lets.get(e.obj.name) ?? []).every(stmt => stmt.mutable))));
       case "call": return e.ty?.kind === "int";
       default: return false;
     }
