@@ -413,6 +413,12 @@ export function spotZeroInPluralForm(): string {
   return read.kind;
 }
 
+// pdd_spot: a line with no space is no count of errors, whatever it holds.
+//@ ensures \result === false
+export function spotNoSpaceNoCount(): boolean {
+  return isManyErrorsLine("3");
+}
+
 // pdd_spot: F*'s line that every condition was discharged reads as a count of 0.
 //@ ensures \result.kind === "errors" && \result.count === 0
 export function spotDischarged(): OutputLine {

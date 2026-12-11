@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  spotBlank, spotBraceIsIssue, spotDischarged, spotErrorWithoutNumber, spotFifteenDigits, spotIndentedBrace, spotLeadingZero,
+  spotBlank, spotBraceIsIssue, spotDischarged, spotErrorWithoutNumber, spotFifteenDigits, spotIndentedBrace, spotLeadingZero, spotNoSpaceNoCount,
   spotOneError, spotOneInPluralForm, spotReport, spotReportAllRead, spotSixteenDigits, spotSplitEmpty, spotSplitTwoReturns, spotSplitWindows,
   spotThreeErrors, spotUnnumberedWarning, spotVerifiedInterface, spotVerifiedModule, spotVerifiedWithoutName, spotVerifiedWithTiming,
   spotZeroInPluralForm,
@@ -74,6 +74,7 @@ test("spotSixteenDigits", () => assert.equal(spotSixteenDigits(), "unread"));
 test("spotLeadingZero", () => assert.equal(spotLeadingZero(), "unread"));
 test("spotOneInPluralForm", () => assert.equal(spotOneInPluralForm(), "unread"));
 test("spotZeroInPluralForm", () => assert.equal(spotZeroInPluralForm(), "unread"));
+test("spotNoSpaceNoCount", () => assert.equal(spotNoSpaceNoCount(), false));
 test("spotDischarged", () => assert.deepEqual(spotDischarged(), { kind: "errors", name: "", iface: false, count: 0 }));
 test("spotBraceIsIssue", () => assert.equal(spotBraceIsIssue(), "issue"));
 test("spotIndentedBrace", () => assert.equal(spotIndentedBrace(), "unread"));

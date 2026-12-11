@@ -431,3 +431,7 @@ prove_correct spotReport by
 prove_correct spotReportAllRead by
   velvet_vcgen [spotReportAllRead] with (expose_names; try finish)
   all_goals spot_tac
+
+prove_correct spotNoSpaceNoCount by
+  velvet_vcgen [spotNoSpaceNoCount] with (expose_names; try finish)
+  all_goals (unfold Pure.spotNoSpaceNoCount; decide +kernel)

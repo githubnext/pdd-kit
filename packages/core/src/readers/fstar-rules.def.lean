@@ -307,6 +307,11 @@ method spotZeroInPluralForm  returns (res : String)
     let read := _t23
     return read.kind
 
+method spotNoSpaceNoCount  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotNoSpaceNoCount
+
 method spotDischarged  returns (res : OutputLine)
   ensures ensures_1: (res.kind = "errors" : Prop)
   ensures ensures_2: (res.count = 0 : Prop)

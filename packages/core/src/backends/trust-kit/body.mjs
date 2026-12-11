@@ -5158,6 +5158,11 @@ function spotZeroInPluralForm() {
     const read = readLine("0 errors were reported (see above)");
     return read.kind;
 }
+// pdd_spot: a line with no space is no count of errors, whatever it holds.
+//@ ensures \result === false
+function spotNoSpaceNoCount() {
+    return isManyErrorsLine("3");
+}
 // pdd_spot: F*'s line that every condition was discharged reads as a count of 0.
 //@ ensures \result.kind === "errors" && \result.count === 0
 function spotDischarged() {
@@ -5206,7 +5211,7 @@ function spotReport() {
 function spotReportAllRead() {
     return describeReport([{ name: "M", iface: true }], [], 0);
 }
-return { piecesFrom, splitPieces, withoutReturn, linesFrom, splitOutput, isJsSpace, spaceFreeFrom, isWord, nameRule, nameAfter, isDigit, digitsFrom, isManyCount, valueFrom, isManyErrorsLine, errorCount, readLine, verifiedLine, issueLine, verifiedFrom, notesFrom, unreadNote, describeReport, spotSplitWindows, spotSplitTwoReturns, spotSplitEmpty, spotVerifiedModule, spotVerifiedInterface, spotVerifiedWithoutName, spotVerifiedWithTiming, spotOneError, spotThreeErrors, spotFifteenDigits, spotSixteenDigits, spotLeadingZero, spotOneInPluralForm, spotZeroInPluralForm, spotDischarged, spotBraceIsIssue, spotIndentedBrace, spotBlank, spotErrorWithoutNumber, spotUnnumberedWarning, spotReport, spotReportAllRead };
+return { piecesFrom, splitPieces, withoutReturn, linesFrom, splitOutput, isJsSpace, spaceFreeFrom, isWord, nameRule, nameAfter, isDigit, digitsFrom, isManyCount, valueFrom, isManyErrorsLine, errorCount, readLine, verifiedLine, issueLine, verifiedFrom, notesFrom, unreadNote, describeReport, spotSplitWindows, spotSplitTwoReturns, spotSplitEmpty, spotVerifiedModule, spotVerifiedInterface, spotVerifiedWithoutName, spotVerifiedWithTiming, spotOneError, spotThreeErrors, spotFifteenDigits, spotSixteenDigits, spotLeadingZero, spotOneInPluralForm, spotZeroInPluralForm, spotNoSpaceNoCount, spotDischarged, spotBraceIsIssue, spotIndentedBrace, spotBlank, spotErrorWithoutNumber, spotUnnumberedWarning, spotReport, spotReportAllRead };
 })();
 
 // readers/fstar.ts

@@ -155,6 +155,9 @@ termination_by issues.size - i
 def unreadNote (count : Int) : String :=
   "" ++ toString count ++ " line(s) F* printed that pdd-kit can't read; read the raw output"
 
+def spotNoSpaceNoCount  : Bool :=
+  isManyErrorsLine "3"
+
 def spotErrorWithoutNumber  : String :=
   issueLine { level := "Error", numbered := false, number := 0, fileKnown := false, file := "", line := 0, text := "Assertion failed" }
 
