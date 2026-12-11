@@ -217,7 +217,7 @@ All of this happens in the agent's chat:
 1. **Prove.** PDD Kit proves the code against the plan. When a check fails, your agent fixes the code or the proof, never the [spec](glossary.md#spec).
 1. **Report.** The agent reports each claim as [proved](glossary.md#proved), [tested](glossary.md#tested) or [trusted](glossary.md#trusted). A claim is proved only when the [proof tool](glossary.md#proof-tool) ran and passed.
 
-For one small, pure function, PDD Kit does the same work inline, without a plan. For more, see [Try it](../../README.md#try-it).
+For one small, pure function, PDD Kit does the same work inline, without a plan. For more, see [Demos](../getting-started/demos.md).
 
 Before your first proof, note these points:
 
@@ -239,4 +239,4 @@ These words appear in the report:
 
 ## Next steps
 
-If a check fails, see [Troubleshooting](../getting-started/installation.md#troubleshooting) in the installation guide, or the guide for your agent.
+If a check fails, see [Troubleshooting](../getting-started/troubleshooting.md), or the guide for your agent.
