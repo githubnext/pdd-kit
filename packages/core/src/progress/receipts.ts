@@ -1,7 +1,5 @@
 import { createHash } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, open, readlink, type FileHandle } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
@@ -9,6 +7,7 @@ import { notOnPath, resolveProgram, spawnProgram } from "../program-launch.ts";
 import { readIndexEntries } from "../readers/git-index.ts";
 import { readNulList } from "../readers/git-list.ts";
 import { keepsProgress, readProjectFile, stateFolder, writeState } from "./progress-record.ts";
+import { openBelow } from "./project-files.ts";
 import { recordedWorktree } from "./step-rules.ts";
 
 /**
@@ -68,32 +67,16 @@ const blobOf = (bytes: Buffer, algorithm: "sha1" | "sha256") => createHash(algor
  * What is at `path`, below `root`, now: its mode, as git names one, and its git blob id, computed as git computes it,
  * streaming a file so a large one never sits in memory. A link is named `120000` and its target's text, as git stores a
  * link, never followed; a file `100755` when it may run, else `100644`. Something that isn't there is `missing`, a
- * folder `folder`, anything else `other`. Nothing is read through a link: a link on the way below `root` throws, and a
- * file is opened refusing a link, then must be the one its name holds, looked at without following one (Windows has no
- * refusing open), so nothing put at the path after a look is read in its place. Any other error throws, so the files'
+ * folder `folder`, anything else `other`. Nothing is read through a link (see openBelow): the path is opened first, then
+ * looked at, so nothing put at the path after a look is read in its place. Any other error throws, so the files'
  * fingerprint is never one that hides what couldn't be read.
  */
 async function blobIdOf(root: string, path: string, algorithm: "sha1" | "sha256"): Promise<string> {
-  const full = join(root, path);
-  for (let folder = dirname(full); folder.length > root.length; folder = dirname(folder)) {
-    const found = await lstat(folder).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
-      throw error;
-    });
-    if (found?.isSymbolicLink()) throw new Error(`${full} is reached through the link ${folder}, so it isn't read`);
-  }
-  const named = await lstat(full, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
-    throw error;
-  });
-  if (named === undefined) return "missing";
-  if (named.isSymbolicLink()) return `120000 ${blobOf(Buffer.from(await readlink(full)), algorithm)}`;
-  if (named.isDirectory()) return "folder";
-  if (!named.isFile()) return "other";
-  const handle: FileHandle = await open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  const opened = await openBelow(root, join(root, path));
+  if (opened.kind === "link") return `120000 ${blobOf(Buffer.from(opened.target), algorithm)}`;
+  if (opened.kind !== "file") return opened.kind;
+  const { handle, found } = opened;
   try {
-    const found = await handle.stat({ bigint: true });
-    if (!found.isFile() || found.dev !== named.dev || found.ino !== named.ino) throw new Error(`${full} changed while it was read`);
     const mode = (found.mode & 0o111n) === 0n ? "100644" : "100755";
     const hash = createHash(algorithm).update(`blob ${found.size}\0`);
     if (found.size <= BigInt(smallFile)) return `${mode} ${hash.update(await handle.readFile()).digest("hex")}`;

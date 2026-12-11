@@ -515,6 +515,26 @@ test("the fingerprint is the project's own: git's repository variables and its f
   }
 });
 
+test("a project reached through a link above it, as macOS's /var is, reads its record; a link at .pdd-kit is still refused", { skip: noLinks }, async t => {
+  const outer = temporary("pdd-kit-progress-linked-parent-");
+  t.after(() => rm(outer, { recursive: true, force: true }));
+  const root = join(outer, "real", "project");
+  await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
+  await writeFile(progressFile(root), JSON.stringify(planAt("refunds", "plan.spec")));
+  await symlink(join(outer, "real"), join(outer, "linked"), "dir");
+  const linked = join(outer, "linked", "project");
+  assert.deepEqual((await readProgress(linked)).plans.map(plan => plan.slug), ["refunds"]);
+  assert.equal(await keepsProgress(linked), true);
+  const shown = await progress(linked, "show");
+  assert.equal(shown.code, 0, shown.err);
+  assert.match(shown.out, /refunds/);
+  await rm(join(root, ".pdd-kit"), { recursive: true });
+  await mkdir(join(outer, "elsewhere", "state"), { recursive: true });
+  await writeFile(join(outer, "elsewhere", "state", "progress.json"), JSON.stringify(planAt("refunds", "plan.spec")));
+  await symlink(join(outer, "elsewhere"), join(root, ".pdd-kit"), "dir");
+  await assert.rejects(readProgress(linked), RecordUnreadable, "a link at .pdd-kit, below the project's root");
+});
+
 test("a record, a receipt or a plan file reached through a link is never read: each read takes the project's own files only", { skip: noLinks }, async t => {
   const root = await project(t, true);
   const elsewhere = temporary("pdd-kit-progress-elsewhere-");

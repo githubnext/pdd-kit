@@ -4,9 +4,10 @@ import { join, resolve, sep } from "node:path";
 
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
-import { containedFolder, type ContainedWrites } from "../backends/contained-writes.ts";
+import { containedFolder, NativeModuleMissing, type ContainedWrites } from "../backends/contained-writes.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
 import { isPlanStep, isQuickStep, isSetupStep, tryKindOf, type PlanStep, type QuickStep, type SetupStep, type Step } from "./progress-rules.ts";
+import { openBelow } from "./project-files.ts";
 import { planClaimRefusal, quickClaimRefusal, setupClaimRefusal, triesAfter } from "./step-rules.ts";
 
 export interface HistoryEntry { step: Step; at: string; try?: number; backend?: string; note?: string }
@@ -95,8 +96,6 @@ export async function readProgress(root: string): Promise<ProgressRecord> {
   const path = progressFile(root);
   let text: string | undefined;
   try {
-    // With nothing at the path, even through a link on the way, there is no record, and the folder handle isn't needed.
-    if (await lstat(path).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR")) return emptyRecord();
     text = await readProjectFile(root, path);
   } catch (error) {
     throw new RecordUnreadable(`${path} can't be read: ${(error as Error).message}`);
@@ -106,11 +105,27 @@ export async function readProgress(root: string): Promise<ProgressRecord> {
 
 /**
  * The text of the project's file `path`, below `root`, read through the project's folder handle, never through a link
- * (see containedFolder): undefined when it, or a folder on the way, isn't there. A link on the way, or at `path`, throws,
- * as does anything but a regular file there.
+ * at or below `root` (see containedFolder), or, without the native module, opened without following one (see
+ * openBelow): undefined when it, or a folder on the way, isn't there. A link on the way, or at `path`, throws, as does
+ * anything but a regular file there. A link above `root`, as macOS's /var, is the person's own.
  */
 export async function readProjectFile(root: string, path: string): Promise<string | undefined> {
-  const files = await containedFolder(root);
+  let files: ContainedWrites;
+  try {
+    files = await containedFolder(root);
+  } catch (error) {
+    if (!(error instanceof NativeModuleMissing)) throw error;
+    // Without the native module, as where a release's module doesn't load, the file is opened first and looked at,
+    // never through a link at or below the project's root (see openBelow), so the record still reads.
+    const opened = await openBelow(root, path);
+    if (opened.kind === "missing") return undefined;
+    if (opened.kind !== "file") throw new Error(`${path} isn't a regular file of its own, so it isn't read`);
+    try {
+      return await opened.handle.readFile("utf8");
+    } finally {
+      await opened.handle.close();
+    }
+  }
   try {
     return (await files.read(path))?.text;
   } finally {
