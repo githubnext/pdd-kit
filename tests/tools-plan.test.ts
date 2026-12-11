@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { load } from "js-yaml";
 
 import type { Repository } from "../.github/scripts/test-plan.ts";
-import { familyInputs, familyJobs, familyPlan, familyPlatforms, libraryPlatforms, planOutputs, platformTier, runnersOf, type FamilyPlan } from "../.github/scripts/tools-plan.ts";
+import { changedLinesOf, familyInputs, familyJobs, familyPlan, familyPlatforms, libraryPlatforms, planOutputs, platformTier, runnersOf, type FamilyPlan } from "../.github/scripts/tools-plan.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const root = join(import.meta.dirname, "..");
@@ -64,18 +64,33 @@ test("a deleted file builds the families whose scripts read it before the change
 });
 
 test("a change of only core library code the family scripts reach through their pin modules, with no line that may set a pin, builds on linux-x64 and win32-x64 only; anything else, or any doubt, builds every platform", () => {
-  const diffOf = (path: string, ...lines: string[]) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n${lines.join("\n")}\n`;
-  const tier = (path: string, ...lines: string[]) => platformTier(tree, [{ path, deleted: false }], diffOf(path, ...lines));
+  const tier = (path: string, ...lines: string[]) => platformTier(tree, [{ path, deleted: false }], () => lines);
   assert.deepEqual(tier("packages/core/src/backends/install.ts", "-  const kept = path;", "+  const kept = realPath(path);"), { narrow: true, why: "every change is core library code the family scripts reach only through their pin modules" });
   assert.equal(tier("packages/core/src/backends/install.ts", "+  sha256: \"0123\",").narrow, false, "a line that may set a pin");
   assert.equal(tier("packages/core/src/backends/install.ts", "+  const url = \"https://example.org/x.zip\";").narrow, false);
   for (const path of ["packages/core/src/backends/pulse-c/toolchain.ts", "packages/core/src/backends/tla/pins.ts", "packages/core/src/backends/lemmascript/lsc.ts", "packages/core/scripts/artifact-install.mjs", "scripts/tools/fstar/lib.sh", "README.md", ".github/workflows/tools.yml"]) {
     assert.equal(tier(path, "+  const x = 1;").narrow, false, path);
   }
-  assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: true }], "").narrow, false, "a deletion");
-  assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: false }], undefined).narrow, false, "a diff git can't give");
-  assert.equal(platformTier(tree, [], "").narrow, false, "no change");
-  assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: false }, { path: "README.md", deleted: false }], diffOf("packages/core/src/backends/install.ts", "+x")).narrow, false, "one change that isn't core library code");
+  assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: true }], () => []).narrow, false, "a deletion");
+  assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: false }], () => undefined).narrow, false, "lines git can't give");
+  assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: false }], () => []).narrow, false, "a change that shows no line");
+  assert.equal(platformTier(tree, [], () => []).narrow, false, "no change");
+  assert.equal(platformTier(tree, [{ path: "packages/core/src/backends/install.ts", deleted: false }, { path: "README.md", deleted: false }], () => ["+x"]).narrow, false, "one change that isn't core library code");
+  // Git quotes a path such as one with é in a patch header; each path's lines come from a diff of that path alone.
+  const repo = temporary("tools-plan-quoted-");
+  const run = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.quotePath=true", ...args], { cwd: repo, encoding: "utf8" });
+  run("init", "-q");
+  mkdirSync(join(repo, "packages", "core", "src"), { recursive: true });
+  const quoted = "packages/core/src/\u00e9 \"x\".ts";
+  writeFileSync(join(repo, quoted), "export const a = 1;\n");
+  run("add", "-A");
+  run("commit", "-q", "-m", "base");
+  writeFileSync(join(repo, quoted), "export const a = 1;\nexport const asset = \"https://example.org/x.zip\";\n");
+  run("commit", "-q", "-am", "head");
+  assert.match(run("diff", "HEAD^1", "HEAD"), /^diff --git "a\/packages\/core\/src\/\\303\\251 \\"x\\"\.ts"/m, "git quotes this path in its header");
+  assert.deepEqual(changedLinesOf(quoted, repo), ["+export const asset = \"https://example.org/x.zip\";"]);
+  assert.equal(platformTier(tree, [{ path: quoted, deleted: false }], path => changedLinesOf(path, repo)).narrow, false, "the URL it adds may set a pin");
+  assert.equal(changedLinesOf(quoted, temporary("tools-plan-no-git-")), undefined, "no git, no lines");
   // Narrowed, each family keeps linux-x64, win32-x64 and the runner that stages its platform-independent tools.
   const narrowed = runnersOf(true);
   for (const [name, { platforms, smoke }] of Object.entries(narrowed)) {

@@ -284,36 +284,50 @@ const pinLike = /\b[0-9a-f]{40,}\b|https?:\/\/|\b(?:version|sha256|sha512|commit
 /**
  * Whether a pull request's families need build only on `libraryPlatforms`, and why. Every change must be a file of
  * packages/core/src/ that the family scripts reach only by loading their pin modules: not one a file of scripts/tools/
- * loads or names itself, not one the installer the smokes install with (artifact-install.mjs) reaches, not deleted,
- * and with no changed line that may set a pin (`diff`, the change's unified diff). Anything else, or a diff git
- * couldn't give, builds every platform.
+ * loads or names itself, not one the installer the smokes install with (artifact-install.mjs) reaches, not deleted, and
+ * with no changed line that may set a pin. `linesOf` gives a file's changed lines (see `changedLinesOf`), or undefined
+ * when git can't show them; a file whose lines it can't show, or that shows none, builds every platform, and so does
+ * anything else that leaves a doubt.
  */
-export function platformTier(repository: Repository, changed: readonly Change[], diff: string | undefined): { narrow: boolean; why: string } {
+export function platformTier(repository: Repository, changed: readonly Change[], linesOf: (path: string) => string[] | undefined): { narrow: boolean; why: string } {
   if (changed.length === 0) return { narrow: false, why: "git lists no change" };
-  if (diff === undefined) return { narrow: false, why: "git can't show the change's lines" };
   const edges = imports(repository);
   const tracked = new Set(repository.files);
   const folders = new Set(repository.files.flatMap(file => file.split("/").slice(0, -1).map((_, index, parts) => parts.slice(0, index + 1).join("/"))));
   const direct = new Set(repository.files.filter(file => file.startsWith("scripts/tools/")).flatMap(file => [...edges.get(file) ?? [], ...namedFiles(repository, file, tracked, folders).files]));
   const installer = reads(repository, ["packages/core/scripts/artifact-install.mjs"], edges).files;
-  const lines = new Map<string, string[]>();
-  let file: string | undefined;
-  let inHunk = false;
-  for (const line of diff.split("\n")) {
-    const header = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
-    if (header) { file = header[2]; inHunk = false; continue; }
-    if (line.startsWith("@@")) { inHunk = true; continue; }
-    if (inHunk && file !== undefined && (line.startsWith("+") || line.startsWith("-"))) lines.set(file, [...lines.get(file) ?? [], line]);
-  }
   for (const { path, deleted } of changed) {
     if (deleted) return { narrow: false, why: `it deletes ${path}` };
     if (!path.startsWith("packages/core/src/")) return { narrow: false, why: `${path} isn't core library code` };
     if (direct.has(path)) return { narrow: false, why: `${path} is a module the family scripts load themselves, which may hold a pin` };
     if (installer.has(path)) return { narrow: false, why: `${path} is part of the installer the smokes install with` };
-    const pin = (lines.get(path) ?? []).find(line => pinLike.test(line));
+    const lines = linesOf(path);
+    if (lines === undefined || lines.length === 0) return { narrow: false, why: `git can't show the lines the change makes in ${path}` };
+    const pin = lines.find(line => pinLike.test(line));
     if (pin !== undefined) return { narrow: false, why: `a line it changes in ${path} may set a pin: ${pin.slice(0, 100)}` };
   }
   return { narrow: true, why: "every change is core library code the family scripts reach only through their pin modules" };
+}
+
+/**
+ * The lines a pull request's change adds to or removes from `path`, from git's diff of that one path, named literally,
+ * between the merge commit's first parent and the merge commit in `cwd`; undefined when git can't give it. One path at a
+ * time, so no quoting of a path in a patch header can hide its lines.
+ */
+export function changedLinesOf(path: string, cwd = process.cwd()): string[] | undefined {
+  try {
+    const diff = execFileSync("git", ["--literal-pathspecs", "diff", "--no-renames", "--no-color", "--no-ext-diff", "-U0", "HEAD^1", "HEAD", "--", path], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+    const lines: string[] = [];
+    let inHunk = false;
+    for (const line of diff.split("\n")) {
+      if (line.startsWith("diff --git ")) inHunk = false;
+      else if (line.startsWith("@@")) inHunk = true;
+      else if (inHunk && (line.startsWith("+") || line.startsWith("-"))) lines.push(line);
+    }
+    return lines;
+  } catch {
+    return undefined;
+  }
 }
 
 function git(...args: string[]): string {
@@ -360,14 +374,7 @@ function main(): void {
   const plan: FamilyPlan = pullRequest
     ? familyPlan(repository, changed, changed.some(change => change.deleted) ? baseTree() : undefined)
     : { every: true, why: `a ${event || "local"} run builds every family` };
-  const diff = (() => {
-    try {
-      return pullRequest ? git("diff", "--no-renames", "--no-color", "-U0", "HEAD^1", "HEAD") : undefined;
-    } catch {
-      return undefined;
-    }
-  })();
-  const tier = pullRequest ? platformTier(repository, changed, diff) : { narrow: false, why: `a ${event || "local"} run builds every platform` };
+  const tier = pullRequest ? platformTier(repository, changed, path => changedLinesOf(path)) : { narrow: false, why: `a ${event || "local"} run builds every platform` };
   if (plan.every) console.log(`Every family job builds: ${plan.why}.`);
   else if (plan.jobs.size === 0) console.log("No family job builds: the change touches no file a family's scripts read.");
   else for (const [name, why] of plan.jobs) console.log(`${name} builds: ${why}.`);
