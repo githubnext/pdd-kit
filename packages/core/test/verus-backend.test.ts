@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import fs, { accessSync, chownSync, constants, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { chmod, cp, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -23,7 +23,7 @@ import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
-import { accountRunner, accountTarget, accountTargetProblem, boundedRun, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
+import { accountTarget, accountTargetProblem, boundedRun, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
 import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "../src/backends/verus/trust.ts";
 import { TrustLedger } from "../src/trust/ledger.ts";
@@ -31,11 +31,18 @@ import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/a
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
-import { personal, temporary, withVariables } from "./support/hermetic.ts";
+import { personal, setVariables, temporary, withVariables } from "./support/hermetic.ts";
 import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
 import { otherSpellings } from "./support/spellings.ts";
+import { pathFrom } from "../src/workflows/lib/repository-paths.ts";
+
+/** A Verus run's output as a refuted test's run holds it once the ledger has its unread records: whole when it has none. */
+const whole = (text: string) => {
+    const { unread, ...rest } = readVerusRun(text);
+    return { ...rest, complete: unread.length === 0 };
+};
 
 const fixtures = fileURLToPath(new URL("./fixtures/verus-backend/", import.meta.url));
 const repository = fileURLToPath(new URL("..", import.meta.url));
@@ -122,7 +129,7 @@ test("a refuted test's run in a target whose crate's name another target the run
     // The workspace as the system names "/x", since a run's places are read from it: on Windows, on the current drive.
     const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["bin"] }, crate: "counter", workspace: resolve("/x"), shared: true };
     const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: resolve("/x", "src", "main.rs") }];
-    const read = readVerusRun(verusRunOutput({ crate: "counter", target: { name: "counter", kind: ["bin"] }, errors: [{ file: "src/main.rs", line: 3 }] }));
+    const read = whole(verusRunOutput({ crate: "counter", target: { name: "counter", kind: ["bin"] }, errors: [{ file: "src/main.rs", line: 3 }] }));
     assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, { ...at, shared: false }, items).verdict, "rejected");
     assert.match(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).why, /also builds another target of the package whose crate is counter/);
 });
@@ -137,17 +144,29 @@ test("a refuted test with a run whose output the runner cut short isn't refuted,
     const run: RunCommand = async argv => argv.includes("--lib")
         ? { exit_code: 1, stdout: verusRunOutput({ crate: "counter", errors: [{ file: "src/other.rs", line: 1 }] }), stderr: "", timed_out: false, stdout_truncated: true }
         : { exit_code: 1, stdout: verusRunOutput({ crate: "spots", package: "counter", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 3 }] }), stderr: "", timed_out: false };
-    const ran = await refuteRuns(workspace, entry, items, run, workspace);
-    assert.equal(ran.outcome, "unattributed", ran.problems.join("\n"));
-    assert.deepEqual(ran.lines, []);
-    assert.match(ran.problems.join("\n"), /^INCOMPLETE --lib --profile test run of t: the runner cut its output short, so it wasn't read whole$/m);
-    assert.match(ran.problems.join("\n"), /^NOT REFUTED t: Verus rejects it inside the test, but the output of its --lib --profile test run couldn't be read whole/m);
+    const ledger = new TrustLedger();
+    const ran = await refuteRuns(ledger, workspace, entry, items, run, workspace, path => pathFrom(workspace, path));
+    assert.equal(ran.outcome, "unattributed", ran.lines.join("\n"));
+    assert.deepEqual(ran.problems, []);
+    assert.match(ran.lines.join("\n"), /^INCOMPLETE --lib --profile test run of t: the runner cut its output short, so it wasn't read whole$/m);
+    assert.match(ran.lines.join("\n"), /^NOT REFUTED t: Verus rejects it inside the test, but the output of its --lib --profile test run couldn't be read whole/m);
+    // The ledger holds the cut-short run, and no evidence for the test, whose obligation it counts.
+    const verdict = ledger.verdict();
+    assert.equal(verdict.justified, false);
+    assert.match(verdict.lines.join("\n"), /refuted src\/lib\.rs::t/);
 });
 
 // A plain run's standard output holds Verus's documents and plain lines alone: a cargo record there, of any reason, isn't
 // what the reader knows it to hold.
 test("a plain Verus run's output read for its documents leaves each cargo record in it unread, a build-finished one too", () => {
     assert.deepEqual(readVerusDocuments('{"reason":"build-finished","success":true}\nverification results:: 1 verified, 0 errors\n'), { records: [], unread: ['a cargo record of reason "build-finished"'] });
+});
+
+// What the reader can't read is shown to a person, so each control character Verus or cargo wrote in it is written as \u{…}.
+test("a Verus run's line, cargo record or compiler message it can't read is named with each C0 or C1 control as \\u{…}", () => {
+    const message = JSON.stringify({ reason: "compiler-message", package_id: "p", target: { name: "p", kind: ["lib"] }, message: { level: "error", message: "a\u001b[2Jb\u009b31m", spans: [] } });
+    const read = readVerusDocuments(["\u001b[2Jnot a record\u009b31m", JSON.stringify({ reason: "\u001b]0;x\u0007" }), message, ""].join("\n"));
+    assert.deepEqual(read.unread, ['"\\u{1b}[2Jnot a record\\u{9b}31m"', 'a cargo record of reason "\\u{1b}]0;x\\u{7}"', "a cargo compiler-message, which a plain run never prints there: a\\u{1b}[2Jb\\u{9b}31m"]);
 });
 
 // The pinned Verus's VIR printer stops on an atom it can't print with its sise serializer's panic: the panic's line at
@@ -184,17 +203,20 @@ test("a refuted test runs first in the target whose root file holds it, and in e
             ? { exit_code: 1, stdout: verusRunOutput({ crate: target, package: "counter", target: { name: target, kind }, errors: [{ file: "tests/beta.rs", line: 3 }] }), stderr: "", timed_out: false }
             : { exit_code: 1, stdout: verusRunOutput({ crate: target, package: "counter", target: { name: target, kind }, errors: [{ file: "src/lib.rs", line: 9 }] }), stderr: "", timed_out: false };
     };
-    const ran = await refuteRuns(workspace, entry, items, run, workspace);
+    const ledger = new TrustLedger();
+    const ran = await refuteRuns(ledger, workspace, entry, items, run, workspace, path => pathFrom(workspace, path));
     assert.deepEqual(calls, ["in_beta beta", "only_in_alpha beta", "only_in_alpha counter", "only_in_alpha alpha"]);
     assert.equal(ran.outcome, "refuted", ran.problems.join("\n"));
     assert.deepEqual(ran.lines, ["refuted    in_beta  (Verus rejects it, as it must)", "refuted    only_in_alpha  (Verus rejects it, as it must)"]);
+    // Each refuted test is an obligation of tests/beta.rs, and Verus's rejection of it its evidence.
+    assert.deepEqual(ledger.verdict(), { lines: ["trust account: justified"], justified: true });
 });
 
 // The runner keeps only so much of a run's output; what it cut short may have held anything, so it is no evidence.
 test("a refuted test's run whose output the runner cut short judges nothing, whatever the part kept holds", () => {
     const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["lib"] }, crate: "counter", workspace: resolve("/x") };
     const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: resolve("/x", "src", "lib.rs") }];
-    const read = readVerusRun(verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 3 }] }));
+    const read = whole(verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 3 }] }));
     assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).verdict, "rejected");
     assert.deepEqual(judgeRefute({ read, truncated: true, exitCode: 1, functions: undefined }, at, items), { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" });
 });
@@ -277,7 +299,7 @@ test("Verus's check step runs each refuted test alone in each test target, and c
         await unattributed(verusRunOutput({ crate: "other", errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /Verus wrote no results for counter/);
         await unattributed(verusRunOutput({ crate: "counter", target: { name: "spots", kind: ["test"] }, errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /none of them inside the refuted test/);
         await unattributed(verusRunOutput({ crate: "counter", package: "other", errors: [{ file: "src/lib.rs", line: 4 }] }), 1, /none of them inside the refuted test/);
-        await unattributed(`${inside(4)}error: aborting\n`, 1, /its output holds 1 record\(s\) that can't be read, each shown as UNREAD/);
+        await unattributed(`${inside(4)}error: aborting\n`, 1, /its output holds records that can't be read, each shown as UNREAD/);
         // Each record a run holds that can't be read is a line of its own.
         assert.match((await check()).output, /^UNREAD {5}--lib --profile test run of verifies: "error: aborting"$/m);
         await unattributed("", 101, /Verus wrote no results for counter/);
@@ -1764,15 +1786,7 @@ test("real Verus: a plan's trusted external_body passes prove when Verus trusts 
 test("the account builds in a private folder of pdd-kit's own per user, one per checkout, made 0700, marked as PDD Kit's, and refused unless it and the folders on its way are this user's alone; CARGO_TARGET_DIR, which the operator sets, takes it elsewhere only outside the checkout, under the same rule", async t => {
     const dir = realpathSync.native(temporary("pdd-kit-account-target-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
-    const saved = { target: process.env.CARGO_TARGET_DIR, tools: process.env.PDD_KIT_TOOLS_HOME };
-    t.after(() => {
-        for (const [name, value] of [["CARGO_TARGET_DIR", saved.target], ["PDD_KIT_TOOLS_HOME", saved.tools]] as const) {
-            if (value === undefined) delete process.env[name];
-            else process.env[name] = value;
-        }
-    });
-    delete process.env.CARGO_TARGET_DIR;
-    process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+    setVariables(t, { CARGO_TARGET_DIR: undefined, PDD_KIT_TOOLS_HOME: join(dir, "state", "tools") });
     const home = join(dir, "state", "verus", "targets");
     const project = join(dir, "project");
     await mkdir(join(project, ".git"), { recursive: true });
@@ -1911,15 +1925,7 @@ test("a system tool the account asks about a folder that doesn't answer in time 
 test("on Windows, one of the account's own folders that was there at the first look, gone and made again by the account, is made private and read before anything is made in it", { skip: process.platform !== "win32" && "access lists are Windows'" }, async t => {
     const dir = realpathSync.native(temporary("pdd-kit-account-again-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
-    const saved = { target: process.env.CARGO_TARGET_DIR, tools: process.env.PDD_KIT_TOOLS_HOME };
-    t.after(() => {
-        for (const [name, value] of [["CARGO_TARGET_DIR", saved.target], ["PDD_KIT_TOOLS_HOME", saved.tools]] as const) {
-            if (value === undefined) delete process.env[name];
-            else process.env[name] = value;
-        }
-    });
-    delete process.env.CARGO_TARGET_DIR;
-    process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+    setVariables(t, { CARGO_TARGET_DIR: undefined, PDD_KIT_TOOLS_HOME: join(dir, "state", "tools") });
     const project = join(dir, "project");
     await mkdir(join(project, ".git"), { recursive: true });
     const target = accountTarget(project, {});

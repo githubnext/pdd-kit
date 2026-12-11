@@ -46,10 +46,12 @@ import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../p
 import { leavesFolder } from "../../leaves-folder.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
+import { linkBelow } from "../link-walk.ts";
 import { writeNewFile } from "../new-file.ts";
 import { leanBase, leanFile, leanModule } from "./lean-modules.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { lscPin } from "./pins.ts";
+import { printedTail } from "../../workflows/lib/printed-path.ts";
 
 export type RunResult = { code: number | null; stdout: string; stderr: string };
 /** Runs `argv` in `cwd` and gives back how it ended and what it printed; a program that can't start ends with code null. */
@@ -979,7 +981,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     sources.set(file, readSourceText(file, text, "typescript"));
     if (lsc === undefined) continue;
     const result = await run([process.execPath, lsc, "extract", file], root, env);
-    const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
+    const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${printedTail((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "))}`;
     if (typeof report === "string") { lines.push(ledger.incomplete(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes or proves can be read: ${report}`)); continue; }
     extracted.set(file, report);
   }
@@ -1001,7 +1003,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
       // the file's, so a file whose name is near the system's limit still has room for its copy.
       const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-      const unwritten = await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]!).join("")).then(() => undefined, (error: Error) => error.message);
+      const unwritten = scratchLink(root, copy, show) ?? await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]!).join("")).then(() => undefined, (error: Error) => error.message);
       if (unwritten !== undefined) fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
       else try {
         const all = await run([process.execPath, lsc!, "extract", copy], root, env);
@@ -1115,7 +1117,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     if (ts !== undefined) {
       const git = resolveProgram("git");
       const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
-      if (listed.code !== 0) fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
+      if (listed.code !== 0) fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${printedTail(listed.stderr.trim().slice(0, 200))}`);
       for (const importer of listed.stdout.split("\0").filter(Boolean).map(path => resolve(root, path)).filter(path => !isTestFile(path) && !path.split(sep).includes("node_modules"))) {
         const text = await readFile(importer, "utf8").catch(() => undefined);
         if (text === undefined) continue;
@@ -1148,7 +1150,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     const { pkg, lean, modules } = proof;
     const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
     const parsed = parseLeanAudit(audit.stdout, modules);
-    if (audit.code !== 0) failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
+    if (audit.code !== 0) failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${printedTail((audit.stderr || "").trim().split("\n").slice(-3).join(" "))}`);
     for (const problem of parsed.problems) failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
     if (audit.code === 0 && !parsed.problems.length) ledger.evidence("audit", show(file), `Lean's audit of ${modules.length} module(s)`);
     const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
@@ -1324,7 +1326,7 @@ export async function refuteSpots(options: { files: readonly string[]; root: str
 }
 
 /** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
-const shown = (text: string) => text.split("\n")[0]!.replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
+const shown = (text: string) => text.split("\n")[0]!.replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, 300);
 
 /** The last lines a run printed, as one line of an account. */
 const tail = (result: RunResult) => shown((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "));
@@ -1672,6 +1674,21 @@ type RefuteCheckOptions = {
  * it: NOT REFUTED. A block whose every error is that marker, at that `fail`, means every attempt failed where the claim
  * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
+/**
+ * Why the gate can't write a scratch file at `path`, beside a file of the project at `root`: a symbolic link on the way
+ * to it below `root`, the name itself included, which would put the write where the link leads, or a part of the way
+ * that can't be read. The scratch files are written by path, by the gate and by lsc, so this is a check before that use:
+ * a link put there in between needs write access to the project's own folder.
+ */
+function scratchLink(root: string, path: string, show: (path: string) => string): string | undefined {
+  try {
+    const link = linkBelow(root, path);
+    return link === undefined ? undefined : `${show(path)} is reached through the symbolic link ${show(link)}`;
+  } catch (error) {
+    return (error as Error).message;
+  }
+}
+
 async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; line: string; verified?: true; name?: string }[]> {
   const { file, source, root, pkg, lean, lsc, run, env, show } = options;
   /** One block per refuted SPOT, however many //@ skip lines it carries. */
@@ -1695,6 +1712,11 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
   /** An import line with the test file's own modules named as the scratch copy's. */
   const mapped = (line: string) => /^import\s/.test(line) ? line.replace(ownModule, `«${stem}.$1»`) : line;
   try {
+    // lsc gen writes the .types.lean and .def.lean beside the copy by path itself, as the check writes the rest.
+    for (const path of Object.values(paths)) {
+      const linked = scratchLink(root, path, show);
+      if (linked !== undefined) return whole(`its scratch files can't be written beside it: ${linked}`);
+    }
     if (Object.values(paths).some(path => existsSync(path))) return whole(`${show(paths.ts)} or a file named after it is already there`);
     const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)), options.typescript);
     if ("problem" in copy) return whole(copy.problem);

@@ -10,6 +10,7 @@ import { invocation, programAt } from "../../program-launch.ts";
 import { apalachePin, ensureApalache, ensureTlaTools } from "./pins.ts";
 import { runTlc } from "./tlc.ts";
 import { configFileOf, modelIndex, optionValue, specIndex, tlcOptions } from "./tla-backend-rules.ts";
+import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
 
 const tlcHelp: ToolHelp = {
   summary: "Runs the pinned TLC model checker on a TLA+ specification and summarizes the outcome.",
@@ -55,7 +56,7 @@ const tlc: BackendTool = {
     const configText = await readFile(configPath, "utf8").catch(() => undefined);
     const run = await runTlc(path, { cwd: dirname(path), signal, jar, ...config.given ? { config: configPath } : {}, args: options });
     const outcome = parseTlcOutput(run.output, { exitCode: run.exitCode, timedOut: run.timedOut, options, ...configText === undefined ? {} : { config: configText } });
-    return [describeTlcOutcome(outcome), "", `$ ${run.command}`, `exit ${run.exitCode ?? "by signal"}`, tail(run.output, 20_000)].join("\n");
+    return [describeTlcOutcome(outcome), "", `$ ${run.command}`, `exit ${run.exitCode ?? "by signal"}`, printedTail(tail(run.output, 20_000))].join("\n");
   },
 };
 
@@ -93,13 +94,13 @@ const cfg: BackendTool = {
     if (at < 0) throw new UsageError("Name the model: pdd-kit tool tla cfg <model.json> [--out <file.cfg>]");
     const file = args[at]!;
     const json = await readFile(resolve(file), "utf8").catch((error: Error) => {
-      throw new Error(`${file} can't be read: ${error.message}`);
+      throw new Error(`${printedPath(file)} can't be read: ${error.message}`);
     });
     let model: TlcModel;
     try {
       model = JSON.parse(json) as TlcModel;
     } catch (error) {
-      throw new Error(`${file} isn't a JSON model: ${(error as Error).message}`);
+      throw new Error(`${printedPath(file)} isn't a JSON model: ${(error as Error).message}`);
     }
     const problems = tlcModelProblems(model);
     if (problems.length) throw new Error(["the model can't be checked as written:", ...problems.map(problem => `  - ${problem}`)].join("\n"));
@@ -145,7 +146,7 @@ const apalache: BackendTool = {
     const run = await runProcess([binary, ...args], { cwd: process.cwd(), signal });
     if (run.error) throw new Error(`apalache-mc could not start: ${run.error}`);
     const failure = processFailure(run);
-    return [`$ ${[join(dirname(binary), "apalache-mc"), ...args].map(shellQuote).join(" ")}`, failure === undefined ? "exit 0" : failure, tail(`${run.stdout}\n${run.stderr}`, 20_000)].join("\n");
+    return [`$ ${[join(dirname(binary), "apalache-mc"), ...args].map(shellQuote).join(" ")}`, failure === undefined ? "exit 0" : failure, printedTail(tail(`${run.stdout}\n${run.stderr}`, 20_000))].join("\n");
   },
 };
 

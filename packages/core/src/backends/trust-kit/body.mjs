@@ -1,6 +1,6 @@
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { access, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -694,13 +694,14 @@ function spotBackslashNameOnPosix() {
 function spotBackslashParentOnWindows() {
     return fromRelative("..\\a.c", false, "\\");
 }
-return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashNameOnPosix, spotBackslashParentOnWindows };
+return { slashedPrefix, fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashNameOnPosix, spotBackslashParentOnWindows };
 })();
 
 // workflows/lib/printed-path.ts
 const module_workflows_lib_printed_path = (() => {
 /**
- * How an account prints a path a project chose. It imports nothing, since the committed trust gates carry it.
+ * How an account prints a path a project chose, and text a tool wrote. It imports nothing, since the committed trust
+ * gates carry it.
  */
 /**
  * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
@@ -712,7 +713,20 @@ function printedPath(path) {
         return path;
     return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
-return { printedPath };
+/**
+ * Text a tool wrote, in a log or its output, as a refusal or an account prints it: each C0 or C1 control as `\u{…}`,
+ * since a terminal acts on it (ESC and U+009B start a sequence, a newline starts a line the tool never wrote). DEL is
+ * left as it is: it starts no sequence, and JSON.stringify, which names a character a reader refuses, leaves it so too.
+ */
+const printedText = (text) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+/**
+ * The tail of what a tool wrote, as a refusal, an account or a message prints it: its line breaks (a line feed, or a
+ * carriage return right before one, as Windows ends a line) and tabs as they are, so a compiler's lines stay lines, and
+ * every other C0 or C1 control as `\u{…}`, as printedText writes it, since a terminal acts on it (ESC and U+009B start a
+ * sequence, any other carriage return writes over a line). DEL is left as it is, as printedText leaves it.
+ */
+const printedTail = (text) => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u0080-\u009f]|\r(?!\n)/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+return { printedPath, printedText, printedTail };
 })();
 
 // workflows/lib/repository-paths.ts
@@ -1055,7 +1069,932 @@ function maskC(text) {
     });
     return { code, uncommented, comments };
 }
-return { cDialects, readC, blankedText, maskC };
+return { cDialects, readC, maskC };
+})();
+
+// backends/trust-kit/trust-mask-rules.ts
+const module_backends_trust_kit_trust_mask_rules = (() => {
+/**
+ * The masking the trust gates read a source by, as functions of plain values: which characters of a TypeScript, C or C#
+ * source are comments, literal contents and code, and which lines of C# code hold only attributes. `sites.ts` passes
+ * the text in and builds its SourceText from what comes back.
+ *
+ * The functions marked "a rule" state a scan as a recursive definition. The contracts use them; the masking calls only
+ * tokenKindRule and charLiteralRule, whose recursion is a few characters deep, and scans the rest with loops, since a
+ * recursion as deep as a source is long would outgrow Node's stack.
+ */
+/** Whether `c` is one ASCII hexadecimal digit. */
+function isHexDigit(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && (c >= "0" && c <= "9" || c >= "A" && c <= "F" || c >= "a" && c <= "f"))
+    return c.length === 1 && (c >= "0" && c <= "9" || c >= "A" && c <= "F" || c >= "a" && c <= "f");
+}
+/** Whether `c` is one octal digit. */
+function isOctalDigit(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && c >= "0" && c <= "7")
+    return c.length === 1 && c >= "0" && c <= "7";
+}
+/** A rule: how many characters from `k` on, at most `most`, are hexadecimal digits (`hex`) or else octal digits. */
+function digitsRule(text, k, most, hex) {
+    //@ type k nat
+    //@ type most nat
+    //@ decreases most
+    if (most === 0)
+        return 0;
+    const c = text.slice(k, k + 1);
+    if (hex ? isHexDigit(c) : isOctalDigit(c))
+        return 1 + digitsRule(text, k + 1, most - 1, hex);
+    return 0;
+}
+/** A rule: the first index at or after `k` where `text` holds `needle`, or -1 when none does. */
+function findRule(text, needle, k) {
+    //@ type k nat
+    //@ decreases text.length + 1 - k
+    if (k + needle.length > text.length)
+        return 0 - 1;
+    if (text.slice(k, k + needle.length) === needle)
+        return k;
+    return findRule(text, needle, k + 1);
+}
+/**
+ * Whether `c` ends a line: a line feed, and in TypeScript (not `cLike`) a line or paragraph separator (U+2028, U+2029)
+ * too, as TypeScript ends a comment and counts its lines. (sites.ts makes C#'s other line ends line feeds before it masks.)
+ */
+function isLineBreak(c, cLike) {
+    // Note: the rule itself, so a loop that calls it can read it.
+    //@ ensures \result === isLineBreak(c, cLike)
+    return c === "\n" || (!cLike && (c === "\u2028" || c === "\u2029"));
+}
+/** A rule: where the line that holds `k` ends: the first line break (isLineBreak) from `k` on, or the end of the text. */
+function lineEndRule(text, cLike, k) {
+    //@ type k nat
+    //@ decreases text.length - k
+    if (k >= text.length)
+        return text.length;
+    if (isLineBreak(text.slice(k, k + 1), cLike))
+        return k;
+    return lineEndRule(text, cLike, k + 1);
+}
+/** A rule: where a C preprocessor line read from `e` ends: the first newline from `e` on that no backslash (or backslash and `\r`) continues, or the end of the text. */
+function directiveEndRule(text, e) {
+    //@ type e nat
+    //@ decreases text.length - e
+    if (e >= text.length)
+        return text.length;
+    if (text.slice(e, e + 1) === "\n" && text.slice(e - 1, e) !== "\\" && !(text.slice(e - 1, e) === "\r" && text.slice(e - 2, e - 1) === "\\"))
+        return e;
+    return directiveEndRule(text, e + 1);
+}
+/** A rule: how many double quotes run from `k`. */
+function quoteRunRule(text, k) {
+    //@ type k nat
+    //@ decreases text.length - k
+    if (k >= text.length || text.slice(k, k + 1) !== "\"")
+        return 0;
+    return 1 + quoteRunRule(text, k + 1);
+}
+/** A rule: the first index at or after `k` where `n` double quotes run, or -1 when none does. */
+function quotesFromRule(text, n, k) {
+    //@ type k nat
+    //@ decreases text.length + 1 - k
+    if (k + n > text.length)
+        return 0 - 1;
+    if (quoteRunRule(text, k) >= n)
+        return k;
+    return quotesFromRule(text, n, k + 1);
+}
+/** A rule: where a C# verbatim literal ends, read from `j`: past the first quote that no second quote doubles, or the end of the text. */
+function verbatimEndRule(text, j) {
+    //@ type j nat
+    //@ decreases text.length - j
+    if (j >= text.length)
+        return text.length;
+    if (text.slice(j, j + 1) === "\"" && text.slice(j + 1, j + 2) !== "\"")
+        return j + 1;
+    if (text.slice(j, j + 1) === "\"")
+        return verbatimEndRule(text, j + 2);
+    return verbatimEndRule(text, j + 1);
+}
+/** A rule: where a literal on `quote` ends, read from `j`: past the first quote (or newline, unless the quote is a backtick) no backslash escapes, or the end of the text. */
+function closeQuoteRule(text, quote, j) {
+    //@ type j nat
+    //@ decreases text.length - j
+    if (j >= text.length)
+        return text.length;
+    const c = text.slice(j, j + 1);
+    if (c === quote || (quote !== "`" && c === "\n"))
+        return j + 1;
+    if (c === "\\")
+        return closeQuoteRule(text, quote, j + 2);
+    return closeQuoteRule(text, quote, j + 1);
+}
+/** A rule: how many line breaks (isLineBreak) the first `n` characters of `text` hold. */
+function newlinesBefore(text, cLike, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    return newlinesBefore(text, cLike, n - 1) + (isLineBreak(text.slice(n - 1, n), cLike) ? 1 : 0);
+}
+/**
+ * A rule: the length of the C or C# character literal that opens at `at`, or 0 when none does: one character, or a
+ * backslash and an escape (x and 1 to 4 hexadecimal digits, u and 4, 1 to 3 octal digits, or any one character but a
+ * newline), between quotes, as `/^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/` reads it.
+ */
+function charLiteralRule(text, at) {
+    //@ type at nat
+    // Note: the rule itself, and what the masking needs of it besides: a literal is at least a quote, a character and a quote, inside the text.
+    //@ ensures \result === charLiteralRule(text, at)
+    //@ ensures \result === 0 || (\result >= 3 && at + \result <= text.length)
+    if (text.slice(at, at + 1) !== "'")
+        return 0;
+    const first = text.slice(at + 1, at + 2);
+    if (first !== "\\")
+        return first.length === 1 && first !== "'" && first !== "\n" && text.slice(at + 2, at + 3) === "'" ? 3 : 0;
+    const escape = text.slice(at + 2, at + 3);
+    const hexDigits = digitsRule(text, at + 3, 4, true);
+    if (escape === "x" && hexDigits >= 1 && text.slice(at + 3 + hexDigits, at + 4 + hexDigits) === "'")
+        return 4 + hexDigits;
+    if (escape === "u" && hexDigits === 4 && text.slice(at + 7, at + 8) === "'")
+        return 8;
+    const octal = digitsRule(text, at + 2, 3, false);
+    if (octal >= 1 && text.slice(at + 2 + octal, at + 3 + octal) === "'")
+        return 3 + octal;
+    return escape.length === 1 && escape !== "\n" && text.slice(at + 3, at + 4) === "'" ? 4 : 0;
+}
+/** Whether a C# verbatim or interpolated verbatim literal opens at `at`: `@`, `$` or two of them, then a quote, with an `@` among the first three characters. */
+function opensVerbatim(text, at) {
+    //@ type at nat
+    // Note: the rule itself, so the masking's proof can read where the literal's quote is.
+    //@ ensures \result <==> ((text.slice(at, at + 1) === "@" || text.slice(at, at + 1) === "$") && (text.slice(at + 1, at + 2) === "\"" || ((text.slice(at + 1, at + 2) === "@" || text.slice(at + 1, at + 2) === "$") && text.slice(at + 2, at + 3) === "\"")) && (text.slice(at, at + 1) === "@" || text.slice(at + 1, at + 2) === "@" || text.slice(at + 2, at + 3) === "@"))
+    const a = text.slice(at, at + 1);
+    const b = text.slice(at + 1, at + 2);
+    const c = text.slice(at + 2, at + 3);
+    const shaped = (a === "@" || a === "$") && (b === "\"" || ((b === "@" || b === "$") && c === "\""));
+    return shaped && (a === "@" || b === "@" || c === "@");
+}
+/**
+ * A rule: which kind of token of `text` starts at `k`, `lineStart` saying whether only spaces and tabs come before it on
+ * its line: 0 a newline, 1 a space or tab that opens a line, 2 a line comment, 3 a block comment, 4 a C preprocessor
+ * line, 5 a C# raw string, 6 a C# verbatim string, 7 an ordinary string (or a string or template in TypeScript), 8 a C
+ * or C# character literal, 9 any other one character.
+ */
+function tokenKindRule(text, k, cLike, csharp, lineStart) {
+    //@ type k nat
+    // Note: the rule itself, so the masking's proof can read which kind a token is.
+    //@ ensures \result === tokenKindRule(text, k, cLike, csharp, lineStart)
+    const c = text.slice(k, k + 1);
+    const next = text.slice(k + 1, k + 2);
+    if (c === "\n")
+        return 0;
+    if (lineStart && (c === " " || c === "\t"))
+        return 1;
+    if (c === "/" && next === "/")
+        return 2;
+    if (c === "/" && next === "*")
+        return 3;
+    if (cLike && lineStart && c === "#")
+        return 4;
+    if (csharp && text.slice(k, k + 3) === "\"\"\"")
+        return 5;
+    if (csharp && (c === "@" || c === "$") && opensVerbatim(text, k))
+        return 6;
+    if (c === "\"" || (!cLike && (c === "'" || c === "`")))
+        return 7;
+    if (c === "'" && charLiteralRule(text, k) > 0)
+        return 8;
+    return 9;
+}
+/**
+ * A rule: the token of `text` that starts at `k`, `lineStart` saying whether only spaces and tabs come before it on its
+ * line, of the kind tokenKindRule reads there: where it ends, which of its characters masking blanks (`from` to `to`),
+ * whether it is a comment and a line comment, and whether the token after it starts a line.
+ */
+function spanRule(text, k, cLike, csharp, lineStart) {
+    //@ type k nat
+    const kind = tokenKindRule(text, k, cLike, csharp, lineStart);
+    if (kind <= 1)
+        return { end: k + 1, from: k, to: k, comment: false, lineComment: false, lineStart: true };
+    if (kind === 2) {
+        const lineEnd = lineEndRule(text, cLike, k);
+        return { end: lineEnd, from: k, to: lineEnd, comment: true, lineComment: true, lineStart: text.slice(lineEnd - 1, lineEnd) === "\n" };
+    }
+    if (kind === 3) {
+        const close = findRule(text, "*/", k + 2);
+        const blockEnd = close >= 0 ? close + 2 : text.length;
+        return { end: blockEnd, from: k, to: blockEnd, comment: true, lineComment: false, lineStart: text.slice(blockEnd - 1, blockEnd) === "\n" };
+    }
+    if (kind === 4) {
+        const directive = directiveEndRule(text, k);
+        return { end: directive, from: k, to: directive, comment: false, lineComment: false, lineStart: text.slice(directive - 1, directive) === "\n" };
+    }
+    if (kind === 5) {
+        const quotes = quoteRunRule(text, k);
+        const close = quotesFromRule(text, quotes, k + quotes);
+        const raw = close >= 0 ? close + quotes : text.length;
+        return { end: raw, from: k + 1, to: raw - 1, comment: false, lineComment: false, lineStart: text.slice(raw - 1, raw) === "\n" };
+    }
+    if (kind === 6) {
+        const quoteAt = text.slice(k + 1, k + 2) === "\"" ? k + 1 : k + 2;
+        const verbatim = verbatimEndRule(text, quoteAt + 1);
+        return { end: verbatim, from: quoteAt + 1, to: verbatim - 1, comment: false, lineComment: false, lineStart: text.slice(verbatim - 1, verbatim) === "\n" };
+    }
+    if (kind === 7) {
+        const quoted = closeQuoteRule(text, text.slice(k, k + 1), k + 1);
+        return { end: quoted, from: k + 1, to: quoted - 1, comment: false, lineComment: false, lineStart: text.slice(quoted - 1, quoted) === "\n" };
+    }
+    if (kind === 8) {
+        const literal = charLiteralRule(text, k);
+        return { end: k + literal, from: k + 1, to: k + literal - 1, comment: false, lineComment: false, lineStart: text.slice(k + literal - 1, k + literal) === "\n" };
+    }
+    return { end: k + 1, from: k, to: k, comment: false, lineComment: false, lineStart: false };
+}
+/**
+ * A rule: where the line comments masking records from `k` on start, reading the text one character at a time: inside a
+ * token that ends at `tokenEnd`, a character starts nothing; past it, the next token starts, `lineStart` saying whether
+ * only spaces and tabs come before it on its line.
+ */
+function lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart) {
+    //@ type k nat
+    //@ decreases text.length - k
+    if (k >= text.length)
+        return [];
+    if (k < tokenEnd)
+        return lineCommentsRule(text, cLike, csharp, k + 1, tokenEnd, lineStart);
+    const t = spanRule(text, k, cLike, csharp, lineStart);
+    const rest = lineCommentsRule(text, cLike, csharp, k + 1, t.end, t.lineStart);
+    return t.lineComment ? [k].concat(rest) : rest;
+}
+/**
+ * A rule: the uncommented text from `k` on: each character of a comment token but a line break is a space, and every other
+ * character is the text's own. `comment` says whether the token that ends at `tokenEnd` is a comment.
+ */
+function uncommentedRule(text, cLike, csharp, k, tokenEnd, lineStart, comment) {
+    //@ type k nat
+    //@ decreases text.length - k
+    if (k >= text.length)
+        return "";
+    const c = text.slice(k, k + 1);
+    if (k < tokenEnd)
+        return (comment && !isLineBreak(c, cLike) ? " " : c) + uncommentedRule(text, cLike, csharp, k + 1, tokenEnd, lineStart, comment);
+    const t = spanRule(text, k, cLike, csharp, lineStart);
+    return (t.comment && !isLineBreak(c, cLike) ? " " : c) + uncommentedRule(text, cLike, csharp, k + 1, t.end, t.lineStart, t.comment);
+}
+/** The first index at or after `from` where `text` holds `needle`, or -1 when none does. */
+function findFrom(text, needle, from) {
+    //@ type from nat
+    //@ type k nat
+    // Note: the rule itself, and the facts of it the masking's proof reads.
+    //@ ensures \result === findRule(text, needle, from)
+    //@ ensures \result === 0 - 1 || (\result >= from && \result + needle.length <= text.length && text.slice(\result, \result + needle.length) === needle)
+    let k = from;
+    let found = false;
+    while (!found && k + needle.length <= text.length) {
+        //@ invariant k >= from
+        //@ invariant found ==> (k + needle.length <= text.length && text.slice(k, k + needle.length) === needle)
+        //@ invariant findRule(text, needle, k) === findRule(text, needle, from)
+        //@ decreases text.length + 1 - k + (found ? 0 : 1)
+        if (text.slice(k, k + needle.length) === needle)
+            found = true;
+        else
+            k = k + 1;
+    }
+    return found ? k : 0 - 1;
+}
+/** Where the line that holds `from` ends, as lineEndRule reads it, scanned in a loop. */
+function lineEnd(text, cLike, from) {
+    //@ type from nat
+    //@ type k nat
+    //@ requires from <= text.length
+    // Note: the rule itself, and the facts of it the masking's proof reads.
+    //@ ensures \result === lineEndRule(text, cLike, from)
+    //@ ensures \result >= from && \result <= text.length
+    //@ ensures \result === text.length || isLineBreak(text.slice(\result, \result + 1), cLike)
+    //@ ensures forall(i: nat, i >= from && i < \result ==> !isLineBreak(text.slice(i, i + 1), cLike))
+    let k = from;
+    let found = false;
+    while (!found && k < text.length) {
+        //@ invariant k >= from && k <= text.length
+        //@ invariant lineEndRule(text, cLike, k) === lineEndRule(text, cLike, from)
+        //@ invariant found ==> (k < text.length && isLineBreak(text.slice(k, k + 1), cLike))
+        //@ invariant forall(i: nat, i >= from && i < k ==> !isLineBreak(text.slice(i, i + 1), cLike))
+        //@ decreases text.length - k + (found ? 0 : 1)
+        if (isLineBreak(text.slice(k, k + 1), cLike))
+            found = true;
+        else
+            k = k + 1;
+    }
+    return found ? k : text.length;
+}
+/** Where a C preprocessor line that starts at `at` ends: at the first newline no backslash (or backslash and `\r`) continues, or at the end of the text. */
+function directiveEnd(text, at) {
+    //@ type at nat
+    //@ type end nat
+    //@ ensures \result === directiveEndRule(text, at)
+    let end = at;
+    let open = true;
+    while (open && end < text.length) {
+        //@ invariant end >= at
+        //@ invariant open ==> directiveEndRule(text, end) === directiveEndRule(text, at)
+        //@ invariant !open ==> end === directiveEndRule(text, at)
+        //@ decreases text.length - end + (open ? 1 : 0)
+        if (text.slice(end, end + 1) === "\n" && text.slice(end - 1, end) !== "\\" && !(text.slice(end - 1, end) === "\r" && text.slice(end - 2, end - 1) === "\\"))
+            open = false;
+        else
+            end = end + 1;
+    }
+    return open ? text.length : end;
+}
+/** How many double quotes run from `at`. */
+function quoteRun(text, at) {
+    //@ type at nat
+    //@ type n nat
+    //@ ensures \result === quoteRunRule(text, at)
+    let n = 0;
+    let going = true;
+    while (going && at + n < text.length) {
+        //@ invariant going ==> n + quoteRunRule(text, at + n) === quoteRunRule(text, at)
+        //@ invariant !going ==> n === quoteRunRule(text, at)
+        //@ decreases text.length - (at + n) + (going ? 1 : 0)
+        if (text.slice(at + n, at + n + 1) === "\"")
+            n = n + 1;
+        else
+            going = false;
+    }
+    return n;
+}
+/** The first index at or after `from` where `n` double quotes run, or -1 when none does. */
+function findQuotes(text, n, from) {
+    //@ type n nat
+    //@ type from nat
+    //@ type k nat
+    //@ ensures \result === quotesFromRule(text, n, from)
+    let k = from;
+    let found = false;
+    while (!found && k + n <= text.length) {
+        //@ invariant k >= from
+        //@ invariant !found ==> quotesFromRule(text, n, k) === quotesFromRule(text, n, from)
+        //@ invariant found ==> k === quotesFromRule(text, n, from)
+        //@ decreases text.length + 1 - k + (found ? 0 : 1)
+        if (quoteRun(text, k) >= n)
+            found = true;
+        else
+            k = k + 1;
+    }
+    return found ? k : 0 - 1;
+}
+/** Where a C# verbatim literal ends whose opening quote is at `open`: past its closing quote, two quotes standing for one. */
+function verbatimEnd(text, open) {
+    //@ type open nat
+    //@ type j nat
+    //@ ensures \result === verbatimEndRule(text, open + 1)
+    let j = open + 1;
+    let going = true;
+    while (going && j < text.length) {
+        //@ invariant going ==> verbatimEndRule(text, j) === verbatimEndRule(text, open + 1)
+        //@ invariant !going ==> (j < text.length && j + 1 === verbatimEndRule(text, open + 1))
+        //@ decreases text.length + 1 - j + (going ? 1 : 0)
+        if (text.slice(j, j + 1) === "\"" && text.slice(j + 1, j + 2) !== "\"")
+            going = false;
+        else
+            j = j + (text.slice(j, j + 1) === "\"" ? 2 : 1);
+    }
+    return going ? text.length : j + 1;
+}
+/**
+ * Where a literal on `quote` that opens at `at` ends: past its closing quote, a backslash escaping the next character; a
+ * literal on a quote other than a backtick also ends at the end of its line, and any literal at the end of the text.
+ */
+function quoteEnd(text, at, quote) {
+    //@ type at nat
+    //@ type end nat
+    //@ ensures \result === closeQuoteRule(text, quote, at + 1)
+    let end = at + 1;
+    let open = true;
+    while (open && end < text.length) {
+        //@ invariant open ==> closeQuoteRule(text, quote, end) === closeQuoteRule(text, quote, at + 1)
+        //@ invariant !open ==> (end < text.length && end + 1 === closeQuoteRule(text, quote, at + 1))
+        //@ decreases text.length + 1 - end + (open ? 1 : 0)
+        const char = text.slice(end, end + 1);
+        if (char === quote || (quote !== "`" && char === "\n"))
+            open = false;
+        else
+            end = end + (char === "\\" ? 2 : 1);
+    }
+    return open ? text.length : end + 1;
+}
+/** The token of `text` that starts at `k`, as spanRule reads it, `lineStart` saying whether only spaces and tabs come before it on its line. */
+function token(text, k, cLike, csharp, lineStart) {
+    //@ type k nat
+    //@ requires k < text.length
+    // Note: the rule itself, and what the masking needs of it besides: a token ends past where it starts, and a line comment runs from its two slashes to the end of its line.
+    //@ ensures \result.end === spanRule(text, k, cLike, csharp, lineStart).end && \result.from === spanRule(text, k, cLike, csharp, lineStart).from && \result.to === spanRule(text, k, cLike, csharp, lineStart).to
+    //@ ensures \result.comment === spanRule(text, k, cLike, csharp, lineStart).comment && \result.lineComment === spanRule(text, k, cLike, csharp, lineStart).lineComment && \result.lineStart === spanRule(text, k, cLike, csharp, lineStart).lineStart
+    //@ ensures \result.end >= k + 1
+    //@ ensures \result.comment ==> (\result.from === k && \result.to === \result.end)
+    //@ ensures \result.lineComment ==> (\result.from === k && \result.to === \result.end && \result.comment && \result.end <= text.length && text.slice(k, k + 2) === "//" && (\result.end === text.length || isLineBreak(text.slice(\result.end, \result.end + 1), cLike)) && forall(i: nat, i >= k && i < \result.end ==> !isLineBreak(text.slice(i, i + 1), cLike)))
+    const kind = tokenKindRule(text, k, cLike, csharp, lineStart);
+    if (kind <= 1)
+        return { end: k + 1, from: k, to: k, comment: false, lineComment: false, lineStart: true };
+    if (kind === 2) {
+        const lineEndAt = lineEnd(text, cLike, k);
+        return { end: lineEndAt, from: k, to: lineEndAt, comment: true, lineComment: true, lineStart: text.slice(lineEndAt - 1, lineEndAt) === "\n" };
+    }
+    if (kind === 3) {
+        const close = findFrom(text, "*/", k + 2);
+        const blockEnd = close >= 0 ? close + 2 : text.length;
+        return { end: blockEnd, from: k, to: blockEnd, comment: true, lineComment: false, lineStart: text.slice(blockEnd - 1, blockEnd) === "\n" };
+    }
+    if (kind === 4) {
+        const directive = directiveEnd(text, k);
+        return { end: directive, from: k, to: directive, comment: false, lineComment: false, lineStart: text.slice(directive - 1, directive) === "\n" };
+    }
+    if (kind === 5) {
+        const quotes = quoteRun(text, k);
+        const close = findQuotes(text, quotes, k + quotes);
+        const raw = close >= 0 ? close + quotes : text.length;
+        return { end: raw, from: k + 1, to: raw - 1, comment: false, lineComment: false, lineStart: text.slice(raw - 1, raw) === "\n" };
+    }
+    if (kind === 6) {
+        const quoteAt = text.slice(k + 1, k + 2) === "\"" ? k + 1 : k + 2;
+        const verbatim = verbatimEnd(text, quoteAt);
+        return { end: verbatim, from: quoteAt + 1, to: verbatim - 1, comment: false, lineComment: false, lineStart: text.slice(verbatim - 1, verbatim) === "\n" };
+    }
+    if (kind === 7) {
+        const quoted = quoteEnd(text, k, text.slice(k, k + 1));
+        return { end: quoted, from: k + 1, to: quoted - 1, comment: false, lineComment: false, lineStart: text.slice(quoted - 1, quoted) === "\n" };
+    }
+    if (kind === 8) {
+        const literal = charLiteralRule(text, k);
+        return { end: k + literal, from: k + 1, to: k + literal - 1, comment: false, lineComment: false, lineStart: text.slice(k + literal - 1, k + literal) === "\n" };
+    }
+    return { end: k + 1, from: k, to: k, comment: false, lineComment: false, lineStart: false };
+}
+/**
+ * `text` with its comments and the contents of its string and character literals blanked to spaces (newlines kept), C's
+ * preprocessor lines blanked too; the same with only the comments blanked; and its line comments. `cLike` is C or C#,
+ * and `csharp` C# alone.
+ */
+function maskText(text, cLike, csharp) {
+    // Masking keeps the text's length and every newline, changes a character only to a space, and blanks in the uncommented text only what it blanks in the code
+    //@ ensures \result.code.length === text.length && \result.uncommented.length === text.length
+    //@ ensures forall(i: nat, i < text.length ==> (\result.code.slice(i, i + 1) === text.slice(i, i + 1) || (\result.code.slice(i, i + 1) === " " && !isLineBreak(text.slice(i, i + 1), cLike))))
+    //@ ensures forall(i: nat, i < text.length ==> (\result.uncommented.slice(i, i + 1) === text.slice(i, i + 1) || (\result.uncommented.slice(i, i + 1) === " " && \result.code.slice(i, i + 1) === " ")))
+    // The uncommented text is the text with each comment the masking rule reads blanked to spaces, newlines kept, and nothing else changed
+    //@ ensures \result.uncommented === uncommentedRule(text, cLike, csharp, 0, 0, true, false)
+    // Masking records a line comment exactly where the masking rule starts one, so never inside a literal or another comment, with its line and where that line ends
+    //@ ensures \result.starts.length === lineCommentsRule(text, cLike, csharp, 0, 0, true).length && \result.ends.length === \result.starts.length && \result.lines.length === \result.starts.length
+    //@ ensures forall(c: nat, c < \result.starts.length ==> (\result.starts[c] === lineCommentsRule(text, cLike, csharp, 0, 0, true)[c] && \result.ends[c] === lineEndRule(text, cLike, lineCommentsRule(text, cLike, csharp, 0, 0, true)[c]) && \result.lines[c] === 1 + newlinesBefore(text, cLike, lineCommentsRule(text, cLike, csharp, 0, 0, true)[c])))
+    // Each line comment that masking records runs from two slashes to the end of its line, and both masked texts blank it
+    //@ ensures forall(c: nat, c < \result.starts.length ==> (\result.starts[c] >= 0 && \result.starts[c] < \result.ends[c] && \result.ends[c] <= text.length && text.slice(\result.starts[c], \result.starts[c] + 2) === "//" && (\result.ends[c] === text.length || isLineBreak(text.slice(\result.ends[c], \result.ends[c] + 1), cLike)) && forall(i: nat, i >= \result.starts[c] && i < \result.ends[c] ==> (!isLineBreak(text.slice(i, i + 1), cLike) && \result.code.slice(i, i + 1) === " " && \result.uncommented.slice(i, i + 1) === " "))))
+    //@ type k nat
+    //@ type line nat
+    // Each masked text grows a character at a time in parts, joined onto what came before every 4096 characters: neither a
+    // string node nor an array element is held a character.
+    let codeDone = "";
+    let plainDone = "";
+    let codeParts = [];
+    let plainParts = [];
+    const starts = [];
+    const ends = [];
+    const lines = [];
+    let line = 1;
+    let lineStart = true;
+    let tokenEnd = 0;
+    let from = 0;
+    let to = 0;
+    let comment = false;
+    let k = 0;
+    while (k < text.length) {
+        //@ invariant k <= text.length && (codeDone + codeParts.join("")).length === k && (plainDone + plainParts.join("")).length === k
+        //@ invariant forall(i: nat, i < k ==> ((codeDone + codeParts.join("")).slice(i, i + 1) === text.slice(i, i + 1) || ((codeDone + codeParts.join("")).slice(i, i + 1) === " " && !isLineBreak(text.slice(i, i + 1), cLike))))
+        //@ invariant forall(i: nat, i < k ==> ((plainDone + plainParts.join("")).slice(i, i + 1) === text.slice(i, i + 1) || ((plainDone + plainParts.join("")).slice(i, i + 1) === " " && (codeDone + codeParts.join("")).slice(i, i + 1) === " ")))
+        //@ invariant ends.length === starts.length && lines.length === starts.length
+        //@ invariant forall(c: nat, c < starts.length ==> (starts[c] >= 0 && starts[c] < k && starts[c] < ends[c] && ends[c] <= text.length && text.slice(starts[c], starts[c] + 2) === "//" && (ends[c] === text.length || isLineBreak(text.slice(ends[c], ends[c] + 1), cLike)) && forall(i: nat, i >= starts[c] && i < ends[c] ==> (!isLineBreak(text.slice(i, i + 1), cLike) && (i < k ==> ((codeDone + codeParts.join("")).slice(i, i + 1) === " " && (plainDone + plainParts.join("")).slice(i, i + 1) === " "))))))
+        //@ invariant forall(c: nat, c < starts.length ==> (ends[c] <= k || (from === starts[c] && to === ends[c] && comment && tokenEnd === ends[c])))
+        //@ invariant forall(c: nat, c < starts.length ==> ends[c] <= tokenEnd)
+        //@ invariant line === 1 + newlinesBefore(text, cLike, k)
+        //@ invariant (comment && k < tokenEnd) ==> (from <= k && to === tokenEnd)
+        //@ invariant (plainDone + plainParts.join("")) + uncommentedRule(text, cLike, csharp, k, tokenEnd, lineStart, comment) === uncommentedRule(text, cLike, csharp, 0, 0, true, false)
+        //@ invariant starts.length + lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart).length === lineCommentsRule(text, cLike, csharp, 0, 0, true).length
+        //@ invariant forall(c: nat, c < starts.length ==> starts[c] === lineCommentsRule(text, cLike, csharp, 0, 0, true)[c])
+        //@ invariant forall(c: nat, c < lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart).length ==> lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart)[c] === lineCommentsRule(text, cLike, csharp, 0, 0, true)[starts.length + c])
+        //@ invariant forall(c: nat, c < starts.length ==> (ends[c] === lineEndRule(text, cLike, lineCommentsRule(text, cLike, csharp, 0, 0, true)[c]) && lines[c] === 1 + newlinesBefore(text, cLike, lineCommentsRule(text, cLike, csharp, 0, 0, true)[c])))
+        //@ decreases text.length - k
+        if (k >= tokenEnd) {
+            const t = token(text, k, cLike, csharp, lineStart);
+            if (t.lineComment) {
+                starts.push(k);
+                ends.push(t.end);
+                lines.push(line);
+            }
+            tokenEnd = t.end;
+            from = t.from;
+            to = t.to;
+            comment = t.comment;
+            lineStart = t.lineStart;
+        }
+        const ch = text.slice(k, k + 1);
+        const breaks = isLineBreak(ch, cLike);
+        const blank = k >= from && k < to && !breaks;
+        codeParts.push(blank ? " " : ch);
+        plainParts.push(blank && comment ? " " : ch);
+        line = line + (breaks ? 1 : 0);
+        k = k + 1;
+        const full = codeParts.length === 4096;
+        codeDone = full ? codeDone + codeParts.join("") : codeDone;
+        plainDone = full ? plainDone + plainParts.join("") : plainDone;
+        codeParts = full ? [] : codeParts;
+        plainParts = full ? [] : plainParts;
+    }
+    return { code: codeDone + codeParts.join(""), uncommented: plainDone + plainParts.join(""), starts, ends, lines };
+}
+// pdd_spot: masking a C source keeps its length, comment and code alike.
+//@ ensures \result === 11
+function spotMaskKeepsLength() {
+    const masked = maskText("// a\nint b;", true, false);
+    return masked.code.length;
+}
+// pdd_spot: the uncommented text of a TypeScript source keeps its length too.
+//@ ensures \result === 9
+function spotUncommentedKeepsLength() {
+    const masked = maskText("/* a */ b", false, false);
+    return masked.uncommented.length;
+}
+// pdd_spot: a newline inside a block comment stays a newline in the code.
+//@ ensures \result === "\n"
+function spotNewlineKept() {
+    const masked = maskText("/* a\nb */", false, false);
+    return masked.code.slice(4, 5);
+}
+// pdd_spot: a newline after a line comment stays a newline in the uncommented text.
+//@ ensures \result === "\n"
+function spotNewlineKeptUncommented() {
+    const masked = maskText("// a\nb", false, false);
+    return masked.uncommented.slice(4, 5);
+}
+// pdd_spot: the one line comment of a line is recorded from its slashes to the newline that ends the line.
+//@ ensures \result === true
+function spotCommentEndsAtLine() {
+    const masked = maskText("a // b\nc", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 2 && masked.ends[0] === 6;
+}
+// pdd_spot: a line comment on the last line runs to the end of the text, and is recorded on its line, the second.
+//@ ensures \result === true
+function spotCommentOnSecondLine() {
+    const masked = maskText("a\nb // c", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 4 && masked.ends[0] === 8 && masked.lines[0] === 2;
+}
+// pdd_spot: a C# character literal may escape with \x and one hexadecimal digit, so the literal is five characters long.
+//@ ensures \result === 5
+function spotSingleHexEscape() {
+    return charLiteralRule("'\\x4'", 0);
+}
+// pdd_spot: a character literal may escape with \u and four hexadecimal digits, so the literal is eight characters long.
+//@ ensures \result === 8
+function spotUnicodeEscape() {
+    return charLiteralRule("'\\u0041'", 0);
+}
+// pdd_spot: a character literal may escape with a backslash and one character, so the literal is four characters long.
+//@ ensures \result === 4
+function spotSimpleEscape() {
+    return charLiteralRule("'\\n'", 0);
+}
+// pdd_spot: TypeScript ends a line comment at a line separator (U+2028), so the comment is the four characters before it, on line 1.
+//@ ensures \result === true
+function spotLineSeparatorEndsComment() {
+    const masked = maskText("// a\u2028b", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 0 && masked.ends[0] === 4 && masked.lines[0] === 1;
+}
+// pdd_spot: TypeScript counts a paragraph separator (U+2029) as a line's end, so the comment after one is on line 2.
+//@ ensures \result === true
+function spotParagraphSeparatorLine() {
+    const masked = maskText("a\u2029// b", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 2 && masked.ends[0] === 6 && masked.lines[0] === 2;
+}
+// pdd_spot: a TypeScript string holds a line separator, so the slashes after it, inside the string, are no comment.
+//@ ensures \result === 0
+function spotLineSeparatorInString() {
+    const masked = maskText("\"a\u2028// b\"", false, false);
+    return masked.starts.length;
+}
+// pdd_spot: C reads a line separator as no line's end, so the line comment runs on past it to the end of the text.
+//@ ensures \result === true
+function spotLineSeparatorInC() {
+    const masked = maskText("// a\u2028b", true, false);
+    return masked.starts.length === 1 && masked.ends[0] === 6 && masked.lines[0] === 1;
+}
+// pdd_spot: a line separator inside a block comment stays in the code, as a newline does, so the code's lines are the text's.
+//@ ensures \result === true
+function spotLineSeparatorKept() {
+    const text = "/* a\u2028b */";
+    const masked = maskText(text, false, false);
+    return masked.code.slice(4, 5) === text.slice(4, 5) && masked.uncommented.slice(4, 5) === text.slice(4, 5);
+}
+// pdd_spot: two slashes inside a string are no comment.
+//@ ensures \result === 0
+function spotSlashesInString() {
+    const masked = maskText("a = \"// b\";", false, false);
+    return masked.starts.length;
+}
+// pdd_spot: a TypeScript template runs on past a newline, so two slashes on its second line are no comment.
+//@ ensures \result === 0
+function spotSlashesInTemplate() {
+    const masked = maskText("`a\n// b`", false, false);
+    return masked.starts.length;
+}
+// pdd_spot: a C character literal of a double quote opens no string, so the comment after it is recorded.
+//@ ensures \result === true
+function spotQuoteInCharLiteral() {
+    const masked = maskText("c = '\"'; // x", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 9;
+}
+// pdd_spot: in C, a # after the spaces that open a line starts a preprocessor line, and two slashes on it are no comment.
+//@ ensures \result === 0
+function spotIndentedDirective() {
+    const masked = maskText("  # a // b", true, false);
+    return masked.starts.length;
+}
+// pdd_spot: in C, a # after code on its line opens nothing, so the line's comment is recorded.
+//@ ensures \result === true
+function spotHashMidLine() {
+    const masked = maskText("a # // b", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 4;
+}
+// pdd_spot: a C preprocessor line ends at its newline, so a comment on the next line is recorded.
+//@ ensures \result === true
+function spotDirectiveEndsAtNewline() {
+    const masked = maskText("# a // b\n// c", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 9;
+}
+// pdd_spot: a backslash before its newline continues a C preprocessor line, so two slashes on the next line are no comment.
+//@ ensures \result === 0
+function spotDirectiveContinued() {
+    const masked = maskText("# a \\\n// b", true, false);
+    return masked.starts.length;
+}
+// pdd_spot: in TypeScript a single quote opens a string, and two slashes inside it are no comment.
+//@ ensures \result === 0
+function spotSingleQuotedString() {
+    const masked = maskText("'// b'", false, false);
+    return masked.starts.length;
+}
+// pdd_spot: a C character literal of an escaped quote ends at its closing quote, so the comment after it is recorded.
+//@ ensures \result === true
+function spotEscapedCharLiteral() {
+    const masked = maskText("c = '\\''; // x", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 10;
+}
+// pdd_spot: in C a quote that closes no character literal opens nothing, so the comment after it is recorded.
+//@ ensures \result === true
+function spotLoneQuoteInC() {
+    const masked = maskText("x' // y", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 3;
+}
+// pdd_spot: a C# interpolated verbatim string ends at a quote after a backslash, so the comment after it is recorded.
+//@ ensures \result === true
+function spotInterpolatedVerbatim() {
+    const masked = maskText("$@\"a\\\" // b\"", true, true);
+    return masked.starts.length === 1 && masked.starts[0] === 7;
+}
+// pdd_spot: a C# raw string opened by four quotes runs past three to its closing four, so two slashes inside it are no comment.
+//@ ensures \result === 0
+function spotFourQuoteRaw() {
+    const masked = maskText("\"\"\"\" \"\"\" // \"\"\"\"", true, true);
+    return masked.starts.length;
+}
+// pdd_spot: a string not opened on a backtick ends at its line's newline, so a comment on the next line is recorded.
+//@ ensures \result === true
+function spotStringEndsAtNewline() {
+    const masked = maskText("\"a\n// b\"", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 3;
+}
+// pdd_spot: a block comment is blanked in the uncommented text, newlines aside, and in the code.
+//@ ensures \result === true
+function spotBlockBlankedInBoth() {
+    const masked = maskText("a /* b */ c", false, false);
+    return masked.uncommented === "a         c" && masked.code.slice(5, 6) === " ";
+}
+// pdd_spot: two slashes inside a block comment are no line comment.
+//@ ensures \result === 0
+function spotSlashesInBlock() {
+    const masked = maskText("/* // */ a", true, false);
+    return masked.starts.length;
+}
+// pdd_spot: a block comment ends at its first star and slash, so a line comment after it is recorded.
+//@ ensures \result === true
+function spotCommentAfterBlock() {
+    const masked = maskText("/* a */ // b", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 8;
+}
+// pdd_spot: in C, a line that opens with # is a preprocessor line, and two slashes on it are no comment.
+//@ ensures \result === 0
+function spotSlashesInDirective() {
+    const masked = maskText("# a // b", true, false);
+    return masked.starts.length;
+}
+// pdd_spot: in TypeScript, # opens nothing, so the same line's comment is recorded.
+//@ ensures \result === true
+function spotHashInTypeScript() {
+    const masked = maskText("# a // b", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 4;
+}
+// pdd_spot: a C# verbatim string ends at a quote after a backslash, so the comment after it is recorded.
+//@ ensures \result === true
+function spotVerbatimBackslash() {
+    const masked = maskText("s = @\"a\\\" // b\";", true, true);
+    return masked.starts.length === 1 && masked.starts[0] === 10;
+}
+// pdd_spot: in C the same backslash escapes the quote, and the slashes stay inside the string.
+//@ ensures \result === 0
+function spotEscapedQuoteInC() {
+    const masked = maskText("s = @\"a\\\" // b\";", true, false);
+    return masked.starts.length;
+}
+// pdd_spot: two quotes inside a C# verbatim string are one quote, and the string runs on past them.
+//@ ensures \result === 0
+function spotVerbatimDoubledQuote() {
+    const masked = maskText("@\"a\"\"// b\"", true, true);
+    return masked.starts.length;
+}
+// pdd_spot: a C# raw string runs to its closing three quotes, past a lone quote, so two slashes inside it are no comment.
+//@ ensures \result === 0
+function spotSlashesInRawString() {
+    const masked = maskText("\"\"\" \" // \"\"\"", true, true);
+    return masked.starts.length;
+}
+// pdd_spot: C has no raw strings: the lone quote closes a string, and the slashes after it open a comment.
+//@ ensures \result === true
+function spotNoRawStringInC() {
+    const masked = maskText("\"\"\" \" // \"\"\"", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 6;
+}
+/** The characters JavaScript's `\\s` and `trim` count as white space, as site-rules.ts's spaceChars lists them. */
+function whiteChars() {
+    return " \t\n\r\u000b\u000c\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+}
+/** Whether `c` is one character JavaScript's `\\s` and `trim` count as white space. */
+function isWhite(c) {
+    // Note: the rule itself, so the attribute scan's proof can read it.
+    //@ ensures \result === isWhite(c)
+    //@ ensures \result <==> (c.length === 1 && whiteChars().indexOf(c) >= 0)
+    return c.length === 1 && whiteChars().indexOf(c) >= 0;
+}
+/**
+ * A rule: from `k` on, for each line of C# `code` (comments and literals blanked) that ends at a newline or at the end
+ * of the code, whether it holds code and every character of code on it lies in an attribute list: a `[...]`, brackets
+ * nested, that opens after only spaces and tabs on its line, or after such a list and white space. The scan at `k` is
+ * in `state` (0 with only spaces and tabs before it on its line, 1 inside a list `depth` brackets deep, 2 past a list
+ * with only white space since, 3 past other code); `sawCode` and `allInside` say whether the line's characters before
+ * `k` hold code, and whether all of it lies in lists.
+ */
+function attributeLinesRule(code, k, state, depth, sawCode, allInside) {
+    //@ type k nat
+    //@ decreases code.length + 1 - k
+    if (k > code.length)
+        return [];
+    const c = code.slice(k, k + 1);
+    if (k === code.length)
+        return [sawCode ? allInside : false];
+    if (c === "\n")
+        return [sawCode ? allInside : false].concat(attributeLinesRule(code, k + 1, state === 1 ? 1 : 0, depth, false, true));
+    const white = isWhite(c);
+    if (state === 1)
+        return attributeLinesRule(code, k + 1, c === "]" && depth - 1 === 0 ? 2 : 1, c === "[" ? depth + 1 : c === "]" ? depth - 1 : depth, sawCode || !white, allInside);
+    if (state !== 3 && c === "[")
+        return attributeLinesRule(code, k + 1, 1, 1, true, allInside);
+    if ((state === 0 && (c === " " || c === "\t")) || (state === 2 && white))
+        return attributeLinesRule(code, k + 1, state, depth, sawCode || !white, allInside && white);
+    return attributeLinesRule(code, k + 1, 3, depth, sawCode || !white, allInside && white);
+}
+/**
+ * Whether each line of C# `code` (comments and literals blanked) holds code and every character of code on it lies in
+ * an attribute list, read in one pass that holds no flag a character.
+ */
+function attributeLineFlags(code) {
+    //@ type k nat
+    // A line is an attribute line exactly when it holds code and every character of code on it lies in a list opened after only spaces and tabs on its line, or after such a list and white space
+    //@ ensures \result.length === attributeLinesRule(code, 0, 0, 0, false, true).length
+    //@ ensures forall(i: nat, i < \result.length ==> \result[i] === attributeLinesRule(code, 0, 0, 0, false, true)[i])
+    const only = [];
+    let state = 0;
+    let depth = 0;
+    let sawCode = false;
+    let allInside = true;
+    let k = 0;
+    while (k <= code.length) {
+        //@ invariant k <= code.length + 1
+        //@ invariant only.length + attributeLinesRule(code, k, state, depth, sawCode, allInside).length === attributeLinesRule(code, 0, 0, 0, false, true).length
+        //@ invariant forall(i: nat, i < only.length ==> only[i] === attributeLinesRule(code, 0, 0, 0, false, true)[i])
+        //@ invariant forall(i: nat, i < attributeLinesRule(code, k, state, depth, sawCode, allInside).length ==> attributeLinesRule(code, k, state, depth, sawCode, allInside)[i] === attributeLinesRule(code, 0, 0, 0, false, true)[only.length + i])
+        //@ decreases code.length + 1 - k
+        const c = code.slice(k, k + 1);
+        if (k === code.length) {
+            only.push(sawCode ? allInside : false);
+        }
+        else if (c === "\n") {
+            only.push(sawCode ? allInside : false);
+            if (state !== 1)
+                state = 0;
+            sawCode = false;
+            allInside = true;
+        }
+        else {
+            const white = isWhite(c);
+            if (state === 1) {
+                sawCode = sawCode || !white;
+                if (c === "[")
+                    depth = depth + 1;
+                else if (c === "]") {
+                    depth = depth - 1;
+                    if (depth === 0)
+                        state = 2;
+                }
+            }
+            else if (state !== 3 && c === "[") {
+                sawCode = true;
+                state = 1;
+                depth = 1;
+            }
+            else if ((state === 0 && (c === " " || c === "\t")) || (state === 2 && white)) {
+                sawCode = sawCode || !white;
+                allInside = allInside && white;
+            }
+            else {
+                sawCode = sawCode || !white;
+                allInside = allInside && white;
+                state = 3;
+            }
+        }
+        k = k + 1;
+    }
+    return only;
+}
+// pdd_spot: a character literal of a hexadecimal escape runs past both its digits to its closing quote.
+//@ ensures \result === 6
+function spotHexEscapeLiteral() {
+    return charLiteralRule("'\\x41'", 0);
+}
+// pdd_spot: a character literal of an octal escape runs past its three digits to its closing quote.
+//@ ensures \result === 6
+function spotOctalEscapeLiteral() {
+    return charLiteralRule("'\\101'", 0);
+}
+// pdd_spot: an octal escape takes at most three digits, so a fourth before the quote makes no character literal.
+//@ ensures \result === 0
+function spotFourOctalDigits() {
+    return charLiteralRule("'\\1012'", 0);
+}
+// pdd_spot: a bracket after code on its line opens no attribute list, so the line is no attribute line.
+//@ ensures \result === true
+function spotBracketAfterCode() {
+    const only = attributeLineFlags("x[0]");
+    return only.length === 1 && only[0] === false;
+}
+// pdd_spot: a second attribute list right after the first one, on the line where it closes, is a list too.
+//@ ensures \result === true
+function spotSecondAttributeList() {
+    const only = attributeLineFlags("[A][B]");
+    return only.length === 1 && only[0] === true;
+}
+// pdd_spot: a line of only an attribute list is an attribute line, and the line of code after it isn't.
+//@ ensures \result === true
+function spotAttributeLine() {
+    const only = attributeLineFlags("[A]\nx");
+    return only.length === 2 && only[0] === true && only[1] === false;
+}
+// pdd_spot: a list after another and a space on the line where the first closes is a list too.
+//@ ensures \result === true
+function spotSpaceBeforeSecondList() {
+    const only = attributeLineFlags("[A] [B]");
+    return only.length === 1 && only[0] === true;
+}
+// pdd_spot: a nested list runs on past a newline through its last closing bracket, so both its lines are attribute lines.
+//@ ensures \result === true
+function spotNestedListSpansNewline() {
+    const only = attributeLineFlags("[[\n]]");
+    return only.length === 2 && only[0] === true && only[1] === true;
+}
+// pdd_spot: a line with a list and ordinary code after it is no attribute line.
+//@ ensures \result === true
+function spotMixedLine() {
+    const only = attributeLineFlags("[A] x");
+    return only.length === 1 && only[0] === false;
+}
+// pdd_spot: a first list must follow only spaces and tabs, so one after a no-break space is no list and the line is no attribute line.
+//@ ensures \result === true
+function spotListAfterNoBreakSpace() {
+    const only = attributeLineFlags("\u00a0[A]");
+    return only.length === 1 && only[0] === false;
+}
+// pdd_spot: white space past the last list, a no-break space among it, leaves the line an attribute line.
+//@ ensures \result === true
+function spotWhiteAfterList() {
+    const only = attributeLineFlags("[A]\u00a0 ");
+    return only.length === 1 && only[0] === true;
+}
+return { isHexDigit, isOctalDigit, digitsRule, findRule, isLineBreak, lineEndRule, directiveEndRule, quoteRunRule, quotesFromRule, verbatimEndRule, closeQuoteRule, newlinesBefore, charLiteralRule, opensVerbatim, tokenKindRule, spanRule, lineCommentsRule, uncommentedRule, findFrom, lineEnd, directiveEnd, quoteRun, findQuotes, verbatimEnd, quoteEnd, token, maskText, spotMaskKeepsLength, spotUncommentedKeepsLength, spotNewlineKept, spotNewlineKeptUncommented, spotCommentEndsAtLine, spotCommentOnSecondLine, spotSingleHexEscape, spotUnicodeEscape, spotSimpleEscape, spotLineSeparatorEndsComment, spotParagraphSeparatorLine, spotLineSeparatorInString, spotLineSeparatorInC, spotLineSeparatorKept, spotSlashesInString, spotSlashesInTemplate, spotQuoteInCharLiteral, spotIndentedDirective, spotHashMidLine, spotDirectiveEndsAtNewline, spotDirectiveContinued, spotSingleQuotedString, spotEscapedCharLiteral, spotLoneQuoteInC, spotInterpolatedVerbatim, spotFourQuoteRaw, spotStringEndsAtNewline, spotBlockBlankedInBoth, spotSlashesInBlock, spotCommentAfterBlock, spotSlashesInDirective, spotHashInTypeScript, spotVerbatimBackslash, spotEscapedQuoteInC, spotVerbatimDoubledQuote, spotSlashesInRawString, spotNoRawStringInC, whiteChars, isWhite, attributeLinesRule, attributeLineFlags, spotHexEscapeLiteral, spotOctalEscapeLiteral, spotFourOctalDigits, spotBracketAfterCode, spotSecondAttributeList, spotAttributeLine, spotSpaceBeforeSecondList, spotNestedListSpansNewline, spotMixedLine, spotListAfterNoBreakSpace, spotWhiteAfterList };
 })();
 
 // backends/trust-kit/site-rules.ts
@@ -1368,169 +2307,23 @@ const module_backends_trust_kit_sites = (() => {
  * trust gate carries it.
  */
 const { shownPath } = module_workflows_lib_repository_paths;
-const { blankedText, maskC } = module_backends_trust_kit_c_comments;
-const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
+const { maskC } = module_backends_trust_kit_c_comments;
+const { attributeLineFlags, maskText } = module_backends_trust_kit_trust_mask_rules;
+const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
 /** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
 const writtenText = (source) => source.lines.map((line, index) => line + source.ends[index]).join("");
-/** Whether `char` ends a line in `language` once the text is read with \r\n and \r as \n: TypeScript ends one at U+2028 and U+2029 too. */
-const isLineBreak = (char, language) => char === "\n" || (language === "typescript" && (char === "\u2028" || char === "\u2029"));
-/** A C# character literal: one character or escape sequence between quotes. */
-const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
 function maskSource(text, language) {
     if (language === "c")
         return maskC(text);
-    // A byte a character marks what each masked text blanks, 1 the code and 2 the uncommented text, and the texts are
-    // built from runs of it at the end, as the C reading builds them: no array element or string is held a character.
-    const blanks = new Uint8Array(text.length);
-    const comments = [];
-    const blank = (from, to, comment = false) => {
-        for (let index = from; index < to; index++)
-            if (!isLineBreak(text[index], language))
-                blanks[index] |= comment ? 3 : 1;
-    };
-    let line = 1;
-    const count = (from, to) => {
-        for (let index = from; index < to; index++)
-            if (isLineBreak(text[index], language))
-                line++;
-    };
-    let at = 0;
-    let lineStart = true;
-    while (at < text.length) {
-        const char = text[at];
-        const next = text[at + 1];
-        if (isLineBreak(char, language)) {
-            line++;
-            at++;
-            lineStart = true;
-            continue;
-        }
-        if (lineStart && /[ \t]/.test(char)) {
-            at++;
-            continue;
-        }
-        const startOfLine = lineStart;
-        lineStart = false;
-        let end;
-        if (char === "/" && next === "/") {
-            end = at;
-            while (end < text.length && !isLineBreak(text[end], language))
-                end++;
-            comments.push({ line, text: text.slice(at, end) });
-            blank(at, end, true);
-        }
-        else if (char === "/" && next === "*") {
-            const close = text.indexOf("*/", at + 2);
-            end = close < 0 ? text.length : close + 2;
-            blank(at, end, true);
-        }
-        else if (language === "csharp" && startOfLine && char === "#") {
-            // A preprocessor line, with its backslash continuations: none of it is code the gates read.
-            end = at;
-            while (end < text.length && !(text[end] === "\n" && text[end - 1] !== "\\" && !(text[end - 1] === "\r" && text[end - 2] === "\\")))
-                end++;
-            blank(at, end);
-        }
-        else if (language === "csharp" && text.startsWith("\"\"\"", at)) {
-            let quotes = 0;
-            while (text[at + quotes] === "\"")
-                quotes++;
-            const close = text.indexOf("\"".repeat(quotes), at + quotes);
-            end = close < 0 ? text.length : close + quotes;
-            blank(at + 1, end - 1);
-        }
-        else if (language === "csharp" && (char === "@" || char === "$") && /^[@$]{1,2}"/.test(text.slice(at, at + 3)) && text.slice(at, at + 3).includes("@")) {
-            const open = text.indexOf("\"", at);
-            end = open + 1;
-            while (end < text.length && !(text[end] === "\"" && text[end + 1] !== "\""))
-                end += text[end] === "\"" ? 2 : 1;
-            end = Math.min(end + 1, text.length);
-            blank(open + 1, end - 1);
-        }
-        else if (char === "\"" || (language === "typescript" && (char === "'" || char === "`"))) {
-            end = quotedEnd(text, at, char);
-            blank(at + 1, end - 1);
-        }
-        else if (char === "'" && charLiteral.test(text.slice(at, at + 16))) {
-            // In C#, a quote opens a literal only when one closes it a character or an escape later.
-            end = at + charLiteral.exec(text.slice(at, at + 16))[0].length;
-            blank(at + 1, end - 1);
-        }
-        else {
-            at++;
-            continue;
-        }
-        count(at, end);
-        if (text[end - 1] === "\n")
-            lineStart = true;
-        at = end;
-    }
-    return { code: blankedText(text, blanks, 1), uncommented: blankedText(text, blanks, 2), comments };
+    const masked = maskText(text, language !== "typescript", language === "csharp");
+    const comments = masked.starts.map((start, index) => ({ line: masked.lines[index], text: text.slice(start, masked.ends[index]) }));
+    return { code: masked.code, uncommented: masked.uncommented, comments };
 }
 /** The 1-based lines of C# `code` on which every character of code belongs to an attribute list, `[...]` opening a line. */
 function attributeOnlyLines(code) {
-    const inside = new Uint8Array(code.length);
-    let index = 0;
-    while (index < code.length) {
-        const lineStart = index;
-        while (index < code.length && (code[index] === " " || code[index] === "\t"))
-            index++;
-        if (code[index] === "[") {
-            let depth = 0;
-            let end = index;
-            for (; end < code.length; end++) {
-                if (code[end] === "[")
-                    depth++;
-                else if (code[end] === "]" && --depth === 0)
-                    break;
-            }
-            inside.fill(1, index, end + 1);
-            // Further lists on the same line, `[A] [B]`, are attributes too.
-            index = end + 1;
-            while (index < code.length && code[index] !== "\n") {
-                if (code[index] === "[") {
-                    let nested = 0;
-                    let close = index;
-                    for (; close < code.length; close++) {
-                        if (code[close] === "[")
-                            nested++;
-                        else if (code[close] === "]" && --nested === 0)
-                            break;
-                    }
-                    inside.fill(1, index, close + 1);
-                    index = close + 1;
-                }
-                else if (/\s/.test(code[index]))
-                    index++;
-                else
-                    break;
-            }
-        }
-        const newline = code.indexOf("\n", index);
-        index = newline < 0 ? code.length : newline + 1;
-        if (index <= lineStart)
-            index = lineStart + 1;
-    }
-    const only = new Set();
-    let line = 1;
-    let sawCode = false;
-    let allInside = true;
-    for (let at = 0; at <= code.length; at++) {
-        if (at === code.length || code[at] === "\n") {
-            if (sawCode && allInside)
-                only.add(line);
-            line++;
-            sawCode = false;
-            allInside = true;
-        }
-        else if (!/\s/.test(code[at])) {
-            sawCode = true;
-            if (!inside[at])
-                allInside = false;
-        }
-    }
-    return only;
+    const only = attributeLineFlags(code);
+    return new Set(only.flatMap((flag, index) => flag ? [index + 1] : []));
 }
 function readSourceText(path, text, language) {
     // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
@@ -2223,7 +3016,7 @@ function spotLeanProgram() {
 function spotLeanSysroot() {
     return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[5].value;
 }
-return { leanOverrides, replacedName, keptVariables, pathIndex, pinnedSettings, toolchainParts, isDigit, digitsEndOf, releaseNumberOf, toolchainTag, spotKeepsOtherVariable, spotDropsOverride, spotDropsToolchainVariable, spotDropsPath, spotKeepsLongerName, spotPathFirstOnWindows, spotPathAloneWhenEmpty, spotPathKeepsSpelling, spotNamesPinnedToolchain, spotOverrideLeanOff, spotElanEmpty, spotFirstPath, spotNoPath, spotBareRelease, spotReleaseCandidate, spotTaggedRelease, spotTwoParts, spotRcWithoutNumber, spotChannel, spotDatedNightly, spotPathFirstOnPosix, spotElanHome, spotLeanProgram, spotLeanSysroot };
+return { leanOverrides, replacedName, keptVariables, pathIndex, pinnedSettings, toolchainParts, isDigit, isReleaseNumber, digitsEndOf, releaseNumberOf, toolchainTag, spotKeepsOtherVariable, spotDropsOverride, spotDropsToolchainVariable, spotDropsPath, spotKeepsLongerName, spotPathFirstOnWindows, spotPathAloneWhenEmpty, spotPathKeepsSpelling, spotNamesPinnedToolchain, spotOverrideLeanOff, spotElanEmpty, spotFirstPath, spotNoPath, spotBareRelease, spotReleaseCandidate, spotTaggedRelease, spotTwoParts, spotRcWithoutNumber, spotChannel, spotDatedNightly, spotPathFirstOnPosix, spotElanHome, spotLeanProgram, spotLeanSysroot };
 })();
 
 // backends/lean-kit/elan.ts
@@ -2232,6 +3025,7 @@ const { buildGuardLine, systemLine, systemProgramLine } = module_backends_system
 const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { elanPin, elanToolchainFolder, leanToolchainPin } = module_backends_lean_kit_pins;
 const { keptVariables, leanOverrides, pathIndex, pinnedSettings } = module_backends_lean_kit_toolchain_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Each target elan and Lean may publish an archive for, with what `$system` (system.ts's systemLine) reads on the
  * machines it runs on, as `case` patterns: `uname -s` and `uname -m` joined by a dash, and `-musl` after them on a Linux
@@ -2510,15 +3304,147 @@ async function pinnedLeanEnvironment(dir, env = process.env) {
     if (named !== leanToolchainPin.toolchain) {
         const shown = file.replace(/[\x00-\x1f\x7f]/g, "");
         const says = toolchainName.test(named) ? `names ${named}, not ${leanToolchainPin.toolchain}` : `doesn't name ${leanToolchainPin.toolchain}`;
-        return { problem: `${shown} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
+        return { problem: `${printedPath(shown)} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
     }
     return pinnedLeanInstalled(env, process.platform);
 }
 return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
 })();
 
+// readers/lean-commands-rules.ts
+const module_readers_lean_commands_rules = (() => {
+/**
+ * Where each line of the reading of a Lean file's commands goes (readers/lean-commands.ts), given what the line holds:
+ * the order the reading prints its lines in decides which is the file's header, which are its commands, which is their
+ * count and which is the error Lean reported, and every other line that isn't blank is unread. lean-commands.ts reads
+ * each line's JSON and checks its shape; this file only places the lines, so LemmaScript proves it.
+ *
+ * A line's kind, as lean-commands.ts reads it: 0 for a line of nothing but blanks, 1 for one that isn't JSON, 2 for a
+ * header, 3 for a command, 4 for the count of commands, 5 for an error Lean reported, and 6 for any other JSON. Any
+ * other number is read as 6 is.
+ */
+/**
+ * Where the lines of kinds `kinds` go. The first header is the file's header, unless a command came before it; each
+ * command before the count is one of the file's commands; the first count is the count; and the first error is Lean's
+ * error. Each later error is an error too, and is left out: Lean's first one stops the reading. Every other line that
+ * isn't blank is unread: a line that isn't JSON or is no line the reading prints, a header after the header or after a
+ * command, and a command or a count after the count.
+ */
+function placeLines(kinds) {
+    // Each line but a blank one or a later error is the header, a command, the count, the error or unread; the header precedes the commands, they the count, each first of its kind.
+    //@ ensures \result.header === -1 || (0 <= \result.header && \result.header < kinds.length && kinds[\result.header] === 2)
+    //@ ensures \result.count === -1 || (0 <= \result.count && \result.count < kinds.length && kinds[\result.count] === 4)
+    //@ ensures \result.error === -1 || (0 <= \result.error && \result.error < kinds.length && kinds[\result.error] === 5)
+    //@ ensures forall(k: nat, k < \result.records.length ==> 0 <= \result.records[k] && \result.records[k] < kinds.length && kinds[\result.records[k]] === 3)
+    //@ ensures forall(k: nat, k < \result.unread.length ==> 0 <= \result.unread[k] && \result.unread[k] < kinds.length && kinds[\result.unread[k]] !== 0 && kinds[\result.unread[k]] !== 5)
+    //@ ensures forall(k: nat, k + 1 < \result.records.length ==> \result.records[k] < \result.records[k + 1])
+    //@ ensures forall(k: nat, k + 1 < \result.unread.length ==> \result.unread[k] < \result.unread[k + 1])
+    //@ ensures forall(k: nat, k < \result.records.length ==> \result.header < \result.records[k] && (\result.count === -1 || \result.records[k] < \result.count))
+    //@ ensures forall(k: nat, k < \result.unread.length ==> \result.unread[k] !== \result.header && \result.unread[k] !== \result.count)
+    //@ ensures forall(k: nat, k < \result.unread.length && kinds[\result.unread[k]] === 3 ==> 0 <= \result.count && \result.count < \result.unread[k])
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] !== 0 && kinds[p] !== 5 ==> p === \result.header || p === \result.count || exists(k: nat, k < \result.records.length && \result.records[k] === p) || exists(k: nat, k < \result.unread.length && \result.unread[k] === p))
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 3 && (\result.count === -1 || p < \result.count) ==> exists(k: nat, k < \result.records.length && \result.records[k] === p))
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 2 ==> (0 <= \result.header && \result.header <= p) || exists(k: nat, k < \result.records.length && \result.records[k] < p))
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 4 ==> 0 <= \result.count && \result.count <= p)
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 5 ==> 0 <= \result.error && \result.error <= p)
+    //@ type at nat
+    let header = -1;
+    let count = -1;
+    let error = -1;
+    const records = [];
+    const unread = [];
+    let at = 0;
+    while (at < kinds.length) {
+        //@ invariant 0 <= at && at <= kinds.length
+        //@ invariant header === -1 || (0 <= header && header < at && kinds[header] === 2)
+        //@ invariant count === -1 || (0 <= count && count < at && kinds[count] === 4)
+        //@ invariant error === -1 || (0 <= error && error < at && kinds[error] === 5)
+        //@ invariant forall(k: nat, k < records.length ==> 0 <= records[k] && records[k] < at && kinds[records[k]] === 3)
+        //@ invariant forall(k: nat, k < unread.length ==> 0 <= unread[k] && unread[k] < at && kinds[unread[k]] !== 0 && kinds[unread[k]] !== 5)
+        //@ invariant forall(k: nat, k + 1 < records.length ==> records[k] < records[k + 1])
+        //@ invariant forall(k: nat, k + 1 < unread.length ==> unread[k] < unread[k + 1])
+        //@ invariant forall(k: nat, k < records.length ==> header < records[k] && (count === -1 || records[k] < count))
+        //@ invariant forall(k: nat, k < unread.length ==> unread[k] !== header && unread[k] !== count)
+        //@ invariant forall(k: nat, k < unread.length && kinds[unread[k]] === 3 ==> 0 <= count && count < unread[k])
+        //@ invariant forall(p: nat, p < at && kinds[p] !== 0 && kinds[p] !== 5 ==> p === header || p === count || exists(k: nat, k < records.length && records[k] === p) || exists(k: nat, k < unread.length && unread[k] === p))
+        //@ invariant forall(p: nat, p < at && kinds[p] === 3 && (count === -1 || p < count) ==> exists(k: nat, k < records.length && records[k] === p))
+        //@ invariant forall(p: nat, p < at && kinds[p] === 2 ==> (0 <= header && header <= p) || exists(k: nat, k < records.length && records[k] < p))
+        //@ invariant forall(p: nat, p < at && kinds[p] === 4 ==> 0 <= count && count <= p)
+        //@ invariant forall(p: nat, p < at && kinds[p] === 5 ==> 0 <= error && error <= p)
+        //@ decreases kinds.length - at
+        const kind = kinds[at];
+        if (kind === 0) {
+            at = at + 1;
+        }
+        else if (kind === 2 && header < 0 && records.length === 0) {
+            header = at;
+            at = at + 1;
+        }
+        else if (kind === 3 && count < 0) {
+            records.push(at);
+            at = at + 1;
+        }
+        else if (kind === 4 && count < 0) {
+            count = at;
+            at = at + 1;
+        }
+        else if (kind === 5) {
+            if (error < 0) {
+                error = at;
+            }
+            at = at + 1;
+        }
+        else {
+            unread.push(at);
+            at = at + 1;
+        }
+    }
+    return { header, records, count, error, unread };
+}
+// pdd_spot: a header, two commands and their count are the header, the commands and the count, and nothing is unread.
+//@ ensures \result === true
+function spotWholeReading() {
+    const placed = placeLines([2, 3, 3, 4]);
+    return placed.header === 0 && placed.records.length === 2 && placed.records[0] === 1 && placed.records[1] === 2
+        && placed.count === 3 && placed.error === -1 && placed.unread.length === 0;
+}
+// pdd_spot: a blank line is in no place, and unread neither.
+//@ ensures \result === true
+function spotBlankLeftOut() {
+    const placed = placeLines([0, 2, 0]);
+    return placed.header === 1 && placed.records.length === 0 && placed.count === -1 && placed.unread.length === 0;
+}
+// pdd_spot: a header after a command is unread, the file's header is none, and the command stays a command.
+//@ ensures \result === true
+function spotHeaderAfterCommandUnread() {
+    const placed = placeLines([3, 2]);
+    return placed.header === -1 && placed.records.length === 1 && placed.records[0] === 0 && placed.unread.length === 1
+        && placed.unread[0] === 1;
+}
+// pdd_spot: a command after the count is unread.
+//@ ensures \result === true
+function spotCommandAfterCountUnread() {
+    const placed = placeLines([3, 4, 3]);
+    return placed.records.length === 1 && placed.count === 1 && placed.unread.length === 1 && placed.unread[0] === 2;
+}
+// pdd_spot: Lean's first error is its error, a later one is left out, and neither is unread.
+//@ ensures \result === true
+function spotFirstErrorKept() {
+    const placed = placeLines([5, 5]);
+    return placed.error === 0 && placed.unread.length === 0;
+}
+// pdd_spot: a line that isn't JSON, and a JSON line that is none the reading prints, are unread.
+//@ ensures \result === true
+function spotStrangeLinesUnread() {
+    const placed = placeLines([1, 6, 9]);
+    return placed.unread.length === 3 && placed.unread[0] === 0 && placed.unread[1] === 1 && placed.unread[2] === 2;
+}
+return { placeLines, spotWholeReading, spotBlankLeftOut, spotHeaderAfterCommandUnread, spotCommandAfterCountUnread, spotFirstErrorKept, spotStrangeLinesUnread };
+})();
+
 // readers/lean-commands.ts
 const module_readers_lean_commands = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * A reader of what the LemmaScript trust account's reading of a Lean file, command by command, prints (`commandsProgram`,
  * run with `lean --run`): one JSON object a line. The first gives the file's header: the byte after its last token, each
@@ -2527,43 +3453,58 @@ const module_readers_lean_commands = (() => {
  * when the reading gives them), and the last counts the commands. In their place, a line can give the error Lean reported reading the file.
  * A range is a pair of UTF-8 byte offsets, of a source's first byte and of the byte after it. The reader reads its input
  * whole: a line that is none of these is returned as unread, on which the caller refuses rather than guess where a command
- * starts or ends.
+ * starts or ends. Which line is which, by their order, is lean-commands-rules.ts's to decide, as LemmaScript proves it.
  */
+const { placeLines } = module_readers_lean_commands_rules;
 const isRange = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isSafeInteger) && 0 <= value[0] && value[0] <= value[1];
 const isRenamed = (value) => typeof value === "object" && value !== null && typeof value.module === "string" && isRange(value.range);
 const isPart = (value) => typeof value === "object" && value !== null && typeof value.kind === "string" && isRange(value.range);
+/**
+ * What one line holds, by its JSON's shape alone: blanks (0), no JSON (1), a header (2), a command (3), the count (4),
+ * an error (5) or any other JSON (6). Where the line goes, by the lines before it, is lean-commands-rules.ts's to decide.
+ */
+function lineOf(line) {
+    if (line.trim() === "")
+        return { kind: 0, entry: {} };
+    let value;
+    try {
+        value = JSON.parse(line);
+    }
+    catch {
+        return { kind: 1, entry: {} };
+    }
+    const entry = (typeof value === "object" && value !== null ? value : {});
+    const keys = Object.keys(entry).sort().join(",");
+    if (keys === "added,header,renamed" && Number.isSafeInteger(entry.header) && entry.header >= 0 && Array.isArray(entry.renamed) && entry.renamed.every(isRenamed) && typeof entry.added === "boolean")
+        return { kind: 2, entry };
+    if ((keys === "parts" || keys === "args,parts") && Array.isArray(entry.parts) && entry.parts.length && entry.parts.every(isPart)
+        && (entry.args === undefined || Array.isArray(entry.args) && entry.args.every(arg => arg === null || isRange(arg))))
+        return { kind: 3, entry };
+    if (keys === "commands" && Number.isSafeInteger(entry.commands))
+        return { kind: 4, entry };
+    if (keys === "error" && typeof entry.error?.text === "string" && (entry.error.line === undefined || Number.isSafeInteger(entry.error.line)))
+        return { kind: 5, entry };
+    return { kind: 6, entry };
+}
 /** `stdout`, the reading's output, read whole. */
 function readLeanCommands(stdout) {
-    const read = { header: undefined, records: [], count: undefined, error: undefined, unread: [] };
-    for (const line of stdout.split("\n")) {
-        if (line.trim() === "")
-            continue;
-        let value;
-        try {
-            value = JSON.parse(line);
-        }
-        catch {
-            read.unread.push(line);
-            continue;
-        }
-        const entry = (typeof value === "object" && value !== null ? value : {});
-        const keys = Object.keys(entry).sort().join(",");
-        if (keys === "added,header,renamed" && Number.isSafeInteger(entry.header) && entry.header >= 0 && Array.isArray(entry.renamed) && entry.renamed.every(isRenamed) && typeof entry.added === "boolean" && read.header === undefined && !read.records.length) {
-            read.header = { end: entry.header, renamed: entry.renamed, added: entry.added };
-        }
-        else if ((keys === "parts" || keys === "args,parts") && Array.isArray(entry.parts) && entry.parts.length && entry.parts.every(isPart)
-            && (entry.args === undefined || Array.isArray(entry.args) && entry.args.every(arg => arg === null || isRange(arg))) && read.count === undefined) {
-            read.records.push({ parts: entry.parts, ...entry.args === undefined ? {} : { args: entry.args } });
-        }
-        else if (keys === "commands" && Number.isSafeInteger(entry.commands) && read.count === undefined)
-            read.count = entry.commands;
-        else if (keys === "error" && typeof entry.error?.text === "string" && (entry.error.line === undefined || Number.isSafeInteger(entry.error.line))) {
-            read.error ??= { line: entry.error.line, text: entry.error.text };
-        }
-        else
-            read.unread.push(line);
-    }
-    return read;
+    const texts = stdout.split("\n");
+    const lines = texts.map(lineOf);
+    const placed = placeLines(lines.map(line => line.kind));
+    const at = (index) => lines[index].entry;
+    const header = placed.header < 0 ? undefined : at(placed.header);
+    const error = placed.error < 0 ? undefined : at(placed.error).error;
+    return {
+        header: header === undefined ? undefined : { end: header.header, renamed: header.renamed, added: header.added },
+        records: placed.records.map(index => {
+            const { parts, args } = at(index);
+            return { parts: parts, ...args === undefined ? {} : { args: args } };
+        }),
+        count: placed.count < 0 ? undefined : at(placed.count).commands,
+        error: error === undefined ? undefined : { line: error.line, text: error.text },
+        // A line the reading can't place is Lean's own text, which a refusal quotes, so each control in it is written as \u{…}.
+        unread: placed.unread.map(index => printedText(texts[index])),
+    };
 }
 return { readLeanCommands };
 })();
@@ -2934,6 +3875,87 @@ function spotPosixEmpty() {
 return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWindowsFrom, windowsPathFolders, readPosixFrom, posixPathFolders, isSeparator, isDriveLetter, qualified, rooted, keptQualified, keptRooted, windowsAbsoluteFolders, posixAbsoluteFolders, plainFolder, quotedFolder, windowsText, windowsPathText, posixText, posixPathText, spotWindowsOrder, spotQuotedSemicolon, spotRelativeDropped, spotShareKept, spotFolderTrimmed, spotTrimmed, spotDriveSlash, spotDriveRelative, spotServerOnly, spotShareEmpty, spotPosixFolders, spotPosixTrailingColon, spotWindowsText, spotWindowsRoundTrip, spotPosixText, spotPosixRoundTrip, spotPosixOneFolder, spotPosixEmpty };
 })();
 
+// launch-args-rules.ts
+const module_launch_args_rules = (() => {
+/**
+ * How the door starts Git for Windows' sh with an `sh -c` script (`launchArgs` in program-launch.ts). The script goes
+ * to sh in its environment, and sh's own command line holds `-c`, `scriptFromVariable`, a script of pdd-kit's own, and
+ * then every argument that came after the script, each as it was given, in order. sh reads those arguments only as its
+ * positional parameters: none of them, a path read from the environment among them, is ever text sh runs as code.
+ */
+/**
+ * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
+ * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
+ * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
+ */
+const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
+/**
+ * Whether a start hands its script to sh in the environment: on Windows (`windows`), to the sh pdd-kit selects
+ * (`toSh`), with `-c` and a script as its first two arguments.
+ */
+function scriptViaVariable(windows, toSh, args) {
+    //@ ensures \result <==> (windows && toSh && args.length >= 2 && args[0] === "-c")
+    return windows && toSh && args.length >= 2 && args[0] === "-c";
+}
+/**
+ * The arguments sh starts with once its script is in the environment: `-c` and `scriptFromVariable` in place of `-c`
+ * and the script, and every argument after the script as it was, at the same place, so sh reads each as the same
+ * positional parameter the script would have read.
+ */
+function argsAfterScript(args) {
+    //@ type i nat
+    //@ requires args.length >= 2
+    //@ ensures \result.length === args.length
+    //@ ensures \result[0] === "-c" && \result[1] === scriptFromVariable
+    //@ ensures forall(k: nat, 2 <= k && k < args.length ==> \result[k] === args[k])
+    const out = ["-c", scriptFromVariable];
+    let i = 2;
+    while (i < args.length) {
+        //@ invariant 2 <= i && i <= args.length
+        //@ invariant out.length === i
+        //@ invariant out[0] === "-c" && out[1] === scriptFromVariable
+        //@ invariant forall(k: nat, 2 <= k && k < i ==> out[k] === args[k])
+        //@ decreases args.length - i
+        out.push(args[i]);
+        i = i + 1;
+    }
+    return out;
+}
+// pdd_spot: on Windows, to the sh pdd-kit selects, a script goes in the environment.
+//@ ensures \result === true
+function spotScriptViaVariable() {
+    return scriptViaVariable(true, true, ["-c", "echo \"$1\"", "C:\\x"]);
+}
+// pdd_spot: a start that isn't on Windows keeps its script on the command line.
+//@ ensures \result === false
+function spotKeptOffWindows() {
+    return scriptViaVariable(false, true, ["-c", "echo \"$1\"", "/x"]);
+}
+// pdd_spot: a start of another program keeps its arguments.
+//@ ensures \result === false
+function spotKeptForAnotherProgram() {
+    return scriptViaVariable(true, false, ["-c", "echo", "x"]);
+}
+// pdd_spot: an sh run with no -c script keeps its arguments.
+//@ ensures \result === false
+function spotKeptWithoutScript() {
+    return scriptViaVariable(true, true, ["-l", "x"]);
+}
+// pdd_spot: a path the script takes, shell syntax in its name, stays the first positional parameter, as given.
+//@ ensures \result === "C:\\Users\\x\\$(touch y);z"
+function spotPathStaysParameter() {
+    const args = argsAfterScript(["-c", "cd \"$1\"", "C:\\Users\\x\\$(touch y);z"]);
+    return args.length > 2 ? args[2] : "";
+}
+// pdd_spot: sh's own command line holds pdd-kit's script, never the one it is handed.
+//@ ensures \result === "set -- \"$PDD_KIT_SH_SCRIPT\" \"$0\" \"$@\"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c \"$@\""
+function spotOwnScriptOnly() {
+    const args = argsAfterScript(["-c", "rm -rf \"$1\"", "x"]);
+    return args.length > 1 ? args[1] : "";
+}
+return { scriptFromVariable, scriptViaVariable, argsAfterScript, spotScriptViaVariable, spotKeptOffWindows, spotKeptForAnotherProgram, spotKeptWithoutScript, spotPathStaysParameter, spotOwnScriptOnly };
+})();
+
 // backends/path-program.ts
 const module_backends_path_program = (() => {
 const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
@@ -3081,17 +4103,12 @@ return { windowsFolder };
 // program-launch.ts
 const module_program_launch = (() => {
 const { posixPathText, windowsPathText } = module_backends_path_folders;
+const { argsAfterScript, scriptViaVariable } = module_launch_args_rules;
 const { absolutePathFolders, pathName, programOnPath, qualified } = module_backends_path_program;
 const { shProgram } = module_backends_sh;
 const { windowsFolder } = module_backends_windows_folder;
 /** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
 const scriptVariable = "PDD_KIT_SH_SCRIPT";
-/**
- * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
- * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
- * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
- */
-const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
 /**
  * The arguments and environment a start gives `file`, the program the door starts. They are `args` and `env` as
  * given, except for an `sh -c` script on Windows when `file` is the sh pdd-kit runs its scripts in, the Git for Windows
@@ -3101,15 +4118,17 @@ const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT
  * winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash, so pulse-c's check, longer than that,
  * reached sh cut short. The script goes to sh in an environment variable instead, which Windows passes whole, as the
  * only variable of that name in any case, and sh runs `scriptFromVariable`. The script, and every program it runs, sees
- * the same environment, `$0` and arguments as anywhere else.
+ * the same environment, `$0` and arguments as anywhere else. Which starts move their script, and the arguments sh then
+ * gets, are the proved rules of launch-args-rules.ts, which holds `scriptFromVariable` too: every argument after the
+ * script reaches sh as the same positional parameter, never as text sh runs.
  */
 function launchArgs(file, args, env, platform = process.platform, exists) {
-    const script = args[1];
     const sh = platform === "win32" ? shProgram(platform, env, exists) : undefined;
-    if (sh === undefined || args[0] !== "-c" || script === undefined || win32.normalize(file).toLowerCase() !== win32.normalize(sh).toLowerCase())
+    const toSh = sh !== undefined && win32.normalize(file).toLowerCase() === win32.normalize(sh).toLowerCase();
+    if (!scriptViaVariable(platform === "win32", toSh, [...args]))
         return { args: [...args], env };
     const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
-    return { args: ["-c", scriptFromVariable, ...args.slice(2)], env: { ...Object.fromEntries(others), [scriptVariable]: script } };
+    return { args: argsAfterScript([...args]), env: { ...Object.fromEntries(others), [scriptVariable]: args[1] } };
 }
 /** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
 const notOnPath = (program) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
@@ -3348,6 +4367,80 @@ async function realPathWithin(folder, path) {
 return { leavesFolder, realPathWithin };
 })();
 
+// trust/ledger-record-rules.ts
+const module_trust_ledger_record_rules = (() => {
+/**
+ * `ledger` with the obligation `fact` recorded: something the account has to check, of its kind and key, enumerated
+ * from its source; and, when that source isn't one the ledger holds, `unknown`, the line refusing it.
+ */
+function withObligation(fact, ledger, unknown) {
+    // Recording an obligation adds it with the kind, key and source given, so only evidence of that kind and key covers it, and a refusal exactly when its source wasn't given
+    //@ ensures \result.obligations === ledger.obligations.concat([fact])
+    //@ ensures ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals
+    //@ ensures !ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals.concat([unknown])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const refusals = !ledger.sources.includes(fact.source) ? ledger.refusals.concat([unknown]) : ledger.refusals;
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations.concat([fact]), evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with evidence recorded: what the tools' own output shows was checked, of `fact`'s kind and key, seen at its where. */
+function withEvidence(fact, ledger) {
+    // Recording evidence adds it with the kind and key given and no source, so it covers only an obligation of that kind and key, whatever source the obligation came from
+    //@ ensures \result.evidence === ledger.evidence.concat([{ kind: fact.kind, key: fact.key, source: "", where: fact.where }])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const recorded = { kind: fact.kind, key: fact.key, source: "", where: fact.where };
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence.concat([recorded]), refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `name` recorded as a source the account was given: added at the end, unless the ledger holds it. */
+function withSource(name, ledger) {
+    // Recording a source adds it at the end only when the ledger doesn't hold it, so each source is recorded once
+    //@ ensures \result.sources.includes(name)
+    //@ ensures ledger.sources.includes(name) ==> \result === ledger
+    //@ ensures !ledger.sources.includes(name) ==> \result.sources === ledger.sources.concat([name])
+    //@ ensures \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    // Note: a ledger whose sources are each recorded once keeps them so.
+    //@ ensures forall(i: nat, forall(j: nat, i < j && j < ledger.sources.length ==> ledger.sources[i] !== ledger.sources[j])) ==> forall(i: nat, forall(j: nat, i < j && j < \result.sources.length ==> \result.sources[i] !== \result.sources[j]))
+    if (!ledger.sources.includes(name)) {
+        return { sources: ledger.sources.concat([name]), empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+    }
+    return ledger;
+}
+/**
+ * `ledger` with the source `name` declared to hold nothing to check, by its obligation source; and, when `name` isn't a
+ * source the ledger holds, `unknown`, the line refusing it.
+ */
+function withNothingToCheck(name, ledger, unknown) {
+    // Note: the declaration accounts for the source as ledger-rules' accountedFor reads it, and refuses a source the account wasn't given, as an obligation does.
+    //@ ensures \result.empty === ledger.empty.concat([name])
+    //@ ensures ledger.sources.includes(name) ==> \result.refusals === ledger.refusals
+    //@ ensures !ledger.sources.includes(name) ==> \result.refusals === ledger.refusals.concat([unknown])
+    //@ ensures \result.sources === ledger.sources && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const refusals = !ledger.sources.includes(name) ? ledger.refusals.concat([unknown]) : ledger.refusals;
+    return { sources: ledger.sources, empty: ledger.empty.concat([name]), obligations: ledger.obligations, evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a problem the account found, recorded as a refusal. */
+function withRefusal(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.refusals === ledger.refusals.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals.concat([line]), unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a tool record the account can't read, recorded as unread. */
+function withUnread(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.unread === ledger.unread.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.incomplete === ledger.incomplete
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread.concat([line]), incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a source the account couldn't read whole, recorded as incomplete. */
+function withIncomplete(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.incomplete === ledger.incomplete.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete.concat([line]) };
+}
+return { withObligation, withEvidence, withSource, withNothingToCheck, withRefusal, withUnread, withIncomplete };
+})();
+
 // trust/ledger-rules.ts
 const module_trust_ledger_rules = (() => {
 /**
@@ -3477,8 +4570,10 @@ const module_trust_ledger = (() => {
  * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
  * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
  * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
- * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ * ledger this module made can be judged. Each record goes through ledger-record-rules.ts, which says what it adds. It
+ * imports only those two rule files, so the committed trust gate can carry it.
  */
+const { withEvidence, withIncomplete, withNothingToCheck, withObligation, withRefusal, withSource, withUnread } = module_trust_ledger_record_rules;
 const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
 const { printedPath } = module_workflows_lib_printed_path;
 /** The last line of an account that holds, which the prove command and CI read. */
@@ -3513,6 +4608,8 @@ function displayed(entry) {
     }
     return shown;
 }
+/** The line refusing a source the account wasn't given, which an obligation or a declaration named. */
+const unknownLine = (name) => `UNKNOWN    ${name}: not a source the account was given`;
 /** The line for evidence that covers no obligation. */
 const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
 /** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
@@ -3520,10 +4617,10 @@ class TrustLedger {
     #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
     /**
      * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
-     * by its obligation source's word that it holds nothing to check.
+     * by its obligation source's word that it holds nothing to check. A name given again is recorded once.
      */
     source(name) {
-        this.#facts.sources.push(name);
+        this.#facts = withSource(name, this.#facts);
     }
     /**
      * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
@@ -3531,26 +4628,28 @@ class TrustLedger {
      * account wasn't given is a problem, and the line naming it comes back for the account to print.
      */
     obligation(from, kind, key, where) {
-        this.#facts.obligations.push({ kind, key, source: from, where });
-        return this.#unknown(from);
+        const line = unknownLine(from);
+        const known = this.#facts.sources.includes(from);
+        this.#facts = withObligation({ kind, key, source: from, where }, this.#facts, line);
+        return known ? undefined : line;
     }
     /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
     evidence(kind, key, where) {
-        this.#facts.evidence.push({ kind, key, source: "", where });
+        this.#facts = withEvidence({ kind, key, source: "", where }, this.#facts);
     }
     /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
     refusal(line) {
-        this.#facts.refusals.push(line);
+        this.#facts = withRefusal(line, this.#facts);
         return line;
     }
     /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
     unread(line) {
-        this.#facts.unread.push(line);
+        this.#facts = withUnread(line, this.#facts);
         return line;
     }
     /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
     incomplete(line) {
-        this.#facts.incomplete.push(line);
+        this.#facts = withIncomplete(line, this.#facts);
         return line;
     }
     /**
@@ -3579,12 +4678,10 @@ class TrustLedger {
      * wasn't given is a problem, and the line naming it comes back for the account to print.
      */
     nothingToCheck(name) {
-        this.#facts.empty.push(name);
-        return this.#unknown(name);
-    }
-    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
-    #unknown(name) {
-        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+        const line = unknownLine(name);
+        const known = this.#facts.sources.includes(name);
+        this.#facts = withNothingToCheck(name, this.#facts, line);
+        return known ? undefined : line;
     }
     /**
      * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
@@ -3618,14 +4715,82 @@ class TrustLedger {
 return { justifiedLine, TrustLedger };
 })();
 
+// backends/link-walk.ts
+const module_backends_link_walk = (() => {
+/**
+ * The one walk pdd-kit makes below a folder that a tool writes by path itself, before its own use there by path. It
+ * imports only Node's own modules and printed-path.ts, since the committed trust gates carry it.
+ */
+const { printedPath } = module_workflows_lib_printed_path;
+/**
+ * The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing: each part
+ * is read with `lstat`, synchronously, so a handler of the process's exit can ask too. It is a check before a use by
+ * path, for a folder a tool writes by path itself (Cargo's target, git's own folder, a TMPDIR), where folder handles
+ * would contain pdd-kit's writes and none of the tool's; changing the folder between the check and the use needs the
+ * right to write in it, which the person's own folder only they have.
+ */
+function linkBelow(from, path) {
+    // Each folder from `from` down to `path`, found by walking up from `path`: no part of the path is cut out by hand.
+    const chain = [];
+    for (let at = resolve(path); at !== resolve(from); at = dirname(at)) {
+        if (dirname(at) === at) {
+            throw new Error(`${printedPath(path)} isn't below ${printedPath(from)}, so no link on the way to it could be ruled out.`);
+        }
+        chain.unshift(at);
+    }
+    for (const at of chain) {
+        let found;
+        try {
+            found = lstatSync(at);
+        }
+        catch (error) {
+            // Only a part that isn't there ends the walk: nothing below it is there either. Any other failure, such as a
+            // folder that can't be read, rules nothing out, and stops the caller.
+            if (error.code === "ENOENT")
+                return undefined;
+            throw error;
+        }
+        if (found.isSymbolicLink())
+            return at;
+    }
+    return undefined;
+}
+return { linkBelow };
+})();
+
+// backends/new-file-rules.ts
+const module_backends_new_file_rules = (() => {
+/**
+ * How the error of the hard link that gives a new file its name reads (new-file.ts's writeNewFile): the name already
+ * taken, a volume that can't make hard links, or anything else, which the caller rethrows as it was. Each answer makes
+ * the call fail; none of them writes the file in place instead. `code` is Node's `error.code`, "" when it has none.
+ * scripts/image-unpack.mjs reads an unpacked file's link failure by the same six codes.
+ */
+/**
+ * What a failed hard link's error code says: "taken", "unsupported" or "other". EEXIST is a taken name. Six codes are a
+ * volume without hard links ("unsupported"): EPERM (Linux's FAT, vfat and exFAT), ENOTSUP and EOPNOTSUPP (macOS's FAT
+ * and exFAT, and a Linux filesystem without links), ENOSYS (no link call at all), EXDEV (`path` on another volume than
+ * the folder written in first), and EISDIR, which Node reports for Windows' ERROR_INVALID_FUNCTION on FAT and exFAT.
+ * Every other code is "other": a permission error (EACCES), a full volume (ENOSPC), a read-only one (EROFS), a code no
+ * one knows yet, or none. The caller rethrows those as they were.
+ */
+function linkFailure(code) {
+    // The link rule reads EEXIST as a taken name, six codes as a volume without hard links, and any other code, unknown ones and none included, as an error to rethrow
+    //@ ensures \result === "taken" <==> code === "EEXIST"
+    //@ ensures \result === "unsupported" <==> (code === "EPERM" || code === "ENOTSUP" || code === "EOPNOTSUPP" || code === "ENOSYS" || code === "EXDEV" || code === "EISDIR")
+    //@ ensures \result === "taken" || \result === "unsupported" || \result === "other"
+    if (code === "EEXIST")
+        return "taken";
+    if (code === "EPERM" || code === "ENOTSUP" || code === "EOPNOTSUPP" || code === "ENOSYS" || code === "EXDEV" || code === "EISDIR")
+        return "unsupported";
+    return "other";
+}
+return { linkFailure };
+})();
+
 // backends/new-file.ts
 const module_backends_new_file = (() => {
-/**
- * The errors of a hard link that a volume without them gives: EPERM (Linux's FAT), ENOTSUP and EOPNOTSUPP, ENOSYS,
- * EXDEV, and EISDIR, which Node reports for Windows' ERROR_INVALID_FUNCTION (FAT and exFAT). The image unpacker reads
- * them the same way.
- */
-const noHardLink = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EISDIR"]);
+const { linkFailure } = module_backends_new_file_rules;
 /**
  * Writes `data` as a new file named `path`, never through what already has that name. It writes the file first in a
  * folder of its own, made beside `path`, under a name no one can know before, and then gives it its name with a hard
@@ -3648,10 +4813,12 @@ async function writeNewFile(path, data) {
             await link(staged, path);
         }
         catch (error) {
-            const code = error.code;
-            if (code === "EEXIST")
+            // What the link's error says is new-file-rules.ts's rule; every answer fails the call, and none writes in place.
+            const code = error.code ?? "";
+            const failure = linkFailure(code);
+            if (failure === "taken")
                 throw new Error("something already has its name");
-            if (code !== undefined && noHardLink.has(code))
+            if (failure === "unsupported")
                 throw new Error(`its volume must support hard links, which pdd-kit makes the file with (${code})`);
             throw error;
         }
@@ -3729,10 +4896,11 @@ const { leavesFolder } = module_leaves_folder;
 const { realPathAsStored } = module_workflows_lib_repository_paths;
 const { toolsHome } = module_backends_tools_home;
 const { lscPin } = module_backends_lemmascript_pins;
+const { printedPath } = module_workflows_lib_printed_path;
 /** The folder pdd-kit installs the pinned lemmascript package in, as it lays out each tool: `lemmascript/<version>` in its tools folder. */
 const lscHome = (env = process.env) => join(toolsHome(env), "lemmascript", lscPin.version);
 /** Why lemmascript `version` in `folder` can't be run, as `lscPackage` and `lscPackageScript` both say it. */
-const lscMissing = (version, folder, why) => `lemmascript ${version} isn't installed as PDD Kit installs it in ${folder}: ${why}. Install it there with the command PDD Kit's LemmaScript knowledge prints`;
+const lscMissing = (version, folder, why) => `lemmascript ${version} isn't installed as PDD Kit installs it in ${printedPath(folder)}: ${why}. Install it there with the command PDD Kit's LemmaScript knowledge prints`;
 /** Whether `path` is below `folder`, both real paths, by the folder rule (`leavesFolder`): never the folder itself. */
 function inside(folder, path) {
     const rel = relative(folder, path);
@@ -3876,10 +5044,12 @@ const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_progr
 const { leavesFolder } = module_leaves_folder;
 const { TrustLedger } = module_trust_ledger;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
+const { linkBelow } = module_backends_link_walk;
 const { writeNewFile } = module_backends_new_file;
 const { leanBase, leanFile, leanModule } = module_backends_lemmascript_lean_modules;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
 const { lscPin } = module_backends_lemmascript_pins;
+const { printedTail } = module_workflows_lib_printed_path;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
     const file = commandProgram(argv[0], cwd, env ?? process.env);
@@ -4862,7 +6032,7 @@ async function lemmascriptTrust(options) {
         if (lsc === undefined)
             continue;
         const result = await run([process.execPath, lsc, "extract", file], root, env);
-        const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
+        const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${printedTail((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "))}`;
         if (typeof report === "string") {
             lines.push(ledger.incomplete(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes or proves can be read: ${report}`));
             continue;
@@ -4889,7 +6059,7 @@ async function lemmascriptTrust(options) {
             // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
             // the file's, so a file whose name is near the system's limit still has room for its copy.
             const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-            const unwritten = await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]).join("")).then(() => undefined, (error) => error.message);
+            const unwritten = scratchLink(root, copy, show) ?? await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]).join("")).then(() => undefined, (error) => error.message);
             if (unwritten !== undefined)
                 fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
             else
@@ -5023,7 +6193,7 @@ async function lemmascriptTrust(options) {
             const git = resolveProgram("git");
             const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
             if (listed.code !== 0)
-                fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
+                fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${printedTail(listed.stderr.trim().slice(0, 200))}`);
             for (const importer of listed.stdout.split("\0").filter(Boolean).map(path => resolve(root, path)).filter(path => !isTestFile(path) && !path.split(sep).includes("node_modules"))) {
                 const text = await readFile(importer, "utf8").catch(() => undefined);
                 if (text === undefined)
@@ -5061,7 +6231,7 @@ async function lemmascriptTrust(options) {
         const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
         const parsed = parseLeanAudit(audit.stdout, modules);
         if (audit.code !== 0)
-            failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
+            failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${printedTail((audit.stderr || "").trim().split("\n").slice(-3).join(" "))}`);
         for (const problem of parsed.problems)
             failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
         if (audit.code === 0 && !parsed.problems.length)
@@ -5269,7 +6439,7 @@ async function refuteSpots(options) {
     return { lines, outcome: verified ? "verified" : verdict.justified ? "refuted" : "unattributed" };
 }
 /** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
-const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
+const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, 300);
 /** The last lines a run printed, as one line of an account. */
 const tail = (result) => shown((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "));
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -5597,6 +6767,21 @@ function refuteCopy(source, skips, typescript) {
  * it: NOT REFUTED. A block whose every error is that marker, at that `fail`, means every attempt failed where the claim
  * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
+/**
+ * Why the gate can't write a scratch file at `path`, beside a file of the project at `root`: a symbolic link on the way
+ * to it below `root`, the name itself included, which would put the write where the link leads, or a part of the way
+ * that can't be read. The scratch files are written by path, by the gate and by lsc, so this is a check before that use:
+ * a link put there in between needs write access to the project's own folder.
+ */
+function scratchLink(root, path, show) {
+    try {
+        const link = linkBelow(root, path);
+        return link === undefined ? undefined : `${show(path)} is reached through the symbolic link ${show(link)}`;
+    }
+    catch (error) {
+        return error.message;
+    }
+}
 async function refuteCheck(options) {
     const { file, source, root, pkg, lean, lsc, run, env, show } = options;
     /** One block per refuted SPOT, however many //@ skip lines it carries. */
@@ -5620,6 +6805,12 @@ async function refuteCheck(options) {
     /** An import line with the test file's own modules named as the scratch copy's. */
     const mapped = (line) => /^import\s/.test(line) ? line.replace(ownModule, `«${stem}.$1»`) : line;
     try {
+        // lsc gen writes the .types.lean and .def.lean beside the copy by path itself, as the check writes the rest.
+        for (const path of Object.values(paths)) {
+            const linked = scratchLink(root, path, show);
+            if (linked !== undefined)
+                return whole(`its scratch files can't be written beside it: ${linked}`);
+        }
         if (Object.values(paths).some(path => existsSync(path)))
             return whole(`${show(paths.ts)} or a file named after it is already there`);
         const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)), options.typescript);
@@ -6220,6 +7411,7 @@ return { piecesFrom, splitPieces, withoutReturn, linesFrom, splitOutput, isJsSpa
 
 // readers/fstar.ts
 const module_readers_fstar = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The reader of what F* prints when it checks a file with `--message_format json`: each issue as the JSON line F* prints
  * for it, and each of F*'s own lines that say what it verified or how many errors it reported. Every other line is
@@ -6283,7 +7475,7 @@ function readFStarOutput(output) {
         else if (read.kind === "errors")
             records.push({ kind: "errors", count: read.count });
         else
-            unread.push(line);
+            unread.push(printedText(line));
     }
     return { records, unread };
 }
@@ -7378,7 +8570,7 @@ function spotUnicodeEscapeChar() {
 function spotBrokenUnicodeEscapeNoChar() {
     return fstarMarks("'\\u12z4'", { identStart: "10100101", identChar: "10111111", ctorStart: "00000000", white: "00000000", lineBreak: "00000000", math: "00000000", quant: "00000000", wide: "00000000" });
 }
-return { fstarMarks, spotNestedCommentMarks, spotStringHidesComment, spotLineCommentKeepsLineFeed, spotDotParenIsNoComment, spotUnclosedCommentToEnd, spotBinaryDigitsOnly, spotUnicodeEscapeChar, spotBrokenUnicodeEscapeNoChar };
+return { marksFrom, fstarMarks, spotNestedCommentMarks, spotStringHidesComment, spotLineCommentKeepsLineFeed, spotDotParenIsNoComment, spotUnclosedCommentToEnd, spotBinaryDigitsOnly, spotUnicodeEscapeChar, spotBrokenUnicodeEscapeNoChar };
 })();
 
 // backends/fstar-kit/fstar-scan-rules.ts
@@ -7996,6 +9188,7 @@ return { auditedFStarCommits, lex, blankFStar, namesOf, lineStarts };
 const module_backends_fstar_kit_report = (() => {
 const { readFStarOutput } = module_readers_fstar;
 const { describeReport } = module_readers_fstar_rules;
+const { printedPath, printedText } = module_workflows_lib_printed_path;
 const { lex, lineStarts, namesOf } = module_backends_fstar_kit_fstar_lexer;
 const { hasHiddenChar, isEscapeName, isFenceLine, isHarmlessOption, isIndentedLang, isSolverOverride, lineOf, optionNames } = module_backends_fstar_kit_fstar_scan_rules;
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
@@ -8023,13 +9216,14 @@ function readFStarMessages(output) {
  */
 function describeFStarOutput(output) {
     const read = readFStarOutput(output);
-    const verified = read.records.flatMap(record => record.kind === "verified" ? [{ name: record.module, iface: record.iface }] : []);
+    // F*'s module names, files and texts are its own output, which the report quotes, so each control in them is written as \u{…}.
+    const verified = read.records.flatMap(record => record.kind === "verified" ? [{ name: printedText(record.module), iface: record.iface }] : []);
     const issues = read.records.flatMap(record => record.kind === "issue" ? [issueFacts(record.issue)] : []);
     return describeReport(verified, issues, read.unread.length);
 }
 /** `issue` as the report's rules take it: a number and a file each with whether F* gave one. */
 const issueFacts = (issue) => ({
-    level: issue.level, numbered: issue.number !== undefined, number: issue.number ?? 0, fileKnown: issue.file !== undefined, file: issue.file ?? "", line: issue.line, text: issue.text,
+    level: issue.level, numbered: issue.number !== undefined, number: issue.number ?? 0, fileKnown: issue.file !== undefined, file: issue.file === undefined ? "" : printedPath(issue.file), line: issue.line, text: printedText(issue.text),
 });
 /**
  * The names whose every use is an escape hatch, in F* or Pulse: Prims' `admit`, `magic`, `unsafe_coerce` and `_assume`
@@ -8123,17 +9317,298 @@ function fstarEnvironmentNotes(env) {
 return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanMarks, scanFStarSource, fstarEnvironmentNotes };
 })();
 
+// readers/clang-ast-rules.ts
+const module_readers_clang_ast_rules = (() => {
+/**
+ * The decisions readers/clang-ast.ts makes while it reads clang's JSON AST, on plain values, proved with LemmaScript:
+ * which file and line each place clang printed is in, whether the tree's root and each node of it can be read, and
+ * whether a function declaration becomes a record, is left out, or is unread. JSON.parse, the walk of the tree, the
+ * shape checks of a place and a node, and the words of each unread line stay in clang-ast.ts.
+ */
+/** Whether any of the first `n` places printed a file. */
+//@ pure
+function fileBefore(places, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n < 1 || n > places.length)
+        return false;
+    if (places[n - 1].fileGiven)
+        return true;
+    return fileBefore(places, n - 1);
+}
+/** The file the last of the first `n` places that printed one printed, or "" when none did. */
+//@ pure
+function lastFile(places, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n < 1 || n > places.length)
+        return "";
+    if (places[n - 1].fileGiven)
+        return places[n - 1].file;
+    return lastFile(places, n - 1);
+}
+/** Whether any of the first `n` places printed a line. */
+//@ pure
+function lineBefore(places, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n < 1 || n > places.length)
+        return false;
+    if (places[n - 1].lineGiven)
+        return true;
+    return lineBefore(places, n - 1);
+}
+/** The line the last of the first `n` places that printed one printed, or 0 when none did. */
+//@ pure
+function lastLine(places, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n < 1 || n > places.length)
+        return 0;
+    if (places[n - 1].lineGiven)
+        return places[n - 1].line;
+    return lastLine(places, n - 1);
+}
+/**
+ * The places clang printed, `places`, in the order it printed them, each read from those before it: clang prints a
+ * place's file only when it differs from the place before it, and its line only when the file or the line does.
+ */
+function readPlaces(places) {
+    //@ type i nat
+    // Each place clang printed is in the file and on the line printed last at or before it, and one before any file or line is in no file
+    //@ ensures \result.length === places.length
+    //@ ensures forall(k: nat, k < places.length ==> \result[k].known === (fileBefore(places, k + 1) && lineBefore(places, k + 1)) && \result[k].offset === places[k].offset)
+    //@ ensures forall(k: nat, k < places.length ==> \result[k].file === lastFile(places, k + 1) && \result[k].line === lastLine(places, k + 1))
+    const read = [];
+    let file = "";
+    let fileKnown = false;
+    let line = 0;
+    let lineKnown = false;
+    let i = 0;
+    while (i < places.length) {
+        //@ invariant i <= places.length
+        //@ invariant read.length === i
+        //@ invariant fileKnown === fileBefore(places, i) && file === lastFile(places, i)
+        //@ invariant lineKnown === lineBefore(places, i) && line === lastLine(places, i)
+        //@ invariant forall(k: nat, k < i ==> read[k].known === (fileBefore(places, k + 1) && lineBefore(places, k + 1)) && read[k].offset === places[k].offset)
+        //@ invariant forall(k: nat, k < i ==> read[k].file === lastFile(places, k + 1) && read[k].line === lastLine(places, k + 1))
+        //@ decreases places.length - i
+        const place = places[i];
+        if (place.fileGiven) {
+            file = place.file;
+            fileKnown = true;
+        }
+        if (place.lineGiven) {
+            line = place.line;
+            lineKnown = true;
+        }
+        read.push({ known: fileKnown && lineKnown, file: file, line: line, offset: place.offset });
+        i = i + 1;
+    }
+    return read;
+}
+/**
+ * Whether the tree can be read at all: "not-a-translation-unit" when its root isn't a translation unit's
+ * (`translationUnit`), "no-declarations" when the translation unit doesn't list its declarations (`listed`), which clang
+ * prints even when there are none, so a tree without the list is cut short, and "read" otherwise.
+ */
+function rootVerdict(translationUnit, listed) {
+    // A tree is read only when its root is a translation unit that lists its declarations
+    //@ ensures \result === "read" <==> (translationUnit && listed)
+    //@ ensures \result === (!translationUnit ? "not-a-translation-unit" : !listed ? "no-declarations" : "read")
+    if (!translationUnit)
+        return "not-a-translation-unit";
+    if (!listed)
+        return "no-declarations";
+    return "read";
+}
+/**
+ * What becomes of a node of the tree: "not-a-node" when it isn't an object (`object`), "children-not-listed" when it
+ * has children (`childrenGiven`) that aren't a list (`childrenListed`), both unread, and "read" otherwise.
+ */
+function nodeVerdict(object, childrenGiven, childrenListed) {
+    // A node of the tree is read only when it is an object whose children, when it has any, are a list, and is unread otherwise
+    //@ ensures \result === "read" <==> (object && (!childrenGiven || childrenListed))
+    //@ ensures \result === (!object ? "not-a-node" : childrenGiven && !childrenListed ? "children-not-listed" : "read")
+    if (!object)
+        return "not-a-node";
+    if (childrenGiven && !childrenListed)
+        return "children-not-listed";
+    return "read";
+}
+/**
+ * What becomes of a function declaration: "left-out" for one clang made up itself (`implicit`), a builtin it declares;
+ * "record" for one with an id (`idText`), a name (`nameText`), an earlier declaration (`earlierGiven`) named as clang
+ * names one (`earlierText`) when it has one, and a start in a file (`started`); and otherwise the first reason it is
+ * unread: "no-id-or-name", "bad-earlier" or "no-start".
+ */
+function functionVerdict(implicit, idText, nameText, earlierGiven, earlierText, started) {
+    // A function clang made up is left out, and any other is a record exactly when it has an id, a name, an earlier declaration as clang names one, and a start, and is unread otherwise
+    //@ ensures \result === "left-out" <==> implicit
+    //@ ensures \result === "record" <==> (!implicit && idText && nameText && (!earlierGiven || earlierText) && started)
+    // Note: the exact verdict, with the first unread reason that holds.
+    //@ ensures \result === (implicit ? "left-out" : !(idText && nameText) ? "no-id-or-name" : earlierGiven && !earlierText ? "bad-earlier" : !started ? "no-start" : "record")
+    if (implicit)
+        return "left-out";
+    if (!idText || !nameText)
+        return "no-id-or-name";
+    if (earlierGiven && !earlierText)
+        return "bad-earlier";
+    if (!started)
+        return "no-start";
+    return "record";
+}
+// The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
+// tests module without those helpers, so a spot there couldn't build. clang-ast-rules.test.ts runs them in Node, and its
+// refuted spots claim a wrong answer from a spot's proved contract.
+/** Four places as clang prints them: a file and a line, then neither, then a line alone, then a file alone. */
+//@ pure
+function samplePlaces() {
+    // Note: the call is the function itself, which the spot functions rely on.
+    //@ ensures \result === samplePlaces()
+    return [
+        { fileGiven: true, file: "a.c", lineGiven: true, line: 3, offset: 10 },
+        { fileGiven: false, file: "", lineGiven: false, line: 0, offset: 20 },
+        { fileGiven: false, file: "", lineGiven: true, line: 5, offset: 30 },
+        { fileGiven: true, file: "b.h", lineGiven: false, line: 0, offset: 40 },
+    ];
+}
+// pdd_spot: the first place is on the line it printed.
+//@ ensures \result === 3
+function spotFirstLine() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[0].line;
+}
+// pdd_spot: a place that prints nothing keeps its own offset.
+//@ ensures \result === 20
+function spotSecondOffset() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[1].offset;
+}
+// pdd_spot: a place that prints a line alone keeps its own offset.
+//@ ensures \result === 30
+function spotThirdOffset() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[2].offset;
+}
+// pdd_spot: a place that prints no file is in the file printed before it.
+//@ ensures \result === "a.c"
+function spotCarriedFile() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return "";
+    return read[1].file;
+}
+// pdd_spot: a place that prints a line alone keeps the file and takes the line.
+//@ ensures \result === 5
+function spotCarriedLine() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[2].line;
+}
+// pdd_spot: a place that prints a new file alone keeps the line printed before it.
+//@ ensures \result === 5
+function spotNewFileKeepsLine() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[3].line;
+}
+// pdd_spot: a place keeps its own offset.
+//@ ensures \result === 40
+function spotOwnOffset() {
+    const read = readPlaces(samplePlaces());
+    if (read.length !== 4)
+        return 0;
+    return read[3].offset;
+}
+// pdd_spot: a place before any file is in no file.
+//@ ensures \result === false
+function spotNoFileYet() {
+    const read = readPlaces([{ fileGiven: false, file: "", lineGiven: true, line: 1, offset: 0 }]);
+    if (read.length !== 1)
+        return true;
+    return read[0].known;
+}
+// pdd_spot: a translation unit that lists its declarations is read.
+//@ ensures \result === "read"
+function spotRootRead() {
+    return rootVerdict(true, true);
+}
+// pdd_spot: a root that isn't a translation unit is unread.
+//@ ensures \result === "not-a-translation-unit"
+function spotRootNotTranslationUnit() {
+    return rootVerdict(false, true);
+}
+// pdd_spot: a translation unit with no list of declarations is cut short.
+//@ ensures \result === "no-declarations"
+function spotRootCutShort() {
+    return rootVerdict(true, false);
+}
+// pdd_spot: an object node with no children is read.
+//@ ensures \result === "read"
+function spotNodeRead() {
+    return nodeVerdict(true, false, false);
+}
+// pdd_spot: a node that isn't an object is unread.
+//@ ensures \result === "not-a-node"
+function spotNodeNotObject() {
+    return nodeVerdict(false, false, false);
+}
+// pdd_spot: a node whose children aren't a list is unread.
+//@ ensures \result === "children-not-listed"
+function spotNodeChildrenNotListed() {
+    return nodeVerdict(true, true, false);
+}
+// pdd_spot: a function with an id, a name, an earlier declaration and a start is a record.
+//@ ensures \result === "record"
+function spotFunctionRecord() {
+    return functionVerdict(false, true, true, true, true, true);
+}
+// pdd_spot: a first declaration with no earlier one is a record.
+//@ ensures \result === "record"
+function spotFirstDeclaration() {
+    return functionVerdict(false, true, true, false, false, true);
+}
+// pdd_spot: a builtin clang declares itself is left out, whatever else it lacks.
+//@ ensures \result === "left-out"
+function spotImplicitLeftOut() {
+    return functionVerdict(true, false, false, true, false, false);
+}
+// pdd_spot: a function with no name is unread.
+//@ ensures \result === "no-id-or-name"
+function spotNoName() {
+    return functionVerdict(false, true, false, false, false, true);
+}
+// pdd_spot: an earlier declaration named in no way clang does is unread.
+//@ ensures \result === "bad-earlier"
+function spotBadEarlier() {
+    return functionVerdict(false, true, true, true, false, true);
+}
+// pdd_spot: a function with an earlier declaration but no start in a file is unread for its start.
+//@ ensures \result === "no-start"
+function spotEarlierNoStart() {
+    return functionVerdict(false, true, true, true, true, false);
+}
+// pdd_spot: a function that starts at no place in a file is unread.
+//@ ensures \result === "no-start"
+function spotNoStart() {
+    return functionVerdict(false, true, true, false, false, false);
+}
+return { fileBefore, lastFile, lineBefore, lastLine, readPlaces, rootVerdict, nodeVerdict, functionVerdict, samplePlaces, spotFirstLine, spotSecondOffset, spotThirdOffset, spotCarriedFile, spotCarriedLine, spotNewFileKeepsLine, spotOwnOffset, spotNoFileYet, spotRootRead, spotRootNotTranslationUnit, spotRootCutShort, spotNodeRead, spotNodeNotObject, spotNodeChildrenNotListed, spotFunctionRecord, spotFirstDeclaration, spotImplicitLeftOut, spotNoName, spotBadEarlier, spotEarlierNoStart, spotNoStart };
+})();
+
 // readers/clang-ast.ts
 const module_readers_clang_ast = (() => {
-/**
- * A reader of the AST clang prints with `-Xclang -ast-dump=json` (LLVM 20's JSONNodeDumper): every function declaration
- * it holds, with where clang places it, its earlier declaration, its storage class, its body and its annotate
- * attributes. It reads the AST whole: a declaration it can't read is unread, for the caller to refuse on, never left out.
- *
- * clang prints a place's file only when it differs from the place printed before it, and its line only when the file or
- * the line does, so each place is read in the order clang printed it, from the places before it. A place a macro made
- * holds two: where its text is spelled and where the macro was expanded.
- */
+const { functionVerdict, nodeVerdict, readPlaces, rootVerdict } = module_readers_clang_ast_rules;
+const { printedText } = module_workflows_lib_printed_path;
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 /** Whether `value` is a place as clang prints one: a byte offset, a column and a token's length. */
 const isPlace = (value) => typeof value.offset === "number" && typeof value.col === "number" && typeof value.tokLen === "number";
@@ -8155,20 +9630,20 @@ function readClangAst(json) {
         root = JSON.parse(json);
     }
     catch (error) {
-        return { records: [], unread: [`it isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+        return { records: [], unread: [`it isn't JSON: ${printedText(error instanceof Error ? error.message : String(error))}`] };
     }
-    if (!isObject(root) || root.kind !== "TranslationUnitDecl")
+    const rooted = rootVerdict(isObject(root) && root.kind === "TranslationUnitDecl", isObject(root) && Array.isArray(root.inner));
+    if (rooted === "not-a-translation-unit")
         return { records: [], unread: ["it isn't a translation unit's AST"] };
     // clang prints the list of a translation unit's declarations even when it holds none: a tree without it is cut short.
-    if (!Array.isArray(root.inner))
+    if (rooted === "no-declarations")
         return { records: [], unread: ["its translation unit holds no list of declarations"] };
-    // Every place, read in the order clang printed it, from the file and line of the place before it. A declaration is a
-    // node of a tree, in an `inner` list; one an expression refers to (`referencedDecl`) is only its name.
-    const places = new Map();
+    // Every place, in the order clang printed it, to be read from the file and line of the places before it. A declaration
+    // is a node of a tree, in an `inner` list; one an expression refers to (`referencedDecl`) is only its name.
+    const placeObjects = [];
+    const printed = [];
     const functions = [];
     const unread = [];
-    let file;
-    let line;
     const stack = [{ value: root, node: true }];
     while (stack.length) {
         const { value, node } = stack.pop();
@@ -8177,51 +9652,60 @@ function readClangAst(json) {
                 stack.push({ value: value[index], node });
             continue;
         }
-        if (node && !isObject(value)) {
-            unread.push(`a node of its tree is ${JSON.stringify(value)?.slice(0, 80)}, not a declaration, statement or attribute`);
+        const verdict = node ? nodeVerdict(isObject(value), isObject(value) && value.inner !== undefined, isObject(value) && Array.isArray(value.inner)) : "read";
+        if (verdict === "not-a-node") {
+            unread.push(`a node of its tree is ${printedText(String(JSON.stringify(value)?.slice(0, 80)))}, not a declaration, statement or attribute`);
             continue;
         }
         if (!isObject(value))
             continue;
         if (isPlace(value)) {
-            if (typeof value.file === "string")
-                file = value.file;
-            if (typeof value.line === "number")
-                line = value.line;
-            places.set(value, file === undefined || line === undefined ? undefined : { file, line, offset: value.offset });
+            placeObjects.push(value);
+            printed.push({
+                fileGiven: typeof value.file === "string", file: typeof value.file === "string" ? value.file : "",
+                lineGiven: typeof value.line === "number", line: typeof value.line === "number" ? value.line : 0, offset: value.offset,
+            });
         }
         if (node && value.kind === "FunctionDecl")
             functions.push(value);
-        if (node && value.inner !== undefined && !Array.isArray(value.inner))
-            unread.push(`a ${String(value.kind)} node's children aren't a list`);
+        if (verdict === "children-not-listed")
+            unread.push(`a ${printedText(String(value.kind))} node's children aren't a list`);
         const children = Object.entries(value);
         for (let index = children.length - 1; index >= 0; index--)
             stack.push({ value: children[index][1], node: children[index][0] === "inner" && Array.isArray(children[index][1]) });
     }
+    const read = readPlaces(printed);
+    const places = new Map(placeObjects.map((object, k) => {
+        const place = read[k];
+        return [object, place.known ? { file: place.file, line: place.line, offset: place.offset } : undefined];
+    }));
     const records = [];
     for (const node of functions) {
-        if (node.isImplicit === true)
-            continue;
-        const id = node.id;
-        const name = node.name;
-        const shown = typeof name === "string" ? name : "a function";
-        if (typeof id !== "string" || typeof name !== "string") {
-            unread.push(`${shown} has no id or name`);
-            continue;
-        }
-        if (node.previousDecl !== undefined && typeof node.previousDecl !== "string") {
-            unread.push(`${name} names its earlier declaration in no way clang does`);
-            continue;
-        }
+        const id = typeof node.id === "string" ? node.id : undefined;
+        const name = typeof node.name === "string" ? node.name : undefined;
+        const earlier = typeof node.previousDecl === "string" ? node.previousDecl : undefined;
+        const shown = name ?? "a function";
         const start = isObject(node.range) ? located(places, node.range.begin, "expansionLoc") : undefined;
-        if (start === undefined) {
-            unread.push(`${name} (${id}) starts at no place in a file`);
+        const verdict = functionVerdict(node.isImplicit === true, id !== undefined, name !== undefined, node.previousDecl !== undefined, earlier !== undefined, start !== undefined);
+        if (verdict === "left-out")
+            continue;
+        if (verdict === "no-id-or-name") {
+            unread.push(`${printedText(shown)} has no id or name`);
             continue;
         }
+        if (verdict === "bad-earlier") {
+            unread.push(`${printedText(name)} names its earlier declaration in no way clang does`);
+            continue;
+        }
+        if (verdict === "no-start") {
+            unread.push(`${printedText(name)} (${printedText(id)}) starts at no place in a file`);
+            continue;
+        }
+        // functionVerdict gives "record" only to a declaration with an id, a name and a start: its proved contract.
         const inner = Array.isArray(node.inner) ? node.inner.filter(isObject) : [];
         const body = inner.find(child => child.kind === "CompoundStmt");
         records.push({
-            id, name, previous: node.previousDecl, start,
+            id: id, name: name, previous: earlier, start: start,
             type: isObject(node.type) && typeof node.type.qualType === "string" ? node.type.qualType : "",
             static: node.storageClass === "static",
             body: body === undefined ? undefined : { empty: !Array.isArray(body.inner) || body.inner.length === 0 },
@@ -8419,6 +9903,7 @@ return { isBlank, nameSpan, ruleNames, unescapeName, spotWindowsPathKept, spotPl
 // readers/depfile.ts
 const module_readers_depfile = (() => {
 const { ruleNames, unescapeName } = module_readers_depfile_names;
+const { printedText } = module_workflows_lib_printed_path;
 /** Where a line's targets end: the first colon no backslash escapes with a blank or the line's end after it, so a drive letter's (`C:\`) never ends them. */
 const separator = /(?<!\\):(?:\s|$)/;
 /**
@@ -8436,12 +9921,12 @@ function readDepfile(dependencies, cwd) {
     const unread = [];
     const lines = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).filter(line => line.trim());
     const rules = lines.filter(line => separator.test(line));
-    unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${line.trim()}" isn't a rule`));
-    unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${line.trim()}" names no target`));
+    unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${printedText(line.trim())}" isn't a rule`));
+    unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${printedText(line.trim())}" names no target`));
     const [first, ...rest] = rules.map(line => line.slice(line.search(separator) + 1));
     if (first === undefined)
         unread.push("it holds no rule");
-    unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${rule.trim()}"`));
+    unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${printedText(rule.trim())}"`));
     const files = [];
     const named = ruleNames(first ?? "");
     // GCC and clang name the file they compiled first, so a first rule that names nothing isn't one they wrote.
@@ -8451,7 +9936,7 @@ function readDepfile(dependencies, cwd) {
         unread.push(`its first rule holds "\\", a backslash that escapes nothing`);
     for (const name of named.names) {
         if (/\$(?!\$)/.test(name.replace(/\$\$/g, "")))
-            unread.push(`"${name}" holds a $ that isn't Make's $$ escape`);
+            unread.push(`"${printedText(name)}" holds a $ that isn't Make's $$ escape`);
         else
             files.push(resolve(cwd, unescapeName(name)));
     }
@@ -8462,6 +9947,7 @@ return { readDepfile };
 
 // readers/git-list.ts
 const module_readers_git_list = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The reader of a NUL-separated listing git prints with `-z` (`git ls-files -z`, `git diff --name-only -z`): each entry
  * ends with a NUL, so a path is read exactly as git names it, whatever characters it holds. A listing that doesn't end
@@ -8487,7 +9973,7 @@ function readNulList(output) {
     const last = parts.pop();
     const unread = [];
     if (last !== "")
-        unread.push(`"${last}" ends the listing without a NUL, so it may be cut short`);
+        unread.push(`"${printedText(last)}" ends the listing without a NUL, so it may be cut short`);
     const records = [];
     for (const [at, part] of parts.entries()) {
         if (part === "")
@@ -8643,8 +10129,8 @@ function readPosixLine(line) {
     }
     // Only spaces may follow what was read.
     let blank = true;
-    let i = value === "" ? end + 2 : size === "" ? valueEnd : sizeEnd;
-    const rest = i;
+    const rest = value === "" ? end + 2 : size === "" ? valueEnd : sizeEnd;
+    let i = rest;
     while (i < line.length) {
         //@ invariant rest <= i && i <= line.length || rest >= line.length && i === rest
         //@ invariant blank <==> forall(k: nat, rest <= k && k < i ==> line.slice(k, k + 1) === " ")
@@ -8757,6 +10243,7 @@ const module_readers_nm = (() => {
  * rather than guess what the object defines.
  */
 const { readPosixLine, symbolClass: classOf } = module_readers_nm_line;
+const { printedText } = module_workflows_lib_printed_path;
 /** What the link makes of a symbol with the ELF `nm -P` letter `type`: `unknown` for every letter that doesn't tell its binding, and for any other text. */
 function symbolClass(type) {
     return classOf(type);
@@ -8805,7 +10292,7 @@ function posixLines(listing) {
             continue;
         const read = readPosixLine(line);
         if (!read.ok)
-            unread.push(line.trim());
+            unread.push(printedText(line.trim()));
         else
             entries.push([read.name, read.letter, read.value || undefined]);
     }
@@ -8842,7 +10329,7 @@ function coffSymbols(listing, prefix) {
             const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0] : [];
             read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
             if (!read) {
-                unread.push(`${symbol} ${type}, a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "nm doesn't list"}`);
+                unread.push(`${printedText(symbol)} ${printedText(type)}, a weak external whose default ${defaults.length ? `is ${printedText(defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and "))}` : "nm doesn't list"}`);
                 continue;
             }
         }
@@ -8882,13 +10369,13 @@ function machOSymbols(listing, prefix) {
     for (const line of listing.split(/\r?\n/).filter(entry => entry.trim())) {
         const parsed = /^([0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
         if (parsed === null) {
-            unread.push(line.trim());
+            unread.push(printedText(line.trim()));
             continue;
         }
         const [, address, where, described, symbol] = parsed;
         // A symbol the object needs from another one has no address, and every other one has its own.
         if ((address === undefined) !== (where === "undefined")) {
-            unread.push(`${symbol} in (${where}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
+            unread.push(`${printedText(symbol)} in (${printedText(where)}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
             continue;
         }
         const notes = described.match(/\[[^\]]*\]/g) ?? [];
@@ -8901,7 +10388,7 @@ function machOSymbols(listing, prefix) {
                     : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
                         : undefined;
         if (type === undefined) {
-            unread.push(`${symbol} in (${where}) as "${described.trim()}"`);
+            unread.push(`${printedText(symbol)} in (${printedText(where)}) as "${printedText(described.trim())}"`);
             continue;
         }
         const name = cName(symbol, prefix);
@@ -8943,8 +10430,428 @@ const palLlvmAptKey = { url: "https://apt.llvm.org/llvm-snapshot.gpg.key", sha25
 return { palLlvmMajor, palLlvmLinks, palLlvmPackages, palLlvmReady, palLlvmAptKey };
 })();
 
+// shell-line-rules.ts
+const module_shell_line_rules = (() => {
+/**
+ * The decisions shell-lines.ts's `sh` makes, on plain values, proved with LemmaScript: what its POSIX shell reader does
+ * with each character of a command, where it refuses a line continuation, where a value may land and when one that
+ * starts with `-` is refused, when a word ends a command's options, how long a parameter expansion is, how `sh.path`
+ * writes a path, and which words `shellQuote` leaves as they are. shell-lines.ts keeps the reader's frames, the
+ * template and the quoting by the proved `shQuote` of shell-words.ts, and asks these rules.
+ */
+/** Whether `c` is a character a shell reads as itself in a word: an ASCII letter or digit, or one of `_@%+=:,./-`. */
+//@ pure
+function isPlainChar(c) {
+    // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+    //@ ensures \result === isPlainChar(c)
+    return c !== "" && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_@%+=:,./-".indexOf(c) >= 0;
+}
+/**
+ * What a POSIX shell reads from the argument `word`, from index `i`, as quote removal does: `'…'` keeps every character
+ * inside it, `\c` outside quotes is the character `c` (but a backslash before a newline joins lines instead), and a
+ * plain character is itself. `state` is 0 outside quotes, 1 inside single quotes and 2 after a backslash; `acc` is what
+ * was read before `i`. It fails (`ok` false) for anything else, which a shell might expand, split or read as syntax, and
+ * for a word that ends inside quotes or after a backslash.
+ */
+//@ pure
+function readArgumentFrom(word, i, state, acc) {
+    //@ type i nat
+    //@ decreases word.length - i
+    if (i >= word.length)
+        return state === 0 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = word.slice(i, i + 1);
+    if (state === 1) {
+        if (c === "'")
+            return readArgumentFrom(word, i + 1, 0, acc);
+        return readArgumentFrom(word, i + 1, 1, acc + c);
+    }
+    if (state === 2) {
+        if (c === "\n")
+            return { ok: false, text: "" };
+        return readArgumentFrom(word, i + 1, 0, acc + c);
+    }
+    if (c === "'")
+        return readArgumentFrom(word, i + 1, 1, acc);
+    if (c === "\\")
+        return readArgumentFrom(word, i + 1, 2, acc);
+    if (isPlainChar(c))
+        return readArgumentFrom(word, i + 1, 0, acc + c);
+    return { ok: false, text: "" };
+}
+/** What a POSIX shell reads from the whole of the argument `word`. */
+//@ pure
+function readArgument(word) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readArgument(word)
+    return readArgumentFrom(word, 0, 0, "");
+}
+/** The inside of `text`'s first `n` characters as `shQuote` writes them: each `'` as `'\''`, as in shell-words.ts. */
+//@ pure
+function quotedBody(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return quotedBody(text, n - 1) + (c === "'" ? "'\\''" : c);
+}
+/** Whether `shellQuote` leaves `word` as it is: it is not empty, and every character of it is plain. */
+function isPlainWord(word) {
+    //@ type i nat
+    // A word goes unquoted only when it is not empty and every character of it is a letter, a digit or one of _@%+=:,./-
+    //@ ensures \result <==> (word.length > 0 && forall(k: nat, k < word.length ==> isPlainChar(word.slice(k, k + 1))))
+    let plain = word.length > 0;
+    let i = 0;
+    while (i < word.length) {
+        //@ invariant i <= word.length
+        //@ invariant plain <==> (word.length > 0 && forall(k: nat, k < i ==> isPlainChar(word.slice(k, k + 1))))
+        //@ decreases word.length - i
+        if (!isPlainChar(word.slice(i, i + 1)))
+            plain = false;
+        i = i + 1;
+    }
+    return plain;
+}
+/**
+ * `shellQuote`'s word for `word`: `word` itself when it is plain, else `quoted`, the proved `shQuote(word)`, which
+ * shell-words.ts proves is `'`, `quotedBody(word, word.length)` and `'`.
+ */
+function shellQuoteWord(word, quoted) {
+    //@ requires quoted === "'" + quotedBody(word, word.length) + "'"
+    // Every word shellQuote writes is one sh argument that the shell reads back as exactly that word
+    //@ ensures readArgument(\result).ok && readArgument(\result).text === word
+    // Note: which of the two it writes.
+    //@ ensures \result === (word.length > 0 && forall(k: nat, k < word.length ==> isPlainChar(word.slice(k, k + 1))) ? word : quoted)
+    if (isPlainWord(word))
+        return word;
+    return quoted;
+}
+/**
+ * What the shell reader does with the character `c` of a command, `next` the character after it ("" at the end) and
+ * `started` whether a word has started:
+ * - "single-quote", "double-quote", "escape", "backtick" or "expansion" (`$`) start or continue a word;
+ * - "comment" for a `#` that starts a word, "word-end" for a blank, "command-end" for a newline, `;`, `&` or `|`;
+ * - "subshell" and "subshell-end" for `(` and `)`;
+ * - "here-document" for `<<`, which sh refuses;
+ * - "redirection" for `<` or `>`, and "redirection-pair" when `&`, `>` or `|` follows and joins it;
+ * - "glob" for `*`, `?`, `[` and `~`, which can expand the word to other names;
+ * - "literal" for every other character, which is part of the word as it is.
+ */
+function commandAction(c, next, started) {
+    // The reader gives each character a POSIX shell reads as syntax in a command its action, and reads every other character as part of a word
+    //@ ensures \result === (c === "'" ? "single-quote" : c === "\"" ? "double-quote" : c === "\\" ? "escape" : c === "`" ? "backtick" : c === "$" ? "expansion" : c === "#" && !started ? "comment" : c === " " || c === "\t" ? "word-end" : c === "\n" || c === ";" || c === "&" || c === "|" ? "command-end" : c === "(" ? "subshell" : c === ")" ? "subshell-end" : c === "<" && next === "<" ? "here-document" : (c === "<" || c === ">") && (next === "&" || next === ">" || next === "|") ? "redirection-pair" : c === "<" || c === ">" ? "redirection" : c === "*" || c === "?" || c === "[" || c === "~" ? "glob" : "literal")
+    if (c === "'")
+        return "single-quote";
+    if (c === "\"")
+        return "double-quote";
+    if (c === "\\")
+        return "escape";
+    if (c === "`")
+        return "backtick";
+    if (c === "$")
+        return "expansion";
+    if (c === "#" && !started)
+        return "comment";
+    if (c === " " || c === "\t")
+        return "word-end";
+    if (c === "\n" || c === ";" || c === "&" || c === "|")
+        return "command-end";
+    if (c === "(")
+        return "subshell";
+    if (c === ")")
+        return "subshell-end";
+    if (c === "<" && next === "<")
+        return "here-document";
+    if ((c === "<" || c === ">") && (next === "&" || next === ">" || next === "|"))
+        return "redirection-pair";
+    if (c === "<" || c === ">")
+        return "redirection";
+    if (c === "*" || c === "?" || c === "[" || c === "~")
+        return "glob";
+    return "literal";
+}
+/**
+ * Whether the reader refuses a line continuation at `c`, `next` the character after it ("" at the end), where the frame
+ * it reads in is `frame`: "single", "comment" or "escape", or any other.
+ */
+function continuationRefused(c, next, frame) {
+    // A backslash before a newline is refused wherever the shell removes it, everywhere but inside single quotes, in a comment or right after another backslash
+    //@ ensures \result <==> (c === "\\" && next === "\n" && frame !== "single" && frame !== "comment" && frame !== "escape")
+    return c === "\\" && next === "\n" && frame !== "single" && frame !== "comment" && frame !== "escape";
+}
+/**
+ * Where a value `sh` inserts lands: "word" where the shell reads a word, "not-a-word" anywhere else, and "option" for a
+ * value that starts with `-` (`dash`) where it would start a word. `wordFrame` is whether the reader is in a command,
+ * `afterLoneDollar` whether a lone `$` comes right before it, `literal` how many literal characters the word holds since
+ * its last expansion, `optionsEnded` whether a `--` word ended the command's options, and `redirect` whether the word is
+ * a redirection's operand.
+ */
+function insertionVerdict(wordFrame, afterLoneDollar, dash, literal, optionsEnded, redirect) {
+    // A value lands only where the shell reads a word, never right after a lone $, and one that starts with - only after a literal character or a -- that ended the options
+    //@ ensures \result === "not-a-word" <==> (!wordFrame || afterLoneDollar)
+    //@ ensures \result === "option" <==> (wordFrame && !afterLoneDollar && dash && literal === 0 && !(optionsEnded && !redirect))
+    //@ ensures \result === "word" || \result === "not-a-word" || \result === "option"
+    if (!wordFrame || afterLoneDollar)
+        return "not-a-word";
+    if (dash && literal === 0 && !(optionsEnded && !redirect))
+        return "option";
+    return "word";
+}
+/**
+ * Whether a command's options have ended once its word `word` ends: `quoted` is whether any of the word was quoted,
+ * `redirect` whether it is a redirection's operand, and `optionsEnded` whether they had ended before it.
+ */
+function optionsEndAfter(word, quoted, redirect, optionsEnded) {
+    // A word ends a command's options only when it is an unquoted -- that is not a redirection's operand, and options that ended stay ended
+    //@ ensures \result <==> (optionsEnded || (!redirect && !quoted && word === "--"))
+    if (redirect)
+        return optionsEnded;
+    return optionsEnded || (word === "--" && !quoted);
+}
+/** Whether `c` starts a parameter's name: an ASCII letter or `_`. */
+//@ pure
+function isNameStart(c) {
+    // Note: the call is the function itself, which the proofs rely on.
+    //@ ensures \result === isNameStart(c)
+    return c !== "" && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_".indexOf(c) >= 0;
+}
+/** Whether `c` goes on in a parameter's name: an ASCII letter, a digit or `_`. */
+//@ pure
+function isNameChar(c) {
+    // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+    //@ ensures \result === isNameChar(c)
+    return c !== "" && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_".indexOf(c) >= 0;
+}
+/** Whether `c` is a special parameter or a positional one: a digit, or one of `@*#?$!-`. */
+//@ pure
+function isSpecialParameter(c) {
+    // Note: the call is the function itself, which the proofs rely on.
+    //@ ensures \result === isSpecialParameter(c)
+    return c !== "" && "0123456789@*#?$!-".indexOf(c) >= 0;
+}
+/** Where the name that runs from `j` in `text` ends: the first index from `j` on that holds no name character. */
+//@ pure
+function nameEnd(text, j) {
+    //@ type j nat
+    //@ decreases text.length - j
+    if (j >= text.length)
+        return j;
+    if (!isNameChar(text.slice(j, j + 1)))
+        return j;
+    return nameEnd(text, j + 1);
+}
+/** How many characters the parameter expansion `$name`, `$1` or `$@` at `text[i]` takes; a lone `$` counts as one. */
+function parameterLength(text, i) {
+    //@ type i nat
+    //@ type j nat
+    // A parameter expansion takes its $, then a name's letters, digits and underscores, or one special or positional character, and nothing more
+    //@ ensures \result === (isNameStart(text.slice(i + 1, i + 2)) ? nameEnd(text, i + 2) - i : isSpecialParameter(text.slice(i + 1, i + 2)) ? 2 : 1)
+    const first = text.slice(i + 1, i + 2);
+    if (isNameStart(first)) {
+        let j = i + 2;
+        // The test is isNameChar's, written out: lsc reads a call in a loop's condition as a method's.
+        while (j < text.length && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_".indexOf(text.slice(j, j + 1)) >= 0) {
+            //@ invariant i + 2 <= j
+            //@ invariant nameEnd(text, j) === nameEnd(text, i + 2)
+            //@ decreases text.length - j
+            j = j + 1;
+        }
+        return j - i;
+    }
+    if (isSpecialParameter(first))
+        return 2;
+    return 1;
+}
+/** The operand `sh.path` writes for `path`: `./` before a path that starts with `-`, and the path itself otherwise. */
+function pathOperand(path) {
+    // A path sh.path writes never starts with -: one that does gets ./ before it, and any other stays as it is
+    //@ ensures \result.slice(0, 1) !== "-"
+    //@ ensures \result === (path.slice(0, 1) === "-" ? "./" + path : path)
+    if (path.slice(0, 1) === "-")
+        return "./" + path;
+    return path;
+}
+// The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
+// tests module without those helpers, so a spot there couldn't build. shell-line-rules.test.ts runs them in Node, and its
+// refuted spots claim a wrong answer from a spot's proved contract.
+// pdd_spot: a plain word goes unquoted.
+//@ ensures \result === "Z_9@%+=:,./-"
+function spotPlainWordStays() {
+    return shellQuoteWord("Z_9@%+=:,./-", "'Z_9@%+=:,./-'");
+}
+// pdd_spot: a word with a space is quoted.
+//@ ensures \result === "'a b'"
+function spotSpaceQuoted() {
+    return shellQuoteWord("a b", "'a b'");
+}
+// pdd_spot: the empty word is quoted.
+//@ ensures \result === "''"
+function spotEmptyQuoted() {
+    return shellQuoteWord("", "''");
+}
+// pdd_spot: a word with a quote reads back through the shell.
+//@ ensures \result === "it's"
+function spotQuoteReadsBack() {
+    const word = shellQuoteWord("it's", "'it'\\''s'");
+    const read = readArgument(word);
+    return read.text;
+}
+// pdd_spot: a $ is not plain.
+//@ ensures \result === false
+function spotDollarNotPlain() {
+    return isPlainWord("$x");
+}
+// pdd_spot: a shell reads an unquoted $ as an expansion, not as the word.
+//@ ensures \result === false
+function spotDollarExpands() {
+    return readArgument("$x").ok;
+}
+// pdd_spot: a ~ is not plain.
+//@ ensures \result === false
+function spotTildeNotPlain() {
+    return isPlainWord("~");
+}
+// pdd_spot: a quote starts a quoted part of a word.
+//@ ensures \result === "single-quote"
+function spotSingleQuote() {
+    return commandAction("'", "a", false);
+}
+// pdd_spot: a # where a word starts begins a comment.
+//@ ensures \result === "comment"
+function spotHashStartsComment() {
+    return commandAction("#", "c", false);
+}
+// pdd_spot: a # inside a word is part of it.
+//@ ensures \result === "literal"
+function spotHashInWord() {
+    return commandAction("#", "c", true);
+}
+// pdd_spot: a ; ends the command.
+//@ ensures \result === "command-end"
+function spotSemicolonEndsCommand() {
+    return commandAction(";", " ", true);
+}
+// pdd_spot: << is a here-document.
+//@ ensures \result === "here-document"
+function spotHereDocument() {
+    return commandAction("<", "<", false);
+}
+// pdd_spot: >& is one redirection operator.
+//@ ensures \result === "redirection-pair"
+function spotRedirectionPair() {
+    return commandAction(">", "&", true);
+}
+// pdd_spot: > alone is a redirection.
+//@ ensures \result === "redirection"
+function spotRedirection() {
+    return commandAction(">", "", true);
+}
+// pdd_spot: a ~ can expand the word.
+//@ ensures \result === "glob"
+function spotTildeGlob() {
+    return commandAction("~", "/", false);
+}
+// pdd_spot: a line continuation inside double quotes is refused.
+//@ ensures \result === true
+function spotContinuationInDouble() {
+    return continuationRefused("\\", "\n", "double");
+}
+// pdd_spot: inside single quotes a backslash and a newline are text.
+//@ ensures \result === false
+function spotContinuationInSingle() {
+    return continuationRefused("\\", "\n", "single");
+}
+// pdd_spot: a value lands where a word starts.
+//@ ensures \result === "word"
+function spotValueInWord() {
+    return insertionVerdict(true, false, false, 0, false, false);
+}
+// pdd_spot: a value inside quotes is not a word.
+//@ ensures \result === "not-a-word"
+function spotValueInQuotes() {
+    return insertionVerdict(false, false, false, 3, true, false);
+}
+// pdd_spot: a value right after a lone $ is not a word.
+//@ ensures \result === "not-a-word"
+function spotValueAfterLoneDollar() {
+    return insertionVerdict(true, true, false, 0, false, false);
+}
+// pdd_spot: a value that starts with - where a word starts is refused.
+//@ ensures \result === "option"
+function spotDashStartsWord() {
+    return insertionVerdict(true, false, true, 0, false, false);
+}
+// pdd_spot: after a --, a - value is a word.
+//@ ensures \result === "word"
+function spotDashAfterOptionsEnd() {
+    return insertionVerdict(true, false, true, 0, true, false);
+}
+// pdd_spot: a - value as a redirection's operand is still refused.
+//@ ensures \result === "option"
+function spotDashAsRedirectionOperand() {
+    return insertionVerdict(true, false, true, 0, true, true);
+}
+// pdd_spot: after a literal character, a - value is inside the word.
+//@ ensures \result === "word"
+function spotDashAfterLiteral() {
+    return insertionVerdict(true, false, true, 1, false, false);
+}
+// pdd_spot: an unquoted -- ends the options.
+//@ ensures \result === true
+function spotDoubleDashEnds() {
+    return optionsEndAfter("--", false, false, false);
+}
+// pdd_spot: a quoted -- ends nothing.
+//@ ensures \result === false
+function spotQuotedDoubleDash() {
+    return optionsEndAfter("--", true, false, false);
+}
+// pdd_spot: a -- that is a redirection's operand ends nothing.
+//@ ensures \result === false
+function spotRedirectionDoubleDash() {
+    return optionsEndAfter("--", false, true, false);
+}
+// pdd_spot: options that ended stay ended.
+//@ ensures \result === true
+function spotOptionsStayEnded() {
+    return optionsEndAfter("x", true, true, true);
+}
+// pdd_spot: $name takes the $ and its name.
+//@ ensures \result === 5
+function spotNameParameter() {
+    return parameterLength("$name rest", 0);
+}
+// pdd_spot: $1x takes the $ and one digit.
+//@ ensures \result === 2
+function spotPositionalParameter() {
+    return parameterLength("$1x", 0);
+}
+// pdd_spot: a $ before a space counts one.
+//@ ensures \result === 1
+function spotLoneDollar() {
+    return parameterLength("$ x", 0);
+}
+// pdd_spot: ${ counts one: the brace opens an expansion the reader reads on.
+//@ ensures \result === 1
+function spotBraceParameter() {
+    return parameterLength("${x}", 0);
+}
+// pdd_spot: a path that starts with - gets ./ before it.
+//@ ensures \result === "./-rf"
+function spotDashPath() {
+    return pathOperand("-rf");
+}
+// pdd_spot: another path stays as it is.
+//@ ensures \result === "/a b"
+function spotPlainPath() {
+    return pathOperand("/a b");
+}
+return { isPlainChar, readArgumentFrom, readArgument, quotedBody, isPlainWord, shellQuoteWord, commandAction, continuationRefused, insertionVerdict, optionsEndAfter, isNameStart, isNameChar, isSpecialParameter, nameEnd, parameterLength, pathOperand, spotPlainWordStays, spotSpaceQuoted, spotEmptyQuoted, spotQuoteReadsBack, spotDollarNotPlain, spotDollarExpands, spotTildeNotPlain, spotSingleQuote, spotHashStartsComment, spotHashInWord, spotSemicolonEndsCommand, spotHereDocument, spotRedirectionPair, spotRedirection, spotTildeGlob, spotContinuationInDouble, spotContinuationInSingle, spotValueInWord, spotValueInQuotes, spotValueAfterLoneDollar, spotDashStartsWord, spotDashAfterOptionsEnd, spotDashAsRedirectionOperand, spotDashAfterLiteral, spotDoubleDashEnds, spotQuotedDoubleDash, spotRedirectionDoubleDash, spotOptionsStayEnded, spotNameParameter, spotPositionalParameter, spotLoneDollar, spotBraceParameter, spotDashPath, spotPlainPath };
+})();
+
 // shell-lines.ts
 const module_shell_lines = (() => {
+const { commandAction, continuationRefused, insertionVerdict, optionsEndAfter, parameterLength, pathOperand, shellQuoteWord } = module_shell_line_rules;
 const { shQuote } = module_shell_words;
 /**
  * Shell lines built from a template, where every value is one sh word with its exact characters. `sh` quotes each
@@ -8952,15 +10859,12 @@ const { shQuote } = module_shell_words;
  * `sh`, `sh.raw` or `sh.path` built is inserted as it is, never quoted twice.
  *
  * `sh` reads the template as a POSIX shell does, as far as quoting goes, so a value only ever lands where the shell reads
- * a word: never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or a here-document.
+ * a word: never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or a here-document. What the
+ * reader does with each character, where a value may land, the `--` rule and how `sh.path` and `shellQuote` write a
+ * word are the proved rules of shell-line-rules.ts; the reader's frames and the template stay here.
  */
 const shellTextBrand = Symbol("shell text");
 const shellArgumentBrand = Symbol("shell argument");
-/** How many characters the parameter expansion `$name`, `$1` or `$@` at `text[i]` takes; a lone `$` counts as one. */
-function parameterLength(text, i) {
-    const name = /^[A-Za-z_][A-Za-z0-9_]*|^[0-9@*#?$!-]/.exec(text.slice(i + 1));
-    return 1 + (name?.[0].length ?? 0);
-}
 /** A POSIX shell's reading of quotes, comments and expansions, fed the line's text piece by piece. */
 class ShellReader {
     frames = [this.command(false)];
@@ -8983,11 +10887,8 @@ class ShellReader {
     endWord(frame) {
         if (!frame.started)
             return;
-        if (frame.redirect)
-            frame.redirect = false;
-        else if (frame.word === "--" && !frame.quoted)
-            frame.optionsEnded = true;
-        Object.assign(frame, { started: false, word: "", quoted: false, literal: 0 });
+        frame.optionsEnded = optionsEndAfter(frame.word, frame.quoted, frame.redirect, frame.optionsEnded);
+        Object.assign(frame, { started: false, word: "", quoted: false, literal: 0, redirect: false });
     }
     endCommand(frame) {
         this.endWord(frame);
@@ -9016,10 +10917,11 @@ class ShellReader {
     /** Checks that a word inserted at `at`, as `insertion` says, lands where the shell reads a word. */
     check(insertion, at) {
         const frame = this.wordFrame();
-        if (!frame || this.afterLoneDollar === at) {
+        const verdict = insertionVerdict(frame !== undefined, this.afterLoneDollar === at, insertion.dash, frame?.literal ?? 0, frame?.optionsEnded ?? false, frame?.redirect ?? false);
+        if (verdict === "not-a-word") {
             throw new Error(`sh puts a value only where the shell reads a word, never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or right after a lone $: ${JSON.stringify(insertion.shown)}`);
         }
-        if (insertion.dash && frame.literal === 0 && !(frame.optionsEnded && !frame.redirect)) {
+        if (verdict === "option") {
             throw new Error(`The value ${JSON.stringify(insertion.shown)} starts with "-", so a program would read it as an option. Put it after a "--" word, pass a path through sh.path, or mark a flag with sh.arg.`);
         }
     }
@@ -9038,7 +10940,7 @@ class ShellReader {
             const frame = this.current;
             // The shell removes a backslash before a newline before it reads words, outside single quotes and comments, so
             // `$` or `<` before one joins what follows it: sh doesn't build them.
-            if (c === "\\" && text[i + 1] === "\n" && frame.kind !== "single" && frame.kind !== "comment" && frame.kind !== "escape") {
+            if (continuationRefused(c, text[i + 1] ?? "", frame.kind)) {
                 throw new Error("sh doesn't build line continuations: the shell removes a backslash before a newline before it reads words, so what follows joins what came before. Write the line whole, or end it and start another.");
             }
             switch (frame.kind) {
@@ -9114,55 +11016,57 @@ class ShellReader {
     /** Reads one character, or one operator or expansion, at `text[i]` in a command frame; returns how many it read. */
     readCommand(frame, text, i) {
         const c = text[i];
-        const next = text[i + 1];
-        if (c === "'" || c === "\"") {
-            Object.assign(frame, { started: true, quoted: true });
-            this.frames.push({ kind: c === "'" ? "single" : "double", owner: frame });
-        }
-        else if (c === "\\") {
-            // A backslash makes the character after it literal.
-            Object.assign(frame, { started: true, word: `${frame.word}\\`, literal: frame.literal + 1 });
-            this.frames.push({ kind: "escape" });
-        }
-        else if (c === "`") {
-            Object.assign(frame, { started: true, literal: 0 });
-            this.frames.push({ kind: "backtick" });
-        }
-        else if (c === "$") {
-            Object.assign(frame, { started: true, word: `${frame.word}$`, literal: 0 });
-            return this.expansion(text, i);
-        }
-        else if (c === "#" && !frame.started) {
-            this.frames.push({ kind: "comment" });
-        }
-        else if (c === " " || c === "\t") {
-            this.endWord(frame);
-        }
-        else if (c === "\n" || c === ";" || c === "&" || c === "|") {
-            this.endCommand(frame);
-        }
-        else if (c === "(") {
-            this.endCommand(frame);
-            this.frames.push(this.command(true));
-        }
-        else if (c === ")") {
-            this.endCommand(frame);
-            if (frame.nested)
-                this.frames.pop();
-        }
-        else if (c === "<" && next === "<") {
-            throw new Error("sh doesn't build here-documents: a value in one would be read as the document's text, not as a word. Pass the text through a file or printf '%s' instead.");
-        }
-        else if (c === "<" || c === ">") {
-            // A redirection: the word after it is its operand, never an option or a `--`. `>&`, `<&`, `>>`, `>|` and `<>` are one operator.
-            this.endWord(frame);
-            frame.redirect = true;
-            if (next === "&" || next === ">" || next === "|")
-                return 2;
-        }
-        else {
-            // A glob or a tilde can expand to a name that starts with `-`, as a parameter can.
-            Object.assign(frame, { started: true, word: frame.word + c, literal: "*?[~".includes(c) ? 0 : frame.literal + 1 });
+        const action = commandAction(c, text[i + 1] ?? "", frame.started);
+        switch (action) {
+            case "single-quote":
+            case "double-quote":
+                Object.assign(frame, { started: true, quoted: true });
+                this.frames.push({ kind: action === "single-quote" ? "single" : "double", owner: frame });
+                break;
+            case "escape":
+                // A backslash makes the character after it literal.
+                Object.assign(frame, { started: true, word: `${frame.word}\\`, literal: frame.literal + 1 });
+                this.frames.push({ kind: "escape" });
+                break;
+            case "backtick":
+                Object.assign(frame, { started: true, literal: 0 });
+                this.frames.push({ kind: "backtick" });
+                break;
+            case "expansion":
+                Object.assign(frame, { started: true, word: `${frame.word}$`, literal: 0 });
+                return this.expansion(text, i);
+            case "comment":
+                this.frames.push({ kind: "comment" });
+                break;
+            case "word-end":
+                this.endWord(frame);
+                break;
+            case "command-end":
+                this.endCommand(frame);
+                break;
+            case "subshell":
+                this.endCommand(frame);
+                this.frames.push(this.command(true));
+                break;
+            case "subshell-end":
+                this.endCommand(frame);
+                if (frame.nested)
+                    this.frames.pop();
+                break;
+            case "here-document":
+                throw new Error("sh doesn't build here-documents: a value in one would be read as the document's text, not as a word. Pass the text through a file or printf '%s' instead.");
+            case "redirection":
+            case "redirection-pair":
+                // A redirection: the word after it is its operand, never an option or a `--`. `>&`, `<&`, `>>`, `>|` and `<>` are one operator.
+                this.endWord(frame);
+                frame.redirect = true;
+                return action === "redirection-pair" ? 2 : 1;
+            case "glob":
+                // A glob or a tilde can expand to a name that starts with `-`, as a parameter can.
+                Object.assign(frame, { started: true, word: frame.word + c, literal: 0 });
+                break;
+            default:
+                Object.assign(frame, { started: true, word: frame.word + c, literal: frame.literal + 1 });
         }
         return 1;
     }
@@ -9211,12 +11115,11 @@ function sh(strings, ...values) {
 /** Shell syntax inserted as it is. It takes a literal only, which the shell-lines class guard checks at each call. */
 sh.raw = (literal) => checked(literal, []);
 /** A path as an operand, quoted. A relative path that starts with `-` gets `./` before it, so no program reads it as an option. */
-sh.path = (path) => shellText(shQuote(path.startsWith("-") ? `./${path}` : path), [{ at: 0, shown: path, dash: false }]);
+sh.path = (path) => shellText(shQuote(pathOperand(path)), [{ at: 0, shown: path, dash: false }]);
 /** A value that starts with `-` on purpose, such as a flag a caller passes on. It's still quoted. */
 sh.arg = (value) => Object.freeze({ [shellArgumentBrand]: true, value });
-const plainWord = /^[\w@%+=:,./-]+$/;
 /** `word` for a POSIX shell: as it is when every character is plain, otherwise quoted by the proved `shQuote`. */
-const shellQuote = (word) => plainWord.test(word) ? word : shQuote(word);
+const shellQuote = (word) => shellQuoteWord(word, shQuote(word));
 return { sh, shellQuote };
 })();
 
@@ -9236,6 +11139,7 @@ const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix } = module_readers_nm;
 const { palLlvmLinks, palLlvmMajor } = module_backends_pulse_c_llvm;
 const { shellQuote } = module_shell_lines;
+const { printedTail } = module_workflows_lib_printed_path;
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 const palArgvFile = "pal.argv";
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
@@ -9695,8 +11599,8 @@ function buildCommand(database, includes, file, mode, cwd) {
 }
 /** `argv` as one line to print, each word quoted when it needs it. */
 const showCommand = (argv) => argv.map(shellQuote).join(" ");
-/** The last lines of a command's error output, on one line. */
-const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
+/** The last lines of a command's error output, on one line, as printedTail prints them: a message quotes it. */
+const errorTail = (ran) => printedTail((ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" "));
 /**
  * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
  * own command into a temporary folder; or why they can't be read. The object's own format says how to list it (a
@@ -11198,6 +13102,7 @@ const { readNulList } = module_readers_git_list;
 const { symbolClass } = module_readers_nm;
 const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palAst, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
 const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, outputPlaces, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
+const { printedPath, printedText } = module_workflows_lib_printed_path;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 const palIrFile = "pal.ir";
 const targetFact = /^assume Palow_(?:little_endian : Pulse\.Lib\.C\.Palow\.Target\.little_endian == (?:true|false)|ptr_64 : Pulse\.Lib\.C\.Palow\.Target\.ptr_64 == (?:true|false)|max_align : FStar\.SizeT\.v Pulse\.Lib\.C\.Palow\.Target\.max_align == \d+)$/;
@@ -11613,18 +13518,20 @@ async function palObligations(ledger, lines, run) {
             if (definition.body === undefined)
                 continue;
             const { name } = definition;
+            // clang's name for it, as a line shows it: the AST is the tool's text, so each control in it is written as \u{…}.
+            const printedName = printedText(name);
             // Where the definition starts, by the line markers of the text clang parsed.
             const place = definition.start.file === "<stdin>" ? places[definition.start.line - 1] : undefined;
             const path = place === undefined || place.file.startsWith("<") ? undefined : resolve(outputCwd, place.file);
             const at = path === undefined ? undefined : realOf(path);
             if (place === undefined || path === undefined || at === undefined) {
-                unread(`${name} starts at ${place === undefined ? `no line the preprocessor's markers place (${definition.start.file}:${definition.start.line})` : `${place.file}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
+                unread(`${printedName} starts at ${place === undefined ? `no line the preprocessor's markers place (${printedPath(definition.start.file)}:${definition.start.line})` : `${printedPath(place.file)}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
                 complete = false;
                 continue;
             }
             const where = `${show(path)}:${place.line}`;
             if (at !== real) {
-                const line = `SKIP       ${where}  ${name}: a header's definition, which PAL proves only where the code it translates calls it`;
+                const line = `SKIP       ${where}  ${printedName}: a header's definition, which PAL proves only where the code it translates calls it`;
                 if (repositoryPath(run.root, at) !== undefined && basename(at) !== "pal.h" && !shown.has(line))
                     lines.push(line);
                 shown.add(line);
@@ -11639,28 +13546,28 @@ async function palObligations(ledger, lines, run) {
                 chain.push(earlier);
             }
             if (chain.at(-1).previous !== undefined) {
-                unread(`${name} at ${where}: its earlier declaration ${chain.at(-1).previous} isn't a function declaration of the AST`);
+                unread(`${printedName} at ${where}: its earlier declaration ${printedText(chain.at(-1).previous)} isn't a function declaration of the AST`);
                 complete = false;
                 continue;
             }
             const anchor = palAnchors.find(([prefix]) => name.startsWith(prefix));
             if (anchor !== undefined && definition.body.empty && definition.type === "void (void)" && !built.has(name)
                 && annotations(definition).some(read => read?.name === anchor[1] && read.more && read.args === 2)) {
-                lines.push(`SKIP       ${where}  ${name}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
+                lines.push(`SKIP       ${where}  ${printedName}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
                 continue;
             }
             if (chain.every(declaration => annotations(declaration).some(read => read?.name === "pal-ignore" && !read.more && read.args === 0))) {
-                lines.push(`SKIP       ${where}  ${name}: _pal_ignore on every declaration of it, so PAL leaves it out`);
+                lines.push(`SKIP       ${where}  ${printedName}: _pal_ignore on every declaration of it, so PAL leaves it out`);
                 continue;
             }
             // A function is TU-local when any declaration of it says static, which the later ones inherit.
             const prefix = chain.some(declaration => declaration.static) ? run.prefixes?.get(file) : "";
             if (prefix === undefined) {
-                lines.push(ledger.incomplete(`AST        ${where}  ${name}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
+                lines.push(ledger.incomplete(`AST        ${where}  ${printedName}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
                 complete = false;
                 continue;
             }
-            const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${name}`);
+            const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${printedName}`);
             if (unknown !== undefined)
                 lines.push(unknown);
             asked++;
@@ -11801,7 +13708,7 @@ async function palTrust(options) {
         const out = resolve(root, run.out);
         const diagnostics = (await readFile(join(out, "diagnostics.json"), "utf8").catch(() => undefined))?.trim();
         if (diagnostics !== "{}")
-            fail(`PAL        ${show(out)}/diagnostics.json is ${diagnostics === undefined ? "missing" : `not {}: ${diagnostics.slice(0, 300)}`}`);
+            fail(`PAL        ${show(out)}/diagnostics.json is ${diagnostics === undefined ? "missing" : `not {}: ${printedText(diagnostics.slice(0, 300))}`}`);
         const names = (await readdir(out).catch(() => [])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti")).sort();
         const map = await origins(out, root);
         if (typeof map === "string") {
@@ -11834,7 +13741,7 @@ async function palTrust(options) {
             const module = name.replace(/\.fsti?$/, "");
             const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
             if (messages === undefined) {
-                fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`);
+                fail(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`);
                 errored.add(module);
                 continue;
             }
@@ -11842,20 +13749,20 @@ async function palTrust(options) {
             if (name.endsWith(".fst") && discharged && modules.includes(module))
                 verified.add(module);
             for (const line of unreadable)
-                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+                fail(`F*         ${printedPath(name)}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
             // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
             if (errorsReported > 0 && !read_.some(message => message.level === "Error")) {
-                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+                fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
                 errored.add(module);
             }
             for (const message of read_) {
-                const at = `${basename(message.file ?? name)}:${message.line}`;
+                const at = `${printedPath(basename(message.file ?? name))}:${message.line}`;
                 if (message.level === "Error") {
-                    fail(`F*         ERROR ${message.number} ${at}: ${message.text.slice(0, 300)}`);
+                    fail(`F*         ERROR ${message.number} ${at}: ${printedText(message.text.slice(0, 300))}`);
                     errored.add(basename(message.file ?? name).replace(/\.fsti?$/, ""));
                 }
                 else if (message.number === tacticAdmit)
-                    fail(`ESCAPE     F* reports 296, a goal a tactic admitted, ${at}: ${message.text.slice(0, 300)}`);
+                    fail(`ESCAPE     F* reports 296, a goal a tactic admitted, ${at}: ${printedText(message.text.slice(0, 300))}`);
                 else if (message.number === escapeReport) {
                     // F* checks a module's dependencies with it when their checked files aren't there yet, so a target fact can be another generated module's.
                     const about = basename(message.file ?? "").replace(/\.fsti?$/, "");
@@ -11863,7 +13770,7 @@ async function palTrust(options) {
                     const line = names.includes(`${about}.fst`) ? (await readFile(join(out, `${about}.fst`), "utf8")).replace(/\r\n/g, "\n").split("\n")[message.line - 1] : undefined;
                     if (reported?.[1] === about && line !== undefined && targetFact.test(line))
                         continue;
-                    fail(`ESCAPE     F* reports 335, ${at}: ${message.text.slice(0, 300)}`);
+                    fail(`ESCAPE     F* reports 335, ${at}: ${printedText(message.text.slice(0, 300))}`);
                 }
             }
         }
@@ -11878,7 +13785,7 @@ async function palTrust(options) {
                 const generated = body.split("\n");
                 const lineFeedsOnly = !/[\r\u2028\u2029]/.test(body);
                 if (!lineFeedsOnly)
-                    fail(`ESCAPE     generated ${file}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
+                    fail(`ESCAPE     generated ${printedPath(file)}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
                 for (const marker of scanFStarSource(body)) {
                     const declaration = /^ */.exec(generated[marker.line - 1])[0].length;
                     const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration ? palWrote(generated, marker.line - 1, module, origin) : undefined;
@@ -11889,15 +13796,15 @@ async function palTrust(options) {
                         continue;
                     }
                     escapes++;
-                    fail(`ESCAPE     generated ${file}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+                    fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
                 }
             }
             const standard = palFiles.has(name) || palModule.exec(name)?.[1] === origin?.declName;
             if (!standard) {
                 const source = await place(origin);
                 sites.push(source === undefined
-                    ? { label: `module ${module}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, anchors: [] }
-                    : { label: `module ${module}, raw Pulse an _include_pulse brings in`, source, anchors: [origin.start.line] });
+                    ? { label: `module ${printedText(module)}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, anchors: [] }
+                    : { label: `module ${printedText(module)}, raw Pulse an _include_pulse brings in`, source, anchors: [origin.start.line] });
                 continue;
             }
             if (origin === undefined || module !== `Func_${origin.declName}`)
@@ -11918,8 +13825,8 @@ async function palTrust(options) {
             const source = await place(origin);
             for (let count = 0; count < declaration.inline; count++) {
                 sites.push(source === undefined || origin === undefined
-                    ? { label: `_inline_pulse in ${declaration.name ?? declaration.text.split("\n")[0].slice(0, 60)}, which PAL places in no source this gate read`, anchors: [] }
-                    : { label: `_inline_pulse in ${declaration.name}, raw Pulse the proof takes as written`, source, anchors: [origin.start.line], through: origin.end.line });
+                    ? { label: `_inline_pulse in ${printedText(declaration.name ?? declaration.text.split("\n")[0].slice(0, 60))}, which PAL places in no source this gate read`, anchors: [] }
+                    : { label: `_inline_pulse in ${printedText(declaration.name)}, raw Pulse the proof takes as written`, source, anchors: [origin.start.line], through: origin.end.line });
             }
         }
         // The C as PAL read it and as the build compiles it, from both preprocessors.
@@ -11948,7 +13855,7 @@ async function palTrust(options) {
                     same = false;
                 }
                 if (!same) {
-                    fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${file}, so what PAL read can't be told: name the file without \`..\``);
+                    fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${printedPath(file)}, so what PAL read can't be told: name the file without \`..\``);
                     continue;
                 }
             }
@@ -12234,29 +14141,195 @@ async function palTrust(options) {
 return { palIrFile, irDeclarations, palTrust };
 })();
 
+// readers/palcs-ranges-rules.ts
+const module_readers_palcs_ranges_rules = (() => {
+/**
+ * The decisions readers/palcs-ranges.ts makes while it reads palcs's `source_range_info.json`, on plain values, proved
+ * with LemmaScript: whether an entry places a construct, and which entries become records and which are unread, every
+ * entry one or the other, in their order. JSON.parse, the shape checks of an entry and of each position, and the words
+ * of each unread line stay in palcs-ranges.ts.
+ */
+/** Whether `line` and `character` are a position palcs writes: both 0-based, so neither is below 0. */
+//@ pure
+function positionRead(line, character) {
+    return line >= 0 && character >= 0;
+}
+/** Whether an entry places a construct: it is in palcs's shape, and its range starts and ends at positions palcs writes. */
+//@ pure
+function entryRead(entry) {
+    // Note: the call is the function itself, which readRecords and unreadEntries rely on.
+    //@ ensures \result === entryRead(entry)
+    return entry.shaped && positionRead(entry.startLine, entry.startCharacter) && positionRead(entry.endLine, entry.endCharacter);
+}
+/** How many of the first `n` entries place a construct. */
+//@ pure
+function readBefore(entries, n) {
+    //@ type n nat
+    //@ type \result nat
+    //@ decreases n
+    if (n < 1 || n > entries.length)
+        return 0;
+    return readBefore(entries, n - 1) + (entryRead(entries[n - 1]) ? 1 : 0);
+}
+/**
+ * The constructs the entries place, in the entries' order: each entry that places one, as its module, its construct,
+ * its C# file and where its range starts.
+ */
+function readRecords(entries) {
+    //@ type i nat
+    // Every entry that places a construct is a record, in order, as its module, construct, file and the start of its range, and nothing else is
+    //@ ensures \result.length === readBefore(entries, entries.length)
+    //@ ensures forall(k: nat, k < entries.length && entryRead(entries[k]) ==> readBefore(entries, k) < \result.length)
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && entryRead(entries[k]) && j === readBefore(entries, k) && j < \result.length ==> \result[j].module === entries[k].module && \result[j].construct === entries[k].construct && \result[j].file === entries[k].file))
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && entryRead(entries[k]) && j === readBefore(entries, k) && j < \result.length ==> \result[j].line === entries[k].startLine && \result[j].character === entries[k].startCharacter))
+    const records = [];
+    let i = 0;
+    while (i < entries.length) {
+        //@ invariant i <= entries.length
+        //@ invariant records.length === readBefore(entries, i)
+        //@ invariant forall(k: nat, k < i && entryRead(entries[k]) ==> readBefore(entries, k) < records.length)
+        //@ invariant forall(k: nat, forall(j: nat, k < i && entryRead(entries[k]) && j === readBefore(entries, k) && j < records.length ==> records[j].module === entries[k].module && records[j].construct === entries[k].construct && records[j].file === entries[k].file))
+        //@ invariant forall(k: nat, forall(j: nat, k < i && entryRead(entries[k]) && j === readBefore(entries, k) && j < records.length ==> records[j].line === entries[k].startLine && records[j].character === entries[k].startCharacter))
+        //@ decreases entries.length - i
+        const entry = entries[i];
+        if (entryRead(entry))
+            records.push({ module: entry.module, construct: entry.construct, file: entry.file, line: entry.startLine, character: entry.startCharacter });
+        i = i + 1;
+    }
+    return records;
+}
+/** The entries that place no construct, by their index in the array, in order. */
+function unreadEntries(entries) {
+    //@ type i nat
+    // Every entry that places no construct is unread, by its index, in order, and nothing else is, so with the records every entry is told
+    //@ ensures \result.length + readBefore(entries, entries.length) === entries.length
+    //@ ensures forall(k: nat, k < entries.length && !entryRead(entries[k]) ==> readBefore(entries, k) <= k && k < \result.length + readBefore(entries, k))
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && !entryRead(entries[k]) && j + readBefore(entries, k) === k && j < \result.length ==> \result[j] === k))
+    const unread = [];
+    let i = 0;
+    while (i < entries.length) {
+        //@ invariant i <= entries.length
+        //@ invariant unread.length + readBefore(entries, i) === i
+        //@ invariant forall(k: nat, k < i && !entryRead(entries[k]) ==> readBefore(entries, k) <= k && k < unread.length + readBefore(entries, k))
+        //@ invariant forall(k: nat, forall(j: nat, k < i && !entryRead(entries[k]) && j + readBefore(entries, k) === k && j < unread.length ==> unread[j] === k))
+        //@ decreases entries.length - i
+        if (!entryRead(entries[i]))
+            unread.push(i);
+        i = i + 1;
+    }
+    return unread;
+}
+// The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
+// tests module without those helpers, so a spot there couldn't build. palcs-ranges-rules.test.ts runs them in Node, and
+// its refuted spots claim a wrong answer from a spot's proved contract.
+/** Three entries as palcs's shape checks see them, each starting at line 5, character 4: one in palcs's shape, one not, and one whose range ends before line 0. */
+//@ pure
+function sampleEntries() {
+    // Note: the call is the function itself, which the spot functions rely on.
+    //@ ensures \result === sampleEntries()
+    const line = 5;
+    const character = 4;
+    return [
+        { shaped: true, module: "M", construct: "Pay", file: "Pay.cs", startLine: line, startCharacter: character, endLine: 9, endCharacter: 1 },
+        { shaped: false, module: "", construct: "", file: "", startLine: line, startCharacter: character, endLine: line, endCharacter: character },
+        { shaped: true, module: "M", construct: "Fee", file: "Fee.cs", startLine: line, startCharacter: character, endLine: -1, endCharacter: character },
+    ];
+}
+// pdd_spot: an entry in palcs's shape at positions palcs writes is a record, at its range's start.
+//@ ensures \result === 5
+function spotRecordStart() {
+    const entries = sampleEntries();
+    const records = readRecords(entries);
+    if (records.length !== 1)
+        return entries.length;
+    return records[0].line;
+}
+// pdd_spot: a record starts at its range's start character.
+//@ ensures \result === 4
+function spotRecordCharacter() {
+    const entries = sampleEntries();
+    const records = readRecords(entries);
+    if (records.length !== 1)
+        return entries.length;
+    return records[0].character;
+}
+// pdd_spot: a record names the construct its entry names.
+//@ ensures \result === "Pay"
+function spotRecordConstruct() {
+    const records = readRecords(sampleEntries());
+    if (records.length !== 1)
+        return "";
+    return records[0].construct;
+}
+// pdd_spot: an entry not in palcs's shape is unread, by its index.
+//@ ensures \result === 1
+function spotUnshapedUnread() {
+    const entries = sampleEntries();
+    const unread = unreadEntries(entries);
+    if (unread.length !== 2)
+        return entries.length;
+    return unread[0];
+}
+// pdd_spot: an entry whose range ends before line 0 is unread, though it is in palcs's shape.
+//@ ensures \result === 2
+function spotNegativeEndUnread() {
+    const entries = sampleEntries();
+    const unread = unreadEntries(entries);
+    if (unread.length !== 2)
+        return entries.length;
+    return unread[1];
+}
+// pdd_spot: a position at line 0 and character 0 is one palcs writes.
+//@ ensures \result === true
+function spotOriginRead() {
+    const origin = 0;
+    return positionRead(origin, origin);
+}
+// pdd_spot: a position at character -1 is not.
+//@ ensures \result === false
+function spotNegativeCharacter() {
+    const negative = -1;
+    return positionRead(0, negative);
+}
+// pdd_spot: no entries are neither records nor unread.
+//@ ensures \result === 0
+function spotEmpty() {
+    const records = readRecords([]);
+    const unread = unreadEntries([]);
+    return records.length + unread.length;
+}
+return { positionRead, entryRead, readBefore, readRecords, unreadEntries, sampleEntries, spotRecordStart, spotRecordCharacter, spotRecordConstruct, spotUnshapedUnread, spotNegativeEndUnread, spotOriginRead, spotNegativeCharacter, spotEmpty };
+})();
+
 // readers/palcs-ranges.ts
 const module_readers_palcs_ranges = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The reader of palcs's `source_range_info.json` (pal-csharp's R2.2): for each construct palcs emitted, the module it is
  * in, its name, and the C# span it came from. The shape is palcs's own, at the pinned pal-csharp (Pal.Tool's
  * `Provenance`): an array of `{ module, file, construct, source: { file, range: { start, end } } }`, each position a
  * 0-based `{ line, character }`. Every entry not in that shape is unread, so a caller refuses rather than take a construct
- * it can't place for one palcs never emitted.
+ * it can't place for one palcs never emitted. Which entries are records and which are unread, every entry one or the
+ * other, in order, is decided in palcs-ranges-rules.ts, proved with LemmaScript.
  */
+const { readRecords, unreadEntries } = module_readers_palcs_ranges_rules;
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
-const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "character"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.character) && value.line >= 0 && value.character >= 0;
-/** The construct one entry of the array names, or undefined when the entry isn't in palcs's shape. */
-function constructOf(entry) {
+/** Whether `value` is a position in palcs's shape: exactly a line and a character, both safe integers. Whether they are 0 or more, palcs-ranges-rules.ts decides. */
+const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "character"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.character);
+/** An entry not in palcs's shape, as palcs-ranges-rules.ts takes one. */
+const unshaped = { shaped: false, module: "", construct: "", file: "", startLine: 0, startCharacter: 0, endLine: 0, endCharacter: 0 };
+/** One entry of the array as palcs-ranges-rules.ts reads it: whether it is in palcs's shape, and its fields when it is. */
+function entryOf(entry) {
     if (!isObject(entry) || !hasExactly(entry, ["module", "file", "construct", "source"]))
-        return undefined;
+        return unshaped;
     const { module, file, construct, source } = entry;
     if (typeof module !== "string" || typeof file !== "string" || typeof construct !== "string" || !isObject(source) || !hasExactly(source, ["file", "range"]))
-        return undefined;
+        return unshaped;
     const { range } = source;
     if (typeof source.file !== "string" || !isObject(range) || !hasExactly(range, ["start", "end"]) || !isPosition(range.start) || !isPosition(range.end))
-        return undefined;
-    return { module, construct, file: source.file, line: range.start.line, character: range.start.character };
+        return unshaped;
+    return { shaped: true, module, construct, file: source.file, startLine: range.start.line, startCharacter: range.start.character, endLine: range.end.line, endCharacter: range.end.character };
 }
 /** What `source_range_info.json` holds, read whole: each construct, and each entry, or the whole text, it can't read. */
 function readSourceRanges(text) {
@@ -12265,26 +14338,21 @@ function readSourceRanges(text) {
         value = JSON.parse(text);
     }
     catch (error) {
-        return { records: [], unread: [`source_range_info.json isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+        return { records: [], unread: [`source_range_info.json isn't JSON: ${printedText(error instanceof Error ? error.message : String(error))}`] };
     }
     if (!Array.isArray(value))
         return { records: [], unread: ["source_range_info.json isn't a list of constructs"] };
-    const records = [];
-    const unread = [];
-    value.forEach((entry, at) => {
-        const read = constructOf(entry);
-        if (read === undefined)
-            unread.push(`source_range_info.json's entry ${at} isn't a construct and its C# span: ${JSON.stringify(entry).slice(0, 200)}`);
-        else
-            records.push(read);
-    });
-    return { records, unread };
+    const listed = value;
+    const entries = listed.map(entryOf);
+    const unread = unreadEntries(entries).map(at => `source_range_info.json's entry ${at} isn't a construct and its C# span: ${printedText(String(JSON.stringify(listed[at])).slice(0, 200))}`);
+    return { records: readRecords(entries), unread };
 }
 return { readSourceRanges };
 })();
 
 // readers/dotnet-sdks.ts
 const module_readers_dotnet_sdks = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The SDKs `dotnet --list-sdks` lists, one a line as `<version> [<folder>]`, by version; and each other line that holds
  * anything, so a listing that can't be read is told from one that lists no SDK.
@@ -12297,7 +14365,7 @@ function readDotnetSdks(listing) {
         if (listed)
             records.push(listed[1]);
         else
-            unread.push(`"${line}" isn't an SDK's version and folder`);
+            unread.push(`"${printedText(line)}" isn't an SDK's version and folder`);
     }
     return { records, unread };
 }
@@ -12835,6 +14903,7 @@ const { readDotnetSdks } = module_readers_dotnet_sdks;
 const { programOnPath } = module_backends_path_program;
 const { toolsHome } = module_backends_tools_home;
 const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson, sdkInstalledMark } = module_backends_pulse_csharp_setup;
+const { printedTail } = module_workflows_lib_printed_path;
 /** How to get the pinned SDK, for a refusal. */
 const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
 /** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
@@ -12916,7 +14985,7 @@ function dotnetSdk(env = process.env) {
             const reported = version.stdout.trim();
             if (version.code === 0 && reported === palcsSdkPin.version)
                 return program;
-            const said = version.code === 0 ? `runs SDK ${reported || "(nothing)"}` : `can't run it: ${(version.stdout + version.stderr).trim().split("\n").slice(-2).join(" ")}`;
+            const said = version.code === 0 ? `runs SDK ${printedTail(reported) || "(nothing)"}` : `can't run it: ${printedTail((version.stdout + version.stderr).trim().split("\n").slice(-2).join(" "))}`;
             throw new Error(`pdd-kit's own .NET projects build with .NET SDK ${palcsSdkPin.version} exactly, and ${program}, under a global.json that pins it, ${said}: ${sdkInstallHint}.`);
         }
         finally {
@@ -12930,7 +14999,7 @@ function dotnetSdk(env = process.env) {
 /** The SDK `dotnet --version` reports in `folder`, as the project there selects it by its own global.json; for the record. */
 async function projectSdk(program, folder, env = process.env) {
     const version = await run([program, "--version"], folder, env);
-    return version.code === 0 && version.stdout.trim() ? version.stdout.trim() : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
+    return version.code === 0 && version.stdout.trim() ? printedTail(version.stdout.trim()) : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
 }
 return { sdkInstallHint, dotnetSdkHome, dotnetEnv, dotnetProgram, pinnedDotnetProgram, dotnetSdk, projectSdk };
 })();
@@ -12961,8 +15030,9 @@ const module_backends_pulse_csharp_trust = (() => {
  *   trust by that source: a plain class derives nothing (doc/translation.md R12.1), wrapping arithmetic is C#'s own
  *   (R22.14), and an unreachable point is a proof obligation (R27.48);
  * - C# the project's Release build compiles otherwise than palcs read it, as `dotnet msbuild` evaluates that build and
- *   the C# compiler reads both (see `markersProgram`), and `[Wrapping]` where that build checks overflow, since it
- *   throws where palcs takes the arithmetic to wrap;
+ *   the C# compiler reads both (see `markersProgram`), a `[Lemma]` that build keeps (no `[Conditional]`, or one on a
+ *   symbol it defines, by the compiler's binding of the attribute, so no alias, target or layout hides it), and `[Wrapping]`
+ *   where that build checks overflow, since it throws where palcs takes the arithmetic to wrap;
  * - a member pal-csharp must verify with no function in a module F* verified cleanly at the C# start palcs's provenance
  *   (`source_range_info.json`) records for it: each method, constructor, operator, property or indexer with a body in
  *   the files given, and each lambda palcs lifts, as the C# compiler reads them (`palcsObligations`), unless
@@ -12980,6 +15050,7 @@ const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
+const { printedPath, printedTail, printedText } = module_workflows_lib_printed_path;
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 const trustedAttributes = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
 /** The file palcs's `--print-ir` output is kept in, beside the modules it wrote. */
@@ -12995,8 +15066,9 @@ const palcsBin = (home) => join(home, "src", "Pal.Tool", "bin", "Debug", "net10.
  * [Lemma] and reads otherwise there: other tokens, a name bound to another symbol or an expression of another type, or
  * a call ghost in one (PalLang's, a [Spec], a [Lemma], or erased by [Conditional]) and not erased in the other, the C#
  * compiler's own reading of both; a member ghost in one and not the other; a member only the build has; one only palcs's
- * compilation has that isn't ghost or a trust marker; and an error the build has. A ghost member may be absent from the
- * build: what would call it there binds to nothing or to another member, which the bindings compared find.
+ * compilation has that isn't ghost or a trust marker; a [Lemma] the build keeps, with no [Conditional] or one on a symbol
+ * it defines, and any [Lemma] on a local function or a lambda; and an error the build has. A ghost member may be absent
+ * from the build: what would call it there binds to nothing or to another member, which the bindings compared find.
  */
 const markersProgram = `using System.Text.Json;
 using Microsoft.CodeAnalysis;
@@ -13255,8 +15327,12 @@ foreach (var error in build.GetDiagnostics().Where(d => d.Severity == Diagnostic
 bool HasPalAttribute(ISymbol? symbol, params string[] names) => symbol is not null && symbol.GetAttributes().Any(a => a.AttributeClass?.ContainingNamespace?.ToDisplayString() == "PalLang" && names.Contains(a.AttributeClass.Name));
 bool Ghost(ISymbol? symbol) => HasPalAttribute(symbol, "SpecAttribute", "LemmaAttribute");
 var releaseSymbols = new HashSet<string>(options.PreprocessorSymbolNames);
+// The [Conditional] symbols the compiler reads on a method: an attribute named System.Diagnostics.ConditionalAttribute
+// that the compiler takes for the conditional, by its constructor taking one string (Roslyn's
+// AttributeDescription.ConditionalAttribute), whatever assembly declares it; one of that name with another constructor
+// erases nothing.
 List<string> Conditions(ISymbol? symbol) => symbol is IMethodSymbol method
-    ? (method.ReducedFrom ?? method).OriginalDefinition.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute").Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>().ToList()
+    ? (method.ReducedFrom ?? method).OriginalDefinition.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute" && a.AttributeConstructor is { Parameters.Length: 1 } constructor && constructor.Parameters[0].Type.SpecialType == SpecialType.System_String).Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>().ToList()
     : [];
 // Ghost: a [Spec] or a [Lemma], or a method whose every [Conditional] symbol the Release build leaves undefined, so it
 // never runs there; the same rule on both sides, read against the Release build's symbols.
@@ -13363,6 +15439,10 @@ foreach (var (palTree, buildTree) in pairs)
     var buildMembers = buildTree is null ? [] : Members(buildTree, buildModel!);
     foreach (var (key, (node, symbol)) in buildMembers)
     {
+        // A [Lemma], however its attribute is written, runs in the build unless it has a [Conditional] and every one names
+        // a symbol the build leaves undefined, in the project and in its own file: C# keeps a call when any is defined.
+        var lemmaConditions = Conditions(symbol);
+        if (HasPalAttribute(symbol, "LemmaAttribute") && (lemmaConditions.Count == 0 || lemmaConditions.Any(c => releaseSymbols.Contains(c) || Defined(buildTree!, c)))) Print("drift", node.GetLocation(), Named(node, symbol), $"it is a [Lemma] that {buildName} keeps: it has no [Conditional], or one names a symbol that build defines, so calls to it run there");
         if (!palMembers.TryGetValue(key, out var pal)) { Print("drift", node.GetLocation(), Named(node, symbol), $"{buildName} compiles it, and palcs's compilation has no such member"); continue; }
         // A member ghost in one and not the other runs where the proof took it for ghost, or the reverse.
         var (palGhost, builtGhost) = (GhostMember(pal.Symbol, buildTree), GhostMember(symbol, buildTree));
@@ -13372,6 +15452,14 @@ foreach (var (palTree, buildTree) in pairs)
         if (!palTokens.Select(t => t.Text).SequenceEqual(builtTokens.Select(t => t.Text))) Differs(palTokens, builtTokens, Named(pal.Node, pal.Symbol));
         else Bound(pal.Node, palModel, node, buildModel!, Named(pal.Node, pal.Symbol));
     }
+    // A local function or a lambda is no member, so the loop above never reads a [Lemma] on one: the build keeps such a
+    // lemma's calls unless the [Conditional] rule above holds for it too, which the gate doesn't check there.
+    if (buildTree is not null)
+        foreach (var function in buildTree.GetRoot().DescendantNodes().Where(n => n is LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax))
+        {
+            var bound = function is LocalFunctionStatementSyntax local ? buildModel!.GetDeclaredSymbol(local) : buildModel!.GetSymbolInfo(function).Symbol;
+            if (HasPalAttribute(bound, "LemmaAttribute")) Print("drift", function.GetLocation(), bound?.ToDisplayString() ?? function.Kind().ToString(), "it is a [Lemma] on a local function or a lambda, which the gate reads only on a member; make it a member with [Conditional(\\"PAL\\")]");
+        }
     foreach (var (key, (node, symbol)) in palMembers)
     {
         // A ghost member may be absent from the build: what would run it there names nothing, or names another member,
@@ -13402,9 +15490,9 @@ async function projectOf(file, root) {
         if (projects.length === 1)
             return join(dir, projects[0]);
         if (projects.length > 1)
-            throw new Error(`${dir} holds ${projects.length} projects, so which one compiles ${file} can't be told`);
+            throw new Error(`${printedPath(dir)} holds ${projects.length} projects, so which one compiles ${printedPath(file)} can't be told`);
         if (dir === root || dirname(dir) === dir)
-            throw new Error(`no project above ${file} compiles it`);
+            throw new Error(`no project above ${printedPath(file)} compiles it`);
     }
 }
 /**
@@ -13425,7 +15513,7 @@ async function releaseBuild(files, root, project) {
     const sdk = await projectSdk(dotnet, dirname(csproj));
     const evaluated = await runIn([dotnet, "msbuild", csproj, "-t:AddImplicitDefineConstants", "-getProperty:DefineConstants", "-getProperty:CheckForOverflowUnderflow", "-getProperty:LangVersion", "-getItem:Compile", "-getItem:Using", "-p:Configuration=Release", "-nologo"], dirname(csproj));
     if (evaluated.code !== 0)
-        return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+        return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
     try {
         const value = JSON.parse(evaluated.stdout);
         const usings = (value.Items?.Using ?? []).map(item => `global using ${item.Static === "true" ? "static " : ""}${item.Alias ? `${item.Alias} = ` : ""}global::${item.Identity};`);
@@ -13455,10 +15543,12 @@ async function releaseBuild(files, root, project) {
  * prints is the source of the account's obligations, and an empty answer would say a file holds nothing to verify. The
  * build reads none of the repository's .NET settings: its own global.json pins the .NET SDK pdd-kit pins, with no
  * roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file
- * above its folder is read. NuGet's configuration still applies, though the program has no package to restore.
+ * above its folder is read. NuGet's configuration still applies, though the program has no package to restore. Its
+ * .csproj names palcs's assemblies by absolute path, from `home` read in the folder pdd-kit runs in, since a relative
+ * one would be read from the program's own folder.
  */
 async function boundMarkers(home, files, cwd, build) {
-    const bin = palcsBin(home);
+    const bin = palcsBin(resolve(home));
     const csproj = [
         "<Project Sdk=\"Microsoft.NET.Sdk\">",
         "  <PropertyGroup>",
@@ -13495,7 +15585,7 @@ async function boundMarkers(home, files, cwd, build) {
         await writeFile(join(project, "global.json"), globalJson);
         const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
         if (built.code !== 0)
-            return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
+            return `the program that reads palcs's compilation doesn't build against ${bin}: ${printedTail((built.stdout + built.stderr).trim().split("\n").slice(-5).join(" "))}`;
         read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
             ...dotnetEnv(dotnet),
             PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
@@ -13505,7 +15595,7 @@ async function boundMarkers(home, files, cwd, build) {
         await rm(project, { recursive: true, force: true });
     }
     if (read.code !== 0)
-        return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
+        return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${printedTail(read.stderr.trim().split("\n").slice(-3).join(" "))}`;
     const markers = [];
     for (const line of read.stdout.split("\n").filter(Boolean)) {
         try {
@@ -13513,7 +15603,7 @@ async function boundMarkers(home, files, cwd, build) {
             markers.push({ ...value, file: resolve(cwd, value.file) });
         }
         catch {
-            return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
+            return `the program that reads palcs's compilation printed a line that isn't JSON: ${printedTail(line.slice(0, 200))}`;
         }
     }
     return markers;
@@ -13583,14 +15673,14 @@ async function palcsTrust(options) {
                 throw new Error("not a list");
         }
         catch (error) {
-            lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`));
+            lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${printedText(error instanceof Error ? error.message : String(error))}`));
         }
         for (const entry of entries) {
             const at = `${show(resolve(root, entry.file ?? ""))}:${(entry.range?.start?.line ?? -1) + 1}`;
             if (entry.code === "PALCS0900" || entry.code === "PALCS0902")
-                fail(`ASSUMPTION ${entry.code} ${at}  ${entry.message ?? ""}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
+                fail(`ASSUMPTION ${entry.code} ${at}  ${printedText(entry.message ?? "")}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
             else if (entry.severity === "error")
-                fail(`PALCS      ${entry.code ?? "?"} ${at}  ${entry.message ?? ""}`);
+                fail(`PALCS      ${printedText(entry.code ?? "?")} ${at}  ${printedText(entry.message ?? "")}`);
         }
     }
     // The modules F* verified with no error and no escape, by module name: the evidence a member was verified comes only from these.
@@ -13600,10 +15690,10 @@ async function palcsTrust(options) {
         const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
         let clean = messages !== undefined;
         if (messages === undefined)
-            lines.push(ledger.incomplete(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`));
+            lines.push(ledger.incomplete(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`));
         else {
             const before = lines.length;
-            const read = ledger.records(readFStarOutput(messages), `${name}.messages`, lines);
+            const read = ledger.records(readFStarOutput(messages), printedPath(`${name}.messages`), lines);
             if (lines.length > before)
                 clean = false;
             const issues = read.flatMap(record => record.kind === "issue" ? [record.issue] : []);
@@ -13611,17 +15701,17 @@ async function palcsTrust(options) {
             // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
             if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) {
                 clean = false;
-                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+                fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
             }
             for (const issue of issues) {
-                const at = `${basename(issue.file ?? name)}:${issue.line}`;
+                const at = `${printedPath(basename(issue.file ?? name))}:${issue.line}`;
                 if (issue.level === "Error") {
                     clean = false;
-                    fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${issue.text.slice(0, 300)}`);
+                    fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${printedText(issue.text.slice(0, 300))}`);
                 }
                 else if (issue.number === escapeReport || issue.number === tacticAdmit) {
                     clean = false;
-                    fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${issue.text.slice(0, 300)}`);
+                    fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${printedText(issue.text.slice(0, 300))}`);
                 }
             }
             if (clean)
@@ -13633,7 +15723,7 @@ async function palcsTrust(options) {
         if (escapes.length)
             verified.delete(name.replace(/\.fsti?$/, ""));
         for (const marker of escapes)
-            fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+            fail(`ESCAPE     generated ${printedPath(name)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
     }
     // What palcs records of the C# each construct came from, read whole; matched to the members below.
     const ranges = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);
@@ -13663,7 +15753,7 @@ async function palcsTrust(options) {
         // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
         if (options.project !== undefined)
             for (const file of build.files.filter(entry => !files.includes(entry)))
-                fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
+                fail(`DRIFT      ${printedPath(pathFrom(root, file))}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
     }
     const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
     if (typeof markers === "string")
@@ -13729,7 +15819,7 @@ async function csharpProjectFiles(csproj, cwd) {
     // From the project's own folder, as releaseBuild evaluates it: the SDK its own global.json selects.
     const evaluated = await runIn([dotnet, "msbuild", project, "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], dirname(project));
     if (evaluated.code !== 0)
-        return `dotnet msbuild can't evaluate ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+        return `dotnet msbuild can't evaluate ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
     try {
         const items = JSON.parse(evaluated.stdout).Items ?? {};
         const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];
@@ -13937,6 +16027,7 @@ return { trustGateUsages, trustGate };
 })();
 
 const trustGateModule = module_backends_trust_kit_main;
+export { trustGateModule };
 
 /* src/backends/fstar-kit/LICENSE-FStar.txt, the license the code above from src/backends/fstar-kit comes under:
 
