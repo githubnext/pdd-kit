@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import { disagreementCount, disagreementsFrom, replayPasses, traceVerdict } from "../src/backends/tla/replay-rules.ts";
 import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlaEvent, tlcResult, verdictOf, wellFormedEvent, wholeSetting } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
+import { disagreementsOf, runVerdict as setupRunVerdict, tlcResult as setupTlcResult } from "../../../models/tla/SetupProtocol/crosscheck/verdict.mjs";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { temporary } from "./support/hermetic.ts";
 
@@ -227,4 +228,21 @@ test("pdd-kit tool tla differential credits a replay summary only when it says T
     const { errors } = await run(summary);
     assert.ok(errors.some(error => /replayed/.test(error)), `${JSON.stringify(summary)} was credited: ${JSON.stringify(errors)}`);
   }
+});
+
+test("the SetupProtocol harness judges each trace TLC ran as traceVerdict decides it, so another invariant's counterexample is an error", () => {
+  for (const [name, kind, violated, verdict] of cases) {
+    const stdout = readFileSync(join(fixtures, `${name}.txt`), "utf8");
+    assert.deepEqual(setupTlcResult(stdout), { kind, violated }, name);
+    assert.equal(setupRunVerdict({ stdout, stderr: "", code: 0, signal: null }).verdict, verdict, name);
+  }
+});
+
+test("the SetupProtocol harness judges nothing from a run that didn't exit 0 by itself, or put another line first, and counts every planned trace that didn't agree", () => {
+  const agrees = readFileSync(join(fixtures, "agrees.txt"), "utf8");
+  assert.equal(setupRunVerdict({ stdout: agrees, stderr: "", code: 1, signal: null }).verdict, "error");
+  assert.equal(setupRunVerdict({ stdout: agrees, stderr: "", code: null, signal: "SIGTERM" }).verdict, "error");
+  assert.equal(setupRunVerdict({ stdout: `Installing tla2tools.jar\n${agrees}`, stderr: "", code: 0, signal: null }).verdict, "error");
+  assert.deepEqual(setupRunVerdict({ stdout: agrees, stderr: "a warning", code: 0, signal: null }), { verdict: "agrees", detail: "" });
+  assert.equal(disagreementsOf(["a", "b", "c", "d"], new Map([["a", "agrees"], ["b", "disagrees"], ["c", "error"]])), 3, "one disagreed, one ended in an error and one never ran");
 });
