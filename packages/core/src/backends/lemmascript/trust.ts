@@ -22,6 +22,11 @@
  * - such an import whose definition gives a parameter or the result another type than the importing file's opaque (a
  *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered.
  *
+ * The account is a ledger's (src/trust/ledger.ts): each file is a source; each function lsc extracts, each refuted SPOT
+ * and Lean's audit of each file's modules is an obligation (`lemmascriptObligations`), whose evidence is Lean's own
+ * output; each finding above is a refusal, and a file that can't be read, or that lsc can't extract, is incomplete. So
+ * only the ledger's verdict says the account holds.
+ *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
 import { randomBytes } from "node:crypto";
@@ -34,12 +39,15 @@ import { basename, dirname, extname, join, relative, resolve, sep } from "node:p
 import { parseLeanAudit, type AuditedConstant } from "../lean-kit/audit-records.ts";
 import { isAllowedAxiom, isNativeAxiom, passesGate } from "../lean-kit/audit-rules.ts";
 import { legacyRoot } from "../layout.ts";
-import { blockTop, matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
+import { blockTop, matchTrusted, readSourceText, writtenText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 import { readLeanCommands, type ByteRange, type LeanCommand, type LeanHeader } from "../../readers/lean-commands.ts";
 import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../program-launch.ts";
+import { leavesFolder } from "../../leaves-folder.ts";
+import { TrustLedger } from "../../trust/ledger.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { writeNewFile } from "../new-file.ts";
+import { leanBase, leanFile, leanModule } from "./lean-modules.ts";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { lscPin } from "./pins.ts";
 
@@ -607,11 +615,14 @@ export async function lakePackage(file: string, root: string): Promise<string | 
 
 const leanParts = ["types", "def", "spec", "proof"] as const;
 
-/** The Lean modules beside the TypeScript file `file`, by name: each of its `.types`, `.def`, `.spec` and `.proof` files there is. */
-async function leanModules(file: string): Promise<string[]> {
-  const base = file.replace(/\.[cm]?ts$/, "");
+/**
+ * The Lean modules beside the TypeScript file `file`, whose text is `text`, by name: each of its `.types`, `.def`, `.spec`
+ * and `.proof` files there is, named as lsc names them (see `leanBase`).
+ */
+async function leanModules(file: string, text: string): Promise<string[]> {
+  const base = leanBase(file, text);
   const modules: string[] = [];
-  for (const part of leanParts) if (await readFile(`${base}.${part}.lean`).then(() => true, () => false)) modules.push(`«${basename(base)}.${part}»`);
+  for (const part of leanParts) if (await readFile(leanFile(base, part)).then(() => true, () => false)) modules.push(leanModule(base, part));
   return modules;
 }
 
@@ -625,7 +636,7 @@ type BuiltProof = { pkg: string; lean: { lake: string; lean: string; env: NodeJS
  * that uses sorry (Lake replays the warnings of modules it doesn't rebuild). The audit then reads exactly those modules,
  * in that package, with that Lean. The files are taken not to change while the gate runs.
  */
-async function buildProofs(files: readonly string[], root: string, run: Run, env: NodeJS.ProcessEnv, show: (path: string) => string): Promise<Map<string, BuiltProof | { problem: string }>> {
+async function buildProofs(files: readonly string[], texts: ReadonlyMap<string, string>, root: string, run: Run, env: NodeJS.ProcessEnv, show: (path: string) => string): Promise<Map<string, BuiltProof | { problem: string }>> {
   const proofs = new Map<string, BuiltProof | { problem: string }>();
   const packages = new Map<string, { problem: string } | { lean: BuiltProof["lean"]; files: { file: string; modules: string[] }[] }>();
   for (const file of files) {
@@ -637,7 +648,7 @@ async function buildProofs(files: readonly string[], root: string, run: Run, env
     }
     const plan = packages.get(pkg)!;
     if ("problem" in plan) proofs.set(file, { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: ${plan.problem}` });
-    else plan.files.push({ file, modules: await leanModules(file) });
+    else plan.files.push({ file, modules: await leanModules(file, texts.get(file) ?? "") });
   }
   for (const [pkg, plan] of packages) {
     if ("problem" in plan) continue;
@@ -714,6 +725,52 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
   return turn;
 }
 
+/** What one function, refuted SPOT or file's audit is called in the ledger: a name holds no space, so the key reads back whole. */
+const proofKey = (name: string, file: string) => `${name} in ${file}`;
+
+/**
+ * The obligations of each file the account read whole (`extracted`), each named for the file as the account shows it:
+ * a `proof` of each function lsc extracts, a `refuted` of each refuted SPOT, by its function's name, and the file's own
+ * `audit`, Lean's audit of its modules read whole, which every file has, so no file it read goes unchecked. The lines
+ * of a file the account wasn't given come back to print.
+ */
+function lemmascriptObligations(ledger: TrustLedger, lines: string[], read: { files: readonly string[]; extracted: ReadonlyMap<string, Extracted>; refutes: ReadonlyMap<string, readonly Refute[]>; show: (path: string) => string }): void {
+  for (const file of read.files) {
+    const report = read.extracted.get(file);
+    if (report === undefined) continue;
+    const source = read.show(file);
+    const asked = [
+      ...report.functions.map(name => ({ kind: "proof", key: proofKey(name, source) })),
+      ...[...new Set((read.refutes.get(file) ?? []).map(refute => refute.name))].map(name => ({ kind: "refuted", key: proofKey(name, source) })),
+      { kind: "audit", key: source },
+    ];
+    for (const { kind, key } of asked) {
+      const unknown = ledger.obligation(source, kind, key, source);
+      if (unknown !== undefined) lines.push(unknown);
+    }
+  }
+}
+
+/**
+ * `file` named in the folder it really is in, spelled from `root`, when that folder is inside the project; else `file` as
+ * it is. lsc reads a file in its tsconfig.json's project only by the path that project lists it at, so a file named
+ * through a link to a folder inside the project is read as created, and the trust gate's account and mutate's check
+ * step are the same however its folder is named. The file's own name stays the one it was given, a link or not, so a
+ * file that isn't a test stays one; a folder whose real path is outside the project keeps its name, so no link leads the
+ * check out of the project.
+ */
+function inRealFolder(root: string, file: string): string {
+  const real = (path: string) => {
+    try {
+      return realPathAsStored(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  const inside = relative(real(root), real(dirname(file)));
+  return leavesFolder(inside) ? file : join(root, inside, basename(file));
+}
+
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promise<{ text: string; ok: boolean }> {
   const run = options.run ?? spawnRun;
@@ -728,9 +785,9 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       return resolve(path);
     }
   };
-  // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
-  // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
-  // own, which may be a test where the other isn't, or read its imports from elsewhere.
+  // Each file by the one name it was given. Two names of one file (through a link, in another case, by an 8.3 name) are
+  // refused, never read as one: each name is a module of its own, which may be a test where the other isn't, or read its
+  // imports from elsewhere.
   const named = new Map<string, string>();
   const twice: [first: string, second: string][] = [];
   for (const file of options.files.map(file => resolve(file))) {
@@ -738,12 +795,15 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     if (first === undefined) named.set(identity(file), file);
     else if (first !== file) twice.push([first, file]);
   }
+  // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in.
+  for (const [at, file] of named) named.set(at, inRealFolder(root, file));
   const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
   /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
   const checked = (path: string) => named.get(identity(path));
   const lines: string[] = [];
-  let problems = 0;
-  const fail = (line: string) => { problems++; lines.push(line); };
+  const ledger = new TrustLedger();
+  for (const file of files) ledger.source(show(file));
+  const fail = (line: string) => { lines.push(ledger.refusal(line)); };
   for (const [first, second] of twice) fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
   const env = { ...process.env, LSC_RUN_LOG: "false" };
   const extracted = new Map<string, Extracted>();
@@ -915,12 +975,12 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
 
   for (const file of files) {
     const text = await readFile(file, "utf8").catch(() => undefined);
-    if (text === undefined) { fail(`PROBLEM    ${show(file)} can't be read`); continue; }
+    if (text === undefined) { lines.push(ledger.incomplete(`PROBLEM    ${show(file)} can't be read`)); continue; }
     sources.set(file, readSourceText(file, text, "typescript"));
     if (lsc === undefined) continue;
     const result = await run([process.execPath, lsc, "extract", file], root, env);
     const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
-    if (typeof report === "string") { fail(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes can be read: ${report}`); continue; }
+    if (typeof report === "string") { lines.push(ledger.incomplete(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes or proves can be read: ${report}`)); continue; }
     extracted.set(file, report);
   }
 
@@ -941,7 +1001,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
       // the file's, so a file whose name is near the system's limit still has room for its copy.
       const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-      const unwritten = await writeNewFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n")).then(() => undefined, (error: Error) => error.message);
+      const unwritten = await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]!).join("")).then(() => undefined, (error: Error) => error.message);
       if (unwritten !== undefined) fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
       else try {
         const all = await run([process.execPath, lsc!, "extract", copy], root, env);
@@ -1068,36 +1128,39 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     }
   }
 
+  lemmascriptObligations(ledger, lines, { files, extracted, refutes, show });
+
   const trust = matchTrusted(sites, [...sources.values()], () => true, root);
-  lines.push(...trust.lines);
-  problems += trust.problems;
+  for (const line of trust.lines) lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
 
   // Lean's own account of each file's modules, built first, one file at a time in each Lean run: a SPOT file's types
   // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
   // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
   // in the files' order.
-  const proofs = await buildProofs(files.filter(file => extracted.has(file)), root, run, env, show);
+  const proofs = await buildProofs(files.filter(file => extracted.has(file)), new Map([...sources].map(([file, source]) => [file, writtenText(source)])), root, run, env, show);
   const accounts = await eachAtMost(files, options.jobs ?? 1, async file => {
-    const account = { lines: [] as string[], problems: 0 };
-    const failed = (line: string) => { account.problems++; account.lines.push(line); };
+    const account = { lines: [] as string[] };
+    const failed = (line: string) => { account.lines.push(ledger.refusal(line)); };
     const report = extracted.get(file);
     const proof = proofs.get(file);
     if (report === undefined || proof === undefined) return account;
     if ("problem" in proof) { failed(proof.problem); return account; }
     const { pkg, lean, modules } = proof;
-    const base = file.replace(/\.[cm]?ts$/, "");
     const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
     const parsed = parseLeanAudit(audit.stdout, modules);
     if (audit.code !== 0) failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
     for (const problem of parsed.problems) failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
+    if (audit.code === 0 && !parsed.problems.length) ledger.evidence("audit", show(file), `Lean's audit of ${modules.length} module(s)`);
     const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
     /** The axioms lsc writes for the externs it assumes, as `<module>\0<name>`. */
-    const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `«${basename(base)}.types»\0${extern.flat}_spec`));
+    const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `${leanModule(leanBase(file, writtenText(sources.get(file)!)), "types")}\0${extern.flat}_spec`));
     for (const name of report.functions) {
       const theorem = byName.get(`${name}.spec`);
       const triple = byName.get(`${name}.spec_triple`);
-      if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
-      else failed(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
+      if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) {
+        ledger.evidence("proof", proofKey(name, show(file)), theorem.module);
+        account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+      } else account.lines.push(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
     }
     const externAxioms = [...new Set([...generated].map(entry => entry.split("\0")[1]!))];
     for (const constant of parsed.constants) {
@@ -1107,15 +1170,20 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       }
     }
     const refuted = refutes.get(file);
-    if (refuted !== undefined) for (const result of await refuteCheck({ file, source: sources.get(file)!, refutes: refuted, root, pkg, lean, lsc: lsc!, run, env, show, typescript })) if (result.ok) account.lines.push(result.line); else failed(result.line);
+    if (refuted !== undefined) {
+      for (const result of await refuteCheck({ file, source: sources.get(file)!, refutes: refuted, root, pkg, lean, lsc: lsc!, run, env, show, typescript })) {
+        if (result.ok) ledger.evidence("refuted", proofKey(result.name!, show(file)), "Lean doesn't prove it with its //@ skip off");
+        // Lean proving a refuted SPOT is its obligation left without evidence, which the verdict counts.
+        if (result.ok || result.verified) account.lines.push(result.line);
+        else failed(result.line);
+      }
+    }
     return account;
   });
-  for (const account of accounts) {
-    lines.push(...account.lines);
-    problems += account.problems;
-  }
-  lines.push(verdict(problems));
-  return { text: lines.join("\n"), ok: problems === 0 };
+  for (const account of accounts) lines.push(...account.lines);
+  const verdict = ledger.verdict();
+  lines.push(...verdict.lines);
+  return { text: lines.join("\n"), ok: verdict.justified };
 }
 
 /** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */
@@ -1198,7 +1266,7 @@ export async function refuteSpots(options: { files: readonly string[]; root: str
     }
     return lsc;
   };
-  for (const file of options.files.map(file => resolve(root, file)).filter(isTestFile)) {
+  for (const file of options.files.map(file => inRealFolder(root, resolve(root, file))).filter(isTestFile)) {
     const text = await readFile(file, "utf8").catch(() => undefined);
     if (text === undefined) { problem(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`); continue; }
     const source = readSourceText(file, text, "typescript");
@@ -1423,6 +1491,24 @@ const renamed = (line: string, from: string, to: string) =>
   line.replace(new RegExp(`(?<![\\w.'!?])${escaped(from)}(?![\\w'!?])`, "g"), to).replace(new RegExp(`(?<![\\w.'!?])Pure\\.${escaped(from)}(?![\\w'!?])`, "g"), `Pure.${to}`);
 
 /**
+ * One block of the refuted SPOTs' check: `head`, then `first` over the attempts, each through pdd_kit_attempt under the
+ * commands that scope it, as Lean's tactics `set_option … in` and `open … in`, and last `reach` failing with `marker`,
+ * all inside pdd_kit_unbounded (`attemptTactic`). Its lines, and the marker's line and column in them, from 1.
+ */
+export function attemptsBlock(head: string, attempts: readonly { scope: string[][]; script: string[] }[], reach: readonly string[], marker: string): { lines: string[]; marker: { line: number; column: number } } {
+  const lines = [head, "  pdd_kit_unbounded (first"];
+  for (const { scope, script } of attempts) {
+    const opening = [...scope.flatMap(command => indented(command, 6).map((line, index, all) => index === all.length - 1 ? `${line} in` : line)), "      pdd_kit_attempt ("];
+    lines.push(`    | ${opening[0]!.slice(6)}`, ...opening.slice(1), ...indented(script, 8), "      )");
+  }
+  const last = `        first | done | fail ${JSON.stringify(marker)}`;
+  lines.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
+  const at = { line: lines.length, column: last.indexOf("fail ") };
+  lines.push("      )", "  )");
+  return { lines, marker: at };
+}
+
+/**
  * The Lean the check defines before the refuted SPOTs. `pdd_kit_attempt t` runs `t` with error recovery and
  * `errToSorry` off, and holds only when `t` closes every goal with no error logged and no `sorry` in the proof. Otherwise
  * it puts the state and the messages back as they were and fails, so `first` tries the next attempt: some tactics
@@ -1431,7 +1517,10 @@ const renamed = (line: string, from: string, to: string) =>
  * does, and each attempt, and the last step, `pdd_kit_reach`, gets the declaration's whole heartbeat budget, so one
  * attempt's work doesn't use up the next one's. An attempt's budget is the one its options give: Lean's tactic
  * `set_option maxHeartbeats … in`, which an attempt carries from the proof it comes from, changes the option and not the
- * budget, so `pdd_kit_attempt` sets the budget from the option.
+ * budget, so `pdd_kit_attempt` sets the budget from the option. Lean counts every attempt's heartbeats against the
+ * declaration too, so once one has used up its budget, `first` itself would run out on its way to the next attempt, and
+ * the block would end in a timeout rather than at its marker: `pdd_kit_unbounded`, around the whole `first`, lifts the
+ * declaration's limit there, and only the attempts and the last step are held to a budget.
  */
 export const attemptTactic = [
   "open Lean Elab Tactic in",
@@ -1453,7 +1542,11 @@ export const attemptTactic = [
   "    Core.setMessageLog log",
   "    throwError \"pdd-kit: the attempt failed\"",
   "open Lean Elab Tactic in",
-  "elab \"pdd_kit_reach \" t:tactic : tactic => withCurrHeartbeats (evalTactic t)",
+  "elab \"pdd_kit_reach \" t:tactic : tactic => do",
+  "  let budget := Core.getMaxHeartbeats (← getOptions)",
+  "  withTheReader Core.Context (fun context => { context with maxHeartbeats := budget }) <| withCurrHeartbeats (evalTactic t)",
+  "open Lean Elab Tactic in",
+  "elab \"pdd_kit_unbounded \" t:tactic : tactic => withTheReader Core.Context (fun context => { context with maxHeartbeats := 0 }) (evalTactic t)",
 ];
 
 /** The comments of `text` as TypeScript's parser reads it, by their start and end offsets: the trivia before and after each token. */
@@ -1478,9 +1571,9 @@ function commentRanges(ts: Ts, file: string, text: string): { pos: number; end: 
  * the copy's files written over the test file's own or, turned off, change what the test file states.
  */
 export function refuteCopy(source: SourceText, skips: ReadonlySet<number>, typescript: Ts | undefined): { text: string } | { problem: string } {
-  const text = source.lines.join("\n");
+  const text = writtenText(source);
   const starts: number[] = [];
-  for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index]!.length + 1, index++) starts.push(at);
+  for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index]!.length + source.ends[index]!.length, index++) starts.push(at);
   let comments: { pos: number; end: number }[] | undefined;
   /** Whether column `at` of line `index` starts the line's code and lies in a comment TypeScript reads. */
   const directive = (index: number, at: number) => {
@@ -1505,9 +1598,9 @@ export function refuteCopy(source: SourceText, skips: ReadonlySet<number>, types
       if (!directive(index, match.index)) return { problem: `line ${index + 1} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` };
       copy = `${copy.slice(0, match.index)}//  lean-module${copy.slice(match.index + "//@ lean-module".length)}`;
     }
-    lines.push(copy);
+    lines.push(copy + source.ends[index]!);
   }
-  return { text: lines.join("\n") };
+  return { text: lines.join("") };
 }
 
 type RefuteCheckOptions = {
@@ -1540,17 +1633,16 @@ type RefuteCheckOptions = {
  * it: NOT REFUTED. A block whose every error is that marker, at that `fail`, means every attempt failed where the claim
  * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
-async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; line: string; verified?: true }[]> {
+async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; line: string; verified?: true; name?: string }[]> {
   const { file, source, root, pkg, lean, lsc, run, env, show } = options;
   /** One block per refuted SPOT, however many //@ skip lines it carries. */
   const refutes = options.refutes.filter((refute, index) => options.refutes.findIndex(other => other.name === refute.name) === index);
   const whole = (why: string) => [{ ok: false, line: `PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${why}` }];
   const dir = dirname(file);
-  // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them:
-  // after its `//@ lean-module <name>` when it has one (lsc reads the first anywhere in the text), else after the file.
-  const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
-  /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
-  const ownFile = (part: "spec" | "proof") => join(dirname(file), `${own}.${part}.lean`);
+  // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them.
+  const base = leanBase(file, writtenText(source));
+  const own = base.name;
+  const ownFile = (part: "spec" | "proof") => leanFile(base, part);
   // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
   // for them. Each one the check writes is a new file, never written through what has its name (writeNewFile).
   const stem = `pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
@@ -1644,23 +1736,12 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
       }
       return attempts;
     };
-    /**
-     * One block: `head`, then `first` over the attempts, each through pdd_kit_attempt under the commands that scope it, as
-     * Lean's tactics `set_option … in` and `open … in`, and last `reach` failing with the marker. Its lines, and the
-     * marker's line and column.
-     */
+    /** One block (`attemptsBlock`) added to the check: its first and last lines there, and the marker's line and column. */
     const block = (head: string, attempts: { scope: string[][]; script: string[] }[], reach: string[]) => {
       const start = check.length + 1;
-      check.push(head, "  first");
-      for (const { scope, script } of attempts) {
-        const opening = [...scope.flatMap(command => indented(command, 6).map((line, index, all) => index === all.length - 1 ? `${line} in` : line)), "      pdd_kit_attempt ("];
-        check.push(`    | ${opening[0]!.slice(6)}`, ...opening.slice(1), ...indented(script, 8), "      )");
-      }
-      const last = `        first | done | fail ${JSON.stringify(marker)}`;
-      check.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
-      const at = { start, line: check.length, column: last.indexOf("fail "), end: check.length + 1 };
-      check.push("      )", "");
-      return at;
+      const made = attemptsBlock(head, attempts, reach, marker);
+      check.push(...made.lines, "");
+      return { start, line: start + made.marker.line - 1, column: made.marker.column, end: start + made.lines.length - 1 };
     };
     const blocks = refutes.map(({ name }) => block(`prove_correct ${name} by`, attemptsAt(name), [`velvet_vcgen [${name}]`]));
     // The control: a SPOT of the test, by the same attempts (its own script among them), or else True. It must prove,
@@ -1687,15 +1768,15 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     const controlError = errors.find(message => inside(message, control));
     const proved = read.messages.some(message => message.severity === "information" && message.line === printed && message.text.startsWith(`'${theorem}' `) && !message.text.includes("sorryAx"));
     if (controlError !== undefined || !proved) return whole(`the check's control, ${spot === undefined ? "True" : `the SPOT ${spot}`}, doesn't prove there${controlError === undefined ? "" : `: ${shown(controlError.text)}`}, so a refuted SPOT that doesn't prove there says nothing`);
-    const results: { ok: boolean; line: string; verified?: true }[] = [];
+    const results: { ok: boolean; line: string; verified?: true; name?: string }[] = [];
     refutes.forEach((refute, index) => {
       const at = blocks[index]!;
       const where = `${refute.name}  ${show(file)}:${refute.at}`;
       const mine = errors.filter(message => inside(message, at));
       const other = mine.find(message => message.line !== at.line || message.column !== at.column || !message.text.startsWith(`${marker}\n`) && message.text !== marker);
-      if (!mine.length) results.push({ ok: false, verified: true, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
-      else if (other === undefined) results.push({ ok: true, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
-      else results.push({ ok: false, line: `PROBLEM    ${where}  with its //@ skip off, Lean didn't reach its claim: ${shown(other.text)}` });
+      if (!mine.length) results.push({ ok: false, verified: true, name: refute.name, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
+      else if (other === undefined) results.push({ ok: true, name: refute.name, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
+      else results.push({ ok: false, name: refute.name, line: `PROBLEM    ${where}  with its //@ skip off, Lean didn't reach its claim: ${shown(other.text)}` });
     });
     return results;
   } finally {
