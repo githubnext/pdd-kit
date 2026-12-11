@@ -719,15 +719,34 @@ function spotBackslashParentOnPosix() {
 return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
 })();
 
+// workflows/lib/printed-path.ts
+const module_workflows_lib_printed_path = (() => {
+/**
+ * How an account prints a path a project chose. It imports nothing, since the committed trust gates carry it.
+ */
+/**
+ * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
+ * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
+ * name can't drive the terminal, and no two paths print alike.
+ */
+function printedPath(path) {
+    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
+        return path;
+    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+return { printedPath };
+})();
+
 // workflows/lib/repository-paths.ts
 const module_workflows_lib_repository_paths = (() => {
 /**
  * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
  * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
  * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
- * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
+ * imports only Node's own modules, the pure path rules and printed-path.ts, since the committed trust gate carries it.
  */
 const { fromRelative } = module_path_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
  * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
@@ -775,9 +794,9 @@ function pathFrom(root, path) {
 }
 /**
  * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
- * resolve, its path from `root` as written.
+ * resolve, its path from `root` as written. Either is printed as printedPath gives it.
  */
-const shownPath = (root, path) => repositoryPath(root, path) ?? pathFrom(root, path);
+const shownPath = (root, path) => printedPath(repositoryPath(root, path) ?? pathFrom(root, path));
 return { realPathAsStored, repositoryPath, pathFrom, shownPath };
 })();
 
@@ -1057,7 +1076,7 @@ function maskC(text) {
     });
     return { code, uncommented, comments };
 }
-return { cDialects, readC, maskC };
+return { cDialects, readC, blankedText, maskC };
 })();
 
 // backends/trust-kit/site-rules.ts
@@ -1369,7 +1388,7 @@ const module_backends_trust_kit_sites = (() => {
  * trust gate carries it.
  */
 const { shownPath } = module_workflows_lib_repository_paths;
-const { maskC } = module_backends_trust_kit_c_comments;
+const { blankedText, maskC } = module_backends_trust_kit_c_comments;
 const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
 /** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
 const writtenText = (source) => source.lines.map((line, index) => line + source.ends[index]).join("");
@@ -1381,17 +1400,14 @@ const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n
 function maskSource(text, language) {
     if (language === "c")
         return maskC(text);
-    const out = text.split("");
-    const plain = text.split("");
+    // A byte a character marks what each masked text blanks, 1 the code and 2 the uncommented text, and the texts are
+    // built from runs of it at the end, as the C reading builds them: no array element or string is held a character.
+    const blanks = new Uint8Array(text.length);
     const comments = [];
     const blank = (from, to, comment = false) => {
-        for (let index = from; index < to; index++) {
-            if (isLineBreak(text[index], language))
-                continue;
-            out[index] = " ";
-            if (comment)
-                plain[index] = " ";
-        }
+        for (let index = from; index < to; index++)
+            if (!isLineBreak(text[index], language))
+                blanks[index] |= comment ? 3 : 1;
     };
     let line = 1;
     const count = (from, to) => {
@@ -1470,7 +1486,7 @@ function maskSource(text, language) {
             lineStart = true;
         at = end;
     }
-    return { code: out.join(""), uncommented: plain.join(""), comments };
+    return { code: blankedText(text, blanks, 1), uncommented: blankedText(text, blanks, 2), comments };
 }
 /** The 1-based lines of C# `code` on which every character of code belongs to an attribute list, `[...]` opening a line. */
 function attributeOnlyLines(code) {
@@ -3438,6 +3454,7 @@ const module_trust_ledger = (() => {
  * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
  */
 const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /** The last line of an account that holds, which the prove command and CI read. */
 const justifiedLine = "trust account: justified";
 /** The line for an obligation no evidence covers. */
@@ -3566,7 +3583,7 @@ class TrustLedger {
                 lines.push(strayLine(fact));
         const holds = justified(facts);
         if (against !== undefined)
-            lines.push(holds ? `trust account: matches ${against}` : `trust account: DIFFERS from ${against}`);
+            lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
         else
             lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
         return { lines, justified: holds };
@@ -5424,6 +5441,23 @@ function indented(script, column) {
 /** `line` with the Lean name `from`, and `Pure.from`, as `to`. */
 const renamed = (line, from, to) => line.replace(new RegExp(`(?<![\\w.'!?])${escaped(from)}(?![\\w'!?])`, "g"), to).replace(new RegExp(`(?<![\\w.'!?])Pure\\.${escaped(from)}(?![\\w'!?])`, "g"), `Pure.${to}`);
 /**
+ * One block of the refuted SPOTs' check: `head`, then `first` over the attempts, each through pdd_kit_attempt under the
+ * commands that scope it, as Lean's tactics `set_option … in` and `open … in`, and last `reach` failing with `marker`,
+ * all inside pdd_kit_unbounded (`attemptTactic`). Its lines, and the marker's line and column in them, from 1.
+ */
+function attemptsBlock(head, attempts, reach, marker) {
+    const lines = [head, "  pdd_kit_unbounded (first"];
+    for (const { scope, script } of attempts) {
+        const opening = [...scope.flatMap(command => indented(command, 6).map((line, index, all) => index === all.length - 1 ? `${line} in` : line)), "      pdd_kit_attempt ("];
+        lines.push(`    | ${opening[0].slice(6)}`, ...opening.slice(1), ...indented(script, 8), "      )");
+    }
+    const last = `        first | done | fail ${JSON.stringify(marker)}`;
+    lines.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
+    const at = { line: lines.length, column: last.indexOf("fail ") };
+    lines.push("      )", "  )");
+    return { lines, marker: at };
+}
+/**
  * The Lean the check defines before the refuted SPOTs. `pdd_kit_attempt t` runs `t` with error recovery and
  * `errToSorry` off, and holds only when `t` closes every goal with no error logged and no `sorry` in the proof. Otherwise
  * it puts the state and the messages back as they were and fails, so `first` tries the next attempt: some tactics
@@ -5432,7 +5466,10 @@ const renamed = (line, from, to) => line.replace(new RegExp(`(?<![\\w.'!?])${esc
  * does, and each attempt, and the last step, `pdd_kit_reach`, gets the declaration's whole heartbeat budget, so one
  * attempt's work doesn't use up the next one's. An attempt's budget is the one its options give: Lean's tactic
  * `set_option maxHeartbeats … in`, which an attempt carries from the proof it comes from, changes the option and not the
- * budget, so `pdd_kit_attempt` sets the budget from the option.
+ * budget, so `pdd_kit_attempt` sets the budget from the option. Lean counts every attempt's heartbeats against the
+ * declaration too, so once one has used up its budget, `first` itself would run out on its way to the next attempt, and
+ * the block would end in a timeout rather than at its marker: `pdd_kit_unbounded`, around the whole `first`, lifts the
+ * declaration's limit there, and only the attempts and the last step are held to a budget.
  */
 const attemptTactic = [
     "open Lean Elab Tactic in",
@@ -5454,7 +5491,11 @@ const attemptTactic = [
     "    Core.setMessageLog log",
     "    throwError \"pdd-kit: the attempt failed\"",
     "open Lean Elab Tactic in",
-    "elab \"pdd_kit_reach \" t:tactic : tactic => withCurrHeartbeats (evalTactic t)",
+    "elab \"pdd_kit_reach \" t:tactic : tactic => do",
+    "  let budget := Core.getMaxHeartbeats (← getOptions)",
+    "  withTheReader Core.Context (fun context => { context with maxHeartbeats := budget }) <| withCurrHeartbeats (evalTactic t)",
+    "open Lean Elab Tactic in",
+    "elab \"pdd_kit_unbounded \" t:tactic : tactic => withTheReader Core.Context (fun context => { context with maxHeartbeats := 0 }) (evalTactic t)",
 ];
 /** The comments of `text` as TypeScript's parser reads it, by their start and end offsets: the trivia before and after each token. */
 function commentRanges(ts, file, text) {
@@ -5653,23 +5694,12 @@ async function refuteCheck(options) {
             }
             return attempts;
         };
-        /**
-         * One block: `head`, then `first` over the attempts, each through pdd_kit_attempt under the commands that scope it, as
-         * Lean's tactics `set_option … in` and `open … in`, and last `reach` failing with the marker. Its lines, and the
-         * marker's line and column.
-         */
+        /** One block (`attemptsBlock`) added to the check: its first and last lines there, and the marker's line and column. */
         const block = (head, attempts, reach) => {
             const start = check.length + 1;
-            check.push(head, "  first");
-            for (const { scope, script } of attempts) {
-                const opening = [...scope.flatMap(command => indented(command, 6).map((line, index, all) => index === all.length - 1 ? `${line} in` : line)), "      pdd_kit_attempt ("];
-                check.push(`    | ${opening[0].slice(6)}`, ...opening.slice(1), ...indented(script, 8), "      )");
-            }
-            const last = `        first | done | fail ${JSON.stringify(marker)}`;
-            check.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
-            const at = { start, line: check.length, column: last.indexOf("fail "), end: check.length + 1 };
-            check.push("      )", "");
-            return at;
+            const made = attemptsBlock(head, attempts, reach, marker);
+            check.push(...made.lines, "");
+            return { start, line: start + made.marker.line - 1, column: made.marker.column, end: start + made.lines.length - 1 };
         };
         const blocks = refutes.map(({ name }) => block(`prove_correct ${name} by`, attemptsAt(name), [`velvet_vcgen [${name}]`]));
         // The control: a SPOT of the test, by the same attempts (its own script among them), or else True. It must prove,
@@ -5722,7 +5752,7 @@ async function refuteCheck(options) {
         await rm(folder, { recursive: true, force: true });
     }
 }
-return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, refuteSpots, attemptTactic, refuteCopy };
+return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, refuteSpots, attemptsBlock, attemptTactic, refuteCopy };
 })();
 
 // readers/fstar.ts

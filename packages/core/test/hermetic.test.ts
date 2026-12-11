@@ -127,6 +127,29 @@ test("setVariables gives a test's variables back the values they had before it f
   delete process.env.PDD_KIT_HERMETIC_A;
 });
 
+test("where the environment reads names in any case, as Windows' does, setVariables saves a variable once however a test spells it, so PATH set as PATH and then as Path ends as it began", () => {
+  const real = process.env;
+  const store: Record<string, string> = { Path: "original" };
+  const named = (key: string | symbol) => typeof key === "string" ? Object.keys(store).find(own => own.toUpperCase() === key.toUpperCase()) ?? key : key;
+  process.env = new Proxy(store, {
+    get: (target, key) => typeof key === "string" ? target[named(key) as string] : undefined,
+    set: (target, key, value) => { target[named(key) as string] = String(value); return true; },
+    deleteProperty: (target, key) => delete target[named(key) as string],
+    has: (target, key) => named(key) in target,
+  }) as NodeJS.ProcessEnv;
+  try {
+    const hooks: Array<() => void> = [];
+    const t = { after: (hook: () => void) => void hooks.push(hook) };
+    setVariables(t, { PATH: "first" });
+    setVariables(t, { Path: "second" });
+    assert.equal(store.Path, "second");
+    hooks[0]!();
+    assert.deepEqual(store, { Path: "original" }, "one variable, back to its value before the test");
+  } finally {
+    process.env = real;
+  }
+});
+
 test("preloaded, hermetic.ts fails a test file whose module never ran to its end, as --test-force-exit leaves one with a module-level await after a test in it or in a module it imports, and passes one that registers every test first, #! line and all", () => {
   const dir = temporary("pdd-kit-force-exit-");
   // Each late await never settles: once the tests before it are done, --test-force-exit ends the file there, every time.
@@ -144,4 +167,19 @@ test("preloaded, hermetic.ts fails a test file whose module never ran to its end
   const early = run("early.test.mjs");
   assert.equal(early.status, 0, early.stdout + early.stderr);
   assert.match(early.stdout, /ℹ tests 2\n/);
+  assert.doesNotMatch(early.stdout + early.stderr, /DeprecationWarning/, "its hooks run in the process, through registerHooks, which no Node version deprecates");
+});
+
+test("preloaded, hermetic.ts leaves a test file that already failed with its own failure and exit code, not one it says a late await caused", () => {
+  const dir = temporary("pdd-kit-load-fails-");
+  writeFileSync(join(dir, "syntax.test.mjs"), 'import { test } from "node:test";\ntest("first", () => {});\nconst x = ;\n');
+  writeFileSync(join(dir, "exits.test.mjs"), 'import { test } from "node:test";\ntest("first", () => {});\nprocess.exit(2);\n');
+  const env = { ...process.env, NODE_TEST_CONTEXT: undefined };
+  for (const file of ["syntax.test.mjs", "exits.test.mjs"]) {
+    const ran = spawnSync(process.execPath, ["--import", hermetic, "--test", "--test-force-exit", "--test-reporter=spec", file], { cwd: dir, env, encoding: "utf8" });
+    assert.notEqual(ran.status, 0, ran.stdout + ran.stderr);
+    assert.doesNotMatch(ran.stdout + ran.stderr, /ended before the end of its module ran/, file);
+  }
+  const exits = spawnSync(process.execPath, ["--import", hermetic, "exits.test.mjs"], { cwd: dir, env, encoding: "utf8" });
+  assert.equal(exits.status, 2, exits.stdout + exits.stderr);
 });
