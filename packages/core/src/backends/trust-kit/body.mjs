@@ -1057,7 +1057,7 @@ function maskC(text) {
     });
     return { code, uncommented, comments };
 }
-return { cDialects, readC, maskC };
+return { cDialects, readC, blankedText, maskC };
 })();
 
 // backends/trust-kit/site-rules.ts
@@ -1369,7 +1369,7 @@ const module_backends_trust_kit_sites = (() => {
  * trust gate carries it.
  */
 const { shownPath } = module_workflows_lib_repository_paths;
-const { maskC } = module_backends_trust_kit_c_comments;
+const { blankedText, maskC } = module_backends_trust_kit_c_comments;
 const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
 /** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
 const writtenText = (source) => source.lines.map((line, index) => line + source.ends[index]).join("");
@@ -1381,17 +1381,14 @@ const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n
 function maskSource(text, language) {
     if (language === "c")
         return maskC(text);
-    const out = text.split("");
-    const plain = text.split("");
+    // A byte a character marks what each masked text blanks, 1 the code and 2 the uncommented text, and the texts are
+    // built from runs of it at the end, as the C reading builds them: no array element or string is held a character.
+    const blanks = new Uint8Array(text.length);
     const comments = [];
     const blank = (from, to, comment = false) => {
-        for (let index = from; index < to; index++) {
-            if (isLineBreak(text[index], language))
-                continue;
-            out[index] = " ";
-            if (comment)
-                plain[index] = " ";
-        }
+        for (let index = from; index < to; index++)
+            if (!isLineBreak(text[index], language))
+                blanks[index] |= comment ? 3 : 1;
     };
     let line = 1;
     const count = (from, to) => {
@@ -1470,7 +1467,7 @@ function maskSource(text, language) {
             lineStart = true;
         at = end;
     }
-    return { code: out.join(""), uncommented: plain.join(""), comments };
+    return { code: blankedText(text, blanks, 1), uncommented: blankedText(text, blanks, 2), comments };
 }
 /** The 1-based lines of C# `code` on which every character of code belongs to an attribute list, `[...]` opening a line. */
 function attributeOnlyLines(code) {
@@ -4232,6 +4229,26 @@ function inTurn(work) {
     lscGenTurn = turn.catch(() => undefined);
     return turn;
 }
+/**
+ * `file` named in the folder it really is in, spelled from `root`, when that folder is inside the project; else `file` as
+ * it is. lsc reads a file in its tsconfig.json's project only by the path that project lists it at, so a file named
+ * through a link to a folder inside the project is read as created, and the trust gate's account and mutate's check
+ * step are the same however its folder is named. The file's own name stays the one it was given, a link or not, so a
+ * file that isn't a test stays one; a folder whose real path is outside the project keeps its name, so no link leads the
+ * check out of the project.
+ */
+function inRealFolder(root, file) {
+    const real = (path) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return resolve(path);
+        }
+    };
+    const inside = relative(real(root), real(dirname(file)));
+    return leavesFolder(inside) ? file : join(root, inside, basename(file));
+}
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 async function lemmascriptTrust(options) {
     const run = options.run ?? spawnRun;
@@ -4259,18 +4276,9 @@ async function lemmascriptTrust(options) {
         else if (first !== file)
             twice.push([first, file]);
     }
-    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in,
-    // spelled from `root`, when that is inside the project: lsc reads a file in its tsconfig.json's project only by the path
-    // that project lists it at, so a file named through a link to a folder inside the project is read as created, and its
-    // account is the same however its folder is named. Its own name stays the one it was given, a link or not, so a file
-    // that isn't a test stays one. A folder whose real path is outside the project keeps its given name: no link leads the
-    // check out of the project.
-    const realRoot = identity(root);
-    for (const [at, file] of named) {
-        const inside = relative(realRoot, identity(dirname(file)));
-        if (!leavesFolder(inside))
-            named.set(at, join(root, inside, basename(file)));
-    }
+    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in.
+    for (const [at, file] of named)
+        named.set(at, inRealFolder(root, file));
     const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
     /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
     const checked = (path) => named.get(identity(path));
@@ -4800,7 +4808,7 @@ async function refuteSpots(options) {
         }
         return lsc;
     };
-    for (const file of options.files.map(file => resolve(root, file)).filter(isTestFile)) {
+    for (const file of options.files.map(file => inRealFolder(root, resolve(root, file))).filter(isTestFile)) {
         const text = await readFile(file, "utf8").catch(() => undefined);
         if (text === undefined) {
             problem(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`);
@@ -6390,9 +6398,10 @@ class TrustLedger {
      * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
      * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
      * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
-     * has no problem at all, else how many.
+     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
+     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
      */
-    verdict() {
+    verdict(against) {
         const facts = this.#facts;
         const lines = [];
         if (facts.sources.length === 0)
@@ -6407,7 +6416,10 @@ class TrustLedger {
             if (!hasMatch(fact, facts.obligations))
                 lines.push(strayLine(fact));
         const holds = justified(facts);
-        lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        if (against !== undefined)
+            lines.push(holds ? `trust account: matches ${against}` : `trust account: DIFFERS from ${against}`);
+        else
+            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
         return { lines, justified: holds };
     }
 }
@@ -10156,6 +10168,7 @@ const sdkArchive = (platform) => palcsSdkPin.archives[platform];
  * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 const dotnetInstall = {
+    lock: palcsSdkPin,
     argv: [posixSh, "-c", [
             ...palcsGuard,
             ...absolutePathLines,
@@ -10245,6 +10258,7 @@ const fstarBuiltLines = [
  * nothing where pal-csharp's F* at the pin is already built (see fstarBuiltLines), which needs no OCaml.
  */
 const ocamlInstall = {
+    lock: { tool: "ocaml", version: "5.3.0" },
     argv: [posixSh, "-c", [
             "set -eu",
             sh `d=${palcsCheckout}`.text,
@@ -10291,6 +10305,7 @@ const z3Pinned = (platform) => palcsFStar.z3Builds[platform].z3;
 const gitRepositoryVariables = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 const palcsInstall = {
+    lock: palcsPin,
     argv: [posixSh, "-c", [
             "set -eu",
             // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
