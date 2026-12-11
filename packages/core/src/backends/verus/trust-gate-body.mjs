@@ -8692,9 +8692,10 @@ function windowsAclProblem(folders, own, made, outside) {
  * Why the account can't build in the folders `leaves`, or the folders it made on the way when it can. Every folder from
  * the file system's root down to each leaf is looked at before anything below it is made: one that is missing is made,
  * one level at a time, private to this user (mode 0700), and each must pass folderProblem, `own` from the folder `own`
- * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused, every folder
- * already there is looked at, its access list included, before anything is made, and then every folder on the way
- * again, at once (see windowsAclProblem).
+ * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused; every folder
+ * already there is looked at, its access list included, before anything is made; each folder made, or found made by
+ * another, is made private when it is one of the account's own and read before anything is made in it; and then every
+ * folder on the way is read again, at once (see windowsAclProblem).
  */
 function privateChain(leaves, own, checkout) {
     const chain = [];
@@ -8742,6 +8743,12 @@ function privateChain(leaves, own, checkout) {
                     return { problem: `ACCOUNT TARGET: ${printedPath(folder)} can't be made: ${error.message}` };
             }
             found = lstatSync(folder, { throwIfNoEntry: false });
+            // On Windows, a folder that wasn't there is made private (one of the account's own) and read before anything is
+            // made in it or changed through it, so no folder on the way is used while another user may still replace it.
+            const problem = folderProblem(folder, found, mine(folder)) ?? (windows ? windowsAclProblem([folder], mine, made, outside) : undefined);
+            if (problem !== undefined)
+                return { problem };
+            continue;
         }
         const problem = folderProblem(folder, found, mine(folder));
         if (problem !== undefined)
@@ -8750,7 +8757,7 @@ function privateChain(leaves, own, checkout) {
     // Then the whole chain is read again, so a folder that appeared after the first look, made by this run or not, is read
     // too, and the account goes on only with every folder on the way read at once.
     if (windows) {
-        const problem = windowsAclProblem(chain, mine, made, outside);
+        const problem = windowsAclProblem(chain, mine, new Set(), outside);
         if (problem !== undefined)
             return { problem };
     }
