@@ -1371,6 +1371,10 @@ const module_backends_trust_kit_sites = (() => {
 const { shownPath } = module_workflows_lib_repository_paths;
 const { maskC } = module_backends_trust_kit_c_comments;
 const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
+/** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
+const writtenText = (source) => source.lines.map((line, index) => line + source.ends[index]).join("");
+/** Whether `char` ends a line in `language` once the text is read with \r\n and \r as \n: TypeScript ends one at U+2028 and U+2029 too. */
+const isLineBreak = (char, language) => char === "\n" || (language === "typescript" && (char === "\u2028" || char === "\u2029"));
 /** A C# character literal: one character or escape sequence between quotes. */
 const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
@@ -1382,16 +1386,17 @@ function maskSource(text, language) {
     const comments = [];
     const blank = (from, to, comment = false) => {
         for (let index = from; index < to; index++) {
-            if (out[index] !== "\n")
-                out[index] = " ";
-            if (comment && plain[index] !== "\n")
+            if (isLineBreak(text[index], language))
+                continue;
+            out[index] = " ";
+            if (comment)
                 plain[index] = " ";
         }
     };
     let line = 1;
     const count = (from, to) => {
         for (let index = from; index < to; index++)
-            if (text[index] === "\n")
+            if (isLineBreak(text[index], language))
                 line++;
     };
     let at = 0;
@@ -1399,7 +1404,7 @@ function maskSource(text, language) {
     while (at < text.length) {
         const char = text[at];
         const next = text[at + 1];
-        if (char === "\n") {
+        if (isLineBreak(char, language)) {
             line++;
             at++;
             lineStart = true;
@@ -1413,9 +1418,9 @@ function maskSource(text, language) {
         lineStart = false;
         let end;
         if (char === "/" && next === "/") {
-            end = text.indexOf("\n", at);
-            if (end < 0)
-                end = text.length;
+            end = at;
+            while (end < text.length && !isLineBreak(text[end], language))
+                end++;
             comments.push({ line, text: text.slice(at, end) });
             blank(at, end, true);
         }
@@ -1533,19 +1538,26 @@ function attributeOnlyLines(code) {
 }
 function readSourceText(path, text, language) {
     // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
-    const normalize = (written) => written.replace(/\r\n?/g, "\n");
+    // C# also ends one at U+0085, U+2028 and U+2029, inside a string or a comment alike, so they become line feeds too.
+    // TypeScript ends a line and a line comment at U+2028 and U+2029 but keeps them in a string, so the masking reads
+    // them, keeps them in both masked texts, and the lines split at them.
+    const normalize = (written) => written.replace(language === "csharp" ? /\r\n?|[\u0085\u2028\u2029]/g : /\r\n?/g, "\n");
     const normalized = normalize(text);
+    const lineBreak = language === "typescript" ? /[\n\u2028\u2029]/ : "\n";
     // C is masked as written, since clang reads \n\r after a backslash as one newline; the masks keep every \r and \n
     // where the text has it, so they split into the same lines.
     const masked = language === "c" ? maskSource(text, language) : maskSource(normalized, language);
     const code = language === "c" ? normalize(masked.code) : masked.code;
     const uncommented = language === "c" ? normalize(masked.uncommented) : masked.uncommented;
     const comments = language === "c" ? masked.comments.map(comment => ({ line: comment.line, text: normalize(comment.text) })) : masked.comments;
-    const lines = normalized.split("\n");
-    const codeLines = code.split("\n");
+    // The lines as written, each with its own line end kept beside it, so a copy of the file is the file byte for byte.
+    const parts = text.split(language === "typescript" ? /(\r\n|\r|\n|\u2028|\u2029)/ : language === "csharp" ? /(\r\n|\r|\n|\u0085|\u2028|\u2029)/ : /(\r\n|\r|\n)/);
+    const lines = parts.filter((_, index) => index % 2 === 0);
+    const ends = [...parts.filter((_, index) => index % 2 === 1), ""];
+    const codeLines = code.split(lineBreak);
     const attributeOnly = language === "csharp" ? attributeOnlyLines(code) : new Set();
     const inBlock = lines.map((line, index) => commentOnlyLine(codeLines[index] ?? "", line) || attributeOnly.has(index + 1));
-    return { path, language, lines, code: codeLines, uncommented: uncommented.split("\n"), comments, attributeOnly, inBlock };
+    return { path, language, lines, ends, code: codeLines, uncommented: uncommented.split(lineBreak), comments, attributeOnly, inBlock };
 }
 const isTrusted = (comment) => isTrustedText(comment.text);
 /** The first line of the comments (and, in C#, attribute lines) directly above `line`; a blank line or code ends them. `line` itself when there are none. */
@@ -1619,7 +1631,7 @@ function matchTrusted(sites, sources, owned, root) {
     }
     return { lines, problems };
 }
-return { maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted };
+return { writtenText, maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted };
 })();
 
 // backends/verus/platform-rules.ts
@@ -3271,6 +3283,29 @@ function execProgramSync(program, args, options = {}) {
 return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
 })();
 
+// leaves-folder.ts
+const module_leaves_folder = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/**
+ * Whether `relativePath`, what `path.relative(folder, path)` gives, leads out of `folder`: it is absolute, as for a path
+ * on another drive, or its first segment, up to the first `/` or `\`, is `..` itself. A name that merely starts with
+ * two dots, such as `..cache`, stays inside. It is the roots rule `pdd-kit mcp` proves, `insideFolder`, negated.
+ */
+const leavesFolder = (relativePath) => !insideFolder(relativePath, isAbsolute(relativePath));
+/**
+ * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
+ * through a link inside `folder` that leads outside, or when either can't be resolved.
+ */
+async function realPathWithin(folder, path) {
+    const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
+    if (realFolder === undefined || real === undefined)
+        return undefined;
+    const within = relative(realFolder, real);
+    return leavesFolder(within) ? undefined : within;
+}
+return { leavesFolder, realPathWithin };
+})();
+
 // trust/ledger-rules.ts
 const module_trust_ledger_rules = (() => {
 /**
@@ -3607,29 +3642,6 @@ const leanModule = (base, part) => `«${base.name}.${part}»`;
 return { leanModuleDirective, leanBase, leanFile, leanModule };
 })();
 
-// leaves-folder.ts
-const module_leaves_folder = (() => {
-const { insideFolder } = module_mcp_protocol_rules;
-/**
- * Whether `relativePath`, what `path.relative(folder, path)` gives, leads out of `folder`: it is absolute, as for a path
- * on another drive, or its first segment, up to the first `/` or `\`, is `..` itself. A name that merely starts with
- * two dots, such as `..cache`, stays inside. It is the roots rule `pdd-kit mcp` proves, `insideFolder`, negated.
- */
-const leavesFolder = (relativePath) => !insideFolder(relativePath, isAbsolute(relativePath));
-/**
- * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
- * through a link inside `folder` that leads outside, or when either can't be resolved.
- */
-async function realPathWithin(folder, path) {
-    const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
-    if (realFolder === undefined || real === undefined)
-        return undefined;
-    const within = relative(realFolder, real);
-    return leavesFolder(within) ? undefined : within;
-}
-return { leavesFolder, realPathWithin };
-})();
-
 // backends/tools-home.ts
 const module_backends_tools_home = (() => {
 /**
@@ -3810,10 +3822,11 @@ const module_backends_lemmascript_trust = (() => {
 const { parseLeanAudit } = module_backends_lean_kit_audit_records;
 const { isAllowedAxiom, isNativeAxiom, passesGate } = module_backends_lean_kit_audit_rules;
 const { legacyRoot } = module_backends_layout;
-const { blockTop, matchTrusted, readSourceText } = module_backends_trust_kit_sites;
+const { blockTop, matchTrusted, readSourceText, writtenText } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { readLeanCommands } = module_readers_lean_commands;
 const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
+const { leavesFolder } = module_leaves_folder;
 const { TrustLedger } = module_trust_ledger;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { writeNewFile } = module_backends_new_file;
@@ -4557,9 +4570,9 @@ async function lemmascriptTrust(options) {
             return resolve(path);
         }
     };
-    // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
-    // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
-    // own, which may be a test where the other isn't, or read its imports from elsewhere.
+    // Each file by the one name it was given. Two names of one file (through a link, in another case, by an 8.3 name) are
+    // refused, never read as one: each name is a module of its own, which may be a test where the other isn't, or read its
+    // imports from elsewhere.
     const named = new Map();
     const twice = [];
     for (const file of options.files.map(file => resolve(file))) {
@@ -4568,6 +4581,18 @@ async function lemmascriptTrust(options) {
             named.set(identity(file), file);
         else if (first !== file)
             twice.push([first, file]);
+    }
+    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in,
+    // spelled from `root`, when that is inside the project: lsc reads a file in its tsconfig.json's project only by the path
+    // that project lists it at, so a file named through a link to a folder inside the project is read as created, and its
+    // account is the same however its folder is named. Its own name stays the one it was given, a link or not, so a file
+    // that isn't a test stays one. A folder whose real path is outside the project keeps its given name: no link leads the
+    // check out of the project.
+    const realRoot = identity(root);
+    for (const [at, file] of named) {
+        const inside = relative(realRoot, identity(dirname(file)));
+        if (!leavesFolder(inside))
+            named.set(at, join(root, inside, basename(file)));
     }
     const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
     /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
@@ -4806,7 +4831,7 @@ async function lemmascriptTrust(options) {
             // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
             // the file's, so a file whose name is near the system's limit still has room for its copy.
             const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-            const unwritten = await writeNewFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n")).then(() => undefined, (error) => error.message);
+            const unwritten = await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]).join("")).then(() => undefined, (error) => error.message);
             if (unwritten !== undefined)
                 fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
             else
@@ -4962,7 +4987,7 @@ async function lemmascriptTrust(options) {
     // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
     // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
     // in the files' order.
-    const proofs = await buildProofs(files.filter(file => extracted.has(file)), new Map([...sources].map(([file, source]) => [file, source.lines.join("\n")])), root, run, env, show);
+    const proofs = await buildProofs(files.filter(file => extracted.has(file)), new Map([...sources].map(([file, source]) => [file, writtenText(source)])), root, run, env, show);
     const accounts = await eachAtMost(files, options.jobs ?? 1, async (file) => {
         const account = { lines: [] };
         const failed = (line) => { account.lines.push(ledger.refusal(line)); };
@@ -4985,7 +5010,7 @@ async function lemmascriptTrust(options) {
             ledger.evidence("audit", show(file), `Lean's audit of ${modules.length} module(s)`);
         const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
         /** The axioms lsc writes for the externs it assumes, as `<module>\0<name>`. */
-        const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `${leanModule(leanBase(file, sources.get(file).lines.join("\n")), "types")}\0${extern.flat}_spec`));
+        const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `${leanModule(leanBase(file, writtenText(sources.get(file))), "types")}\0${extern.flat}_spec`));
         for (const name of report.functions) {
             const theorem = byName.get(`${name}.spec`);
             const triple = byName.get(`${name}.spec_triple`);
@@ -5438,9 +5463,9 @@ function commentRanges(ts, file, text) {
  * the copy's files written over the test file's own or, turned off, change what the test file states.
  */
 function refuteCopy(source, skips, typescript) {
-    const text = source.lines.join("\n");
+    const text = writtenText(source);
     const starts = [];
-    for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index].length + 1, index++)
+    for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index].length + source.ends[index].length, index++)
         starts.push(at);
     let comments;
     /** Whether column `at` of line `index` starts the line's code and lies in a comment TypeScript reads. */
@@ -5471,9 +5496,9 @@ function refuteCopy(source, skips, typescript) {
                 return { problem: `line ${index + 1} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` };
             copy = `${copy.slice(0, match.index)}//  lean-module${copy.slice(match.index + "//@ lean-module".length)}`;
         }
-        lines.push(copy);
+        lines.push(copy + source.ends[index]);
     }
-    return { text: lines.join("\n") };
+    return { text: lines.join("") };
 }
 /**
  * Whether each refuted SPOT of the test file `file` fails as it must, as the account's lines, each failing the account
@@ -5496,7 +5521,7 @@ async function refuteCheck(options) {
     const whole = (why) => [{ ok: false, line: `PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${why}` }];
     const dir = dirname(file);
     // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them.
-    const base = leanBase(file, source.lines.join("\n"));
+    const base = leanBase(file, writtenText(source));
     const own = base.name;
     const ownFile = (part) => leanFile(base, part);
     // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
