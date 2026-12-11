@@ -78,6 +78,21 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         admits: [lines("export function f(n: number): number {", "  let s = 0;", "  for (let i = 0; i < n; i++) {", "    //@ decreases n - i", "    s = s + i;", "  }", "  return s;", "}")],
         refuses: [[lines("export function f(n: number): number {", "  let s = 0;", "  let i = 0;", "  for (; i < n; i++) {", "    s = s + i;", "  }", "  return s;", "}"), "for"]],
     },
+    "break": {
+        admits: [
+            lines("export function f(xs: number[], v: number): number {", "  //@ type i nat", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant i <= xs.length", "    //@ decreases xs.length - i", "    //@ done_with true", "    if (xs[i]! === v) break;", "    i = i + 1;", "  }", "  return i;", "}"),
+            lines("export function f(n: number): number {", "  let s = 0;", "  for (let i = 0; i < n; i++) {", "    //@ decreases n - i", "    //@ done_with true", "    if (s > 10) {", "      s = s + 1;", "      break;", "    }", "    s = s + i;", "  }", "  return s;", "}"),
+        ],
+        // TypeScript itself refuses a break with no loop around it; the rule refuses it too.
+        refuses: [[lines("export function f(): number {", "  break;", "  return 1;", "}"), "break"]],
+    },
+    "continue": {
+        admits: [
+            lines("export function f(n: number): number {", "  let s = 0;", "  for (let i = 0; i < n; i++) {", "    //@ decreases n - i", "    if (i === 2) continue;", "    s = s + i;", "  }", "  return s;", "}"),
+            lines("export function f(n: number): number {", "  //@ type n nat", "  //@ type i nat", "  let i = 0;", "  let s = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    i = i + 1;", "    if (i === 3) continue;", "    s = s + i;", "  }", "  return s;", "}"),
+        ],
+        refuses: [[lines("export function f(): number {", "  continue;", "  return 1;", "}"), "continue"]],
+    },
     "local-declaration": {
         admits: [lines("export function f(x: number): number {", "  const a = x + 1;", "  let b = a;", "  b = b * 2;", "  return b;", "}")],
         refuses: [
@@ -186,12 +201,21 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         refuses: [],
     },
     "property": {
-        admits: [lines("export function f(s: string, xs: string[]): string {", "  if (s.length < 2) return xs.join(\",\");", "  return s.slice(1, s.length) + s.indexOf(\"a\");", "}")],
+        admits: [
+            lines("export function f(s: string, xs: string[]): string {", "  if (s.length < 2) return xs.join(\",\");", "  return s.slice(1, s.length) + s.indexOf(\"a\");", "}"),
+            // pop as a statement of its own, on a const array the function makes, empty or not.
+            lines("export function f(): number {", "  const xs: number[] = [];", "  xs.pop();", "  xs.push(1);", "  xs.push(2);", "  xs.pop();", "  return xs.length;", "}"),
+        ],
         refuses: [
             [lines("export function f(s: string): number {", "  return s.slice(-1).length;", "}"), "property"],
             [lines("export function f(s: string, k: number): string {", "  return s.slice(k);", "}"), "property"],
             [lines("export function f(): number {", "  const out: number[] = [];", "  const n = out.push(1);", "  return n;", "}"), "property"],
             [lines("export function f(xs: number[]): number {", "  xs.push(1);", "  return xs.length;", "}"), "property"],
+            // pop's value used, pop on a parameter, on a field, and on a let another array was bound to.
+            [lines("export function f(): number {", "  const xs: number[] = [1];", "  const v = xs.pop();", "  return xs.length + (v === undefined ? 0 : v);", "}"), "property"],
+            [lines("export function f(xs: number[]): number {", "  xs.pop();", "  return xs.length;", "}"), "property"],
+            [lines("export function f(r: { xs: number[] }): number {", "  r.xs.pop();", "  return r.xs.length;", "}"), "property"],
+            [lines("export function f(ys: number[]): number {", "  let xs: number[] = [];", "  xs = ys;", "  xs.pop();", "  return ys.length;", "}"), "property"],
             [lines("export function f(s: string): string {", "  return s.toUpperCase();", "}"), "property"],
             [lines("class Box { get n(): number { return 1; } }", "export function f(b: Box): number {", "  return b.n;", "}"), "ClassDeclaration"],
             [lines("export function f(x: { readonly n: number }): number {", "  return x?.n;", "}"), "property"],
@@ -257,6 +281,24 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             // Lean compares a key by value, JavaScript an array by reference.
             [lines("export function f(): boolean {", "  const m = new Map<number[], number>();", "  m.set([1], 10);", "  return m.has([1]);", "}"), "property"],
             [lines("export function f(): boolean {", "  const s = new Set<number[]>();", "  s.add([1]);", "  return s.has([1]);", "}"), "property"],
+            [lines("interface Map<K, V> {", "  has(key: K): boolean;", "}", "export function f(m: Map<string, number>, k: string): boolean {", "  return m.has(k);", "}"), "property"],
+        ],
+    },
+    "map-get-default": {
+        admits: [
+            lines("export function f(k: string): number {", "  const m = new Map<string, number>();", "  m.set(\"a\", 1);", "  return m.get(k) ?? 0;", "}"),
+            lines("export function f(k: string, d: string): string {", "  const m = new Map<string, string>();", "  m.set(\"a\", \"x\");", "  return m.get(k) ?? d;", "}"),
+            lines("export function f(k: number): boolean {", "  const m = new Map<number, boolean>();", "  m.set(1, false);", "  return m.get(k) ?? true;", "}"),
+            lines("export function f(k: string): number {", "  const m = new Map<string, number>();", "  m.set(k, (m.get(k) ?? 0) + 1);", "  return m.get(k) ?? -1;", "}"),
+        ],
+        refuses: [
+            // A Map that can hold undefined: JavaScript gives the default at a key that holds undefined, lsc's Lean what it holds.
+            [lines("export function f(k: string, v: number | undefined): number {", "  const m = new Map<string, number | undefined>();", "  m.set(\"a\", v);", "  return m.get(k) ?? 0;", "}"), "map-get-default"],
+            [lines("export function f(xs: (number | undefined)[]): number {", "  return xs[0] ?? 0;", "}"), "map-get-default"],
+            [lines("export function f(k: string, d: number): number {", "  const m = new Map<string, number>();", "  return m.get(k) ?? d + 1;", "}"), "map-get-default"],
+            [lines("export function f(k: string): number {", "  const m = new Map<string, number[]>();", "  return (m.get(k) ?? []).length;", "}"), "map-get-default"],
+            // A type the code declares under the name Map isn't the built-in one, which is the only Map lsc writes a get for.
+            [lines("interface Map<K, V> {", "  get(key: K): V | undefined;", "}", "export function f(m: Map<string, number>, k: string): number {", "  return m.get(k) ?? 0;", "}"), "map-get-default"],
         ],
     },
     "callback": {
@@ -362,6 +404,10 @@ export const regressionRows: Record<string, Row> = {
     "a change used as a value": {
         source: lines("export function f(): number {", "  const out: number[] = [0];", "  const size = out.push(1);", "  return out.length;", "}"),
         call: ["f", []], atPin: "diverges", refusedBy: "property", upstream: "midspiral/LemmaScript#431",
+    },
+    "a labeled break": {
+        source: lines("export function f(xs: number[], ys: number[]): number {", "  //@ type i nat", "  //@ type j nat", "  let hits = 0;", "  outer: for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    //@ done_with true", "    for (let j = 0; j < ys.length; j++) {", "      //@ decreases ys.length - j", "      //@ done_with true", "      if (ys[j]! === xs[i]!) break outer;", "      hits = hits + 1;", "    }", "  }", "  return hits;", "}"),
+        call: ["f", [[1, 2], [2]]], atPin: "fails", failsWith: "Unsupported statement", refusedBy: "LabeledStatement",
     },
     "a bitwise operator": {
         source: lines("export function f(a: number): number {", "  return a ^ 1;", "}"),
@@ -469,6 +515,33 @@ export const families: Record<string, Family> = {
         ),
         calls: [0, 1, 2, 5, 9].flatMap((n, i) => [["sumTo", [n]], ["count", [texts[i + 8]!, "l"]], ["count", ["a-b--", "-"]], ["total", [[n, -i, 3, n * 2].slice(0, i)]], ["findOr", [[n, 3, -i, 7].slice(0, i), 3]], ["findOr", [[1, 2], n]]] as Call[]),
     },
+    "breaks": {
+        source: lines(
+            // A break out of a while, after a test.
+            "export function firstOver(xs: number[], limit: number): number {", "  //@ type i nat", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant i <= xs.length", "    //@ decreases xs.length - i", "    //@ done_with true", "    if (xs[i]! > limit) break;", "    i = i + 1;", "  }", "  return i;", "}",
+            // A break out of a for: its step doesn't run after the break.
+            "export function countUntil(xs: number[], stop: number): number {", "  //@ type i nat", "  let n = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    //@ done_with true", "    if (xs[i]! === stop) break;", "    n = n + 1;", "  }", "  return n;", "}",
+            // A continue in a for: its step still runs.
+            "export function sumSkipping(xs: number[], skip: number): number {", "  //@ type i nat", "  let s = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    if (xs[i]! === skip) continue;", "    s = s + xs[i]!;", "  }", "  return s;", "}",
+            // A continue in a while, after its step.
+            "export function sumSkippingEvens(n: number): number {", "  //@ type n nat", "  //@ type i nat", "  let i = 0;", "  let s = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    i = i + 1;", "    if (i === 2 || i === 4 || i === 6) continue;", "    s = s + i;", "  }", "  return s;", "}",
+            // An early break after a count.
+            "export function firstK(xs: number[], k: number): number {", "  //@ type i nat", "  let taken = 0;", "  let s = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    //@ done_with true", "    if (taken === k) break;", "    s = s + xs[i]!;", "    taken = taken + 1;", "  }", "  return s;", "}",
+            // A break inside a nested if, out of the inner of two loops only.
+            "export function matchCount(xs: number[], ys: number[]): number {", "  //@ type i nat", "  //@ type j nat", "  let hits = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    for (let j = 0; j < ys.length; j++) {", "      //@ decreases ys.length - j", "      //@ done_with true", "      if (ys[j]! === xs[i]!) {", "        hits = hits + 1;", "        break;", "      }", "    }", "  }", "  return hits;", "}",
+            // A continue inside a nested if, with statements after it in the loop.
+            "export function positivesCapped(xs: number[]): number {", "  //@ type i nat", "  let s = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    if (xs[i]! > 0) {", "      if (xs[i]! > 10) continue;", "      s = s + 100;", "    }", "    s = s + xs[i]!;", "  }", "  return s;", "}",
+            // A continue in a for that steps by 2, and a continue in an inner while inside a for.
+            "export function stepSkip(n: number): number {", "  //@ type n nat", "  //@ type i nat", "  let s = 0;", "  for (let i = 0; i < n; i = i + 2) {", "    //@ decreases n - i", "    if (i === 4) continue;", "    s = s + i;", "  }", "  return s;", "}",
+            "export function innerSkip(xs: number[]): number {", "  //@ type i nat", "  //@ type j nat", "  let s = 0;", "  for (let i = 0; i < xs.length; i++) {", "    //@ decreases xs.length - i", "    let j = 0;", "    while (j < 3) {", "      //@ invariant j <= 3", "      //@ decreases 3 - j", "      j = j + 1;", "      if (j === 2) continue;", "      s = s + xs[i]! * j;", "    }", "  }", "  return s;", "}",
+            // A continue and a break in one loop, the break in an else.
+            "export function untilNegative(xs: number[]): number {", "  //@ type i nat", "  let s = 0;", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant i <= xs.length", "    //@ decreases xs.length - i", "    //@ done_with true", "    const x = xs[i]!;", "    i = i + 1;", "    if (x === 0) continue;", "    if (x > 0) {", "      s = s + x;", "    } else {", "      break;", "    }", "  }", "  return s;", "}",
+        ),
+        calls: [[], [5], [0, 3], [1, 2, 3], [4, 0, -1, 7], [12, -3, 0, 2, 9], [2, 2, 11, 0, 5, 1]].flatMap((xs, i) => [
+            ["firstOver", [xs, i]], ["countUntil", [xs, 2]], ["sumSkipping", [xs, 0]], ["sumSkippingEvens", [i * 2]], ["firstK", [xs, i % 3]],
+            ["matchCount", [xs, [2, 0, 5]]], ["positivesCapped", [xs]], ["stepSkip", [i * 2]], ["innerSkip", [xs]], ["untilNegative", [xs]],
+        ] as Call[]),
+    },
     "functions": {
         source: lines(
             "function double(x: number): number {", "  return x * 2;", "}",
@@ -508,8 +581,15 @@ export const families: Record<string, Family> = {
             "export function anyEmpty(xs: string[]): boolean {", "  return xs.some(x => x === \"\");", "}",
             "export function allShort(xs: string[]): boolean {", "  return xs.every(x => x.length < 3);", "}",
             "export function upTo(n: number): number[] {", "  //@ type n nat", "  //@ type i nat", "  const out: number[] = [];", "  let i = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    out.push(i * i);", "    i = i + 1;", "  }", "  return out;", "}",
+            // pop as a statement: on an empty array, past every element pushed, and between pushes and length reads.
+            "export function popEmpty(): number {", "  const out: number[] = [];", "  out.pop();", "  out.pop();", "  out.push(7);", "  return out.length;", "}",
+            "export function lastAfter(xs: number[], k: number): number {", "  //@ type k nat", "  //@ type i nat", "  //@ type j nat", "  const out: number[] = [];", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant i <= xs.length", "    //@ decreases xs.length - i", "    out.push(xs[i]!);", "    i = i + 1;", "  }", "  let j = 0;", "  while (j < k) {", "    //@ invariant j <= k", "    //@ decreases k - j", "    out.pop();", "    j = j + 1;", "  }", "  if (out.length > 0) return out[out.length - 1]!;", "  return -1 - out.length;", "}",
+            "export function seesaw(n: number): string {", "  //@ type n nat", "  //@ type i nat", "  const out: number[] = [];", "  let seen = \"\";", "  let i = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    out.push(i);", "    out.push(i + 1);", "    out.pop();", "    seen = seen + out.length + \",\";", "    out.pop();", "    out.pop();", "    seen = seen + out.length + \";\";", "    out.push(i);", "    i = i + 1;", "  }", "  return seen;", "}",
         ),
-        calls: [[], ["a"], ["a", ""], ["abc", "é", "x"], ["--", ".."]].flatMap((xs, i) => [["around", [xs.map((_, k) => k - i), i]], ["has", [xs, "a"]], ["joined", [xs]], ["both", [xs, ["z", "y"]]], ["anyEmpty", [xs]], ["allShort", [xs]], ["upTo", [i * 2]]] as Call[]),
+        calls: [[], ["a"], ["a", ""], ["abc", "é", "x"], ["--", ".."]].flatMap((xs, i) => [
+            ["around", [xs.map((_, k) => k - i), i]], ["has", [xs, "a"]], ["joined", [xs]], ["both", [xs, ["z", "y"]]], ["anyEmpty", [xs]], ["allShort", [xs]], ["upTo", [i * 2]],
+            ["popEmpty", []], ["lastAfter", [xs.map((_, k) => k * 3 - i), i]], ["lastAfter", [xs.map((_, k) => k - 2), 0]], ["lastAfter", [xs.map((_, k) => k + i), xs.length + 1]], ["seesaw", [i * 2]],
+        ] as Call[]),
     },
     "elements": {
         source: lines(
@@ -540,6 +620,19 @@ export const families: Record<string, Family> = {
         ),
         calls: texts.flatMap(k => [["lookup", [k]], ["seen", [k]]] as Call[]).concat([["lookup", ["a"]], ["seen", ["x"]]]),
     },
+    "map-defaults": {
+        source: lines(
+            "export function counted(keys: string[], k: string): number {", "  //@ type i nat", "  const m = new Map<string, number>();", "  let i = 0;", "  while (i < keys.length) {", "    //@ invariant i <= keys.length", "    //@ decreases keys.length - i", "    const key = keys[i]!;", "    m.set(key, (m.get(key) ?? 0) + 1);", "    i = i + 1;", "  }", "  return m.get(k) ?? 0;", "}",
+            "export function named(keys: string[], k: string, d: string): string {", "  //@ type i nat", "  const m = new Map<string, string>();", "  let i = 0;", "  while (i < keys.length) {", "    //@ invariant i <= keys.length", "    //@ decreases keys.length - i", "    const key = keys[i]!;", "    m.set(key, key + \"!\");", "    i = i + 1;", "  }", "  return m.get(k) ?? d;", "}",
+            "export function flagged(keys: number[], k: number): boolean {", "  //@ type i nat", "  const m = new Map<number, boolean>();", "  let i = 0;", "  while (i < keys.length) {", "    //@ invariant i <= keys.length", "    //@ decreases keys.length - i", "    const key = keys[i]!;", "    m.set(key, key > 2);", "    i = i + 1;", "  }", "  return m.get(k) ?? true;", "}",
+        ),
+        // Each key present once, present more than once, and absent, the empty string and non-ASCII keys among them.
+        calls: [[], ["a"], ["a", "b", "a"], ["é", "😀", "é"], ["", "x", ""]].flatMap((keys, i) => [
+            ...["a", "é", "", "z"].map(k => ["counted", [keys, k]] as Call),
+            ["named", [keys, keys[0] ?? "q", "none"]], ["named", [keys, "absent", ""]],
+            ["flagged", [keys.map((_, j) => j + i), i]], ["flagged", [keys.map((_, j) => j + i), 9]],
+        ] as Call[]),
+    },
     "imports": {
         // An imported function's contract is an axiom in lsc's Lean, with no body to run (the closures check decides which
         // imports a function may use), so this family shows only that the import itself changes nothing.
@@ -559,7 +652,103 @@ export const families: Record<string, Family> = {
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "functions", "constants", "records", "arrays", "elements", "optionals", "collections", "imports", "spots"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "records", "arrays", "elements", "optionals", "collections", "imports", "spots"];
+
+// ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** For each clause entry, files whose `//@` clauses it admits, and files with a clause it refuses. */
+export const clauseCases: Record<string, { admits: string[]; refuses: string[] }> = {
+    "clause-element-read": {
+        admits: [
+            lines("export function f(xs: string[]): string {", "  //@ ensures xs.length > 0 ==> \\result === xs[0]", "  if (xs.length > 0) return xs[0]!;", "  return \"\";", "}"),
+            lines("export function f(xs: number[]): boolean {", "  //@ ensures \\result <==> forall(k: nat, k < xs.length ==> xs[k] !== 3)", "  return !xs.includes(3);", "}"),
+            lines("export function f(xs: string[]): boolean {", "  //@ requires xs.length >= 2", "  //@ ensures \\result <==> xs[1] === \"b\"", "  return xs[1] === \"b\";", "}"),
+            lines("export function f(ok: boolean[]): boolean {", "  //@ ensures \\result <==> !ok[0]", "  return !ok[0];", "}"),
+        ],
+        refuses: [
+            // A record's field named length is a number like any other: it bounds no index, and may be negative.
+            lines("export interface R {", "  length: number;", "}", "export function f(xs: number[], r: R): boolean {", "  //@ ensures \\result <==> (r.length < xs.length ==> xs[r.length] === 3)", "  return true;", "}"),
+            // Lean's default of a string-literal union is its first member, which a comparison with it doesn't tell apart.
+            lines("type K = \"a\" | \"b\";", "export function f(ks: K[]): boolean {", "  //@ ensures \\result <==> ks[0] === \"a\"", "  return ks.length > 0 && ks[0] === \"a\";", "}"),
+            lines("export function f(xs: number[]): number {", "  //@ ensures \\result === xs[0]", "  if (xs.length > 0) return xs[0]!;", "  return 0;", "}"),
+            // A negative index is element 0 in Lean: a literal or a test for truth doesn't tell it from undefined.
+            lines("export function f(xs: string[], i: number): boolean {", "  //@ ensures \\result === (xs[i] === \"tool\")", "  return i >= 0 && i < xs.length && xs[i] === \"tool\";", "}"),
+            lines("export function f(ok: boolean[], i: number): boolean {", "  //@ ensures \\result === !ok[i]", "  return !(i >= 0 && i < ok.length && ok[i]!);", "}"),
+            // A quantifier's name is a new one: a requires about a parameter of the same name says nothing of it.
+            lines("export function f(xs: number[], k: number): boolean {", "  //@ requires 0 <= k && k < xs.length", "  //@ ensures \\result <==> exists(k: int, k < 5 && xs[k] === 3)", "  return xs.includes(3);", "}"),
+            lines("export function f(xs: boolean[]): boolean {", "  //@ ensures \\result === false ==> xs[2] === false", "  return true;", "}"),
+            // A loop in an arm of a match lsc makes is checked too: here the rest of the body, after an early return on
+            // an optional, which lsc reads as the someBody of a someMatch.
+            lines("export function f(x: number | undefined, xs: number[]): number {", "  if (x === undefined) return 0;", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant xs[0] === 0 || i <= xs.length", "    //@ decreases xs.length - i", "    i = i + 1;", "  }", "  return i + x;", "}"),
+        ],
+    },
+    "clause-subtraction": {
+        admits: [
+            lines("export function f(s: string): boolean {", "  //@ ensures s !== \"\" ==> \\result === (s.slice(s.length - 1, s.length) === \".\")", "  return s.length > 0 && s.slice(s.length - 1, s.length) === \".\";", "}"),
+            lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length < 3", "  return s.length < 3;", "}"),
+            lines("export function f(x: number): boolean {", "  //@ ensures \\result === (x - 3 < 0)", "  return x - 3 < 0;", "}"),
+        ],
+        refuses: [
+            lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length - 3 < 0", "  return s.length < 3;", "}"),
+            // A const lsc writes with no type takes its value's: a length is a natural number in Lean, whatever lsc's IR says.
+            lines("export function f(s: string): boolean {", "  const n = s.length;", "  //@ assert n - 3 >= 0", "  return true;", "}"),
+            lines("export function f(s: string): number {", "  const n = s.length;", "  //@ type i nat", "  let i = 0;", "  while (i < 3) {", "    //@ invariant n - 3 >= 0 || i <= 3", "    //@ decreases 3 - i", "    i = i + 1;", "  }", "  return i;", "}"),
+            // Two copies of one unfaithful clause can't vouch for each other: each is refused.
+            lines("export function f(s: string): boolean {", "  //@ ensures s.length - 1 >= 0", "  //@ ensures s.length - 1 >= 0", "  return true;", "}"),
+            lines("export function f(s: string): boolean {", "  //@ requires s.length - 1 >= 0", "  //@ requires s.length - 1 >= 0", "  return true;", "}"),
+        ],
+    },
+};
+
+/**
+ * Clauses the subset admits, each with Node's reading of it as a JavaScript predicate: the differential test evaluates
+ * the clause's Lean on the Lean method's result and the predicate on Node's, for each input, and finds them the same. The
+ * last function's clause is outside the subset, and its readings differ.
+ */
+export const clauseFamily = {
+    source: lines(
+        "export function firstOr(xs: string[]): string {",
+        "  //@ ensures xs.length > 0 ==> \\result === xs[0]",
+        "  //@ ensures xs.length === 0 ==> \\result === \"none\"",
+        "  if (xs.length > 0) return xs[0]!;",
+        "  return \"none\";",
+        "}",
+        "export function endsWithDot(s: string): boolean {",
+        "  //@ ensures \\result <==> (s !== \"\" && s.slice(s.length - 1, s.length) === \".\")",
+        "  if (s.length < 1) return false;",
+        "  return s.slice(s.length - 1, s.length) === \".\";",
+        "}",
+        "export function noThree(xs: number[]): boolean {",
+        "  //@ ensures \\result <==> forall(k: nat, k < xs.length ==> xs[k] !== 3)",
+        "  return !xs.includes(3);",
+        "}",
+        "export function bothSet(ok: boolean[]): boolean {",
+        "  //@ ensures \\result <==> (ok.length >= 2 && ok[0] && ok[1])",
+        "  return ok.length >= 2 && ok[0]! && ok[1]!;",
+        "}",
+        "export function signOf(b: boolean): number {",
+        "  //@ ensures \\result === 0 - 1 || \\result === 1",
+        "  return b ? 1 : 0 - 1;",
+        "}",
+        "export function head(xs: number[]): number {",
+        "  //@ ensures \\result === xs[0]",
+        "  if (xs.length > 0) return xs[0]!;",
+        "  return 0;",
+        "}",
+    ),
+    checks: [
+        ...[[], ["a"], ["b", "c"], [""], ["x", "y", "z"]].flatMap(xs => [
+            { fn: "firstOr", ensures: 1, args: [xs], node: (r: unknown) => !(xs.length > 0) || r === xs[0] },
+            { fn: "firstOr", ensures: 2, args: [xs], node: (r: unknown) => !(xs.length === 0) || r === "none" },
+        ]),
+        ...["", ".", "a.", "a", "..b", "é."].map(s => ({ fn: "endsWithDot", ensures: 1, args: [s], node: (r: unknown) => r === (s !== "" && s.slice(s.length - 1, s.length) === ".") })),
+        ...[[], [3], [1, 2], [1, 3, 5], [0]].map(xs => ({ fn: "noThree", ensures: 1, args: [xs], node: (r: unknown) => r === xs.every(x => x !== 3) })),
+        ...[[], [true], [true, true], [true, false], [false, true, true]].map(ok => ({ fn: "bothSet", ensures: 1, args: [ok], node: (r: unknown) => r === (ok.length >= 2 && ok[0]! && ok[1]!) })),
+        ...[true, false].map(b => ({ fn: "signOf", ensures: 1, args: [b], node: (r: unknown) => r === 0 - 1 || r === 1 })),
+    ] as { fn: string; ensures: number; args: Value[]; node: (result: unknown) => boolean }[],
+    /** The clause outside the subset, on an input where Lean's reading and Node's differ. */
+    divergent: { fn: "head", ensures: 1, args: [[]] as Value[], node: (r: unknown) => r === ([] as number[])[0] },
+};
 
 /**
  * The calls of the families whose Lean, as the pinned lsc writes it, doesn't build, each as its function and arguments
