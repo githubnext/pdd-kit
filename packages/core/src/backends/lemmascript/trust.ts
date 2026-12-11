@@ -29,15 +29,16 @@ import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { dirname, extname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 
 import { parseLeanAudit, type AuditedConstant } from "../lean-kit/audit-records.ts";
 import { isAllowedAxiom, isNativeAxiom, passesGate } from "../lean-kit/audit-rules.ts";
 import { legacyRoot } from "../layout.ts";
-import { blockTop, matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
+import { blockTop, matchTrusted, readSourceText, verdict, writtenText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 import { readLeanCommands, type ByteRange, type LeanCommand, type LeanHeader } from "../../readers/lean-commands.ts";
 import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../program-launch.ts";
+import { leavesFolder } from "../../leaves-folder.ts";
 import { realPathAsStored, shownPath } from "../../workflows/lib/repository-paths.ts";
 import { writeNewFile } from "../new-file.ts";
 import { leanBase, leanFile, leanModule } from "./lean-modules.ts";
@@ -732,15 +733,26 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       return resolve(path);
     }
   };
-  // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
-  // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
-  // own, which may be a test where the other isn't, or read its imports from elsewhere.
+  // Each file by the one name it was given. Two names of one file (through a link, in another case, by an 8.3 name) are
+  // refused, never read as one: each name is a module of its own, which may be a test where the other isn't, or read its
+  // imports from elsewhere.
   const named = new Map<string, string>();
   const twice: [first: string, second: string][] = [];
   for (const file of options.files.map(file => resolve(file))) {
     const first = named.get(identity(file));
     if (first === undefined) named.set(identity(file), file);
     else if (first !== file) twice.push([first, file]);
+  }
+  // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in,
+  // spelled from `root`, when that is inside the project: lsc reads a file in its tsconfig.json's project only by the path
+  // that project lists it at, so a file named through a link to a folder inside the project is read as created, and its
+  // account is the same however its folder is named. Its own name stays the one it was given, a link or not, so a file
+  // that isn't a test stays one. A folder whose real path is outside the project keeps its given name: no link leads the
+  // check out of the project.
+  const realRoot = identity(root);
+  for (const [at, file] of named) {
+    const inside = relative(realRoot, identity(dirname(file)));
+    if (!leavesFolder(inside)) named.set(at, join(root, inside, basename(file)));
   }
   const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
   /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
@@ -945,7 +957,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
       // the file's, so a file whose name is near the system's limit still has room for its copy.
       const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-      const unwritten = await writeNewFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n")).then(() => undefined, (error: Error) => error.message);
+      const unwritten = await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]!).join("")).then(() => undefined, (error: Error) => error.message);
       if (unwritten !== undefined) fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
       else try {
         const all = await run([process.execPath, lsc!, "extract", copy], root, env);
@@ -1080,7 +1092,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
   // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
   // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
   // in the files' order.
-  const proofs = await buildProofs(files.filter(file => extracted.has(file)), new Map([...sources].map(([file, source]) => [file, source.lines.join("\n")])), root, run, env, show);
+  const proofs = await buildProofs(files.filter(file => extracted.has(file)), new Map([...sources].map(([file, source]) => [file, writtenText(source)])), root, run, env, show);
   const accounts = await eachAtMost(files, options.jobs ?? 1, async file => {
     const account = { lines: [] as string[], problems: 0 };
     const failed = (line: string) => { account.problems++; account.lines.push(line); };
@@ -1095,7 +1107,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     for (const problem of parsed.problems) failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
     const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
     /** The axioms lsc writes for the externs it assumes, as `<module>\0<name>`. */
-    const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `${leanModule(leanBase(file, sources.get(file)!.lines.join("\n")), "types")}\0${extern.flat}_spec`));
+    const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `${leanModule(leanBase(file, writtenText(sources.get(file)!)), "types")}\0${extern.flat}_spec`));
     for (const name of report.functions) {
       const theorem = byName.get(`${name}.spec`);
       const triple = byName.get(`${name}.spec_triple`);
@@ -1481,9 +1493,9 @@ function commentRanges(ts: Ts, file: string, text: string): { pos: number; end: 
  * the copy's files written over the test file's own or, turned off, change what the test file states.
  */
 export function refuteCopy(source: SourceText, skips: ReadonlySet<number>, typescript: Ts | undefined): { text: string } | { problem: string } {
-  const text = source.lines.join("\n");
+  const text = writtenText(source);
   const starts: number[] = [];
-  for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index]!.length + 1, index++) starts.push(at);
+  for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index]!.length + source.ends[index]!.length, index++) starts.push(at);
   let comments: { pos: number; end: number }[] | undefined;
   /** Whether column `at` of line `index` starts the line's code and lies in a comment TypeScript reads. */
   const directive = (index: number, at: number) => {
@@ -1508,9 +1520,9 @@ export function refuteCopy(source: SourceText, skips: ReadonlySet<number>, types
       if (!directive(index, match.index)) return { problem: `line ${index + 1} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` };
       copy = `${copy.slice(0, match.index)}//  lean-module${copy.slice(match.index + "//@ lean-module".length)}`;
     }
-    lines.push(copy);
+    lines.push(copy + source.ends[index]!);
   }
-  return { text: lines.join("\n") };
+  return { text: lines.join("") };
 }
 
 type RefuteCheckOptions = {
@@ -1550,7 +1562,7 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
   const whole = (why: string) => [{ ok: false, line: `PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${why}` }];
   const dir = dirname(file);
   // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them.
-  const base = leanBase(file, source.lines.join("\n"));
+  const base = leanBase(file, writtenText(source));
   const own = base.name;
   const ownFile = (part: "spec" | "proof") => leanFile(base, part);
   // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
