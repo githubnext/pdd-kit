@@ -20,6 +20,7 @@
  * `P.exe` in the current folder and then on PATH, cmd the same with PATHEXT's extensions, and PowerShell `P.ps1` too:
  * so every `P.<extension>` any of them may add, in the crate's folder or anywhere on PATH, is one such file.
  */
+import { AsyncLocalStorage } from "node:async_hooks";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, statSync, writeFileSync, type Stats } from "node:fs";
@@ -189,14 +190,14 @@ function lineIndex(text: string) {
  * accountTargetProblem).
  */
 export const accountTarget = (crate: string, metadata: Pick<CargoMetadata, "workspace_root">) => {
-  const placed = accountTargetPlace(crate, metadata);
+  const placed = placedTarget(crate, metadata);
   if ("problem" in placed) throw new Error(placed.problem);
   return placed.target;
 };
 
 /** Why the account has no folder to build the crate at `crate` in, or nothing when it has one (see accountTarget). */
 export const accountTargetProblem = (crate: string, metadata: Pick<CargoMetadata, "workspace_root">) => {
-  const placed = accountTargetPlace(crate, metadata);
+  const placed = placedTarget(crate, metadata);
   return "problem" in placed ? placed.problem : undefined;
 };
 
@@ -398,9 +399,9 @@ function privateChain(leaves: readonly string[], own: string, checkout: string):
     const problem = folderProblem(folder, found, mine(folder)) ?? (windows && !there.has(folder) ? windowsAclProblem([folder], mine, made, outside, new Set([folder])) : undefined);
     if (problem !== undefined) return { problem };
   }
-  // Then the whole chain is read again, so a folder that appeared after the first look, made by this run or not, is read
-  // too, and the account goes on only with every folder on the way read at once.
-  if (windows) {
+  // Then, when a folder wasn't there at the first look, the whole chain is read again, so a folder that appeared since,
+  // made by this run or not, is read too, and the account goes on only with every folder on the way read at once.
+  if (windows && chain.some(folder => !there.has(folder))) {
     const problem = windowsAclProblem(chain, mine, new Set(), outside);
     if (problem !== undefined) return { problem };
   }
@@ -466,6 +467,25 @@ function tagged(folders: readonly string[]): string | undefined {
     if (start !== signature) return `ACCOUNT TARGET: ${printedPath(tag)} isn't Cargo's cache directory tag (a regular file that starts with "${signature}"), so cargo clean wouldn't clean ${printedPath(folder)}: remove it, so the account writes it again`;
   }
   return undefined;
+}
+
+/**
+ * The targets one trust account has placed, each by its crate and the settings that place it, for that account alone:
+ * its first look checks the whole way to the folder (see privateChain), which no other user can change once it passed,
+ * so the rest of the same account builds and cleans there without asking the system again, as on Windows each look
+ * starts PowerShell. Each trustAccount starts with none; outside one, every call looks again.
+ */
+const placements = new AsyncLocalStorage<Map<string, string>>();
+
+/** Where the account builds the crate at `crate` (see accountTargetPlace), looked up once a trust account. */
+function placedTarget(crate: string, metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
+  const placed = placements.getStore();
+  const key = JSON.stringify([resolve(crate), process.env.CARGO_TARGET_DIR ?? null, toolsHome()]);
+  const known = placed?.get(key);
+  if (known !== undefined) return { target: known };
+  const found = accountTargetPlace(crate, metadata);
+  if ("target" in found) placed?.set(key, found.target);
+  return found;
 }
 
 function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
@@ -3086,6 +3106,8 @@ export type TrustAccount = { lines: string[]; matches: boolean; refused?: true }
  * when every log was read and every check passed. Every command runs through accountRunner, with `spawner`.
  */
 export async function trustAccount(opened: string, expectFile: string | undefined, spawner: RunCommand, release: VerusRelease, files?: readonly string[]): Promise<TrustAccount> {
+  // The account runs with targets of its own to place once (see placements).
+  if (placements.getStore() === undefined) return await placements.run(new Map(), () => trustAccount(opened, expectFile, spawner, release, files));
   const verusVersion = release.version;
   // The crate as cargo and rustc name it, with its links followed, so a place either reports is one of the sources read here.
   const crate = realPath(opened);

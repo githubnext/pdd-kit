@@ -1,3 +1,4 @@
+import * as node_async_hooks from "node:async_hooks";
 import * as node_child_process from "node:child_process";
 import * as node_crypto from "node:crypto";
 import * as node_fs from "node:fs";
@@ -8458,6 +8459,7 @@ return { readWhoamiUser, folderAclScript, readFolderAcls, ancestorProblem, inher
 
 // account.ts
 const module_backends_verus_account = (() => {
+const { AsyncLocalStorage } = node_async_hooks;
 const { spawn, spawnSync } = node_child_process;
 const { createHash, randomBytes } = node_crypto;
 const { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, statSync, writeFileSync } = node_fs;
@@ -8590,14 +8592,14 @@ function lineIndex(text) {
  * accountTargetProblem).
  */
 const accountTarget = (crate, metadata) => {
-    const placed = accountTargetPlace(crate, metadata);
+    const placed = placedTarget(crate, metadata);
     if ("problem" in placed)
         throw new Error(placed.problem);
     return placed.target;
 };
 /** Why the account has no folder to build the crate at `crate` in, or nothing when it has one (see accountTarget). */
 const accountTargetProblem = (crate, metadata) => {
-    const placed = accountTargetPlace(crate, metadata);
+    const placed = placedTarget(crate, metadata);
     return "problem" in placed ? placed.problem : undefined;
 };
 /** The folders, beside one another, in which the account builds and cleans for one checkout: see accountTarget. */
@@ -8815,9 +8817,9 @@ function privateChain(leaves, own, checkout) {
         if (problem !== undefined)
             return { problem };
     }
-    // Then the whole chain is read again, so a folder that appeared after the first look, made by this run or not, is read
-    // too, and the account goes on only with every folder on the way read at once.
-    if (windows) {
+    // Then, when a folder wasn't there at the first look, the whole chain is read again, so a folder that appeared since,
+    // made by this run or not, is read too, and the account goes on only with every folder on the way read at once.
+    if (windows && chain.some(folder => !there.has(folder))) {
         const problem = windowsAclProblem(chain, mine, new Set(), outside);
         if (problem !== undefined)
             return { problem };
@@ -8886,6 +8888,25 @@ function tagged(folders) {
             return `ACCOUNT TARGET: ${printedPath(tag)} isn't Cargo's cache directory tag (a regular file that starts with "${signature}"), so cargo clean wouldn't clean ${printedPath(folder)}: remove it, so the account writes it again`;
     }
     return undefined;
+}
+/**
+ * The targets one trust account has placed, each by its crate and the settings that place it, for that account alone:
+ * its first look checks the whole way to the folder (see privateChain), which no other user can change once it passed,
+ * so the rest of the same account builds and cleans there without asking the system again, as on Windows each look
+ * starts PowerShell. Each trustAccount starts with none; outside one, every call looks again.
+ */
+const placements = new AsyncLocalStorage();
+/** Where the account builds the crate at `crate` (see accountTargetPlace), looked up once a trust account. */
+function placedTarget(crate, metadata) {
+    const placed = placements.getStore();
+    const key = JSON.stringify([resolve(crate), process.env.CARGO_TARGET_DIR ?? null, toolsHome()]);
+    const known = placed?.get(key);
+    if (known !== undefined)
+        return { target: known };
+    const found = accountTargetPlace(crate, metadata);
+    if ("target" in found)
+        placed?.set(key, found.target);
+    return found;
 }
 function accountTargetPlace(crate, _metadata) {
     const project = projectRootOf(crate);
@@ -11619,6 +11640,9 @@ function targetObligation(ledger, target) {
  * when every log was read and every check passed. Every command runs through accountRunner, with `spawner`.
  */
 async function trustAccount(opened, expectFile, spawner, release, files) {
+    // The account runs with targets of its own to place once (see placements).
+    if (placements.getStore() === undefined)
+        return await placements.run(new Map(), () => trustAccount(opened, expectFile, spawner, release, files));
     const verusVersion = release.version;
     // The crate as cargo and rustc name it, with its links followed, so a place either reports is one of the sources read here.
     const crate = realPath(opened);
