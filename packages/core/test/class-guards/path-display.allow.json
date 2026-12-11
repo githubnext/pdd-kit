@@ -29,6 +29,13 @@
   },
   {
     "rule": "PI-5",
+    "file": "packages/core/src/readers/fstar-rules.ts",
+    "symbol": "issueLine",
+    "count": 1,
+    "reason": "A rule proved with LemmaScript, which can't call printedPath. It takes the file already printed: fstar-kit/report.ts's issueFacts gives it through printedPath, and \"?\" when F* named none."
+  },
+  {
+    "rule": "PI-5",
     "file": "scripts/release-archive.mjs",
     "symbol": "<module>",
     "count": 2,
