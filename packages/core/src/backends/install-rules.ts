@@ -23,7 +23,7 @@
  * platform accepts it as a file name, and where the folder it names is on disk, are the filesystem's.
  */
 export function isOneFolder(name: string): boolean {
-  // The folder rule takes a tool's name or version only when it is lexically one path component: not empty, . or .., and without / or \, so joining them to the tools home names <tools home>/<tool>/<version>
+  // The folder rule takes a tool's name or version only when it is lexically one path component: not empty, . or .., and without / or \, so each names one folder under the tools home
   //@ ensures \result <==> (name !== "" && name !== "." && name !== ".." && name.indexOf("/") < 0 && name.indexOf("\\") < 0)
   return name !== "" && name !== "." && name !== ".." && name.indexOf("/") < 0 && name.indexOf("\\") < 0;
 }
@@ -83,7 +83,7 @@ export function stemOf(name: string): string {
  * included), or opens another name's folder for it, is the filesystem's.
  */
 export function isPortableName(name: string): boolean {
-  // The portable-name rule takes a tool's name or version only when it is lowercase letters, digits, . _ - and + only, not empty, doesn't end in ., and isn't a Windows device name with or without an extension
+  // The portable-name rule takes a tool's name or version only when it is lowercase letters, digits, . _ - and +, not empty, doesn't end in ., and isn't a Windows device name with or without an extension
   //@ type i nat
   //@ ensures \result <==> (name.length >= 1 && forall(k: nat, k < name.length ==> isPortableChar(name.slice(k, k + 1))) && name.slice(name.length - 1) !== "." && !isDeviceStem(stemOf(name)))
   if (name.length < 1 || name.slice(name.length - 1) === "." || isDeviceStem(stemOf(name))) return false;
@@ -223,7 +223,7 @@ export function nextStart(s: string, start: number): number {
 
 /** Whether glibc `version` is at least `floor`, each compared a number at a time. */
 export function glibcAtLeast(version: string, floor: string): boolean {
-  // The glibc rule takes a version as at least a floor when the first dot-separated number that differs, a missing one 0, is larger, or none differs, and fails at a field it can't read that it reaches first
+  // The glibc rule takes a version as at least a floor when the first dot-separated number that differs, a missing one 0, is larger, or none differs, and fails at an unreadable field it reaches first
   //@ type k nat
   //@ type h nat
   //@ type n nat

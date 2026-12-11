@@ -1,13 +1,19 @@
 /**
- * The rules of the Lean marker scan, as functions of plain values. `blankLean` blanks Lean's comments and strings, and
- * keeps every other character and every newline where it was, so the lines it gives are the file's lines. The other
- * rules read one blanked line: the watched words it uses, and whether it uses a local or scoped instance or a
- * set_option of a watched option. The last reads the file's own line, for a hidden character. markers.ts splits the
- * lines and reports what these find.
+ * The rules of the Lean marker scan, as functions of plain values. `blankLean` blanks Lean's comments, strings and
+ * character literals, and keeps every other character and every newline where it was, so the lines it gives are the
+ * file's lines. The other rules read one blanked line: the watched words it uses, and whether it uses a local or scoped
+ * instance or a set_option of a watched option. The last reads the file's own line, for a hidden character. markers.ts
+ * splits the lines and reports what these find.
  */
 
-/** Where the scan is in Lean source: inside `depth` block comments, in a `mode` of {@link lexStep}'s. */
-export type LexState = { depth: number; mode: number };
+/**
+ * Where the scan is in Lean source: inside `depth` block comments, in a `mode` of {@link lexStep}'s, after a `word` of
+ * code that tells how the next character reads, with the counts `count` and `seen` that some modes keep, inside the
+ * `{…}` holes and braces that `stack` lists, innermost last (`h` for an interpolated string's hole, `b` for a brace in
+ * one), and after the `name` code last read, its dotted parts, a name literal's backtick and a `»` included, kept past
+ * spaces, line ends and comments, so `x.s!`, `` `s! `` and `«a».s!` are names, not the token `s!`.
+ */
+export type LexState = { depth: number; mode: number; word: number; count: number; seen: number; stack: string; name: string };
 
 /** Whether `c` is a character of `\w`: an ASCII letter, a digit or `_`. */
 //@ pure
@@ -25,25 +31,163 @@ function isNameCharacter(c: string): boolean {
   return isWordCharacter(c) || c === "'";
 }
 
+/** Whether `c` is one ASCII digit. */
+//@ pure
+function isDigit(c: string): boolean {
+  return c !== "" && "0123456789".indexOf(c) >= 0;
+}
+
+/** Whether `c` is one hexadecimal digit or `_`, what a number in base 16 is made of after its `0x`. */
+//@ pure
+function isBaseDigit(c: string): boolean {
+  return c !== "" && "0123456789abcdefABCDEF_".indexOf(c) >= 0;
+}
+
+/** Whether `c` is half of a character outside the BMP, as Node reads such a character in two halves. */
+//@ pure
+function isHalf(c: string): boolean {
+  return c > "\ud7ff" && c < "\ue000";
+}
+
+/** Whether `u`, one character, is one Lean reads as a letter in a name (`isLetterLike` in Lean's `Init/Meta/Defs.lean`). */
+//@ pure
+function isLetterLike(u: string): boolean {
+  return (u >= "\u03b1" && u <= "\u03c9" && u !== "\u03bb") || (u >= "\u0391" && u <= "\u03a9" && u !== "\u03a0" && u !== "\u03a3") ||
+    (u >= "\u03ca" && u <= "\u03fb") || (u >= "\u1f00" && u <= "\u1ffe") || (u >= "\u2100" && u <= "\u214f") ||
+    (u >= "\u{1d49c}" && u <= "\u{1d59f}") || (u >= "\u00c0" && u <= "\u00ff" && u !== "\u00d7" && u !== "\u00f7") || (u >= "\u0100" && u <= "\u017f");
+}
+
+/** Whether `u`, one character, starts a Lean name: an ASCII letter, `_`, or a letter {@link isLetterLike} reads. */
+//@ pure
+function isNameStart(u: string): boolean {
+  return (u !== "" && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_".indexOf(u) >= 0) || isLetterLike(u);
+}
+
+/** Whether `u`, one character, goes on a Lean name: what starts one, a digit, `'`, `!`, `?`, or a subscript letter or digit. */
+//@ pure
+function isNameRest(u: string): boolean {
+  return isNameStart(u) || (u !== "" && "0123456789'!?".indexOf(u) >= 0) || (u >= "\u2080" && u <= "\u2089") || (u >= "\u2090" && u <= "\u209c") ||
+    (u >= "\u1d62" && u <= "\u1d6a") || u === "\u2c7c";
+}
+
 /**
- * The state after the character `c`, whose next character is `next` ("" at the end), from `state`. Mode 0 is code, or
- * the inside of a block comment when `depth` is above 0; 1 is a line comment; 2 a string; 3 the character after a
- * backslash in a string; and 4 the second character of a block comment's `/-` or `-/`.
+ * The word after `c`, whose next character is `next`, when `word` is a number's and `c` goes on with it, or 0 when the
+ * number ends before `c`. Word 7 is a `0` before its base letter; 6, 8 and 9 the digits after `0x`, `0o` and `0b`; 2
+ * the digits of a decimal, 3 the digits after its `.`, 4 its `e`, and 5 the exponent's sign and digits. It is looser
+ * than Lean only in where `_` may stand among the digits, which Lean refuses, so a file it reads otherwise doesn't build.
+ */
+//@ pure
+function numberWord(word: number, c: string, next: string): number {
+  if (word === 7) return c === "x" || c === "X" ? 6 : c === "o" || c === "O" ? 8 : 9;
+  if (word === 6) return isBaseDigit(c) ? 6 : 0;
+  if (word === 8) return c !== "" && "01234567_".indexOf(c) >= 0 ? 8 : 0;
+  if (word === 9) return c === "0" || c === "1" || c === "_" ? 9 : 0;
+  if (word === 5) return isDigit(c) || c === "_" ? 5 : 0;
+  if (word === 4) return isDigit(c) || c === "+" || c === "-" ? 5 : 0;
+  if ((word === 2 || word === 3) && (c === "e" || c === "E") && (isDigit(next) || next === "+" || next === "-")) return 4;
+  if (word === 3) return isDigit(c) || c === "_" ? 3 : 0;
+  if (word === 2 && c === "." && next !== ".") return 3;
+  if (word === 2) return isDigit(c) || c === "_" ? 2 : 0;
+  return 0;
+}
+
+/**
+ * Whether a string right after the token `name`, with only spaces, line ends or comments between, is an interpolated
+ * string, whose `{…}` holds code: after `s!`, `f!` and `println!`, which every file but a `prelude` one loads with
+ * `Init`, and which take an interpolated string in every syntax that has them. The pinned Lean's other interpolated
+ * strings come after more than a token (`throwErrorAt`, `trace[…]`), from a module a file may not import (`m!` and
+ * `throwError` come with `import Lean`), or after a token that also takes a plain string (the `dbg_trace` term takes
+ * an interpolated string and the `dbg_trace` tactic a plain one), so only the syntax around them tells; the scan reads
+ * those as plain strings and {@link braceCharacter} marks a brace in one.
+ */
+//@ pure
+function interpolates(name: string): boolean {
+  return name === "s!" || name === "f!" || name === "println!";
+}
+
+/**
+ * The state after the code character `c`, whose next character is `next` ("" at the end), from `state`, in mode 0 and
+ * outside comments. A word of 0 is the start of a token, 1 a name, 2 to 9 a number, 10 a name that ends with a `»`, 11
+ * the first dot of `..`, 12 the digits of a field's index after a dot, as in `s.1`, and 13 a dot that starts no name;
+ * `seen` of 1 says `c` is the second half of a character outside the BMP whose first half was read already. After a
+ * name, a dot before a letter or `«` goes on the name, as Lean's lexer reads `Foo.r` and `«a».r`, so that `r` starts no
+ * raw string. A number takes a dot first, as Lean's does (`0.` is a number), but a field's index after a dot is digits
+ * only (`s.1.r`), and `..` is one token, after which `r"` starts a raw string. Anywhere else, Lean's grammar decides
+ * what a dot before `r"` starts: a name where it takes one there (`.r`, `(x).r`, `s.1.r`, `?.r`), and a raw string
+ * where it takes a string after a dot. The scan reads a name there, and {@link dotRaws} marks the dot, since it can't
+ * tell. Nothing but a dot goes on a name after its `»`, so a prime there starts a character literal. A backtick before a letter or `«`
+ * starts a name literal, so the `r` of `` `r"…" `` starts no raw string either.
+ */
+//@ pure
+function codeStep(state: LexState, c: string, next: string): LexState {
+  // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+  //@ ensures \result === codeStep(state, c, next)
+  const stack = state.stack;
+  if (state.seen === 1) return { depth: state.depth, mode: 0, word: state.word, count: 0, seen: 0, stack: stack, name: state.name + c };
+  if (c === "-" && next === "-") return { depth: state.depth, mode: 1, word: 0, count: 0, seen: 0, stack: stack, name: state.name };
+  if (c === "\"") return { depth: state.depth, mode: interpolates(state.name) ? 14 : 2, word: 0, count: 0, seen: 0, stack: stack, name: "" };
+  if (c === "{" && stack !== "") return { depth: state.depth, mode: 0, word: 0, count: 0, seen: 0, stack: stack + "b", name: "" };
+  if (c === "}" && stack.length > 0 && stack.slice(stack.length - 1) === "h") return { depth: state.depth, mode: 14, word: 0, count: 0, seen: 0, stack: stack.slice(0, stack.length - 1), name: "" };
+  if (c === "}" && stack.length > 0) return { depth: state.depth, mode: 0, word: 0, count: 0, seen: 0, stack: stack.slice(0, stack.length - 1), name: "" };
+  if (c === "\u00ab") return { depth: state.depth, mode: 5, word: 0, count: 0, seen: 0, stack: stack, name: "" };
+  if (c === "'" && state.word === 1) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: 0, stack: stack, name: state.name + c };
+  if (c === "`" && (isNameStart(next) || isHalf(next) || next === "\u00ab")) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: 0, stack: stack, name: c };
+  if (c === "'" && next !== "'") return { depth: state.depth, mode: 6, word: 0, count: 0, seen: 0, stack: stack, name: "" };
+  const number = state.word >= 2 && state.word <= 9 ? numberWord(state.word, c, next) : 0;
+  if (number > 0) return { depth: state.depth, mode: 0, word: number, count: 0, seen: 0, stack: stack, name: "" };
+  if (isDigit(c) && (state.word === 12 || state.word === 13)) return { depth: state.depth, mode: 0, word: 12, count: 0, seen: 0, stack: stack, name: "" };
+  if (c === "." && next === ".") return { depth: state.depth, mode: 0, word: 11, count: 0, seen: 0, stack: stack, name: "" };
+  if (c === "." && state.word !== 11 && (isNameStart(next) || isHalf(next) || next === "\u00ab")) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: 0, stack: stack, name: state.word === 1 || state.word === 10 ? state.name + c : "" };
+  if (c === "." && state.word !== 11) return { depth: state.depth, mode: 0, word: 13, count: 0, seen: 0, stack: stack, name: "" };
+  const unit = isHalf(c) && isHalf(next) ? c + next : c;
+  const seen = isHalf(c) && isHalf(next) ? 1 : 0;
+  if (state.word === 1 && isNameRest(unit)) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: seen, stack: stack, name: state.name + c };
+  if (c === "r" && (next === "\"" || next === "#")) return { depth: state.depth, mode: 10, word: 0, count: 0, seen: 0, stack: stack, name: "" };
+  if (isNameStart(unit)) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: seen, stack: stack, name: c };
+  if (c === "0" && (next === "x" || next === "X" || next === "o" || next === "O" || next === "b" || next === "B")) return { depth: state.depth, mode: 0, word: 7, count: 0, seen: 0, stack: stack, name: "" };
+  if (isDigit(c)) return { depth: state.depth, mode: 0, word: 2, count: 0, seen: 0, stack: stack, name: "" };
+  if (c === " " || c === "\t" || c === "\n" || c === "\r") return { depth: state.depth, mode: 0, word: 0, count: 0, seen: 0, stack: stack, name: state.name };
+  return { depth: state.depth, mode: 0, word: 0, count: 0, seen: seen, stack: stack, name: "" };
+}
+
+/**
+ * The state after the character `c`, whose next character is `next` ("" at the end), from `state`, as Lean's lexer at
+ * the pinned toolchain reads them (`Lean/Parser/Basic.lean`). Mode 0 is code, or the inside of a block comment when
+ * `depth` is above 0; 1 is a line comment; 2 a string; 3 the character after a backslash in a string; 4 the second
+ * character of a block comment's `/-` or `-/`; 5 a name in `«` `»`; 6 to 9 and 13 a character literal: its character,
+ * the character after its backslash, the hex digits of its `\x` or `\u` (`count` of them left), its closing `'`, and
+ * the second half of a character outside the BMP; 10 to 12 a raw string: the `#`s after its `r` (`count` of them),
+ * its text, and the `#`s after a `"` in it (`seen` of them); and 14 and 15 an interpolated string, as
+ * `Lean/Parser/StrInterpolation.lean` reads one: its text, where `{` opens a hole of code that the matching `}` closes,
+ * and the character after a backslash, which escapes `{` too.
  */
 //@ pure
 function lexStep(state: LexState, c: string, next: string): LexState {
   // Note: the call is the function itself, which the proofs of the loops that call it rely on.
   //@ ensures \result === lexStep(state, c, next)
-  if (state.mode === 4) return { depth: state.depth, mode: 0 };
-  if (state.mode === 3) return { depth: state.depth, mode: 2 };
-  if (state.mode === 2) return { depth: state.depth, mode: c === "\\" ? 3 : c === "\"" ? 0 : 2 };
-  if (state.mode === 1) return { depth: state.depth, mode: c === "\n" ? 0 : 1 };
-  if (c === "/" && next === "-") return { depth: state.depth + 1, mode: 4 };
-  if (state.depth > 0 && c === "-" && next === "/") return { depth: state.depth - 1, mode: 4 };
-  if (state.depth > 0) return state;
-  if (c === "-" && next === "-") return { depth: state.depth, mode: 1 };
-  if (c === "\"") return { depth: state.depth, mode: 2 };
-  return state;
+  if (state.mode === 15) return { depth: state.depth, mode: 14, word: 0, count: 0, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 14 && c === "{") return { depth: state.depth, mode: 0, word: 0, count: 0, seen: 0, stack: state.stack + "h", name: "" };
+  if (state.mode === 14) return { depth: state.depth, mode: c === "\\" ? 15 : c === "\"" ? 0 : 14, word: 0, count: 0, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 4) return { depth: state.depth, mode: 0, word: 0, count: 0, seen: 0, stack: state.stack, name: state.name };
+  if (state.mode === 3) return { depth: state.depth, mode: 2, word: 0, count: 0, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 2) return { depth: state.depth, mode: c === "\\" ? 3 : c === "\"" ? 0 : 2, word: 0, count: 0, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 1) return { depth: state.depth, mode: c === "\n" ? 0 : 1, word: 0, count: 0, seen: 0, stack: state.stack, name: state.name };
+  if (state.mode === 5) return { depth: state.depth, mode: c === "\u00bb" ? 0 : 5, word: c === "\u00bb" ? 10 : 0, count: 0, seen: 0, stack: state.stack, name: c === "\u00bb" ? c : "" };
+  if (state.mode === 6) return { depth: state.depth, mode: c === "\\" ? 7 : isHalf(c) && isHalf(next) ? 13 : 9, word: 0, count: 0, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 7) return { depth: state.depth, mode: c === "x" || c === "u" ? 8 : 9, word: 0, count: c === "x" ? 2 : c === "u" ? 4 : 0, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 8) return { depth: state.depth, mode: state.count <= 1 ? 9 : 8, word: 0, count: state.count - 1, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 13) return { depth: state.depth, mode: 9, word: 0, count: 0, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 9 && c === "'") return { depth: state.depth, mode: 0, word: 0, count: 0, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 10 && c === "#") return { depth: state.depth, mode: 10, word: 0, count: state.count + 1, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 10 && c === "\"") return { depth: state.depth, mode: 11, word: 0, count: state.count, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 11) return { depth: state.depth, mode: c === "\"" ? (state.count === 0 ? 0 : 12) : 11, word: 0, count: state.count, seen: 0, stack: state.stack, name: "" };
+  if (state.mode === 12 && c === "#") return { depth: state.depth, mode: state.seen + 1 === state.count ? 0 : 12, word: 0, count: state.count, seen: state.seen + 1 === state.count ? 0 : state.seen + 1, stack: state.stack, name: "" };
+  if (state.mode === 12) return { depth: state.depth, mode: c === "\"" ? 12 : 11, word: 0, count: state.count, seen: 0, stack: state.stack, name: "" };
+  const code: LexState = state.mode === 0 ? state : { depth: state.depth, mode: 0, word: 0, count: 0, seen: 0, stack: state.stack, name: "" };
+  if (c === "/" && next === "-") return { depth: code.depth + 1, mode: 4, word: 0, count: 0, seen: 0, stack: state.stack, name: code.name };
+  if (code.depth > 0 && c === "-" && next === "/") return { depth: code.depth - 1, mode: 4, word: 0, count: 0, seen: 0, stack: state.stack, name: code.name };
+  if (code.depth > 0) return code;
+  return codeStep(code, c, next);
 }
 
 /** The state before character `k` of `source`. */
@@ -51,30 +195,34 @@ function lexStep(state: LexState, c: string, next: string): LexState {
 export function lexStateAt(source: string, k: number): LexState {
   //@ type k nat
   //@ decreases k
-  if (k === 0) return { depth: 0, mode: 0 };
+  if (k === 0) return { depth: 0, mode: 0, word: 0, count: 0, seen: 0, stack: "", name: "" };
   return lexStep(lexStateAt(source, k - 1), source.slice(k - 1, k), source.slice(k, k + 1));
 }
 
 /**
  * What the scan reads in place of the character `c`, whose next character is `next`, in `state`: a newline for a
- * newline; `c` itself in code, where a string's quotes are code; and a space for every other character of a comment or
- * a string.
+ * newline; `c` itself in code and in a raw string's `r#"`, where a string's quotes are code too; a name's `«` and `»`,
+ * and a raw string's closing `"` and `#`s; and a space for every other character of a comment, a string, a character
+ * literal, its quotes included, or a name in `«` `»`, whose text is the name's, not code.
  */
 //@ pure
 export function blankCharacter(state: LexState, c: string, next: string): string {
   // Note: the call is the function itself, which the proofs of the loops that call it rely on.
   //@ ensures \result === blankCharacter(state, c, next)
   if (c === "\n") return "\n";
-  if (state.mode === 0 && state.depth === 0 && !(c === "/" && next === "-") && !(c === "-" && next === "-")) return c;
-  if (state.mode === 2 && c === "\"") return c;
+  if ((state.mode === 0 && state.depth === 0 && !(c === "/" && next === "-") && !(c === "-" && next === "-") && !(c === "'" && state.word !== 1 && next !== "'" && state.seen !== 1)) || state.mode === 10) return c;
+  if (((state.mode === 2 || state.mode === 14) && c === "\"") || (state.mode === 5 && c === "\u00bb") || ((state.mode === 11 || state.mode === 12) && (c === "\"" || c === "#"))) return c;
   return " ";
 }
 
 /**
- * `source` with its comments and strings blanked, and every other character and every newline where it was. The
- * comments and strings are those {@link lexStep} reads: `--` line comments, nested `/-` `-/` block comments, and `"`
- * strings with backslash escapes. A character literal such as `'"'` is read as code with a string after it, and a raw
- * string such as `r"\"` as an ordinary string, so the scan can miss what follows either.
+ * `source` with its comments, strings and character literals blanked, and every other character and every newline where
+ * it was. The comments, strings and character literals are those {@link lexStep} reads as Lean's lexer does: `--` line
+ * comments, nested `/-` `-/` block comments, `"` strings with backslash escapes, raw strings such as `r#"…"#`,
+ * interpolated strings such as `s!"{f "x"}"` after a token {@link interpolates} names, whose holes are code, and
+ * character literals such as `'"'`, which start only where a name doesn't go on (`x'` is a name), so the quote in one
+ * never opens a string, a raw string's backslash never escapes its closing quote, and a string in a hole never closes
+ * the string around it.
  */
 export function blankLean(source: string): string {
   //@ type i nat
@@ -82,7 +230,7 @@ export function blankLean(source: string): string {
   //@ ensures \result.length === source.length
   //@ ensures forall(k: nat, k < source.length ==> (\result.slice(k, k + 1) === "\n" <==> source.slice(k, k + 1) === "\n"))
   //@ ensures forall(k: nat, k < source.length ==> \result.slice(k, k + 1) === blankCharacter(lexStateAt(source, k), source.slice(k, k + 1), source.slice(k + 1, k + 2)))
-  let state: LexState = { depth: 0, mode: 0 };
+  let state: LexState = { depth: 0, mode: 0, word: 0, count: 0, seen: 0, stack: "", name: "" };
   let out = "";
   let i = 0;
   while (i < source.length) {
@@ -94,6 +242,45 @@ export function blankLean(source: string): string {
     const c = source.slice(i, i + 1);
     const next = source.slice(i + 1, i + 2);
     out = out + blankCharacter(state, c, next);
+    state = lexStep(state, c, next);
+    i = i + 1;
+  }
+  return out;
+}
+
+/**
+ * What the brace scan reads in place of the character `c` in `state`: a newline for a newline, a `{` for a brace in a
+ * plain string, which a syntax around the string may read as an interpolated string whose braces hold code, and a space
+ * for every other character.
+ */
+//@ pure
+export function braceCharacter(state: LexState, c: string): string {
+  // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+  //@ ensures \result === braceCharacter(state, c)
+  if (c === "\n") return "\n";
+  if (state.mode === 2 && c === "{") return "{";
+  return " ";
+}
+
+/** `source` with a `{` for each brace in a plain string, as {@link lexStep} reads it, a newline for each newline, and a space for every other character. */
+export function stringBraces(source: string): string {
+  //@ type i nat
+  // The Lean marker scan flags each line with a brace in a plain string, which a syntax around the string may read as an interpolated string whose braces hold code
+  //@ ensures \result.length === source.length
+  //@ ensures forall(k: nat, k < source.length ==> (\result.slice(k, k + 1) === "\n" <==> source.slice(k, k + 1) === "\n"))
+  //@ ensures forall(k: nat, k < source.length ==> \result.slice(k, k + 1) === braceCharacter(lexStateAt(source, k), source.slice(k, k + 1)))
+  let state: LexState = { depth: 0, mode: 0, word: 0, count: 0, seen: 0, stack: "", name: "" };
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    //@ invariant i <= source.length
+    //@ invariant out.length === i
+    //@ invariant state === lexStateAt(source, i)
+    //@ invariant forall(k: nat, k < i ==> out.slice(k, k + 1) === braceCharacter(lexStateAt(source, k), source.slice(k, k + 1)))
+    //@ decreases source.length - i
+    const c = source.slice(i, i + 1);
+    const next = source.slice(i + 1, i + 2);
+    out = out + braceCharacter(state, c);
     state = lexStep(state, c, next);
     i = i + 1;
   }
@@ -282,6 +469,49 @@ export function usesSetOption(line: string, spaces: string): boolean {
   return found;
 }
 
+/**
+ * What the dot scan reads in place of the character `c`, whose next two characters are `next` and `after`, in `state`:
+ * a newline for a newline; a `.` for a dot in code right before `r"` or `r#` that {@link lexStep} reads as starting a
+ * name without going on a name before it, where Lean's grammar, not its lexer, decides whether that `r` starts a name
+ * or a raw string; and a space for every other character.
+ */
+//@ pure
+export function dotRawCharacter(state: LexState, c: string, next: string, after: string): string {
+  // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+  //@ ensures \result === dotRawCharacter(state, c, next, after)
+  if (c === "\n") return "\n";
+  if (c !== "." || next !== "r" || (after !== "\"" && after !== "#")) return " ";
+  const word = state.mode === 0 ? state.word : 0;
+  const read = lexStep(state, c, next);
+  if (read.mode === 0 && read.depth === 0 && read.word === 1 && word !== 1 && word !== 10) return ".";
+  return " ";
+}
+
+/** `source` with a `.` for each dot {@link dotRawCharacter} marks, a newline for each newline, and a space for every other character. */
+export function dotRaws(source: string): string {
+  //@ type i nat
+  // The Lean marker scan flags each line with a dot right before r and a quote that goes on no name, where Lean's grammar decides whether a raw string starts
+  //@ ensures \result.length === source.length
+  //@ ensures forall(k: nat, k < source.length ==> (\result.slice(k, k + 1) === "\n" <==> source.slice(k, k + 1) === "\n"))
+  //@ ensures forall(k: nat, k < source.length ==> \result.slice(k, k + 1) === dotRawCharacter(lexStateAt(source, k), source.slice(k, k + 1), source.slice(k + 1, k + 2), source.slice(k + 2, k + 3)))
+  let state: LexState = { depth: 0, mode: 0, word: 0, count: 0, seen: 0, stack: "", name: "" };
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    //@ invariant i <= source.length
+    //@ invariant out.length === i
+    //@ invariant state === lexStateAt(source, i)
+    //@ invariant forall(k: nat, k < i ==> out.slice(k, k + 1) === dotRawCharacter(lexStateAt(source, k), source.slice(k, k + 1), source.slice(k + 1, k + 2), source.slice(k + 2, k + 3)))
+    //@ decreases source.length - i
+    const c = source.slice(i, i + 1);
+    const next = source.slice(i + 1, i + 2);
+    out = out + dotRawCharacter(state, c, next, source.slice(i + 2, i + 3));
+    state = lexStep(state, c, next);
+    i = i + 1;
+  }
+  return out;
+}
+
 /** Whether `line` holds a character of `hidden`, the characters that make a file read differently from how it renders. */
 export function hasHiddenCharacter(line: string, hidden: string): boolean {
   //@ type i nat
@@ -421,6 +651,162 @@ export function spotEmptyStringThenCode(): string {
 //@ ensures \result === "\"        \" x"
 export function spotEscapedQuoteStaysInString(): string {
   return blankLean("\"a\\\"sorry\" x");
+}
+
+// pdd_spot: a character literal holding a quote is blanked whole, so no string starts in it and the sorry after it is kept.
+//@ ensures \result === "c :=     sorry"
+export function spotCharLiteralHoldsQuote(): string {
+  return blankLean("c := '\"' sorry");
+}
+
+// pdd_spot: a raw string's backslash escapes nothing, so its second quote ends it and the sorry after it is kept.
+//@ ensures \result === "r\" \" sorry"
+export function spotRawStringBackslash(): string {
+  return blankLean("r\"\\\" sorry");
+}
+
+// pdd_spot: a raw string with a # ends only at a quote and a #, and its text is blanked.
+//@ ensures \result === "r#\" \" \"# sorry"
+export function spotRawStringHashes(): string {
+  return blankLean("r#\"a\"b\"# sorry");
+}
+
+// pdd_spot: a prime after a name goes on the name, so the quote after it opens a string.
+//@ ensures \result === "x'\" \" sorry"
+export function spotPrimeGoesOnName(): string {
+  return blankLean("x'\"a\" sorry");
+}
+
+// pdd_spot: a character literal's closing quote is blanked, so the name right after it is a word of its own.
+//@ ensures \result === "f     sorry"
+export function spotEscapeLiteralThenName(): string {
+  return blankLean("f '\\n'sorry");
+}
+
+// pdd_spot: a prime right after a number starts a character literal, as one after a name doesn't.
+//@ ensures \result === "1    sorry"
+export function spotNumberThenCharLiteral(): string {
+  return blankLean("1'\"' sorry");
+}
+
+// pdd_spot: a quote inside a name in guillemets opens no string, and the name's text is blanked with it.
+//@ ensures \result === "«   » sorry"
+export function spotGuillemetNameHoldsQuote(): string {
+  return blankLean("«a\"b» sorry");
+}
+
+// pdd_spot: a character literal's hex escape is blanked with it, up to its closing quote.
+//@ ensures \result === "      sorry"
+export function spotHexEscapeLiteral(): string {
+  return blankLean("'\\x41'sorry");
+}
+
+// pdd_spot: an r after a name and a dot goes on the name, so the quote after it opens an ordinary string, escapes and all.
+//@ ensures \result === "Foo.r\"  \" sorry"
+export function spotQualifiedNameThenString(): string {
+  return blankLean("Foo.r\"\\\"\" sorry");
+}
+
+// pdd_spot: a dot after a name in guillemets goes on the name too, so the quote after its r opens an ordinary string.
+//@ ensures \result === "« ».r\"  \" sorry"
+export function spotGuillemetQualifiedThenString(): string {
+  return blankLean("«a».r\"\\\"\" sorry");
+}
+
+// pdd_spot: a backtick before a letter starts a name literal, so the quote after its r opens an ordinary string.
+//@ ensures \result === "`r\"  \" sorry"
+export function spotNameLiteralThenString(): string {
+  return blankLean("`r\"\\\"\" sorry");
+}
+
+// pdd_spot: a dot before a letter after a bracket starts a name too, so the quote after its r opens an ordinary string.
+//@ ensures \result === "(x).r\"  \" sorry"
+export function spotDotNameThenString(): string {
+  return blankLean("(x).r\"\\\"\" sorry");
+}
+
+// pdd_spot: a dot before r and a quote after a bracket, a field's index or a token such as ? is marked, since Lean's grammar decides what it starts.
+//@ ensures \result === "     .       .     .     "
+export function spotDotRawMarked(): string {
+  return dotRaws("f (x).r\"\" s.1.r\"\" ?.r#\"\"#");
+}
+
+// pdd_spot: a dot before r and a quote right after a name, a name in guillemets or a number isn't marked, since Lean's lexer decides it.
+//@ ensures \result === "                         "
+export function spotDotRawAfterNameIsNone(): string {
+  return dotRaws("Foo.r\"a\" x?.r\"b\" \u00aba\u00bb.r\"c\"");
+}
+
+// pdd_spot: a field's index after a dot is digits only, so the dot after it starts a name, and that r opens no raw string.
+//@ ensures \result === "s.1.r\"  \" x"
+export function spotFieldIndexThenName(): string {
+  return blankLean("s.1.r\"\\\"\" x");
+}
+
+// pdd_spot: two dots are one token, after which r and a quote start a raw string, whose backslash escapes nothing.
+//@ ensures \result === "..r#\" \"# x"
+export function spotDotDotThenRawString(): string {
+  return blankLean("..r#\"\\\"# x");
+}
+
+// pdd_spot: a string inside an interpolated string's hole is code's, so its quotes close nothing outside it and the code after the string is kept.
+//@ ensures \result === "s!\" \"  \"}\" x"
+export function spotInterpolatedHoleString(): string {
+  return blankLean("s!\"{\"\\\"\"}\" x");
+}
+
+// pdd_spot: the strings after s! and println! are interpolated, and after dbg_trace, another name ending in ! or throwError they aren't.
+//@ ensures \result === true
+export function spotInterpolatingNames(): boolean {
+  return interpolates("s!") && interpolates("println!") && !interpolates("dbg_trace") && !interpolates("panic!") && !interpolates("throwError");
+}
+
+// pdd_spot: an escaped brace in an interpolated string is its text and opens no hole.
+//@ ensures \result === "s!\"  \" x"
+export function spotEscapedBraceIsText(): string {
+  return blankLean("s!\"\\{\" x");
+}
+
+// pdd_spot: a brace in a plain string is marked, since a syntax around the string may read braces there as code.
+//@ ensures \result === "   {   "
+export function spotPlainBraceMarked(): string {
+  return stringBraces("f \"{\" x");
+}
+
+// pdd_spot: a brace that opens an interpolated string's hole is code's, so it gets no mark.
+//@ ensures \result === "       "
+export function spotInterpolatedBraceUnmarked(): string {
+  return stringBraces("s!\"{x}\"");
+}
+
+// pdd_spot: a comment between s! and its string keeps the string interpolated, so a string in its hole hides no code.
+//@ ensures \result === "s!  \n\" \"  \"}\"x"
+export function spotCommentKeepsInterpolation(): string {
+  return blankLean("s!--\n\"{\"\\\"\"}\"x");
+}
+
+// pdd_spot: a name literal such as `s! is a name, not the token s!, so the string after it is plain.
+//@ ensures \result === "`s! \" \" x"
+export function spotNameLiteralIsPlain(): string {
+  return blankLean("`s! \"{\" x");
+}
+
+// pdd_spot: a name in guillemets with a dot and s! after it is one name, so the string after it is plain.
+//@ ensures \result === "« ».s! \" \" x"
+export function spotGuillemetQualifierIsPlain(): string {
+  return blankLean("«a».s! \"{\" x");
+}
+
+// pdd_spot: a raw string's closing hashes end it, so the string right after it opens and closes as Lean reads it.
+//@ ensures \result === "r#\" \"#\" \" sorry"
+export function spotRawStringThenString(): string {
+  return blankLean("r#\"\\\"#\"x\" sorry");
+}
+
+// pdd_spot: a raw string in an interpolated string's hole ends at its hashes, so the brace after it closes the hole.
+//@ ensures \result === "s!\" r#\" \"#}\" x"
+export function spotHoleRawStringClosesHole(): string {
+  return blankLean("s!\"{r#\"\\\"#}\" x");
 }
 
 // pdd_spot: a watched word at the start of a line is reported.
