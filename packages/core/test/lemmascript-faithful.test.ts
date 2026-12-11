@@ -1,16 +1,20 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { Project, ts } from "ts-morph";
 
 import { assumptionMessages, faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
 import { clauseEvidenceProblems, clauseProblems, conjunctCount, faithfulAssumptions, faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
+import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { clauseCases, entryCases, families, handWritten, regressionRows } from "./support/faithful-cases.ts";
+import { pinnedTools } from "./support/hermetic.ts";
 
 // ts-morph is this checkout's devDependency, the version the pinned lsc carries, so these read TypeScript as lsc's own
 // compiler does. pdd-kit itself loads only the ts-morph of the lsc on PATH.
@@ -105,6 +109,20 @@ test("an admission that rests on //@ requires or a callee's //@ ensures is an as
     assert.deepEqual(problems(oneLine), []);
     assert.deepEqual(assumptions(oneLine), ["4 requires 1 <= i && i <= xs.length", "4 requires 1 <= i && i <= xs.length"]);
     assert.deepEqual(assumptionMessages(found(oneLine)).map(line => line.line), [4]);
+    // A loop's //@ invariant is an annotation too: an admission that rests only on one names it, and a guard that shows the
+    // same bound leaves none.
+    const viaInvariant = [
+        "export function f(s: string): number {", "  //@ type depth nat", "  //@ type at nat", "  let depth = 1;", "  let at = 0;",
+        "  while (at < s.length) {", "    //@ invariant depth >= 1", "    //@ decreases s.length - at", "    if (s.slice(at, at + 1) === \"(\") depth = depth + 1;",
+        "    else depth = depth - 1;", "    at = at + 1;", "  }", "  return depth;", "}", "",
+    ].join("\n");
+    assert.deepEqual(problems(viaInvariant), []);
+    // The assignment and the subtraction it holds each rest on it, and report prints one line for them.
+    assert.deepEqual(assumptions(viaInvariant), ["10 invariant depth >= 1", "10 invariant depth >= 1"]);
+    assert.deepEqual(assumptionMessages(found(viaInvariant)).map(line => line.line), [10]);
+    const invariantAndGuard = viaInvariant.replace("    else depth = depth - 1;", "    else if (depth > 0) depth = depth - 1;");
+    assert.deepEqual(problems(invariantAndGuard), []);
+    assert.deepEqual(assumptions(invariantAndGuard), []);
     const guardOnly = "export function f(xs: number[], i: number): number {\n  if (0 <= i && i < xs.length) return xs[i]!;\n  return 0;\n}\n";
     assert.deepEqual(problems(guardOnly), []);
     assert.deepEqual(assumptions(guardOnly), []);
@@ -155,42 +173,35 @@ test("every differential family is inside the subset, and runs enough calls for 
  * rewrites. (Every refusal pendingClauses counts waits on LF-C9, clause reads.)
  */
 const pending: Record<string, { count: number; rows: readonly string[] }> = {
-    "packages/core/src/backends/install-lock-rules.ts": { count: 1, rows: ["LF-C3"] },
     "packages/core/src/backends/lean-kit/marker-rules.ts": { count: 10, rows: ["LF-C1"] },
-    "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 15, rows: ["LF-C1", "LF-C2"] },
     "packages/core/src/backends/lemmascript/drift-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/lemmascript/ts-marker-rules.ts": { count: 31, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/lemmascript/ts-marker-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/option-rules.test.ts": { count: 9, rows: ["LF-C2"] },
-    "packages/core/src/backends/option-rules.ts": { count: 3, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/option-rules.ts": { count: 2, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/path-folders.ts": { count: 1, rows: ["LF-C1"] },
     "packages/core/src/backends/tla/tla-backend-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/backends/tla/tlc-config-rules.ts": { count: 7, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/trust-kit/gate-file-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/trust-kit/site-rules.ts": { count: 4, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/unit-rules.ts": { count: 11, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/ascii-rules.ts": { count: 7, rows: ["LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/attribute-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/verus/derive-rules.ts": { count: 18, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/expand-rules.ts": { count: 20, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
+    "packages/core/src/backends/trust-kit/site-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/unit-rules.ts": { count: 6, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/ascii-rules.ts": { count: 5, rows: ["LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/attribute-rules.ts": { count: 10, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/verus/derive-rules.ts": { count: 14, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/backends/verus/expand-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
     "packages/core/src/backends/verus/rust-text-rules.test.ts": { count: 3, rows: ["LF-C2"] },
-    "packages/core/src/backends/verus/rust-text-rules.ts": { count: 17, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/scaffold-rules.ts": { count: 14, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/verus-result-rules.ts": { count: 1, rows: ["LF-C3"] },
-    "packages/core/src/backends/verus/vir-rules.ts": { count: 3, rows: ["LF-C3"] },
-    "packages/core/src/plans/commit-link-rules.ts": { count: 10, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/plans/contract-name-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/plans/outline-rules.ts": { count: 33, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/verus/rust-text-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/plans/commit-link-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/plans/contract-name-rules.ts": { count: 8, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/plans/outline-rules.ts": { count: 3, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/plans/plan-verdict-rules.test.ts": { count: 4, rows: ["LF-C2"] },
     "packages/core/src/plans/promise-rules.test.ts": { count: 9, rows: ["LF-C2"] },
-    "packages/core/src/plans/promise-rules.ts": { count: 6, rows: ["LF-C1", "LF-C2"] },
+    "packages/core/src/plans/promise-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
     "packages/core/src/plans/scenario-rules.ts": { count: 3, rows: ["LF-C1"] },
-    "packages/core/src/readers/nm-line.ts": { count: 1, rows: ["LF-C3"] },
     "packages/core/src/release-rules.ts": { count: 5, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/workflows/lib/mask-rules.ts": { count: 22, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
+    "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 10, rows: ["LF-C1", "LF-C2", "LF-C3"] },
+    "packages/core/src/workflows/lib/mask-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
     "packages/core/src/workflows/lib/mutant-rules.test.ts": { count: 14, rows: ["LF-C2"] },
-    "packages/core/src/workflows/lib/mutant-rules.ts": { count: 5, rows: ["LF-C2"] },
-    "packages/core/src/workflows/lib/rust-lex-rules.ts": { count: 5, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/workflows/lib/mutant-rules.ts": { count: 4, rows: ["LF-C2"] },
 };
 
 test("every pending unit names the open subset rows its refusals wait on", () => {
@@ -231,6 +242,7 @@ test("every LemmaScript unit of this repository is inside the faithful subset, o
 
 /** The units whose `//@` clauses the subset doesn't admit yet, each with how many reads it refuses; the list only shrinks. */
 const pendingClauses: Record<string, number> = {
+    "packages/core/src/backends/dispatch-rules.ts": 1,
     "packages/core/src/backends/lean-kit/toolchain-rules.ts": 1,
     "packages/core/src/backends/tla/tla-backend-rules.ts": 2,
     "packages/core/src/backends/trust-kit/gate-file-rules.ts": 1,
@@ -239,14 +251,33 @@ const pendingClauses: Record<string, number> = {
     "packages/core/src/backends/verus/verus-result-rules.ts": 1,
 };
 
-test("every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite", { skip: process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to read the clauses with the pinned lsc" }, () => {
+test("every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite", { skip: process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to read the clauses with the pinned lsc" }, async () => {
+    // The pinned lsc where pdd-kit's tools folder keeps it, as CI's lemmascript clause check installs it.
+    const { entry } = lscPackage(lscPin.version, join(pinnedTools, "lemmascript", lscPin.version));
+    const run = promisify(execFile);
+    const all = unitFiles().sort();
+    const relativeOf = (file: string) => relative(repository, file).split("\\").join("/");
+    // A listed unit that is gone would wait on nothing: every entry is a unit.
+    for (const unit of Object.keys(pendingClauses)) assert.ok(all.map(relativeOf).includes(unit), `pendingClauses lists ${unit}, which is no LemmaScript unit`);
+    // CI shares the units across runners: PDD_KIT_CLAUSE_SHARD=k/n reads every n-th unit from the k-th, in path order.
+    const shard = /^(\d+)\/(\d+)$/.exec(process.env.PDD_KIT_CLAUSE_SHARD ?? "1/1");
+    assert.ok(shard && Number(shard[1]) >= 1 && Number(shard[1]) <= Number(shard[2]), `PDD_KIT_CLAUSE_SHARD is ${process.env.PDD_KIT_CLAUSE_SHARD}, not k/n with 1 <= k <= n`);
+    const files = all.filter((_, index) => index % Number(shard[2]) === Number(shard[1]) - 1);
+    const mine = new Set(files.map(relativeOf));
     const refused: Record<string, number> = {};
-    for (const file of unitFiles()) {
-        const info: unknown = JSON.parse(execFileSync("lsc", ["info", "--typed", "--bodies", file], { cwd: dirname(file), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 300_000, maxBuffer: 1 << 28 }));
-        const found = clauseProblems(info, faithfulSubset, faithfulSubset.lsc);
-        if (found.length) refused[relative(repository, file).split("\\").join("/")] = found.length;
-    }
-    assert.deepEqual(refused, pendingClauses);
+    // Each `lsc info` loads the whole tsconfig project, about 3.5 s, and lsc gives no way to reuse that load across files
+    // (midspiral/LemmaScript#485), so the files share the cores: the calls only read the tree.
+    let next = 0;
+    const worker = async () => {
+        for (let at = next++; at < files.length; at = next++) {
+            const file = files[at]!;
+            const { stdout } = await run(process.execPath, [entry, "info", "--typed", "--bodies", file], { cwd: dirname(file), encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+            const found = clauseProblems(JSON.parse(stdout), faithfulSubset, faithfulSubset.lsc);
+            if (found.length) refused[relativeOf(file)] = found.length;
+        }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, availableParallelism() - 1) }, worker));
+    assert.deepEqual(refused, Object.fromEntries(Object.entries(pendingClauses).filter(([unit]) => mine.has(unit))));
 });
 
 test("lsc's typed IR splits a clause into the conjuncts of its && chain, through parentheses and never inside quotes, as lsc 0.6.19 does", () => {
@@ -299,6 +330,26 @@ test("an optional chain's index step in a clause is an element read of the value
     // A field's or a call's step reads no element.
     assert.deepEqual(clauseProblems(clause(chain({ kind: "field", name: "length", ty: int })), faithfulSubset, faithfulSubset.lsc), []);
     assert.deepEqual(clauseProblems(clause(chain({ kind: "call", args: [zero], ty: int, callKind: "method" })), faithfulSubset, faithfulSubset.lsc), []);
+});
+
+test("a biconditional's facts are about the names it reads: a quantifier that binds one of them again hides them, and one that doesn't keeps them", () => {
+    // lsc names a quantifier's name that shadows another p', so this IR binds p again by hand.
+    const bool = { kind: "bool" };
+    const nat = { kind: "nat" };
+    const str = { kind: "string" };
+    const v = (name: string, ty: object) => ({ kind: "var", name, ty });
+    const xs = v("xs", { kind: "array", elem: str });
+    const plusOne = (e: object) => ({ kind: "binop", op: "+", left: e, right: { kind: "num", value: 1, ty: nat }, ty: nat });
+    const iff = { kind: "binop", op: "<==>", left: v("b", bool), right: { kind: "binop", op: "<", left: plusOne(v("p", nat)), right: { kind: "field", obj: xs, field: "length", ty: nat, isDiscriminant: false }, ty: bool }, ty: bool };
+    const read = { kind: "binop", op: "===", left: { kind: "index", obj: xs, idx: plusOne(v("p", nat)), ty: str }, right: v("y", str), ty: bool };
+    const under = (binder: string) => ({ kind: "forall", var: binder, varTy: nat, body: { kind: "binop", op: "==>", left: { kind: "binop", op: "<", left: v(binder, nat), right: { kind: "num", value: 3, ty: nat }, ty: bool }, right: { kind: "binop", op: "==>", left: v("b", bool), right: read, ty: bool }, ty: bool }, ty: bool });
+    const ensures = (clauses: object[]) => ({ functions: [{ name: "f", requires: [], ensures: clauses, body: [] }] });
+    // (b <==> p + 1 < xs.length) && forall(q, q < 3 ==> (b ==> xs[p + 1] === y)): the parameter p's fact holds inside.
+    assert.deepEqual(clauseProblems(ensures([iff, under("q")]), faithfulSubset, faithfulSubset.lsc), []);
+    // ... and forall(p, ...) reads a new p, which the biconditional says nothing of.
+    assert.deepEqual(clauseProblems(ensures([iff, under("p")]), faithfulSubset, faithfulSubset.lsc).map(problem => [problem.construct, problem.read]), [["clause-element-read", "xs[p + 1]"]]);
+    // Without the biconditional, the read is refused either way.
+    assert.deepEqual(clauseProblems(ensures([under("q")]), faithfulSubset, faithfulSubset.lsc).map(problem => [problem.construct, problem.read]), [["clause-element-read", "xs[p + 1]"]]);
 });
 
 test("a typed IR with no function list, or a function with no clause lists or body, or a loop with no invariant list or an assert with no clause, or a clause that isn't an expression, is refused, not read as no clauses", () => {
