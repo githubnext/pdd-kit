@@ -48,7 +48,8 @@ method operatorFirsts (operators : Array String) (keys : Array Int) returns (res
         invariant invariant_12: (∀ m : Nat, m < firsts.size → 0 ≤ firsts[m]! ∧ firsts[m]! < operators.size : Prop)
         decreasing firsts.size - k
       do
-        if operators[(firsts[k]!).toNat]! = operators[i]! then
+        let first := firsts[k]!
+        if first ≥ 0 && first < operators.size && operators[first.toNat]! = operators[i]! then
           seen := true
         k := k + 1
       if !(seen) then
@@ -63,7 +64,7 @@ method operatorFirsts (operators : Array String) (keys : Array Int) returns (res
           invariant invariant_18: (∀ q : Nat, i ≤ q → q < j → operators[q]! = operators[i]! → keys[best]! < keys[q]! ∨ keys[best]! = keys[q]! ∧ best ≤ q : Prop)
           decreasing operators.size - j
         do
-          if operators[j]! = operators[i]! && keys[j]! < keys[best]! then
+          if operators[j]! = operators[i]! && best < j && keys[j]! < keys[best]! then
             best := j
           j := j + 1
         firsts := Array.push firsts best
@@ -90,7 +91,9 @@ method sortedByKey (byKey : Array Int) (keys : Array Int) returns (res : Bool)
         ok := false
       else if ok && k > 0 then
         let before := byKey[k - 1]!
-        if !(keys[before.toNat]! < keys[«at».toNat]! || keys[before.toNat]! = keys[«at».toNat]! && before < «at») then
+        if before < 0 || before ≥ keys.size then
+          ok := false
+        else if !(keys[before.toNat]! < keys[«at».toNat]! || keys[before.toNat]! = keys[«at».toNat]! && before < «at») then
           ok := false
       k := k + 1
     return ok
@@ -115,14 +118,20 @@ method restByInsertion (firsts : Array Int) (keys : Array Int) returns (res : Ar
     do
       if !(firsts.contains i) then
         let mut «at» : Nat := 0
-        while «at» < rest.size && keys[(rest[«at»]!).toNat]! ≤ keys[i]!
+        let mut more : Bool := true
+        while more && «at» < rest.size
           invariant invariant_7: («at» ≤ rest.size : Prop)
           invariant invariant_8: (∀ p : Nat, p < «at» → keys[(rest[p]!).toNat]! ≤ keys[i]! : Prop)
           invariant invariant_9: (i < keys.size : Prop)
           invariant invariant_10: (∀ p : Nat, p < rest.size → 0 ≤ rest[p]! ∧ rest[p]! < keys.size : Prop)
-          decreasing rest.size - «at»
+          invariant invariant_11: (¬(more) → «at» < rest.size ∧ keys[i]! < keys[(rest[«at»]!).toNat]! : Prop)
+          decreasing rest.size - «at» + (if more then 1 else 0)
         do
-          «at» := «at» + 1
+          let r := rest[«at»]!
+          if 0 ≤ r && r < keys.size && keys[r.toNat]! ≤ keys[i]! then
+            «at» := «at» + 1
+          else
+            more := false
         rest := rest.extract 0 «at» ++ #[index] ++ rest.extract «at» rest.size
       index := index + 1
       i := i + 1

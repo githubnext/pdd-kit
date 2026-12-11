@@ -97,10 +97,35 @@ lean_lib ExpandRules where
   srcDir := "src/backends/verus"
   roots := #[`«expand-rules.types», `«expand-rules.def», `«expand-rules.spec», `«expand-rules.proof», `«expand-rules.test.types», `«expand-rules.test.def»]
 
+-- src/backends/fstar-kit/fstar-lexer-rules.ts and its tests
+lean_lib FStarLexerRules where
+  srcDir := "src/backends/fstar-kit"
+  roots := #[`«fstar-lexer-rules.types», `«fstar-lexer-rules.def», `«fstar-lexer-rules.proof», `«fstar-lexer-rules.test.def»]
+
+-- src/backends/fstar-kit/fstar-scan-rules.ts and its tests
+lean_lib FStarScanRules where
+  srcDir := "src/backends/fstar-kit"
+  roots := #[`«fstar-scan-rules.types», `«fstar-scan-rules.def», `«fstar-scan-rules.proof», `«fstar-scan-rules.test.def»]
+
+-- src/fstar-lib-rules.ts and its tests
+lean_lib FstarLibRules where
+  srcDir := "src"
+  roots := #[`«fstar-lib-rules.types», `«fstar-lib-rules.def», `«fstar-lib-rules.spec», `«fstar-lib-rules.proof», `«fstar-lib-rules.test.types», `«fstar-lib-rules.test.spec», `«fstar-lib-rules.test.def», `«fstar-lib-rules.test.proof»]
+
+-- src/readers/fstar-rules.ts and its tests
+lean_lib FstarRules where
+  srcDir := "src/readers"
+  roots := #[`«fstar-rules.types», `«fstar-rules.def», `«fstar-rules.proof», `«fstar-rules.test.def»]
+
 -- src/backends/trust-kit/gate-file-rules.ts and its tests
 lean_lib GateFileRules where
   srcDir := "src/backends/trust-kit"
   roots := #[`«gate-file-rules.types», `«gate-file-rules.def», `«gate-file-rules.proof», `«gate-file-rules.test.def»]
+
+-- src/glibc-floor-rules.ts and its tests
+lean_lib GlibcFloorRules where
+  srcDir := "src"
+  roots := #[`«glibc-floor-rules.types», `«glibc-floor-rules.def», `«glibc-floor-rules.spec», `«glibc-floor-rules.proof», `«glibc-floor-rules.test.def»]
 
 -- src/backends/lemmascript/import-rules.ts and its tests
 lean_lib ImportRules where
@@ -121,6 +146,11 @@ lean_lib InstallRules where
 lean_lib JsoncRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«jsonc-rules.types», `«jsonc-rules.def», `«jsonc-rules.spec», `«jsonc-rules.proof», `«jsonc-rules.test.def»]
+
+-- src/launch-args-rules.ts and its tests
+lean_lib LaunchArgsRules where
+  srcDir := "src"
+  roots := #[`«launch-args-rules.types», `«launch-args-rules.def», `«launch-args-rules.proof», `«launch-args-rules.test.def»]
 
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where
@@ -162,6 +192,11 @@ lean_lib NmLine where
   srcDir := "src/readers"
   roots := #[`«nm-line.types», `«nm-line.def», `«nm-line.spec», `«nm-line.proof», `«nm-line.test.def»]
 
+-- src/backends/pulse-csharp/nuget-rules.ts and its tests
+lean_lib NugetRules where
+  srcDir := "src/backends/pulse-csharp"
+  roots := #[`«nuget-rules.types», `«nuget-rules.def», `«nuget-rules.proof», `«nuget-rules.test.types», `«nuget-rules.test.def», `«nuget-rules.test.proof»]
+
 -- src/null-file.ts and its tests
 lean_lib NullFile where
   srcDir := "src"
@@ -177,6 +212,17 @@ lean_lib OutlineRules where
   srcDir := "src/plans"
   roots := #[`«outline-rules.types», `«outline-rules.def», `«outline-rules.spec», `«outline-rules.proof», `«outline-rules.test.def»]
 
+-- src/pack-zip-rules.ts and its tests
+lean_lib PackZipRules where
+  srcDir := "src"
+  roots := #[`«pack-zip-rules.types», `«pack-zip-rules.def», `«pack-zip-rules.spec», `«pack-zip-rules.proof», `«pack-zip-rules.test.types»,
+    `«pack-zip-rules.test.def», `«pack-zip-rules.test.proof»]
+
+-- src/backends/pulse-c/pal-annotation-rules.ts and its tests
+lean_lib PalAnnotationRules where
+  srcDir := "src/backends/pulse-c"
+  roots := #[`«pal-annotation-rules.types», `«pal-annotation-rules.def», `«pal-annotation-rules.spec», `«pal-annotation-rules.proof», `«pal-annotation-rules.test.def»]
+
 -- src/backends/path-folders.ts and its tests
 lean_lib PathFolders where
   srcDir := "src/backends"
@@ -186,6 +232,11 @@ lean_lib PathFolders where
 lean_lib PathRules where
   srcDir := "src"
   roots := #[`«path-rules.types», `«path-rules.def», `«path-rules.spec», `«path-rules.proof», `«path-rules.test.def»]
+
+-- src/backends/pinned-download-rules.ts and its tests
+lean_lib PinnedDownloadRules where
+  srcDir := "src/backends"
+  roots := #[`«pinned-download-rules.types», `«pinned-download-rules.def», `«pinned-download-rules.proof», `«pinned-download-rules.test.types», `«pinned-download-rules.test.def», `«pinned-download-rules.test.proof»]
 
 -- src/plans/plan-test-rules.ts and its tests
 lean_lib PlanTestRules where
@@ -271,6 +322,11 @@ lean_lib ScoreRules where
   srcDir := "src/workflows/lib"
   roots := #[`«score-rules.types», `«score-rules.def», `«score-rules.proof», `«score-rules.test.types», `«score-rules.test.def», `«score-rules.test.proof»]
 
+-- src/session-rules.ts and its tests
+lean_lib SessionRules where
+  srcDir := "src"
+  roots := #[`«session-rules.types», `«session-rules.def», `«session-rules.proof», `«session-rules.test.types», `«session-rules.test.def», `«session-rules.test.proof»]
+
 -- src/shell-words.ts and its tests
 lean_lib ShellWords where
   srcDir := "src"
@@ -324,6 +380,16 @@ lean_lib TreeDigestRules where
   srcDir := "src"
   roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.spec», `«tree-digest-rules.proof», `«tree-digest-rules.test.def»]
 
+-- src/backends/verus/trust-list-rules.ts and its tests
+lean_lib TrustListRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«trust-list-rules.types», `«trust-list-rules.def», `«trust-list-rules.proof», `«trust-list-rules.test.def»]
+
+-- src/backends/trust-kit/trust-mask-rules.ts and its tests
+lean_lib TrustMaskRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«trust-mask-rules.types», `«trust-mask-rules.def», `«trust-mask-rules.spec», `«trust-mask-rules.proof», `«trust-mask-rules.test.def»]
+
 -- src/backends/lemmascript/ts-marker-rules.ts and its tests
 lean_lib TsMarkerRules where
   srcDir := "src/backends/lemmascript"
@@ -354,7 +420,17 @@ lean_lib VerusResultRules where
   srcDir := "src/backends/verus"
   roots := #[`«verus-result-rules.types», `«verus-result-rules.def», `«verus-result-rules.proof», `«verus-result-rules.test.def»]
 
+-- src/backends/verus/toolset-rules.ts and its tests
+lean_lib VerusToolsetRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«toolset-rules.types», `«toolset-rules.def», `«toolset-rules.spec», `«toolset-rules.proof», `«toolset-rules.test.def»]
+
 -- src/backends/verus/vir-rules.ts and its tests
 lean_lib VirRules where
   srcDir := "src/backends/verus"
   roots := #[`«vir-rules.types», `«vir-rules.def», `«vir-rules.spec», `«vir-rules.proof», `«vir-rules.test.def»]
+
+-- src/zip-read-rules.ts and its tests
+lean_lib ZipReadRules where
+  srcDir := "src"
+  roots := #[`«zip-read-rules.types», `«zip-read-rules.def», `«zip-read-rules.spec», `«zip-read-rules.proof», `«zip-read-rules.test.def»]
