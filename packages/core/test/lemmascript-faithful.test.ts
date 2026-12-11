@@ -195,7 +195,6 @@ const pendingClauses: Record<string, number> = {
     "packages/core/src/backends/tla/tla-backend-rules.ts": 2,
     "packages/core/src/backends/trust-kit/gate-file-rules.ts": 1,
     "packages/core/src/backends/trust-kit/site-rules.ts": 2,
-    "packages/core/src/backends/verus/derive-rules.ts": 2,
     "packages/core/src/backends/verus/verus-result-rules.ts": 1,
 };
 
