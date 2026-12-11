@@ -8421,7 +8421,7 @@ return { readWhoamiUser, folderAclScript, readFolderAcls, ancestorProblem, inher
 const module_backends_verus_account = (() => {
 const { spawn, spawnSync } = node_child_process;
 const { createHash, randomBytes } = node_crypto;
-const { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync, writeFileSync } = node_fs;
+const { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, statSync, writeFileSync } = node_fs;
 const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
 const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } = node_path;
@@ -8806,17 +8806,41 @@ function physical(path) {
 const cacheDirTag = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n# For information about cache directory tags see https://bford.info/cachedir/\n";
 /**
  * Writes Cargo's cache directory tag, as a new file only, in each of the account's folders `folders` that has none;
- * why one can't be written, or nothing. A tag already there is left as it is: Cargo reads it.
+ * why one can't be written, or one there isn't Cargo's, or nothing. A tag already there is read, never written over: it
+ * must be a regular file that starts with the tag's signature, as Cargo checks before it cleans, or the account stops
+ * and says to remove it, since cargo clean would refuse the folder and leave stale builds the account would read.
  */
 function tagged(folders) {
+    const signature = cacheDirTag.slice(0, cacheDirTag.indexOf("\n"));
     for (const folder of folders) {
+        const tag = join(folder, "CACHEDIR.TAG");
         try {
-            writeFileSync(join(folder, "CACHEDIR.TAG"), cacheDirTag, { flag: "wx", mode: 0o600 });
+            writeFileSync(tag, cacheDirTag, { flag: "wx", mode: 0o600 });
+            continue;
         }
         catch (error) {
             if (error.code !== "EEXIST")
                 return `ACCOUNT TARGET: Cargo's cache directory tag can't be written in ${printedPath(folder)}, so cargo clean wouldn't clean there: ${error.message}`;
         }
+        // The tag there, read through an open that follows no link at its name, and only while it is a regular file.
+        let start = "";
+        try {
+            const descriptor = openSync(tag, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+            try {
+                if (fstatSync(descriptor).isFile()) {
+                    const bytes = Buffer.alloc(signature.length);
+                    start = bytes.subarray(0, readSync(descriptor, bytes, 0, bytes.length, 0)).toString("latin1");
+                }
+            }
+            finally {
+                closeSync(descriptor);
+            }
+        }
+        catch {
+            start = "";
+        }
+        if (start !== signature)
+            return `ACCOUNT TARGET: ${printedPath(tag)} isn't Cargo's cache directory tag (a regular file that starts with "${signature}"), so cargo clean wouldn't clean ${printedPath(folder)}: remove it, so the account writes it again`;
     }
     return undefined;
 }

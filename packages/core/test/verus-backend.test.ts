@@ -1786,6 +1786,13 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
         assert.match(readFileSync(join(folder, "CACHEDIR.TAG"), "utf8"), /^Signature: 8a477f597d28d172789f06886806bc55\n/, `${folder} holds Cargo's cache directory tag`);
         if (process.platform !== "win32") assert.equal(found.mode & 0o777, 0o700, `${folder} is private to this user`);
     }
+    // A tag there that isn't Cargo's, as one an interrupted write left empty, is never written over: the account stops
+    // and says to remove it, since cargo clean would refuse the folder.
+    await writeFile(join(`${mine}-plain`, "CACHEDIR.TAG"), "");
+    assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*-plain[\\/]CACHEDIR\.TAG isn't Cargo's cache directory tag .*: remove it, so the account writes it again$/);
+    await rm(join(`${mine}-plain`, "CACHEDIR.TAG"));
+    assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    assert.match(readFileSync(join(`${mine}-plain`, "CACHEDIR.TAG"), "utf8"), /^Signature: 8a477f597d28d172789f06886806bc55\n/, "and it is written again");
     assert.equal(readFileSync(join(home, ".pdd-kit-verus-targets"), "utf8"), "PDD Kit's Verus trust account builds here.\n", "the folder is marked as PDD Kit's, so uninstall removes only that");
     // A folder on the way that others can write in could be swapped: the state folder itself is held to it too.
     if (process.platform !== "win32") {
