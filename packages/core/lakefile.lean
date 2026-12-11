@@ -117,6 +117,11 @@ lean_lib GateFileRules where
   srcDir := "src/backends/trust-kit"
   roots := #[`«gate-file-rules.types», `«gate-file-rules.def», `«gate-file-rules.proof», `«gate-file-rules.test.def»]
 
+-- src/glibc-floor-rules.ts and its tests
+lean_lib GlibcFloorRules where
+  srcDir := "src"
+  roots := #[`«glibc-floor-rules.types», `«glibc-floor-rules.def», `«glibc-floor-rules.spec», `«glibc-floor-rules.proof», `«glibc-floor-rules.test.def»]
+
 -- src/backends/lemmascript/import-rules.ts and its tests
 lean_lib ImportRules where
   srcDir := "src/backends/lemmascript"
@@ -171,6 +176,11 @@ lean_lib MutateJobRules where
 lean_lib NmLine where
   srcDir := "src/readers"
   roots := #[`«nm-line.types», `«nm-line.def», `«nm-line.spec», `«nm-line.proof», `«nm-line.test.def»]
+
+-- src/backends/pulse-csharp/nuget-rules.ts and its tests
+lean_lib NugetRules where
+  srcDir := "src/backends/pulse-csharp"
+  roots := #[`«nuget-rules.types», `«nuget-rules.def», `«nuget-rules.proof», `«nuget-rules.test.types», `«nuget-rules.test.def», `«nuget-rules.test.proof»]
 
 -- src/null-file.ts and its tests
 lean_lib NullFile where
@@ -373,6 +383,11 @@ lean_lib VerusBackendRules where
 lean_lib VerusResultRules where
   srcDir := "src/backends/verus"
   roots := #[`«verus-result-rules.types», `«verus-result-rules.def», `«verus-result-rules.proof», `«verus-result-rules.test.def»]
+
+-- src/backends/verus/toolset-rules.ts and its tests
+lean_lib VerusToolsetRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«toolset-rules.types», `«toolset-rules.def», `«toolset-rules.spec», `«toolset-rules.proof», `«toolset-rules.test.def»]
 
 -- src/backends/verus/vir-rules.ts and its tests
 lean_lib VirRules where
