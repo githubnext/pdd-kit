@@ -1569,6 +1569,38 @@ test("LemmaScript: //@ skip, a //@ verify that leaves a function out, and sorry,
 /** TypeScript's compiler from this checkout's ts-morph, the version the pinned lsc carries: the import checks below use it only to resolve an import, so they run in every lane, with no lsc installed. */
 const checkoutTypeScript = (createRequire(import.meta.url)("ts-morph") as { ts: NonNullable<Parameters<typeof lemmascriptTrust>[0]["typescript"]> }).ts;
 
+test("LemmaScript: the account is a ledger's, each function lsc extracts and each file's audit an obligation only Lean's output covers, so an unproved function, a file lsc can't extract and a build that stops the audit each leave it unjustified", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
+    "src/bump.def.lean": "", "src/bump.proof.lean": "",
+    "src/other.ts": "export function other(): number {\n  return 1;\n}\n",
+  });
+  const extract = { "bump.ts": { functions: [fn("bump")], externs: [] } };
+  const gate = (files: string[], answers: Partial<Parameters<typeof fakeRun>[0]> = {}) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript, run: fakeRun({ extract, audit: { bump: provedAudit("bump", "bump") }, ...answers }) });
+  const last = (text: string) => text.split("\n").at(-1);
+
+  const proved = await gate(["src/bump.ts"]);
+  assert.equal(proved.ok, true, proved.text);
+  assert.equal(last(proved.text), "trust account: justified");
+
+  const unproved = await gate(["src/bump.ts"], { audit: { bump: [record("bump.spec_triple", "«bump.def»", "def", { value: "triple of bump" })] } });
+  assert.equal(unproved.ok, false, unproved.text);
+  assert.match(unproved.text, /^NO PROOF {3}bump {2}src\/bump\.ts /m);
+  assert.match(unproved.text, /^UNPROVED {3}src\/bump\.ts {2}proof bump in src\/bump\.ts: the tools' output holds no evidence for it$/m);
+  assert.equal(last(unproved.text), "trust account: 1 problem(s): read the lines above", "a function with no proof is one problem, the obligation its NO PROOF line names");
+
+  const unread = await gate(["src/bump.ts", "src/other.ts"]);
+  assert.equal(unread.ok, false, unread.text);
+  assert.match(unread.text, /^PROBLEM {4}lsc extract src\/other\.ts failed/m);
+  assert.match(unread.text, /^SKIPPED {4}src\/other\.ts: no obligation was enumerated from it/m, "a file lsc can't extract is a source the account never checked");
+
+  const unbuilt = await gate(["src/bump.ts"], { build: { code: 1, stdout: "", stderr: "error: bump.proof.lean:3:2: unsolved goals" } });
+  assert.equal(unbuilt.ok, false, unbuilt.text);
+  assert.match(unbuilt.text, /^UNPROVED {3}src\/bump\.ts {2}audit src\/bump\.ts: the tools' output holds no evidence for it$/m, "a file whose audit never ran has its audit left without evidence");
+  assert.match(unbuilt.text, /^UNPROVED {3}src\/bump\.ts {2}proof bump in src\/bump\.ts: /m);
+});
+
 test("LemmaScript: an extern a test's Lean declares for a function its core imports is read through every import the test reaches, proved only when they all name one checked definition whose contract is the axiom, and carried only by an import in a checked file", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
@@ -2274,7 +2306,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.match(check, new RegExp(`^import «${literal(stem)}\\.def»$`, "m"));
   assert.match(check, /^theorem helper : True := trivial$/m, "the .proof.lean's own declarations come along");
   assert.doesNotMatch(check, /^prove_correct inside by\n  velvet_vcgen \[inside\]$/m, "its prove_correct blocks don't");
-  assert.match(check, /^prove_correct inside by\n  first\n/m, "the control is the first SPOT, tried by the same attempts");
+  assert.match(check, /^prove_correct inside by\n  pdd_kit_unbounded \(first\n/m, "the control is the first SPOT, tried by the same attempts");
   assert.match(check, /^#print axioms inside\.spec$/m, "and Lean prints what it proved it with");
   assert.match(check, /^ {8}simp only \[Pure\.refuted\]\n {8}exact clamp_spec 5 0 10$/m, "each SPOT's script is an attempt, under the refuted SPOT's name");
   assert.match(check, /^ {8}all_goals \(try simp \(config := \{ decide := true \}\) \[Pure\.refuted, clamp_spec\] at \*\)$/m, "simp with the contracts the scratch types state");
@@ -2294,6 +2326,16 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.equal((await step({ blocks: { refuted: "unreached" } })).outcome, "unattributed");
   assert.equal((await step({ blocks: { refuted: "unreached", refutedToo: "proves" } })).outcome, "verified");
   assert.equal((await step({ stray: true })).outcome, "unattributed");
+  // Its account is a ledger's too: a line of Lean's reading it can't read is unread there, and the ledger isn't justified.
+  const stepJunk = await step({ junk: "lake: a log line the reading doesn't hold" });
+  assert.equal(stepJunk.outcome, "unattributed", stepJunk.lines.join("\n"));
+  assert.match(stepJunk.lines.join("\n"), /^UNREAD {5}Lean's reading of src\/clampspots\.proof\.lean: lake: a log line the reading doesn't hold$/m);
+  assert.match(stepJunk.lines.join("\n"), /^PROBLEM {4}the refuted SPOTs of src\/clamp\.test\.ts can't be checked: Lean's reading of src\/clampspots\.proof\.lean, command by command, isn't whole: it printed the UNREAD lines above$/m, "a reading in part stops the check");
+  assert.match(stepJunk.lines.at(-1)!, /^trust account: \d+ problem\(s\): read the lines above$/, "the ledger's lines say why");
+  // A reading that isn't whole is no input for the check: a SPOT Lean then proves kills no mutant.
+  const partialProves = await step({ junk: "lake: a log line the reading doesn't hold", blocks: { refutedToo: "proves" } });
+  assert.equal(partialProves.outcome, "unattributed", partialProves.lines.join("\n"));
+  assert.doesNotMatch(partialProves.lines.join("\n"), /^NOT REFUTED /m);
   // The step finds the pinned lsc in the tools home of the env it was handed, as the check's own shell does, a relative
   // one from the project copy the shell runs in, never in pdd-kit's own: one with no lsc there can't check a SPOT. A copy
   // of the stand-in package elsewhere is the handed home; the runner answers for its entry as for the stand-in's, and
@@ -2344,7 +2386,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.doesNotMatch(stray.text, /^(refuted|NOT REFUTED) /m, "a run whose environment is broken says nothing of any refuted SPOT");
   await rename(join(root, "src/clampspots.proof.lean"), join(root, "src/clampspots.proof.lean.off"));
   assert.equal((await gate()).ok, true, "with no SPOT script, the control is True");
-  assert.match(fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!, /^theorem pddKitControl_[0-9a-f]{16} : True := by\n  first\n    \| pdd_kit_attempt \(\n {8}trivial\n/m);
+  assert.match(fakeRead.get([...fakeRead.keys()].filter(path => path.endsWith(".check.lean")).at(-1)!)!, /^theorem pddKitControl_[0-9a-f]{16} : True := by\n  pdd_kit_unbounded \(first\n    \| pdd_kit_attempt \(\n {8}trivial\n/m);
   await rename(join(root, "src/clampspots.proof.lean.off"), join(root, "src/clampspots.proof.lean"));
   await whole({ gen: { code: 1, stderr: "ERROR: unsupported syntax" } }, /lsc gen exited 1: ERROR: unsupported syntax$/);
   await whole({ build: "types" }, /the scratch copy's types doesn't build: line 3: unknown identifier 'clamp'$/);
@@ -2376,6 +2418,12 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await scopedProof("attribute [local simp] Nat.add_comm in\n");
   await whole({}, /src\/clampspots\.proof\.lean:8: `attribute \[local simp\] Nat\.add_comm` scopes a prove_correct, and an attempt from its script can't carry it, since Lean's tactics have only `set_option … in` and `open … in`: write it inside the proof, or for the whole file$/);
   await whole({ unreadable: true }, /Lean stops reading src\/clampspots\.proof\.lean:3: unexpected token 'in'; expected command$/);
+  // A line of Lean's reading that the reader can't read is unread on the account's ledger, its own line, never folded into another.
+  const junk = await gate({ junk: "lake: a log line the reading doesn't hold" });
+  assert.equal(junk.ok, false, junk.text);
+  assert.match(junk.text, /^UNREAD {5}Lean's reading of src\/clampspots\.proof\.lean: lake: a log line the reading doesn't hold$/m, junk.text);
+  assert.equal(junk.text.split("lake: a log line the reading doesn't hold").length, 2, "the line Lean printed is in its UNREAD line alone, folded into no other");
+  assert.match(junk.text, /^PROBLEM {4}the refuted SPOTs of src\/clamp\.test\.ts can't be checked: Lean's reading of src\/clampspots\.proof\.lean, command by command, isn't whole: it printed the UNREAD lines above$/m);
   // Lean, not a line's first word, says which lines are imports: an import's text in a comment stays where it is, as it is.
   await writeFile(proofFile, "import «clampspots.def»\n\n/-\nimport «clampspots.types»\n-/\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n");
   assert.equal((await gate()).ok, true);
