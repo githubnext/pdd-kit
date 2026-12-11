@@ -2059,6 +2059,7 @@ function unmarkedAt(ats, lengths, starts, offset) {
     // An offset in a marked text reads back as itself less the lengths of the marks that start at or before it, or as none when it is inside the last of them
     //@ ensures \result.inside === (countAtOrBefore(starts, offset, starts.length) > 0 && offset < starts[countAtOrBefore(starts, offset, starts.length) - 1] + lengths[countAtOrBefore(starts, offset, starts.length) - 1])
     //@ ensures !\result.inside ==> forall(c: nat, c === countAtOrBefore(starts, offset, starts.length) ==> \result.offset === offset - lengthsBefore(lengths, c))
+    //@ ensures countAtOrBefore(starts, offset, starts.length) <= starts.length
     const count = countStartsUpTo(starts, offset);
     if (count <= 0 || count > starts.length)
         return { inside: false, offset: offset };
@@ -6610,8 +6611,8 @@ function matchedInOrder(plain, verifier) {
         //@ invariant k <= plain.length
         //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === countIn(plain, key, k))
         //@ decreases plain.length - k
-        const key = plain[k];
-        left.set(key, (left.get(key) ?? 0) + 1);
+        const plainKey = plain[k];
+        left.set(plainKey, (left.get(plainKey) ?? 0) + 1);
         k = k + 1;
     }
     const matched = [];
@@ -6622,10 +6623,10 @@ function matchedInOrder(plain, verifier) {
         //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, i)))
         //@ invariant forall(j: nat, j < i ==> (matched[j] <==> countIn(verifier, verifier[j], j) < countIn(plain, verifier[j], plain.length)))
         //@ decreases verifier.length - i
-        const key = verifier[i];
-        const count = left.get(key) ?? 0;
+        const verifierKey = verifier[i];
+        const count = left.get(verifierKey) ?? 0;
         if (count > 0) {
-            left.set(key, count - 1);
+            left.set(verifierKey, count - 1);
             matched.push(true);
         }
         else
@@ -6651,8 +6652,8 @@ function compiledOutCounts(plain, verifier) {
         //@ invariant k <= plain.length
         //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === countIn(plain, key, k))
         //@ decreases plain.length - k
-        const key = plain[k];
-        left.set(key, (left.get(key) ?? 0) + 1);
+        const plainKey = plain[k];
+        left.set(plainKey, (left.get(plainKey) ?? 0) + 1);
         k = k + 1;
     }
     let i = 0;
@@ -6660,10 +6661,10 @@ function compiledOutCounts(plain, verifier) {
         //@ invariant i <= verifier.length
         //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, i)))
         //@ decreases verifier.length - i
-        const key = verifier[i];
-        const count = left.get(key) ?? 0;
+        const verifierKey = verifier[i];
+        const count = left.get(verifierKey) ?? 0;
         if (count > 0)
-            left.set(key, count - 1);
+            left.set(verifierKey, count - 1);
         i = i + 1;
     }
     const counts = [];
@@ -6879,7 +6880,7 @@ function useTreePaths(tree) {
             segment = segment + c;
         i = i + 1;
     }
-    if (!stopped && segment !== "")
+    if (!stopped && segment !== "" && prefixes.length > 0)
         paths.push(prefixes[prefixes.length - 1] + segment);
     return paths;
 }
