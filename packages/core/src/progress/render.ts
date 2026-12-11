@@ -4,7 +4,7 @@ import type { PlanProgress, ProgressRecord, SetupProgress } from "./progress-rec
 /** A backend's name as people know it, such as Verus for verus; the id when no title is given. */
 export type BackendTitles = Readonly<Record<string, string>>;
 
-const titleOf = (titles: BackendTitles, backend: string) => titles[backend] ?? backend;
+const titleOf = (titles: BackendTitles, backend: string) => (Object.hasOwn(titles, backend) ? titles[backend] : undefined) ?? backend;
 
 const tries = (plan: PlanProgress, kind: "review" | "attack") => `try ${plan.tries[kind]} of ${tryCaps[kind]}`;
 

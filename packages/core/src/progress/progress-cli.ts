@@ -233,7 +233,8 @@ export async function runProgress(name: string | undefined, args: readonly strin
     io.out(`${formatToolHelp(progressHelp)}\n`);
     return 0;
   }
-  const help = helps[name];
+  // Only the commands' own entries: a name like constructor or toString, which every object has, is no command.
+  const help = Object.hasOwn(helps, name) ? helps[name] : undefined;
   if (help === undefined) {
     io.err(`pdd-kit tool progress has no command "${name}": its commands are record, plans and show.\nRun pdd-kit tool progress --help for what each does.\n`);
     return 2;

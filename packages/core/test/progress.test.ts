@@ -204,6 +204,19 @@ test("show's checklist ends by saying it is what pdd-kit recorded on this machin
   assert.equal(JSON.parse((await progress(root, "show", "--format", "json")).out).checklist.at(-1), "  ○ Build and CI check the proof             to do", "JSON carries the checklist alone");
 });
 
+test("a command or a backend named like one of every object's own properties is no command and has no title", native, async t => {
+  const root = await project(t);
+  for (const name of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
+    for (const args of [[name], [name, "--help"]]) {
+      const ran = await progress(root, ...args);
+      assert.equal(ran.code, 2, `${args.join(" ")}: ${ran.out}${ran.err}`);
+      assert.equal(ran.err, `pdd-kit tool progress has no command "${name}": its commands are record, plans and show.\nRun pdd-kit tool progress --help for what each does.\n`);
+    }
+  }
+  await seed(root, { version: 1, setup: [{ backend: "constructor", step: "setup.install", at }], plans: [], active: { kind: "setup", backend: "constructor" } });
+  assert.equal((await progress(root, "show")).out, "⊢ PDD · Setting up constructor: installing it\n");
+});
+
 test("progress and ready can't be shadowed: no backend is named for a pdd-kit tool command, and none has a ready tool", () => {
   for (const backend of registry) {
     assert.ok(!["backend", "plan", "env", "progress"].includes(backend.id), backend.id);
