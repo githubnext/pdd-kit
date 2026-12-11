@@ -184,6 +184,7 @@ const pending: Record<string, { count: number; rows: readonly string[] }> = {
     "packages/core/src/backends/tla/tla-backend-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
     "packages/core/src/backends/trust-kit/gate-file-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
     "packages/core/src/backends/trust-kit/site-rules.ts": { count: 2, rows: ["LF-C1", "LF-C3"] },
+    "packages/core/src/backends/trust-kit/trust-mask-rules.ts": { count: 8, rows: ["LF-C1", "LF-C5"] },
     "packages/core/src/backends/unit-rules.ts": { count: 6, rows: ["LF-C1", "LF-C2", "LF-C3"] },
     "packages/core/src/backends/verus/ascii-rules.ts": { count: 5, rows: ["LF-C2", "LF-C3"] },
     "packages/core/src/backends/verus/attribute-rules.ts": { count: 10, rows: ["LF-C1", "LF-C3"] },
@@ -248,6 +249,7 @@ const pendingClauses: Record<string, number> = {
     "packages/core/src/backends/tla/tla-backend-rules.ts": 2,
     "packages/core/src/backends/trust-kit/gate-file-rules.ts": 1,
     "packages/core/src/backends/trust-kit/site-rules.ts": 2,
+    "packages/core/src/backends/trust-kit/trust-mask-rules.ts": 6,
     "packages/core/src/backends/verus/derive-rules.ts": 2,
     "packages/core/src/backends/verus/verus-result-rules.ts": 1,
 };
