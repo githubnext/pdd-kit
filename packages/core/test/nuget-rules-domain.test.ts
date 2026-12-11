@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { copyAllowed, hasKey, packageAccepted } from "../src/backends/pulse-csharp/nuget-rules.ts";
-import { palcsPackages } from "../src/backends/pulse-csharp/setup.ts";
 
 // The NuGet rules' proof reads a string as Lean's, a list of Unicode characters, which holds every well-formed string,
 // astral characters included, and no lone surrogate. These check the contracts in Node on texts the proof can't hold
@@ -31,12 +30,6 @@ function earlier(pins: { key: string; sha256: string }[], restored: { key: strin
   }
   return problems.length === 0;
 }
-
-test("palcsPackages names each package once, so a pin's key finds one SHA-256, as the rule and the earlier Map both read it", () => {
-  const keys = palcsPackages.map(pin => `${pin.id}/${pin.version}`);
-  assert.equal(new Set(keys).size, keys.length);
-  for (const pin of palcsPackages) assert.match(pin.sha256, /^[0-9a-f]{64}$/);
-});
 
 test("hasKey and packageAccepted keep their contracts in Node on edge texts, lone surrogates included", () => {
   for (const key of texts) {

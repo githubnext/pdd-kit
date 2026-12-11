@@ -59,6 +59,12 @@ test("nuget.mjs refuses a restore of every pinned package when their .nupkg file
   assert.equal(existsSync(licenses), false);
 });
 
+test("palcsPackages names each package once, with a 64-digit SHA-256, so a pin's key finds one SHA-256 as the rule and the earlier Map both read it", () => {
+  const keys = palcsPackages.map(pin => `${pin.id}/${pin.version}`);
+  assert.equal(new Set(keys).size, keys.length);
+  for (const pin of palcsPackages) assert.match(pin.sha256, /^[0-9a-f]{64}$/);
+});
+
 test("nuget.mjs needs both folders, and says how to run it", () => {
   const result = spawnSync(process.execPath, [script, scratch], { encoding: "utf8" });
   assert.equal(result.status, 2);
