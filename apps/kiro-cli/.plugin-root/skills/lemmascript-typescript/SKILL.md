@@ -27,9 +27,12 @@ model if a state machine, else a trusted boundary with tests; the plan says why.
 Keep every part of a unit's files in the faithful subset: the TypeScript the pinned `lsc` translates to Lean that computes what
 `node` computes, each form backed by a test that runs both on the same inputs. `report` prints an `UNFAITHFUL` line for anything
 else, with the rewrite that brings it in, such as a guard that shows an index is in range before an element read. The
+`//@` clauses count too, as `lsc` parses them: in a clause, put the bound before an element read (`i < xs.length ==> xs[i] === …`), and
+compare instead of subtracting from a length (`s.length < 3`, not `s.length - 3 < 0`), since the subset admits neither otherwise. The
 subset's tests run both only on numbers that are safe integers whose results stay within ±(2^53 − 1), and on strings with no character
 outside the Basic Multilingual Plane, so a proof says nothing about `node` outside them. A unit whose callers pass numbers from outside
-checks them at the boundary (`Number.isSafeInteger`, or a range), and the plan states each unit's domain.
+checks them at the boundary (`Number.isSafeInteger`, or a range), and the plan states each unit's domain. Bigints have no such bound,
+but divide one (`/` or `%`) only by a literal other than `0n`: by `0n`, `node` throws where the Lean gives a value.
 
 ## Where things go
 
@@ -65,7 +68,9 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
   and above each import of a function no file the gate checks proves, one per function. Read the `.types.lean` for such
   a function: where `lsc` makes it opaque, the proof assumes it is deterministic and pure and takes its `//@` contract,
   if it has one, as an axiom, so `next() - next() === 0` proves for a counter while node returns -1. An import is proved
-  only when its file is one the gate also checks and `lsc` reads the function there.
+  only when its file is one the gate also checks, `lsc` reads the function there, one `tsconfig.json`, the nearest to
+  both files, holds both, so `lsc` reads them in one project, and the function's `//@` contract names nothing but its
+  parameters: `lsc` resolves the contract's other names, such as a helper or a constant, in the importing file's Lean.
 - **SPOTs and client proofs** are the package's own tests, in the `<file>.test.ts` beside the code: an exported function
   marked `// pdd_spot: <what it pins>` that calls the code on concrete inputs, with an `//@ ensures` stating the exact
   answer, and a `test()` that runs it. The proof uses the imported function's contract alone (the `.types.lean` shows
@@ -149,8 +154,8 @@ runs first, so it never audits what an earlier build left, passes with no `sorry
 constant that depends on `sorryAx`, on `native_decide`'s axioms or on any axiom
 but Lean's three and the `<f>_spec` lsc writes for an extern, and none that is `@[extern]` or `@[implemented_by]`; each
 extern `lsc` assumes is an `//@ extern` or an import carrying its own TRUSTED comment, unless it is imported from a file the
-gate also checks, which proves it there over the types the importing file's Lean gives it, with no TRUSTED comment anywhere
-else; and no file outside the tests imports a
+gate also checks, in one project with it, which proves it there over the types the importing file's Lean gives it, under
+a contract that names only its parameters, with no TRUSTED comment anywhere else; and no file outside the tests imports a
 test file that holds a refuted SPOT, as TypeScript, the one `lsc` reads with, resolves the imports, re-exports,
 `import()`s and `require`s of every tracked script.
 
@@ -240,7 +245,8 @@ object: `globalThis`, `global`, `window` or `self` other than to read or write o
 (`globalThis.fetch = …`, never `valueOf` or `__defineGetter__`), `eval`, `Function`, `Reflect` or `Object` other than to call one of their members directly, a
 read of `constructor` by any key whose type may name it, other than to read its `name`, a `Reflect.get` or
 property-descriptor read by a key the check can't read, `Object.getOwnPropertyDescriptors`, `node:vm`, `node:inspector` or
-`node:repl`, or `this` in sloppy-mode code. Outside the unit, a key that may be any string, on an untyped value or a record, is assumed not to
+`node:repl`, or `this` in sloppy-mode code. The check reads every file of the tsconfig project for these, tests and their
+helpers too, and a refusal one of them causes names that file and line, and how to write it instead. Outside the unit, a key that may be any string, on an untyped value or a record, is assumed not to
 reach a built-in such as a `Math` member or `constructor`, and a module loaded by a computed name is assumed not to
 replace one. Back that assumption in the project with lint rules such as ESLint's `no-new-func`, `no-extend-native`
 and `no-global-assign`, or equivalent checks; pdd-kit checks its own code the same way. A `require` or `import()` in the unit's files, or in a file they import, or `Reflect` or `Object` taken
