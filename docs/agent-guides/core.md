@@ -38,8 +38,8 @@ This guide is for contributors who change [`packages/core`](../../packages/core/
 - `pldbServer`: the `pldb` MCP server.
 - `pddKitBinDirectory`: the `pdd-kit` command's folder.
 - `astGrepTool`, `astGrepParams`, `runAstGrep`, `astGrepSummary`, `astGrepDoc` and `ToolError`: `ast_grep` for the native integrations.
-- `progressDisplay()` and `progressKey`: keep one session's status line in step with the project's progress record. An integration calls `start(cwd, surface)` when a session starts, `refresh()` after a tool runs, and `stop()` at shutdown. `surface` is any object with `setStatus(key, text)`.
-- `progressPanel(cwd, host)`, `panelRows` and `panelCloseCue`: the whole checklist, grouped by stage (`progressGroups`: Set up, Plan, Prove, Ship, each with its mark and how many of its steps are done), in a box titled PDD Kit with the plan and its percentage, with "Esc to close" in its bottom edge, as a component an overlay can mount. It follows the record while open. `host` gives it the agent's redraw, close, Esc test, text width, cut and dim style, so the core imports no agent's terminal library.
+- `progressDisplay(terminal?)` and `progressKey`: keep one session's status line in step with the project's progress record. An integration calls `start(cwd, surface)` when a session starts, `refresh()` after a tool runs, and `stop()` at shutdown. `surface` is any object with `setStatus(key, text)`. Given `process.stdout` as `terminal`, the display fits the line to the terminal's width, dropping what's next and then the bar before it cuts any words, and fits it again on resize.
+- `progressPanel(cwd, host)`, `panelRows` and `panelCloseCue`: the whole checklist in a box titled PDD Kit with the plan and its percentage, with "Esc to close" in its bottom edge, as a component an overlay can mount. It opens on what's happening now and what's next, then each stage (`progressGroups`: Set up, Plan, Prove, Ship) with how many of its steps are done, and each step with its mark and its status in words (done, now, to do, stopped). It follows the record while open. `host` gives it the agent's redraw, close, Esc test, text width and cut, and `paint(tone, text)`, which colours a span with the agent's theme, so the core imports no agent's terminal library. Colour only repeats what the marks and words say.
 - `progressView`, `watchProgress`, `readProgress`, `progressRoot`, `progressLine`, `progressBar`, `progressPercent`, `progressTitle`, `progressStrip`, `progressChecklist` and `backendTitles`: the same, a piece at a time, for an integration that draws progress its own way.
 
 </details>
@@ -75,6 +75,7 @@ From a checkout, run the command as `node bin/pdd-kit.mjs`. `pdd-kit help` lists
   | `ship.done` | Each gate backend's trust gate is `current` |
   | `setup.ready` | `pdd-kit tool BACKEND ready` passed |
 
+- **How it's drawn:** `render.ts` draws the line and the checklist for every integration. Each step has a mark and its status in words, so nothing depends on colour. `pdd-kit tool progress show` colours a terminal's output unless `NO_COLOR` is set, uses ASCII marks (`[x]`, `[>]`, `[ ]`, `[!]`) for `TERM=dumb` or a locale that isn't UTF-8, prints plain text when its output isn't a terminal, and fits the line and the checklist to the terminal's width or to `--width`.
 - **Receipts:** after `trust`, `tlc` or `ready` runs, `runTool` writes `.pdd-kit/state/receipts/BACKEND-TOOL.json`, with the exit code and a SHA-256 of the project's files that git doesn't ignore, outside `.pdd-kit`. It writes one only in a project that already has `.pdd-kit/state/`, so running a tool elsewhere changes nothing.
 
 ## Pins live in code only
@@ -93,7 +94,7 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 
 A relocatable tool can list one archive for each platform in its `artifacts` table (`PinnedTool` in `src/backends/install.ts`). Verus does. Each row is keyed by platform and architecture, such as `linux-x64` or `darwin-arm64`, and gives the file, its SHA-256 and its unpack folder. A row can list several parts, which all unpack into the one folder. The table's `base` URL names the host once.
 
-⊢ PDD Kit unpacks the archive in a new folder beside the tool's folder, never through a link, then moves it into place. On a platform with no row, the install stops before it runs anything and names the platforms the tool has. A Linux row can name the oldest glibc its programs need; on an older Linux, the install stops before it downloads anything.
+PDD Kit unpacks the archive in a new folder beside the tool's folder, never through a link, then moves it into place. On a platform with no row, the install stops before it runs anything and names the platforms the tool has. A Linux row can name the oldest glibc its programs need; on an older Linux, the install stops before it downloads anything.
 
 The `tools` workflow (`.github/workflows/tools.yml`, scripts in `scripts/tools/`) builds each pinned tool for each platform from these pins and publishes the set as one release. See [scripts/tools/README.md](../../scripts/tools/README.md).
 

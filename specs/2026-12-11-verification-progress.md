@@ -253,19 +253,28 @@ record_step(project, claim)
 line:       ⊢ PDD refunds (1 of 3) ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan
 waiting:    ⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)
 blocked:    ⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · Blocked: the spec needs a decision
-checklist:  refunds, plan 1 of 3
-             ✓ Verus set up
-             ✓ What it should do
-             ✓ Contracts written and checked
-             ● Reviewers checking the contracts (try 2 of 5)
-             ○ Plan written for you to read
-             ○ You approve the plan
-             ○ Proof
-             ○ Attempts to break the proof
-             ○ Build and CI
+checklist:  refunds, plan 1 of 3 · 31% done
+            Now:  Reviewers are checking the contracts (try 2 of 5)
+            Next: Write the plan
+
+            ✓ Set up                                     done
+              ✓ Verus                                    done
+            ● Plan                                       2 of 5 done
+              ✓ What it should do, and how to check it   done
+              ✓ Contracts written and checked            done
+              ● Reviewers agree with the contracts       now, try 2 of 5
+              ○ Plan written for you to read             to do
+              ○ You approve the plan                     to do
+            ○ Prove                                      0 of 2 done
+              ○ Code and its proof                       to do
+              ○ Proof survives attempts to break it      to do
+            ○ Ship                                       0 of 1 done
+              ○ Build and CI check the proof             to do
 ```
 
 Nothing takes rows above the prompt by default: the footer line carries a twelve-cell bar and the active plan's percentage. Each of the eight milestones counts the same, the one the plan is on counts half until its last step, and tries don't move it, so `plan.review` reads 31% on try 1 and on try 5. `✗` beside the bar marks a blocked or failed run. Several plans show the active plan's percentage only, after `(1 of 3)`. The checklist groups the steps by stage: Set up (each backend), Plan (5 steps), Prove (2) and Ship (1). Each stage has its own mark (`✓` all done, `●` under way, `✗` stopped, `○` not started) and how many of its steps are done. It opens on demand with `/pdd-status` as an overlay boxed under a title with the plan and its percentage (`⊢ PDD Kit · refunds · 31%`), with "Esc to close" in its bottom edge. The line is cut to `--width`, or to `COLUMNS` in a status-line command.
+
+The checklist opens on what's happening now and what's next, and every step carries its status in words beside its mark, after `gh pr checks`, so a screen reader and a monochrome terminal read the same as the colour. Colour is a second channel only, as cargo and npm use it: `show` colours a terminal's output unless `NO_COLOR` is set, prints plain text when its output isn't a terminal, and uses ASCII marks (`[x]`, `[>]`, `[ ]`, `[!]`) for `TERM=dumb` or a locale that isn't UTF-8, after clig.dev. A line too wide for its width drops what's next, then the bar, before it cuts any words. A checklist too wide moves a step's tries to a line of their own and shortens labels, never status words.
 
 **Refresh per agent:**
 
