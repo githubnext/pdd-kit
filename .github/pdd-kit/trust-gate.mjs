@@ -629,38 +629,8 @@ const isUnitPackage = (root) => /^<[a-z]+>$/.test(root);
 return { modelRoot, legacyRoot, modelFolderShell, crosscheckCommand, unitSource, isUnitPackage };
 })();
 
-// mcp/protocol-rules.ts
-const module_mcp_protocol_rules = (() => {
-/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
-/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
-function negotiateVersion(versions, requested) {
-    //@ requires versions.length > 0
-    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
-    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
-    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
-    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
-    if (versions.includes(requested))
-        return requested;
-    return versions[0];
-}
-/**
- * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
- * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
- * the segment; a folder named `..cache` is a folder like any other.
- */
-function insideFolder(relativePath, isAbsolute) {
-    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
-    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
-    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
-    const start = relativePath.slice(0, 3);
-    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
-}
-return { negotiateVersion, insideFolder };
-})();
-
 // path-rules.ts
 const module_path_rules = (() => {
-const { insideFolder } = module_mcp_protocol_rules;
 /** The first `n` characters of `text`, each `separator` among them written as `/`. */
 //@ pure
 function slashedPrefix(text, separator, n) {
@@ -674,20 +644,23 @@ function slashedPrefix(text, separator, n) {
 /**
  * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
  * absolute, and the separator the system writes between names, `/` or `\` as `path.sep` gives it: `.` for the folder
- * itself, undefined for a path the folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * itself, undefined for a path outside it, and otherwise the same names with `/` between them. A path is outside when it
+ * is absolute, or its first name, up to the system's separator, is `..`. On POSIX a backslash is part of a name, so a
+ * file named `..\a.c` is inside and keeps its key. Whether a write may leave a folder is a different question, which the
+ * folder rule answers.
  * The proof reads strings as Unicode characters and Node as UTF-16 code units; they agree on well-formed strings with
  * either separator.
  */
 function fromRelative(relativePath, isAbsolute, separator) {
     //@ type at nat
     //@ requires separator === "/" || separator === "\\"
-    // A path as a repository shows it is . for the folder itself, nothing for a path the folder rule counts as outside, and otherwise its names with / for the separator
+    // A path as a repository shows it is . for the folder itself, nothing for a path that is absolute or whose first name up to the system's separator is .., and otherwise its names with / for the separator
     //@ ensures relativePath === "" ==> \result === "."
-    //@ ensures relativePath !== "" && !insideFolder(relativePath, isAbsolute) ==> \result === undefined
-    //@ ensures relativePath !== "" && insideFolder(relativePath, isAbsolute) ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
+    //@ ensures relativePath !== "" && (isAbsolute || relativePath === ".." || relativePath.slice(0, 3) === ".." + separator) ==> \result === undefined
+    //@ ensures relativePath !== "" && !isAbsolute && relativePath !== ".." && relativePath.slice(0, 3) !== ".." + separator ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
     if (relativePath === "")
         return ".";
-    if (!insideFolder(relativePath, isAbsolute))
+    if (isAbsolute || relativePath === ".." || relativePath.slice(0, 3) === ".." + separator)
         return undefined;
     let shown = "";
     let at = 0;
@@ -736,12 +709,17 @@ function spotParentItselfOutside() {
 function spotAbsoluteOutside() {
     return fromRelative("D:\\a", true, "\\");
 }
-// pdd_spot: on POSIX, a first name that starts with ..\ is outside too, as the folder rule says.
-//@ ensures \result === undefined
-function spotBackslashParentOnPosix() {
+// pdd_spot: on POSIX, a backslash is part of a name, so a file whose name starts with ..\ is inside and keeps its name.
+//@ ensures \result === "..\\a.c"
+function spotBackslashNameOnPosix() {
     return fromRelative("..\\a.c", false, "/");
 }
-return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
+// pdd_spot: on Windows, a first name .. ended by \ is outside.
+//@ ensures \result === undefined
+function spotBackslashParentOnWindows() {
+    return fromRelative("..\\a.c", false, "\\");
+}
+return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashNameOnPosix, spotBackslashParentOnWindows };
 })();
 
 // workflows/lib/printed-path.ts
@@ -794,9 +772,10 @@ function realPathAsStored(path, systemOnly = false) {
 /**
  * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
  * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
- * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
- * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
- * them alike.
+ * is outside: the path between them is absolute, or its first name, up to the system's separator, is `..`. On POSIX a
+ * backslash is part of a name, so a file named `..\a.c` keeps its repository path. Every spelling of one file (through
+ * a link, in another case on a case-blind file system, or by its Windows 8.3 short name) gives one repository path, so
+ * a trust account compares and shows them alike.
  */
 function repositoryPath(root, path) {
     let from;
@@ -810,7 +789,7 @@ function repositoryPath(root, path) {
 }
 /**
  * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
- * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * outside `root`, as repositoryPath counts it. A tool that must not act through a link (mutate writes only to a file
  * reached through none) names files by this, never by their real path, which would name the link's target instead.
  */
 function pathFrom(root, path) {
@@ -5458,6 +5437,35 @@ function execProgramSync(program, args, options = {}) {
 return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
 })();
 
+// mcp/protocol-rules.ts
+const module_mcp_protocol_rules = (() => {
+/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
+/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
+function negotiateVersion(versions, requested) {
+    //@ requires versions.length > 0
+    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
+    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
+    if (versions.includes(requested))
+        return requested;
+    return versions[0];
+}
+/**
+ * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
+ * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
+ * the segment; a folder named `..cache` is a folder like any other.
+ */
+function insideFolder(relativePath, isAbsolute) {
+    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
+    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
+    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
+    const start = relativePath.slice(0, 3);
+    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
+}
+return { negotiateVersion, insideFolder };
+})();
+
 // leaves-folder.ts
 const module_leaves_folder = (() => {
 const { insideFolder } = module_mcp_protocol_rules;
@@ -7914,6 +7922,443 @@ async function refuteCheck(options) {
 return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, refuteSpots, attemptsBlock, attemptTactic, refuteCopy };
 })();
 
+// readers/fstar-rules.ts
+const module_readers_fstar_rules = (() => {
+/**
+ * The rules of what F* prints when it checks a file with `--message_format json`, as plain functions of text with no
+ * regular expression, so each is proved as written: how its output splits into lines, what each line is before any JSON
+ * is read, and the lines a report writes for what was read. readers/fstar.ts reads F*'s output through them, and
+ * backends/fstar-kit/report.ts writes its report through them. JSON.parse, and the check that a line holds an issue in
+ * F*'s own shape, stay in readers/fstar.ts.
+ *
+ * The functions marked "a rule" restate a loop as a recursive definition; the contracts use them, and the callers never
+ * call them.
+ *
+ * The domain: any text with no lone surrogate, and issue numbers and lines that are safe integers, as readers/fstar.ts
+ * checks them. The proof counts a text in code points, and JavaScript in UTF-16 code units; the results are the same
+ * either way in the domain, since every character these rules look for is in the Basic Multilingual Plane and the
+ * split only cuts at a line feed. test/fstar-rules-domain.test.ts checks the edges in Node, lone surrogates included,
+ * against the regular expressions these rules replace.
+ */
+/** A rule: how JavaScript splits `text` at each line feed from its character `i` on, with `line` read so far and `lines` before it. */
+//@ pure
+function piecesFrom(text, i, line, lines) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return [...lines, line];
+    const c = text.slice(i, i + 1);
+    if (c === "\n")
+        return piecesFrom(text, i + 1, "", [...lines, line]);
+    return piecesFrom(text, i + 1, line + c, lines);
+}
+/** `text` split at each line feed and only there, as JavaScript's split at a line feed gives it. */
+function splitPieces(text) {
+    //@ type i nat
+    //@ type start nat
+    //@ ensures \result === piecesFrom(text, 0, "", [])
+    const pieces = [];
+    let start = 0;
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant start <= i && i <= text.length
+        //@ invariant piecesFrom(text, i, text.slice(start, i), pieces) === piecesFrom(text, 0, "", [])
+        //@ decreases text.length - i
+        if (text.slice(i, i + 1) === "\n") {
+            pieces.push(text.slice(start, i));
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    pieces.push(text.slice(start, text.length));
+    return pieces;
+}
+/** `piece` without the one carriage return it ends with, or `piece` itself when it ends with none. */
+function withoutReturn(piece) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given piece.
+    //@ ensures piece.length > 0 && piece.slice(piece.length - 1, piece.length) === "\r" ==> \result === piece.slice(0, piece.length - 1)
+    //@ ensures !(piece.length > 0 && piece.slice(piece.length - 1, piece.length) === "\r") ==> \result === piece
+    if (piece.length > 0 && piece.slice(piece.length - 1, piece.length) === "\r")
+        return piece.slice(0, piece.length - 1);
+    return piece;
+}
+/** A rule: the lines of `pieces` from `i` on, after `lines`: each piece but the last without its carriage return, and the last as it is. */
+//@ pure
+function linesFrom(pieces, i, lines) {
+    //@ type i nat
+    //@ decreases pieces.length - i
+    if (i >= pieces.length)
+        return lines;
+    if (i + 1 >= pieces.length)
+        return [...lines, pieces[i]];
+    return linesFrom(pieces, i + 1, [...lines, withoutReturn(pieces[i])]);
+}
+/** The lines of F*'s `output`, as JavaScript's split at `\r?\n` gives them: split at each line feed, with one carriage return before it dropped. */
+function splitOutput(output) {
+    //@ type i nat
+    // The F* output rule splits F*'s output at each line feed, and drops one carriage return before each line feed and no other character.
+    //@ ensures \result === linesFrom(piecesFrom(output, 0, "", []), 0, [])
+    const pieces = splitPieces(output);
+    const lines = [];
+    let i = 0;
+    while (i < pieces.length) {
+        //@ invariant i <= pieces.length
+        //@ invariant linesFrom(pieces, i, lines) === linesFrom(pieces, 0, [])
+        //@ decreases pieces.length - i
+        if (i + 1 < pieces.length)
+            lines.push(withoutReturn(pieces[i]));
+        else
+            lines.push(pieces[i]);
+        i = i + 1;
+    }
+    return lines;
+}
+/** Whether `c` is one character JavaScript's `\s` reads as a space. */
+function isJsSpace(c) {
+    // Note: the rule itself, so a loop that calls this function reads its answer as the rule.
+    //@ ensures \result === isJsSpace(c)
+    return c === "\t" || c === "\n" || c === "\v" || c === "\f" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" ||
+        c.length === 1 && c >= "\u2000" && c <= "\u200a" || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" ||
+        c === "\u3000" || c === "\ufeff";
+}
+/** A rule: whether `word` from its character `i` on holds no character `\s` reads as a space. */
+//@ pure
+function spaceFreeFrom(word, i) {
+    //@ type i nat
+    //@ decreases word.length - i
+    if (i >= word.length)
+        return true;
+    if (isJsSpace(word.slice(i, i + 1)))
+        return false;
+    return spaceFreeFrom(word, i + 1);
+}
+/** Whether `word` is one character or more and none of them a space as `\s` reads one: what `\S+` matches whole. */
+function isWord(word) {
+    //@ type i nat
+    //@ ensures \result <==> (word.length > 0 && spaceFreeFrom(word, 0))
+    let none = true;
+    let i = 0;
+    while (i < word.length) {
+        //@ invariant i <= word.length
+        //@ invariant (none && spaceFreeFrom(word, i)) <==> spaceFreeFrom(word, 0)
+        //@ decreases word.length - i
+        if (isJsSpace(word.slice(i, i + 1)))
+            none = false;
+        i = i + 1;
+    }
+    return word.length > 0 && none;
+}
+/** A rule: the name `line` gives after `head`, when it is `head` and then a word; "" when it isn't. */
+//@ pure
+function nameRule(line, head) {
+    const rest = line.slice(head.length, line.length);
+    if (line.slice(0, head.length) === head && rest.length > 0 && spaceFreeFrom(rest, 0))
+        return rest;
+    return "";
+}
+/** The name `line` gives after `head`, when it is `head` and then a word; "" when it isn't. */
+function nameAfter(line, head) {
+    //@ ensures \result === nameRule(line, head)
+    const rest = line.slice(head.length, line.length);
+    if (line.slice(0, head.length) === head && isWord(rest))
+        return rest;
+    return "";
+}
+/** Whether `c` is one decimal digit. */
+function isDigit(c) {
+    return c.length === 1 && c >= "0" && c <= "9";
+}
+/** Whether `digits` from its character `i` on are all decimal digits. */
+//@ pure
+function digitsFrom(digits, i) {
+    //@ type i nat
+    //@ decreases digits.length - i
+    if (i >= digits.length)
+        return true;
+    if (!isDigit(digits.slice(i, i + 1)))
+        return false;
+    return digitsFrom(digits, i + 1);
+}
+/**
+ * Whether `digits` is a count F* writes as "N errors were": 2 to 9, or 2 to 15 digits with no leading zero, as OCaml
+ * prints an int. The length is tested first, so the digits are read only in a count of at most 15.
+ */
+function isManyCount(digits) {
+    return digits.length === 1 && digits >= "2" && digits <= "9" ||
+        digits.length >= 2 && digits.length <= 15 && digits.slice(0, 1) !== "0" && digitsFrom(digits, 0);
+}
+/** The number the decimal digits of `digits` from `i` on make, read after `value`. */
+//@ pure
+function valueFrom(digits, i, value) {
+    //@ type i nat
+    //@ decreases digits.length - i
+    if (i >= digits.length)
+        return value;
+    return valueFrom(digits, i + 1, value * 10 + "0123456789".indexOf(digits.slice(i, i + 1)));
+}
+/** Whether `line` is F*'s line for 2 errors or more: the count, then " errors were reported (see above)". */
+function isManyErrorsLine(line) {
+    const space = line.indexOf(" ");
+    if (space <= 0)
+        return false;
+    return line.slice(space, line.length) === " errors were reported (see above)" && isManyCount(line.slice(0, space));
+}
+/**
+ * How many errors `line` says F* reported, in F*'s own forms: 1, the count of its line for more, 0 when it says every
+ * condition was discharged, and -1 for any other line. A count is read only once its line is in F*'s form, so its
+ * digits are at most 15.
+ */
+function errorCount(line) {
+    // Note: the rule itself, so a function that calls this one reads its answer as the rule.
+    //@ ensures \result === errorCount(line)
+    if (line === "1 error was reported (see above)")
+        return 1;
+    if (line === "All verification conditions discharged successfully")
+        return 0;
+    const space = line.indexOf(" ");
+    if (space > 0 && isManyErrorsLine(line))
+        return valueFrom(line.slice(0, space), 0, 0);
+    return 0 - 1;
+}
+/** What `line` of F*'s output is, before any JSON is read. */
+function readLine(line) {
+    // The F* line rule reads a line as an issue to check only when it starts with {, and as a module verified, an error count or every condition discharged only when the whole line is in F*'s own form.
+    //@ ensures \result.kind === "blank" <==> line === ""
+    //@ ensures \result.kind === "issue" <==> line.slice(0, 1) === "{"
+    //@ ensures \result.kind === "verified" <==> (nameRule(line, "Verified module: ") !== "" || nameRule(line, "Verified i'face (or impl+i'face): ") !== "")
+    //@ ensures \result.kind === "verified" ==> \result.iface === (nameRule(line, "Verified module: ") === "") && \result.name === (\result.iface ? nameRule(line, "Verified i'face (or impl+i'face): ") : nameRule(line, "Verified module: "))
+    //@ ensures \result.kind === "errors" <==> errorCount(line) >= 0
+    //@ ensures \result.kind === "errors" ==> \result.count === errorCount(line)
+    //@ ensures \result.kind === "unread" <==> (line !== "" && line.slice(0, 1) !== "{" && nameRule(line, "Verified module: ") === "" && nameRule(line, "Verified i'face (or impl+i'face): ") === "" && errorCount(line) < 0)
+    if (line === "")
+        return { kind: "blank", name: "", iface: false, count: 0 };
+    if (line.slice(0, 1) === "{")
+        return { kind: "issue", name: "", iface: false, count: 0 };
+    const implementation = nameAfter(line, "Verified module: ");
+    if (implementation !== "")
+        return { kind: "verified", name: implementation, iface: false, count: 0 };
+    const iface = nameAfter(line, "Verified i'face (or impl+i'face): ");
+    if (iface !== "")
+        return { kind: "verified", name: iface, iface: true, count: 0 };
+    const count = errorCount(line);
+    if (count >= 0)
+        return { kind: "errors", name: "", iface: false, count };
+    return { kind: "unread", name: "", iface: false, count: 0 };
+}
+/** The report's line for a module or interface F* verified. */
+function verifiedLine(verified) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given module.
+    //@ ensures \result === "F* says: Verified " + (verified.iface ? "i'face (or impl+i'face)" : "module") + ": " + verified.name
+    return `F* says: Verified ${verified.iface ? "i'face (or impl+i'face)" : "module"}: ${verified.name}`;
+}
+/** The report's line for `issue`: an error, a reported assumption (335) or an admitted goal (296), or "" for any other. */
+function issueLine(issue) {
+    // The F* report writes a line for an issue exactly when it is an error, a reported assumption (335) or an admitted goal (296), with its number (-1 for none), file (? for none), line and text.
+    //@ ensures issue.level === "Error" ==> \result === "ERROR " + (issue.numbered ? issue.number : -1) + " " + (issue.fileKnown ? issue.file : "?") + ":" + issue.line + ": " + issue.text
+    //@ ensures issue.level !== "Error" && issue.numbered && issue.number === 335 ==> \result === "ASSUMPTION reported (335) " + (issue.fileKnown ? issue.file : "?") + ":" + issue.line + ": " + issue.text
+    //@ ensures issue.level !== "Error" && issue.numbered && issue.number === 296 ==> \result === "ADMITTED GOAL reported (296) " + (issue.fileKnown ? issue.file : "?") + ":" + issue.line + ": " + issue.text
+    //@ ensures issue.level !== "Error" && !(issue.numbered && (issue.number === 335 || issue.number === 296)) ==> \result === ""
+    const place = `${issue.fileKnown ? issue.file : "?"}:${issue.line}`;
+    const number = issue.numbered ? issue.number : -1;
+    if (issue.level === "Error")
+        return `ERROR ${number} ${place}: ${issue.text}`;
+    if (issue.numbered && issue.number === 335)
+        return `ASSUMPTION reported (335) ${place}: ${issue.text}`;
+    if (issue.numbered && issue.number === 296)
+        return `ADMITTED GOAL reported (296) ${place}: ${issue.text}`;
+    return "";
+}
+/** A rule: the report's lines for `verified` from `i` on, after `found`, in order. */
+//@ pure
+function verifiedFrom(verified, i, found) {
+    //@ type i nat
+    //@ decreases verified.length - i
+    if (i >= verified.length)
+        return found;
+    return verifiedFrom(verified, i + 1, [...found, verifiedLine(verified[i])]);
+}
+/** A rule: the report's lines for `issues` from `i` on, after `notes`: each issue's line, in order, leaving out the issues that have none. */
+//@ pure
+function notesFrom(issues, i, notes) {
+    //@ type i nat
+    //@ decreases issues.length - i
+    if (i >= issues.length)
+        return notes;
+    if (issueLine(issues[i]) === "")
+        return notesFrom(issues, i + 1, notes);
+    return notesFrom(issues, i + 1, [...notes, issueLine(issues[i])]);
+}
+/** The report's line saying how many lines F* printed that the reader couldn't read. */
+function unreadNote(count) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given count.
+    //@ ensures \result === count + " line(s) F* printed that pdd-kit can't read; read the raw output"
+    return `${count} line(s) F* printed that pdd-kit can't read; read the raw output`;
+}
+/** What F* said, as lines to read: each of `verified`, then each of `issues` that is an error, a reported assumption or an admitted goal, in order, then how many lines couldn't be read when `unread` is above 0. */
+function describeReport(verified, issues, unread) {
+    //@ type i nat
+    //@ type k nat
+    // The F* report lists each module or interface F* verified, then every error, reported assumption (335) and admitted goal (296) in F*'s order, then how many lines it couldn't read.
+    //@ ensures unread > 0 ==> \result === verifiedFrom(verified, 0, []).concat(notesFrom(issues, 0, [])).concat([unreadNote(unread)])
+    //@ ensures unread <= 0 ==> \result === verifiedFrom(verified, 0, []).concat(notesFrom(issues, 0, []))
+    const lines = [];
+    let i = 0;
+    while (i < verified.length) {
+        //@ invariant i <= verified.length
+        //@ invariant verifiedFrom(verified, i, lines) === verifiedFrom(verified, 0, [])
+        //@ decreases verified.length - i
+        lines.push(verifiedLine(verified[i]));
+        i = i + 1;
+    }
+    const notes = [];
+    let k = 0;
+    while (k < issues.length) {
+        //@ invariant k <= issues.length
+        //@ invariant notesFrom(issues, k, notes) === notesFrom(issues, 0, [])
+        //@ decreases issues.length - k
+        const note = issueLine(issues[k]);
+        if (note !== "")
+            notes.push(note);
+        k = k + 1;
+    }
+    if (unread > 0)
+        return lines.concat(notes).concat([unreadNote(unread)]);
+    return lines.concat(notes);
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by fstar-rules.test.ts. They
+// sit here, beside the rules their contracts name, so their proofs see those rules.
+// pdd_spot: a Windows line end splits like a line feed, a blank line stays, and a carriage return with no line feed after it stays.
+//@ ensures \result === ["a", "b", "", "c\r"]
+function spotSplitWindows() {
+    return splitOutput("a\r\nb\n\nc\r");
+}
+// pdd_spot: only one carriage return before a line feed is dropped.
+//@ ensures \result === ["x\r", "y"]
+function spotSplitTwoReturns() {
+    return splitOutput("x\r\r\ny");
+}
+// pdd_spot: an empty output is one empty line.
+//@ ensures \result === [""]
+function spotSplitEmpty() {
+    return splitOutput("");
+}
+// pdd_spot: F*'s line for a module it verified reads as that module.
+//@ ensures \result.kind === "verified" && \result.name === "Func_pay" && \result.iface === false
+function spotVerifiedModule() {
+    return readLine("Verified module: Func_pay");
+}
+// pdd_spot: F*'s line for an interface it verified reads as that interface.
+//@ ensures \result.kind === "verified" && \result.name === "Func_pay" && \result.iface === true
+function spotVerifiedInterface() {
+    return readLine("Verified i'face (or impl+i'face): Func_pay");
+}
+// pdd_spot: a verified line with no name is unread.
+//@ ensures \result === "unread"
+function spotVerifiedWithoutName() {
+    const read = readLine("Verified module: ");
+    return read.kind;
+}
+// pdd_spot: a verified line with more after the name is unread, never read as a shorter name.
+//@ ensures \result === "unread"
+function spotVerifiedWithTiming() {
+    const read = readLine("Verified module: M (12 milliseconds)");
+    return read.kind;
+}
+// pdd_spot: F*'s line for one error reads as a count of 1.
+//@ ensures \result.kind === "errors" && \result.count === 1
+function spotOneError() {
+    return readLine("1 error was reported (see above)");
+}
+// pdd_spot: F*'s line for more errors reads as their count.
+//@ ensures \result.kind === "errors" && \result.count === 3
+function spotThreeErrors() {
+    return readLine("3 errors were reported (see above)");
+}
+// pdd_spot: a count of 15 digits reads whole.
+//@ ensures \result.kind === "errors" && \result.count === 123456789012345
+function spotFifteenDigits() {
+    return readLine("123456789012345 errors were reported (see above)");
+}
+// pdd_spot: a count of 16 digits is unread.
+//@ ensures \result === "unread"
+function spotSixteenDigits() {
+    const read = readLine("1234567890123456 errors were reported (see above)");
+    return read.kind;
+}
+// pdd_spot: a count with a leading zero is unread.
+//@ ensures \result === "unread"
+function spotLeadingZero() {
+    const read = readLine("02 errors were reported (see above)");
+    return read.kind;
+}
+// pdd_spot: one error in the form F* uses for more is unread.
+//@ ensures \result === "unread"
+function spotOneInPluralForm() {
+    const read = readLine("1 errors were reported (see above)");
+    return read.kind;
+}
+// pdd_spot: no errors in the form F* uses for more is unread.
+//@ ensures \result === "unread"
+function spotZeroInPluralForm() {
+    const read = readLine("0 errors were reported (see above)");
+    return read.kind;
+}
+// pdd_spot: a line with no space is no count of errors, whatever it holds.
+//@ ensures \result === false
+function spotNoSpaceNoCount() {
+    return isManyErrorsLine("3");
+}
+// pdd_spot: F*'s line that every condition was discharged reads as a count of 0.
+//@ ensures \result.kind === "errors" && \result.count === 0
+function spotDischarged() {
+    return readLine("All verification conditions discharged successfully");
+}
+// pdd_spot: a line that starts with a brace goes to the JSON check, whatever follows.
+//@ ensures \result === "issue"
+function spotBraceIsIssue() {
+    const read = readLine("{not json");
+    return read.kind;
+}
+// pdd_spot: a brace after spaces is unread.
+//@ ensures \result === "unread"
+function spotIndentedBrace() {
+    const read = readLine("  {\"msg\":[]}");
+    return read.kind;
+}
+// pdd_spot: an empty line is blank.
+//@ ensures \result === "blank"
+function spotBlank() {
+    const read = readLine("");
+    return read.kind;
+}
+// pdd_spot: an error with no number and no file is written with -1 and ?.
+//@ ensures \result === "ERROR -1 ?:0: Assertion failed"
+function spotErrorWithoutNumber() {
+    return issueLine({ level: "Error", numbered: false, number: 0, fileKnown: false, file: "", line: 0, text: "Assertion failed" });
+}
+// pdd_spot: a warning with no number writes no line, whatever its number field holds.
+//@ ensures \result === ""
+function spotUnnumberedWarning() {
+    return issueLine({ level: "Warning", numbered: false, number: 335, fileKnown: true, file: "M.fst", line: 3, text: "x" });
+}
+// pdd_spot: the report lists the module, then the error, the assumption and the admitted goal in order, leaving out another warning, then the unread count.
+//@ ensures \result === ["F* says: Verified module: M", "ERROR 19 M.fst:5: Assertion failed", "ASSUMPTION reported (335) M.fst:3: assume", "ADMITTED GOAL reported (296) M.fst:7: tadmit", "2 line(s) F* printed that pdd-kit can't read; read the raw output"]
+function spotReport() {
+    return describeReport([{ name: "M", iface: false }], [
+        { level: "Error", numbered: true, number: 19, fileKnown: true, file: "M.fst", line: 5, text: "Assertion failed" },
+        { level: "Warning", numbered: true, number: 335, fileKnown: true, file: "M.fst", line: 3, text: "assume" },
+        { level: "Warning", numbered: true, number: 247, fileKnown: true, file: "M.fst", line: 4, text: "other" },
+        { level: "Warning", numbered: true, number: 296, fileKnown: true, file: "M.fst", line: 7, text: "tadmit" },
+    ], 2);
+}
+// pdd_spot: with every line read, the report writes no unread count.
+//@ ensures \result === ["F* says: Verified i'face (or impl+i'face): M"]
+function spotReportAllRead() {
+    return describeReport([{ name: "M", iface: true }], [], 0);
+}
+return { piecesFrom, splitPieces, withoutReturn, linesFrom, splitOutput, isJsSpace, spaceFreeFrom, isWord, nameRule, nameAfter, isDigit, digitsFrom, isManyCount, valueFrom, isManyErrorsLine, errorCount, readLine, verifiedLine, issueLine, verifiedFrom, notesFrom, unreadNote, describeReport, spotSplitWindows, spotSplitTwoReturns, spotSplitEmpty, spotVerifiedModule, spotVerifiedInterface, spotVerifiedWithoutName, spotVerifiedWithTiming, spotOneError, spotThreeErrors, spotFifteenDigits, spotSixteenDigits, spotLeadingZero, spotOneInPluralForm, spotZeroInPluralForm, spotNoSpaceNoCount, spotDischarged, spotBraceIsIssue, spotIndentedBrace, spotBlank, spotErrorWithoutNumber, spotUnnumberedWarning, spotReport, spotReportAllRead };
+})();
+
 // readers/fstar.ts
 const module_readers_fstar = (() => {
 /**
@@ -7925,6 +8370,7 @@ const module_readers_fstar = (() => {
  * `finished_message`, at the pinned F*): an issue is `{ msg, level, range, number, ctx }`, its level one of `Error`,
  * `Warning`, `Info` and `NotImplemented`, its range `null` or `{ def, use }`, each a file and two positions.
  */
+const { readLine, splitOutput } = module_readers_fstar_rules;
 const levels = new Set(["Error", "Warning", "Info", "NotImplemented"]);
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -7960,26 +8406,23 @@ function issueOf(line) {
 }
 /**
  * Each line of what F* printed, read whole: an issue, a module or interface it verified, or its count of errors; and
- * each other line that isn't blank, unread.
+ * each other line that isn't blank, unread. fstar-rules.ts splits the output and reads each line's form; a line that
+ * starts with `{` is an issue only when it holds one in F*'s shape.
  */
 function readFStarOutput(output) {
     const records = [];
     const unread = [];
-    for (const line of output.split(/\r?\n/)) {
-        if (line === "")
+    for (const line of splitOutput(output)) {
+        const read = readLine(line);
+        if (read.kind === "blank")
             continue;
-        const verified = /^Verified (module|i'face \(or impl\+i'face\)): (\S+)$/.exec(line);
-        // F* prints its count as OCaml shows an int: "1 error was", or a count from 2, with no leading zero, "errors were".
-        const errors = /^(?:(1) error was|([2-9]|[1-9][0-9]{1,14}) errors were) reported \(see above\)$/.exec(line);
-        const issue = line.startsWith("{") ? issueOf(line) : undefined;
+        const issue = read.kind === "issue" ? issueOf(line) : undefined;
         if (issue !== undefined)
             records.push({ kind: "issue", issue });
-        else if (verified !== null)
-            records.push({ kind: "verified", module: verified[2], iface: verified[1] !== "module" });
-        else if (errors !== null)
-            records.push({ kind: "errors", count: Number(errors[1] ?? errors[2]) });
-        else if (line === "All verification conditions discharged successfully")
-            records.push({ kind: "errors", count: 0 });
+        else if (read.kind === "verified")
+            records.push({ kind: "verified", module: read.name, iface: read.iface });
+        else if (read.kind === "errors")
+            records.push({ kind: "errors", count: read.count });
         else
             unread.push(line);
     }
@@ -7988,11 +8431,287 @@ function readFStarOutput(output) {
 return { readFStarOutput };
 })();
 
+// backends/fstar-kit/fstar-scan-rules.ts
+const module_backends_fstar_kit_fstar_scan_rules = (() => {
+/**
+ * The F* source scan's mark rules: which names, pragma options and lines the scan marks in what fstar-lexer.ts read as
+ * F*'s code, and on which line a mark goes. The lexer finds the tokens, the pragmas and the text with comments and
+ * strings blanked; report.ts's scan hands each of them to these rules. The readers above some of the functions are their
+ * specification, which runs only in this file's proofs and tests. JavaScript counts a text in UTF-16 code units and the
+ * proof counts it in code points; the rules come out the same either way, since every character they compare is in the
+ * BMP and neither half of a surrogate pair is one of them.
+ */
+/** Whether `name` is an escape hatch's name: Prims' admits and coercions, the admitting attributes, the tactics' admits and Pulse's. */
+function isEscapeName(name) {
+    // The F* escape scan counts a name as an escape hatch exactly when it is one of the escape names.
+    //@ ensures \result <==> (name === "admit" || name === "admitted" || name === "admit_termination" || name === "admit1" || name === "admit_all" || name === "admit_dump" || name === "admit_dump_t" || name === "tadmit" || name === "tadmit_t" || name === "magic" || name === "unsafe_coerce" || name === "_assume" || name === "assume" || name === "assume_" || name === "stt_admit" || name === "as_atomic")
+    return name === "admit" || name === "admitted" || name === "admit_termination" || name === "admit1" || name === "admit_all" || name === "admit_dump" || name === "admit_dump_t" || name === "tadmit" || name === "tadmit_t" || name === "magic" || name === "unsafe_coerce" || name === "_assume" || name === "assume" || name === "assume_" || name === "stt_admit" || name === "as_atomic";
+}
+/** Whether `name` hands the solver options of its own from inside a module. */
+function isSolverOverride(name) {
+    // The F* escape scan counts a name as setting solver options from inside a module exactly when it is one of the solver override names.
+    //@ ensures \result <==> (name === "check_with" || name === "set_vconfig" || name === "z3smtopt" || name === "z3cliopt" || name === "set_options")
+    return name === "check_with" || name === "set_vconfig" || name === "z3smtopt" || name === "z3cliopt" || name === "set_options";
+}
+/** Whether `option`, an option's name without its dashes, only tunes the solver or unfolding and admits nothing. */
+function isHarmlessOption(option) {
+    // The F* escape scan marks every option name a pragma's option string holds but the solver tuning options.
+    //@ ensures \result <==> (option === "z3rlimit" || option === "z3rlimit_factor" || option === "z3seed" || option === "fuel" || option === "ifuel" || option === "initial_fuel" || option === "max_fuel" || option === "initial_ifuel" || option === "max_ifuel" || option === "z3refresh" || option === "split_queries")
+    return option === "z3rlimit" || option === "z3rlimit_factor" || option === "z3seed" || option === "fuel" || option === "ifuel" || option === "initial_fuel" || option === "max_fuel" || option === "initial_ifuel" || option === "max_ifuel" || option === "z3refresh" || option === "split_queries";
+}
+/** Whether `c` is one ASCII letter, digit or underscore: what `\w` matches. */
+//@ pure
+function isWordChar(c) {
+    // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+    //@ ensures \result === isWordChar(c)
+    return c.length === 1 && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_");
+}
+/** Whether `c` is a character JavaScript's `\s` matches: its white space and line ends. */
+//@ pure
+function isSpace(c) {
+    // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+    //@ ensures \result === isSpace(c)
+    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Whether `c` makes a line read differently from how it renders: a bidirectional control, or a white space character outside ASCII. */
+//@ pure
+function isHiddenChar(c) {
+    // Note: the call is the function itself, which the proofs of the loops that call it rely on.
+    //@ ensures \result === isHiddenChar(c)
+    return c === "\u061c" || c === "\u200e" || c === "\u200f" || (c.length === 1 && c >= "\u202a" && c <= "\u202e") || (c.length === 1 && c >= "\u2066" && c <= "\u2069") || c === "\u0085" || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/**
+ * How the pragma reader reads `text` from its character `k` on, with `names` read so far: when `inWord`, it is inside a
+ * name that starts at `start`, which the first character that isn't a word character ends; otherwise a name starts
+ * after each `--` that a word character follows.
+ */
+function optionsFrom(text, k, names, start, inWord) {
+    //@ type k nat
+    //@ type start nat
+    //@ decreases text.length - k
+    if (k >= text.length)
+        return inWord ? [...names, text.slice(start, text.length)] : names;
+    if (inWord && isWordChar(text.slice(k, k + 1)))
+        return optionsFrom(text, k + 1, names, start, true);
+    const read = inWord ? [...names, text.slice(start, k)] : names;
+    if (text.slice(k, k + 2) === "--" && isWordChar(text.slice(k + 2, k + 3)))
+        return optionsFrom(text, k + 3, read, k + 2, true);
+    return optionsFrom(text, k + 1, read, start, false);
+}
+/** The option names in `text`, a pragma's option string, in order: the word characters after each `--`. */
+function optionNames(text) {
+    //@ type k nat
+    //@ type start nat
+    // The F* pragma reader reads as an option name the word characters after each -- in a pragma's option string that a word character follows, in order.
+    //@ ensures \result === optionsFrom(text, 0, [], 0, false)
+    const names = [];
+    let k = 0;
+    let start = 0;
+    let inWord = false;
+    while (k < text.length) {
+        //@ invariant k <= text.length
+        //@ invariant optionsFrom(text, k, names, start, inWord) === optionsFrom(text, 0, [], 0, false)
+        //@ decreases text.length - k
+        if (inWord && isWordChar(text.slice(k, k + 1))) {
+            k = k + 1;
+        }
+        else {
+            if (inWord)
+                names.push(text.slice(start, k));
+            if (text.slice(k, k + 2) === "--" && isWordChar(text.slice(k + 2, k + 3))) {
+                start = k + 2;
+                inWord = true;
+                k = k + 3;
+            }
+            else {
+                inWord = false;
+                k = k + 1;
+            }
+        }
+    }
+    if (inWord)
+        names.push(text.slice(start, text.length));
+    return names;
+}
+/** Where the white space at the start of `line` from its character `k` on ends. */
+function spacesEnd(line, k) {
+    //@ type k nat
+    //@ decreases line.length - k
+    if (k < line.length && isSpace(line.slice(k, k + 1)))
+        return spacesEnd(line, k + 1);
+    return k;
+}
+/** Where the white space at the start of `line` ends, as {@link spacesEnd} says. */
+function leadingSpaces(line) {
+    //@ type k nat
+    //@ ensures \result === spacesEnd(line, 0)
+    //@ ensures \result >= 0
+    let k = 0;
+    let more = k < line.length && isSpace(line.slice(k, k + 1));
+    while (more) {
+        //@ invariant spacesEnd(line, k) === spacesEnd(line, 0)
+        //@ invariant more <==> k < line.length && isSpace(line.slice(k, k + 1))
+        //@ decreases line.length - k
+        k = k + 1;
+        more = k < line.length && isSpace(line.slice(k, k + 1));
+    }
+    return k;
+}
+/** Whether a blanked line starts with white space and then `#lang-`. */
+function isIndentedLang(line) {
+    // The F* escape scan marks a blanked line that starts with white space and then #lang-, a candidate for a directive a grammar reads as opaque.
+    //@ ensures \result <==> (spacesEnd(line, 0) > 0 && line.slice(spacesEnd(line, 0), spacesEnd(line, 0) + 6) === "#lang-")
+    const k = leadingSpaces(line);
+    return k > 0 && line.slice(k, k + 6) === "#lang-";
+}
+/** Whether a blanked line starts, after any white space, with three backticks. */
+function isFenceLine(line) {
+    // The F* escape scan marks a blanked line that starts, after any white space, with three backticks, a candidate for a fenced block.
+    //@ ensures \result <==> line.slice(spacesEnd(line, 0), spacesEnd(line, 0) + 3) === "```"
+    const k = leadingSpaces(line);
+    return k >= 0 && line.slice(k, k + 3) === "```";
+}
+/** Whether `line` holds a hidden character. */
+function hasHiddenChar(line) {
+    //@ type k nat
+    // The F* escape scan marks each line that holds a bidirectional control or a white space character outside ASCII.
+    //@ ensures \result <==> exists(k: nat, k < line.length && isHiddenChar(line.slice(k, k + 1)))
+    let found = false;
+    let k = 0;
+    while (k < line.length) {
+        //@ invariant k <= line.length
+        //@ invariant found <==> exists(j: nat, j < k && isHiddenChar(line.slice(j, j + 1)))
+        //@ decreases line.length - k
+        if (isHiddenChar(line.slice(k, k + 1)))
+            found = true;
+        k = k + 1;
+    }
+    return found;
+}
+/**
+ * The line, counted from 1, that the source position `at` is on, where `feeds` holds where each of the source's line
+ * feeds is, in order: one more than the number of line feeds before `at`. It gallops: from the first feed not known to
+ * be before `at`, it tries a jump that doubles while the feed it lands on is before `at` too, and steps one feed at a
+ * time after a jump that lands too far, so it reads about the square of the logarithm of the feeds it passes.
+ */
+function lineOf(feeds, at) {
+    //@ requires forall(a: nat, forall(b: nat, a < b && b < feeds.length ==> feeds[a] <= feeds[b]))
+    // The F* escape scan puts a mark on the line one more than the number of the source's line feeds before where the mark starts.
+    //@ ensures 1 <= \result && \result <= feeds.length + 1
+    //@ ensures forall(j: nat, j + 1 < \result ==> feeds[j] < at)
+    //@ ensures forall(j: nat, j + 1 >= \result && j < feeds.length ==> feeds[j] >= at)
+    let lo = 0;
+    let step = 1;
+    while (0 <= lo && lo < feeds.length && feeds[lo] < at) {
+        //@ invariant 0 <= lo && lo <= feeds.length && 1 <= step
+        //@ invariant forall(j: nat, j < lo ==> feeds[j] < at)
+        //@ decreases (feeds.length - lo).toNat
+        const next = lo + step;
+        if (0 <= next && next < feeds.length && feeds[next] < at) {
+            lo = next + 1;
+            step = step * 2;
+        }
+        else {
+            lo = lo + 1;
+            step = 1;
+        }
+    }
+    return lo + 1;
+}
+/**
+ * Whether a name is a record's field, which names no escape hatch: right after `dot`, the token before it, with no
+ * space between (`touchesName`), and that token right after another (`touchesBefore`) that isn't a capitalized name
+ * (`beforeCapitalized`). `x.admit` and `(f x).admit` are fields; `Prims.admit` and `Prims .admit` aren't.
+ */
+function isFieldName(dot, touchesName, touchesBefore, beforeCapitalized) {
+    // The F* escape scan leaves out a name right after a dot that comes right after a token other than a capitalized name, a record's field.
+    //@ ensures \result <==> (dot === "." && touchesName && touchesBefore && !beforeCapitalized)
+    return dot === "." && touchesName && touchesBefore && !beforeCapitalized;
+}
+// The spot functions: exact answers, each proved and each run by fstar-scan-rules.test.ts.
+// pdd_spot: admit is an escape name.
+//@ ensures \result === true
+function spotAdmitIsEscape() {
+    return isEscapeName("admit");
+}
+// pdd_spot: a name that only starts like an escape name, or differs in case, isn't one.
+//@ ensures \result === false
+function spotNearNameIsNoEscape() {
+    return isEscapeName("admits") || isEscapeName("Admit") || isEscapeName("_admit");
+}
+// pdd_spot: z3smtopt sets solver options from inside a module, and set_option doesn't.
+//@ ensures \result === [true, false]
+function spotSolverOverride() {
+    return [isSolverOverride("z3smtopt"), isSolverOverride("set_option")];
+}
+// pdd_spot: z3rlimit only tunes the solver, and admit_smt_queries admits.
+//@ ensures \result === [true, false]
+function spotHarmlessOption() {
+    return [isHarmlessOption("z3rlimit"), isHarmlessOption("admit_smt_queries")];
+}
+// pdd_spot: each -- that a word character follows names an option, and a dash or space ends it.
+//@ ensures \result === ["x", "a", "b"]
+function spotOptionNames() {
+    return optionNames("---x --a--b -- --");
+}
+// pdd_spot: an option at the end of the text is read to its end.
+//@ ensures \result === ["lax"]
+function spotOptionAtEnd() {
+    return optionNames(" --lax");
+}
+// pdd_spot: a single dash names no option.
+//@ ensures \result.length === 0
+function spotSingleDash() {
+    return optionNames("-x - -y");
+}
+// pdd_spot: #lang- after white space is marked, and at the start of the line it isn't.
+//@ ensures \result === [true, false]
+function spotIndentedLang() {
+    return [isIndentedLang(" \t#lang-pulse"), isIndentedLang("#lang-pulse")];
+}
+// pdd_spot: three backticks at a line's start or after white space start a fence, and after other text they don't.
+//@ ensures \result === [true, true, false]
+function spotFenceLine() {
+    return [isFenceLine("```pulse"), isFenceLine("  ```"), isFenceLine("x ```")];
+}
+// pdd_spot: a right-to-left override is a hidden character, and a tab isn't.
+//@ ensures \result === true
+function spotHiddenChar() {
+    return hasHiddenChar("a\u202eb") && !hasHiddenChar("a\tb");
+}
+// pdd_spot: a no-break space is white space outside ASCII, so it is a hidden character.
+//@ ensures \result === true
+function spotNoBreakSpaceHidden() {
+    return hasHiddenChar("a\u00a0b");
+}
+// pdd_spot: a vertical tab is white space inside ASCII, so it isn't a hidden character.
+//@ ensures \result === false
+function spotVerticalTabNotHidden() {
+    return hasHiddenChar("a\u000bb");
+}
+// pdd_spot: a position on a line feed is on the line that feed ends, one after it on the next line, and one after the last on the last line.
+//@ ensures \result === [1, 2, 3]
+function spotLineOf() {
+    return [lineOf([3, 7], 3), lineOf([3, 7], 4), lineOf([3, 7], 9)];
+}
+// pdd_spot: with no line feeds, every position is on line 1.
+//@ ensures \result === 1
+function spotLineOfNoFeeds() {
+    return lineOf([], 5);
+}
+// pdd_spot: a name after a dot after a lowercase name or a bracket is a field, and after a capitalized name or a space it isn't.
+//@ ensures \result === [true, false, false, false, false]
+function spotFieldName() {
+    return [isFieldName(".", true, true, false), isFieldName(".", true, true, true), isFieldName(".", true, false, false), isFieldName(".(", true, true, false), isFieldName(".", false, true, false)];
+}
+return { isEscapeName, isSolverOverride, isHarmlessOption, isWordChar, isSpace, isHiddenChar, optionsFrom, optionNames, spacesEnd, leadingSpaces, isIndentedLang, isFenceLine, hasHiddenChar, lineOf, isFieldName, spotAdmitIsEscape, spotNearNameIsNoEscape, spotSolverOverride, spotHarmlessOption, spotOptionNames, spotOptionAtEnd, spotSingleDash, spotIndentedLang, spotFenceLine, spotHiddenChar, spotNoBreakSpaceHidden, spotVerticalTabNotHidden, spotLineOf, spotLineOfNoFeeds, spotFieldName };
+})();
+
 // backends/fstar-kit/fstar-unicode.ts
 const module_backends_fstar_kit_fstar_unicode = (() => {
 /*
  * Copied from F* (https://github.com/FStarLang/FStar), src/parser/FStarC.Parser.Unicode.fst at the commits
- * `auditedFStarCommits` in fstar-scan-rules.ts names: its seven range tables, unchanged.
+ * `auditedFStarCommits` in fstar-lexer.ts names: its seven range tables, unchanged.
  *
  * Copyright 2008-2025 Microsoft Research
  *
@@ -8027,8 +8746,8 @@ const mathSymbols = "2b-2b,3c-3e,7c-7c,7e-7e,ac-ac,b1-b1,d7-d7,f7-f7,3f6-3f6,606
 return { lowercaseLetters, uppercaseLetters, titlecaseLetters, otherLetters, modifierLetters, spaceSeparators, mathSymbols };
 })();
 
-// backends/fstar-kit/fstar-scan-rules.ts
-const module_backends_fstar_kit_fstar_scan_rules = (() => {
+// backends/fstar-kit/fstar-lexer.ts
+const module_backends_fstar_kit_fstar_lexer = (() => {
 /*
  * Adapted from F* (https://github.com/FStarLang/FStar), src/parser/FStarC.Parser.Lexer.fst at the commits
  * `auditedFStarCommits` names: its rules, matchers and token choice, translated to TypeScript and changed to blank
@@ -8052,20 +8771,21 @@ const module_backends_fstar_kit_fstar_scan_rules = (() => {
  * pdd-kit writes.
  */
 /**
- * The F* source scan's rules: which text of an F* or Pulse file F* reads as code, and the escape hatches, solver
- * overrides, admitting options and hidden characters the scan marks in it. The lexer is a port of F*'s own lexer at
- * the pinned commits (FStarC.Parser.Lexer, which Pulse's grammar lexes fenced blocks and `#lang-` sections with too):
- * at each token it takes the longest match among F*'s rules, a tie going to the earlier rule, so every token ends where
- * F*'s ends. A comment or a string starts only where F* starts one: never inside a longer token (`.(*` is `.(` and `*`,
+ * The F* source scan's lexer: which text of an F* or Pulse file F* reads as code, as F*'s tokens, the text with what
+ * F* doesn't read as code blanked, and the option pragmas. report.ts's scan marks what fstar-scan-rules.ts's rules pick
+ * out of them. The lexer is a port of F*'s own lexer at the pinned commits (FStarC.Parser.Lexer, which Pulse's grammar
+ * lexes fenced blocks and `#lang-` sections with too): at each token it takes the longest match among F*'s rules, a tie
+ * going to the earlier rule, so every token ends where F*'s ends. A comment or a string starts only where F* starts one: never inside a longer token (`.(*` is `.(` and `*`,
  * `\//` is `\/` and `/`, `'a''"'` is the name `'a''` and a string), and always after one (`#check'"'` is a pragma and
  * a character literal). The scan blanks every comment and string body and keeps every line feed, so each mark lands on
  * the line F* reports.
  */
+const { isFieldName } = module_backends_fstar_kit_fstar_scan_rules;
 const { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } = module_backends_fstar_kit_fstar_unicode;
 /**
  * The F* commits whose lexer (src/parser/FStarC.Parser.Lexer.fst), Unicode tables (src/parser/FStarC.Parser.Unicode.fst)
  * and code point reading (src/basic/FStarC.String-ocaml.fst) this scan follows: the release pulse-c pins and the source
- * build pal-csharp pins. The three files are the same at both. fstar-scan-rules.test.ts fails when either pin moves
+ * build pal-csharp pins. The three files are the same at both. fstar-lexer.test.ts fails when either pin moves
  * to a commit not named here: compare those files there, and port what changed.
  */
 const auditedFStarCommits = ["362e792b3aa882f1766b95c7450e3fe63081163d", "b6b10e72d9cd42a56e5b09c25208de61119bf484"];
@@ -8521,30 +9241,6 @@ function lex(text) {
 function blankFStar(source) {
     return lex(source).blanked;
 }
-/** Whether `name` is an escape hatch's name: Prims' admits and coercions, the admitting attributes, the tactics' admits and Pulse's. */
-function isEscapeName(name) {
-    return name === "admit" || name === "admitted" || name === "admit_termination" || name === "admit1" || name === "admit_all" || name === "admit_dump" || name === "admit_dump_t" || name === "tadmit" || name === "tadmit_t" || name === "magic" || name === "unsafe_coerce" || name === "_assume" || name === "assume" || name === "assume_" || name === "stt_admit" || name === "as_atomic";
-}
-/** Whether `name` hands the solver options of its own from inside a module. */
-function isSolverOverride(name) {
-    return name === "check_with" || name === "set_vconfig" || name === "z3smtopt" || name === "z3cliopt" || name === "set_options";
-}
-/** Whether `option`, an option's name without its dashes, only tunes the solver or unfolding and admits nothing. */
-function isHarmlessOption(option) {
-    return option === "z3rlimit" || option === "z3rlimit_factor" || option === "z3seed" || option === "fuel" || option === "ifuel" || option === "initial_fuel" || option === "max_fuel" || option === "initial_ifuel" || option === "max_ifuel" || option === "z3refresh" || option === "split_queries";
-}
-/** Whether `c` is one ASCII letter, digit or underscore: what `\w` matches. */
-function isWordChar(c) {
-    return c.length === 1 && ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_");
-}
-/** Whether `c` is a character JavaScript's `\s` matches: its white space and line ends. */
-function isSpace(c) {
-    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
-}
-/** Whether `c` makes a line read differently from how it renders: a bidirectional control, or white space other than a space or tab. */
-function isHiddenChar(c) {
-    return c === "\u061c" || c === "\u200e" || c === "\u200f" || (c.length === 1 && c >= "\u202a" && c <= "\u202e") || (c.length === 1 && c >= "\u2066" && c <= "\u2069") || c === "\u0085" || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
-}
 /**
  * The name each of `tokens` that names something holds, where `source` is the text they were read from: a name's text,
  * a double-backtick name's text and the part after its last dot, or none. A name right after a dot that comes right
@@ -8563,47 +9259,9 @@ function namesOf(source, tokens) {
             return undefined;
         const dot = tokens[index - 1];
         const before = tokens[index - 2];
-        const field = dot !== undefined && dot.end === token.start && source.slice(dot.start, dot.end) === "." && before !== undefined && before.end === dot.start && before.rule !== "name";
+        const field = dot !== undefined && before !== undefined && isFieldName(source.slice(dot.start, dot.end), dot.end === token.start, before.end === dot.start, before.rule === "name");
         return field ? undefined : [text];
     });
-}
-/** The options `text`, a pragma's option string, sets, in order: each `--` and the word characters after it. */
-function optionNames(text) {
-    const names = [];
-    let k = 0;
-    while (k < text.length) {
-        if (text.slice(k, k + 2) === "--" && isWordChar(text.slice(k + 2, k + 3))) {
-            let e = k + 3;
-            while (e < text.length && isWordChar(text.slice(e, e + 1)))
-                e = e + 1;
-            names.push(text.slice(k + 2, e));
-            k = e;
-        }
-        else
-            k = k + 1;
-    }
-    return names;
-}
-/** Whether a blanked line starts with white space and then `#lang-`. */
-function isIndentedLang(line) {
-    let k = 0;
-    while (k < line.length && isSpace(line.slice(k, k + 1)))
-        k = k + 1;
-    return k > 0 && line.slice(k, k + 6) === "#lang-";
-}
-/** Whether a blanked line starts, after any white space, with three backticks. */
-function isFenceLine(line) {
-    let k = 0;
-    while (k < line.length && isSpace(line.slice(k, k + 1)))
-        k = k + 1;
-    return line.slice(k, k + 3) === "```";
-}
-/** Whether `line` holds a hidden character. */
-function hasHiddenChar(line) {
-    for (const c of line)
-        if (isHiddenChar(c))
-            return true;
-    return false;
 }
 /** The start of each line of `text` as F* counts lines, which a line feed, a carriage return, both, or Unicode's line or paragraph separator ends. */
 function lineStarts(text) {
@@ -8617,79 +9275,15 @@ function lineStarts(text) {
     }
     return starts;
 }
-/**
- * The marks for each line of `source`, in line order, a line being what a line feed ends: on each line, its escape
- * names and solver overrides, each once with the column of every token that holds it, in the order F*'s tokens hold
- * them; then the admitting options its pragmas
- * set; then a `#lang-` line with spaces before it and a fenced block, each at the start of a line as F* counts lines;
- * then a hidden character, and U+FFFD, which a byte that isn't UTF-8 reads as here and F* reads otherwise, so the scan
- * can't follow F* past it.
- */
-function scanMarks(source) {
-    const { blanked, tokens, pragmas } = lex(source);
-    const feeds = [];
-    for (let i = 0; i < source.length; i++)
-        if (source.charAt(i) === "\n")
-            feeds.push(i);
-    const lineOf = (at) => {
-        let lo = 0;
-        let hi = feeds.length;
-        while (lo < hi) {
-            const mid = Math.floor((lo + hi) / 2);
-            if (feeds[mid] < at)
-                lo = mid + 1;
-            else
-                hi = mid;
-        }
-        return lo + 1;
-    };
-    const byLine = new Map();
-    const add = (line, marker, at) => {
-        const marks = byLine.get(line) ?? [];
-        const mark = marks.find(found => found.marker === marker) ?? { line, marker, columns: [] };
-        if (!marks.includes(mark))
-            marks.push(mark);
-        if (at !== undefined)
-            mark.columns.push(at - (line === 1 ? 0 : feeds[line - 2] + 1));
-        byLine.set(line, marks);
-    };
-    const names = namesOf(source, tokens);
-    tokens.forEach((token, index) => {
-        for (const name of names[index] ?? []) {
-            if (isEscapeName(name))
-                add(lineOf(token.start), name, token.start);
-            else if (isSolverOverride(name))
-                add(lineOf(token.start), name + ": solver options set from inside the module", token.start);
-        }
-    });
-    for (const pragma of pragmas) {
-        for (const option of optionNames(pragma.options ?? ""))
-            if (!isHarmlessOption(option))
-                add(lineOf(pragma.at), "option --" + option, pragma.at);
-    }
-    const starts = lineStarts(blanked);
-    starts.forEach((start, index) => {
-        const text = blanked.slice(start, starts[index + 1] ?? blanked.length);
-        if (isIndentedLang(text))
-            add(lineOf(start), "#lang line with leading spaces: F* checks what follows, but a grammar reads it as opaque");
-        if (isFenceLine(text))
-            add(lineOf(start), "fenced block F* checks as Pulse");
-    });
-    for (const [index, text] of source.split("\n").entries()) {
-        if (hasHiddenChar(text))
-            add(index + 1, "hidden or non-ASCII whitespace character");
-        if (text.includes("\ufffd"))
-            add(index + 1, "U+FFFD, what a byte that isn't UTF-8 reads as: F* reads such bytes differently, so the scan can't follow it past them");
-    }
-    return [...byLine.keys()].sort((a, b) => a - b).flatMap(line => byLine.get(line));
-}
-return { auditedFStarCommits, blankFStar, isEscapeName, isSolverOverride, isHarmlessOption, isSpace, isHiddenChar, optionNames, scanMarks };
+return { auditedFStarCommits, lex, blankFStar, namesOf, lineStarts };
 })();
 
 // backends/fstar-kit/report.ts
 const module_backends_fstar_kit_report = (() => {
 const { readFStarOutput } = module_readers_fstar;
-const { scanMarks } = module_backends_fstar_kit_fstar_scan_rules;
+const { describeReport } = module_readers_fstar_rules;
+const { lex, lineStarts, namesOf } = module_backends_fstar_kit_fstar_lexer;
+const { hasHiddenChar, isEscapeName, isFenceLine, isHarmlessOption, isIndentedLang, isSolverOverride, lineOf, optionNames } = module_backends_fstar_kit_fstar_scan_rules;
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
 const escapeReport = 335;
 /** "Tactics admitted goal": a goal a tactic such as `tadmit` admitted, which `--report_assumes` reports only as this warning. */
@@ -8715,23 +9309,14 @@ function readFStarMessages(output) {
  */
 function describeFStarOutput(output) {
     const read = readFStarOutput(output);
-    const lines = read.records.flatMap(record => record.kind === "verified" ? [`F* says: Verified ${record.iface ? "i'face (or impl+i'face)" : "module"}: ${record.module}`] : []);
-    for (const record of read.records) {
-        if (record.kind !== "issue")
-            continue;
-        const message = record.issue;
-        const where = `${message.file ?? "?"}:${message.line}`;
-        if (message.level === "Error")
-            lines.push(`ERROR ${message.number ?? -1} ${where}: ${message.text}`);
-        else if (message.number === escapeReport)
-            lines.push(`ASSUMPTION reported (335) ${where}: ${message.text}`);
-        else if (message.number === tacticAdmit)
-            lines.push(`ADMITTED GOAL reported (296) ${where}: ${message.text}`);
-    }
-    if (read.unread.length)
-        lines.push(`${read.unread.length} line(s) F* printed that pdd-kit can't read; read the raw output`);
-    return lines;
+    const verified = read.records.flatMap(record => record.kind === "verified" ? [{ name: record.module, iface: record.iface }] : []);
+    const issues = read.records.flatMap(record => record.kind === "issue" ? [issueFacts(record.issue)] : []);
+    return describeReport(verified, issues, read.unread.length);
 }
+/** `issue` as the report's rules take it: a number and a file each with whether F* gave one. */
+const issueFacts = (issue) => ({
+    level: issue.level, numbered: issue.number !== undefined, number: issue.number ?? 0, fileKnown: issue.file !== undefined, file: issue.file ?? "", line: issue.line, text: issue.text,
+});
 /**
  * The names whose every use is an escape hatch, in F* or Pulse: Prims' `admit`, `magic`, `unsafe_coerce` and `_assume`
  * (what the `assume` keyword desugars to); the `admitted` and `admit_termination` attributes; the tactics library's
@@ -8748,6 +9333,60 @@ const escapeNames = [
  * true"`).
  */
 const solverOverrides = ["check_with", "set_vconfig", "z3smtopt", "z3cliopt", "set_options"];
+/**
+ * The marks for each line of `source`, in line order, a line being what a line feed ends: on each line, its escape
+ * names and solver overrides, each once with the column of every token that holds it, in the order F*'s tokens hold
+ * them; then the admitting options its pragmas
+ * set; then a `#lang-` line with spaces before it and a fenced block, each at the start of a line as F* counts lines;
+ * then a hidden character, and U+FFFD, which a byte that isn't UTF-8 reads as here and F* reads otherwise, so the scan
+ * can't follow F* past it.
+ */
+function scanMarks(source) {
+    const { blanked, tokens, pragmas } = lex(source);
+    const feeds = [];
+    for (let i = 0; i < source.length; i++)
+        if (source.charAt(i) === "\n")
+            feeds.push(i);
+    const byLine = new Map();
+    const add = (line, marker, at) => {
+        const marks = byLine.get(line) ?? [];
+        const mark = marks.find(found => found.marker === marker) ?? { line, marker, columns: [] };
+        if (!marks.includes(mark))
+            marks.push(mark);
+        if (at !== undefined)
+            mark.columns.push(at - (line === 1 ? 0 : feeds[line - 2] + 1));
+        byLine.set(line, marks);
+    };
+    const names = namesOf(source, tokens);
+    tokens.forEach((token, index) => {
+        for (const name of names[index] ?? []) {
+            if (isEscapeName(name))
+                add(lineOf(feeds, token.start), name, token.start);
+            else if (isSolverOverride(name))
+                add(lineOf(feeds, token.start), name + ": solver options set from inside the module", token.start);
+        }
+    });
+    for (const pragma of pragmas) {
+        for (const option of optionNames(pragma.options ?? ""))
+            if (!isHarmlessOption(option))
+                add(lineOf(feeds, pragma.at), "option --" + option, pragma.at);
+    }
+    const starts = lineStarts(blanked);
+    starts.forEach((start, index) => {
+        const text = blanked.slice(start, starts[index + 1] ?? blanked.length);
+        if (isIndentedLang(text))
+            add(lineOf(feeds, start), "#lang line with leading spaces: F* checks what follows, but a grammar reads it as opaque");
+        if (isFenceLine(text))
+            add(lineOf(feeds, start), "fenced block F* checks as Pulse");
+    });
+    for (const [index, text] of source.split("\n").entries()) {
+        if (hasHiddenChar(text))
+            add(index + 1, "hidden or non-ASCII whitespace character");
+        if (text.includes("\ufffd"))
+            add(index + 1, "U+FFFD, what a byte that isn't UTF-8 reads as: F* reads such bytes differently, so the scan can't follow it past them");
+    }
+    return [...byLine.keys()].sort((a, b) => a - b).flatMap(line => byLine.get(line));
+}
 /**
  * The lines of F* or Pulse source that name an escape hatch or a solver override where F* reads code, set an option other
  * than a solver limit, switch to opaque code (`#lang-` or a fenced block) or hold a character that makes the file read
@@ -8767,7 +9406,7 @@ function fstarEnvironmentNotes(env) {
         .filter(([name]) => name.startsWith("FSTAR_") || name === "OTHERFLAGS" || name === "ADMIT" || name.startsWith("Z3") || name.startsWith("LD_") || name.startsWith("DYLD_"))
         .map(([name, value]) => `${name}=${value}`);
 }
-return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanFStarSource, fstarEnvironmentNotes };
+return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanMarks, scanFStarSource, fstarEnvironmentNotes };
 })();
 
 // readers/clang-ast.ts
@@ -11157,7 +11796,7 @@ const { pathFrom, realPathAsStored, repositoryPath, shownPath } = module_workflo
 const { leavesFolder } = module_leaves_folder;
 const { resolveProgram, spawnProgramSync } = module_program_launch;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
-const { blankFStar } = module_backends_fstar_kit_fstar_scan_rules;
+const { blankFStar } = module_backends_fstar_kit_fstar_lexer;
 const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { readClangAst } = module_readers_clang_ast;
@@ -22098,38 +22737,8 @@ class TrustLedger {
 return { justifiedLine, TrustLedger };
 })();
 
-// protocol-rules.ts
-const module_mcp_protocol_rules = (() => {
-/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
-/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
-function negotiateVersion(versions, requested) {
-    //@ requires versions.length > 0
-    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
-    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
-    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
-    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
-    if (versions.includes(requested))
-        return requested;
-    return versions[0];
-}
-/**
- * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
- * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
- * the segment; a folder named `..cache` is a folder like any other.
- */
-function insideFolder(relativePath, isAbsolute) {
-    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
-    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
-    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
-    const start = relativePath.slice(0, 3);
-    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
-}
-return { negotiateVersion, insideFolder };
-})();
-
 // path-rules.ts
 const module_path_rules = (() => {
-const { insideFolder } = module_mcp_protocol_rules;
 /** The first `n` characters of `text`, each `separator` among them written as `/`. */
 //@ pure
 function slashedPrefix(text, separator, n) {
@@ -22143,20 +22752,23 @@ function slashedPrefix(text, separator, n) {
 /**
  * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
  * absolute, and the separator the system writes between names, `/` or `\` as `path.sep` gives it: `.` for the folder
- * itself, undefined for a path the folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * itself, undefined for a path outside it, and otherwise the same names with `/` between them. A path is outside when it
+ * is absolute, or its first name, up to the system's separator, is `..`. On POSIX a backslash is part of a name, so a
+ * file named `..\a.c` is inside and keeps its key. Whether a write may leave a folder is a different question, which the
+ * folder rule answers.
  * The proof reads strings as Unicode characters and Node as UTF-16 code units; they agree on well-formed strings with
  * either separator.
  */
 function fromRelative(relativePath, isAbsolute, separator) {
     //@ type at nat
     //@ requires separator === "/" || separator === "\\"
-    // A path as a repository shows it is . for the folder itself, nothing for a path the folder rule counts as outside, and otherwise its names with / for the separator
+    // A path as a repository shows it is . for the folder itself, nothing for a path that is absolute or whose first name up to the system's separator is .., and otherwise its names with / for the separator
     //@ ensures relativePath === "" ==> \result === "."
-    //@ ensures relativePath !== "" && !insideFolder(relativePath, isAbsolute) ==> \result === undefined
-    //@ ensures relativePath !== "" && insideFolder(relativePath, isAbsolute) ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
+    //@ ensures relativePath !== "" && (isAbsolute || relativePath === ".." || relativePath.slice(0, 3) === ".." + separator) ==> \result === undefined
+    //@ ensures relativePath !== "" && !isAbsolute && relativePath !== ".." && relativePath.slice(0, 3) !== ".." + separator ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
     if (relativePath === "")
         return ".";
-    if (!insideFolder(relativePath, isAbsolute))
+    if (isAbsolute || relativePath === ".." || relativePath.slice(0, 3) === ".." + separator)
         return undefined;
     let shown = "";
     let at = 0;
@@ -22205,12 +22817,17 @@ function spotParentItselfOutside() {
 function spotAbsoluteOutside() {
     return fromRelative("D:\\a", true, "\\");
 }
-// pdd_spot: on POSIX, a first name that starts with ..\ is outside too, as the folder rule says.
-//@ ensures \result === undefined
-function spotBackslashParentOnPosix() {
+// pdd_spot: on POSIX, a backslash is part of a name, so a file whose name starts with ..\ is inside and keeps its name.
+//@ ensures \result === "..\\a.c"
+function spotBackslashNameOnPosix() {
     return fromRelative("..\\a.c", false, "/");
 }
-return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
+// pdd_spot: on Windows, a first name .. ended by \ is outside.
+//@ ensures \result === undefined
+function spotBackslashParentOnWindows() {
+    return fromRelative("..\\a.c", false, "\\");
+}
+return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashNameOnPosix, spotBackslashParentOnWindows };
 })();
 
 // repository-paths.ts
@@ -22247,9 +22864,10 @@ function realPathAsStored(path, systemOnly = false) {
 /**
  * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
  * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
- * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
- * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
- * them alike.
+ * is outside: the path between them is absolute, or its first name, up to the system's separator, is `..`. On POSIX a
+ * backslash is part of a name, so a file named `..\a.c` keeps its repository path. Every spelling of one file (through
+ * a link, in another case on a case-blind file system, or by its Windows 8.3 short name) gives one repository path, so
+ * a trust account compares and shows them alike.
  */
 function repositoryPath(root, path) {
     let from;
@@ -22263,7 +22881,7 @@ function repositoryPath(root, path) {
 }
 /**
  * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
- * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * outside `root`, as repositoryPath counts it. A tool that must not act through a link (mutate writes only to a file
  * reached through none) names files by this, never by their real path, which would name the link's target instead.
  */
 function pathFrom(root, path) {
