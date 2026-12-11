@@ -3241,7 +3241,7 @@ function readVirForm(text, start) {
     //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> \result.depths[k] > 0)
     //@ ensures \result.problem === "" && \result.kinds.length > 0 ==> \result.depths[\result.kinds.length - 1] === 0
     //@ ensures \result.problem === "unclosed" ==> \result.next === text.length && \result.kinds.length > 0 && \result.depths[\result.kinds.length - 1] > 0
-    // The VIR reader refuses a form where it stops reading it: at a ) that closes no list, at a string's first character Verus writes escaped or at its missing end, and at an atom's first character no atom holds.
+    // The VIR reader refuses a form where it stops reading: at a ) closing no list, at a string's first character Verus writes escaped or at its missing end, and at an atom's first character no atom holds.
     //@ ensures \result.problem === "unbalanced" ==> \result.kinds.length === 0 && start <= \result.at && \result.at < text.length && text.slice(\result.at, \result.at + 1) === ")" && forall(p: nat, start <= p && p < \result.at ==> isVirBlank(text.slice(p, p + 1)))
     //@ ensures \result.problem === "string-char" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && \result.bad === stringStop(text, \result.at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
     //@ ensures \result.problem === "string-end" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && stringStop(text, \result.at + 1, false) === text.length
@@ -7928,6 +7928,34 @@ const { printedPath } = module_workflows_lib_printed_path;
 const justifiedLine = "trust account: justified";
 /** The line for an obligation no evidence covers. */
 const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+/**
+ * An entry a reader couldn't read, as an account prints it: without the control sequences and characters a terminal acts
+ * on (an ESC or 8-bit CSI sequence whole, then each C0 or C1 control and DEL), and at most 300 code points, ending in `…`
+ * when cut, so a line a tool printed can neither drive the terminal nor flood the account.
+ */
+function displayed(entry) {
+    // One pass that keeps at most 300 code points and stops at the 301st, so an entry's size never sets what it allocates.
+    const csi = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/y;
+    let shown = "";
+    let kept = 0;
+    for (let at = 0; at < entry.length;) {
+        csi.lastIndex = at;
+        if (csi.test(entry)) {
+            at = csi.lastIndex;
+            continue;
+        }
+        const point = entry.codePointAt(at);
+        const width = point > 0xffff ? 2 : 1;
+        if (point > 0x1f && (point < 0x7f || point > 0x9f)) {
+            if (kept === 300)
+                return `${shown}…`;
+            shown += entry.slice(at, at + width);
+            kept++;
+        }
+        at += width;
+    }
+    return shown;
+}
 /** The line for evidence that covers no obligation. */
 const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
 /** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
@@ -7973,9 +8001,20 @@ class TrustLedger {
      * and `subject` before the reader's own words, added to `lines` for the account to print.
      */
     records(read, subject, lines) {
-        for (const entry of read.unread)
-            lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
-        return read.records;
+        return this.readWhole(read, subject, lines).records;
+    }
+    /**
+     * What a tool-output reader read, whole but for the entries it couldn't read, for a reader whose result holds more than
+     * its records: each such entry is recorded as unread, its line, `UNREAD` and `subject` before the reader's own words as
+     * an account can show them (`displayed`), added to `lines` for the account to print, and the rest of the result comes
+     * back without them, so no account can count or fold them into another reason, with `complete`, whether there was
+     * none: a caller that must not build on a reading in part stops on it.
+     */
+    readWhole(read, subject, lines) {
+        const { unread, ...rest } = read;
+        for (const entry of unread)
+            lines.push(this.unread(`UNREAD     ${subject}: ${displayed(entry)}`));
+        return { ...rest, complete: unread.length === 0 };
     }
     /**
      * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
