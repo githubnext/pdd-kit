@@ -195,6 +195,21 @@ test("a source keeps each line's own line end, so joined back it is the file it 
   }
 });
 
+// Each runs in a child Node under a heap the masking fits in when it marks what it blanks a byte a character, and not
+// when it held each masked text one array element a character: two million code units then needed over 48 MB.
+test("a large C# or TypeScript source masks and finds its attribute lines in a bounded heap", () => {
+  const sites = new URL("../src/backends/trust-kit/sites.ts", import.meta.url).href;
+  const masked = `import { readSourceText } from ${JSON.stringify(sites)};\nconst text = "[Attr] // c\\nint x = 1;\\n".repeat(130000);\nif (readSourceText("/r/a.cs", text, "csharp").attributeOnly.size !== 130000) process.exit(1);`;
+  const run = spawnSync(process.execPath, ["--max-old-space-size=96", "--input-type=module", "--eval", masked], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr.slice(-2000));
+  for (const [language, line] of [["csharp", "int F(int x) { /* c */ return x; } // TRUSTED: y\nvar s = @\"a // b\";\n"], ["typescript", "function f(x) { /* c */ return x; } // TRUSTED: y\nconst s = \"a // b\";\n"]]) {
+    // About two million code units, one TRUSTED comment to each pair of lines; the slashes in the string are no comment.
+    const long = `import { readSourceText } from ${JSON.stringify(sites)};\nconst line = ${JSON.stringify(line)};\nconst n = Math.ceil(2000000 / line.length);\nif (readSourceText("/r/a", line.repeat(n), ${JSON.stringify(language)}).comments.length !== n) process.exit(1);`;
+    const read = spawnSync(process.execPath, ["--max-old-space-size=32", "--input-type=module", "--eval", long], { encoding: "utf8" });
+    assert.equal(read.status, 0, `${language}: ${read.stderr.slice(-2000)}`);
+  }
+});
+
 test("in C# the attribute lines between a TRUSTED comment and its member are part of the block, and two trusted attributes there need two comments", () => {
   const text = [
     "public static class A",
@@ -1994,6 +2009,32 @@ test("LemmaScript: a file that is itself a link inside the project keeps its own
   });
   assert.equal(result.ok, false, result.text);
   assert.match(result.text, /^SKIP {7}\S+:1 {2}\/\/@ skip leaves skipped out of what lsc verifies/m, result.text);
+});
+
+test("LemmaScript: mutate's check step reads a test file named through a link to a folder inside the project where it really is, as the trust gate does", { skip: needsTypeScript }, async t => {
+  const spots = [
+    "import { clamp } from \"./clamp\";", "//@ lean-module clampspots", "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+  ].join("\n");
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "lib/clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n", "lib/clamp.def.lean": "", "lib/clamp.proof.lean": "",
+    "lib/clamp.test.ts": spots, "lib/clamp.test.def.lean": "", "lib/clampspots.spec.lean": "import «clampspots.types»\n",
+    "lib/clampspots.proof.lean": "import «clampspots.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n",
+  });
+  await symlink(join(root, "lib"), join(root, "alias"), process.platform === "win32" ? "junction" : "dir");
+  const answers = { extract: { "clamp.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { "clamp.test": provedAudit("clamp.test", "inside"), clamp: provedAudit("clamp", "clamp") }, files: ["lib/clamp.ts", "lib/clamp.test.ts"] };
+  const step = async (file: string) => {
+    const generated: string[] = [];
+    const result = await refuteSpots({ files: [join(root, file)], root, typescript: typescript!, run: (argv, cwd, env) => { const read = asLsc(argv); if (read[0] === "lsc" && read[1] === "gen") generated.push(relative(root, dirname(read[3]!))); return fakeRun(answers)(argv, cwd, env); } });
+    return { ...result, generated };
+  };
+  const created = await step("lib/clamp.test.ts");
+  assert.equal(created.outcome, "refuted", created.lines.join("\n"));
+  const aliased = await step("alias/clamp.test.ts");
+  assert.deepEqual(aliased.generated, ["lib"], "lsc gen reads the scratch copy in lib, where the file really is");
+  assert.deepEqual({ outcome: aliased.outcome, lines: aliased.lines }, { outcome: created.outcome, lines: created.lines });
 });
 
 test("LemmaScript: the gate refuses an --audit that isn't the audit program it carries, so the unit's own files given there, with the program left out, fail before anything runs", async t => {
