@@ -4095,7 +4095,7 @@ return { VirLogError, eachVirForm, parseVir, fieldsOf, atomText, parseSpan, read
 
 // trust.ts
 const module_backends_verus_trust = (() => {
-const { fieldsOf, friendlyName, isVstdPath, parentPath, printNode } = module_backends_verus_vir;
+const { friendlyName, isVstdPath, parentPath, printNode } = module_backends_verus_vir;
 /**
  * The `FunctionAttrs` flags that are proof strategy or Verus's modelling of the function, and never trust; and
  * `no_cheating_trusted`, which `#[verus::trusted]` sets to let `--no-cheating` accept the function's assumptions, each of
@@ -9070,8 +9070,6 @@ const traitKey = (trait) => {
     const path = trait.includes("<") ? trait.slice(0, trait.indexOf("<")) : trait;
     return `${path.split("::").at(-1)}${trait.slice(path.length)}`;
 };
-/** Rust's tokens, whitespace and its spans aside: what two expansions of the same tokens print alike. */
-const tokens = (text) => text.replace(/\s+/g, " ").replace(/ (?=[^A-Za-z0-9_])|(?<=[^A-Za-z0-9_]) /g, "").trim();
 /** The full path a type written in the module `module` (`app::handlers`) names, as far as its words tell. */
 function typePath(written, module, crateName) {
     const path = withoutGenerics(written).replace(/^&\s*(?:mut\s+)?/, "").replace(/\s+/g, "");
@@ -11271,3 +11269,4 @@ return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cut
 })();
 
 const verusGateModule = module_backends_verus_account;
+export { verusGateModule };

@@ -1,4 +1,4 @@
-import { fieldsOf, friendlyName, isVstdPath, parentPath, printNode, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
+import { friendlyName, isVstdPath, parentPath, printNode, type ImplName, type RustName, type VirLog, type VirPathText } from "./vir.ts";
 
 /** A piece of the verified crate that Verus's own log shows is taken on trust, or an assumption. */
 export type TrustItem = {
