@@ -163,7 +163,7 @@ def spotGlobalFact  : String :=
   palWrote #["assume val addr_var_g_not_null : squash (not (is_null addr_var_g))"] 0 "Global_g" "g" true
 
 def spotGlobalFactElsewhere  : String :=
-  palWrote #["assume val addr_var_g_not_null : squash (not (is_null addr_var_g))"] 0 "Func_g" "g" true
+  palWrote #["assume val addr_var_g_not_null : squash (not (is_null addr_var_g))", "assume val func_g : int"] 0 "Func_g" "g" true
 
 def spotLiteralFact  : String :=
   palWrote #["assume val acquire_literal_3 : unit -> stt_ghost unit emp_inames emp"] 0 "Func_f" "f" true
@@ -184,7 +184,7 @@ def spotExternalBody  : String :=
   palWrote #["{", "  (* external: the contract is assumed *)", "  assume (pure False);", "  unreachable ()", "}"] 2 "Func_f" "f" true
 
 def spotExternalWithoutComment  : String :=
-  palWrote #["{", "  (* proved *)", "  assume (pure False);", "  unreachable ()", "}"] 2 "Func_f" "f" true
+  palWrote #["{", "assume val func_f : int", "  assume (pure False);", "assume val acquire_literal_1 : unit -> stt_ghost unit emp_inames emp", "}"] 2 "Func_f" "f" true
 
 def spotUnknownSource  : String :=
   palWrote #["assume val func_f : x:int -> int"] 0 "Func_f" "f" false

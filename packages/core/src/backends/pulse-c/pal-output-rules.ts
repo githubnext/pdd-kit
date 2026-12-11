@@ -262,10 +262,10 @@ export function spotGlobalFact(): string {
   return palWrote(["assume val addr_var_g_not_null : squash (not (is_null addr_var_g))"], 0, "Global_g", "g", true);
 }
 
-// pdd_spot: the same line in a function's module is none of PAL's.
+// pdd_spot: the same line in a function's module is none of PAL's, beside a line that is.
 //@ ensures \result === ""
 export function spotGlobalFactElsewhere(): string {
-  return palWrote(["assume val addr_var_g_not_null : squash (not (is_null addr_var_g))"], 0, "Func_g", "g", true);
+  return palWrote(["assume val addr_var_g_not_null : squash (not (is_null addr_var_g))", "assume val func_g : int"], 0, "Func_g", "g", true);
 }
 
 // pdd_spot: a literal's ghost step is PAL's in its function's module.
@@ -304,10 +304,10 @@ export function spotExternalBody(): string {
   return palWrote(["{", "  (* external: the contract is assumed *)", "  assume (pure False);", "  unreachable ()", "}"], 2, "Func_f", "f", true);
 }
 
-// pdd_spot: assume (pure False) without the comment before it is none.
+// pdd_spot: assume (pure False) without the comment before it is none, between lines that are PAL's.
 //@ ensures \result === ""
 export function spotExternalWithoutComment(): string {
-  return palWrote(["{", "  (* proved *)", "  assume (pure False);", "  unreachable ()", "}"], 2, "Func_f", "f", true);
+  return palWrote(["{", "assume val func_f : int", "  assume (pure False);", "assume val acquire_literal_1 : unit -> stt_ghost unit emp_inames emp", "}"], 2, "Func_f", "f", true);
 }
 
 // pdd_spot: with no declaration PAL names as the module's source, only a target fact is PAL's.

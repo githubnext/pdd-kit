@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { blankFStar } from "../src/backends/fstar-kit/fstar-lexer.ts";
-import { definesBody, isTargetFact, palWrote } from "../src/backends/pulse-c/pal-output-rules.ts";
+import { definesBody, isSpace, isTargetFact, palWrote } from "../src/backends/pulse-c/pal-output-rules.ts";
 
 /**
  * pulse-c's trust gate decided which lines of PAL's generated F* are PAL's, and whether a module defines its function's
@@ -45,13 +45,20 @@ function earlierDefinesBody(text: string, name: string): boolean {
   return false;
 }
 
-/** A fixed-seed generator, so a failure names an input that comes back on every run. */
+/**
+ * A fixed-seed generator (mulberry32), so a failure names an input that comes back on every run. Its every bit is
+ * usable, unlike a power-of-two linear congruential generator's low bits, whose short cycles never pair some pieces.
+ */
 function generator(seed: number) {
-  let state = seed;
-  const next = (n: number) => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return state % n;
+  let state = seed >>> 0;
+  const random = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+  const next = (n: number) => Math.floor(random() * n);
   return { next, pick: <T>(items: readonly T[]): T => items[next(items.length)]! };
 }
 
@@ -111,4 +118,26 @@ test("definesBody reads a generated module as the regular expressions did, with 
     if (earlier) defined++;
   }
   assert.ok(defined > 2_000, `${defined} modules defined their body`);
+});
+
+test("isSpace is \\s on every UTF-16 code unit", () => {
+  for (let code = 0; code <= 0xffff; code++) {
+    const c = String.fromCharCode(code);
+    assert.equal(isSpace(c), /\s/.test(c), `U+${code.toString(16).padStart(4, "0")}`);
+  }
+  assert.equal(isSpace(""), false);
+  assert.equal(isSpace("  "), false);
+});
+
+test("definesBody reads a fn's signature lines in every white space, and a brace right after the head, as the regular expressions did", () => {
+  const near = ["\u200b", "\u0085", "\u180e", "x", "{", ""];
+  for (const space of [...spaces.filter(c => c.length === 1 && /\s/.test(c)), "\n", ...near]) {
+    for (const lines of [
+      ["fn func_f", `${space}x`, "{"], ["fn func_f", `${space}${space}`, "{"], ["fn func_f", `${space}`, "{"], ["fn func_f", `${space}x`, `${space}y`, "{"],
+      ["fn func_f", "{"], ["fn func_f", "x", "{"], ["fn rec func_f", "{"], ["fn func_f", "", "{"], [`fn func_f`, `  x`, "{", "fn func_f", "{"],
+    ]) {
+      const text = lines.join("\n");
+      assert.equal(definesBody(blankFStar(text).split("\n"), "f"), earlierDefinesBody(text, "f"), JSON.stringify(text));
+    }
+  }
 });
