@@ -1,4 +1,4 @@
-import { lstat, readFile } from "node:fs/promises";
+import { lstat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { containedFolder, type ContainedWrites } from "../backends/contained-writes.ts";
@@ -90,14 +90,29 @@ export function parseRecord(text: string, path: string): ProgressRecord {
 /** The project's progress record: empty when it has none. Throws {@link RecordUnreadable} for a file it can't trust. */
 export async function readProgress(root: string): Promise<ProgressRecord> {
   const path = progressFile(root);
-  let text: string;
+  let text: string | undefined;
   try {
-    text = await readFile(path, "utf8");
+    // With nothing at the path, even through a link on the way, there is no record, and the folder handle isn't needed.
+    if (await lstat(path).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT" || error.code === "ENOTDIR")) return emptyRecord();
+    text = await readProjectFile(root, path);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyRecord();
     throw new RecordUnreadable(`${path} can't be read: ${(error as Error).message}`);
   }
-  return parseRecord(text, path);
+  return text === undefined ? emptyRecord() : parseRecord(text, path);
+}
+
+/**
+ * The text of the project's file `path`, below `root`, read through the project's folder handle, never through a link
+ * (see containedFolder): undefined when it, or a folder on the way, isn't there. A link on the way, or at `path`, throws,
+ * as does anything but a regular file there.
+ */
+export async function readProjectFile(root: string, path: string): Promise<string | undefined> {
+  const files = await containedFolder(root);
+  try {
+    return (await files.read(path))?.text;
+  } finally {
+    files.close();
+  }
 }
 
 /** The plan `slug` in `record`, added at the end when it isn't there yet. */
@@ -215,9 +230,21 @@ export async function changeProgress(root: string, change: (record: ProgressReco
   }
 }
 
-/** Whether the project keeps a progress record: its state folder is there, as a folder and not a link. */
+/**
+ * Whether the project keeps a progress record: its state folder is there, as a folder, looked up through the project's
+ * folder handle, so neither it nor .pdd-kit above it is a link.
+ */
 export async function keepsProgress(root: string): Promise<boolean> {
-  return await lstat(stateFolder(root)).then(found => found.isDirectory(), () => false);
+  try {
+    const files = await containedFolder(root);
+    try {
+      return await files.kind(stateFolder(root)) === "folder";
+    } finally {
+      files.close();
+    }
+  } catch {
+    return false;
+  }
 }
 
 /** Writes `text` to `name` in the project's state folder, when the project keeps progress there. */

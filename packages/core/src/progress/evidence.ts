@@ -1,16 +1,16 @@
-import { readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 
 import { gateBackends, trustGateState, type GateBackend } from "../backends/trust-kit/file.ts";
 import { checkPlan } from "../plans/plan-check.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
-import type { PlanProgress, ProgressRecord, StepClaim } from "./progress-record.ts";
+import { readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
 import { proofToolOf, readReceipt, worktreeState } from "./receipts.ts";
 import { evidenceNeeded, receiptProblem } from "./step-rules.ts";
 
 export const planFolder = (root: string, slug: string) => join(root, ".pdd-kit", "plans", slug);
 
-const readText = (path: string) => readFile(path, "utf8").catch(() => undefined);
+/** The text of the project's file `path`, read never through a link (see readProjectFile); undefined when it can't be. */
+const readText = (root: string, path: string) => readProjectFile(root, path).catch(() => undefined);
 
 const firstLine = (text: string) => text.replace(/\r\n?/g, "\n").split("\n").find(line => line.trim() !== "")?.trim();
 
@@ -19,12 +19,12 @@ async function readyRefusal(root: string, slug: string, signal?: AbortSignal): P
   const folder = planFolder(root, slug);
   const planPath = join(folder, "plan.md");
   const shown = relative(root, planPath);
-  const plan = await readText(planPath);
+  const plan = await readText(root, planPath);
   if (plan === undefined) return `there is no ${shown} to approve: write the plan with create-plan-artifact first`;
   const check = await checkPlan(plan, signal, { tests: { repo: root, planDir: folder } });
   const verdict = planVerdict(check.misses.length, check.shape.length, check.unread.length, check.untested === undefined);
   if (verdict !== "passes") return `${shown} doesn't pass its check (${verdict === "fails" ? "it has problems to fix" : "some of it couldn't be read"}): run pdd-kit tool plan check ${shown}, fix what it names, then record plan.ready again`;
-  const decisions = await readText(join(folder, "decisions.md"));
+  const decisions = await readText(root, join(folder, "decisions.md"));
   const status = decisions === undefined ? undefined : firstLine(decisions);
   if (!/^Status:\s*ready to prove\.?$/i.test(status ?? "")) return `${relative(root, join(folder, "decisions.md"))} doesn't start with "Status: ready to prove", which pdd-plan writes once both reviewers approve and the plan check passes`;
   return undefined;

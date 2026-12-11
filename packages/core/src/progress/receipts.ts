@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, open, readFile, readlink, type FileHandle } from "node:fs/promises";
+import { lstat, open, readlink, type FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -8,7 +8,7 @@ import { pipeline } from "node:stream/promises";
 import { notOnPath, resolveProgram, spawnProgram } from "../program-launch.ts";
 import { readIndexEntries } from "../readers/git-index.ts";
 import { readNulList } from "../readers/git-list.ts";
-import { keepsProgress, stateFolder, writeState } from "./progress-record.ts";
+import { keepsProgress, readProjectFile, stateFolder, writeState } from "./progress-record.ts";
 import { recordedWorktree } from "./step-rules.ts";
 
 /** What one run of a gate tool found about the project's files as they were then. */
@@ -20,7 +20,14 @@ export const proofToolOf = (backend: string) => backend === "tla" ? "tlc" : "tru
 /** The tools whose runs leave a receipt. */
 export const receiptTools: ReadonlySet<string> = new Set(["trust", "tlc", "ready"]);
 
-const receiptName = (backend: string, tool: string) => join("receipts", `${backend}-${tool}.json`);
+/** A backend's or tool's name, as a receipt's file is named by: never a path. */
+const namePattern = /^[a-z0-9][a-z0-9-]*$/;
+
+/** The path of `backend`'s `tool` receipt in the state folder; throws for a name that isn't a backend's or tool's. */
+const receiptName = (backend: string, tool: string) => {
+  if (!namePattern.test(backend) || !namePattern.test(tool)) throw new Error(`${JSON.stringify(backend)} and ${JSON.stringify(tool)} aren't a backend's and a tool's names`);
+  return join("receipts", `${backend}-${tool}.json`);
+};
 
 /**
  * What git prints for `args`, run in `root` with no locale of the user's; rejects when git fails or there is none. Git
@@ -143,10 +150,15 @@ export async function issueReceipt(root: string, backend: string, tool: string, 
   return await writeState(root, receiptName(backend, tool), `${JSON.stringify(receipt, null, 2)}\n`);
 }
 
-/** The receipt of `backend`'s last `tool` run in the project, or undefined when there is none it can read. */
+/**
+ * The receipt of `backend`'s last `tool` run in the project, or undefined when there is none it can read: it is read
+ * through the project's folder handle, never through a link, and only for a backend's and a tool's name.
+ */
 export async function readReceipt(root: string, backend: string, tool: string): Promise<Receipt | undefined> {
   try {
-    const value: unknown = JSON.parse(await readFile(join(stateFolder(root), receiptName(backend, tool)), "utf8"));
+    const text = await readProjectFile(root, join(stateFolder(root), receiptName(backend, tool)));
+    if (text === undefined) return undefined;
+    const value: unknown = JSON.parse(text);
     if (typeof value !== "object" || value === null) return undefined;
     const receipt = value as Record<string, unknown>;
     if (receipt.backend !== backend || receipt.tool !== tool || typeof receipt.exitCode !== "number" || typeof receipt.at !== "string") return undefined;

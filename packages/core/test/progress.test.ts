@@ -9,13 +9,28 @@ import { test, type TestContext } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { parseRecord, progressFile, readProgress, RecordUnreadable, type ProgressRecord } from "../src/progress/progress-record.ts";
-import { issueReceipt, worktreeState } from "../src/progress/receipts.ts";
+import { keepsProgress, parseRecord, progressFile, readProgress, RecordUnreadable, type ProgressRecord } from "../src/progress/progress-record.ts";
+import { issueReceipt, readReceipt, worktreeState } from "../src/progress/receipts.ts";
 import { readIndexEntries } from "../src/readers/git-index.ts";
 import { progressDisplay, progressPanel } from "../src/progress/view.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const native = { skip: needsNativeAddon };
+
+/** Whether this host lets a test make a symbolic link: Windows needs a right to, which a runner may not have. */
+const linksMade = async () => {
+  const at = temporary("pdd-kit-progress-link-probe-");
+  try {
+    await symlink(at, `${at}-link`, "dir");
+    await rm(`${at}-link`);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await rm(at, { recursive: true, force: true });
+  }
+};
+const noLinks = needsNativeAddon || (await linksMade() ? false : "this host makes no symbolic link");
 
 async function project(t: TestContext, git = false): Promise<string> {
   const root = temporary("pdd-kit-progress-");
@@ -400,6 +415,39 @@ test("the fingerprint is the project's own: git's repository variables and its f
     await worktreeState(root);
     assert.ok(!existsSync(marker), "the repository's file monitor never runs");
   }
+});
+
+test("a record, a receipt or a plan file reached through a link is never read: each read takes the project's own files only", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  const elsewhere = temporary("pdd-kit-progress-elsewhere-");
+  t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  // A record and a passing receipt elsewhere, as one committed in the project could point at.
+  await mkdir(join(elsewhere, "state", "receipts"), { recursive: true });
+  await writeFile(join(elsewhere, "state", "progress.json"), JSON.stringify({ version: 1, setup: [], plans: [] }));
+  await writeFile(join(elsewhere, "state", "receipts", "verus-trust.json"), JSON.stringify({ backend: "verus", tool: "trust", exitCode: 0, worktree: await worktreeState(root), at }));
+  await mkdir(join(root, ".pdd-kit", "state", "receipts"), { recursive: true });
+  await symlink(join(elsewhere, "state", "progress.json"), progressFile(root), "file");
+  await assert.rejects(readProgress(root), RecordUnreadable, "a record that is a link");
+  await rm(progressFile(root));
+  await symlink(join(elsewhere, "state", "receipts", "verus-trust.json"), join(root, ".pdd-kit", "state", "receipts", "verus-trust.json"), "file");
+  assert.equal(await readReceipt(root, "verus", "trust"), undefined, "a receipt that is a link");
+  assert.equal(await readReceipt(root, "../../../elsewhere", "trust"), undefined, "a receipt named outside the receipts folder");
+  // The whole .pdd-kit folder a link: no record, no receipt, and the project keeps no progress.
+  await rm(join(root, ".pdd-kit"), { recursive: true });
+  await mkdir(join(elsewhere, "plans", "refunds"), { recursive: true });
+  await writeFile(join(elsewhere, "plans", "refunds", "plan.md"), "# a plan elsewhere\n");
+  await symlink(elsewhere, join(root, ".pdd-kit"), "dir");
+  await assert.rejects(readProgress(root), RecordUnreadable, "a record behind a linked .pdd-kit");
+  assert.equal(await readReceipt(root, "verus", "trust"), undefined, "a receipt behind a linked .pdd-kit");
+  assert.equal(await keepsProgress(root), false, "a linked .pdd-kit keeps no progress");
+  // A plan file that is a link is no plan to approve.
+  await rm(join(root, ".pdd-kit"));
+  await mkdir(join(root, ".pdd-kit", "plans", "refunds"), { recursive: true });
+  await symlink(join(elsewhere, "plans", "refunds", "plan.md"), join(root, ".pdd-kit", "plans", "refunds", "plan.md"), "file");
+  await progress(root, "record", "refunds", "plan.write");
+  const linked = await progress(root, "record", "refunds", "plan.ready");
+  assert.equal(linked.code, 1);
+  assert.match(linked.err, /plan\.md (can't be read|to approve)/);
 });
 
 test("git's index reads entry by entry, and an entry of another shape is unread", () => {
