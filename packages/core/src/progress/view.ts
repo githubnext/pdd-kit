@@ -79,6 +79,8 @@ export interface ProgressTerminal {
  */
 export function progressDisplay(terminal?: ProgressTerminal): ProgressDisplay {
   let current: { root: string; surface: ProgressSurface; unwatch: () => void; line?: string } | undefined;
+  // Each start and stop takes a new generation, so a start still finding its project gives up if either came after it.
+  let generation = 0;
   const draw = async () => {
     const shown = current;
     if (shown === undefined) return;
@@ -89,6 +91,7 @@ export function progressDisplay(terminal?: ProgressTerminal): ProgressDisplay {
   };
   const resized = () => void draw();
   const stop = () => {
+    generation++;
     if (current === undefined) return;
     current.unwatch();
     terminal?.off("resize", resized);
@@ -98,7 +101,9 @@ export function progressDisplay(terminal?: ProgressTerminal): ProgressDisplay {
   return {
     async start(cwd, surface) {
       stop();
+      const mine = generation;
       const root = await progressRoot(cwd).catch(() => cwd);
+      if (generation !== mine) return;
       current = { root, surface, unwatch: watchProgress(root, () => void draw()) };
       terminal?.on("resize", resized);
       await draw();

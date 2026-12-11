@@ -191,3 +191,34 @@ test("a display fits the status line to its terminal's width, and fits it again 
   display.stop();
   assert.equal(terminal.listenerCount("resize"), 0, "a stopped display stops listening");
 });
+
+test("a display stopped, or started again, while it is still finding the project starts nothing for the first start", async t => {
+  const seeded = async () => {
+    const root = temporary("pdd-kit-progress-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
+    await writeFile(progressFile(root), JSON.stringify(reviewing()));
+    return root;
+  };
+  const [first, second] = [await seeded(), await seeded()];
+  const terminal = Object.assign(new EventEmitter(), { columns: 120 });
+  const display = progressDisplay(terminal);
+  t.after(() => display.stop());
+
+  const stopped: (string | undefined)[] = [];
+  const starting = display.start(first, { setStatus: (_key, text) => void stopped.push(text) });
+  display.stop();
+  await starting;
+  assert.deepEqual(stopped, [], "a display stopped before it found the project draws nothing");
+  assert.equal(terminal.listenerCount("resize"), 0, "and listens for nothing");
+
+  const replaced: (string | undefined)[] = [];
+  const shown: (string | undefined)[] = [];
+  await Promise.all([
+    display.start(first, { setStatus: (_key, text) => void replaced.push(text) }),
+    display.start(second, { setStatus: (_key, text) => void shown.push(text) }),
+  ]);
+  assert.deepEqual(replaced, [], "a start that a later start replaced draws nothing");
+  assert.equal(shown.at(-1), "⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan");
+  assert.equal(terminal.listenerCount("resize"), 1, "only the start that stands listens for a resize");
+});
