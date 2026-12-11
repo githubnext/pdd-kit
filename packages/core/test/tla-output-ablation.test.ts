@@ -4,12 +4,14 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { describeTlcOutcome, parseTlcOutput, type TlcOutcome } from "../src/backends/tla/output.ts";
 import { tlaToolsPin } from "../src/backends/tla/pins.ts";
 import { tlcOverConfigs } from "../src/backends/tla/tlc.ts";
+import { tlaTools } from "../src/backends/tla/tools.ts";
+import { realTlaTools } from "./support/tla-tools.ts";
 
 /**
  * An evidence-ablation suite for the TLA+ backend's two readings of a TLC run: parseTlcOutput, whose outcome
@@ -65,28 +67,50 @@ const ablations: Ablation[] = [
   { name: "a configuration that checks a property under SYMMETRY", config: text => `${text}SYMMETRY Perms\n`, outcome: "unchecked", verdict: { exit: 1, says: unchecked(".*checks temporal properties under SYMMETRY") } },
 ];
 
-test("TLC output ablation: the captured run passes both readings, and each piece of evidence taken away, or a violation, an error or a mode that checks less added, leaves parseTlcOutput's outcome and the strict TLC command's verdict short of a pass", { skip: process.platform === "win32" && "the strict TLC command and the stand-in java are POSIX shell scripts" }, async t => {
+/**
+ * A project holding the Counter spec, and a java first on PATH that prints what the variant says TLC printed, from
+ * replay.txt, and exits with the code it says, after answering `java -version` as Temurin 21 does.
+ */
+async function replayProject(t: TestContext) {
   const root = temporary("pdd-kit-tlc-ablation-");
   t.after(() => rm(root, { recursive: true, force: true }));
-  // The project: the spec and its configuration where the command's glob finds them.
   const model = join(root, "models", "tla", "Counter");
   await mkdir(model, { recursive: true });
   await writeFile(join(model, "Counter.tla"), counter);
+  const bin = join(root, "bin");
+  await mkdir(bin);
+  const replay = join(root, "replay.txt");
+  await writeFile(join(bin, "java"), [
+    "#!/bin/sh",
+    `case " $* " in *" -version "*) echo 'openjdk version "21.0.13.1" 2026-11-17 LTS' >&2; exit 0;; esac`,
+    `cat ${JSON.stringify(replay)}`,
+    'exit "$PDD_KIT_TEST_TLC_EXIT"',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  /** Writes the variant's output and configuration where the stand-in java and the commands read them. */
+  const variant = async (output: string, cfg: string) => {
+    await writeFile(replay, output);
+    await writeFile(join(model, "Counter.cfg"), cfg);
+  };
+  return { root, model, bin, variant };
+}
+
+/** Each variant's output, exit code and configuration, as the captured run's unless the variant changes them. */
+const each = (ablation: Ablation) => ({ output: ablation.output?.(captured) ?? captured, exit: ablation.exit ?? 0, cfg: ablation.config?.(config) ?? config });
+
+const posixOnly = { skip: process.platform === "win32" && "the strict TLC command and the stand-in java are POSIX shell scripts" };
+
+test("TLC output ablation: the captured run passes both readings, and each piece of evidence taken away, or a violation, an error or a mode that checks less added, leaves parseTlcOutput's outcome and the strict TLC command's verdict short of a pass", posixOnly, async t => {
+  const { root, bin, variant } = await replayProject(t);
   // The pinned jar the command checks is there before it runs; the stand-in java never opens it.
   const tools = join(root, "tools");
   await mkdir(join(tools, tlaToolsPin.tool, tlaToolsPin.version), { recursive: true });
   await writeFile(join(tools, tlaToolsPin.tool, tlaToolsPin.version, "tla2tools.jar"), "");
-  // A java that prints the variant's output and exits with its code, as TLC would have.
-  const bin = join(root, "bin");
-  await mkdir(bin);
-  const replay = join(root, "replay.txt");
-  await writeFile(join(bin, "java"), `#!/bin/sh\ncat ${JSON.stringify(replay)}\nexit "$PDD_KIT_TEST_TLC_EXIT"\n`, { mode: 0o755 });
   const command = tlcOverConfigs("models/tla/*/*.cfg", true);
 
   /** Both readings of a run that printed `output`, exited `exit` and read `cfg`. */
   const read = async (output: string, exit: number, cfg: string) => {
-    await writeFile(replay, output);
-    await writeFile(join(model, "Counter.cfg"), cfg);
+    await variant(output, cfg);
     const outcome = parseTlcOutput(output, { exitCode: exit, config: cfg });
     const ran = spawnSync(command.argv[0]!, command.argv.slice(1), {
       cwd: root, encoding: "utf8",
@@ -103,12 +127,39 @@ test("TLC output ablation: the captured run passes both readings, and each piece
   /** Each variant either reading took for a pass, or read otherwise than it must. */
   const held: string[] = [];
   for (const ablation of ablations) {
-    const output = ablation.output?.(captured) ?? captured;
-    assert.notEqual(output, ablation.output === undefined ? undefined : captured, `${ablation.name}: the variant changes what TLC printed`);
-    const { outcome, verdict } = await read(output, ablation.exit ?? 0, ablation.config?.(config) ?? config);
-    const described = describeTlcOutcome(outcome);
-    if (outcome.kind !== ablation.outcome || /^PASS: /.test(described)) held.push(`${ablation.name}: parseTlcOutput gives ${JSON.stringify(outcome)}`);
+    const { output, exit, cfg } = each(ablation);
+    assert.ok(output !== captured || exit !== 0 || cfg !== config, `${ablation.name}: the variant changes the run`);
+    const { outcome, verdict } = await read(output, exit, cfg);
+    if (outcome.kind !== ablation.outcome || /^PASS: /.test(describeTlcOutcome(outcome))) held.push(`${ablation.name}: parseTlcOutput gives ${JSON.stringify(outcome)}`);
     if (verdict.exit !== ablation.verdict.exit || (ablation.verdict.says !== undefined && !ablation.verdict.says.test(verdict.says))) held.push(`${ablation.name}: the strict TLC command exits ${verdict.exit}:\n${verdict.says}`);
+  }
+  assert.deepEqual(held, []);
+});
+
+/** How `pdd-kit tool tla tlc` starts what it prints for each outcome. */
+const printed: Record<TlcOutcome["kind"], RegExp> = { pass: /^PASS: /, unchecked: /^UNCHECKED, never proved:\n/, counterexample: /^COUNTEREXAMPLE: /, error: /^ERROR: / };
+
+test("TLC output ablation: pdd-kit tool tla tlc prints the captured run as a pass, and each variant as the outcome parseTlcOutput reads, from what TLC printed, how it exited and the configuration beside the spec", posixOnly, async t => {
+  // The tool checks the pinned jar's SHA-256 before it runs, so this needs the real jar; the stand-in java never opens it.
+  const tools = await realTlaTools(t);
+  if (tools === undefined) return;
+  const { model, bin, variant } = await replayProject(t);
+  const saved = { PATH: process.env.PATH, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, PDD_KIT_TEST_TLC_EXIT: process.env.PDD_KIT_TEST_TLC_EXIT };
+  t.after(() => { for (const [name, value] of Object.entries(saved)) if (value === undefined) delete process.env[name]; else process.env[name] = value; });
+  process.env.PATH = `${bin}${delimiter}${saved.PATH ?? ""}`;
+  process.env.PDD_KIT_TOOLS_HOME = tools;
+  /** What the tool prints for a run that printed `output`, exited `exit` and read `cfg`. */
+  const tool = async (output: string, exit: number, cfg: string) => {
+    await variant(output, cfg);
+    process.env.PDD_KIT_TEST_TLC_EXIT = String(exit);
+    return await tlaTools.tlc.run([join(model, "Counter.tla")], AbortSignal.timeout(120_000));
+  };
+  assert.match(await tool(captured, 0, config), printed.pass);
+  const held: string[] = [];
+  for (const ablation of ablations) {
+    const { output, exit, cfg } = each(ablation);
+    const said = await tool(output, exit, cfg);
+    if (!printed[ablation.outcome].test(said)) held.push(`${ablation.name}:\n${said.split("\n").slice(0, 3).join("\n")}`);
   }
   assert.deepEqual(held, []);
 });
