@@ -71,12 +71,12 @@ From a checkout, run the command as `node bin/pdd-kit.mjs`. `pdd-kit help` lists
   | --- | --- |
   | `plan.ready` | The plan passes `plan check`, and `decisions.md` starts with `Status: ready to prove` |
   | `approved` | The plan is at `plan.ready` |
-  | `proved` | Each of the plan's backends passed `trust` (`tlc` for `tla`) on the project's files as they are now |
+  | `proved` | Each of the plan's backends passed `trust` (`tlc` for `tla`) on the project's files as they are now, and the passing runs were given every file the plan's formal specs link: the file itself, a folder holding it (Verus's crate, the folder of TLC's spec), or a file named like it up to a dot beside it, as `src/a.ts` covers `src/a.spec.lean`. A refusal names the rest: "proved needs a passing run of pdd-kit tool verus trust covering: src/lib.rs" |
   | `ship.done` | Each gate backend's trust gate is `current` |
   | `setup.ready` | `pdd-kit tool BACKEND ready` passed |
 
 - **How it's drawn:** `render.ts` draws the line and the checklist for every integration. Each step has a mark and its status in words, so nothing depends on colour. `pdd-kit tool progress show` colours a terminal's output unless `NO_COLOR` is set, uses ASCII marks (`[x]`, `[>]`, `[ ]`, `[!]`) for `TERM=dumb` or a locale that isn't UTF-8, prints plain text when its output isn't a terminal, and fits the line and the checklist to the terminal's width or to `--width`. Its checklist, like the `/pdd-status` panel, ends with one line saying that the record is what pdd-kit noted on this machine, and that CI's trust gate decides what's proved.
-- **Receipts:** after `trust`, `tlc` or `ready` runs, `runTool` writes `.pdd-kit/state/receipts/BACKEND-TOOL.json`, with the exit code and a SHA-256 of the project's files that git doesn't ignore, outside `.pdd-kit`. It writes one only in a project that already has `.pdd-kit/state/`, so running a tool elsewhere changes nothing.
+- **Receipts:** after `trust`, `tlc` or `ready` runs, `runTool` writes `.pdd-kit/state/receipts/BACKEND-TOOL.json`, with the exit code, what the run was given to check (its files, Verus's crate folder, or the folder of TLC's spec), and a SHA-256 of the project's files that git doesn't ignore, outside `.pdd-kit`. A failed run's receipt has no SHA-256, so it matches no files. It writes one only in a project that already has `.pdd-kit/state/`, so running a tool elsewhere changes nothing.
 
 ## Pins live in code only
 
