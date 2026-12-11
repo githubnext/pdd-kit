@@ -23,7 +23,7 @@ method needsDone (module : Int) (needFrom : Array Int) (needTo : Array Int) (don
     do
       let mut _branch0 : Bool := needFrom[e]! ≠ module
       if !(_branch0) then
-        let _t0 ← marked done needTo[e]!
+        let _t0 ← marked done (needTo[e]! - 0)
         _branch0 := _t0
       met := _branch0
       e := e + 1

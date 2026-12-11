@@ -31,7 +31,7 @@ export function needsDone(module: number, needFrom: number[], needTo: number[], 
     //@ invariant met ==> forall(k: nat, k < e && k < needFrom.length && k < needTo.length && needFrom[k] === module ==> marked(done, needTo[k]))
     //@ invariant !met ==> e >= 1 && e - 1 < needFrom.length && e - 1 < needTo.length && needFrom[e - 1] === module && !marked(done, needTo[e - 1])
     //@ decreases needFrom.length - e
-    met = needFrom[e] !== module || marked(done, needTo[e]!);
+    met = needFrom[e] !== module || marked(done, needTo[e]! - 0);
     e = e + 1;
   }
   return met;
