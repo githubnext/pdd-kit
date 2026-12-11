@@ -20,15 +20,19 @@ export function tlcResult(stdout) {
 
 const firstLines = text => text.trim().split("\n").slice(0, 3).join(" ");
 
+/** Whether `line` is an outcome `pdd-kit tool tla tlc` prints first: one that starts with PASS:, COUNTEREXAMPLE:, UNCHECKED or ERROR. */
+const isOutcome = line => /^(PASS:|COUNTEREXAMPLE:|UNCHECKED|ERROR)/.test(line);
+
 /**
  * The verdict of one trace from a whole run of `pdd-kit tool tla tlc`: `agrees`, `disagrees` or `error`, as
- * replay-rules.ts's traceVerdict decides it from the outcome on its first line. A run that didn't exit 0 by itself
- * printed no outcome, so it is an error, and its standard error is diagnostics, never the outcome. `detail` says why an
- * error is one.
+ * replay-rules.ts's traceVerdict decides it. A run that exited 0 or 1 is judged by the outcome on its first line, since
+ * #597's wrapper exits 1 for a counterexample; any other exit, a signal or a first line that isn't an outcome judged
+ * nothing. Standard error is diagnostics, never the outcome. `detail` says why an error is one.
  */
 export function runVerdict({ stdout, stderr, code, signal }) {
   if (signal) return { verdict: "error", detail: `pdd-kit tool tla tlc was stopped by ${signal}: ${firstLines(stderr || stdout)}` };
-  if (code !== 0) return { verdict: "error", detail: `pdd-kit tool tla tlc exited ${code}: ${firstLines(stderr || stdout)}` };
+  if (code !== 0 && code !== 1) return { verdict: "error", detail: `pdd-kit tool tla tlc exited ${code}: ${firstLines(stderr || stdout)}` };
+  if (!isOutcome(stdout.split("\n", 1)[0] ?? "")) return { verdict: "error", detail: `pdd-kit tool tla tlc printed no outcome first: ${firstLines(stdout) || firstLines(stderr) || "no output"}` };
   const { kind, violated } = tlcResult(stdout);
   const verdict = traceVerdict(kind, violated, traceEnd);
   return verdict === "error" ? { verdict, detail: firstLines(stdout) || firstLines(stderr) || "no output" } : { verdict, detail: "" };

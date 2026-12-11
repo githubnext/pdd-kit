@@ -238,9 +238,16 @@ test("the SetupProtocol harness judges each trace TLC ran as traceVerdict decide
   }
 });
 
-test("the SetupProtocol harness judges nothing from a run that didn't exit 0 by itself, or put another line first, and counts every planned trace that didn't agree", () => {
+test("the SetupProtocol harness judges a run that exited 0 or 1 by the outcome on its first line, nothing from any other exit, a signal or another first line, and counts every planned trace that didn't agree", () => {
   const agrees = readFileSync(join(fixtures, "agrees.txt"), "utf8");
-  assert.equal(setupRunVerdict({ stdout: agrees, stderr: "", code: 1, signal: null }).verdict, "error");
+  const disagrees = readFileSync(join(fixtures, "disagrees.txt"), "utf8");
+  for (const code of [0, 1]) {
+    assert.equal(setupRunVerdict({ stdout: agrees, stderr: "", code, signal: null }).verdict, "agrees", `exit ${code}`);
+    assert.equal(setupRunVerdict({ stdout: disagrees, stderr: "", code, signal: null }).verdict, "disagrees", `exit ${code}`);
+  }
+  for (const code of [2, 125, null]) assert.equal(setupRunVerdict({ stdout: agrees, stderr: "", code, signal: null }).verdict, "error", `exit ${code}`);
+  assert.match(setupRunVerdict({ stdout: "", stderr: "Java wasn't found", code: 125, signal: null }).detail, /exited 125: Java wasn't found/);
+  assert.match(setupRunVerdict({ stdout: "Installing tla2tools.jar", stderr: "", code: 1, signal: null }).detail, /printed no outcome first: Installing tla2tools.jar/);
   assert.equal(setupRunVerdict({ stdout: agrees, stderr: "", code: null, signal: "SIGTERM" }).verdict, "error");
   assert.equal(setupRunVerdict({ stdout: `Installing tla2tools.jar\n${agrees}`, stderr: "", code: 0, signal: null }).verdict, "error");
   assert.deepEqual(setupRunVerdict({ stdout: agrees, stderr: "a warning", code: 0, signal: null }), { verdict: "agrees", detail: "" });
