@@ -77,12 +77,22 @@ method spotRecordStart  returns (res : Int)
       return -1
     return (records[0]!).line
 
-method spotRecordConstruct  returns (res : String)
-  ensures ensures_1: (res = "Pay" : Prop)
+method spotRecordCharacter  returns (res : Int)
+  ensures ensures_1: (res = 4 : Prop)
   do
     let _t5 ← sampleEntries
     let _t4 ← readRecords _t5
     let mut records : Array PalcsConstruct := _t4
+    if records.size ≠ 1 then
+      return -1
+    return (records[0]!).character
+
+method spotRecordConstruct  returns (res : String)
+  ensures ensures_1: (res = "Pay" : Prop)
+  do
+    let _t7 ← sampleEntries
+    let _t6 ← readRecords _t7
+    let mut records : Array PalcsConstruct := _t6
     if records.size ≠ 1 then
       return ""
     return (records[0]!).construct
@@ -90,9 +100,9 @@ method spotRecordConstruct  returns (res : String)
 method spotUnshapedUnread  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    let _t7 ← sampleEntries
-    let _t6 ← unreadEntries _t7
-    let mut unread : Array Int := _t6
+    let _t9 ← sampleEntries
+    let _t8 ← unreadEntries _t9
+    let mut unread : Array Int := _t8
     if unread.size ≠ 2 then
       return -1
     return unread[0]!
@@ -100,9 +110,9 @@ method spotUnshapedUnread  returns (res : Int)
 method spotNegativeEndUnread  returns (res : Int)
   ensures ensures_1: (res = 2 : Prop)
   do
-    let _t9 ← sampleEntries
-    let _t8 ← unreadEntries _t9
-    let mut unread : Array Int := _t8
+    let _t11 ← sampleEntries
+    let _t10 ← unreadEntries _t11
+    let mut unread : Array Int := _t10
     if unread.size ≠ 2 then
       return -1
     return unread[1]!
@@ -120,8 +130,8 @@ method spotNegativeCharacter  returns (res : Bool)
 method spotEmpty  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t10 ← readRecords #[]
-    let mut records : Array PalcsConstruct := _t10
-    let _t11 ← unreadEntries #[]
-    let mut unread : Array Int := _t11
+    let _t12 ← readRecords #[]
+    let mut records : Array PalcsConstruct := _t12
+    let _t13 ← unreadEntries #[]
+    let mut unread : Array Int := _t13
     return records.size + unread.size

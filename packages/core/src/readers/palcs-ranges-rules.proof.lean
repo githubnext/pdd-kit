@@ -117,6 +117,15 @@ prove_correct spotRecordStart by
     rw [readBefore_zero] at h
     rw [h, ensures_1]; decide
 
+prove_correct spotRecordCharacter by
+  velvet_vcgen [spotRecordCharacter] with (expose_names)
+  · exact absurd (by rw [ensures_1_1, ensures_1]; exact sample_read_3) if_cond
+  · have hk : 0 < a.size := by rw [ensures_1]; decide
+    have hr : Pure.entryRead a[0]! = true := by rw [ensures_1]; decide
+    have h := (ensures_4 0 _ hk hr rfl (ensures_2 0 hk hr)).2
+    rw [readBefore_zero] at h
+    rw [h, ensures_1]; decide
+
 prove_correct spotRecordConstruct by
   velvet_vcgen [spotRecordConstruct] with (expose_names)
   · exact absurd (by rw [ensures_1_1, ensures_1]; exact sample_read_3) if_cond

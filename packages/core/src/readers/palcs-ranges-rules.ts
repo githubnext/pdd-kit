@@ -112,6 +112,14 @@ export function spotRecordStart(): number {
   return records[0]!.line;
 }
 
+// pdd_spot: a record starts at its range's start character.
+//@ ensures \result === 4
+export function spotRecordCharacter(): number {
+  const records = readRecords(sampleEntries());
+  if (records.length !== 1) return -1;
+  return records[0]!.character;
+}
+
 // pdd_spot: a record names the construct its entry names.
 //@ ensures \result === "Pay"
 export function spotRecordConstruct(): string {

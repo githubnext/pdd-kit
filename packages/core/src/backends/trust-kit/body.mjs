@@ -11478,6 +11478,14 @@ function spotRecordStart() {
         return -1;
     return records[0].line;
 }
+// pdd_spot: a record starts at its range's start character.
+//@ ensures \result === 4
+function spotRecordCharacter() {
+    const records = readRecords(sampleEntries());
+    if (records.length !== 1)
+        return -1;
+    return records[0].character;
+}
 // pdd_spot: a record names the construct its entry names.
 //@ ensures \result === "Pay"
 function spotRecordConstruct() {
@@ -11520,7 +11528,7 @@ function spotEmpty() {
     const unread = unreadEntries([]);
     return records.length + unread.length;
 }
-return { positionRead, entryRead, readBefore, readRecords, unreadEntries, sampleEntries, spotRecordStart, spotRecordConstruct, spotUnshapedUnread, spotNegativeEndUnread, spotOriginRead, spotNegativeCharacter, spotEmpty };
+return { positionRead, entryRead, readBefore, readRecords, unreadEntries, sampleEntries, spotRecordStart, spotRecordCharacter, spotRecordConstruct, spotUnshapedUnread, spotNegativeEndUnread, spotOriginRead, spotNegativeCharacter, spotEmpty };
 })();
 
 // readers/palcs-ranges.ts

@@ -6,6 +6,7 @@ import {
   spotNegativeCharacter,
   spotNegativeEndUnread,
   spotOriginRead,
+  spotRecordCharacter,
   spotRecordConstruct,
   spotRecordStart,
   spotUnshapedUnread,
@@ -22,6 +23,13 @@ import {
 //@ ensures \result === 9
 export function refuteRecordAtRangeEnd(): number {
   return spotRecordStart();
+}
+
+// pdd_refute: record_at_end_character
+//@ skip
+//@ ensures \result === 1
+export function refuteRecordAtEndCharacter(): number {
+  return spotRecordCharacter();
 }
 
 // pdd_refute: unshaped_entry_recorded
@@ -60,6 +68,7 @@ export function refuteEmptyNotEmpty(): number {
 }
 
 test("spotRecordStart", () => assert.equal(spotRecordStart(), 3));
+test("spotRecordCharacter", () => assert.equal(spotRecordCharacter(), 4));
 test("spotRecordConstruct", () => assert.equal(spotRecordConstruct(), "Pay"));
 test("spotUnshapedUnread", () => assert.equal(spotUnshapedUnread(), 1));
 test("spotNegativeEndUnread", () => assert.equal(spotNegativeEndUnread(), 2));
