@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { llvmInstall } from "../packages/core/src/backends/pulse-c/index.ts";
 import { palLlvmMajor } from "../packages/core/src/backends/pulse-c/llvm.ts";
 import { palLlvmDarwinX64, palWindowsSources } from "../packages/core/src/backends/pulse-c/pal.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
+import { shell } from "../packages/core/test/support/shell.ts";
 import { needsSource } from "../scripts/tools/pal/sources.mjs";
 
 // The tool set's PAL build installs LLVM on Linux as root. It must do that only through the pulse-c backend's own
@@ -131,6 +132,9 @@ test("a bundled library needs its source in the release when its license is the 
   assert.equal(needsSource(["MIT OR (LGPL-2.1-only AND Zlib)"]), false);
   // What can't be read asks for the source.
   assert.equal(needsSource(["(MIT OR LGPL-2.1-only"]), true);
+  assert.equal(needsSource(["spdx:"]), true);
+  assert.equal(needsSource(["LGPL-2.1-only OR "]), true);
+  assert.equal(needsSource(["MIT AND ()"]), true);
   assert.equal(needsSource([""]), true);
   assert.equal(needsSource([undefined as unknown as string]), true);
 });
@@ -168,4 +172,22 @@ test("the Windows build names the pinned MSYS2 source of each LGPL DLL it bundle
   const none = run([]);
   assert.equal(none.status, 1);
   assert.match(none.stderr, /mingw-w64-ucrt-x86_64-libiconv \(LGPL-2\.1-or-later\) needs its source in the release, and no pin names it/);
+});
+
+// Every DLL the Windows package bundles has its source checked, so a DLL whose MSYS2 package can't be named stops the
+// listing rather than leaving the DLL out of the check.
+test("the Windows build's MSYS2 listing stops on a bundled DLL whose package pacman can't name", async () => {
+  const root = temporary("msys2-packages-");
+  mkdirSync(join(root, "stage/bin"), { recursive: true });
+  writeFileSync(join(root, "stage/bin/libiconv-2.dll"), "");
+  mkdirSync(join(root, "bin"));
+  writeFileSync(join(root, "bin/pacman"), "#!/bin/sh\necho \"error: No package owns $2\" >&2\nexit 1\n");
+  chmodSync(join(root, "bin/pacman"), 0o755);
+  const listing = await shell('bash "$SCRIPT" "$STAGE"', {
+    vars: { SCRIPT: join(repo, "scripts/tools/pal/msys2-packages.sh"), STAGE: join(root, "stage") },
+    env: { ...process.env, PATH: `${join(root, "bin")}:${process.env.PATH}` },
+  });
+  assert.equal(listing.code, 1);
+  assert.equal(listing.stdout, "");
+  assert.match(listing.stderr, /no MSYS2 package owns \/ucrt64\/bin\/libiconv-2\.dll/);
 });

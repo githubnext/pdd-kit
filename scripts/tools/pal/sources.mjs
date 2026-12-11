@@ -6,7 +6,8 @@
  * expression (AND binds tighter than OR), can't be met without a GPL-family license (GPL, LGPL or AGPL, SPDX or the
  * loose names conda-forge sometimes records, such as "LGPLv2.1"). GCC's runtime library exception frees what it covers.
  * MSYS2's "spdx:" prefix is dropped, and a "documentation:" license covers only documentation, which the package
- * doesn't ship. A license that is missing, empty or not well formed fails closed: it asks for the source.
+ * doesn't ship. A license that is missing, empty or not well formed (unbalanced parentheses, or an empty alternative or
+ * part, as "spdx:" alone or "LGPL-2.1-only OR ") fails closed: it asks for the source.
  */
 export function needsSource(licenses) {
   return licenses.some(license => {
@@ -20,10 +21,11 @@ export function needsSource(licenses) {
   });
 }
 
-/** Whether the expression can't be met without a GPL-family license; it throws on unbalanced parentheses. */
+/** Whether the expression can't be met without a GPL-family license; it throws on unbalanced parentheses and on an empty expression, alternative or part. */
 function copyleft(expression) {
   let text = expression.trim();
   while (text.startsWith("(") && closing(text, 0) === text.length - 1) text = text.slice(1, -1).trim();
+  if (text === "") throw new Error("an empty license expression");
   const choices = topLevel(text, "OR");
   if (choices.length > 1) return choices.every(copyleft);
   const parts = topLevel(text, "AND");
