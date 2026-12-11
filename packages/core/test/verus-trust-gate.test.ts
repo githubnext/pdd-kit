@@ -354,7 +354,7 @@ test("a build of the crate that lets others write in the account's target folder
     const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
     await writeFile(join(crate, "loosen-target"), "");
     const run = await tool(env, "trust", ["--crate", crate]);
-    assert.match(run.out + run.err, /ACCOUNT TARGET: .* has mode 777, not 700, so others can reach it/, run.out + run.err);
+    assert.match(run.out, /ACCOUNT TARGET: .* has mode 777, not 700, so others can reach it/, run.out);
     const seen = await calls();
     const verified = seen.findIndex(line => line.startsWith("cargo verus verify"));
     assert.ok(verified >= 0, seen.join("\n"));
