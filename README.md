@@ -30,7 +30,7 @@ PDD Kit lets you write correct code with the agent you already use. If this soun
 
 ### Plan a spec with you
 
-Ask in plain words: "Verify my codebase." PDD Kit reads your code, tests and history, proposes what to prove, and asks only what they do not settle. Then it writes the [spec](docs/reference/glossary.md#spec) on your code, or in a [model](docs/reference/glossary.md#model), with [SPOTs](docs/reference/glossary.md#spot): small concrete examples the spec must imply. Two independent [reviewers](docs/reference/glossary.md#reviewers-and-adversaries) check the spec before you approve the plan.
+Ask PDD Kit to "Verify my codebase." PDD Kit reads your code, tests and history, proposes what to prove, and asks you when it needs more context. Then it writes the [spec](docs/reference/glossary.md#spec) on your code, or in a [model](docs/reference/glossary.md#model), with [SPOTs](docs/reference/glossary.md#spot): small concrete examples the spec must imply. Two independent [reviewers](docs/reference/glossary.md#reviewers-and-adversaries) check the spec for inconsistencies before you approve the plan.
 
 <p align="center">
   <picture>
