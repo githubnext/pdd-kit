@@ -840,7 +840,12 @@ test("evidence ablation: each document a target's run writes, its exit status, i
     const runKey = (argv: readonly string[]) => argv.map((arg, at) => argv[at - 1] === "--log-dir" ? "<logs>" : arg).join(" ");
     /** Each variant the account still justified or matched. */
     const held: string[] = [];
-    for (const expect of [undefined, list]) {
+    // On Windows each account also reads its folders' access lists through PowerShell, which takes a second or more to
+    // start, at its first look and again before each cleanup, so all 38 accounts take over two minutes there. What the
+    // ablations check doesn't depend on the system, and other systems run them all; on Windows each run gets one
+    // ablation, a different one for each run, without a trust list: 5 accounts.
+    const windows = process.platform === "win32";
+    for (const expect of windows ? [undefined] : [undefined, list]) {
         const whole: { argv: readonly string[]; stdout: string }[] = [];
         const baseline = await withVariables(env, () => trustAccount(crate, expect, async (argv, options) => {
             const result = await spawnCommand(argv, options);
@@ -861,8 +866,9 @@ test("evidence ablation: each document a target's run writes, its exit status, i
                 return { ...result, stdout: [...lines.slice(0, block.start), ...lines.slice(block.end + 1)].join("\n") };
             } })),
         ];
-        for (const run of runs) {
-            for (const ablation of ablations(run.documents)) {
+        for (const [at, run] of runs.entries()) {
+            const each = ablations(run.documents);
+            for (const ablation of windows ? [each[at % each.length]!] : each) {
                 let applied = 0;
                 const ablated = await withVariables(env, () => trustAccount(crate, expect, async (argv, options) => {
                     const result = await spawnCommand(argv, options);
