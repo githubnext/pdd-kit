@@ -18,7 +18,7 @@ import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { databaseCopyScript, databaseSameScript, databaseScript, palArgvFile } from "./build.ts";
 import { palIrFile } from "./trust.ts";
-import { palLlvmMajor, palLlvmPackages, palLlvmReady } from "./llvm.ts";
+import { palLlvmAptKey, palLlvmMajor, palLlvmPackages, palLlvmReady } from "./llvm.ts";
 import { pulseCSources } from "./sources.ts";
 
 /** A library's one spec header, beside its C: annotated prototypes of the outside functions its files call, preincluded for verification only. */
@@ -37,6 +37,10 @@ export const specHeader = "pal_specs.h";
  * - `run_with <list> <command>…` runs the command with each line of the list as one more argument.
  * - `canon <path>` prints the path's real path: its folder's, then each link the file itself is followed through.
  * - `absolute <path>` prints the path from the folder the command runs in, when it isn't absolute already.
+ * - `windows_path <path>` prints the path as the shell's own tools spell it: under Git for Windows' sh, a Windows path
+ *   (`C:\…`, `C:/…`, any `\`) as `cygpath -u` gives it, `/c/…`; elsewhere the path as it is, so `C:/x` stays relative.
+ *   A path cygpath can't spell stops the run. `uname` and `cygpath` run through {@link systemProgramLine}'s `system_run`,
+ *   so each is the system's own, never one PATH names.
  * - `pal_dirs <list>` prints, one a line, the folders PAL needs on its include path for the C files in the list: each
  *   file's own folder, and the folder each header a quoted `#include "…"` names is found from, followed through the
  *   headers it finds: `include/` for `#include "ringbuf.h"` when the project tracks `include/ringbuf.h`, as a Makefile's
@@ -60,16 +64,25 @@ const palShellFunctions = [
     "    return 1",
     "}",
     'run_with() { with="$1"; shift; while IFS= read -r one; do set -- "$@" "$one"; done < "$with"; "$@"; }',
+    // Git for Windows' sh, whose own tools spell a drive path /c/…; anywhere else a path is POSIX's.
+    systemProgramLine,
+    `pal_os="$(system_run uname -s)" || fail "uname can't say which system this is, so pulse-c's check can't tell how it spells a path"`,
+    'case "$pal_os" in (MINGW* | MSYS* | CYGWIN*) pal_windows=1;; (*) pal_windows="";; esac',
+    "windows_path() {",
+    `    if [ -z "$pal_windows" ]; then printf '%s\\n' "$1"; return 0; fi`,
+    `    system_run cygpath -u -- "$1" || fail "Git for Windows' cygpath can't spell $1 as its sh does, so pulse-c's check can't tell which file PAL reads"`,
+    "}",
     // A file as PAL makes its input absolute, by Rust's std::path::absolute on POSIX: the real folder the check runs in
     // before a relative path, no empty or `.` part, each `..` kept, and a leading `//`, but not `///`, kept as it is.
     "pal_absolute() (",
-    '    case "$1" in (/*) p="$1";; (*) p="$(pwd -P)/$1";; esac',
+    '    p="$(windows_path "$1")" || exit 1',
+    '    case "$p" in (/*) ;; (*) p="$(pwd -P)/$p";; esac',
     '    case "$p" in (///*) lead="";; (//*) lead=/;; (*) lead="";; esac',
     '    out=""; IFS=/; set -f',
     '    for part in $p; do case "$part" in ("" | .) ;; (*) out="$out/$part";; esac; done',
     `    printf '%s\\n' "$lead\${out:-/}"`,
     ")",
-    'absolute() { case "$1" in (/*) printf \'%s\\n\' "$1";; (*) printf \'%s/%s\\n\' "$PWD" "$1";; esac; }',
+    'absolute() ( p="$(windows_path "$1")" || exit 1; case "$p" in (/*) printf \'%s\\n\' "$p";; (*) printf \'%s/%s\\n\' "$PWD" "$p";; esac )',
     // A file by its real path: its folder's, then each link the file itself is followed through, so each name PAL opens a
     // header by is that header.
     "canon() {",
@@ -196,7 +209,7 @@ const pulseCToolchain = `pulse-c's toolchain (F* ${fstarPin.version}, and Clang 
  * anything is downloaded. It picks the archive from pulse-c's builds alone, so a later look at the machine that says
  * otherwise, such as a uname on PATH, finds no archive for it either and stops there.
  */
-const fstarInstall = fstarInstallCommand(pulseCBuilds, [systemProgramLine, systemLine, buildGuardLine(pulseCToolchain, pulseCPlatforms)]);
+const fstarInstall: Command = { ...fstarInstallCommand(pulseCBuilds, [systemProgramLine, systemLine, buildGuardLine(pulseCToolchain, pulseCPlatforms)]), lock: { tool: "fstar", version: fstarPin.version } };
 
 /**
  * Installs Clang 23 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
@@ -250,6 +263,7 @@ const home = `\${PDD_KIT_PAL_HOME:-${palCheckout}}`;
  * `clang++-23` and `llvm-config-23` first, and the links keep a plain `clang` on PATH from mixing in).
  */
 export const palInstall: Command = {
+    lock: palPin,
     argv: ["sh", "-c", [
         "set -eu",
         `d="${home}"`,
@@ -504,7 +518,7 @@ const headersRead = (headers: readonly string[]) => [
     // PAL's -I folders come before the database's flags and its spec headers after them, each from the project's folder,
     // as cpp/impl.cpp's parse_file inserts them: a database's own -include then comes first. Every flag goes before a
     // command's --, as clang's argument adjusters insert one, and the file after it.
-    `        { printf '%s\\n' "$cc" $mode; for x in -I "$d/test" "$@"; do [ "$prev" = -I ] && printf -- '-I\\n%s\\n' "$(absolute "$x")"; prev="$x"; done; printf '%s\\n' -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0; sed '1,2d; /^--$/,$d' "$lists/database"; printf '%s\\n' -E -H; prev=""; for x in "$@"; do [ "$prev" = --include ] && printf -- '-include\\n%s\\n' "$(absolute "$x")"; prev="$x"; done; sed '1,2d' "$lists/database" | sed -n '/^--$/,$p'; printf '%s\\n' "$a"; } > "$lists/probe"`,
+    `        { printf '%s\\n' "$cc" $mode; for x in -I "$d/test" "$@"; do if [ "$prev" = -I ]; then abs_x="$(absolute "$x")" || exit 1; printf -- '-I\\n%s\\n' "$abs_x"; fi; prev="$x"; done; printf '%s\\n' -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0; sed '1,2d; /^--$/,$d' "$lists/database"; printf '%s\\n' -E -H; prev=""; for x in "$@"; do if [ "$prev" = --include ]; then abs_x="$(absolute "$x")" || exit 1; printf -- '-include\\n%s\\n' "$abs_x"; fi; prev="$x"; done; sed '1,2d' "$lists/database" | sed -n '/^--$/,$p'; printf '%s\\n' "$a"; } > "$lists/probe"`,
     `        (cd "$dir" && run_with "$lists/probe") < /dev/null > /dev/null 2> "$lists/heard" || { cat "$lists/heard" >&2; fail "PAL's preprocessor fails on $f, so pulse-c's check can't tell that PAL reads the unit's headers"; }`,
     `        sed -n 's/^\\.\\{1,\\} //p' "$lists/heard" | while IFS= read -r x; do case "$x" in (/*) printf '%s\\n' "$x";; (*) printf '%s/%s\\n' "$dir" "$x";; esac; done >> "$lists/opened"`,
     "    else",
@@ -577,7 +591,7 @@ const pins: readonly ToolPin[] = [
     { tool: "fstar", version: fstarPin.version, source: `${fstarArchive}, sha256 ${fstarChecksums.archive}` },
     { tool: "z3", version: fstarPin.z3, source: `bundled with the F* release, the version its --z3version defaults to; sha256 ${fstarChecksums.z3}` },
     karamelPin,
-    { tool: "clang", version: `${palLlvmMajor}.x with libclang-${palLlvmMajor}-dev, libclang-cpp${palLlvmMajor}-dev and llvm-config`, source: "the distribution's own apt packages, else https://apt.llvm.org's llvm.sh" },
+    { tool: "clang", version: `${palLlvmMajor}.x with libclang-${palLlvmMajor}-dev, libclang-cpp${palLlvmMajor}-dev and llvm-config`, source: `the distribution's own apt packages, else https://apt.llvm.org's archive, signed by the key with sha256 ${palLlvmAptKey.sha256}` },
     { tool: "rust", version: "stable, crates pinned by PAL's Cargo.lock", source: "https://rustup.rs" },
 ];
 
