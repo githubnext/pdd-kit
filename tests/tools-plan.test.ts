@@ -147,19 +147,29 @@ test("tools.yml runs each family job of the plan's table only when the plan name
   }
 });
 
-test("one tools check reports on every run: it passes when the plan passed and no job it planned failed or was cancelled", () => {
+test("one tools check reports on every run: it passes when the plan passed and every job it planned passed, and fails when a planned job was skipped by a failure before it", () => {
   const result = workflow.jobs.result!;
   assert.equal(result.name, "tools");
   assert.equal(result.if, "always()");
   assert.deepEqual([result.needs].flat().sort(), ["plan", "tag", "checksums", ...Object.keys(familyJobs)].sort());
   const run = result.steps!.at(-1)!.run!;
-  const passes = (plan: string, results: string) => spawnSync("bash", ["--norc", "--noprofile", "-e", "-c", run], { env: { ...process.env, PLAN: plan, RESULTS: results } }).status === 0;
-  if (process.platform === "win32") return;
-  assert.equal(passes("success", "success skipped skipped success"), true, "a family the plan left out is skipped");
-  assert.equal(passes("success", "skipped skipped skipped"), true, "no family built");
-  assert.equal(passes("success", "success failure skipped"), false);
-  assert.equal(passes("success", "success cancelled"), false);
-  assert.equal(passes("failure", "skipped"), false);
+  const script = /node -e '([\s\S]*)'\s*$/.exec(run)?.[1];
+  assert.ok(script, run);
+  const passes = (plan: string, jobs: string[], every: boolean, results: Record<string, string>) => {
+    const needs: Record<string, { result: string; outputs?: Record<string, string> }> = { plan: { result: plan, outputs: { jobs: JSON.stringify(jobs), every: String(every) } } };
+    for (const name of ["tag", ...Object.keys(familyJobs), "checksums"]) needs[name] = { result: results[name] ?? "skipped" };
+    return spawnSync(process.execPath, ["-e", script!], { env: { ...process.env, NEEDS: JSON.stringify(needs) }, stdio: "ignore" }).status === 0;
+  };
+  assert.equal(passes("success", ["tla"], false, { tag: "success", tla: "success" }), true, "the planned family and the tag passed, the rest skipped");
+  assert.equal(passes("success", [], false, {}), true, "no family planned");
+  const every = Object.keys(familyJobs);
+  assert.equal(passes("success", every, true, Object.fromEntries([...every, "tag", "checksums"].map(name => [name, "success"]))), true, "every family on every platform, checksummed");
+  assert.equal(passes("success", every, true, Object.fromEntries([...every, "tag"].map(name => [name, "success"]))), false, "checksums skipped on a run that builds everything");
+  assert.equal(passes("success", ["pal", "fstar", "verus"], false, { tag: "success", fstar: "success", verus: "success" }), false, "pal planned but skipped");
+  assert.equal(passes("success", ["tla"], false, { tag: "failure" }), false, "the tag failed, so tla was skipped");
+  assert.equal(passes("success", ["tla"], false, { tag: "success", tla: "cancelled" }), false);
+  assert.equal(passes("success", ["tla"], false, { tag: "success", tla: "success", lean: "failure" }), false, "a job the plan left out failed");
+  assert.equal(passes("failure", [], false, {}), false, "the plan failed");
 });
 
 /** The tools each family's build makes, as scripts/tools/inventory.mjs names them. */
