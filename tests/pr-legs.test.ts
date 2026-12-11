@@ -44,6 +44,15 @@ test("a changed TypeScript or JavaScript file that may declare globally, at the 
     assert.equal(mayDeclareGlobally("src/a.ts", text), true, text);
   }
   assert.equal(mayDeclareGlobally("src/a.ts", module), false);
+  // When the text can't tell, it says global: an import only as an expression, a line import starts inside a literal or
+  // a comment, a triple-slash directive mid-line, a module named by a string without declare, or JavaScript that may
+  // not parse.
+  for (const [path, text] of [["src/a.ts", "const m = await import(\"./x.ts\");\n"], ["src/a.ts", "console.log(import.meta.url);\n"], ["src/a.ts", "const t = `\nimport x from \"y\";\n`;\n"], ["src/a.ts", "/*\nexport const x = 1;\n*/\n"], ["src/a.ts", "export const a = 1; /// <reference lib=\"dom\" />\n"], ["src/a.d.ts", "export {};\nmodule \"x\" {}\n"], ["src/a.js", "export const a = ;\n"]] as const) {
+    assert.equal(mayDeclareGlobally(path, text), true, text);
+  }
+  for (const text of ["import x from \"./x.ts\";\nexport default x;\n", "import { a } from \"./a.ts\";\n", "import * as a from \"./a.ts\";\n", "import \"./side.ts\";\nexport {};\n", "import type { T } from \"./t.ts\";\nexport type U = T;\n", "import a, { b } from \"./a.ts\";\n"]) {
+    assert.equal(mayDeclareGlobally("src/a.ts", text), false, text);
+  }
   assert.equal(mayDeclareGlobally("src/a.mjs", "import x from \"./x.mjs\";\nexport default x;\n"), false);
   const marked = markGlobal([...edit("src/now.ts", "src/was.ts", "README.md"), { path: "src/gone.ts", deleted: true }], path => (path === "src/now.ts" ? "const a = 1;\n" : module), path => (path === "src/was.ts" || path === "src/gone.ts" ? "declare global {}\n" : undefined));
   assert.deepEqual(marked.map(change => [change.path, change.global]), [["src/now.ts", true], ["src/was.ts", true], ["README.md", undefined], ["src/gone.ts", true]]);

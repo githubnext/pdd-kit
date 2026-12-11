@@ -38,15 +38,27 @@ export function changedLines(diff: string): string[] {
 }
 
 /**
+ * `text` with its comments taken out and each string and template literal's contents emptied, so a word inside one
+ * reads as nothing: a line `import` starts only inside a literal is no import.
+ */
+function codeOnly(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|`(?:\\[\s\S]|[^`\\])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, match => (match.startsWith("/") ? (match.startsWith("//") ? "" : match.replace(/[^\n]/g, "")) : `${match[0]}${match[0]}`));
+}
+
+/** A static import or export statement at a line's start: what makes a file a module, never `import(…)` or `import.meta`. */
+const staticImportOrExport = /^\s*(?:import\s*(?:type\s+)?(?:[\w$]+\s*(?:,|from\b)|\{|\*|["'])|export\b)/m;
+
+/**
  * Whether a TypeScript or JavaScript file's text may declare what every file of its project sees, as lsc reads it with
- * every unit: it has no import or export, so it's a script; it holds a triple-slash directive, a global augmentation,
- * an ambient module or a namespace export; or, for TypeScript, Node can't strip its types, so it may not parse. Read
- * from the text alone, it says yes wherever unit-shards.ts's compiler-read `declaresGlobally` could.
+ * every unit: no static import or export outside its comments and literals, so it's a script; `///` then `<` anywhere,
+ * for the directives TypeScript reads; a global augmentation, a module named by a string, with `declare` or without, or
+ * a namespace export; or Node can't strip its types, so it may not parse. Read from the text alone, it answers yes
+ * whenever it can't tell, and wherever unit-shards.ts's compiler-read `declaresGlobally` could.
  */
 export function mayDeclareGlobally(path: string, text: string): boolean {
-  if (!/^\s*(?:import|export)\b/m.test(text)) return true;
-  if (/^\s*\/\/\/\s*</m.test(text) || /\bdeclare\s+global\b/.test(text) || /\bdeclare\s+module\s*["'`]/.test(text) || /\bexport\s+as\s+namespace\b/.test(text)) return true;
-  if (!/\.[cm]?tsx?$/.test(path)) return false;
+  const code = codeOnly(text);
+  if (!staticImportOrExport.test(code)) return true;
+  if (/\/\/\/\s*</.test(text) || /\bdeclare\s+global\b/.test(code) || /\bmodule\s*(?:""|''|``)\s*\{/.test(code) || /\bexport\s+as\s+namespace\b/.test(code)) return true;
   try {
     stripTypeScriptTypes(text);
     return false;
