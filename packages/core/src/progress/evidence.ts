@@ -65,13 +65,17 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     const tool = proofToolOf(backend);
     return { command: `pdd-kit tool ${backend} ${tool}`, receipt: await readReceipt(root, backend, tool) };
   }));
-  const passing = runs.flatMap(({ receipt }) => receipt !== undefined && receipt.exitCode === 0 && receipt.worktree === now ? receipt.targets : []);
+  // Every backend's passing runs on the files as they are now, each set of targets' last run, cover the plan's files together.
+  const passing = runs.flatMap(({ receipt }) => (receipt?.runs ?? []).flatMap(run => run.exitCode === 0 && run.worktree === now ? run.targets : []));
   const proved = await provedFiles(root, plan.slug, signal);
   const uncovered = "files" in proved ? proved.files.filter(file => !passing.some(target => covers(target.path, target.folder, target.folder ? "" : stemOf(target.path), file))) : [];
   for (const { command, receipt } of runs) {
-    const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, receipt?.worktree === now, "files" in proved && uncovered.length === 0);
+    // A backend shows a pass when any of its runs passed, on the files as they are when one of those did; else its latest run failed.
+    const recorded = receipt?.runs ?? [];
+    const passed = recorded.filter(run => run.exitCode === 0);
+    const problem = receiptProblem(recorded.length > 0, passed.length > 0 ? 0 : recorded[0]?.exitCode ?? 0, passed.some(run => run.worktree === now), "files" in proved && uncovered.length === 0);
     if (problem === "none") return `no run of ${command} is recorded for this project: run it, and record proved once it passes`;
-    if (problem === "failed") return `the last run of ${command} failed (exit ${receipt!.exitCode}): fix what it named and run it again`;
+    if (problem === "failed") return `the last run of ${command} failed (exit ${recorded[0]!.exitCode}): fix what it named and run it again`;
     if (problem === "stale") return `the project's files changed since ${command} last passed: run it again, and record proved once it passes`;
     if (problem === "uncovered") return "refused" in proved ? proved.refused : `proved needs a passing run of ${runs.map(run => run.command).join(" or ")} covering: ${uncovered.join(", ")}`;
   }
@@ -91,11 +95,12 @@ async function shippedRefusal(root: string, plan: PlanProgress | undefined): Pro
 
 /** Why the backend isn't shown to be set up: its ready check hasn't passed through pdd-kit. */
 async function setUpRefusal(root: string, backend: string): Promise<string | undefined> {
-  const receipt = await readReceipt(root, backend, "ready");
-  // A ready check is about the tools, not the project's files, so any files it ran on count.
-  const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, true, true);
+  // A ready check is given no targets, so its receipt keeps its last run; it is about the tools, not the project's files,
+  // so any files it ran on count.
+  const last = (await readReceipt(root, backend, "ready"))?.runs[0];
+  const problem = receiptProblem(last !== undefined, last?.exitCode ?? 0, true, true);
   if (problem === "none") return `no ready check of ${backend} is recorded for this project: run pdd-kit tool ${backend} ready, and record setup.ready once it passes`;
-  if (problem === "failed") return `${backend}'s last ready check failed (exit ${receipt!.exitCode}): run the install steps pdd-kit tool ${backend} knowledge prints, then pdd-kit tool ${backend} ready again`;
+  if (problem === "failed") return `${backend}'s last ready check failed (exit ${last!.exitCode}): run the install steps pdd-kit tool ${backend} knowledge prints, then pdd-kit tool ${backend} ready again`;
   return undefined;
 }
 

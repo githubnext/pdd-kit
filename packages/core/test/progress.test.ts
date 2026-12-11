@@ -218,10 +218,10 @@ test("a failed run's receipt records no fingerprint of the files, so passing it 
   await seed(root, planAt("refunds", "prove.repair"));
   assert.ok(await issueReceipt(root, "verus", "trust", 1));
   const file = join(root, ".pdd-kit", "state", "receipts", "verus-trust.json");
-  const receipt = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-  assert.equal(receipt.exitCode, 1);
-  assert.equal(receipt.worktree, undefined, "a failed run records no fingerprint");
-  await writeFile(file, JSON.stringify({ ...receipt, exitCode: 0 }));
+  const receipt = JSON.parse(await readFile(file, "utf8")) as { runs: Record<string, unknown>[] };
+  assert.equal(receipt.runs[0]!.exitCode, 1);
+  assert.equal(receipt.runs[0]!.worktree, undefined, "a failed run records no fingerprint");
+  await writeFile(file, JSON.stringify({ ...receipt, runs: [{ ...receipt.runs[0], exitCode: 0 }] }));
   const passedOff = await progress(root, "record", "refunds", "proved");
   assert.equal(passedOff.code, 1, passedOff.out);
   assert.match(passedOff.err, /the project's files changed since pdd-kit tool verus trust last passed/);
@@ -258,6 +258,25 @@ test("a TLC run's receipt doesn't record TLC's verdict, so it shows no plan prov
   const refused = await progress(root, "record", "refunds", "proved");
   assert.equal(refused.code, 1, refused.out);
   assert.match(refused.err, /TLC runs aren't recorded with their result yet/);
+});
+
+test("proved takes the passing runs of each set of targets together, and a later run of the same targets replaces the earlier", native, async t => {
+  const root = await project(t, true);
+  for (const crate of ["a", "b"]) {
+    await mkdir(join(root, "crates", crate, "src"), { recursive: true });
+    await writeFile(join(root, "crates", crate, "src", "lib.rs"), `fn ${crate}() {}\n`);
+  }
+  await planLinking(root, "refunds", ["crates/a/src/lib.rs", "crates/b/src/lib.rs"]);
+  await seed(root, planAt("refunds", "prove.repair"));
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "crates/a", folder: true }]));
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "crates/b", folder: true }]));
+  assert.ok(await issueReceipt(root, "verus", "trust", 1, [{ path: "crates/b", folder: true }]));
+  const refused = await progress(root, "record", "refunds", "proved");
+  assert.equal(refused.code, 1, refused.out);
+  assert.equal(refused.err, "proved wasn't recorded: proved needs a passing run of pdd-kit tool verus trust covering: crates/b/src/lib.rs.\n");
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "crates/b", folder: true }]));
+  const proved = await progress(root, "record", "refunds", "proved");
+  assert.equal(proved.code, 0, proved.err);
 });
 
 test("proved needs a plan whose formal specs link the files it proves", native, async t => {
