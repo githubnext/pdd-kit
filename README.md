@@ -63,7 +63,7 @@ Once the proof passes, two adversaries, separate agents on other model families,
 
 ### Ship it, and report honestly
 
-`pdd-ship` wires the proof into your build and GitHub Actions CI, so a change that breaks a proof fails CI before it merges.
+Proofs run in Continuous Integration (CI)
 
 <p align="center">
   <picture>
