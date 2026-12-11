@@ -10228,7 +10228,11 @@ function cutShort(result) {
     const errorLines = lines.filter(isErrorLine).length;
     // The runner keeps only so much output: a count of refusals read from part of it says nothing.
     const truncated = result.stdout_truncated === true || result.stderr_truncated === true;
-    switch (runCut(result.error === undefined, result.timed_out, result.exit_code === null, truncated, result.exit_code ?? -1, closings, errorLines)) {
+    const exitCode = result.exit_code ?? -1;
+    // An exit status is a whole number; one that isn't, which no process gives, is read as no exit 0.
+    if (!Number.isSafeInteger(exitCode))
+        return cutShort({ ...result, exit_code: -1 });
+    switch (runCut(result.error === undefined, result.timed_out, result.exit_code === null, truncated, exitCode, closings, errorLines)) {
         case 0: return undefined;
         case 1: return `it couldn't be run: ${result.error}`;
         case 2: return "it was stopped at its deadline before it ran to its end";
