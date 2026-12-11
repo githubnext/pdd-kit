@@ -16,7 +16,6 @@
  */
 
 import { readVirEscapes, readVirForm, readVirPathParts, readVirSegment, type VirFormScan } from "./vir-rules.ts";
-import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 export type VirNode = { t: "atom"; s: string } | { t: "str"; s: string } | { t: "list"; i: VirNode[] };
 
@@ -147,10 +146,10 @@ export type VirPath = { krate: string; segments: VirSegment[] };
  */
 export function readVirPath(text: string): VirPath {
   const parts = readVirPathParts(text);
-  if (!parts.crate) throw new VirLogError(`a path that names no crate: ${printedPath(text)}`);
+  if (!parts.crate) throw new VirLogError(`a path that names no crate: ${text}`);
   const segments = parts.segments.map((segment): VirSegment => {
     const read = readVirSegment(segment);
-    if (read.kind === "bad") throw new VirLogError(`a path segment the pinned Verus never writes, ${JSON.stringify(segment)}, in ${printedPath(text)}`);
+    if (read.kind === "bad") throw new VirLogError(`a path segment the pinned Verus never writes, ${JSON.stringify(segment)}, in ${text}`);
     if (read.kind === "unnamed") return { namespace: undefined, text: read.name, foreign: read.foreign };
     return { namespace: read.type ? "type" : "value", name: read.name, disambiguator: read.digits === "" ? 0 : Number(read.digits) };
   });
@@ -327,21 +326,21 @@ function inferredResolution(assume: Extract<VirNode, { t: "list" }>, span: strin
  * and after `:owning_module`, `:def_path` (an `impl Trait`'s type, `(Typ Opaque :def_path app::f::opaque%0 …)`),
  * `:trait_path` and `:impl_path`.
  */
-function pathAtoms(node: VirNode, found: Set<string>): void {
+function pathAtoms(node: VirNode, found: Set<VirPathText>): void {
   if (!isList(node)) return;
   const [head, second, third] = node.i;
-  if (((isAtom(head, "Fun") && isAtom(second, ":path")) || (isAtom(head, "Dt") && isAtom(second, "Path"))) && isAtom(third)) found.add(third.s);
+  if (((isAtom(head, "Fun") && isAtom(second, ":path")) || (isAtom(head, "Dt") && isAtom(second, "Path"))) && isAtom(third)) found.add(third.s as VirPathText);
   for (let at = 0; at < node.i.length; at++) {
     const item = node.i[at]!;
-    if ([":owning_module", ":def_path", ":trait_path", ":impl_path"].some(key => isAtom(node.i[at - 1], key)) && isAtom(item) && item.s !== "None") found.add(item.s);
+    if ([":owning_module", ":def_path", ":trait_path", ":impl_path"].some(key => isAtom(node.i[at - 1], key)) && isAtom(item) && item.s !== "None") found.add(item.s as VirPathText);
     pathAtoms(item, found);
   }
 }
 
 /** Fails, naming it, on a path of `forms` the reader names items by that isn't written as the pinned Verus writes one ({@link readVirPath}). */
 function checkPaths(form: VirNode): void {
-  const found = new Set<string>();
-  if (isList(form) && ["trait", "trait_impl", "external_type", "module_id", "group_id"].some(head => isAtom(form.i[0], head))) for (const item of form.i.slice(1)) if (isAtom(item)) found.add(item.s);
+  const found = new Set<VirPathText>();
+  if (isList(form) && ["trait", "trait_impl", "external_type", "module_id", "group_id"].some(head => isAtom(form.i[0], head))) for (const item of form.i.slice(1)) if (isAtom(item)) found.add(item.s as VirPathText);
   pathAtoms(form, found);
   for (const path of found) readVirPath(path);
 }

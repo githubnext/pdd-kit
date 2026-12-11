@@ -401,6 +401,10 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
       "}",
       "const keyOf = (root: string) => `${join(root, \"key\")}\\0`;",
       "const outsideAt = (name: string, top: string) => `${printedPath(name)} is outside the project at ${top}`;",
+      // None: an item's path from Verus's log, which its own type tells apart from a path a project chose.
+      "type VirPathText = string & { readonly brand: \"VirPathText\" };",
+      "const readItem = (text: string) => { if (!text.includes(\"::\")) throw new Error(`a path that names no crate: ${text}`); };",
+      "export function checkItems(found: Set<VirPathText>) { for (const path of found) readItem(path); }",
       "export function report(root: string, file: string, lines: string[], problems: string[], source: { path: string }) {",
       // Seven hits: an error, a console line, two lines pushed onto lists a person reads, a refusal's and an error's property, and an account line found by its tag.
       "  if (!file) throw new Error(`can't read ${file}`);",

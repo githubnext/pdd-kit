@@ -3673,7 +3673,6 @@ return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstCo
 // vir.ts
 const module_backends_verus_vir = (() => {
 const { readVirEscapes, readVirForm, readVirPathParts, readVirSegment } = module_backends_verus_vir_rules;
-const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Reader for the VIR log Verus writes with `--log vir`, `crate.vir` in the log directory: the crate Verus verifies, as
  * Verus itself elaborated it, after macro expansion and name resolution, merged with the crates it imports, pruned,
@@ -3806,11 +3805,11 @@ function parseSpan(span) {
 function readVirPath(text) {
     const parts = readVirPathParts(text);
     if (!parts.crate)
-        throw new VirLogError(`a path that names no crate: ${printedPath(text)}`);
+        throw new VirLogError(`a path that names no crate: ${text}`);
     const segments = parts.segments.map((segment) => {
         const read = readVirSegment(segment);
         if (read.kind === "bad")
-            throw new VirLogError(`a path segment the pinned Verus never writes, ${JSON.stringify(segment)}, in ${printedPath(text)}`);
+            throw new VirLogError(`a path segment the pinned Verus never writes, ${JSON.stringify(segment)}, in ${text}`);
         if (read.kind === "unnamed")
             return { namespace: undefined, text: read.name, foreign: read.foreign };
         return { namespace: read.type ? "type" : "value", name: read.name, disambiguator: read.digits === "" ? 0 : Number(read.digits) };
