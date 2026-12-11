@@ -15,7 +15,7 @@ export function withObligation(fact: TrustFact, ledger: Ledger, unknown: string)
   //@ ensures ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals
   //@ ensures !ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals.concat([unknown])
   //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
-  const refusals = ledger.sources.includes(fact.source) ? ledger.refusals : ledger.refusals.concat([unknown]);
+  const refusals = !ledger.sources.includes(fact.source) ? ledger.refusals.concat([unknown]) : ledger.refusals;
   return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations.concat([fact]), evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
 }
 
@@ -37,8 +37,10 @@ export function withSource(name: string, ledger: Ledger): Ledger {
   //@ ensures \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
   // Note: a ledger whose sources are each recorded once keeps them so.
   //@ ensures forall(i: nat, forall(j: nat, i < j && j < ledger.sources.length ==> ledger.sources[i] !== ledger.sources[j])) ==> forall(i: nat, forall(j: nat, i < j && j < \result.sources.length ==> \result.sources[i] !== \result.sources[j]))
-  if (ledger.sources.includes(name)) return ledger;
-  return { sources: ledger.sources.concat([name]), empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+  if (!ledger.sources.includes(name)) {
+    return { sources: ledger.sources.concat([name]), empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+  }
+  return ledger;
 }
 
 /**
@@ -51,7 +53,7 @@ export function withNothingToCheck(name: string, ledger: Ledger, unknown: string
   //@ ensures ledger.sources.includes(name) ==> \result.refusals === ledger.refusals
   //@ ensures !ledger.sources.includes(name) ==> \result.refusals === ledger.refusals.concat([unknown])
   //@ ensures \result.sources === ledger.sources && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
-  const refusals = ledger.sources.includes(name) ? ledger.refusals : ledger.refusals.concat([unknown]);
+  const refusals = !ledger.sources.includes(name) ? ledger.refusals.concat([unknown]) : ledger.refusals;
   return { sources: ledger.sources, empty: ledger.empty.concat([name]), obligations: ledger.obligations, evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
 }
 

@@ -23,7 +23,7 @@ deriving Repr, Inhabited, DecidableEq
 namespace Pure
 
 def withObligation (fact : TrustFact) (ledger : Ledger) (unknown : String) : Ledger :=
-  let refusals := if ledger.sources.contains fact.source then ledger.refusals else ledger.refusals ++ #[unknown]
+  let refusals := if ¬(ledger.sources.contains fact.source) then ledger.refusals ++ #[unknown] else ledger.refusals
   { sources := ledger.sources, empty := ledger.empty, obligations := ledger.obligations ++ #[fact], evidence := ledger.evidence, refusals := refusals, unread := ledger.unread, incomplete := ledger.incomplete }
 
 def withEvidence (fact : TrustFact) (ledger : Ledger) : Ledger :=
@@ -31,13 +31,13 @@ def withEvidence (fact : TrustFact) (ledger : Ledger) : Ledger :=
   { sources := ledger.sources, empty := ledger.empty, obligations := ledger.obligations, evidence := ledger.evidence ++ #[recorded], refusals := ledger.refusals, unread := ledger.unread, incomplete := ledger.incomplete }
 
 def withSource (name : String) (ledger : Ledger) : Ledger :=
-  if ledger.sources.contains name then
-    ledger
-  else
+  if ¬(ledger.sources.contains name) then
     { sources := ledger.sources ++ #[name], empty := ledger.empty, obligations := ledger.obligations, evidence := ledger.evidence, refusals := ledger.refusals, unread := ledger.unread, incomplete := ledger.incomplete }
+  else
+    ledger
 
 def withNothingToCheck (name : String) (ledger : Ledger) (unknown : String) : Ledger :=
-  let refusals := if ledger.sources.contains name then ledger.refusals else ledger.refusals ++ #[unknown]
+  let refusals := if ¬(ledger.sources.contains name) then ledger.refusals ++ #[unknown] else ledger.refusals
   { sources := ledger.sources, empty := ledger.empty ++ #[name], obligations := ledger.obligations, evidence := ledger.evidence, refusals := refusals, unread := ledger.unread, incomplete := ledger.incomplete }
 
 def withRefusal (line : String) (ledger : Ledger) : Ledger :=
