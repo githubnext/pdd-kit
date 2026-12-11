@@ -112,7 +112,7 @@ Outside what a report claims, such as how fast the code runs, or behavior that n
 
 ## Reviewers and adversaries
 
-Separate agents, on other AI model families than your agent's. Two reviewers check the [spec](#spec). When both approve it and the plan check passes, the agent sets the [plan](#plan) to `ready to prove`. Then you approve the plan. Two adversaries try to break the proof after it passes. Your agent starts them as sub-agents or in separate sessions, or asks you to start one.
+Separate agents, on other AI model families than your agent's. Two reviewers check the [spec](#spec). When both approve it and the plan check passes, the agent sets the [plan](#plan) to `ready to prove`. Then you approve the plan. After the proof passes, two adversaries try to break the spec and the proof. They look for a vacuous spec that every output meets, requirements that contradict each other, and inputs where the code and the spec disagree. Your agent starts them as sub-agents or in separate sessions, or asks you to start one.
 
 ## `PDD_KIT_DIR`
 

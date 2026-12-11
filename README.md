@@ -50,14 +50,22 @@ PDD Kit proves code in [supported languages](#supported-languages) directly [in 
   </picture>
 </p>
 
-### Act on what fails
+### Security testing
 
-Once the proof passes, two adversaries, separate agents on other model families, try to break it. They report a failing test or counterexample, and your agent fixes the code or the proof, never the spec. The proof stands when both fail to break it in the same round. Your agent starts them as sub-agents or in separate sessions, or asks you to start one. Without them, the report says that nobody attacked the proof.
+Once the proof passes, PDD Kit runs attacker-style tests on the spec and the proof, so your agent fixes inconsistencies before real adversaries find them. Two [adversaries](docs/reference/glossary.md#reviewers-and-adversaries), separate agents on other model families, try to break the spec, not just the proof. They look for:
+
+- A vacuous spec: one that every output meets, so the proof promises nothing.
+- Requirements that contradict each other.
+- An input where the code and the spec disagree.
+- A call outside the proof that the plan doesn't list as [trusted](docs/reference/glossary.md#trusted).
+- Attacks such as overflow, exhaustion or injection.
+
+Each adversary reports a failing test or counterexample. Your agent fixes the code or the proof. When the spec itself is wrong, your agent brings a revised spec back to you to approve, and never weakens it on its own. The proof stands when both adversaries fail to break it in the same round. Your agent starts them as sub-agents or in separate sessions, or asks you to start one. Without them, the report says that nobody attacked the proof.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-fail-dark.webp" />
-    <img src=".github/assets/feature-fail-light.webp" alt="A timeline of four steps. Proof passed, round 1: the proof checker ran and passed. An adversary from another model family: Counterexample: the proof trusts that the clock never goes back. When it does, evict removes the newest entry, marked found one. Your agent: Fixed the code: entries are ordered by an insertion counter, not the clock. The spec stays put, marked prove again. Round 2, both adversaries: Neither could break it, so the proof stands, marked stands. Caption: Whatever breaks goes back to your agent. It fixes the code or the proof, never the spec. The proof stands when both adversaries fail in the same round." width="600" />
+    <img src=".github/assets/feature-fail-light.webp" alt="A timeline of six steps. Proof passed, round 1: the proof checker ran and passed. Adversary A, from another model family: Vacuous spec: every output meets evict's ensures, so the proof promises nothing, marked spec broken. lavaman131, you: Approved the stronger spec your agent brought back: evict removes the oldest entry, marked approved. Adversary B, round 2: Counterexample: when the clock goes back, evict removes the newest entry, marked bug found. Your agent: Fixed the code: entries are ordered by an insertion counter, not the clock, marked prove again. Round 3, both adversaries: Neither could break the spec or the proof, so it stands, marked stands. Caption: Security testing attacks the spec, not just the proof. Your agent fixes the code or the proof. A spec fix comes back to you to approve." width="600" />
   </picture>
 </p>
 
@@ -206,7 +214,8 @@ flowchart LR
     route -- "several units or<br/>unclear intent" --> plan["pdd-plan<br/>spec, SPOTs,<br/>2 reviewers"]
     plan -- "findings" --> plan
     plan -- "you approve the plan" --> prove["pdd-prove<br/>proof, 2 adversaries"]
-    prove -- "break found" --> prove
+    prove -- "code or proof<br/>broken" --> prove
+    prove -- "spec broken" --> plan
     prove --> ship["pdd-ship<br/>build and CI gate"]
     inline --> report["Report<br/>proven · tested<br/>trusted · not applicable"]
     ship --> report
@@ -237,7 +246,7 @@ The check runs the backend's checker on the spec, and then mutation-tests it. A 
 <details>
 <summary>Proving, step by step</summary>
 
-`pdd-prove` proves the code against the approved spec. Then two adversaries try to break it:
+`pdd-prove` proves the code against the approved spec. Then two adversaries try to break the spec and the proof:
 
 ```mermaid
 flowchart LR
@@ -247,8 +256,10 @@ flowchart LR
         advB["Adversary B"]
     end
     adv --> gate{"Neither breaks it<br/>in the same round?"}
-    gate -- "break found" --> repair["Fix the code or the proof,<br/>never weaken the spec"]
+    gate -- "code or proof broken" --> repair["Fix the code<br/>or the proof"]
     repair --> adv
+    gate -- "spec broken" --> respec["Revise the spec for you<br/>to approve, never weaken it"]
+    respec --> prove
     gate -- "yes" --> wire["Wire the proof into<br/>build and CI"]
 ```
 
