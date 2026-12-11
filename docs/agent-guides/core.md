@@ -108,7 +108,7 @@ To move a proof tool to a new release, follow these steps:
 
    Replace `VERSION` with the new `lscPin.version`. Copy the `package-lock.json` that this writes to `src/backends/lemmascript/lsc-lock.json`, and set `lscLock.sha256` to its SHA-256. Then run `node bin/pdd-kit.mjs tool lemmascript trust-gate`, which copies the lockfile to `.github/pdd-kit/lemmascript-lock.json`, where CI installs `lsc` from.
 
-1. Open the pull request. A pin change runs the `tools` workflow. It builds the tool from the new pin on every platform and smoke-tests it there.
+1. Open the pull request. A pin change runs the `tools` workflow. It builds, on every platform, each family whose scripts read the pin, and smoke-tests it there.
 
 A skill never names the version, so no skill changes.
 
