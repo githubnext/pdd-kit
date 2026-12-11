@@ -9,7 +9,7 @@
 export const lines = (...source: string[]) => `${source.join("\n")}\n`;
 
 /** A value handed to a function: a JavaScript value, or one Lean writes differently. */
-export type Value = number | string | boolean | undefined | Value[] | { readonly [field: string]: Value } | Some | Variant;
+export type Value = number | bigint | string | boolean | undefined | Value[] | { readonly [field: string]: Value } | Some | Variant;
 /** An optional parameter's value: `some v` in Lean, `v` in JavaScript. */
 export type Some = { readonly some: Value };
 /** A string-literal union's member: `Type.member` in Lean, the string in JavaScript. */
@@ -192,6 +192,38 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(a: number): number {", "  return -(-a);", "}"), "unary"],
         ],
     },
+    "bigint-literal": {
+        admits: [lines("export function f(): bigint {", "  return 18446744073709551617n;", "}")],
+        refuses: [
+            [lines("export function f(): bigint {", "  return 0x10n;", "}"), "bigint-literal"],
+            [lines("export function f(): bigint {", "  return 1_000n;", "}"), "bigint-literal"],
+        ],
+    },
+    "bigint-arithmetic": {
+        admits: [lines("export function f(a: bigint, b: bigint): bigint {", "  return (a + b) * 3n - a / 2n + b % -7n;", "}")],
+        refuses: [
+            [lines("export function f(a: bigint, b: bigint): bigint {", "  return a / b;", "}"), "bigint-arithmetic"],
+            [lines("export function f(a: bigint): bigint {", "  return a % 0n;", "}"), "bigint-arithmetic"],
+            [lines("export function f(): bigint {", "  const d = 0n - 3n;", "  return d;", "}"), "bigint-arithmetic"],
+            [lines("export function f(a: bigint): bigint {", "  return a ** 2n;", "}"), "BinaryExpression"],
+            [lines("export function f(a: bigint, b: bigint): bigint {", "  return a & b;", "}"), "BinaryExpression"],
+            [lines("export function f(a: bigint, x: number): bigint {", "  return a + BigInt(x);", "}"), "call"],
+            [lines("export function f(a: bigint): number {", "  return Number(a) + 1;", "}"), "call"],
+        ],
+    },
+    "bigint-comparison": {
+        admits: [lines("export function f(a: bigint, b: bigint): boolean {", "  return a < b || a === 18446744073709551617n || b >= -3n;", "}")],
+        refuses: [[lines("export function f(a: bigint, x: number): boolean {", "  return a < x;", "}"), "bigint-comparison"]],
+    },
+    "bigint-negation": {
+        admits: [lines("export function f(a: bigint): bigint {", "  return -a + -5n;", "}")],
+        refuses: [
+            [lines("function g(a: bigint): bigint {", "  return a;", "}", "export function f(a: bigint): bigint {", "  return g(-a);", "}"), "bigint-negation"],
+            [lines("export function f(a: bigint, b: bigint): bigint {", "  return -(a - b);", "}"), "bigint-negation"],
+            [lines("export function f(a: bigint, b: bigint, p: boolean): bigint {", "  return -(p ? a : b);", "}"), "bigint-negation"],
+            [lines("export function f(a: bigint): bigint {", "  return -(-2n) + a;", "}"), "bigint-negation"],
+        ],
+    },
     "conditional": {
         admits: [lines("export function f(x: number): number {", "  return x > 0 ? x : 0;", "}")],
         refuses: [[lines("export function f(s: string): number {", "  return s ? 1 : 0;", "}"), "conditional"]],
@@ -223,6 +255,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
     },
     "element-read": {
         admits: [
+            // A function type's parameter named like a value binding binds nothing: input is the number[] parameter.
+            lines("export function f(unused: (input: number) => number, input: number[], i: number): number {", "  //@ requires 0 <= i && i < input.length", "  return input[i]!;", "}"),
             lines("export function f(xs: number[], i: number): number {", "  //@ requires 0 <= i && i < xs.length", "  return xs[i]!;", "}"),
             lines("export function f(xs: string[]): boolean {", "  return xs[0] === \"tool\";", "}"),
             lines("export function f(ok: boolean[]): boolean {", "  return !ok[3];", "}"),
@@ -231,6 +265,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
                 "export function f(n: number): number {", "  const xs = [1, 2, 3];", "  const k = within(n);", "  return xs[k]!;", "}"),
         ],
         refuses: [
+            // The other way round: a function type's parameter of an array type doesn't make a record's length a length.
+            [lines("export interface R {", "  length: number;", "}", "export function f(unused: (r: number[]) => number, xs: number[], r: R): number {", "  //@ requires r.length < xs.length", "  return xs[r.length]!;", "}"), "element-read"],
             [lines("export function f(xs: number[]): number {", "  //@ requires xs.length === 0", "  //@ ensures \\result === 0", "  return xs[3]!;", "}"), "element-read"],
             [lines("export function f(xs: string[]): boolean {", "  return xs[0] === \"\";", "}"), "element-read"],
             [lines("export function f(s: string): string {", "  return s[0]!;", "}"), "element-read"],
@@ -248,6 +284,8 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(xs: number[], i: number): number {", "  const k = i;", "  //@ requires 0 <= k && k < xs.length", "  return xs[k]!;", "}"), "element-read"],
             // A requires written inside a template is text, not a clause.
             [lines("export function f(xs: number[], i: number): number {", "  const note = `", "//@ requires 0 <= i && i < xs.length", "`;", "  return note.length + xs[i]!;", "}"), "element-read"],
+            // A record's field named length is a number like any other: it may be negative, so it bounds no index.
+            [lines("export interface R {", "  length: number;", "}", "export function f(xs: number[], r: R): number {", "  //@ requires r.length < xs.length", "  return xs[r.length]!;", "}"), "element-read"],
             // Lean's default of a string-literal union is its first member, which a comparison doesn't tell apart.
             [lines("type K = \"a\" | \"b\";", "export function f(ks: K[], i: number): boolean {", "  //@ type i nat", "  return ks[i] === \"a\";", "}"), "element-read"],
         ],
@@ -417,6 +455,26 @@ export const regressionRows: Record<string, Row> = {
         source: lines("type K = \"a\" | \"b\";", "export function f(ks: K[], i: number): boolean {", "  //@ type i nat", "  return ks[i] === \"a\";", "}"),
         call: ["f", [[], 5]], atPin: "diverges", refusedBy: "element-read",
     },
+    "a negated bigint difference": {
+        source: lines("export function f(a: bigint, b: bigint): bigint {", "  return -(a - b);", "}"),
+        call: ["f", [1n, 3n]], atPin: "diverges", refusedBy: "bigint-negation",
+    },
+    "a negated bigint sum": {
+        source: lines("export function f(a: bigint, b: bigint): bigint {", "  return -(a + b);", "}"),
+        call: ["f", [1n, 3n]], atPin: "diverges", refusedBy: "bigint-negation",
+    },
+    "a bigint divided by 0n": {
+        source: lines("export function f(a: bigint, b: bigint): bigint {", "  return a / b;", "}"),
+        call: ["f", [7n, 0n]], atPin: "diverges", refusedBy: "bigint-arithmetic",
+    },
+    "a bigint's remainder by 0n": {
+        source: lines("export function f(a: bigint, b: bigint): bigint {", "  return a % b;", "}"),
+        call: ["f", [7n, 0n]], atPin: "diverges", refusedBy: "bigint-arithmetic",
+    },
+    "bigint literals subtracted where nothing makes the Lean an integer": {
+        source: lines("export function f(): boolean {", "  const d = 0n - 3n;", "  return d < 0n;", "}"),
+        call: ["f", []], atPin: "diverges", refusedBy: "bigint-arithmetic",
+    },
     "an array changed through another name": {
         source: lines("function add(xs: number[]): void {", "  xs.push(1);", "}", "export function f(): number {", "  const xs: number[] = [];", "  add(xs);", "  return xs.length;", "}"),
         call: ["f", []], atPin: "diverges", refusedBy: "property", upstream: "midspiral/LemmaScript#461",
@@ -490,12 +548,63 @@ function expressions(seed: number, count: number, kind: "number" | "boolean" | "
     return { source: functions.join("\n"), calls };
 }
 
+/** Bigints as the bigint family's inputs: small ones, negative ones, and ones past 2^53 and 2^64. */
+export const bigints = [0n, 1n, -1n, 2n, -7n, 10n, 255n, -256n, 2n ** 53n + 1n, -(2n ** 53n) - 3n, 2n ** 64n + 5n, -(2n ** 64n) - 7n, 123456789012345678901234567890n, -98765432109876543210n];
+
+/**
+ * `count` programs over bigints, each one function of two bigints and a boolean, half giving a bigint and half a
+ * boolean: + - * of any operands, / and % by literals of either sign (JavaScript's truncate toward zero), negation, and
+ * comparisons, over literals past 2^64; then every input through / and % of either sign, a product past 2^128, and
+ * negations of names, fields, calls and literals.
+ */
+function bigintExpressions(seed: number, count: number) {
+    const g = generator(seed);
+    const literals = ["0n", "1n", "3n", "10n", "9007199254740993n", "18446744073709551621n"];
+    const divisors = ["2n", "3n", "7n", "10n", "-3n", "-10n", "18446744073709551629n"];
+    const big = (depth: number): string => {
+        if (depth === 0) return g.pick(["a", "b", "a", "b", g.pick(literals)]);
+        switch (g.int(0, 6)) {
+            case 0: return `(${big(depth - 1)} + ${big(depth - 1)})`;
+            case 1: return `(${g.pick(["a", "b"])} - ${big(depth - 1)})`;
+            case 2: return `(${big(depth - 1)} * ${big(depth - 1)})`;
+            case 3: return `(${big(depth - 1)} / ${g.pick(divisors)})`;
+            case 4: return `(${big(depth - 1)} % ${g.pick(divisors)})`;
+            case 5: return `(-${g.pick(["a", "b"])})`;
+            default: return `(${test(depth - 1)} ? ${big(depth - 1)} : ${big(depth - 1)})`;
+        }
+    };
+    const test = (depth: number): string => depth === 0 ? g.pick(["p", "(a < b)", "(a === b)"]) : `(${big(depth - 1)} ${g.pick(["<", "<=", ">", ">=", "===", "!=="])} ${big(depth - 1)})`;
+    const functions: string[] = [];
+    const calls: Call[] = [];
+    for (let k = 0; k < count; k++) {
+        const kind = k % 2 ? "boolean" : "bigint";
+        functions.push(lines(`export function g${k}(a: bigint, b: bigint, p: boolean): ${kind} {`, `  return ${kind === "bigint" ? big(g.int(1, 3)) : test(g.int(1, 3))};`, "}"));
+        for (let n = 0; n < 3; n++) calls.push([`g${k}`, [g.pick(bigints), g.pick(bigints), g.next() < 0.5]]);
+    }
+    // And every input through / and % of either sign, a product past 2^128, and negations of a name, a field, a call and
+    // literals wherever an operand goes.
+    functions.push(
+        lines("interface Span { start: bigint; stop: bigint }", "function twice(x: bigint): bigint {", "  return x * 2n;", "}"),
+        lines("export function negations(a: bigint, span: Span): bigint {", "  return -twice(a) - -span.stop * -5n + -span.start;", "}"),
+        lines("export function negativeLiterals(a: bigint): boolean {", "  return -3n < a && a !== -7n && a - -3n > a * -5n;", "}"),
+        lines("export function quotients(a: bigint): bigint {", "  return a / 7n + a / -7n * 1000n;", "}"),
+        lines("export function remainders(a: bigint): bigint {", "  return a % 7n + a % -7n * 1000n;", "}"),
+        lines("export function wide(a: bigint, b: bigint): bigint {", "  return a * b * 18446744073709551621n;", "}"),
+    );
+    for (const [i, a] of bigints.entries()) {
+        const b = bigints[(i + 5) % bigints.length]!;
+        calls.push(["quotients", [a]], ["remainders", [a]], ["wide", [a, b]], ["negations", [a, { start: b, stop: a }]], ["negativeLiterals", [a]]);
+    }
+    return { source: functions.join("\n"), calls };
+}
+
 /** Each family: one file of programs over the entries it backs, and the calls that run them. */
 export const families: Record<string, Family> = {
     "arithmetic": expressions(1, 12, "number"),
     "comparisons": expressions(2, 12, "boolean"),
     "logic": expressions(3, 12, "boolean"),
     "strings": expressions(4, 12, "string"),
+    "bigint": bigintExpressions(5, 16),
     "statements": {
         source: lines(
             "export function sign(x: number): number {", "  if (x > 0) {", "    return 1;", "  } else if (x < 0) {", "    return -1;", "  }", "  return 0;", "}",

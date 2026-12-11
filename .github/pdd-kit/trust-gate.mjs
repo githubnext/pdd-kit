@@ -17,7 +17,7 @@
 // or a mistake in its arguments. --help alone, or right after a backend, prints how to call it and exits 0.
 // pdd-kit trust gate for: lemmascript, verus
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { access, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -1396,6 +1396,10 @@ const module_backends_trust_kit_sites = (() => {
 const { shownPath } = module_workflows_lib_repository_paths;
 const { maskC } = module_backends_trust_kit_c_comments;
 const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
+/** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
+const writtenText = (source) => source.lines.map((line, index) => line + source.ends[index]).join("");
+/** Whether `char` ends a line in `language` once the text is read with \r\n and \r as \n: TypeScript ends one at U+2028 and U+2029 too. */
+const isLineBreak = (char, language) => char === "\n" || (language === "typescript" && (char === "\u2028" || char === "\u2029"));
 /** A C# character literal: one character or escape sequence between quotes. */
 const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
@@ -1407,16 +1411,17 @@ function maskSource(text, language) {
     const comments = [];
     const blank = (from, to, comment = false) => {
         for (let index = from; index < to; index++) {
-            if (out[index] !== "\n")
-                out[index] = " ";
-            if (comment && plain[index] !== "\n")
+            if (isLineBreak(text[index], language))
+                continue;
+            out[index] = " ";
+            if (comment)
                 plain[index] = " ";
         }
     };
     let line = 1;
     const count = (from, to) => {
         for (let index = from; index < to; index++)
-            if (text[index] === "\n")
+            if (isLineBreak(text[index], language))
                 line++;
     };
     let at = 0;
@@ -1424,7 +1429,7 @@ function maskSource(text, language) {
     while (at < text.length) {
         const char = text[at];
         const next = text[at + 1];
-        if (char === "\n") {
+        if (isLineBreak(char, language)) {
             line++;
             at++;
             lineStart = true;
@@ -1438,9 +1443,9 @@ function maskSource(text, language) {
         lineStart = false;
         let end;
         if (char === "/" && next === "/") {
-            end = text.indexOf("\n", at);
-            if (end < 0)
-                end = text.length;
+            end = at;
+            while (end < text.length && !isLineBreak(text[end], language))
+                end++;
             comments.push({ line, text: text.slice(at, end) });
             blank(at, end, true);
         }
@@ -1558,19 +1563,26 @@ function attributeOnlyLines(code) {
 }
 function readSourceText(path, text, language) {
     // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
-    const normalize = (written) => written.replace(/\r\n?/g, "\n");
+    // C# also ends one at U+0085, U+2028 and U+2029, inside a string or a comment alike, so they become line feeds too.
+    // TypeScript ends a line and a line comment at U+2028 and U+2029 but keeps them in a string, so the masking reads
+    // them, keeps them in both masked texts, and the lines split at them.
+    const normalize = (written) => written.replace(language === "csharp" ? /\r\n?|[\u0085\u2028\u2029]/g : /\r\n?/g, "\n");
     const normalized = normalize(text);
+    const lineBreak = language === "typescript" ? /[\n\u2028\u2029]/ : "\n";
     // C is masked as written, since clang reads \n\r after a backslash as one newline; the masks keep every \r and \n
     // where the text has it, so they split into the same lines.
     const masked = language === "c" ? maskSource(text, language) : maskSource(normalized, language);
     const code = language === "c" ? normalize(masked.code) : masked.code;
     const uncommented = language === "c" ? normalize(masked.uncommented) : masked.uncommented;
     const comments = language === "c" ? masked.comments.map(comment => ({ line: comment.line, text: normalize(comment.text) })) : masked.comments;
-    const lines = normalized.split("\n");
-    const codeLines = code.split("\n");
+    // The lines as written, each with its own line end kept beside it, so a copy of the file is the file byte for byte.
+    const parts = text.split(language === "typescript" ? /(\r\n|\r|\n|\u2028|\u2029)/ : language === "csharp" ? /(\r\n|\r|\n|\u0085|\u2028|\u2029)/ : /(\r\n|\r|\n)/);
+    const lines = parts.filter((_, index) => index % 2 === 0);
+    const ends = [...parts.filter((_, index) => index % 2 === 1), ""];
+    const codeLines = code.split(lineBreak);
     const attributeOnly = language === "csharp" ? attributeOnlyLines(code) : new Set();
     const inBlock = lines.map((line, index) => commentOnlyLine(codeLines[index] ?? "", line) || attributeOnly.has(index + 1));
-    return { path, language, lines, code: codeLines, uncommented: uncommented.split("\n"), comments, attributeOnly, inBlock };
+    return { path, language, lines, ends, code: codeLines, uncommented: uncommented.split(lineBreak), comments, attributeOnly, inBlock };
 }
 const isTrusted = (comment) => isTrustedText(comment.text);
 /** The first line of the comments (and, in C#, attribute lines) directly above `line`; a blank line or code ends them. `line` itself when there are none. */
@@ -1646,7 +1658,7 @@ function matchTrusted(sites, sources, owned, root) {
 }
 /** The gate's last line, which the prove command and CI read: `trust account: justified` only when nothing failed. */
 const verdict = (problems) => problems ? `trust account: ${problems} problem(s): read the lines above` : "trust account: justified";
-return { maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted, verdict };
+return { writtenText, maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted, verdict };
 })();
 
 // backends/verus/platform-rules.ts
@@ -3298,6 +3310,29 @@ function execProgramSync(program, args, options = {}) {
 return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
 })();
 
+// leaves-folder.ts
+const module_leaves_folder = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/**
+ * Whether `relativePath`, what `path.relative(folder, path)` gives, leads out of `folder`: it is absolute, as for a path
+ * on another drive, or its first segment, up to the first `/` or `\`, is `..` itself. A name that merely starts with
+ * two dots, such as `..cache`, stays inside. It is the roots rule `pdd-kit mcp` proves, `insideFolder`, negated.
+ */
+const leavesFolder = (relativePath) => !insideFolder(relativePath, isAbsolute(relativePath));
+/**
+ * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
+ * through a link inside `folder` that leads outside, or when either can't be resolved.
+ */
+async function realPathWithin(folder, path) {
+    const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
+    if (realFolder === undefined || real === undefined)
+        return undefined;
+    const within = relative(realFolder, real);
+    return leavesFolder(within) ? undefined : within;
+}
+return { leavesFolder, realPathWithin };
+})();
+
 // backends/new-file.ts
 const module_backends_new_file = (() => {
 /**
@@ -3343,29 +3378,6 @@ async function writeNewFile(path, data) {
     }
 }
 return { writeNewFile };
-})();
-
-// leaves-folder.ts
-const module_leaves_folder = (() => {
-const { insideFolder } = module_mcp_protocol_rules;
-/**
- * Whether `relativePath`, what `path.relative(folder, path)` gives, leads out of `folder`: it is absolute, as for a path
- * on another drive, or its first segment, up to the first `/` or `\`, is `..` itself. A name that merely starts with
- * two dots, such as `..cache`, stays inside. It is the roots rule `pdd-kit mcp` proves, `insideFolder`, negated.
- */
-const leavesFolder = (relativePath) => !insideFolder(relativePath, isAbsolute(relativePath));
-/**
- * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
- * through a link inside `folder` that leads outside, or when either can't be resolved.
- */
-async function realPathWithin(folder, path) {
-    const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
-    if (realFolder === undefined || real === undefined)
-        return undefined;
-    const within = relative(realFolder, real);
-    return leavesFolder(within) ? undefined : within;
-}
-return { leavesFolder, realPathWithin };
 })();
 
 // backends/tools-home.ts
@@ -3543,10 +3555,11 @@ const module_backends_lemmascript_trust = (() => {
 const { parseLeanAudit } = module_backends_lean_kit_audit_records;
 const { isAllowedAxiom, isNativeAxiom, passesGate } = module_backends_lean_kit_audit_rules;
 const { legacyRoot } = module_backends_layout;
-const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
+const { blockTop, matchTrusted, readSourceText, verdict, writtenText } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { readLeanCommands } = module_readers_lean_commands;
 const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
+const { leavesFolder } = module_leaves_folder;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { writeNewFile } = module_backends_new_file;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
@@ -4259,9 +4272,9 @@ async function lemmascriptTrust(options) {
             return resolve(path);
         }
     };
-    // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
-    // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
-    // own, which may be a test where the other isn't, or read its imports from elsewhere.
+    // Each file by the one name it was given. Two names of one file (through a link, in another case, by an 8.3 name) are
+    // refused, never read as one: each name is a module of its own, which may be a test where the other isn't, or read its
+    // imports from elsewhere.
     const named = new Map();
     const twice = [];
     for (const file of options.files.map(file => resolve(file))) {
@@ -4270,6 +4283,18 @@ async function lemmascriptTrust(options) {
             named.set(identity(file), file);
         else if (first !== file)
             twice.push([first, file]);
+    }
+    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in,
+    // spelled from `root`, when that is inside the project: lsc reads a file in its tsconfig.json's project only by the path
+    // that project lists it at, so a file named through a link to a folder inside the project is read as created, and its
+    // account is the same however its folder is named. Its own name stays the one it was given, a link or not, so a file
+    // that isn't a test stays one. A folder whose real path is outside the project keeps its given name: no link leads the
+    // check out of the project.
+    const realRoot = identity(root);
+    for (const [at, file] of named) {
+        const inside = relative(realRoot, identity(dirname(file)));
+        if (!leavesFolder(inside))
+            named.set(at, join(root, inside, basename(file)));
     }
     const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
     /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
@@ -4506,7 +4531,7 @@ async function lemmascriptTrust(options) {
             // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
             // the file's, so a file whose name is near the system's limit still has room for its copy.
             const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-            const unwritten = await writeNewFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n")).then(() => undefined, (error) => error.message);
+            const unwritten = await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]).join("")).then(() => undefined, (error) => error.message);
             if (unwritten !== undefined)
                 fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
             else
@@ -5089,9 +5114,9 @@ function commentRanges(ts, file, text) {
  * the copy's files written over the test file's own or, turned off, change what the test file states.
  */
 function refuteCopy(source, skips, typescript) {
-    const text = source.lines.join("\n");
+    const text = writtenText(source);
     const starts = [];
-    for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index].length + 1, index++)
+    for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index].length + source.ends[index].length, index++)
         starts.push(at);
     let comments;
     /** Whether column `at` of line `index` starts the line's code and lies in a comment TypeScript reads. */
@@ -5122,9 +5147,9 @@ function refuteCopy(source, skips, typescript) {
                 return { problem: `line ${index + 1} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` };
             copy = `${copy.slice(0, match.index)}//  lean-module${copy.slice(match.index + "//@ lean-module".length)}`;
         }
-        lines.push(copy);
+        lines.push(copy + source.ends[index]);
     }
-    return { text: lines.join("\n") };
+    return { text: lines.join("") };
 }
 /**
  * Whether each refuted SPOT of the test file `file` fails as it must, as the account's lines, each failing the account
@@ -5148,7 +5173,7 @@ async function refuteCheck(options) {
     const dir = dirname(file);
     // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them:
     // after its `//@ lean-module <name>` when it has one (lsc reads the first anywhere in the text), else after the file.
-    const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
+    const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(writtenText(source))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
     /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
     const ownFile = (part) => join(dirname(file), `${own}.${part}.lean`);
     // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
@@ -9930,9 +9955,14 @@ const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558
  * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
  * in tools/fstar/version.txt. `z3Builds` is the Z3 5.3.0 build for each platform, as system.ts names it, that F*'s
  * `.scripts/get_fstar_z3.sh` at `head` downloads for that build, as pal-csharp's `make tools` runs it, with no `--kernel`
- * or `--arch`. There is none for a Linux whose C library is musl (its Linux builds need glibc), and none for Windows:
- * the script reads `uname -s` as Windows only under Cygwin, never under Git for Windows' sh, which pdd-kit runs, and has
- * no ARM64 Windows build. So pal-csharp can't be installed there.
+ * or `--arch`: the release asset's `url` and its `sha256`, as the release lists it, and the SHA-256 of the `bin/z3` in it
+ * (`z3`). `z3Downloads` are the other files that script downloads in make tools there: the Z3s F*'s own build runs with
+ * (4.8.5, 4.13.3 and 4.15.3, the x64 4.8.5 on ARM64 too) and Z3 5.3.0's license, beside its Linux x64 wheel. The script
+ * checks none of them, so palcsInstall runs make tools with a curl that keeps each only when its SHA-256 is the pinned
+ * one, and checks the `bin/z3` make tools leaves in tools/fstar/lib/fstar.
+ * There is none for a Linux whose C library is musl (its Linux builds need glibc), and none for Windows: the script
+ * reads `uname -s` as Windows only under Cygwin, never under Git for Windows' sh, which pdd-kit runs, and has no ARM64
+ * Windows build. So pal-csharp can't be installed there.
  */
 const palcsFStar = {
     version: "pal-csharp's source build of F* PR #4798",
@@ -9941,11 +9971,40 @@ const palcsFStar = {
     merged: "b09d608ca5a580ceebbb3ffae3d8cad4bbbfaf69",
     z3: "5.3.0",
     z3Builds: {
-        "linux-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3_solver-5.3.0.0-py3-none-manylinux_2_27_x86_64.whl",
-        "linux-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
-        "darwin-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
-        "darwin-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
+        "linux-x64": {
+            url: "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3_solver-5.3.0.0-py3-none-manylinux_2_27_x86_64.whl",
+            sha256: "b69e5ae0d82ecfc93cfdf19c4096daff479a1c59476590418d115b7f80d73a45",
+            z3: "4da6a0f78424098b600a9112ebb9d8ce45de248a4913c26dd7d472e6dabef6d3",
+        },
+        "linux-arm64": {
+            url: "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
+            sha256: "3a00e85d1ba7499e76050e99df9a8e368c790d39a9eb6367a392d68ce704aa7f",
+            z3: "62cc90fbb1ce0d6310009a6feecf29ff719498950dbe5396ccff750130f1adcc",
+        },
+        "darwin-x64": {
+            url: "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
+            sha256: "9c897e5aaef0fe0751fa692feb695ebde15aa5641ec7871ca2995e067f5bbd1a",
+            z3: "ea476914a327d6efd95df296a71ac5c4cb227e35d18523d6686c92c8f2587b8f",
+        },
+        "darwin-arm64": {
+            url: "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
+            sha256: "ef56978326261537a3aaaceb788d2422d4c34daa4091cdb15af38abff56abfcb",
+            z3: "001ead70f37fe61180213352b1887bab7ff3ac642a36082063d08827d1d80e0c",
+        },
     },
+    z3Downloads: [
+        { url: "https://github.com/Z3Prover/z3/releases/download/Z3-4.8.5/z3-4.8.5-x64-ubuntu-16.04.zip", sha256: "53ec8466bc33cbf099b3322ca46770e9fa742e81f0e8433a720746ac0f617c7d" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/Z3-4.8.5/z3-4.8.5-x64-osx-10.14.2.zip", sha256: "c99b9d128f40efa8de1e1068aca11c097823715c099439de0d1b91f53ff18c77" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-x64-glibc-2.35.zip", sha256: "32c7377026733c9d7b33c21cd77a68f50ba682367207b031a6bfd80140a8722f" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-arm64-glibc-2.34.zip", sha256: "5bc5fd2c501445970de3b13d5699ff601ff51d3e496cb15ce67d7ee2a4a93b03" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-x64-osx-13.7.zip", sha256: "8d4103854c0b7a59a27ae206d5d0f0fca48b65dbbe4fd1c13eed396d75da092f" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-arm64-osx-13.7.zip", sha256: "2b2c6e23ff5488722bc93002e04c6d6f60d621af9d345f2e05a8691b40280e53" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-x64-glibc-2.39.zip", sha256: "94549c5e31a75b9c543fe6eea8f32927054765c2e92e696d2d6dde0eedf348a1" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-arm64-glibc-2.34.zip", sha256: "78b383374905a20af7f38cb3e8e9e8e38c5cb3d23a8c2fbf8f54ff4b41a9c605" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-x64-osx-13.7.6.zip", sha256: "82df675b8b7c4af2e7d8ef94056fcd6fb626198e2855d976134c878f243c96a0" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-arm64-osx-13.7.6.zip", sha256: "941659417b5464a361c49089658509f3118a0c3e8d4f8a1dc999f8b5cd1f3c71" },
+        { url: "https://raw.githubusercontent.com/Z3Prover/z3/z3-5.3.0/LICENSE.txt", sha256: "e617cad2ab9347e3129c2b171e87909332174e17961c5c3412d0799469111337" },
+    ],
 };
 /**
  * What pdd-kit's own build of {@link palcsFStar} starts from: opam's release binary for each platform it builds on, with
@@ -9989,11 +10048,28 @@ const dotnetRuntimePin = {
  * build, and the tool set's palcs), pinned in each one's global.json with no roll-forward. A user's own project builds
  * with whatever SDK its own global.json selects.
  */
-const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json" };
+const palcsSdkPin = {
+    tool: "dotnet-sdk",
+    version: "10.0.405",
+    source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+    // Microsoft's archive of the SDK for each platform pal-csharp installs on (see palcsGuard): `sha512` is the digest
+    // releases.json lists for it, and `sha256` is the same file's, which dotnetInstall checks before it unpacks it.
+    archives: {
+        "linux-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz", sha256: "503f51433c556f1e9c7dacfd2f30d0c77fa4a4d0d9fb0d80859255a15f7fd56f", sha512: "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5" },
+        "linux-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-arm64.tar.gz", sha256: "3b0d8c79e3d1344218bc998a5e6bef2024a6d033826d246911a23d810097af69", sha512: "edd11c67120c01ca567547f5eaf018fbff6dad7f3bf09b2528b81f4e52c99aec931be3a486552578b988937ef3fabf7a097e9d9fdc91473c79503ae3cee8d7bb" },
+        "darwin-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-x64.tar.gz", sha256: "760e29533f567fcf68635b7dcfb3518d268e2e1465986a50ce0a8f0a05a68610", sha512: "7bfabbb3225bf94932bbc22e2bd736b4198c4411845de25e0f20c890acc018d3748932e243110a378d328e4fef46869e484d74078b180fbf596f5ded22db77e5" },
+        "darwin-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-arm64.tar.gz", sha256: "e9a9245d260d7d1b988906d5758749454d2b1448fd3cabee219cf753eedcec32", sha512: "4930fde3d05c805ea811953d18fdad639dc5b06d865a24a5cbfa19552ec136b5cd30795d73c9cac5df4ec7e3f8c9236df154d2edb3ee3adbee0156f674cf4543" },
+    },
+};
 /** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
 const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
 /** Where pdd-setup and CI install the pinned SDK, as a shell word, for messages: its own folder in pdd-kit's tools folder, one per tool and version. */
 const dotnetSdkFolder = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${palcsSdkPin.tool}/${palcsSdkPin.version}"`;
+/**
+ * The file an install of the pinned SDK writes in its folder once it has unpacked all of it, before it puts the folder in
+ * place: the tools folder's SDK is taken, by setup and every build, only where it is.
+ */
+const sdkInstalledMark = ".pdd-kit-installed";
 /**
  * Shell lines that set `sdk` to that folder as tools-home.ts's `toolsHome` makes it: PDD_KIT_TOOLS_HOME without the
  * whitespace around it, else ~/.pdd-kit/tools when it is unset or blank, and absolute and normalized as `path.resolve` makes it;
@@ -10014,7 +10090,9 @@ const pinnedSdkLines = [
     // The listing read whole, as readers/dotnet-sdks.ts reads it: each line, trimmed, either blank or `<version> [<folder>]`,
     // and one of them the pinned version's; a line that is neither means the listing isn't taken.
     `listed_sdk() { awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") } $0 != "" { if ($0 !~ /^[^[:space:]]+ \\[.+\\]$/) bad = 1; else if (index($0, "${palcsSdkPin.version} ") == 1) found = 1 } END { exit !(found && !bad) }'; }`,
-    `pinned_sdk() { sdks="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk; }`,
+    // Only a folder an install finished unpacking (sdkInstalledMark) counts: one an install left unfinished can list the
+    // SDK all the same.
+    `pinned_sdk() { [ -f "$sdk/${sdkInstalledMark}" ] && sdks="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk; }`,
 ];
 /**
  * Shell lines that set `dotnet` to the program pdd-kit's own .NET builds run: the pinned folder's, when it lists the
@@ -10094,10 +10172,12 @@ const pins = [
     { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools with its own libraries' proofs admitted (ADMIT=1), as F*'s release builds are" },
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
+/** Microsoft's archive of the pinned SDK for `platform` (see palcsSdkPin). */
+const sdkArchive = (platform) => palcsSdkPin.archives[platform];
 /**
- * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact
- * SDK isn't installed: the first of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see
- * palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs's build and
+ * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, from Microsoft's archive of it for the machine, when
+ * that exact SDK isn't installed: the archive is checked against its pinned SHA-256 before it's unpacked. It's the first
+ * of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs's build and
  * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 const dotnetInstall = {
@@ -10107,10 +10187,21 @@ const dotnetInstall = {
             ...pinnedSdkLines,
             "pinned_sdk && exit 0",
             `sdks="$(command dotnet --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk && exit 0`,
-            // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
-            'script="$(mktemp)"',
-            `trap 'rm -f "$script"' EXIT`,
-            `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version} --install-dir "$sdk" --no-path`,
+            // Microsoft's archive of the pinned SDK for this machine, in a file of this run's own, unpacked into the pinned
+            // folder only when it has the pinned SHA-256.
+            sh `case "$system" in (Linux-x86_64) url=${sdkArchive("linux-x64").url} pinned=${sdkArchive("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${sdkArchive("linux-arm64").url} pinned=${sdkArchive("linux-arm64").sha256} ;; (Darwin-x86_64) url=${sdkArchive("darwin-x64").url} pinned=${sdkArchive("darwin-x64").sha256} ;; (Darwin-arm64) url=${sdkArchive("darwin-arm64").url} pinned=${sdkArchive("darwin-arm64").sha256} ;; (*) printf '%s (%s)\\n' ${`.NET SDK ${palcsSdkPin.version} has no archive pdd-kit pins for this machine`} "$system" >&2; exit 1 ;; esac`.text,
+            'archive="$(system_run mktemp)"',
+            'staging=""',
+            `trap 'system_run rm -f "$archive"; [ -z "$staging" ] || system_run rm -rf "$staging"' EXIT`,
+            'curl -fsSL "$url" -o "$archive" || exit 1',
+            'sum="$(system_run sha256sum "$archive" 2>/dev/null || system_run shasum -a 256 "$archive")" || sum=""',
+            `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so the .NET SDK was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
+            // Unpacked into a new folder beside the pinned one, marked finished once tar has unpacked all of it, and only then
+            // put in the pinned one's place: an unpacking cut short leaves nothing there, and the next setup starts again.
+            'system_run mkdir -p "${sdk%/*}" && staging="$(system_run mktemp -d "${sdk%/*}/.unpacking.XXXXXX")" || exit 1',
+            `system_run tar -xzf "$archive" -C "$staging" || { printf '%s could not be unpacked whole, so the .NET SDK was not installed\\n' "$url" >&2; exit 1; }`,
+            sh `: > "$staging"/${sdkInstalledMark} || exit 1`.text,
+            '{ { [ ! -e "$sdk" ] && [ ! -L "$sdk" ]; } || system_run rm -rf "$sdk"; } && system_run mv "$staging" "$sdk" && staging="" || exit 1',
         ].join("\n")],
 };
 /**
@@ -10169,7 +10260,10 @@ const opamLines = [
  * install in the same project, or in CI that restored tools/fstar from its cache (see index.ts's CI steps).
  */
 const fstarBuiltLines = [
-    sh `fstar_built() { [ -f "$d/tools/fstar/bin/fstar.exe" ] && [ -x "$d/tools/fstar/bin/fstar.exe" ] && [ "$(cat "$d/tools/fstar/version.txt" 2>/dev/null)" = ${palcsFStar.commit} ]; }`.text,
+    // version.txt is read with the shell's own read, so no program is looked up on PATH: ocamlInstall calls this before
+    // it keeps only PATH's absolute folders. It's read whole, as install-fstar.sh compares it (`$(cat …)`, trailing
+    // newlines dropped): its first line is the pinned commit and every line after it is empty.
+    sh `fstar_built() { [ -f "$d/tools/fstar/bin/fstar.exe" ] && [ -x "$d/tools/fstar/bin/fstar.exe" ] && [ -f "$d/tools/fstar/version.txt" ] || return 1; first=1; same=1; while IFS= read -r line || [ -n "$line" ]; do if [ "$first" = 1 ]; then [ "$line" = ${palcsFStar.commit} ] || same=0; first=0; else [ -z "$line" ] || same=0; fi; done < "$d/tools/fstar/version.txt"; [ "$first" = 0 ] && [ "$same" = 1 ]; }`.text,
 ];
 /**
  * opam (see opamLines), a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build;
@@ -10188,6 +10282,36 @@ const ocamlInstall = {
             `opam install --switch ${opamSwitch} --yes --confirm-level=unsafe-yes ${opamPackages.join(" ")}`,
         ].join("\n")],
 };
+/**
+ * The curl make tools runs with, first on PATH: a Z3 file F*'s get_fstar_z3.sh asks for, from Z3's releases or its
+ * repository, is downloaded only when palcsFStar pins it, by the curl `pdd_kit_curl` names (PATH's, from before make
+ * tools), and kept only when its SHA-256 is the pinned one: else it's removed, and curl fails, before anything unpacks
+ * it. Any other address, such as one of opam's, goes to that curl as it is.
+ */
+const z3Curl = [
+    "#!/bin/sh",
+    systemProgramLine,
+    `[ -n "\${pdd_kit_curl:-}" ] || { echo "there is no curl on PATH, which downloads Z3 for F*'s build" >&2; exit 1; }`,
+    'url=""',
+    'out=""',
+    'prev=""',
+    'for arg in "$@"; do',
+    '    [ "$prev" != -o ] || out="$arg"',
+    '    case "$arg" in (https://github.com/Z3Prover/*|https://raw.githubusercontent.com/Z3Prover/*) url="$arg" ;; esac',
+    '    prev="$arg"',
+    "done",
+    '[ -n "$url" ] || exec "$pdd_kit_curl" "$@"',
+    'case "$url" in',
+    ...[...Object.values(palcsFStar.z3Builds), ...palcsFStar.z3Downloads].map(file => sh `(${file.url}) pinned=${file.sha256} ;;`.text),
+    `(*) printf '%s is a Z3 file pdd-kit doesn'"'"'t pin, so it wasn'"'"'t downloaded\\n' "$url" >&2; exit 1 ;;`,
+    "esac",
+    `[ -n "$out" ] || { printf '%s was asked for with no -o, so it wasn'"'"'t downloaded\\n' "$url" >&2; exit 1; }`,
+    '"$pdd_kit_curl" "$@" || exit',
+    'sum="$(system_run sha256sum "$out" 2>/dev/null || system_run shasum -a 256 "$out" 2>/dev/null)" || sum=""',
+    `[ "\${sum%% *}" = "$pinned" ] || { system_run rm -f "$out"; printf '%s has SHA-256 %s, not the %s pdd-kit pins, so it was removed before anything unpacked it\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
+];
+/** The SHA-256 of the `bin/z3` in pal-csharp's Z3 build for `platform` (see palcsFStar). */
+const z3Pinned = (platform) => palcsFStar.z3Builds[platform].z3;
 /** git's variables that name a repository or its config, as `git rev-parse --local-env-vars` lists them. */
 const gitRepositoryVariables = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
@@ -10247,11 +10371,36 @@ const palcsInstall = {
             // `-W tools/install-fstar.sh` (which make never passes to the makes it starts) has it run install-fstar.sh each
             // time, which decides by the pinned commit: it builds nothing when F* at the pin is there, and the pinned F* when it
             // isn't.
-            'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" -W tools/install-fstar.sh tools',
+            // F*'s get_fstar_z3.sh downloads Z3 in make tools, for F*'s own build and for tools/fstar, with no check of its
+            // own: make tools runs with z3Curl first on PATH, which keeps a Z3 file only when it's the one pdd-kit pins.
+            systemProgramLine,
+            'pdd_kit_curl="$(command -v curl || :)"',
+            "export pdd_kit_curl",
+            'z3_curl="$(system_run mktemp -d)"',
+            `trap 'system_run rm -rf "$z3_curl"' EXIT`,
+            `system_run cat > "$z3_curl/curl" <<'PDD_KIT_Z3_CURL'`,
+            ...z3Curl,
+            "PDD_KIT_Z3_CURL",
+            'system_run chmod +x "$z3_curl/curl"',
+            'PATH="$z3_curl:$PATH" FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" -W tools/install-fstar.sh tools',
             `fstar_built || { echo "pal-csharp's F* in $d/tools/fstar isn't the pinned build after make tools, so nothing more was installed" >&2; exit 1; }`,
             // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
-            // dotnet when it has that SDK.
-            `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
+            // dotnet when it has that SDK. pal-csharp doesn't track global.json, so a checkout can hold a link of that name.
+            // The system's perl enters the checkout once, so each name below is found in that folder, makes a new file there
+            // (O_EXCL, so never one that is there, a link included), writes it through the handle it made it with, and renames
+            // it to global.json with rename(2), which replaces a link of that name, never what it names, and fails on a folder
+            // there.
+            systemProgramLine,
+            `perl="$(system_program perl)" || { echo "there is no perl in the system's folders, which writes palcs's global.json by its exact name, so palcs was not built" >&2; exit 1; }`,
+            `system_run env -i "$perl" -f -e 'use Fcntl; my ($dir, $text) = @ARGV; chdir $dir or die "$dir: $!, so palcs was not built\\n"; my ($fh, $name); for (1 .. 100) { $name = ".global.json.$$." . int(rand(1e9)); last if sysopen($fh, $name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644); die "$dir/$name: $!, so palcs was not built\\n" unless $!{EEXIST}; undef $fh; } die "$dir: no new file could be made there, so palcs was not built\\n" unless $fh; unless ((print {$fh} $text, "\\n") && close $fh) { my $e = $!; unlink $name; die "$dir/$name: $e, so palcs was not built\\n"; } rename $name, "global.json" or do { my $e = $!; unlink $name; die "$dir/global.json: $e, so palcs was not built\\n" };' "$d" '${sdkGlobalJson.trim()}' || exit 1`,
+            // F* proves with the Z3 that make tools put in tools/fstar/lib/fstar/z3-5.3.0, which F*'s get_fstar_z3.sh downloads
+            // with no check of its own, and which CI may restore from its cache: palcs is built only where its bin/z3 is the
+            // one pdd-kit pins for this machine (palcsFStar's z3Builds).
+            systemLine,
+            sh `case "$system" in (Linux-x86_64) z3_pinned=${z3Pinned("linux-x64")} ;; (Linux-aarch64 | Linux-arm64) z3_pinned=${z3Pinned("linux-arm64")} ;; (Darwin-x86_64) z3_pinned=${z3Pinned("darwin-x64")} ;; (Darwin-arm64) z3_pinned=${z3Pinned("darwin-arm64")} ;; (*) z3_pinned="(none)" ;; esac`.text,
+            sh `z3="$d/tools/fstar/lib/fstar/z3-"${palcsFStar.z3}"/bin/z3"`.text,
+            'z3_sum="$(system_run sha256sum "$z3" 2>/dev/null || system_run shasum -a 256 "$z3" 2>/dev/null)" || z3_sum="(unreadable)"',
+            sh `[ "\${z3_sum%% *}" = "$z3_pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins for Z3 %s on this machine, so palcs was not built\\n' "$z3" "\${z3_sum%% *}" "$z3_pinned" ${palcsFStar.z3} >&2; exit 1; }`.text,
             ...pinnedDotnetLines,
             // `command` runs the dotnet program itself, never a shell function of that name. No MSBuild node or compiler
             // server outlives the build (MSBuild reads UseSharedCompilation from the environment, as a property): the
@@ -10273,7 +10422,7 @@ const palcsSmoke = {
             `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
         ].join("\n")],
 };
-return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
+return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, sdkInstalledMark, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
 })();
 
 // backends/pulse-csharp/dotnet.ts
@@ -10282,9 +10431,9 @@ const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { readDotnetSdks } = module_readers_dotnet_sdks;
 const { programOnPath } = module_backends_path_program;
 const { toolsHome } = module_backends_tools_home;
-const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } = module_backends_pulse_csharp_setup;
+const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson, sdkInstalledMark } = module_backends_pulse_csharp_setup;
 /** How to get the pinned SDK, for a refusal. */
-const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: https://dot.net/v1/dotnet-install.sh --version ${palcsSdkPin.version} --install-dir ${dotnetSdkFolder}, the folder pdd-kit takes it from), or put a dotnet that has it on PATH`;
+const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
 /** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
 const dotnetSdkHome = (env = process.env) => resolve(toolsHome(env), palcsSdkPin.tool, palcsSdkPin.version);
 /**
@@ -10323,7 +10472,8 @@ function dotnetProgram(env = process.env) {
  */
 async function pinnedDotnet(env, cwd) {
     const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
-    if (!existsSync(pinned))
+    // A folder an install left unfinished can list the SDK all the same: only one it finished counts (see setup.ts).
+    if (!existsSync(pinned) || !existsSync(join(dotnetSdkHome(env), sdkInstalledMark)))
         return undefined;
     const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env), LC_ALL: "C" });
     if (listed.code !== 0)
@@ -10555,7 +10705,8 @@ bool NoCode(ExpressionSyntax value, SemanticModel model, ITypeSymbol? target)
         value = value is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)value).Expression;
     if (model.GetConstantValue(value).HasValue || value.IsKind(SyntaxKind.DefaultLiteralExpression) || value is DefaultExpressionSyntax) return true;
     if (value is ArrayCreationExpressionSyntax { Initializer: null } array && array.Type.RankSpecifiers.Count == 1 && array.Type.RankSpecifiers[0].Sizes is [var size] && model.GetConstantValue(size) is { HasValue: true, Value: 0 }) return true;
-    return value is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call && model.GetSymbolInfo(call).Symbol is IMethodSymbol { Name: "Empty", ContainingType: var type } && type.ToDisplayString() == "System.Array";
+    // The framework's own Array.Empty<T>(), as the compiler knows it: corlib's System.Array, never a type that only shares its name.
+    return value is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call && model.GetSymbolInfo(call).Symbol is IMethodSymbol { Name: "Empty", IsStatic: true, Arity: 1, Parameters.Length: 0, ContainingType.SpecialType: SpecialType.System_Array };
 }
 // Whether a field's or a property's initializer is code the account asks about: not a specification's, and under
 // [assembly: TranslateAnnotatedOnly] only in a type pal-csharp's annotations reach.
@@ -10895,14 +11046,13 @@ async function releaseBuild(files, root, project) {
 }
 /**
  * The PalLang attributes of `files` as the compiler binds them in palcs's own compilation, and with `build`, how each
- * member drifts from what that build compiles, by the program built once per pal-csharp checkout and program into that
- * checkout's obj folder, which its git ignores; or why they can't be read. The program runs the checkout's own compiler
- * anyway, so keeping it there trusts nothing beyond the checkout, unlike the temporary folder, where other users can
- * write. Since the checkout can sit inside the user's repository, the build reads none of that repository's .NET
- * settings: its own global.json pins the .NET SDK pdd-kit pins, with no roll-forward, and no Directory.Build,
- * Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file above its folder is read. NuGet's
- * configuration still applies, though the program has no package to restore. The folder is named by everything the
- * build is made from, so a program built otherwise is never run.
+ * member drifts from what that build compiles, by a program built against the pal-csharp checkout's compiler; or why
+ * they can't be read. The program is built for each read in a folder of the read's own, which mkdtemp makes for this
+ * user alone, and removed after, so no program a checkout, a repository or an earlier run left is ever run: what it
+ * prints is the source of the account's obligations, and an empty answer would say a file holds nothing to verify. The
+ * build reads none of the repository's .NET settings: its own global.json pins the .NET SDK pdd-kit pins, with no
+ * roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file
+ * above its folder is read. NuGet's configuration still applies, though the program has no package to restore.
  */
 async function boundMarkers(home, files, cwd, build) {
     const bin = palcsBin(home);
@@ -10926,9 +11076,6 @@ async function boundMarkers(home, files, cwd, build) {
     const globalJson = sdkGlobalJson;
     const options = ["-c", "Release", "-nologo", "-noAutoResponse",
         ...["ImportDirectoryBuildProps", "ImportDirectoryBuildTargets", "ImportDirectoryPackagesProps", "DiscoverEditorConfigFiles", "DiscoverGlobalAnalyzerConfigFiles"].map(name => `-p:${name}=false`)];
-    const recipe = createHash("sha256").update([markersProgram, csproj, globalJson, ...options].join("\n")).digest("hex").slice(0, 16);
-    const project = join(home, "obj", `pdd-kit-trust-markers-${recipe}`);
-    const program = join(project, "bin", "TrustMarkers.dll");
     let dotnet;
     try {
         dotnet = await dotnetSdk();
@@ -10936,19 +11083,24 @@ async function boundMarkers(home, files, cwd, build) {
     catch (error) {
         return error instanceof Error ? error.message : String(error);
     }
-    if (!existsSync(program)) {
-        await mkdir(project, { recursive: true });
+    const project = await mkdtemp(join(tmpdir(), "pdd-kit-trust-markers-"));
+    const program = join(project, "bin", "TrustMarkers.dll");
+    let read;
+    try {
         await writeFile(join(project, "TrustMarkers.csproj"), csproj);
         await writeFile(join(project, "Program.cs"), markersProgram);
         await writeFile(join(project, "global.json"), globalJson);
         const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
         if (built.code !== 0)
             return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
+        read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
+            ...dotnetEnv(dotnet),
+            PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
+        });
     }
-    const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
-        ...dotnetEnv(dotnet),
-        PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
-    });
+    finally {
+        await rm(project, { recursive: true, force: true });
+    }
     if (read.code !== 0)
         return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
     const markers = [];
@@ -17195,15 +17347,31 @@ function listedBuildOnlyModules(sources) {
     return names;
 }
 /**
+ * Whether the attribute at `start` of `source`, with text `inner`, is Verus's trigger for a quantifier, as in
+ * `forall|i: int, j: int| #![trigger es[i], es[j]] …`: an inner attribute inside `verus!`, right after the `|` that ends a
+ * quantifier's binders (comments and spaces between), whose text starts with the word `trigger`. Verus reads its terms
+ * as the quantifier's own expressions, so it links and installs nothing. The same text anywhere else is no attribute
+ * rustc reads, and stays unread.
+ */
+function quantifierTrigger(source, start, inner) {
+    let before = start - 1;
+    while (before >= 0 && /\s/.test(source.code[before]))
+        before--;
+    return before >= 0 && source.code[before] === "|" && isInnerAttribute(source.code, start) && inVerus(source, start)
+        && /^\s*trigger(?![A-Za-z0-9_])/.test(plainAttribute(inner));
+}
+/**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
  * `#[export_name]`, `#[link_section]`, `#[global_allocator]`, `#[panic_handler]`, `#[used]`): it can change what verified
  * code does at link or run time, so it is trust. An attribute counts wherever such a name stands in it as a whole word,
  * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, applied through `cfg_attr`, or written
  * inside its item (`#![no_mangle]` in a function's body) counts too, and so does one whose name can't be read (see
- * linkingOf). `line` is the line of its item.
+ * linkingOf). Verus's trigger for a quantifier (quantifierTrigger) is none. `line` is the line of its item.
  */
 function linkingAttributes(source) {
     return attributes(source.code).flatMap(attribute => {
+        if (quantifierTrigger(source, attribute.start, attribute.inner))
+            return [];
         const found = linkingOf(attribute.inner);
         if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread")
             return [];
@@ -18949,7 +19117,7 @@ function placesOf(code, positions) {
     const wanted = [...new Set([...mods.map(mod => mod.at), ...positions])].sort((a, b) => a - b);
     const stack = [];
     let next = 0;
-    for (let at = 0; at <= code.length && next < wanted.length; at++) {
+    const settle = (at) => {
         while (next < wanted.length && wanted[next] === at) {
             let inner;
             for (let index = stack.length - 1; index >= 0 && inner === undefined; index--)
@@ -18957,11 +19125,15 @@ function placesOf(code, positions) {
                     inner = stack[index];
             enclosing.set(wanted[next++], inner);
         }
+    };
+    for (let at = 0; at < code.length && next < wanted.length; at++) {
+        settle(at);
         if (code[at] === "{")
             stack.push(at);
         else if (code[at] === "}")
             stack.pop();
     }
+    settle(code.length);
     const moduleBraces = new Map();
     for (const mod of mods) {
         const around = enclosing.get(mod.at);
@@ -19526,6 +19698,185 @@ class TrustLedger {
 return { justifiedLine, TrustLedger };
 })();
 
+// protocol-rules.ts
+const module_mcp_protocol_rules = (() => {
+/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
+/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
+function negotiateVersion(versions, requested) {
+    //@ requires versions.length > 0
+    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
+    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
+    if (versions.includes(requested))
+        return requested;
+    return versions[0];
+}
+/**
+ * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
+ * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
+ * the segment; a folder named `..cache` is a folder like any other.
+ */
+function insideFolder(relativePath, isAbsolute) {
+    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
+    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
+    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
+    const start = relativePath.slice(0, 3);
+    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
+}
+return { negotiateVersion, insideFolder };
+})();
+
+// path-rules.ts
+const module_path_rules = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/** The first `n` characters of `text`, each `separator` among them written as `/`. */
+//@ pure
+function slashedPrefix(text, separator, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const char = text.slice(n - 1, n);
+    return slashedPrefix(text, separator, n - 1) + (char === separator ? "/" : char);
+}
+/**
+ * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
+ * absolute, and the separator the system writes between names, `/` or `\` as `path.sep` gives it: `.` for the folder
+ * itself, undefined for a path the folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * The proof reads strings as Unicode characters and Node as UTF-16 code units; they agree on well-formed strings with
+ * either separator.
+ */
+function fromRelative(relativePath, isAbsolute, separator) {
+    //@ type at nat
+    //@ requires separator === "/" || separator === "\\"
+    // A path as a repository shows it is . for the folder itself, nothing for a path the folder rule counts as outside, and otherwise its names with / for the separator
+    //@ ensures relativePath === "" ==> \result === "."
+    //@ ensures relativePath !== "" && !insideFolder(relativePath, isAbsolute) ==> \result === undefined
+    //@ ensures relativePath !== "" && insideFolder(relativePath, isAbsolute) ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
+    if (relativePath === "")
+        return ".";
+    if (!insideFolder(relativePath, isAbsolute))
+        return undefined;
+    let shown = "";
+    let at = 0;
+    while (at < relativePath.length) {
+        //@ invariant at <= relativePath.length
+        //@ invariant shown === slashedPrefix(relativePath, separator, at)
+        //@ decreases relativePath.length - at
+        const char = relativePath.slice(at, at + 1);
+        shown = shown + (char === separator ? "/" : char);
+        at = at + 1;
+    }
+    return shown;
+}
+// pdd_spot: the folder itself shows as ".".
+//@ ensures \result === "."
+function spotFolderItself() {
+    return fromRelative("", false, "/");
+}
+// pdd_spot: a path inside the folder keeps its names, already joined by "/".
+//@ ensures \result === "src/a.ts"
+function spotPosixPath() {
+    return fromRelative("src/a.ts", false, "/");
+}
+// pdd_spot: Windows' separator becomes "/".
+//@ ensures \result === "src/a.ts"
+function spotWindowsSeparator() {
+    return fromRelative("src\\a.ts", false, "\\");
+}
+// pdd_spot: a name that merely starts with two dots, such as ..cache, is inside.
+//@ ensures \result === "..cache/a"
+function spotDotDotNameInside() {
+    return fromRelative("..cache/a", false, "/");
+}
+// pdd_spot: a path whose first segment is .. is outside.
+//@ ensures \result === undefined
+function spotParentOutside() {
+    return fromRelative("../a.ts", false, "/");
+}
+// pdd_spot: .. itself is outside.
+//@ ensures \result === undefined
+function spotParentItselfOutside() {
+    return fromRelative("..", false, "/");
+}
+// pdd_spot: an absolute path, such as one on another drive, is outside.
+//@ ensures \result === undefined
+function spotAbsoluteOutside() {
+    return fromRelative("D:\\a", true, "\\");
+}
+// pdd_spot: on POSIX, a first name that starts with ..\ is outside too, as the folder rule says.
+//@ ensures \result === undefined
+function spotBackslashParentOnPosix() {
+    return fromRelative("..\\a.c", false, "/");
+}
+return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
+})();
+
+// repository-paths.ts
+const module_workflows_lib_repository_paths = (() => {
+const { realpathSync } = node_fs;
+const { isAbsolute, relative, resolve, sep } = node_path;
+const { fromRelative } = module_path_rules;
+/**
+ * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
+ * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
+ * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
+ * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
+ */
+/**
+ * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
+ * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
+ * short names, every spelling of one file gives the same path, which a comparison for trust or containment needs:
+ * Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's is used, and a path
+ * neither resolves throws, as realpathSync does. With `systemOnly`, only the system's own lookup is asked, and its error
+ * is thrown: for a link whose end must be where the file system says it is, never where Node's reading of its parts,
+ * which can settle a `..` before the folder before it is known, would put it.
+ */
+function realPathAsStored(path, systemOnly = false) {
+    try {
+        return realpathSync.native(path);
+    }
+    catch (error) {
+        if (systemOnly)
+            throw error;
+        return realpathSync(path);
+    }
+}
+/**
+ * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
+ * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
+ * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
+ * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
+ * them alike.
+ */
+function repositoryPath(root, path) {
+    let from;
+    try {
+        from = relative(realPathAsStored(root), realPathAsStored(path));
+    }
+    catch {
+        return undefined;
+    }
+    return fromRelative(from, isAbsolute(from), sep);
+}
+/**
+ * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
+ * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * reached through none) names files by this, never by their real path, which would name the link's target instead.
+ */
+function pathFrom(root, path) {
+    const from = relative(resolve(root), resolve(path));
+    return (fromRelative(from, isAbsolute(from), sep) ?? path);
+}
+/**
+ * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
+ * resolve, its path from `root` as written.
+ */
+const shownPath = (root, path) => repositoryPath(root, path) ?? pathFrom(root, path);
+return { realPathAsStored, repositoryPath, pathFrom, shownPath };
+})();
+
 // account.ts
 const module_backends_verus_account = (() => {
 const { spawn } = node_child_process;
@@ -19536,6 +19887,7 @@ const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
 const { shQuote } = module_shell_words;
 const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
+const { pathFrom } = module_workflows_lib_repository_paths;
 const { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } = module_backends_verus_system;
 const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
@@ -19761,7 +20113,12 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
             const verified = new Set([...own.map(fn => `${fn.path} ${fn.span.file}`), ...log.datatypes.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName).map(entry => `${entry.path} ${entry.span.file}`)]);
             const resolutions = await checkResolutions(text, log, own, crate, project, crateName, packageName, flags, run, target, verusArgs, metadata);
             lines.push(...resolutions.lines);
-            return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, vir: virFacts(log, crateName), problems: resolutions.problems };
+            // The crate's own functions whose bodies Verus checked: no spec function, no assume_specification, no external_body,
+            // and none holding an assumption, each where its declaration starts. One whose start the log doesn't place to the
+            // column can't be told from another on its line, so it is none.
+            const checked = own.filter(fn => fn.mode !== "Spec" && fn.proxy === undefined && fn.attributes.get("is_external_body") !== "true" && !fn.assumptions.length)
+                .flatMap(fn => fn.span.column === undefined ? [] : [{ file: fn.span.file, line: fn.span.line, column: fn.span.column, name: lastRustSegment(friendlyName(fn.path)) }]);
+            return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName), problems: resolutions.problems };
         }
         catch (error) {
             const why = error instanceof VirLogError ? error.message : String(error);
@@ -20204,6 +20561,7 @@ async function renamedAccount(crate, packageName, crateName, flags, run, verusVe
             ...account.ghost === undefined ? {} : { ghost: new Set([...account.ghost].map(back)) },
             ...account.ghostTraits === undefined ? {} : { ghostTraits: new Set([...account.ghostTraits].map(back)) },
             ...account.verified === undefined ? {} : { verified: new Set([...account.verified].map(back)) },
+            ...account.checked === undefined ? {} : { checked: account.checked.map(fn => ({ ...fn, file: back(fn.file), name: back(fn.name) })) },
             ...account.vir === undefined ? {} : { vir: { traits: new Set([...account.vir.traits].map(back)), types: new Set([...account.vir.types].map(back)), methods: account.vir.methods.map(method => ({ ...method, file: back(method.file), impl: back(method.impl), trait: back(method.trait), ...method.self === undefined ? {} : { self: back(method.self) } })) } },
             ...account.problems === undefined ? {} : { problems: account.problems.map(back) },
             ...account.unreadable === undefined ? {} : { unreadable: account.unreadable },
@@ -21492,7 +21850,7 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
     const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
     const refutes = [...new Set(gated.map(item => item.name))].sort();
     if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
-        return { lines: [], problems: [], items: [], complete: true };
+        return { lines: [], problems: [], items: [], complete: true, verified: [] };
     const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
     const testTargets = [...entry.targets ?? []]
         .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
@@ -21502,6 +21860,8 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
     const lines = [];
     const problems = [...unsupported];
     const items = [];
+    /** Each function whose body a test target's run checked, with no error and its log read: its file, read from the crate, where it starts, and its name. */
+    const verified = [];
     let complete = true;
     for (const { name, flags } of testTargets) {
         const account = settled(ledger, await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata));
@@ -21511,6 +21871,15 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
             complete = false;
         else
             items.push(...account.items);
+        // A run that shows each crate it builds verified whole (see verifiedWhole) shows the bodies its log says Verus checked
+        // verified. Each function's name is as Rust code names it: Verus's path may add a disambiguator (`vdis%1%spot_x`).
+        if (verifiedWhole(account, flags, entry)) {
+            for (const fn of account.checked ?? []) {
+                const file = resolveFile(fn.file, crate, projectRootOf(crate));
+                if (file !== undefined)
+                    verified.push({ ...fn, file });
+            }
+        }
         if (account.exit !== 0 || account.errors !== 0)
             problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
     }
@@ -21519,7 +21888,71 @@ async function proofTests(ledger, crate, entry, sources, run, verusVersion, meta
         lines.push(...refuted.lines);
         problems.push(...refuted.problems);
     }
-    return { lines, problems, items, complete };
+    return { lines, problems, items, complete, verified };
+}
+/**
+ * The proof-oriented tests the sources mark, each a function whose doc comment opens `/// pdd_spot`: the file, the
+ * function's name and the line its doc comment is on; or, for a mark with no function after it, that line, `refused`.
+ */
+function spotsIn(source) {
+    const spots = [];
+    // The code with each attribute blanked, nested brackets and all: only attributes, other comments and a function's
+    // qualifiers stand between the mark and its function.
+    // In UTF-16 code units, as the attribute ranges and comment offsets count; only the column is counted in characters.
+    const blank = source.code.split("");
+    for (const attribute of attributes(source.code))
+        blank.fill(" ", attribute.start, attribute.end);
+    const code = blank.join("");
+    for (const comment of source.comments) {
+        if (!/^\/\/\/\s*pdd_spot\b/.test(comment.text.trim()))
+            continue;
+        // A function's head as refutedItems reads one, its name any Unicode identifier, raw (`r#type`) or not.
+        const fn = /^(\s*)(?:(pub(?:\s*\([^)]*\))?)\s+)?((?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?|exec|proof|spec|open|closed|default)\s+)*)fn\s+(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/u.exec(code.slice(comment.end));
+        if (fn === null)
+            spots.push({ refused: comment.line });
+        else {
+            // Where its declaration starts, past its attributes, as Verus's log places a function: at its visibility; with none,
+            // at its first Rust qualifier (const, async, unsafe, extern, default), or at `fn`, past Verus's own exec, proof,
+            // spec, open or closed. Its line, and its column in characters from 1.
+            const rust = /\b(?:const|async|unsafe|extern|default)\b/.exec(fn[3]);
+            const start = comment.end + fn[1].length + (fn[2] !== undefined ? 0 : rust !== null ? rust.index : fn[3].length);
+            const before = source.text.slice(0, start).split("\n");
+            spots.push({ file: source.path, name: fn[4].normalize("NFC"), line: comment.line, at: { line: before.length, column: [...before.at(-1)].length + 1 } });
+        }
+    }
+    return spots;
+}
+/** A SPOT's key: its file, the line and column its declaration starts at, and its name, so no other item of its file can stand for it. */
+const spotKey = (file, line, column, name) => `${file}:${line}:${column}::${name}`;
+/**
+ * The obligations of the proof-oriented tests in a package's sources: each SPOT, keyed by its file, as the account
+ * shows it, the line and column its declaration starts at and its name (see spotKey), which only a test target's run
+ * that checked its body, with no error and its log read, is evidence of. A SPOT no test target compiles, or one outside
+ * verus!, which Verus never verifies, stays unproved. Each file that marks one is a source of the account. Gives back
+ * the lines to print, and the keys of the SPOTs.
+ */
+function spotObligations(ledger, sources, show) {
+    const lines = [];
+    const keys = new Set();
+    for (const source of sources) {
+        const spots = spotsIn(source);
+        // Each file by its path from the crate, with `/` between names on every system, as the account shows it.
+        const from = show(source.path);
+        if (spots.length)
+            ledger.source(from);
+        for (const spot of spots) {
+            if ("refused" in spot) {
+                lines.push(ledger.refusal(`SPOT FORM  ${from}:${spot.refused}  a /// pdd_spot doc line that no function follows, so no proof-oriented test is there for Verus to verify`));
+                continue;
+            }
+            const key = spotKey(show(spot.file), spot.at.line, spot.at.column, spot.name);
+            keys.add(key);
+            const unknown = ledger.obligation(from, "spot", key, `${show(spot.file)}:${spot.line}`);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+    }
+    return { lines, keys };
 }
 /** The `-C` keys of rustflags that change only how code is generated or which warnings rustc gives, never what it compiles. */
 const codegenKeys = new Set(["target-cpu", "opt-level", "debuginfo", "codegen-units", "split-debuginfo", "strip", "force-frame-pointers", "incremental", "lto"]);
@@ -22593,6 +23026,18 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
         }
         const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata);
         lines.push(...tests.lines);
+        // Without a trust list, each SPOT the package's sources mark is an obligation, and a test target's verified run that
+        // holds it its evidence.
+        if (expectFile === undefined) {
+            const show = (path) => pathFrom(crate, path);
+            const spots = spotObligations(ledger, packageSources, show);
+            lines.push(...spots.lines);
+            for (const fn of tests.verified) {
+                const key = spotKey(show(fn.file), fn.line, fn.column, fn.name);
+                if (spots.keys.has(key))
+                    ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
+            }
+        }
         problems.push(...tests.problems);
         if (!tests.complete)
             complete = false;
@@ -22840,7 +23285,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
 })();
 
 const verusGateModule = module_backends_verus_account;
