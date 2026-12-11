@@ -97,6 +97,21 @@ lean_lib ExpandRules where
   srcDir := "src/backends/verus"
   roots := #[`«expand-rules.types», `«expand-rules.def», `«expand-rules.spec», `«expand-rules.proof», `«expand-rules.test.types», `«expand-rules.test.def»]
 
+-- src/backends/fstar-kit/fstar-scan-rules.ts and its tests
+lean_lib FStarScanRules where
+  srcDir := "src/backends/fstar-kit"
+  roots := #[`«fstar-scan-rules.types», `«fstar-scan-rules.def», `«fstar-scan-rules.proof», `«fstar-scan-rules.test.def»]
+
+-- src/fstar-lib-rules.ts and its tests
+lean_lib FstarLibRules where
+  srcDir := "src"
+  roots := #[`«fstar-lib-rules.types», `«fstar-lib-rules.def», `«fstar-lib-rules.spec», `«fstar-lib-rules.proof», `«fstar-lib-rules.test.types», `«fstar-lib-rules.test.spec», `«fstar-lib-rules.test.def», `«fstar-lib-rules.test.proof»]
+
+-- src/readers/fstar-rules.ts and its tests
+lean_lib FstarRules where
+  srcDir := "src/readers"
+  roots := #[`«fstar-rules.types», `«fstar-rules.def», `«fstar-rules.proof», `«fstar-rules.test.def»]
+
 -- src/backends/trust-kit/gate-file-rules.ts and its tests
 lean_lib GateFileRules where
   srcDir := "src/backends/trust-kit"
@@ -181,6 +196,11 @@ lean_lib PathFolders where
 lean_lib PathRules where
   srcDir := "src"
   roots := #[`«path-rules.types», `«path-rules.def», `«path-rules.spec», `«path-rules.proof», `«path-rules.test.def»]
+
+-- src/backends/pinned-download-rules.ts and its tests
+lean_lib PinnedDownloadRules where
+  srcDir := "src/backends"
+  roots := #[`«pinned-download-rules.types», `«pinned-download-rules.def», `«pinned-download-rules.proof», `«pinned-download-rules.test.types», `«pinned-download-rules.test.def», `«pinned-download-rules.test.proof»]
 
 -- src/plans/plan-test-rules.ts and its tests
 lean_lib PlanTestRules where
@@ -271,6 +291,11 @@ lean_lib SecretRules where
   srcDir := "src"
   roots := #[`«secret-rules.types», `«secret-rules.def», `«secret-rules.spec», `«secret-rules.proof», `«secret-rules.test.types», `«secret-rules.test.def», `«secret-rules.test.proof»]
 
+-- src/session-rules.ts and its tests
+lean_lib SessionRules where
+  srcDir := "src"
+  roots := #[`«session-rules.types», `«session-rules.def», `«session-rules.proof», `«session-rules.test.types», `«session-rules.test.def», `«session-rules.test.proof»]
+
 -- src/shell-words.ts and its tests
 lean_lib ShellWords where
   srcDir := "src"
@@ -358,3 +383,8 @@ lean_lib VerusResultRules where
 lean_lib VirRules where
   srcDir := "src/backends/verus"
   roots := #[`«vir-rules.types», `«vir-rules.def», `«vir-rules.spec», `«vir-rules.proof», `«vir-rules.test.def»]
+
+-- src/zip-read-rules.ts and its tests
+lean_lib ZipReadRules where
+  srcDir := "src"
+  roots := #[`«zip-read-rules.types», `«zip-read-rules.def», `«zip-read-rules.spec», `«zip-read-rules.proof», `«zip-read-rules.test.def»]
