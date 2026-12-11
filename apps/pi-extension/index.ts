@@ -6,6 +6,12 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { astGrepSummary, astGrepTool, progressDisplay, progressPanel, pldbServer, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
 
+/**
+ * The theme colour of each tone in the /pdd-status panel: green for done, the accent for the step under way, red for a
+ * stop, and muted (not dim, which is too faint to read) for what is still to do. A mark and a word always say the same.
+ */
+const toneColours = { done: "success", now: "accent", "to-do": "muted", stopped: "error", muted: "muted" } as const;
+
 /** The PDD Kit skills: vendored into the published package, or the repository's own copy in a checkout. */
 function skillsRoot(): string | undefined {
   return [new URL("./skills", import.meta.url), new URL("../skills/core", import.meta.url)]
@@ -55,7 +61,7 @@ export default function pddKit(pi: ExtensionAPI): void {
 
   pi.on("resources_discover", () => ({ skillPaths: pddKitSkillPaths() }));
 
-  const progress = progressDisplay();
+  const progress = progressDisplay(process.stdout);
 
   pi.on("session_start", async (_event, ctx) => {
     const environment = await sessionEnvironment({ cwd: ctx.cwd });
@@ -74,7 +80,7 @@ export default function pddKit(pi: ExtensionAPI): void {
         isClose: data => matchesKey(data, Key.escape),
         measure: visibleWidth,
         fit: (text, width) => truncateToWidth(text, width),
-        dim: text => theme.fg("dim", text),
+        paint: (tone, text) => tone === "strong" ? theme.bold(text) : theme.fg(toneColours[tone], text),
       }), { overlay: true });
     },
   });

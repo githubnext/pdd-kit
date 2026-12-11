@@ -1,7 +1,7 @@
 import { evidenceRefusal } from "./evidence.ts";
 import { applyClaim, changeProgress, claimRefusal, declarePlans, isSlug, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { isStep } from "./progress-rules.ts";
-import { focusPlan, progressChecklist, progressLine, progressPercent, progressWaitingOn, type BackendTitles } from "./render.ts";
+import { focusPlan, progressChecklist, progressLine, progressPercent, progressWaitingOn, terminalStyle, type BackendTitles } from "./render.ts";
 import { formatToolHelp, readOptions, type ToolHelp } from "../backends/tool-help.ts";
 
 type Io = { out(text: string): void; err(text: string): void };
@@ -60,10 +60,13 @@ type Format = (typeof formats)[number];
 export const progressShowHelp: ToolHelp = {
   summary: "Prints where the project's verification stands, as a status line, a checklist or JSON.",
   usage: "pdd-kit tool progress show [--format line|checklist|json] [--width <n>]",
-  details: ["It only reads: it never changes the record. A project with no record prints PDD · No verification in progress."],
+  details: [
+    "It only reads: it never changes the record. A project with no record prints PDD · No verification in progress.",
+    "In a terminal, each status is coloured as well as marked and named; set NO_COLOR to turn colour off. A dumb terminal (TERM=dumb) or one whose locale isn't UTF-8 gets ASCII marks: [x] done, [>] now, [ ] to do, [!] stopped. Output that isn't a terminal is plain text.",
+  ],
   options: [
-    { term: "--format {line|checklist|json}", description: "line: one status line. checklist: the plan's steps grouped under Set up, Plan, Prove and Ship, each stage with how many of its steps are done. json: both, the plan's percentage, who the run waits on, and the record. Default: line." },
-    { term: "--width <n>", description: "Cuts the status line to n characters, ending it in an ellipsis." },
+    { term: "--format {line|checklist|json}", description: "line: one status line. checklist: what is happening now and next, then the plan's steps grouped under Set up, Plan, Prove and Ship, each step with its status in words and each stage with how many of its steps are done. json: both, the plan's percentage, who the run waits on, and the record. Default: line." },
+    { term: "--width <n>", description: "Fits the output to n columns: the line drops what comes next, then its bar, before it cuts words, and the checklist shortens its steps. Default: the terminal's width, or no limit when the output isn't a terminal." },
     projectOption,
   ],
   exitCodes: [
@@ -72,7 +75,7 @@ export const progressShowHelp: ToolHelp = {
     { term: "2", description: "An argument or option wasn't recognized." },
   ],
   example: "pdd-kit tool progress show --format checklist",
-  expectedOutput: "refunds\n✓ Set up\n    ✓ Verus\n● Plan (1 of 5)\n    ✓ What it should do, and how to check it\n    ● Contracts written and checked\n…",
+  expectedOutput: "refunds · 19% done\nNow:  Writing the contracts\nNext: Check them\n\n✓ Set up                                     done\n  ✓ Verus                                    done\n● Plan                                       1 of 5 done\n  ✓ What it should do, and how to check it   done\n  ● Contracts written and checked            now\n  ○ Reviewers agree with the contracts       to do\n…",
 };
 
 export const progressSummary = "Records and shows where the project's verification stands.";
@@ -205,9 +208,12 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
   }
   try {
     const progress = await readProgress(await rootOf(options));
+    const tty = process.stdout.isTTY === true;
+    const style = terminalStyle(process.env, tty);
+    const columns = width ?? (tty ? process.stdout.columns || undefined : undefined);
     const shown: Record<Format, () => string> = {
-      line: () => progressLine(progress, titles, width),
-      checklist: () => progressChecklist(progress, titles).join("\n"),
+      line: () => progressLine(progress, titles, columns, style),
+      checklist: () => progressChecklist(progress, titles, { width: columns, style }).join("\n"),
       json: () => JSON.stringify({ line: progressLine(progress, titles, width), checklist: progressChecklist(progress, titles), percent: focusPlan(progress) === undefined ? null : progressPercent(focusPlan(progress)!.step), waitingOn: progressWaitingOn(progress), record: progress }, null, 2),
     };
     const printed = shown[format as Format]();

@@ -40,7 +40,7 @@ async function inScratchHome(path: string[], body: () => Promise<void>): Promise
   await withVariables({ HOME: home, USERPROFILE: home, PDD_KIT_TOOLS_HOME: join(scratch, "session-tools"), PATH: path.join(delimiter) }, body);
 }
 
-describe("⊢ PDD Kit for Atomic", () => {
+describe("PDD Kit for Atomic", () => {
   test("ast_grep finds a function by its shape in the session's project", { skip: needsNativeAddon }, async () => {
     const project = join(scratch, "project");
     await mkdir(join(project, "src"), { recursive: true });
@@ -100,7 +100,7 @@ describe("⊢ PDD Kit for Atomic", () => {
     assert.equal(status.get("pdd-kit"), undefined);
   });
 
-  test("/pdd-status opens the whole checklist over the chat, with its cue to close, and Esc closes it", async () => {
+  test("/pdd-status opens the checklist over the chat in the theme's colours, each status also named in words, and Esc closes it", async () => {
     const project = join(scratch, "progress-project-panel");
     await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
     await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-11T10:00:00.000Z" }] }] }));
@@ -113,7 +113,7 @@ describe("⊢ PDD Kit for Atomic", () => {
       custom: (factory: any, given: any) => {
         options = given;
         result = new Promise(done => {
-          panel = factory({ requestRender: () => rendered() }, { fg: (_color: string, text: string) => text }, {}, done);
+          panel = factory({ requestRender: () => rendered() }, { fg: (color: string, text: string) => `<${color}>${text}</${color}>`, bold: (text: string) => `<b>${text}</b>` }, {}, done);
         });
         return result;
       },
@@ -122,9 +122,16 @@ describe("⊢ PDD Kit for Atomic", () => {
     await ready;
     assert.equal(options.overlay, true);
     const lines: string[] = panel.render(80);
-    assert.match(lines[0]!, /^╭─ PDD Kit · refunds · 19% ─+╮$/);
-    assert.ok(lines.some(line => line.includes("● Contracts written and checked")));
-    assert.match(lines.at(-1)!, /^╰─ Esc to close ─+╯$/);
+    const plain = lines.map(line => line.replace(/<\/?[a-z]+>/g, ""));
+    assert.match(plain[0]!, /^╭─ PDD Kit · refunds · 19% ─+╮$/);
+    assert.match(plain[1]!, /^│ Now:  Writing the contracts +│$/);
+    assert.match(plain[2]!, /^│ Next: Check them +│$/);
+    assert.ok(plain.some(line => /^│ {3}● Contracts written and checked +now +│$/.test(line)), plain.join("\n"));
+    assert.ok(plain.some(line => /^│ {3}○ You approve the plan +to do +│$/.test(line)), plain.join("\n"));
+    assert.match(plain.at(-1)!, /^╰─ Esc to close ─+╯$/);
+    assert.ok(lines.some(line => line.includes("<accent>●</accent> <b>Contracts written and checked</b>") && line.includes("<accent>now</accent>")), "the step under way leads in the accent colour and bold");
+    assert.ok(lines.some(line => line.includes("<muted>○</muted> <muted>You approve the plan</muted>")), "a step still to do recedes in the muted colour, never the fainter dim");
+    assert.ok(lines.every(line => !line.includes("<dim>")));
     assert.equal(panel.handleInput("\x1b"), true);
     await opened;
     await result;
