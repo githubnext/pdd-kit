@@ -9255,7 +9255,7 @@ function endsWithWarnings(line, at) {
 }
 /** The count a compiler's closing line gives, or -1 for any other line, read with the loops. */
 function closingCount(line) {
-    // A line is the compiler's closing count exactly when it reads error: could not compile, a name in backquotes, what was built in parentheses, then due to N previous errors, maybe with its warnings, and nothing more
+    // A line is the compiler's closing count exactly when it reads error: could not compile, a name in backquotes, a target in parentheses, then due to N previous errors, maybe with warnings, and no more
     //@ ensures \result === closingValue(line)
     if (line.slice(0, 26) !== "error: could not compile `")
         return -1;
