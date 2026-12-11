@@ -415,6 +415,10 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("export function f(xs: number[]): number {", "  if (xs.length === 0) return 0;", "  let s = 0;", "  let j = xs.length - 1;", "  while (j > 0) {", "    //@ decreases j", "    s = s + xs[j]!;", "    j = j - 1;", "  }", "  return s;", "}"),
             // A name a //@ type nat alias types is at least 0, as a Lean Nat is.
             lines("//@ type nat", "type Offset = number;", "export function f(units: string[], at: Offset): number {", "  let end: Offset = at;", "  while (end < units.length && units[end] !== \"x\") {", "    //@ decreases units.length - end", "    end = end + 1;", "  }", "  return end;", "}"),
+            // A loop's //@ invariant lines hold right after it, until something they name is written: seen.length >= 1.
+            lines("export function f(xs: string[]): string {", "  //@ type i nat", "  let seen: string[] = [\"-\"];", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant seen.length >= 1", "    //@ decreases xs.length - i", "    if (xs[i]! !== \"\") seen = seen.concat([xs[i]!]);", "    i = i + 1;", "  }", "  return seen[seen.length - 1]!;", "}"),
+            // And so does its condition's negation: k > 0 is false, so the natural number k is 0.
+            lines("export function f(xs: number[], n: number): number {", "  //@ type n nat", "  //@ type k nat", "  //@ requires xs.length >= 1", "  let k = n;", "  while (k > 0) {", "    //@ decreases k", "    k = k - 1;", "  }", "  return xs[k]!;", "}"),
             // `if (b)` just after `b = E` knows what E says.
             lines("export function f(lines: string[], start: number): number {", "  //@ type start nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! !== \"[\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]!.length > 0;", "  }", "  return k;", "}"),
             // A non-negative literal times a natural number is a term of its own: at least 0, at least the name when the
@@ -450,6 +454,16 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export interface Box {", "  length: number;", "}", "export function f(b: Box, xs: number[], k: number): number {", "  //@ requires k >= b.length && k < xs.length", "  return xs[k]!;", "}"), "element-read"],
             [lines("export function f(xs: number[]): number {", "  //@ requires xs.length === 0", "  //@ ensures \\result === 0", "  return xs[3]!;", "}"), "element-read"],
             [lines("export function f(xs: string[]): boolean {", "  return xs[0] === \"\";", "}"), "element-read"],
+            // A write between the loop and the read: what held as the loop ended no longer does.
+            [lines("export function f(xs: number[], n: number): number {", "  //@ type n nat", "  //@ type k nat", "  //@ requires xs.length >= 1", "  let k = n;", "  while (k > 0) {", "    //@ decreases k", "    k = k - 1;", "  }", "  k = k + 1;", "  return xs[k]!;", "}"), "element-read"],
+            [lines("export function f(xs: string[]): string {", "  //@ type i nat", "  let seen: string[] = [\"-\"];", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant seen.length >= 1", "    //@ decreases xs.length - i", "    i = i + 1;", "  }", "  seen = [];", "  return seen[seen.length - 1]!;", "}"), "element-read"],
+            // lsc reads `//@ `, then the keyword up to the first space: with no space after //@, two spaces, or a tab after the
+            // keyword, the line is no invariant to lsc, and the check takes no fact from it.
+            [lines("export function f(xs: string[]): string {", "  //@ type i nat", "  let seen: string[] = [\"-\"];", "  let i = 0;", "  while (i < xs.length) {", "    //@invariant seen.length >= 1", "    //@ decreases xs.length - i", "    if (xs[i]! !== \"\") seen = seen.concat([xs[i]!]);", "    i = i + 1;", "  }", "  return seen[seen.length - 1]!;", "}"), "element-read"],
+            [lines("export function f(xs: string[]): string {", "  //@ type i nat", "  let seen: string[] = [\"-\"];", "  let i = 0;", "  while (i < xs.length) {", "    //@  invariant seen.length >= 1", "    //@ decreases xs.length - i", "    if (xs[i]! !== \"\") seen = seen.concat([xs[i]!]);", "    i = i + 1;", "  }", "  return seen[seen.length - 1]!;", "}"), "element-read"],
+            [lines("export function f(xs: string[]): string {", "  //@ type i nat", "  let seen: string[] = [\"-\"];", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant\tseen.length >= 1", "    //@ decreases xs.length - i", "    if (xs[i]! !== \"\") seen = seen.concat([xs[i]!]);", "    i = i + 1;", "  }", "  return seen[seen.length - 1]!;", "}"), "element-read"],
+            // A loop it can leave by a break: neither its condition's negation nor its invariants need hold after it.
+            [lines("export function f(xs: number[], n: number): number {", "  //@ type n nat", "  //@ type k nat", "  //@ requires xs.length >= 1", "  let k = n;", "  while (k > 0) {", "    //@ invariant k >= 0", "    //@ decreases k", "    if (xs.length > 5) break;", "    k = k - 1;", "  }", "  return xs[k]!;", "}"), "element-read"],
             [lines("export function f(s: string): string {", "  return s[0]!;", "}"), "element-read"],
             // A negative index reads element 0 in Lean, not a default: a test for truth or a literal doesn't tell it apart.
             [lines("export function f(ok: boolean[], i: number): boolean {", "  return !ok[i];", "}"), "element-read"],
@@ -586,6 +600,35 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("/// <reference no-default-lib=\"true\"/>", "declare const Math: { trunc(x: number): number };", "export function f(x: number): number {", "  return Math.trunc(x);", "}"), "property"],
             // A module's own augmentation of the global Math is no declaration of the global scope's, so Math is no longer only that.
             [lines("declare global {", "  interface Math {", "    trunc(x: number): string;", "  }", "}", "export function f(x: number): string {", "  return Math.trunc(x);", "}"), "property"],
+        ],
+    },
+    "math-floor": {
+        admits: [
+            lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2);", "}"),
+            lines("export function f(s: string, t: string): number {", "  return Math.floor((s.length + t.length) / 3);", "}"),
+            // A binary search's midpoint, as derive-rules.ts finds one: a natural-number name given the floored half of a sum.
+            lines(
+                "export function f(starts: number[], offset: number): number {", "  //@ type low nat", "  //@ type high nat", "  //@ type middle nat",
+                "  let low = 0;", "  let high = starts.length;", "  while (low < high) {", "    //@ invariant low <= high && high <= starts.length", "    //@ decreases high - low",
+                "    const middle = Math.floor((low + high) / 2);", "    if (middle < starts.length && starts[middle]! <= offset) low = middle + 1;", "    else high = middle;", "  }", "  return low;", "}",
+            ),
+        ],
+        refuses: [
+            // A number that may be negative: the subset reads Math.floor of a division only over natural numbers.
+            [lines("export function f(x: number): number {", "  return Math.floor(x / 2);", "}"), "math-floor"],
+            [lines("export function f(n: number, k: number): number {", "  //@ type n nat", "  //@ type k nat", "  return Math.floor(n / k);", "}"), "math-floor"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 0);", "}"), "math-floor"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n / -2);", "}"), "math-floor"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n);", "}"), "math-floor"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2 + 1);", "}"), "math-floor"],
+            // Division anywhere but under Math.floor: JavaScript keeps the fraction, and lsc's Lean has none.
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return n / 2;", "}"), "BinaryExpression"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2) + n / 2;", "}"), "BinaryExpression"],
+            // A Math that isn't the global one.
+            [lines("export function f(Math: { floor(x: number): number }, n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2);", "}"), "property"],
+            // A call through `?.`, which the pinned lsc refuses: the call and property rules say why.
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  Math?.floor(n / 2);", "  return 0;", "}"), "property"],
+            [lines("export function f(n: number): number {", "  //@ type n nat", "  return Math.floor?.(n / 2);", "}"), "call"],
         ],
     },
 };
@@ -1076,6 +1119,9 @@ export const families: Record<string, Family> = {
             // `while (b)` with b given its value just before the loop and again last in the body.
             "function isSpace(c: string): boolean {", "  return c === \" \";", "}",
             "export function trimEnd(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}",
+            // A loop's //@ invariant lines and its false condition hold right after it.
+            "export function lastKept(xs: string[]): string {", "  //@ type i nat", "  let seen: string[] = [\"-\"];", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant seen.length >= 1", "    //@ decreases xs.length - i", "    if (xs[i]! !== \"\") seen = seen.concat([xs[i]!]);", "    i = i + 1;", "  }", "  return seen[seen.length - 1]!;", "}",
+            "export function afterCountdown(xs: number[], n: number): number {", "  //@ type n nat", "  //@ type k nat", "  //@ requires xs.length >= 1", "  let k = n;", "  while (k > 0) {", "    //@ decreases k", "    k = k - 1;", "  }", "  return xs[k]!;", "}",
             // A name a //@ type nat alias types.
             "//@ type nat", "type Offset = number;",
             "export function lineEndAt(units: string[], at: Offset): number {", "  let end: Offset = at;", "  while (end < units.length && units[end] !== \"x\") {", "    //@ decreases units.length - end", "    end = end + 1;", "  }", "  return end;", "}",
@@ -1095,6 +1141,8 @@ export const families: Record<string, Family> = {
             ["startsWord", [["a", "b"], ["b"], 1]], ["startsWord", [["b", "b"], ["b"], 1]], ["startsWord", [["a"], [], 0]], ["startsWord", [["a", "b"], ["a", "b", "c"], 0]], ["startsWord", [["x", "a"], ["a"], 1]], ["startsWord", [["a", "b"], ["b"], 0]],
             ["firstFilled", [["", "", "a"], 0]], ["firstFilled", [["a"], 0]], ["firstFilled", [[], 0]], ["firstFilled", [["", ""], 1]], ["firstFilled", [["", "b"], 5]],
             ["trimEnd", ["", 0, 0]], ["trimEnd", ["   ", 0, 3]], ["trimEnd", ["   ", 1, 3]], ["trimEnd", ["ab  ", 0, 4]], ["trimEnd", ["ab  ", 3, 4]], ["trimEnd", [" a ", 0, 3]], ["trimEnd", ["x", 0, 1]], ["trimEnd", ["  ", 0, 1]], ["trimEnd", ["abc", 0, 3]], ["trimEnd", [" ", 0, 1]],
+            ["lastKept", [[]]], ["lastKept", [[""]]], ["lastKept", [["a"]]], ["lastKept", [["a", ""]]], ["lastKept", [["", "b", "c"]]], ["lastKept", [["é", "😀"]]],
+            ["afterCountdown", [[5], 0]], ["afterCountdown", [[5], 3]], ["afterCountdown", [[1, 2], 7]], ["afterCountdown", [[-3, 4, 9], 1]], ["afterCountdown", [[0], 12]],
             ["lineEndAt", [["a", "x"], 0]], ["lineEndAt", [["a", "b"], 1]], ["lineEndAt", [[], 0]], ["lineEndAt", [["x"], 0]], ["lineEndAt", [["a", "b", "x"], 2]], ["lineEndAt", [["a"], 3]],
             ["pairs", [[], 0]], ["pairs", [[4, -2], 0]], ["pairs", [[4, -2], 1]], ["pairs", [[1, 2, 3], 1]], ["pairs", [[9, 8, 7, 6], 1]], ["pairs", [[9, 8, 7, 6], 2]], ["pairs", [[5, -1, 4, 2, 3, 0, 7, 8], 4]], ["pairs", [[5, -1, 4, 2, 3, 0, 7, 8, 1], 3]],
             ["thirds", [["a", "b", "c", "d", "e", "f", "g"], 0]], ["thirds", [["a", "b", "c", "d", "e", "f", "g"], 1]], ["thirds", [["a", "b", "c", "d", "e", "f", "g"], 2]], ["thirds", [["a", "b", "c", "d", "e", "f", "g"], 3]], ["thirds", [["a", "b"], 1]], ["thirds", [["é", "", "x", "y", "z", "w", "v", "u"], 2]],
@@ -1180,6 +1228,24 @@ export const families: Record<string, Family> = {
             ["advance", [s, i % 3]], ["opener", [s, i % 3]],
         ] as Call[]),
     },
+    // Math.floor of a natural number over an integer literal above 0: zero, odd and even sums, by 1, 2 and 3; a halved
+    // count given to a natural-number name; and a binary search's midpoint, as derive-rules.ts finds one.
+    "halves": {
+        source: lines(
+            "export function half(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 2);", "}",
+            "export function third(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 3);", "}",
+            "export function whole(n: number): number {", "  //@ type n nat", "  return Math.floor(n / 1);", "}",
+            "export function mean(s: string, t: string): number {", "  return Math.floor((s.length + t.length) / 2);", "}",
+            "export function twice(n: number): number {", "  //@ type n nat", "  //@ type h nat", "  const h = Math.floor((n + 1) / 2);", "  return h + h;", "}",
+            "export function search(starts: number[], offset: number): number {", "  //@ type low nat", "  //@ type high nat", "  //@ type middle nat",
+            "  let low = 0;", "  let high = starts.length;", "  while (low < high) {", "    //@ invariant low <= high && high <= starts.length", "    //@ decreases high - low",
+            "    const middle = Math.floor((low + high) / 2);", "    if (middle < starts.length && starts[middle]! <= offset) low = middle + 1;", "    else high = middle;", "  }", "  return low;", "}",
+        ),
+        calls: [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 99, 100].flatMap((n, i) => [
+            ["half", [n]], ["third", [n]], ["whole", [n]], ["twice", [n]], ["mean", [texts[i]!, texts[(i * 5) % texts.length]!]],
+            ["search", [[0, 2, 2, 5, 9, 9, 14].slice(0, i % 8), n % 16 - 1]],
+        ] as Call[]),
+    },
     "spots": {
         file: "case.test.ts",
         source: lines(
@@ -1236,7 +1302,7 @@ export const families: Record<string, Family> = {
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "slices", "zero-subtractions", "astral-ranges", "naturals"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "slices", "zero-subtractions", "astral-ranges", "naturals", "halves"];
 
 // ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
