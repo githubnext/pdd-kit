@@ -169,6 +169,22 @@ test("a test file's process gets a home of its own, HOME, USERPROFILE and the XD
   assert.deepEqual(seen.personal, { home: person, rustup: join(person, ".rustup"), cargo: join(person, ".cargo"), elan: join(person, ".elan"), tools: join(person, ".pdd-kit", "tools") });
 });
 
+test("a test file's process keeps none of the runner's Cargo build settings, its build folder, target, profiles, linkers, flags and aliases, which personal.cargoTarget's build folder aside no test reads, and keeps its Cargo home", () => {
+  const script = [
+    `import { personal } from ${JSON.stringify(hermetic)};`,
+    'console.log(JSON.stringify({ cargoTarget: personal.cargoTarget, cargo: Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase().startsWith("CARGO"))) }));',
+  ].join("\n");
+  const build = temporary("pdd-kit-cargo-target-");
+  const cargoHome = temporary("pdd-kit-cargo-home-");
+  const settings = {
+    CARGO_TARGET_DIR: build, CARGO_BUILD_TARGET: "x86_64-unknown-linux-gnu", CARGO_BUILD_RUSTFLAGS: "-Dwarnings", CARGO_ENCODED_RUSTFLAGS: "-Dwarnings",
+    CARGO_PROFILE_DEV_DEBUG: "0", CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: "cc", CARGO_HOST_LINKER: "cc", CARGO_UNSTABLE_BUILD_STD: "core", CARGO_ALIAS_VERUS: "build",
+  };
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("CARGO")));
+  const seen = JSON.parse(execFileSync(process.execPath, ["--import", hermetic, "--input-type=module", "-e", script], { env: { ...inherited, ...settings, CARGO_HOME: cargoHome }, encoding: "utf8" }));
+  assert.deepEqual(seen, { cargoTarget: build, cargo: { CARGO_HOME: cargoHome } });
+});
+
 test("an environment that already holds the case probe's lower-case name still reads as one that tells names apart, so two names differing only in case each get their value back", { skip: windows && "Windows reads a name in any case" }, () => {
   process.env.pdd_kit_hermetic_case_probe = "1";
   delete process.env.PDD_KIT_HERMETIC_TWIN;

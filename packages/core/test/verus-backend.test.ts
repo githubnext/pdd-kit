@@ -30,7 +30,7 @@ import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/a
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
-import { personal, temporary, withVariables } from "./support/hermetic.ts";
+import { personal, setVariables, temporary, withVariables } from "./support/hermetic.ts";
 import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
@@ -1790,9 +1790,7 @@ test("the account builds in the target folder of the crate's workspace, as cargo
     await crateAt(escaping, '[package]\nname = "escaping"\nversion = "0.1.0"\n');
     await configure(escaping, join(dir, "elsewhere"));
     const shared = join(dir, "shared-target");
-    const saved = process.env.CARGO_TARGET_DIR;
-    t.after(() => { if (saved === undefined) delete process.env.CARGO_TARGET_DIR; else process.env.CARGO_TARGET_DIR = saved; });
-    delete process.env.CARGO_TARGET_DIR;
+    setVariables(t, { CARGO_TARGET_DIR: undefined });
     const metadataOf = (crate: string): { workspace_root?: string; target_directory?: string } => JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], { cwd: crate, encoding: "utf8", env: process.env }));
     /** The account's folder for a crate, as `<target>/pdd-kit-account/<checkout>`, split into the target and the rest. */
     const placed = (crate: string, metadata = metadataOf(crate)) => {
