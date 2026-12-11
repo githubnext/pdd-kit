@@ -116,8 +116,17 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         ],
     },
     "assignment": {
-        admits: [lines("export function f(x: number): number {", "  let a = x;", "  a = a + 1;", "  a++;", "  return a;", "}")],
+        admits: [
+            // `while (b)` with b given its value E just before the loop and again last in the body knows what E says.
+            lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"),
+            lines("export function f(x: number): number {", "  let a = x;", "  a = a + 1;", "  a++;", "  return a;", "}")],
         refuses: [
+            // A continue skips the last assignment, so the head can see a stale b.
+            [lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    if (e === 0) continue;", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"), "assignment"],
+            // The last assignment gives b another value than the one before the loop.
+            [lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    trailing = e >= from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"), "assignment"],
+            // A write of E's name in the body comes before the read.
+            [lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"), "assignment"],
             [lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  //@ type at Index", "  let at: Index = 0;", "  at = x;", "  return at;", "}"), "assignment"],
             [lines("export function f(x: number): number {", "  x = x + 1;", "  return x;", "}"), "assignment"],
             // A let of a `//@ type nat` alias is a natural number in lsc's Lean.
@@ -153,6 +162,33 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
     "string-literal": {
         admits: [lines("export function f(s: string): string {", "  return s + \"é☃\";", "}")],
         refuses: [[lines("export function f(s: string): number {", "  return (s + \"😀\").length;", "}"), "string-literal"]],
+    },
+    "astral-range": {
+        admits: [
+            lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\";", "}"),
+            lines("export function f(c: string): boolean {", "  return \"\\u{1d49b}\" < c && \"\\u{1d5a0}\" > c;", "}"),
+            lines("export function f(c: string): boolean {", "  return (c > \"\\u{1d49b}\") && (\"\\u{1d59f}\" >= c);", "}"),
+            // As the Lean marker scan reads a letter of Lean's script range: one pair among other tests.
+            lines("export function f(u: string): boolean {", "  return (u >= \"\\u{1d49c}\" && u <= \"\\u{1d59f}\") || (u >= \"a\" && u <= \"z\");", "}"),
+        ],
+        refuses: [
+            // One comparison alone: a string that starts in U+E000 to U+FFFF is after it in JavaScript's UTF-16 order and
+            // before it in Lean's order of code points.
+            [lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\";", "}"), "astral-range"],
+            [lines("export function f(c: string): boolean {", "  return c < \"\\u{1d59f}\";", "}"), "astral-range"],
+            // A pair whose other bound is in the BMP, or outside it with a second character.
+            [lines("export function f(c: string): boolean {", "  return c >= \"a\" && c <= \"\\u{1d59f}\";", "}"), "astral-range"],
+            [lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\\u{1d59f}\";", "}"), "astral-range"],
+            // A pair joined by ||, two bounds of the same side, or bounds on two strings.
+            [lines("export function f(c: string): boolean {", "  return c < \"\\u{1d49c}\" || c > \"\\u{1d59f}\";", "}"), "astral-range"],
+            [lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c > \"\\u{1d4a0}\";", "}"), "astral-range"],
+            [lines("export function f(c: string, d: string): boolean {", "  return c >= \"\\u{1d49c}\" && d <= \"\\u{1d59f}\";", "}"), "astral-range"],
+            // A pair inside a longer conjunction, which reads as (x && lo <= c) && c <= hi.
+            [lines("export function f(p: boolean, c: string): boolean {", "  return p && c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\";", "}"), "astral-range"],
+            // Equality, and a character outside the BMP anywhere but a comparison.
+            [lines("export function f(c: string): boolean {", "  return c === \"\\u{1d49c}\";", "}"), "astral-range"],
+            [lines("export function f(s: string): number {", "  return (s + \"\\u{1d49c}\").length;", "}"), "string-literal"],
+        ],
     },
     "boolean-literal": {
         admits: [lines("export function f(p: boolean): boolean {", "  return p === true;", "}")],
@@ -643,6 +679,10 @@ export const regressionRows: Record<string, Row> = {
         source: lines("export function f(): boolean {", "  const d = 0n - 3n;", "  return d < 0n;", "}"),
         call: ["f", []], atPin: "diverges", refusedBy: "bigint-arithmetic",
     },
+    "a string compared with one character outside the BMP alone": {
+        source: lines("export function f(c: string): boolean {", "  return c >= \"\\u{1d49c}\";", "}"),
+        call: ["f", ["\ue000"]], atPin: "diverges", refusedBy: "astral-range",
+    },
     "an array changed through another name": {
         source: lines("function add(xs: number[]): void {", "  xs.push(1);", "}", "export function f(): number {", "  const xs: number[] = [];", "  add(xs);", "  return xs.length;", "}"),
         call: ["f", []], atPin: "diverges", refusedBy: "property", upstream: "midspiral/LemmaScript#461",
@@ -931,6 +971,9 @@ export const families: Record<string, Family> = {
             "export function sumDown(xs: number[]): number {", "  //@ type j nat", "  if (xs.length === 0) return 0;", "  let s = 0;", "  let j = xs.length - 1;", "  while (j > 0) {", "    //@ decreases j", "    s = s + xs[j]!;", "    j = j - 1;", "  }", "  return s;", "}",
             // `if (b)` just after `b = E`.
             "export function firstFilled(lines: string[], start: number): number {", "  //@ type start nat", "  //@ type k nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! === \"\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]! === \"\";", "  }", "  return k;", "}",
+            // `while (b)` with b given its value just before the loop and again last in the body.
+            "function isSpace(c: string): boolean {", "  return c === \" \";", "}",
+            "export function trimEnd(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}",
             // A name a //@ type nat alias types.
             "//@ type nat", "type Offset = number;",
             "export function lineEndAt(units: string[], at: Offset): number {", "  let end: Offset = at;", "  while (end < units.length && units[end] !== \"x\") {", "    //@ decreases units.length - end", "    end = end + 1;", "  }", "  return end;", "}",
@@ -945,6 +988,7 @@ export const families: Record<string, Family> = {
             ["occursAt", [["a", "b", "c"], ["b", "c"], 1, 0]], ["occursAt", [["a", "b", "c"], ["b", "c"], 1, 1]], ["occursAt", [["a", "b", "c"], ["b", "c"], 2, 1]], ["occursAt", [[], ["a"], 0, 0]], ["occursAt", [["a"], [], 0, 0]], ["occursAt", [["a", "b"], ["a", "b"], 0, 3]],
             ["startsWord", [["a", "b"], ["b"], 1]], ["startsWord", [["b", "b"], ["b"], 1]], ["startsWord", [["a"], [], 0]], ["startsWord", [["a", "b"], ["a", "b", "c"], 0]], ["startsWord", [["x", "a"], ["a"], 1]], ["startsWord", [["a", "b"], ["b"], 0]],
             ["firstFilled", [["", "", "a"], 0]], ["firstFilled", [["a"], 0]], ["firstFilled", [[], 0]], ["firstFilled", [["", ""], 1]], ["firstFilled", [["", "b"], 5]],
+            ["trimEnd", ["", 0, 0]], ["trimEnd", ["   ", 0, 3]], ["trimEnd", ["   ", 1, 3]], ["trimEnd", ["ab  ", 0, 4]], ["trimEnd", ["ab  ", 3, 4]], ["trimEnd", [" a ", 0, 3]], ["trimEnd", ["x", 0, 1]], ["trimEnd", ["  ", 0, 1]], ["trimEnd", ["abc", 0, 3]], ["trimEnd", [" ", 0, 1]],
             ["lineEndAt", [["a", "x"], 0]], ["lineEndAt", [["a", "b"], 1]], ["lineEndAt", [[], 0]], ["lineEndAt", [["x"], 0]], ["lineEndAt", [["a", "b", "x"], 2]], ["lineEndAt", [["a"], 3]],
         ] as Call[]),
     },
@@ -982,6 +1026,22 @@ export const families: Record<string, Family> = {
         source: lines("import { twice } from \"./helper.ts\";", "export function f(x: number): number {", "  return x * 2 + 1;", "}", "export function g(x: number): boolean {", "  return x > 0;", "}"),
         files: { "helper.ts": lines("export function twice(x: number): number {", "  return x * 2;", "}") },
         calls: [-5, -1, 0, 1, 2, 3, 9, 12, 40, -40, 7, 6, 5, 4, 8, 10, 11, -2, -3, -4].map((x, i) => [i % 2 ? "g" : "f", [x]] as Call),
+    },
+    // A range whose bounds are each one character outside the BMP, in each form the astral-range entry admits, on strings
+    // on both sides of the two orders' split: the empty string, ASCII, the last BMP character before the surrogates and
+    // the first and last after them, characters outside the BMP below, at, inside, at the top of and above the range,
+    // and longer strings that start with one of them. Unlike the other families, these inputs hold characters outside the
+    // BMP, which is what the entry is about; none holds a lone surrogate, which Lean's String can't hold.
+    "astral-ranges": {
+        source: lines(
+            "export function inRange(c: string): boolean {", "  return c >= \"\\u{1d49c}\" && c <= \"\\u{1d59f}\";", "}",
+            "export function inOpenRange(c: string): boolean {", "  return \"\\u{1d49b}\" < c && \"\\u{1d5a0}\" > c;", "}",
+            "export function inMixedRange(c: string): boolean {", "  return (c > \"\\u{1d49b}\") && (\"\\u{1d59f}\" >= c);", "}",
+            "export function letterLike(u: string): boolean {", "  return (u >= \"\\u{1d49c}\" && u <= \"\\u{1d59f}\") || (u >= \"a\" && u <= \"z\");", "}",
+        ),
+        calls: ["", "a", "z", "~", "\ud7ff", "\ue000", "\uffff", "\u{10000}", "\u{1d49b}", "\u{1d49c}", "\u{1d500}", "\u{1d59f}", "\u{1d5a0}", "\u{1f600}",
+            "\u{1d49c}x", "\u{1d59f}a", "\u{1d49b}\u{1d500}", "\u{1d49c}\ue000", "a\u{1d49c}", "\ue000\u{1d49c}", "\u{1d500}\u{1d500}", "\uffff\uffff"]
+            .flatMap(c => [["inRange", [c]], ["inOpenRange", [c]], ["inMixedRange", [c]], ["letterLike", [c]]] as Call[]),
     },
     "spots": {
         file: "case.test.ts",
@@ -1039,7 +1099,7 @@ export const families: Record<string, Family> = {
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "slices", "zero-subtractions"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "slices", "zero-subtractions", "astral-ranges"];
 
 // ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 

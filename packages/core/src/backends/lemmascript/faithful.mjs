@@ -431,6 +431,41 @@ function aliasedCondition(ts, statement) {
   return undefined;
 }
 
+/**
+ * What the flag of `loop`, a `while (b)`, is at the top of its body when the statement just before the loop gives b a
+ * value E (`b = E;` or `let b = E;`, as aliasedCondition reads it) and the body's last statement gives it the same E
+ * again, with no continue that skips that statement: b is E's value at each turn's start, as nothing runs between
+ * either assignment and the test of b.
+ */
+function loopFlag(ts, loop) {
+  const before = aliasedCondition(ts, loop);
+  const body = loop.statement;
+  if (!before || !ts.isBlock(body) || body.statements.length === 0) return undefined;
+  const last = body.statements[body.statements.length - 1];
+  const assignment = ts.isExpressionStatement(last) ? unwrap(ts, last.expression) : undefined;
+  const name = unwrap(ts, loop.expression).text;
+  if (!assignment || !ts.isBinaryExpression(assignment) || assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isIdentifier(unwrap(ts, assignment.left)) || unwrap(ts, assignment.left).text !== name) return undefined;
+  if (assignment.right.getText() !== before.getText() || continuesTo(ts, loop)) return undefined;
+  return before;
+}
+
+/**
+ * Whether a continue in `loop`'s body goes on with `loop`: an unlabeled one outside any loop inside it, or one labeled
+ * with `loop`'s label. A function inside the body is a scope of its own.
+ */
+function continuesTo(ts, loop) {
+  const label = ts.isLabeledStatement(loop.parent) ? loop.parent.label.text : undefined;
+  let found = false;
+  const walk = (at, inner) => {
+    if (found || ts.isFunctionLike(at)) return;
+    if (ts.isContinueStatement(at) && (at.label ? at.label.text === label : !inner)) found = true;
+    const loops = ts.isWhileStatement(at) || ts.isDoStatement(at) || ts.isForStatement(at) || ts.isForInStatement(at) || ts.isForOfStatement(at);
+    ts.forEachChild(at, child => walk(child, inner || loops));
+  };
+  walk(loop.statement, false);
+  return found;
+}
+
 /** Whether `a` and `b` are in the two branches of one if or `?:`, so that no one run of it reaches both. */
 function apart(ts, a, b) {
   let at = a.parent;
@@ -542,7 +577,11 @@ function factsAt(context, fn, node, query) {
     else if (ts.isConditionalExpression(parent) && child !== parent.condition) guarded(conditionFacts(ts, parent.condition, child === parent.whenTrue), parent.condition);
     else if (ts.isBinaryExpression(parent) && child === parent.right && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) guarded(conditionFacts(ts, parent.left, true), parent.left);
     else if (ts.isBinaryExpression(parent) && child === parent.right && parent.operatorToken.kind === ts.SyntaxKind.BarBarToken) guarded(conditionFacts(ts, parent.left, false), parent.left);
-    else if ((ts.isWhileStatement(parent) || ts.isForStatement(parent)) && child === parent.statement && (parent.expression ?? parent.condition) !== undefined) guarded(conditionFacts(ts, parent.expression ?? parent.condition, true), parent.expression ?? parent.condition);
+    else if ((ts.isWhileStatement(parent) || ts.isForStatement(parent)) && child === parent.statement && (parent.expression ?? parent.condition) !== undefined) {
+      guarded(conditionFacts(ts, parent.expression ?? parent.condition, true), parent.expression ?? parent.condition);
+      const flag = ts.isWhileStatement(parent) ? loopFlag(ts, parent) : undefined;
+      if (flag) guarded(conditionFacts(ts, flag, true), parent.expression);
+    }
     else if (ts.isBlock(parent)) {
       for (const statement of parent.statements) {
         if (statement === child) break;
@@ -758,6 +797,53 @@ const literalText = text => {
   return undefined;
 };
 
+/** The node `node` is an operand of, past any parentheses around it, and the operand as that node holds it. */
+const enclosing = (ts, node) => {
+  let at = node;
+  while (ts.isParenthesizedExpression(at.parent)) at = at.parent;
+  return { parent: at.parent, operand: at };
+};
+
+const orderings = ts => [ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken];
+
+/** Whether `node` is a string literal of one character outside the BMP: the bound an astral range may have. */
+const astralBound = (ts, node) => ts.isStringLiteral(node) && [...node.text].length === 1 && node.text.codePointAt(0) > 0xffff;
+
+/**
+ * The ordering `comparison` puts a bound on: the other side of its astral bound (`c`), and whether the bound is below it
+ * (`L <= c`, `L < c`, `c >= L`, `c > L`) or above it. Nothing when it isn't an ordering with one astral bound.
+ */
+function bounding(ts, comparison) {
+  if (!ts.isBinaryExpression(comparison) || !orderings(ts).includes(comparison.operatorToken.kind)) return undefined;
+  const [left, right] = [unwrap(ts, comparison.left), unwrap(ts, comparison.right)];
+  if (astralBound(ts, left) === astralBound(ts, right)) return undefined;
+  const less = comparison.operatorToken.kind === ts.SyntaxKind.LessThanToken || comparison.operatorToken.kind === ts.SyntaxKind.LessThanEqualsToken;
+  return astralBound(ts, left) ? { c: right, below: less } : { c: left, below: !less };
+}
+
+/**
+ * Why the string literal `node`, one character outside the BMP, isn't a bound of an astral range, or nothing when it is:
+ * a pair `lo <= c && c <= hi` (each side `<` or `<=`, written either way round) of one string `c`, whose bounds are both
+ * one character outside the BMP, joined by one `&&`. JavaScript orders strings by UTF-16 unit and lsc's Lean by code
+ * point; the two orders agree on surrogate pairs, but a string that starts in U+E000 to U+FFFF is after every character
+ * outside the BMP in JavaScript and before it in Lean. The pair is false for such a string in both, so it agrees on any
+ * string with no lone surrogate; one comparison alone doesn't. False, the string-literal entry's, when `node` is no such
+ * literal or sits in no comparison.
+ */
+function astralRange(ts, source, node) {
+  if (!astralBound(ts, node)) return false;
+  const { parent: comparison } = enclosing(ts, node);
+  if (!ts.isBinaryExpression(comparison) || !(orderings(ts).includes(comparison.operatorToken.kind)
+    || comparison.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken || comparison.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken)) return false;
+  const why = "compares a string with a character outside the BMP, which the subset admits only as a bound of a range `lo <= c && c <= hi` (each side `<` or `<=`, either way round) whose two bounds are each one character outside the BMP: JavaScript orders strings by UTF-16 unit and lsc's Lean by code point, so one comparison alone differs for a string that starts in U+E000 to U+FFFF";
+  const own = bounding(ts, comparison);
+  const { parent: pair, operand } = enclosing(ts, comparison);
+  if (!own || !ts.isBinaryExpression(pair) || pair.operatorToken.kind !== ts.SyntaxKind.AmpersandAmpersandToken) return why;
+  const other = bounding(ts, unwrap(ts, pair.left === operand ? pair.right : pair.left));
+  if (!other || other.below === own.below || unwrap(ts, other.c).getText(source) !== unwrap(ts, own.c).getText(source)) return why;
+  return undefined;
+}
+
 const maxSafe = 2 ** 53 - 1;
 
 /** Whether `node` is an argument of a call. */
@@ -971,6 +1057,7 @@ const rules = {
     if (value === undefined) return "is spelled so that lsc reads it as another number than Node does: a legacy octal literal, which Node reads as octal (010 is 8) and lsc as decimal (10)";
     return Number.isInteger(value) && Math.abs(value) <= maxSafe ? undefined : "isn't an integer within ±(2^53 - 1): lsc translates a number as a Lean integer";
   },
+  "astral-range": (node, { ts, source }) => astralRange(ts, source, node),
   "string-literal": node => literalText(node.text),
   "boolean-literal": () => undefined,
   "template": (node, context) => {
