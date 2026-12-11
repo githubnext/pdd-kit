@@ -14,6 +14,7 @@ deriving Repr, Inhabited, DecidableEq
 structure ArchiveEntry where
   name : String
   kind : EntryKind
+  mode : Int
   content : String
 deriving Repr, Inhabited, DecidableEq
 
@@ -62,7 +63,7 @@ def isNativeModule (entry : ArchiveEntry) : Bool :=
   isNativeModuleName entry.name ∧ entry.kind = EntryKind.file
 
 def sameEntry (x : ArchiveEntry) (y : ArchiveEntry) : Bool :=
-  x.name = y.name ∧ x.kind = y.kind ∧ x.content = y.content
+  x.name = y.name ∧ x.kind = y.kind ∧ x.mode = y.mode ∧ x.content = y.content
 
 def moduleCount (entries : Array ArchiveEntry) (n : Nat) : Int :=
   if n = 0 ∨ n > entries.size then
@@ -118,5 +119,14 @@ def releaseTagOf (version : String) : String :=
 
 def isPrerelease (version : String) : Bool :=
   JSString.indexOf version "-" ≥ 0
+
+def spotFile (name : String) (content : String) : ArchiveEntry :=
+  { name := name, kind := EntryKind.file, mode := 420, content := content }
+
+def spotModule (platform : String) (content : String) : ArchiveEntry :=
+  { name := "packages/natives/pdd-kit-natives." ++ platform ++ ".node", kind := EntryKind.file, mode := 493, content := content }
+
+def spotEntry (name : String) (kind : EntryKind) (content : String) : ArchiveEntry :=
+  { name := name, kind := kind, mode := 0, content := content }
 
 end Pure

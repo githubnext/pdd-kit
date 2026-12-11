@@ -156,6 +156,8 @@ const accounts: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "lemmascriptTrust" },
   // mutate's refuted-SPOT check, which checks each refuted SPOT as the LemmaScript account does: one ledger per check.
   { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "refuteSpots" },
+  // Verus's account without a trust list: one ledger per account, each target Verus runs a source.
+  { file: "packages/core/src/backends/verus/account.ts", symbol: "trustAccount" },
   // spec-quality's mutation gate: one ledger per gate run, its verdict the gate's.
   { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "judgeSpecQuality" },
 ];
@@ -233,6 +235,8 @@ const obligationSources: readonly { file: string; symbol: string }[] = [
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsObligations" },
   { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "lemmascriptObligations" },
   { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "refutedObligations" },
+  // Verus: each library and binary target the account runs Verus on, which must be verified.
+  { file: "packages/core/src/backends/verus/account.ts", symbol: "targetObligation" },
   // spec-quality's mutation gate: the mutants each full run chose, rebuilt from its files, seed and planned count.
   { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "mutationObligations" },
 ];

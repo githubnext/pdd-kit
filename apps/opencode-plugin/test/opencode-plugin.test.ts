@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -8,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { astGrepTool, pddKitBinDirectory, pldbServer } from "@githubnext/pdd-kit-core";
 import { tool } from "@opencode-ai/plugin";
 
+import { temporary } from "../../../packages/core/test/support/hermetic.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import openCode1 from "../index.ts";
 import openCode2 from "../server.ts";
@@ -19,12 +19,12 @@ const coreSkillNames = readdirSync(coreSkills, { withFileTypes: true })
   .map(entry => entry.name)
   .sort();
 
-const project = mkdtempSync(join(tmpdir(), "pdd-kit-opencode-"));
+const project = temporary("pdd-kit-opencode-");
 writeFileSync(join(project, "lib.ts"), "export function first(a: number): number { return a; }\nexport function second(): void {}\n");
 
 // The session environment reads the person's tools folder and home (a pinned Verus there goes first on PATH), so these
 // tests run against an empty scratch home instead of the real one.
-const scratchHome = mkdtempSync(join(tmpdir(), "pdd-kit-opencode-home-"));
+const scratchHome = temporary("pdd-kit-opencode-home-");
 const savedEnv = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME };
 Object.assign(process.env, { HOME: scratchHome, USERPROFILE: scratchHome, PDD_KIT_TOOLS_HOME: join(scratchHome, "tools") });
 after(() => {
@@ -43,7 +43,7 @@ test("the plugin offers the core skills from the checkout", () => {
 });
 
 test("OpenCode 1: the config hook adds the skills folder and pldb, once, and keeps the person's own pldb", async () => {
-  const hooks = await openCode1({} as Parameters<typeof openCode1>[0]);
+  const hooks = await openCode1();
   const config: Record<string, any> = { skills: { paths: ["/elsewhere"] }, mcp: { other: { type: "remote", url: "https://example.com/mcp" } } };
   await hooks.config!(config as never);
   await hooks.config!(config as never);
@@ -57,7 +57,7 @@ test("OpenCode 1: the config hook adds the skills folder and pldb, once, and kee
 });
 
 test("OpenCode 1: ast_grep has the core's description and parameters", async () => {
-  const hooks = await openCode1({} as Parameters<typeof openCode1>[0]);
+  const hooks = await openCode1();
   const definition = hooks.tool![astGrepTool.name]!;
   assert.equal(definition.description, astGrepTool.description);
   const { $schema: _, ...parameters } = tool.schema.toJSONSchema(tool.schema.object(definition.args), { io: "input" }) as Record<string, unknown>;
@@ -65,7 +65,7 @@ test("OpenCode 1: ast_grep has the core's description and parameters", async () 
 });
 
 test("OpenCode 1: ast_grep finds code in the session's folder", { skip: needsNativeAddon }, async () => {
-  const hooks = await openCode1({} as Parameters<typeof openCode1>[0]);
+  const hooks = await openCode1();
   const definition = hooks.tool![astGrepTool.name]!;
   const result = await definition.execute({ pat: "export function $NAME($$$): $RET { $$$ }", paths: ["."] }, { directory: project, abort: new AbortController().signal } as never);
   assert.equal(typeof result, "object");
@@ -76,7 +76,7 @@ test("OpenCode 1: ast_grep finds code in the session's folder", { skip: needsNat
 });
 
 test("OpenCode 1: the shell gets pdd-kit first on PATH, once", async () => {
-  const hooks = await openCode1({} as Parameters<typeof openCode1>[0]);
+  const hooks = await openCode1();
   const output = { env: { PATH: ["/usr/bin", pddKitBinDirectory].join(delimiter) } as Record<string, string> };
   await hooks["shell.env"]!({ cwd: project }, output);
   assert.deepEqual(output.env.PATH!.split(delimiter), [pddKitBinDirectory, "/usr/bin"]);
