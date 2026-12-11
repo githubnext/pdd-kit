@@ -180,8 +180,6 @@ Other languages, such as Python or Go, are covered by a TLA+ [model](docs/refere
 
 ## Supported agents
 
-One installer adds PDD Kit to every supported agent it finds on your `PATH`, giving each the same [skills](docs/reference/glossary.md#skill), the [`pdd-kit` command](docs/reference/glossary.md#pdd-kit-command) and [`ast_grep`](docs/reference/glossary.md#ast_grep) code search. To add PDD Kit to an agent you install later, run `pdd-kit setup`.
-
 | Agent | What setup does | Check | Guide |
 | --- | --- | --- | --- |
 | **Atomic** | Runs `atomic install PDD_KIT_DIR/apps/atomic-extension`. | `atomic list` | [README](apps/atomic-extension/README.md) |
