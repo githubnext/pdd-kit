@@ -29,13 +29,6 @@
   },
   {
     "rule": "PI-5",
-    "file": "scripts/release-version.mjs",
-    "symbol": "setVersion",
-    "count": 1,
-    "reason": "A release script in plain JavaScript that runs without pdd-kit's TypeScript sources. The file it names is one of pdd-kit's own manifests, not a path a project chose."
-  },
-  {
-    "rule": "PI-5",
     "file": "scripts/vendor-skills.mjs",
     "symbol": "<module>",
     "count": 1,
