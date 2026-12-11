@@ -138,13 +138,15 @@ export function wrongSums(wantFiles: string[], wantSums: string[], haveFiles: st
     //@ invariant forall(j: nat, j + 1 < wrong.length ==> wrong[j] < wrong[j + 1])
     //@ invariant wrong.length <= k
     //@ decreases wantFiles.length - k
+    const file = wantFiles[k]!;
+    const sum = wantSums[k]!;
     let differs = false;
     let i = 0;
     while (i < haveFiles.length && i < haveSums.length) {
       //@ invariant i <= haveFiles.length && i <= haveSums.length
-      //@ invariant differs <==> exists(h: nat, h < i && haveFiles[h] === wantFiles[k] && haveSums[h] !== wantSums[k])
+      //@ invariant differs <==> exists(h: nat, h < i && haveFiles[h] === file && haveSums[h] !== sum)
       //@ decreases haveFiles.length - i
-      if (haveFiles[i] === wantFiles[k] && haveSums[i] !== wantSums[k]) differs = true;
+      if (haveFiles[i] === file && haveSums[i] !== sum) differs = true;
       i = i + 1;
     }
     if (differs) wrong.push(k);

@@ -118,15 +118,17 @@ method wrongSums (wantFiles : Array String) (wantSums : Array String) (haveFiles
       invariant invariant_6: (wrong.size ≤ k : Prop)
       decreasing wantFiles.size - k
     do
+      let file := wantFiles[k]!
+      let sum := wantSums[k]!
       let mut differs : Bool := false
       let mut i : Nat := 0
       while i < haveFiles.size && i < haveSums.size
         invariant invariant_7: (i ≤ haveFiles.size : Prop)
         invariant invariant_8: (i ≤ haveSums.size : Prop)
-        invariant invariant_9: (differs ↔ (∃ h : Nat, h < i ∧ haveFiles[h]! = wantFiles[k]! ∧ haveSums[h]! ≠ wantSums[k]!) : Prop)
+        invariant invariant_9: (differs ↔ (∃ h : Nat, h < i ∧ haveFiles[h]! = file ∧ haveSums[h]! ≠ sum) : Prop)
         decreasing haveFiles.size - i
       do
-        if haveFiles[i]! = wantFiles[k]! && haveSums[i]! ≠ wantSums[k]! then
+        if haveFiles[i]! = file && haveSums[i]! ≠ sum then
           differs := true
         i := i + 1
       if differs then
