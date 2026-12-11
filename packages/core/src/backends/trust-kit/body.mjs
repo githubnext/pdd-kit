@@ -14228,7 +14228,10 @@ async function palTrust(options) {
                     fail(`ESCAPE     generated ${printedPath(file)}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
                 for (const marker of scanFStarSource(body)) {
                     const declaration = /^ */.exec(generated[marker.line - 1])[0].length;
-                    const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration ? palWrote(generated, marker.line - 1, module, origin?.declName ?? "", origin !== undefined) : "";
+                    // The marker's line, as palWrote's index; a line that isn't one is never PAL's.
+                    const index = marker.line - 1;
+                    const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration && Number.isSafeInteger(index) && index >= 0
+                        ? palWrote(generated, index, module, origin?.declName ?? "", origin !== undefined) : "";
                     if (wrote === "pal")
                         continue;
                     if ((wrote === "external" || wrote === "pure") && file === name) {
