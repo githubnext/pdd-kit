@@ -82,6 +82,11 @@ lean_lib DeriveRules where
   srcDir := "src/backends/verus"
   roots := #[`«derive-rules.types», `«derive-rules.def», `«derive-rules.spec», `«derive-rules.proof», `«derive-rules.test.def»]
 
+-- src/backends/dispatch-rules.ts and its tests
+lean_lib DispatchRules where
+  srcDir := "src/backends"
+  roots := #[`«dispatch-rules.types», `«dispatch-rules.def», `«dispatch-rules.proof», `«dispatch-rules.test.types», `«dispatch-rules.test.def», `«dispatch-rules.test.proof»]
+
 -- src/backends/lemmascript/drift-rules.ts and its tests
 lean_lib DriftRules where
   srcDir := "src/backends/lemmascript"
@@ -194,6 +199,12 @@ lean_lib ProcessGroupRules where
   roots := #[`«process-group-rules.types», `«process-group-rules.def», `«process-group-rules.proof»,
     `«process-group-rules.test.types», `«process-group-rules.test.def», `«process-group-rules.test.proof»]
 
+-- src/workflows/lib/process-result-rules.ts and its tests
+lean_lib ProcessResultRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«process-result-rules.types», `«process-result-rules.def», `«process-result-rules.proof»,
+    `«process-result-rules.test.types», `«process-result-rules.test.def», `«process-result-rules.test.proof»]
+
 -- src/process-stat-rules.ts and its tests
 lean_lib ProcessStatRules where
   srcDir := "src"
@@ -281,6 +292,12 @@ lean_lib TlcConfigRules where
   srcDir := "src/backends/tla"
   roots := #[`«tlc-config-rules.types», `«tlc-config-rules.def», `«tlc-config-rules.spec», `«tlc-config-rules.proof»,
     `«tlc-config-rules.test.types», `«tlc-config-rules.test.def», `«tlc-config-rules.test.proof»]
+
+-- src/backends/tla/tlc-outcome-rules.ts and its tests
+lean_lib TlcOutcomeRules where
+  srcDir := "src/backends/tla"
+  roots := #[`«tlc-outcome-rules.types», `«tlc-outcome-rules.def», `«tlc-outcome-rules.proof», `«tlc-outcome-rules.test.types»,
+    `«tlc-outcome-rules.test.def», `«tlc-outcome-rules.test.proof»]
 
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where
