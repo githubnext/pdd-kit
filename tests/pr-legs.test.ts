@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 import { load } from "js-yaml";
 
-import { clausePlan, clauseUnits, lemmascriptRunnerCount, lemmascriptRunners, windowsTests } from "../.github/scripts/pr-legs.ts";
+import { changedLines, clausePlan, clauseUnits, lemmascriptRunnerCount, lemmascriptRunners, markGlobal, mayDeclareGlobally, windowsTests } from "../.github/scripts/pr-legs.ts";
 import { imports, type Repository } from "../.github/scripts/test-plan.ts";
 import { runnerPlan } from "../.github/scripts/unit-shards.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
@@ -23,7 +23,12 @@ test("a pull request runs the Windows test legs only for a change to setup, an i
   for (const line of ["+  if (process.platform === \"win32\") return;", "-const sep = path.sep;", "+  run(\"cygpath\", [\"-w\", path]);", "+// Windows names it in 8.3 form", "+  spawn(\"install.cmd\")"]) {
     assert.match(windowsTests(edit("packages/core/src/x.ts"), diffOf("packages/core/src/x.ts", line)) ?? "", /names a platform/, line);
   }
-  assert.equal(windowsTests(edit("packages/core/src/windows.ts"), diffOf("packages/core/src/windows.ts", "+  return 1;")), undefined, "the diff's file header lines aren't lines it changes");
+  assert.equal(windowsTests(edit("packages/core/src/slug.ts"), `diff --git a/packages/core/src/slug.ts b/packages/core/src/slug.ts\n--- a/packages/core/src/slug.ts\n+++ b/packages/core/src/slug.ts\n@@ -1 +1 @@\n+  return 1;\n`), undefined, "the diff's file header lines aren't lines it changes");
+  for (const path of ["packages/core/src/windows.ts", "models/WindowsPaths.tla", "scripts/start.ps1", "packages/core/test/fixtures/run.cmd", "packages/core/src/win32-paths.ts"]) {
+    assert.match(windowsTests(edit(path), diffOf(path, "+  return 1;")) ?? "", /names a platform/, path);
+  }
+  assert.deepEqual(changedLines("diff --git a/x.lean b/x.lean\n--- a/x.lean\n+++ b/x.lean\n@@ -1,2 +1 @@\n--- windows only\n+++ kept\n diff --git context\n"), ["--- windows only", "+++ kept"], "a removed line that starts with -- is a changed line, inside its hunk");
+  assert.match(windowsTests(edit("x.lean"), "diff --git a/x.lean b/x.lean\n--- a/x.lean\n+++ b/x.lean\n@@ -1 +0,0 @@\n--- runs on Windows\n") ?? "", /names a platform/);
   for (const path of ["packages/setup/src/index.ts", "apps/pi-extension/index.ts", "bin/pdd-kit.mjs", "scripts/install.sh", ".github/workflows/test.yml", ".github/scripts/pr-legs.ts", "package.json", "packages/core/package.json", "package-lock.json"]) {
     assert.notEqual(windowsTests(edit(path), diffOf(path, "+x")), undefined, path);
   }
@@ -31,6 +36,20 @@ test("a pull request runs the Windows test legs only for a change to setup, an i
   assert.notEqual(windowsTests([], ""), undefined, "a change that lists no file");
   assert.notEqual(windowsTests([{ path: "packages/core/src/x.ts", deleted: true }], ""), undefined, "a deleted file");
   assert.notEqual(windowsTests(edit("packages/core/src/x.ts"), undefined), undefined, "a diff git can't give");
+});
+
+test("a changed TypeScript or JavaScript file that may declare globally, at the head or the base, is marked global: a script, a triple-slash directive, a global augmentation, an ambient module, a namespace export, or TypeScript that may not parse", () => {
+  const module = "export const a = 1;\n";
+  for (const text of ["const a = 1;\n", "/// <reference types=\"node\" />\nexport const a = 1;\n", "export {};\ndeclare global { var x: number; }\n", "export {};\ndeclare module \"x\" {}\n", "export as namespace X;\nexport const a = 1;\n", "export const a: = 1;\n"]) {
+    assert.equal(mayDeclareGlobally("src/a.ts", text), true, text);
+  }
+  assert.equal(mayDeclareGlobally("src/a.ts", module), false);
+  assert.equal(mayDeclareGlobally("src/a.mjs", "import x from \"./x.mjs\";\nexport default x;\n"), false);
+  const marked = markGlobal([...edit("src/now.ts", "src/was.ts", "README.md"), { path: "src/gone.ts", deleted: true }], path => (path === "src/now.ts" ? "const a = 1;\n" : module), path => (path === "src/was.ts" || path === "src/gone.ts" ? "declare global {}\n" : undefined));
+  assert.deepEqual(marked.map(change => [change.path, change.global]), [["src/now.ts", true], ["src/was.ts", true], ["README.md", undefined], ["src/gone.ts", true]]);
+  const global = [{ path: "packages/core/src/types.d.ts", deleted: false, global: true }];
+  assert.equal(clausePlan(tree, global).units, undefined, "a global declaration reaches every unit's clauses");
+  assert.equal(lemmascriptRunnerCount(tree, global).count, lemmascriptRunners.full, "and every unit is proved");
 });
 
 test("a pull request that proves only some LemmaScript units uses enough runners for their seconds, at least six, and every runner still checks its part of every unit; anything else uses 24", () => {

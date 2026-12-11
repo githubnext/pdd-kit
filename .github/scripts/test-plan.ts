@@ -214,7 +214,15 @@ async function main(): Promise<void> {
   const tests = [...new Set(testGlobs(readFileSync("package.json", "utf8")).flatMap(pattern => globSync(pattern)))].sort();
   if (tests.length === 0) throw new Error("package.json's test globs match no file, so there is nothing to test");
   const pullRequest = event === "pull_request";
-  const changes = pullRequest ? listedChanges() : undefined;
+  const prLegs = await import("./pr-legs.ts");
+  const listed = pullRequest ? listedChanges() : undefined;
+  const changes = listed === undefined ? undefined : prLegs.markGlobal(listed, path => readFileSync(path, "utf8"), path => {
+    try {
+      return git("show", `HEAD^1:${path}`);
+    } catch {
+      return undefined;
+    }
+  });
   const selection: Selection = pullRequest
     ? changes === undefined ? { full: true, reason: "git can't list what the pull request changes" } : affectedTests(repository, tests, changes.map(change => change.path))
     : { full: true, reason: `a ${event || "local"} run tests everything` };
@@ -223,7 +231,6 @@ async function main(): Promise<void> {
     const shards = shardCount(chosen.length, perShard, most);
     return Array.from({ length: shards }, (_, index) => ({ os, node, shard: index + 1, shards }));
   };
-  const prLegs = await import("./pr-legs.ts");
   const diff = (() => {
     try {
       return git("diff", "--no-renames", "--no-color", "-U0", "HEAD^1", "HEAD");

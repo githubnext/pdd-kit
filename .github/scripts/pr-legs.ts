@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
 
 import { imports, type Repository } from "./test-plan.ts";
 import { provesEverything, readUnitTimes, runnerPlan, unitSeconds, unitTimesFile, type Change } from "./unit-shards.ts";
@@ -21,24 +22,69 @@ function everyLeg(changes: readonly Change[] | undefined): string | undefined {
   return undefined;
 }
 
-/** Words in a change's lines that name another platform's behavior, so Windows may run it differently. */
-const platformWords = /win32|windows|cygpath|process\.platform|path\.sep|path\.win32|\.cmd\b|\.ps1\b|\.exe\b/i;
+/** Words in a change's lines or paths that name another platform's behavior, so Windows may run it differently. */
+const platformWords = /win32|windows|cygpath|process\.platform|path\.sep|path\.win32|\.cmd\b|\.ps1\b|\.bat\b|\.exe\b/i;
+
+/** The lines a unified diff adds or removes: those inside its hunks, never its files' header lines. */
+export function changedLines(diff: string): string[] {
+  const lines: string[] = [];
+  let inHunk = false;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) inHunk = false;
+    else if (line.startsWith("@@")) inHunk = true;
+    else if (inHunk && (line.startsWith("+") || line.startsWith("-"))) lines.push(line);
+  }
+  return lines;
+}
+
+/**
+ * Whether a TypeScript or JavaScript file's text may declare what every file of its project sees, as lsc reads it with
+ * every unit: it has no import or export, so it's a script; it holds a triple-slash directive, a global augmentation,
+ * an ambient module or a namespace export; or, for TypeScript, Node can't strip its types, so it may not parse. Read
+ * from the text alone, it says yes wherever unit-shards.ts's compiler-read `declaresGlobally` could.
+ */
+export function mayDeclareGlobally(path: string, text: string): boolean {
+  if (!/^\s*(?:import|export)\b/m.test(text)) return true;
+  if (/^\s*\/\/\/\s*</m.test(text) || /\bdeclare\s+global\b/.test(text) || /\bdeclare\s+module\s*["'`]/.test(text) || /\bexport\s+as\s+namespace\b/.test(text)) return true;
+  if (!/\.[cm]?tsx?$/.test(path)) return false;
+  try {
+    stripTypeScriptTypes(text);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * `changes`, each TypeScript or JavaScript file marked global when it may declare globally (see `mayDeclareGlobally`)
+ * at the head (`head` reads it) or the base (`base` reads it, undefined when the file wasn't there).
+ */
+export function markGlobal(changes: readonly Change[], head: (path: string) => string, base: (path: string) => string | undefined): Change[] {
+  return changes.map(change => {
+    if (!/\.[cm]?[jt]sx?$/.test(change.path)) return change;
+    const sides = [...change.deleted ? [] : [head(change.path)], base(change.path)].filter(text => text !== undefined);
+    return { ...change, global: sides.some(text => mayDeclareGlobally(change.path, text)) };
+  });
+}
 
 /** Folders and scripts that set a machine up, which Windows runs its own way. */
 const setupFiles = /^(?:packages\/setup\/|apps\/|bin\/|scripts\/install\.)/;
 
 /**
  * Why a pull request runs the Windows test legs (test-more's windows-latest runners), or undefined when it can skip
- * them: every leg runs (see `everyLeg`), it changes setup, an installer, a plugin or bin/, or a line it adds or removes
- * names Windows or a platform (`diff` is the change's unified diff; undefined when git couldn't give it).
+ * them: every leg runs (see `everyLeg`), it changes setup, an installer, a plugin or bin/, or a path it changes or a line
+ * it adds or removes names Windows or a platform (`diff` is the change's unified diff; undefined when git couldn't give
+ * it).
  */
 export function windowsTests(changes: readonly Change[] | undefined, diff: string | undefined): string | undefined {
   const every = everyLeg(changes);
   if (every !== undefined) return every;
   const setup = changes!.find(({ path }) => setupFiles.test(path));
   if (setup !== undefined) return `${setup.path} sets a machine up, which Windows does its own way`;
+  const named = changes!.find(({ path }) => platformWords.test(path));
+  if (named !== undefined) return `${named.path} names a platform`;
   if (diff === undefined) return "git can't show the change's lines";
-  const line = diff.split("\n").find(text => /^[+-](?![+-]{2} )/.test(text) && platformWords.test(text));
+  const line = changedLines(diff).find(text => platformWords.test(text));
   return line === undefined ? undefined : `a line it changes names a platform: ${line.slice(0, 120)}`;
 }
 
@@ -97,7 +143,10 @@ export function clauseUnits(repository: Repository): string[] {
  */
 export function clausePlan(repository: Repository, changes: readonly Change[] | undefined): { units?: string[]; runners: number; why: string } {
   const input = changes?.find(change => clauseCheckInputs.some(pattern => pattern.test(change.path)));
-  const every = everyLeg(changes) ?? (input === undefined ? undefined : `${input.path} is what the check reads besides the units`);
+  const global = changes?.find(change => change.global);
+  const every = everyLeg(changes)
+    ?? (input === undefined ? undefined : `${input.path} is what the check reads besides the units`)
+    ?? (global === undefined ? undefined : `${global.path} may declare globally, before or after the change, and lsc reads what it declares with every unit`);
   if (every !== undefined) return { runners: clauseRunners.full, why: `every unit: ${every}` };
   const changed = new Set(changes!.map(change => change.path));
   const edges = imports(repository);
