@@ -62,14 +62,23 @@ copied into a folder of its own (never `verified/`). A model is proved where the
 A prover grades its own work generously, and one model's blind spots are shared by everything it
 writes. So the proof isn't done when the checker passes: hand the spec, the code and the proof to two
 adversaries, separate agents on two model families other than yours, and have each try to break the
-claim: the spec, not just the proof. They look for a vacuous spec, one that promises nothing: an `ensures`
-every output meets, a precondition no input satisfies, or a property no mutant breaks. They look for
-requirements that contradict each other, so anything follows from them. They look for an input where the
-code and the spec disagree, and attack the unit as an attacker would (overflow, exhaustion, injection,
-whatever it exposes). Each runs the checker itself and reports what it finds as a failing test or
+claim. A passing proof shows the code meets its spec, so they test for what it can't show:
+
+- A spec that doesn't match the person's intent: a vacuous spec that promises nothing (an `ensures`
+  every output meets, a precondition no input satisfies, a property no mutant breaks), requirements
+  that contradict each other so anything follows, or a case the intent needs that the spec leaves out,
+  such as an attack the unit exposes (overflow, exhaustion, injection).
+- A trusted or external call whose stated spec doesn't match what the call really does, such as a
+  clock that can go back or a library that can fail.
+- A property outside the spec that is broken: performance and resource use, what the UI shows, or
+  something that must eventually happen but never does.
+
+They also look for an input where the code and the spec disagree, since a checker or a trusted
+assumption can be wrong. Each runs the checker itself and reports what it finds as a failing test or
 counterexample, with the command, exit code and output, or says it couldn't break the claim and what it
-tried. One check is always theirs: is each entrypoint the host registers itself specified and proved,
-with each call it makes outside verification a trusted piece the plan states? Mutation-test the code with the backend's `mutate` tool too: a mutant that survives
+tried. One check is always theirs: is each entrypoint the host registers itself specified and
+proved, with each call it makes outside verification a trusted piece
+the plan states? Mutation-test the code with the backend's `mutate` tool too: a mutant that survives
 is behavior nothing pins. Iterate with `mutate --sample <n>`, which stops at the first survivor, and run the full set
 once before `spec-quality`, which reads only a full run. A unit whose only code is the exact text of its strings has no
 site to mutate, since `mutate` changes no string's text but a spec's, and `spec-quality` refuses its code run. Then the

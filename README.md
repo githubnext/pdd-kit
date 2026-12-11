@@ -52,20 +52,18 @@ PDD Kit proves code in [supported languages](#supported-languages) directly [in 
 
 ### Security testing
 
-Once the proof passes, PDD Kit runs attacker-style tests on the spec and the proof, so your agent fixes inconsistencies before real adversaries find them. Two [adversaries](docs/reference/glossary.md#reviewers-and-adversaries), separate agents on other model families, try to break the spec, not just the proof. They look for:
+A passing proof shows that the code does what its spec says. It can't show that the spec says what you meant. So once the proof passes, two [adversaries](docs/reference/glossary.md#reviewers-and-adversaries), separate agents on other model families, run attacker-style tests to find what a proof can't:
 
-- A vacuous spec: one that every output meets, so the proof promises nothing.
-- Requirements that contradict each other.
-- An input where the code and the spec disagree.
-- A call outside the proof that the plan doesn't list as [trusted](docs/reference/glossary.md#trusted).
-- Attacks such as overflow, exhaustion or injection.
+- **A spec that doesn't match what you meant.** It might be vacuous: every output meets it, so the proof promises nothing. Its requirements might contradict each other. Or it might leave out a case you care about, such as an injection.
+- **A trusted call that doesn't behave as its spec says.** The proof [trusts](docs/reference/glossary.md#trusted) calls it can't see into, such as the system clock or a library, to behave as their specs state. The adversaries look for where they don't.
+- **Something the spec doesn't cover.** For example, how fast the code runs or how much memory it uses, what a person sees in the UI, or something that should eventually happen but never does.
 
-Each adversary reports a failing test or counterexample. Your agent fixes the code or the proof. When the spec itself is wrong, your agent brings a revised spec back to you to approve, and never weakens it on its own. The proof stands when both adversaries fail to break it in the same round. Your agent starts them as sub-agents or in separate sessions, or asks you to start one. Without them, the report says that nobody attacked the proof.
+These are tests, not proofs, so they can miss things. Each adversary reports what it finds as a failing test or counterexample. Your agent fixes the code or the proof. When the spec itself is wrong, your agent brings a revised spec back to you to approve, and never weakens it on its own. The proof stands when both adversaries fail to break it in the same round. Your agent starts them as sub-agents or in separate sessions, or asks you to start one. Without them, the report says that nobody attacked the proof.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-fail-dark.webp" />
-    <img src=".github/assets/feature-fail-light.webp" alt="A timeline of six steps. Proof passed, round 1: the proof checker ran and passed. Adversary A, from another model family: Vacuous spec: every output meets evict's ensures, so the proof promises nothing, marked spec broken. lavaman131, you: Approved the stronger spec your agent brought back: evict removes the oldest entry, marked approved. Adversary B, round 2: Counterexample: when the clock goes back, evict removes the newest entry, marked bug found. Your agent: Fixed the code: entries are ordered by an insertion counter, not the clock, marked prove again. Round 3, both adversaries: Neither could break the spec or the proof, so it stands, marked stands. Caption: Security testing attacks the spec, not just the proof. Your agent fixes the code or the proof. A spec fix comes back to you to approve." width="600" />
+    <img src=".github/assets/feature-fail-light.webp" alt="A timeline of six steps. Proof passed, round 1: the proof checker ran and passed. Adversary A, from another model family: Vacuous spec: every output meets evict's ensures, so the proof promises nothing, marked spec broken. lavaman131, you: Approved the stronger spec your agent brought back: evict removes the oldest entry, marked approved. Adversary B, round 2: Counterexample: the proof trusts the clock never goes back. When it does, evict removes the newest entry, marked trust broken. Your agent: Fixed the code: entries are ordered by an insertion counter, not the clock, marked prove again. Round 3, both adversaries: Neither could break it, so the proof stands, marked stands. Caption: Security testing looks for what a proof can't show. Your agent fixes the code or the proof. A spec fix comes back to you to approve." width="600" />
   </picture>
 </p>
 
@@ -246,7 +244,7 @@ The check runs the backend's checker on the spec, and then mutation-tests it. A 
 <details>
 <summary>Proving, step by step</summary>
 
-`pdd-prove` proves the code against the approved spec. Then two adversaries try to break the spec and the proof:
+`pdd-prove` proves the code against the approved spec. Then two adversaries test for what the proof can't show:
 
 ```mermaid
 flowchart LR
