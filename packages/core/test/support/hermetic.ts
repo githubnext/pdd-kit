@@ -2,9 +2,9 @@
  * Folders for tests that don't depend on the machine running them. Loaded first in every test file's process, this
  * module gives the process a temporary folder of its own, behind a link, and points TMPDIR (TEMP and TMP on Windows) at
  * the link; and it gives the process a home of its own, HOME (USERPROFILE on Windows) and the XDG folders, keeping only
- * the person's rustup and Elan homes, and none of the runner's Cargo build settings. A test makes each folder it needs
- * through the functions below, never under the runner's temporary folder, home or Cargo build folder directly, which the
- * hermetic-tests class guard (HT-3) checks.
+ * the person's rustup and Elan homes, and none of the runner's Cargo and Rust build settings. A test makes each folder
+ * it needs through the functions below, never under the runner's temporary folder, home or Cargo build folder directly,
+ * which the hermetic-tests class guard (HT-3) checks.
  *
  * The folder is behind a link because macOS's /var is a link to /private/var: a path a test makes there and the real
  * path a tool reports for it must compare as the same, on every machine, not only on a Mac.
@@ -89,12 +89,12 @@ process.on("exit", () => {
 process.env.RUSTUP_HOME ||= personal.rustup;
 process.env.ELAN_HOME ||= personal.elan;
 process.env.PDD_KIT_TOOLS_HOME ||= personal.tools;
-// None of the runner's Cargo build settings: where cargo builds (CARGO_TARGET_DIR), and the target, profiles, linkers,
-// flags, unstable options and aliases it builds with, each of which the Verus trust account reads, so none of them can
-// change what a test sees. A test that builds with cargo sets its own.
-for (const name of Object.keys(process.env)) {
-  if (/^CARGO_(?:TARGET_|BUILD_|PROFILE_|HOST_|UNSTABLE_|ALIAS_|ENCODED_RUSTFLAGS$)/.test(name.toUpperCase())) delete process.env[name];
-}
+// None of the runner's Cargo and Rust build settings: where cargo builds (CARGO_TARGET_DIR), and the target, profiles,
+// linkers, flags, unstable options and aliases it builds with, and the rustc it runs and around what (RUSTC,
+// RUSTC_WRAPPER, RUSTC_WORKSPACE_WRAPPER, RUSTFLAGS, RUSTDOCFLAGS), each of which the Verus trust account or its build
+// report reads, so none of them can change what a test sees. A test that builds with cargo sets its own.
+const buildSettings = /^(?:CARGO_(?:TARGET_|BUILD_|PROFILE_|HOST_|UNSTABLE_|ALIAS_|ENCODED_RUSTFLAGS$)|RUSTC$|RUSTC_WRAPPER$|RUSTC_WORKSPACE_WRAPPER$|RUSTFLAGS$|RUSTDOCFLAGS$)/;
+for (const name of Object.keys(process.env)) if (buildSettings.test(name.toUpperCase())) delete process.env[name];
 const ownHome = home();
 for (const [name, folder] of Object.entries({
   HOME: ownHome, USERPROFILE: ownHome,
