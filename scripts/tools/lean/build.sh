@@ -163,14 +163,16 @@ stage_lean() {
 }
 
 stage_lemmascript() {
-  local stage="$OUT/lemmascript-$lsc_version-$PLATFORM" lock="$repo/packages/core/src/backends/lemmascript/lsc-lock.json"
+  local stage="$OUT/lemmascript-$lsc_version-$PLATFORM" lock="$repo/packages/core/src/backends/lemmascript/lsc-lock.json" lock_script
   rm -rf "$stage"
   mkdir -p "$stage"
   # The folder as pdd-kit's own install of lsc makes it, so pdd-kit's check takes it: the lockfile the core pins, checked
   # against its SHA-256 (lscLock) and written as package-lock.json with the package.json it belongs to, then npm ci, which
   # takes every package from the lockfile, each checked against its integrity, and runs none of their scripts. Both files
-  # stay: the check reads package-lock.json.
-  node -e "$(node -e 'import(process.argv[1]).then(m => process.stdout.write(m.lscLockScript))' "$repo/packages/core/src/backends/lemmascript/lsc-lock.ts")" -- "$lock" "$stage"
+  # stay: the check reads package-lock.json. The script is read into a variable of its own, so set -e stops the build
+  # when it can't be read, and imported by its file:// URL, which Node's import() needs on Windows.
+  lock_script="$(node -e 'import(require("node:url").pathToFileURL(process.argv[1]).href).then(m => process.stdout.write(m.lscLockScript))' "$(native "$repo/packages/core/src/backends/lemmascript/lsc-lock.ts")")"
+  node -e "$lock_script" -- "$(native "$lock")" "$(native "$stage")"
   (cd "$stage" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error)
   if on_windows; then [ -f "$stage/node_modules/.bin/lsc.cmd" ] || fail "npm installed no lsc.cmd"
   else [ -x "$stage/node_modules/.bin/lsc" ] || fail "npm installed no lsc"; fi
