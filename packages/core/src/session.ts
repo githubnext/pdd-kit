@@ -8,7 +8,7 @@ import { lscPin } from "./backends/lemmascript/pins.ts";
 import { absolutePathFolders, qualified } from "./backends/path-program.ts";
 import { userPinnedVerus } from "./backends/verus/bundle.ts";
 import { leavesFolder } from "./leaves-folder.ts";
-import { resolveProgram, spawnProgramSync } from "./program-launch.ts";
+import { programAt, resolveProgram, spawnProgramSync } from "./program-launch.ts";
 import { realPathAsStored } from "./workflows/lib/repository-paths.ts";
 import { powershellPathLine, powershellQuote, shPathLine, shQuote } from "./shell-words.ts";
 
@@ -68,8 +68,9 @@ export const fullPath = (path: string, platform: NodeJS.Platform = process.platf
 
 /**
  * `tools` and `tools`/`below`, both full paths, followed one name at a time from the root to the real paths they name.
- * No link is followed in the tools folder's own name or below it, nor anywhere inside one of `projects`, real paths,
- * since a repository can supply it: `link` names the first and, when it is inside one, the project. A link above the
+ * Each step is taken to its stored spelling (`realPathAsStored`) before the next name is checked. No link is followed in
+ * the tools folder's own name or below it, nor anywhere inside one of `projects`, real paths, since a repository can
+ * supply it: `link` names the first and, when it is inside one, the project. A link above the
  * tools folder and outside every project, such as a system's link to its home folders, is followed. Undefined when a
  * name along it isn't there.
  */
@@ -92,7 +93,9 @@ function followedInstall(tools: string, below: readonly string[], projects: read
       const project = projects.find(folder => within(folder, real!));
       if (project !== undefined || at >= names.length - 1) return { link: next, ...project === undefined ? {} : { project } };
     }
-    real = link ? realOrUndefined(next) : next;
+    // Every step is taken to its stored spelling before the next is checked, so a folder reached under another case on a
+    // volume that ignores case is still seen inside the project it is in.
+    real = realOrUndefined(next);
     if (at === names.length - 1) realTools = real;
   }
   return real === undefined || realTools === undefined ? undefined : { tools: realTools, install: real };
@@ -121,7 +124,7 @@ function tracksFilesIn(top: string, folder: string, env: NodeJS.ProcessEnv, proj
   const git = resolveProgram("git", { PATH: outside.join(delimiter) });
   const realGit = git === undefined ? undefined : realOrUndefined(git);
   if (git === undefined || realGit === undefined || projects.some(project => within(project, realGit))) return `no folder of PATH outside ${projects.join(" and ")} holds a git, so whether ${top}, a Git checkout that holds the home folder, tracks files in the tools folder ${folder} can't be told. Put a git outside it on PATH`;
-  const listed = spawnProgramSync(git, ["--literal-pathspecs", "-c", "core.fsmonitor=false", "-C", top, "ls-files", "-z", "--", folder], { env: clean, encoding: "utf8" });
+  const listed = spawnProgramSync(programAt(realGit), ["--literal-pathspecs", "-c", "core.fsmonitor=false", "-C", top, "ls-files", "-z", "--", folder], { env: clean, encoding: "utf8" });
   const failed = `git couldn't list what ${top}, a Git checkout that holds the home folder, tracks in the tools folder ${folder}`;
   if (listed.error !== undefined) return `${failed}: ${listed.error.message}`;
   if (listed.status !== 0) return `${failed}: it exited ${listed.status ?? listed.signal} with ${JSON.stringify(listed.stderr.trim())}`;

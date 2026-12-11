@@ -3,8 +3,8 @@ import { fakeLscPackage } from "./support/lemmascript-project.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join, relative } from "node:path";
+import { existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, delimiter, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -271,6 +271,28 @@ test("a link the home folder's checkout holds on the way to the tools folder is 
   const refused = toolEnv([], { ...folders, project: folders.home }, { PDD_KIT_TOOLS_HOME: "" });
   assert.deepEqual(sourcedLsc(refused.stdout).PATH, [pddKitBinDirectory, "/usr/bin", "/bin"], refused.stderr);
   assert.match(refused.stderr, /^pdd-kit tool env leaves lsc off PATH: \S*home\/\.pdd-kit is a link, inside \S*home, the folder lsc would run in, and lsc is run through no link there/);
+});
+
+/** Why a test that needs the temporary folder's volume to ignore case skips, as macOS's does by default, or false. */
+const caseBlind = (() => {
+  const probe = temporary("pdd-kit-case-");
+  try {
+    writeFileSync(join(probe, "probe"), "");
+    return existsSync(join(probe, "PROBE")) ? false : "the temporary folder's volume tells case apart";
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
+test("on a volume that ignores case, a link inside the session's folder is never followed, even when the tools path spells that folder in another case", { skip: posix || caseBlind }, async t => {
+  const folders = scratch(t);
+  const outside = join(folders.root, "outside");
+  await fakeLscPackage(join(outside, "tools"), echoLsc);
+  symlinkSync(outside, join(folders.project, "via"));
+  const respelled = join(dirname(folders.project), basename(folders.project).toUpperCase(), "via", "tools");
+  const refused = toolEnv([], folders, { PDD_KIT_TOOLS_HOME: respelled });
+  assert.deepEqual(sourcedLsc(refused.stdout).PATH, [pddKitBinDirectory, "/usr/bin", "/bin"], refused.stderr);
+  assert.match(refused.stderr, /^pdd-kit tool env leaves lsc off PATH: \S*project\/via is a link, inside \S*project, the folder lsc would run in/);
 });
 
 test("a full path names its drive or share on Windows, never a rooted path with no drive or one relative to a drive's folder, and starts with / elsewhere", () => {
