@@ -6300,7 +6300,7 @@ function splitAtStar(text) {
 function encloses(specifier, head, tail) {
     // Note: the rule itself, so a proof that imports this file can apply it to a given key.
     //@ ensures \result <==> (specifier.length >= head.length + tail.length && specifier.slice(0, head.length) === head && specifier.slice(specifier.length - tail.length, specifier.length) === tail)
-    return specifier.length >= head.length + tail.length && specifier.slice(0, head.length) === head && specifier.slice(specifier.length - tail.length, specifier.length) === tail;
+    return specifier.length >= head.length + tail.length && specifier.length >= tail.length && specifier.slice(0, head.length) === head && specifier.slice(specifier.length - tail.length, specifier.length) === tail;
 }
 /**
  * The `paths` key `specifier` matches, as TypeScript matches them: a key with no `*` that is the specifier itself wins;
@@ -6315,7 +6315,7 @@ function chooseAlias(keys, specifier) {
     //@ ensures forall(j: nat, j < keys.length && splitAtStar(keys[j]).stars === 0 && keys[j] === specifier ==> (\result.index >= 0 && keys[\result.index] === specifier && splitAtStar(keys[\result.index]).stars === 0))
     //@ ensures forall(j: nat, j < keys.length && splitAtStar(keys[j]).stars === 1 && encloses(specifier, splitAtStar(keys[j]).head, splitAtStar(keys[j]).tail) ==> \result.index >= 0)
     //@ ensures \result.index >= 0 && splitAtStar(keys[\result.index]).stars === 1 ==> forall(j: nat, j < keys.length && splitAtStar(keys[j]).stars === 1 && encloses(specifier, splitAtStar(keys[j]).head, splitAtStar(keys[j]).tail) ==> (splitAtStar(keys[j]).head.length <= splitAtStar(keys[\result.index]).head.length && (j < \result.index ==> splitAtStar(keys[j]).head.length < splitAtStar(keys[\result.index]).head.length)))
-    let index = 0 - 1;
+    let index = -1;
     let exact = false;
     let longest = 0;
     let captured = "";
@@ -6338,7 +6338,7 @@ function chooseAlias(keys, specifier) {
                 captured = "";
             }
         }
-        else if (key.stars === 1 && !exact && encloses(specifier, key.head, key.tail) && (index < 0 || key.head.length > longest)) {
+        else if (key.stars === 1 && !exact && encloses(specifier, key.head, key.tail) && specifier.length >= key.tail.length && (index < 0 || key.head.length > longest)) {
             index = i;
             longest = key.head.length;
             captured = specifier.slice(key.head.length, specifier.length - key.tail.length);
@@ -6383,7 +6383,7 @@ function compiledSource(path) {
     // A module path ending in .js, .mjs or .cjs names the TypeScript file it is compiled from, the same path with its final js written as ts
     //@ ensures \result.found <==> (hasSuffix(path, ".js") || hasSuffix(path, ".mjs") || hasSuffix(path, ".cjs"))
     //@ ensures \result.found ==> \result.source === path.slice(0, path.length - 2) + "ts"
-    if (hasSuffix(path, ".js") || hasSuffix(path, ".mjs") || hasSuffix(path, ".cjs"))
+    if (path.length >= 2 && (hasSuffix(path, ".js") || hasSuffix(path, ".mjs") || hasSuffix(path, ".cjs")))
         return { found: true, source: path.slice(0, path.length - 2) + "ts" };
     return { found: false, source: "" };
 }
