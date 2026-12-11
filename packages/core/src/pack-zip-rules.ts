@@ -66,16 +66,14 @@ export function nameKept(name: string): boolean {
 }
 
 /**
- * An entry's Unix mode, its file type and permission bits: a folder 040755, a file 0100755 when it has an execute bit
- * and 0100644 otherwise, a link 0120777.
+ * An entry's Unix mode, its file type and permission bits: a folder 040755, a link 0120777, and a file, `kind` "file",
+ * 0100755 when it has an execute bit and 0100644 otherwise.
  */
-//@ pure
 export function entryMode(kind: string, executable: boolean): number {
-  //@ requires kind === "folder" || kind === "file" || kind === "link"
   // Folders are packed with mode 0755, files with 0755 when they have an execute bit and 0644 otherwise, and links with 0777
   //@ ensures kind === "folder" ==> \result === 16877
-  //@ ensures kind === "file" ==> \result === (executable ? 33261 : 33188)
   //@ ensures kind === "link" ==> \result === 41471
+  //@ ensures kind !== "folder" && kind !== "link" ==> \result === (executable ? 33261 : 33188)
   if (kind === "folder") return 16877;
   if (kind === "link") return 41471;
   return executable ? 33261 : 33188;
@@ -120,8 +118,8 @@ export function entryBefore(aLink: boolean, aName: number[], bLink: boolean, bNa
 export function nameFlags(name: number[]): number {
   //@ type at nat
   // An entry's name is marked UTF-8, flag 0x0800, exactly when one of its bytes is 128 or more
-  //@ ensures forall(j: nat, j < name.length ==> name[j] < 128) ==> \result === 0
-  //@ ensures !forall(j: nat, j < name.length ==> name[j] < 128) ==> \result === 2048
+  //@ ensures \result === 0 || \result === 2048
+  //@ ensures \result === 0 <==> forall(j: nat, j < name.length ==> name[j] < 128)
   let ascii = true;
   let at = 0;
   while (at < name.length) {
@@ -390,6 +388,18 @@ export function spotSameNameNotBefore(): boolean {
 //@ ensures \result === 0
 export function spotAsciiNameFlags(): number {
   return nameFlags([98, 105, 110, 47, 108, 115, 99]);
+}
+
+// pdd_spot: a byte of 127, DEL, is still ASCII.
+//@ ensures \result === 0
+export function spotDelIsAscii(): number {
+  return nameFlags([97, 127]);
+}
+
+// pdd_spot: a byte of 128 is the first that isn't.
+//@ ensures \result === 2048
+export function spotByte128NotAscii(): number {
+  return nameFlags([97, 128]);
 }
 
 // pdd_spot: a name with a byte of 128 or more, café, is marked UTF-8.

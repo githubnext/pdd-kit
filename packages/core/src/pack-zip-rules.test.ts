@@ -7,9 +7,11 @@ import {
   spotAsciiNameFlags,
   spotBackslashNameRefused,
   spotBarePlatformRefused,
+  spotByte128NotAscii,
   spotBytewiseOrder,
   spotClimbingTargetRelative,
   spotDarwinKeepsLinks,
+  spotDelIsAscii,
   spotDotsNameKept,
   spotDriveTargetNotRelative,
   spotExecutableFileMode,
@@ -222,6 +224,20 @@ export function refuteAsciiNameFlags(): number {
   return spotAsciiNameFlags();
 }
 
+// pdd_refute: del_is_ascii
+//@ skip
+//@ ensures \result === 2048
+export function refuteDelIsAscii(): number {
+  return spotDelIsAscii();
+}
+
+// pdd_refute: byte128_not_ascii
+//@ skip
+//@ ensures \result === 0
+export function refuteByte128NotAscii(): number {
+  return spotByte128NotAscii();
+}
+
 // pdd_refute: utf8_name_flags
 //@ skip
 //@ ensures \result === 0
@@ -430,3 +446,5 @@ test("spotPlainVersion", () => assert.equal(spotPlainVersion(), 20));
 test("spotLinkAttributes", () => assert.equal(spotLinkAttributes(), 2717843456));
 test("spotClimbingTargetRelative", () => assert.equal(spotClimbingTargetRelative(), true));
 test("spotDriveTargetNotRelative", () => assert.equal(spotDriveTargetNotRelative(), false));
+test("spotDelIsAscii", () => assert.equal(spotDelIsAscii(), 0));
+test("spotByte128NotAscii", () => assert.equal(spotByte128NotAscii(), 2048));

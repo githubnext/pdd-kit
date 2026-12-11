@@ -32,10 +32,9 @@ method nameKept (name : String) returns (res : Bool)
     return Pure.nameKept name
 
 method entryMode (kind : String) (executable : Bool) returns (res : Int)
-  requires require_1: (kind = "folder" ∨ kind = "file" ∨ kind = "link" : Prop)
   ensures ensures_1: (kind = "folder" → res = 16877 : Prop)
-  ensures ensures_2: (kind = "file" → res = (if executable then 33261 else 33188) : Prop)
-  ensures ensures_3: (kind = "link" → res = 41471 : Prop)
+  ensures ensures_2: (kind = "link" → res = 41471 : Prop)
+  ensures ensures_3: (kind ≠ "folder" → kind ≠ "link" → res = (if executable then 33261 else 33188) : Prop)
   do
     return Pure.entryMode kind executable
 
@@ -54,8 +53,8 @@ method entryBefore (aLink : Bool) (aName : Array Int) (bLink : Bool) (bName : Ar
     return Pure.entryBefore aLink aName bLink bName
 
 method nameFlags (name : Array Int) returns (res : Int)
-  ensures ensures_1: ((∀ j : Nat, j < name.size → name[j]! < 128) → res = 0 : Prop)
-  ensures ensures_2: (¬(∀ j : Nat, j < name.size → name[j]! < 128) → res = 2048 : Prop)
+  ensures ensures_1: (res = 0 ∨ res = 2048 : Prop)
+  ensures ensures_2: (res = 0 ↔ (∀ j : Nat, j < name.size → name[j]! < 128) : Prop)
   do
     let mut ascii : Bool := true
     let mut «at» : Nat := 0
@@ -243,11 +242,23 @@ method spotAsciiNameFlags  returns (res : Int)
     let _t0 ← nameFlags #[98, 105, 110, 47, 108, 115, 99]
     return _t0
 
+method spotDelIsAscii  returns (res : Int)
+  ensures ensures_1: (res = 0 : Prop)
+  do
+    let _t1 ← nameFlags #[97, 127]
+    return _t1
+
+method spotByte128NotAscii  returns (res : Int)
+  ensures ensures_1: (res = 2048 : Prop)
+  do
+    let _t2 ← nameFlags #[97, 128]
+    return _t2
+
 method spotUtf8NameFlags  returns (res : Int)
   ensures ensures_1: (res = 2048 : Prop)
   do
-    let _t1 ← nameFlags #[99, 97, 102, 195, 169]
-    return _t1
+    let _t3 ← nameFlags #[99, 97, 102, 195, 169]
+    return _t3
 
 method spotLinkInside  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)

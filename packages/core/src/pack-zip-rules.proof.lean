@@ -166,11 +166,22 @@ prove_correct spotSameNameNotBefore by
 
 prove_correct spotAsciiNameFlags by
   velvet_vcgen [spotAsciiNameFlags] with (expose_names; try finish)
-  all_goals (apply ensures_1; decide)
+  all_goals (exact ensures_2.mpr (by decide))
+
+prove_correct spotDelIsAscii by
+  velvet_vcgen [spotDelIsAscii] with (expose_names; try finish)
+
+prove_correct spotByte128NotAscii by
+  velvet_vcgen [spotByte128NotAscii] with (expose_names; try finish)
+  all_goals (rcases ensures_1 with h | h
+             · exact absurd (ensures_2.mp h) (by decide)
+             · exact h)
 
 prove_correct spotUtf8NameFlags by
   velvet_vcgen [spotUtf8NameFlags] with (expose_names; try finish)
-  all_goals (apply ensures_2; decide)
+  all_goals (rcases ensures_1 with h | h
+             · exact absurd (ensures_2.mp h) (by decide)
+             · exact h)
 
 prove_correct spotLinkAttributes by
   velvet_vcgen [spotLinkAttributes] with (expose_names; try finish)
