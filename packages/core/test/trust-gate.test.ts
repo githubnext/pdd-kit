@@ -1797,7 +1797,9 @@ const lemmascriptRunKey = (argv: readonly string[]): string => {
 
 /** Runs each of `ablations` on the unit, in one project, and checks it leaves the project as it found it. */
 async function lemmascriptAblations(t: TestContext, ablations: readonly LemmascriptAblation[]): Promise<void> {
-  const root = await project(t, lemmascriptUnit);
+  // At its real path, as the system names it: the stand-in lake names a file by Node's realpathSync, which on Windows
+  // keeps an 8.3 short name in the temporary folder that the account's own real path writes out in full.
+  const root = realpathSync.native(await project(t, lemmascriptUnit));
   const account = (run: Run, options: Partial<Parameters<typeof lemmascriptTrust>[0]> = {}) => lemmascriptTrust({ files: lemmascriptAnswers.files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript, run, ...options });
   const whole: string[] = [];
   const justified = await account(async (argv, cwd, env) => {
