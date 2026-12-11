@@ -20840,6 +20840,27 @@ function tagged(folders) {
  * starts PowerShell. Each trustAccount starts with none; outside one, every call looks again.
  */
 const placements = new AsyncLocalStorage();
+/** Where each target the account placed was checked from: the account's own folder above it and the checkout. */
+const placedFrom = new Map();
+/**
+ * The account's folder `folder`, one of a placed target's folders (see accountFolders), after the whole way to it is
+ * checked again, as its first look did (see privateChain), with Cargo's tag in it: each cleanup and removal there looks
+ * again first, since the account's own builds run the checkout's build scripts, which run as the user. Throws with the
+ * reason when it no longer passes, or when it isn't a folder the account placed, and nothing is cleaned.
+ */
+function checkedAgain(folder) {
+    const target = [...placedFrom.keys()].find(placed => accountFolders(placed).includes(folder));
+    if (target === undefined)
+        throw new Error(`ACCOUNT TARGET: ${printedPath(folder)} isn't a folder the account placed, so nothing is cleaned there`);
+    const { own, checkout } = placedFrom.get(target);
+    const placed = privateChain(accountFolders(target), own, checkout);
+    if ("problem" in placed)
+        throw new Error(placed.problem);
+    const untagged = tagged(accountFolders(target));
+    if (untagged !== undefined)
+        throw new Error(untagged);
+    return folder;
+}
 /** Where the account builds the crate at `crate` (see accountTargetPlace), looked up once a trust account. */
 function placedTarget(crate, metadata) {
     const placed = placements.getStore();
@@ -20874,7 +20895,11 @@ function accountTargetPlace(crate, _metadata) {
         const untagged = tagged(accountFolders(target));
         if (untagged !== undefined)
             return { problem: untagged };
-        return insideCheckout(base, "CARGO_TARGET_DIR") ?? { target };
+        const outside = insideCheckout(base, "CARGO_TARGET_DIR");
+        if (outside !== undefined)
+            return outside;
+        placedFrom.set(target, { own: dirname(target), checkout: project });
+        return { target };
     }
     const state = physical(dirname(toolsHome()));
     const inside = insideCheckout(state, "pdd-kit's state folder (the folder above PDD_KIT_TOOLS_HOME)");
@@ -20888,6 +20913,7 @@ function accountTargetPlace(crate, _metadata) {
     const untagged = tagged(accountFolders(target));
     if (untagged !== undefined)
         return { problem: untagged };
+    placedFrom.set(target, { own: home, checkout: project });
     const marked = placed.made.has(home);
     // Only a folder of the account's targets that this run made is marked as pdd-kit's, so uninstall removes only that;
     // one that was there before stays unmarked, and uninstall keeps it.
@@ -20914,7 +20940,7 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
     // holds, and one cut short leaves the crate fresh, so Verus wouldn't run and the account would fail for nothing.
     const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-vir-"));
     try {
-        await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: crate });
+        await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: crate });
         // Only the crates of the target's package, the root, get `--output-json`: each writes its JSON document on standard
         // output, whatever a crate of another package prints of its own.
         const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--output-json", "--log", "vir", "--log", "impl-names", "--log-dir", logs];
@@ -20991,7 +21017,7 @@ async function checkResolutions(text, log, functions, crate, project, crateName,
     const noCheating = async (where, shownAs) => {
         const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-no-cheating-"));
         try {
-            await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: where });
+            await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: where });
             const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--no-verify", "--no-cheating", "--log", "vir", "--log-dir", logs];
             const result = await run(command, { cwd: where });
             const output = `${result.stdout}${result.stderr}`;
@@ -21448,7 +21474,7 @@ async function plainExpansion(where, packageName, flags, run, metadata, crate = 
     const target = `${accountTarget(crate, metadata)}-plain`;
     const verus = await verusToolchain(run, where);
     const env = { RUSTC_BOOTSTRAP: "1", ..."toolchain" in verus ? { RUSTUP_TOOLCHAIN: verus.toolchain } : {} };
-    await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: where, env });
+    await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: where, env });
     return run(["cargo", "rustc", "-q", "-p", packageName, ...flags, "--target-dir", target, "--", ...print], { cwd: where, env });
 }
 /** The Rust toolchain the Verus on PATH runs on, as `verus --version` names it (`1.100.0-x86_64-unknown-linux-gnu`), or why it names none. */
@@ -21514,11 +21540,11 @@ async function compareExpansions(crate, packageName, flags, run, metadata, build
                 return failed(`the expansion of a copy without the build-only attributes failed: ${lastChars(plain.stderr.trim(), 600)}`);
         }
         if (!besideLibrary)
-            await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
+            await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(accountTarget(crate, metadata))], { cwd: crate });
         else {
             // The library is built as it is verified, and only the binary is compiled again.
             await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, "--lib"], { cwd: crate });
-            const forgot = await forgetBinary(accountTarget(crate, metadata), packageName, flags[1]);
+            const forgot = await forgetBinary(checkedAgain(accountTarget(crate, metadata)), packageName, flags[1]);
             if (forgot !== undefined)
                 return failed(forgot);
         }
@@ -22618,7 +22644,7 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
             // In the C locale, as the reader reads what the tools print.
             const verify = async (verusArgs, functions) => {
                 if (targetDir !== undefined)
-                    await run(["cargo", "clean", "-p", entry.name, ...dir], { cwd: crate });
+                    await run(["cargo", "clean", "-p", entry.name, "--target-dir", checkedAgain(targetDir)], { cwd: crate });
                 const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json", ...verusArgs], { cwd: crate, env: { LC_ALL: "C" } });
                 return { read: readVerusRun(result.stdout), truncated: result.stdout_truncated === true, exitCode: result.exit_code, functions: await functions?.() };
             };
