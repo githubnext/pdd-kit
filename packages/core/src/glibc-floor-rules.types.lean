@@ -169,6 +169,12 @@ def platformOf (data : Int) (low : Int) (high : Int) : String :=
       ""
 
 def spotPlatforms  : Array String :=
-  #[platformOf 1 62 0, platformOf 2 0 183, platformOf 1 183 0, platformOf 2 62 0]
+  #[platformOf 2 0 183, platformOf 2 62 0, platformOf 1 62 0, platformOf 1 183 0]
+
+def spotMachines  : Array Int :=
+  #[machineOf 1 52 18, machineOf 2 52 18, machineOf 1 255 255, machineOf 2 1 0]
+
+def spotDigitValues  : Array Int :=
+  #[digitValue "0", digitValue "1", digitValue "2", digitValue "3", digitValue "4", digitValue "5", digitValue "6", digitValue "7", digitValue "8", digitValue "9", digitValue "."]
 
 end Pure

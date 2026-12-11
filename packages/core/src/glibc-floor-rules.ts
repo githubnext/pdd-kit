@@ -99,7 +99,7 @@ export function versionEndOf(s: string, p: number): number {
   let answer = -1;
   while (i < s.length && !done) {
     //@ invariant p <= i && i <= s.length
-    //@ invariant !done ==> versionEndFrom(s, i, first, prev, inGroup) === versionEnd(s, p)
+    //@ invariant !done ==> versionEndFrom(s, i, first, prev, inGroup) === versionEnd(s, p) && answer === -1
     //@ invariant done ==> answer === versionEnd(s, p)
     //@ decreases s.length - i
     if (isDigit(s.slice(i, i + 1))) {
@@ -112,17 +112,15 @@ export function versionEndOf(s: string, p: number): number {
         inGroup = true;
         i = i + 1;
       } else {
-        if (!inGroup) answer = -1;
-        else if (!isWordChar(s.slice(i, i + 1))) answer = i;
-        else if (prev > first) answer = prev;
-        else answer = -1;
+        if (inGroup && !isWordChar(s.slice(i, i + 1))) answer = i;
+        else if (inGroup && prev > first) answer = prev;
         done = true;
         i = s.length;
       }
     }
   }
   // At the text's end, a version that has a group ends there.
-  if (!done) answer = inGroup ? i : -1;
+  if (!done && inGroup) answer = i;
   return answer;
 }
 
@@ -388,6 +386,13 @@ export function spotLastGroupDropped(): string[] {
   return glibcVersions("Name: GLIBC_2.17.3x");
 }
 
+// pdd_spot: a letter, digit or _ right after a version's last number ends no version there, and another character does.
+//@ ensures \result.length === 1
+//@ ensures \result[0] === "2.1"
+export function spotWordCharacters(): string[] {
+  return glibcVersions("Name: GLIBC_2.1A Name: GLIBC_2.1z Name: GLIBC_2.1_ Name: GLIBC_2.1-");
+}
+
 // pdd_spot: a version ends before a dot nothing numeric follows.
 //@ ensures \result.length === 1
 //@ ensures \result[0] === "2.38"
@@ -421,10 +426,37 @@ export function spotNoVersions(): number {
 
 // pdd_spot: machine 62 is linux-x64 and 183 linux-arm64, read in the file's own byte order, and another machine is none.
 //@ ensures \result.length === 4
-//@ ensures \result[0] === "linux-x64"
-//@ ensures \result[1] === "linux-arm64"
-//@ ensures \result[2] === "linux-arm64"
-//@ ensures \result[3] === ""
+//@ ensures \result[0] === "linux-arm64"
+//@ ensures \result[1] === ""
+//@ ensures \result[2] === "linux-x64"
+//@ ensures \result[3] === "linux-arm64"
 export function spotPlatforms(): string[] {
-  return [platformOf(1, 62, 0), platformOf(2, 0, 183), platformOf(1, 183, 0), platformOf(2, 62, 0)];
+  return [platformOf(2, 0, 183), platformOf(2, 62, 0), platformOf(1, 62, 0), platformOf(1, 183, 0)];
+}
+
+// pdd_spot: the machine field is the two bytes at offsets 18 and 19 read little-endian, or big-endian when EI_DATA is 2.
+//@ ensures \result.length === 4
+//@ ensures \result[0] === 4660
+//@ ensures \result[1] === 13330
+//@ ensures \result[2] === 65535
+//@ ensures \result[3] === 256
+export function spotMachines(): number[] {
+  return [machineOf(1, 52, 18), machineOf(2, 52, 18), machineOf(1, 255, 255), machineOf(2, 1, 0)];
+}
+
+// pdd_spot: each ASCII digit is its own value in the order's fields, and any other character is -1.
+//@ ensures \result.length === 11
+//@ ensures \result[0] === 0
+//@ ensures \result[1] === 1
+//@ ensures \result[2] === 2
+//@ ensures \result[3] === 3
+//@ ensures \result[4] === 4
+//@ ensures \result[5] === 5
+//@ ensures \result[6] === 6
+//@ ensures \result[7] === 7
+//@ ensures \result[8] === 8
+//@ ensures \result[9] === 9
+//@ ensures \result[10] === -1
+export function spotDigitValues(): number[] {
+  return [digitValue("0"), digitValue("1"), digitValue("2"), digitValue("3"), digitValue("4"), digitValue("5"), digitValue("6"), digitValue("7"), digitValue("8"), digitValue("9"), digitValue(".")];
 }

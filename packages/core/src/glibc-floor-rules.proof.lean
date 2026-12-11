@@ -28,19 +28,26 @@ prove_correct versionEndOf by
   all_goals first
     | (have hl := h_loop
        simp only [Bool.and_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at hl
-       have hv := invariant_3 (by simp [hl.2])
+       obtain ⟨hv, ha⟩ := invariant_3 (by simp [hl.2])
        intro _
-       rw [← hv]
-       conv_rhs => rw [Pure.versionEndFrom]
-       simp_all
-       all_goals (split <;> simp_all))
+       first
+         | (refine ⟨?_, by simp_all⟩
+            rw [← hv]
+            conv_rhs => rw [Pure.versionEndFrom]
+            simp_all)
+         | (rw [← hv]
+            conv_rhs => rw [Pure.versionEndFrom]
+            simp_all
+            all_goals (split <;> simp_all)))
     | (unfold Pure.versionEnd; simp_all; done)
-    | (have hd : done = false := by simpa using if_cond_2
-       have hi : s.length ≤ i := by
-         rcases Nat.lt_or_ge i s.length with h | h
-         · simp [h, hd] at h_done_with
-         · exact h
-       rw [← invariant_3 (by simp [hd]), vef_end s i first prev inGroup hi])
+    | (rcases Nat.lt_or_ge i s.length with h | h
+       · have hdn : done = true := by simpa [h] using h_done_with
+         simp_all
+       · by_cases hdn : done = true
+         · simp_all
+         · obtain ⟨hv, ha⟩ := invariant_3 hdn
+           rw [vef_end s i first prev inGroup h] at hv
+           cases inGroup <;> simp_all)
 
 prove_correct glibcVersions by
   velvet_vcgen [glibcVersions] with expose_names
@@ -207,6 +214,10 @@ prove_correct spotLastGroupDropped by
   velvet_vcgen [spotLastGroupDropped] with expose_names
   all_goals (subst_vars; simp (config := { decide := true }) [Pure.versionsFrom, Pure.versionEnd, Pure.versionEndFrom])
 
+prove_correct spotWordCharacters by
+  velvet_vcgen [spotWordCharacters] with expose_names
+  all_goals (subst_vars; simp (config := { decide := true }) [Pure.versionsFrom, Pure.versionEnd, Pure.versionEndFrom])
+
 prove_correct spotTrailingDot by
   velvet_vcgen [spotTrailingDot] with expose_names
   all_goals (subst_vars; simp (config := { decide := true }) [Pure.versionsFrom, Pure.versionEnd, Pure.versionEndFrom])
@@ -262,4 +273,12 @@ prove_correct spotNoVersions by
 
 prove_correct spotPlatforms by
   velvet_vcgen [spotPlatforms] with (expose_names; try finish)
+  all_goals simp (config := { decide := true })
+
+prove_correct spotMachines by
+  velvet_vcgen [spotMachines] with (expose_names; try finish)
+  all_goals simp (config := { decide := true })
+
+prove_correct spotDigitValues by
+  velvet_vcgen [spotDigitValues] with (expose_names; try finish)
   all_goals simp (config := { decide := true })

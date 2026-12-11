@@ -51,7 +51,7 @@ method versionEndOf (s : String) (p : Nat) returns (res : Int)
     while i < s.length && !(done)
       invariant invariant_1: (p ≤ i : Prop)
       invariant invariant_2: (i ≤ s.length : Prop)
-      invariant invariant_3: (¬(done) → Pure.versionEndFrom s i first prev inGroup = Pure.versionEnd s p : Prop)
+      invariant invariant_3: (¬(done) → Pure.versionEndFrom s i first prev inGroup = Pure.versionEnd s p ∧ answer = -1 : Prop)
       invariant invariant_4: (done → answer = Pure.versionEnd s p : Prop)
       decreasing s.length - i
     do
@@ -71,20 +71,18 @@ method versionEndOf (s : String) (p : Nat) returns (res : Int)
           inGroup := true
           i := i + 1
         else
-          if !(inGroup) then
-            answer := -1
-          else
+          let mut _branch2 : Bool := inGroup
+          if _branch2 then
             let _t3 ← isWordChar (JSString.slice s i (i + 1))
-            if !(_t3) then
-              answer := i
-            else if prev > first then
-              answer := prev
-            else
-              answer := -1
+            _branch2 := !(_t3)
+          if _branch2 then
+            answer := i
+          else if inGroup && prev > first then
+            answer := prev
           done := true
           i := s.length
-    if !(done) then
-      answer := if inGroup then i else -1
+    if !(done) && inGroup then
+      answer := i
     return answer
 
 method glibcVersions (text : String) returns (res : Array String)
@@ -228,11 +226,11 @@ method floorIndex (versions : Array String) returns (res : Int)
       invariant invariant_7: (best ≥ 0 → ∀ j : Nat, j < best → ¬(Pure.atLeastFrom versions[j]! versions[best.toNat]! 0) : Prop)
       decreasing versions.size - k
     do
-      let mut _branch2 : Bool := best < 0
-      if !(_branch2) then
+      let mut _branch3 : Bool := best < 0
+      if !(_branch3) then
         let _t10 ← glibcAtLeast floor versions[k]!
-        _branch2 := !(_t10)
-      if _branch2 then
+        _branch3 := !(_t10)
+      if _branch3 then
         best := k
         floor := versions[k]!
       k := k + 1
@@ -269,42 +267,74 @@ method spotLastGroupDropped  returns (res : Array String)
     let _t13 ← glibcVersions "Name: GLIBC_2.17.3x"
     return _t13
 
+method spotWordCharacters  returns (res : Array String)
+  ensures ensures_1: (res.size = 1 : Prop)
+  ensures ensures_2: (res[0]! = "2.1" : Prop)
+  do
+    let _t14 ← glibcVersions "Name: GLIBC_2.1A Name: GLIBC_2.1z Name: GLIBC_2.1_ Name: GLIBC_2.1-"
+    return _t14
+
 method spotTrailingDot  returns (res : Array String)
   ensures ensures_1: (res.size = 1 : Prop)
   ensures ensures_2: (res[0]! = "2.38" : Prop)
   do
-    let _t14 ← glibcVersions "Name: GLIBC_2.38."
-    return _t14
+    let _t15 ← glibcVersions "Name: GLIBC_2.38."
+    return _t15
 
 method spotNewestByNumber  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    let _t15 ← floorIndex #["2.4", "2.34", "2.17"]
-    return _t15
+    let _t16 ← floorIndex #["2.4", "2.34", "2.17"]
+    return _t16
 
 method spotFirstOfEqual  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
-    let _t16 ← floorIndex #["2.38", "2.038", "2.4"]
-    return _t16
+    let _t17 ← floorIndex #["2.38", "2.038", "2.4"]
+    return _t17
 
 method spotThirdField  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
-    let _t17 ← floorIndex #["2.17", "2.17.1"]
-    return _t17
+    let _t18 ← floorIndex #["2.17", "2.17.1"]
+    return _t18
 
 method spotNoVersions  returns (res : Int)
   ensures ensures_1: (res = 0 - 1 : Prop)
   do
-    let _t18 ← floorIndex #[]
-    return _t18
+    let _t19 ← floorIndex #[]
+    return _t19
 
 method spotPlatforms  returns (res : Array String)
   ensures ensures_1: (res.size = 4 : Prop)
-  ensures ensures_2: (res[0]! = "linux-x64" : Prop)
-  ensures ensures_3: (res[1]! = "linux-arm64" : Prop)
-  ensures ensures_4: (res[2]! = "linux-arm64" : Prop)
-  ensures ensures_5: (res[3]! = "" : Prop)
+  ensures ensures_2: (res[0]! = "linux-arm64" : Prop)
+  ensures ensures_3: (res[1]! = "" : Prop)
+  ensures ensures_4: (res[2]! = "linux-x64" : Prop)
+  ensures ensures_5: (res[3]! = "linux-arm64" : Prop)
   do
     return Pure.spotPlatforms
+
+method spotMachines  returns (res : Array Int)
+  ensures ensures_1: (res.size = 4 : Prop)
+  ensures ensures_2: (res[0]! = 4660 : Prop)
+  ensures ensures_3: (res[1]! = 13330 : Prop)
+  ensures ensures_4: (res[2]! = 65535 : Prop)
+  ensures ensures_5: (res[3]! = 256 : Prop)
+  do
+    return Pure.spotMachines
+
+method spotDigitValues  returns (res : Array Int)
+  ensures ensures_1: (res.size = 11 : Prop)
+  ensures ensures_2: (res[0]! = 0 : Prop)
+  ensures ensures_3: (res[1]! = 1 : Prop)
+  ensures ensures_4: (res[2]! = 2 : Prop)
+  ensures ensures_5: (res[3]! = 3 : Prop)
+  ensures ensures_6: (res[4]! = 4 : Prop)
+  ensures ensures_7: (res[5]! = 5 : Prop)
+  ensures ensures_8: (res[6]! = 6 : Prop)
+  ensures ensures_9: (res[7]! = 7 : Prop)
+  ensures ensures_10: (res[8]! = 8 : Prop)
+  ensures ensures_11: (res[9]! = 9 : Prop)
+  ensures ensures_12: (res[10]! = -1 : Prop)
+  do
+    return Pure.spotDigitValues

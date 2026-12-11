@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { atLeastFrom, floorIndex, glibcAtLeast, glibcVersions, platformOf, readableFrom, versionEnd, versionEndOf, versionsFrom } from "../src/glibc-floor-rules.ts";
+import { atLeastFrom, floorIndex, glibcAtLeast, glibcVersions, machineOf, platformOf, readableFrom, versionEnd, versionEndOf, versionsFrom } from "../src/glibc-floor-rules.ts";
 
 // glibc-floor-rules.ts's proofs read strings as Unicode characters, and Node reads them as UTF-16 code units. The rules
 // compare a string only with ASCII text, at ASCII characters, so on a well-formed string the two readings give the same
@@ -28,7 +28,7 @@ const oldFloor = (versions: string[]) => {
 /** glibc-floor.mjs's platform before, from the header's bytes. */
 const oldPlatform = (head: Buffer) => ({ 62: "linux-x64", 183: "linux-arm64" } as Record<number, string>)[head[5] === 2 ? head.readUInt16BE(18) : head.readUInt16LE(18)] ?? "";
 
-const pieces = ["Name: GLIBC_", "Name: ", "GLIBC_", "2", "17", "0", ".", "x", "_", " ", "\n", "PRIVATE", "😀", "\ud800", "\udc00", "é"];
+const pieces = ["Name: GLIBC_", "Name: ", "GLIBC_", "2", "17", "0", ".", "x", "A", "Z", "z", "_", "-", " ", "\n", "PRIVATE", "😀", "\ud800", "\udc00", "é"];
 
 /** Every text of up to `n` of `pieces`. */
 function* texts(n: number): Generator<string> {
@@ -62,7 +62,7 @@ test("glibcVersions reads readelf's text as the regular expression glibc-floor.m
   for (let n = 0; n < 20_000; n++) {
     const lines = Array.from({ length: 1 + Math.floor(random() * 6) }, () => {
       const version = Array.from({ length: 1 + Math.floor(random() * 4) }, () => String(Math.floor(random() * 40))).join(".");
-      return `  0x00${n % 10}0:   Name: GLIBC_${version}${pick(["", "", "x", ".", "_", " ", "\ud800", "😀"])}  Flags: none  Version: ${n % 7}`;
+      return `  0x00${n % 10}0:   Name: GLIBC_${version}${pick(["", "", "x", "A", "z", ".", "_", "-", " ", "\ud800", "😀"])}  Flags: none  Version: ${n % 7}`;
     });
     const text = lines.join("\n");
     assert.deepEqual(glibcVersions(text), regexVersions(text), JSON.stringify(text));
@@ -78,7 +78,7 @@ test("versionEndOf ends a version where its definition does, from every place in
 test("floorIndex picks the version glibc-floor.mjs picked, and meets its contract", () => {
   for (let n = 0; n < 120_000; n++) {
     const versions = Array.from({ length: Math.floor(random() * 6) }, () =>
-      Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick(["0", "00", "1", "2", "4", "17", "017", "34", "38", "100"])).join("."));
+      Array.from({ length: 1 + Math.floor(random() * 3) }, () => pick(["0", "00", "1", "2", "4", "5", "6", "9", "17", "017", "34", "38", "59", "96", "100"])).join("."));
     const best = floorIndex(versions);
     assert.equal(best, oldFloor(versions), JSON.stringify(versions));
     assert.equal(best < 0, versions.length === 0);
@@ -95,7 +95,7 @@ test("floorIndex picks the version glibc-floor.mjs picked, and meets its contrac
   }
 });
 
-test("platformOf names the platform glibc-floor.mjs named, for every byte order and machine", () => {
+test("machineOf reads the machine field as Buffer does, and platformOf names the platform glibc-floor.mjs named, for every byte order and machine", () => {
   const head = Buffer.alloc(20);
   for (const data of [0, 1, 2, 3]) {
     for (let low = 0; low < 256; low++) {
@@ -103,6 +103,7 @@ test("platformOf names the platform glibc-floor.mjs named, for every byte order 
         head[5] = data;
         head[18] = low;
         head[19] = high;
+        assert.equal(machineOf(data, low, high), data === 2 ? head.readUInt16BE(18) : head.readUInt16LE(18));
         assert.equal(platformOf(data, low, high), oldPlatform(head));
       }
     }
