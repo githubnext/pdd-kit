@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { load } from "js-yaml";
+
+import { clausePlan, clauseUnits, lemmascriptRunnerCount, lemmascriptRunners, windowsTests } from "../.github/scripts/pr-legs.ts";
+import { imports, type Repository } from "../.github/scripts/test-plan.ts";
+import { runnerPlan } from "../.github/scripts/unit-shards.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
+
+const root = join(import.meta.dirname, "..");
+const files = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
+const tree: Repository = { files, read: path => readFileSync(join(root, path), "utf8") };
+const edit = (...paths: string[]) => paths.map(path => ({ path, deleted: false }));
+const workflow = load(readFileSync(join(root, ".github", "workflows", "test.yml"), "utf8")) as { env: Record<string, string> };
+const diffOf = (path: string, line: string) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n${line}\n`;
+
+test("a pull request runs the Windows test legs only for a change to setup, an installer, a plugin, bin/, CI or the dependencies, or a line that names a platform; anything the plan can't read runs them", () => {
+  assert.equal(windowsTests(edit("packages/core/src/slug-rules.ts"), diffOf("packages/core/src/slug-rules.ts", "+  return x + 1;")), undefined);
+  for (const line of ["+  if (process.platform === \"win32\") return;", "-const sep = path.sep;", "+  run(\"cygpath\", [\"-w\", path]);", "+// Windows names it in 8.3 form", "+  spawn(\"install.cmd\")"]) {
+    assert.match(windowsTests(edit("packages/core/src/x.ts"), diffOf("packages/core/src/x.ts", line)) ?? "", /names a platform/, line);
+  }
+  assert.equal(windowsTests(edit("packages/core/src/windows.ts"), diffOf("packages/core/src/windows.ts", "+  return 1;")), undefined, "the diff's file header lines aren't lines it changes");
+  for (const path of ["packages/setup/src/index.ts", "apps/pi-extension/index.ts", "bin/pdd-kit.mjs", "scripts/install.sh", ".github/workflows/test.yml", ".github/scripts/pr-legs.ts", "package.json", "packages/core/package.json", "package-lock.json"]) {
+    assert.notEqual(windowsTests(edit(path), diffOf(path, "+x")), undefined, path);
+  }
+  assert.notEqual(windowsTests(undefined, ""), undefined, "a change git can't list");
+  assert.notEqual(windowsTests([], ""), undefined, "a change that lists no file");
+  assert.notEqual(windowsTests([{ path: "packages/core/src/x.ts", deleted: true }], ""), undefined, "a deleted file");
+  assert.notEqual(windowsTests(edit("packages/core/src/x.ts"), undefined), undefined, "a diff git can't give");
+});
+
+test("a pull request that proves only some LemmaScript units uses enough runners for their seconds, at least six, and every runner still checks its part of every unit; anything else uses 24", () => {
+  const readme = lemmascriptRunnerCount(tree, edit("README.md"));
+  assert.equal(readme.count, lemmascriptRunners.fewest, readme.why);
+  const unit = lemmascriptRunnerCount(tree, edit("packages/core/src/workflows/lib/mutant-rules.ts"));
+  assert.ok(unit.count >= lemmascriptRunners.fewest && unit.count < lemmascriptRunners.full, unit.why);
+  for (const changes of [undefined, [], edit(".github/workflows/test.yml"), edit("packages/core/src/backends/lemmascript/accessors.mjs"), edit("lakefile.lean"), [{ path: "packages/core/src/old-rules.ts", deleted: true }]]) {
+    assert.equal(lemmascriptRunnerCount(tree, changes).count, lemmascriptRunners.full, JSON.stringify(changes));
+  }
+  // The backend check runs `unit-shards.ts k/N` with no change: the N parts hold every committed unit, once.
+  const edges = imports(tree);
+  const generated = files.filter(file => file.endsWith(".def.lean")).sort();
+  for (const count of [lemmascriptRunners.fewest, unit.count, lemmascriptRunners.full]) {
+    const { parts } = runnerPlan(tree, count, file => [...edges.get(file) ?? []]);
+    assert.equal(parts.length, count);
+    assert.deepEqual(parts.flatMap(part => part.generated).sort(), generated, `${count} runners`);
+  }
+});
+
+test("a pull request's clause check reads the units the change reaches, on a runner for each ten and none for none; a change to what the check reads besides the units, CI, the dependencies or a deletion reads every unit", () => {
+  const units = clauseUnits(tree);
+  assert.ok(units.length >= 10 && units.every(unit => unit.startsWith("packages/") && unit.endsWith(".ts")));
+  assert.deepEqual(clausePlan(tree, edit("README.md")), { units: [], runners: 0, why: "the 0 units the change reaches" });
+  const own = clausePlan(tree, edit("packages/core/src/workflows/lib/mutant-rules.ts"));
+  assert.ok(own.units?.includes("packages/core/src/workflows/lib/mutant-rules.ts"), JSON.stringify(own));
+  assert.equal(own.runners, Math.ceil(own.units!.length / 10));
+  // A file no unit is but a unit imports reaches that unit, however deep.
+  const edges = imports(tree);
+  const helper = units.flatMap(unit => [...edges.get(unit) ?? []]).find(file => !units.includes(file) && file.startsWith("packages/"));
+  assert.ok(helper, "some unit imports a file that is no unit");
+  assert.ok(clausePlan(tree, edit(helper!)).units!.length > 0, helper);
+  for (const path of ["packages/core/src/backends/lemmascript/faithful.mjs", "packages/core/src/backends/lemmascript/faithful-subset.json", "packages/core/test/lemmascript-faithful.test.ts", "packages/core/test/support/hermetic.ts", "packages/core/src/backends/lemmascript/lsc.ts", "packages/core/src/backends/lemmascript/lsc-package.ts", "packages/core/src/backends/lemmascript/pins.ts", "tsconfig.json", "package-lock.json", ".github/workflows/test.yml", ".github/scripts/pr-legs.ts"]) {
+    const plan = clausePlan(tree, edit(path));
+    assert.equal(plan.units, undefined, path);
+    assert.equal(plan.runners, 6, path);
+  }
+  assert.equal(clausePlan(tree, [{ path: "packages/core/src/old.ts", deleted: true }]).units, undefined);
+  assert.equal(clausePlan(tree, undefined).units, undefined);
+});
+
+test("every run but a pull request's plans every leg: the Windows test runners, 24 LemmaScript runners and every unit's clauses", () => {
+  const scratch = temporary("pr-legs-");
+  for (const event of ["push", "merge_group", "schedule", "workflow_dispatch"]) {
+    const output = join(scratch, `${event}.txt`);
+    execFileSync(process.execPath, [join(root, ".github", "scripts", "test-plan.ts")], { cwd: root, env: { ...process.env, GITHUB_EVENT_NAME: event, GITHUB_OUTPUT: output, WINDOWS_INSTALL_TESTS: workflow.env.WINDOWS_INSTALL_TESTS }, stdio: "ignore" });
+    const outputs = Object.fromEntries(readFileSync(output, "utf8").trim().split("\n").map(line => [line.slice(0, line.indexOf("=")), line.slice(line.indexOf("=") + 1)]));
+    assert.ok((JSON.parse(outputs.more!) as { os: string }[]).some(leg => leg.os === "windows-latest"), event);
+    assert.equal(outputs["lemmascript-runners"], "24", event);
+    assert.equal(outputs["lemmascript-shards"], JSON.stringify(Array.from({ length: 24 }, (_, index) => index + 1)), event);
+    assert.equal(outputs["clause-units"], "", event);
+    assert.equal(outputs["clause-runners"], "6", event);
+  }
+});

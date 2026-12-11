@@ -284,10 +284,14 @@ test("every LemmaScript unit's //@ clauses are inside the faithful subset, as th
     const relativeOf = (file: string) => relative(repository, file).split("\\").join("/");
     // A listed unit that is gone would wait on nothing: every entry is a unit.
     for (const unit of Object.keys(pendingClauses)) assert.ok(all.map(relativeOf).includes(unit), `pendingClauses lists ${unit}, which is no LemmaScript unit`);
+    // A pull request's CI reads only the units its change reaches: PDD_KIT_CLAUSE_UNITS, a JSON list of their paths from
+    // the repository's root; empty or unset reads every unit.
+    const listed = process.env.PDD_KIT_CLAUSE_UNITS?.trim() ? new Set(JSON.parse(process.env.PDD_KIT_CLAUSE_UNITS) as string[]) : undefined;
+    const chosen = listed === undefined ? all : all.filter(file => listed.has(relativeOf(file)));
     // CI shares the units across runners: PDD_KIT_CLAUSE_SHARD=k/n reads every n-th unit from the k-th, in path order.
     const shard = /^(\d+)\/(\d+)$/.exec(process.env.PDD_KIT_CLAUSE_SHARD ?? "1/1");
     assert.ok(shard && Number(shard[1]) >= 1 && Number(shard[1]) <= Number(shard[2]), `PDD_KIT_CLAUSE_SHARD is ${process.env.PDD_KIT_CLAUSE_SHARD}, not k/n with 1 <= k <= n`);
-    const files = all.filter((_, index) => index % Number(shard[2]) === Number(shard[1]) - 1);
+    const files = chosen.filter((_, index) => index % Number(shard[2]) === Number(shard[1]) - 1);
     const mine = new Set(files.map(relativeOf));
     const refused: Record<string, number> = {};
     // Each `lsc info` loads the whole tsconfig project, about 3.5 s, and lsc gives no way to reuse that load across files
