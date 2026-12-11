@@ -76,6 +76,7 @@ const clauseCheckInputs = [
   /^packages\/core\/src\/backends\/lemmascript\/faithful[^/]*\.(?:mjs|ts|d\.mts|json)$/,
   /^packages\/core\/src\/backends\/lemmascript\/faithful-[^/]*\.json$/,
   /^packages\/core\/test\/lemmascript-faithful[^/]*$/,
+  /^packages\/core\/test\/faithful-pending\//,
   /^packages\/core\/test\/support\/(?:faithful-cases|hermetic)\.ts$/,
   /^packages\/core\/src\/backends\/lemmascript\/(?:lsc|lsc-package|pins)\.ts$/,
   /(?:^|\/)tsconfig[^/]*\.json$/,

@@ -285,8 +285,13 @@ test("every LemmaScript unit's //@ clauses are inside the faithful subset, as th
     // A listed unit that is gone would wait on nothing: every entry is a unit.
     for (const unit of Object.keys(pendingClauses)) assert.ok(all.map(relativeOf).includes(unit), `pendingClauses lists ${unit}, which is no LemmaScript unit`);
     // A pull request's CI reads only the units its change reaches: PDD_KIT_CLAUSE_UNITS, a JSON list of their paths from
-    // the repository's root; empty or unset reads every unit.
+    // the repository's root. Unset, or set to nothing, reads every unit; a list must name at least one unit, and only
+    // units, so a disagreement with CI's plan about what a unit is can't leave one unread.
     const listed = process.env.PDD_KIT_CLAUSE_UNITS?.trim() ? new Set(JSON.parse(process.env.PDD_KIT_CLAUSE_UNITS) as string[]) : undefined;
+    if (listed !== undefined) {
+        assert.ok(listed.size > 0, "PDD_KIT_CLAUSE_UNITS lists no unit: CI runs no clause check runner then");
+        for (const unit of listed) assert.ok(all.map(relativeOf).includes(unit), `PDD_KIT_CLAUSE_UNITS lists ${unit}, which is no LemmaScript unit`);
+    }
     const chosen = listed === undefined ? all : all.filter(file => listed.has(relativeOf(file)));
     // CI shares the units across runners: PDD_KIT_CLAUSE_SHARD=k/n reads every n-th unit from the k-th, in path order.
     const shard = /^(\d+)\/(\d+)$/.exec(process.env.PDD_KIT_CLAUSE_SHARD ?? "1/1");
