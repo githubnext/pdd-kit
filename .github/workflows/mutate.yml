@@ -48,6 +48,7 @@ jobs:
   # The runners each kind's mutants are shared among: 1 to `shards`. A pull request runs two, so sharding is tested too.
   shards:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       list: ${{ steps.list.outputs.list }}
       count: ${{ steps.list.outputs.count }}
