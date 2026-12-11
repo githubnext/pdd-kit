@@ -719,7 +719,14 @@ function printedPath(path) {
  * left as it is: it starts no sequence, and JSON.stringify, which names a character a reader refuses, leaves it so too.
  */
 const printedText = (text) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
-return { printedPath, printedText };
+/**
+ * The tail of what a tool wrote, as a refusal, an account or a message prints it: its line breaks and tabs as they are,
+ * so a compiler's lines stay lines, and every other C0 or C1 control as `\u{…}`, as printedText writes it, since a
+ * terminal acts on it (ESC and U+009B start a sequence, a carriage return writes over a line). DEL is left as it is, as
+ * printedText leaves it.
+ */
+const printedTail = (text) => text.replace(/[\u0000-\u0008\u000b-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+return { printedPath, printedText, printedTail };
 })();
 
 // workflows/lib/repository-paths.ts
@@ -5042,6 +5049,7 @@ const { writeNewFile } = module_backends_new_file;
 const { leanBase, leanFile, leanModule } = module_backends_lemmascript_lean_modules;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
 const { lscPin } = module_backends_lemmascript_pins;
+const { printedTail } = module_workflows_lib_printed_path;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
     const file = commandProgram(argv[0], cwd, env ?? process.env);
@@ -6024,7 +6032,7 @@ async function lemmascriptTrust(options) {
         if (lsc === undefined)
             continue;
         const result = await run([process.execPath, lsc, "extract", file], root, env);
-        const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
+        const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${printedTail((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "))}`;
         if (typeof report === "string") {
             lines.push(ledger.incomplete(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes or proves can be read: ${report}`));
             continue;
@@ -6185,7 +6193,7 @@ async function lemmascriptTrust(options) {
             const git = resolveProgram("git");
             const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
             if (listed.code !== 0)
-                fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
+                fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${printedTail(listed.stderr.trim().slice(0, 200))}`);
             for (const importer of listed.stdout.split("\0").filter(Boolean).map(path => resolve(root, path)).filter(path => !isTestFile(path) && !path.split(sep).includes("node_modules"))) {
                 const text = await readFile(importer, "utf8").catch(() => undefined);
                 if (text === undefined)
@@ -6223,7 +6231,7 @@ async function lemmascriptTrust(options) {
         const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
         const parsed = parseLeanAudit(audit.stdout, modules);
         if (audit.code !== 0)
-            failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
+            failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${printedTail((audit.stderr || "").trim().split("\n").slice(-3).join(" "))}`);
         for (const problem of parsed.problems)
             failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
         if (audit.code === 0 && !parsed.problems.length)
@@ -6431,7 +6439,7 @@ async function refuteSpots(options) {
     return { lines, outcome: verified ? "verified" : verdict.justified ? "refuted" : "unattributed" };
 }
 /** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
-const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
+const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f-\x9f]/g, "").slice(0, 300);
 /** The last lines a run printed, as one line of an account. */
 const tail = (result) => shown((result.stderr || result.stdout).trim().split("\n").slice(-3).join(" "));
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -14894,6 +14902,7 @@ const { readDotnetSdks } = module_readers_dotnet_sdks;
 const { programOnPath } = module_backends_path_program;
 const { toolsHome } = module_backends_tools_home;
 const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson, sdkInstalledMark } = module_backends_pulse_csharp_setup;
+const { printedTail } = module_workflows_lib_printed_path;
 /** How to get the pinned SDK, for a refusal. */
 const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
 /** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
@@ -14975,7 +14984,7 @@ function dotnetSdk(env = process.env) {
             const reported = version.stdout.trim();
             if (version.code === 0 && reported === palcsSdkPin.version)
                 return program;
-            const said = version.code === 0 ? `runs SDK ${reported || "(nothing)"}` : `can't run it: ${(version.stdout + version.stderr).trim().split("\n").slice(-2).join(" ")}`;
+            const said = version.code === 0 ? `runs SDK ${printedTail(reported) || "(nothing)"}` : `can't run it: ${printedTail((version.stdout + version.stderr).trim().split("\n").slice(-2).join(" "))}`;
             throw new Error(`pdd-kit's own .NET projects build with .NET SDK ${palcsSdkPin.version} exactly, and ${program}, under a global.json that pins it, ${said}: ${sdkInstallHint}.`);
         }
         finally {
@@ -15040,7 +15049,7 @@ const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
-const { printedPath, printedText } = module_workflows_lib_printed_path;
+const { printedPath, printedTail, printedText } = module_workflows_lib_printed_path;
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 const trustedAttributes = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
 /** The file palcs's `--print-ir` output is kept in, beside the modules it wrote. */
@@ -15503,7 +15512,7 @@ async function releaseBuild(files, root, project) {
     const sdk = await projectSdk(dotnet, dirname(csproj));
     const evaluated = await runIn([dotnet, "msbuild", csproj, "-t:AddImplicitDefineConstants", "-getProperty:DefineConstants", "-getProperty:CheckForOverflowUnderflow", "-getProperty:LangVersion", "-getItem:Compile", "-getItem:Using", "-p:Configuration=Release", "-nologo"], dirname(csproj));
     if (evaluated.code !== 0)
-        return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+        return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
     try {
         const value = JSON.parse(evaluated.stdout);
         const usings = (value.Items?.Using ?? []).map(item => `global using ${item.Static === "true" ? "static " : ""}${item.Alias ? `${item.Alias} = ` : ""}global::${item.Identity};`);
@@ -15575,7 +15584,7 @@ async function boundMarkers(home, files, cwd, build) {
         await writeFile(join(project, "global.json"), globalJson);
         const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
         if (built.code !== 0)
-            return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
+            return `the program that reads palcs's compilation doesn't build against ${bin}: ${printedTail((built.stdout + built.stderr).trim().split("\n").slice(-5).join(" "))}`;
         read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
             ...dotnetEnv(dotnet),
             PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
@@ -15585,7 +15594,7 @@ async function boundMarkers(home, files, cwd, build) {
         await rm(project, { recursive: true, force: true });
     }
     if (read.code !== 0)
-        return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
+        return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${printedTail(read.stderr.trim().split("\n").slice(-3).join(" "))}`;
     const markers = [];
     for (const line of read.stdout.split("\n").filter(Boolean)) {
         try {
@@ -15809,7 +15818,7 @@ async function csharpProjectFiles(csproj, cwd) {
     // From the project's own folder, as releaseBuild evaluates it: the SDK its own global.json selects.
     const evaluated = await runIn([dotnet, "msbuild", project, "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], dirname(project));
     if (evaluated.code !== 0)
-        return `dotnet msbuild can't evaluate ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+        return `dotnet msbuild can't evaluate ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
     try {
         const items = JSON.parse(evaluated.stdout).Items ?? {};
         const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];

@@ -7,7 +7,7 @@ import { leavesFolder, realPathWithin } from "../../leaves-folder.ts";
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
-import { printedPath } from "../../workflows/lib/printed-path.ts";
+import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
 
 /** The symbol pal-csharp's intrinsics are conditional on: defined, every `Pal.*` call compiles into what ships. */
 export const palSymbol = "PAL";
@@ -53,7 +53,7 @@ export async function ilCallees(files: readonly string[], annotations: string, s
         ].join("\n"));
         const build = await runProcess([dotnet, "build", join(scratch, "Stock.csproj"), "-c", "Release", "-o", join(scratch, "bin"), "-nologo", "-p:ImportDirectoryBuildProps=false", "-p:ImportDirectoryBuildTargets=false", "-p:DefineConstants=TRACE"], { cwd: scratch, signal, env: { ...process.env, ...dotnetEnv(dotnet) } });
         const buildFailure = processFailure(build);
-        if (buildFailure) return [`The C# doesn't build as a stock library with ${palSymbol} undefined: dotnet build ${buildFailure}`, build.stdout.slice(-1_500)];
+        if (buildFailure) return [`The C# doesn't build as a stock library with ${palSymbol} undefined: dotnet build ${buildFailure}`, printedTail(build.stdout.slice(-1_500))];
         const read = await runProcess([dotnet, "run", "--file", ilCalleesProgram, "--", join(scratch, "bin", "PddKitUnit.dll")], { cwd: scratch, signal, env: { ...process.env, ...dotnetEnv(dotnet) } });
         const callees = read.stdout.split("\n").filter(line => line.includes(" -> PalLang."));
         if (read.exit_code === 0) return [`The stock build (${palSymbol} undefined, DefineConstants=TRACE) leaves no PalLang callee in a method body outside [Spec] and [Lemma].`];
@@ -100,7 +100,7 @@ export async function palDefinedIn(project: string, files: readonly string[], si
             const name = relative(project, csproj);
             if (failure) lines.push(`${printedPath(name)} (${configuration}): dotnet msbuild can't evaluate DefineConstants: ${failure}`);
             else if (run.stdout.trim().split(";").map(word => word.trim()).includes(palSymbol)) lines.push(`${printedPath(name)} (${configuration}) DEFINES ${palSymbol}: a production build that compiles every annotation in`);
-            else lines.push(`${printedPath(name)} (${configuration}): DefineConstants = ${run.stdout.trim() || "(empty)"}`);
+            else lines.push(`${printedPath(name)} (${configuration}): DefineConstants = ${printedTail(run.stdout.trim()) || "(empty)"}`);
         }
     }
     return lines;

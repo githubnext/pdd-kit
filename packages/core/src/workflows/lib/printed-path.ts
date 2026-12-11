@@ -19,3 +19,11 @@ export function printedPath(path: string): string {
  * left as it is: it starts no sequence, and JSON.stringify, which names a character a reader refuses, leaves it so too.
  */
 export const printedText = (text: string): string => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+
+/**
+ * The tail of what a tool wrote, as a refusal, an account or a message prints it: its line breaks and tabs as they are,
+ * so a compiler's lines stay lines, and every other C0 or C1 control as `\u{…}`, as printedText writes it, since a
+ * terminal acts on it (ESC and U+009B start a sequence, a carriage return writes over a line). DEL is left as it is, as
+ * printedText leaves it.
+ */
+export const printedTail = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
