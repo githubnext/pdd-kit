@@ -18,7 +18,7 @@
 // pdd-kit trust gate for: lemmascript, verus
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { access, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
@@ -1081,7 +1081,932 @@ function maskC(text) {
     });
     return { code, uncommented, comments };
 }
-return { cDialects, readC, blankedText, maskC };
+return { cDialects, readC, maskC };
+})();
+
+// backends/trust-kit/trust-mask-rules.ts
+const module_backends_trust_kit_trust_mask_rules = (() => {
+/**
+ * The masking the trust gates read a source by, as functions of plain values: which characters of a TypeScript, C or C#
+ * source are comments, literal contents and code, and which lines of C# code hold only attributes. `sites.ts` passes
+ * the text in and builds its SourceText from what comes back.
+ *
+ * The functions marked "a rule" state a scan as a recursive definition. The contracts use them; the masking calls only
+ * tokenKindRule and charLiteralRule, whose recursion is a few characters deep, and scans the rest with loops, since a
+ * recursion as deep as a source is long would outgrow Node's stack.
+ */
+/** Whether `c` is one ASCII hexadecimal digit. */
+function isHexDigit(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && (c >= "0" && c <= "9" || c >= "A" && c <= "F" || c >= "a" && c <= "f"))
+    return c.length === 1 && (c >= "0" && c <= "9" || c >= "A" && c <= "F" || c >= "a" && c <= "f");
+}
+/** Whether `c` is one octal digit. */
+function isOctalDigit(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && c >= "0" && c <= "7")
+    return c.length === 1 && c >= "0" && c <= "7";
+}
+/** A rule: how many characters from `k` on, at most `most`, are hexadecimal digits (`hex`) or else octal digits. */
+function digitsRule(text, k, most, hex) {
+    //@ type k nat
+    //@ type most nat
+    //@ decreases most
+    if (most === 0)
+        return 0;
+    const c = text.slice(k, k + 1);
+    if (hex ? isHexDigit(c) : isOctalDigit(c))
+        return 1 + digitsRule(text, k + 1, most - 1, hex);
+    return 0;
+}
+/** A rule: the first index at or after `k` where `text` holds `needle`, or -1 when none does. */
+function findRule(text, needle, k) {
+    //@ type k nat
+    //@ decreases text.length + 1 - k
+    if (k + needle.length > text.length)
+        return 0 - 1;
+    if (text.slice(k, k + needle.length) === needle)
+        return k;
+    return findRule(text, needle, k + 1);
+}
+/**
+ * Whether `c` ends a line: a line feed, and in TypeScript (not `cLike`) a line or paragraph separator (U+2028, U+2029)
+ * too, as TypeScript ends a comment and counts its lines. (sites.ts makes C#'s other line ends line feeds before it masks.)
+ */
+function isLineBreak(c, cLike) {
+    // Note: the rule itself, so a loop that calls it can read it.
+    //@ ensures \result === isLineBreak(c, cLike)
+    return c === "\n" || (!cLike && (c === "\u2028" || c === "\u2029"));
+}
+/** A rule: where the line that holds `k` ends: the first line break (isLineBreak) from `k` on, or the end of the text. */
+function lineEndRule(text, cLike, k) {
+    //@ type k nat
+    //@ decreases text.length - k
+    if (k >= text.length)
+        return text.length;
+    if (isLineBreak(text.slice(k, k + 1), cLike))
+        return k;
+    return lineEndRule(text, cLike, k + 1);
+}
+/** A rule: where a C preprocessor line read from `e` ends: the first newline from `e` on that no backslash (or backslash and `\r`) continues, or the end of the text. */
+function directiveEndRule(text, e) {
+    //@ type e nat
+    //@ decreases text.length - e
+    if (e >= text.length)
+        return text.length;
+    if (text.slice(e, e + 1) === "\n" && text.slice(e - 1, e) !== "\\" && !(text.slice(e - 1, e) === "\r" && text.slice(e - 2, e - 1) === "\\"))
+        return e;
+    return directiveEndRule(text, e + 1);
+}
+/** A rule: how many double quotes run from `k`. */
+function quoteRunRule(text, k) {
+    //@ type k nat
+    //@ decreases text.length - k
+    if (k >= text.length || text.slice(k, k + 1) !== "\"")
+        return 0;
+    return 1 + quoteRunRule(text, k + 1);
+}
+/** A rule: the first index at or after `k` where `n` double quotes run, or -1 when none does. */
+function quotesFromRule(text, n, k) {
+    //@ type k nat
+    //@ decreases text.length + 1 - k
+    if (k + n > text.length)
+        return 0 - 1;
+    if (quoteRunRule(text, k) >= n)
+        return k;
+    return quotesFromRule(text, n, k + 1);
+}
+/** A rule: where a C# verbatim literal ends, read from `j`: past the first quote that no second quote doubles, or the end of the text. */
+function verbatimEndRule(text, j) {
+    //@ type j nat
+    //@ decreases text.length - j
+    if (j >= text.length)
+        return text.length;
+    if (text.slice(j, j + 1) === "\"" && text.slice(j + 1, j + 2) !== "\"")
+        return j + 1;
+    if (text.slice(j, j + 1) === "\"")
+        return verbatimEndRule(text, j + 2);
+    return verbatimEndRule(text, j + 1);
+}
+/** A rule: where a literal on `quote` ends, read from `j`: past the first quote (or newline, unless the quote is a backtick) no backslash escapes, or the end of the text. */
+function closeQuoteRule(text, quote, j) {
+    //@ type j nat
+    //@ decreases text.length - j
+    if (j >= text.length)
+        return text.length;
+    const c = text.slice(j, j + 1);
+    if (c === quote || (quote !== "`" && c === "\n"))
+        return j + 1;
+    if (c === "\\")
+        return closeQuoteRule(text, quote, j + 2);
+    return closeQuoteRule(text, quote, j + 1);
+}
+/** A rule: how many line breaks (isLineBreak) the first `n` characters of `text` hold. */
+function newlinesBefore(text, cLike, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    return newlinesBefore(text, cLike, n - 1) + (isLineBreak(text.slice(n - 1, n), cLike) ? 1 : 0);
+}
+/**
+ * A rule: the length of the C or C# character literal that opens at `at`, or 0 when none does: one character, or a
+ * backslash and an escape (x and 1 to 4 hexadecimal digits, u and 4, 1 to 3 octal digits, or any one character but a
+ * newline), between quotes, as `/^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/` reads it.
+ */
+function charLiteralRule(text, at) {
+    //@ type at nat
+    // Note: the rule itself, and what the masking needs of it besides: a literal is at least a quote, a character and a quote, inside the text.
+    //@ ensures \result === charLiteralRule(text, at)
+    //@ ensures \result === 0 || (\result >= 3 && at + \result <= text.length)
+    if (text.slice(at, at + 1) !== "'")
+        return 0;
+    const first = text.slice(at + 1, at + 2);
+    if (first !== "\\")
+        return first.length === 1 && first !== "'" && first !== "\n" && text.slice(at + 2, at + 3) === "'" ? 3 : 0;
+    const escape = text.slice(at + 2, at + 3);
+    const hexDigits = digitsRule(text, at + 3, 4, true);
+    if (escape === "x" && hexDigits >= 1 && text.slice(at + 3 + hexDigits, at + 4 + hexDigits) === "'")
+        return 4 + hexDigits;
+    if (escape === "u" && hexDigits === 4 && text.slice(at + 7, at + 8) === "'")
+        return 8;
+    const octal = digitsRule(text, at + 2, 3, false);
+    if (octal >= 1 && text.slice(at + 2 + octal, at + 3 + octal) === "'")
+        return 3 + octal;
+    return escape.length === 1 && escape !== "\n" && text.slice(at + 3, at + 4) === "'" ? 4 : 0;
+}
+/** Whether a C# verbatim or interpolated verbatim literal opens at `at`: `@`, `$` or two of them, then a quote, with an `@` among the first three characters. */
+function opensVerbatim(text, at) {
+    //@ type at nat
+    // Note: the rule itself, so the masking's proof can read where the literal's quote is.
+    //@ ensures \result <==> ((text.slice(at, at + 1) === "@" || text.slice(at, at + 1) === "$") && (text.slice(at + 1, at + 2) === "\"" || ((text.slice(at + 1, at + 2) === "@" || text.slice(at + 1, at + 2) === "$") && text.slice(at + 2, at + 3) === "\"")) && (text.slice(at, at + 1) === "@" || text.slice(at + 1, at + 2) === "@" || text.slice(at + 2, at + 3) === "@"))
+    const a = text.slice(at, at + 1);
+    const b = text.slice(at + 1, at + 2);
+    const c = text.slice(at + 2, at + 3);
+    const shaped = (a === "@" || a === "$") && (b === "\"" || ((b === "@" || b === "$") && c === "\""));
+    return shaped && (a === "@" || b === "@" || c === "@");
+}
+/**
+ * A rule: which kind of token of `text` starts at `k`, `lineStart` saying whether only spaces and tabs come before it on
+ * its line: 0 a newline, 1 a space or tab that opens a line, 2 a line comment, 3 a block comment, 4 a C preprocessor
+ * line, 5 a C# raw string, 6 a C# verbatim string, 7 an ordinary string (or a string or template in TypeScript), 8 a C
+ * or C# character literal, 9 any other one character.
+ */
+function tokenKindRule(text, k, cLike, csharp, lineStart) {
+    //@ type k nat
+    // Note: the rule itself, so the masking's proof can read which kind a token is.
+    //@ ensures \result === tokenKindRule(text, k, cLike, csharp, lineStart)
+    const c = text.slice(k, k + 1);
+    const next = text.slice(k + 1, k + 2);
+    if (c === "\n")
+        return 0;
+    if (lineStart && (c === " " || c === "\t"))
+        return 1;
+    if (c === "/" && next === "/")
+        return 2;
+    if (c === "/" && next === "*")
+        return 3;
+    if (cLike && lineStart && c === "#")
+        return 4;
+    if (csharp && text.slice(k, k + 3) === "\"\"\"")
+        return 5;
+    if (csharp && (c === "@" || c === "$") && opensVerbatim(text, k))
+        return 6;
+    if (c === "\"" || (!cLike && (c === "'" || c === "`")))
+        return 7;
+    if (c === "'" && charLiteralRule(text, k) > 0)
+        return 8;
+    return 9;
+}
+/**
+ * A rule: the token of `text` that starts at `k`, `lineStart` saying whether only spaces and tabs come before it on its
+ * line, of the kind tokenKindRule reads there: where it ends, which of its characters masking blanks (`from` to `to`),
+ * whether it is a comment and a line comment, and whether the token after it starts a line.
+ */
+function spanRule(text, k, cLike, csharp, lineStart) {
+    //@ type k nat
+    const kind = tokenKindRule(text, k, cLike, csharp, lineStart);
+    if (kind <= 1)
+        return { end: k + 1, from: k, to: k, comment: false, lineComment: false, lineStart: true };
+    if (kind === 2) {
+        const lineEnd = lineEndRule(text, cLike, k);
+        return { end: lineEnd, from: k, to: lineEnd, comment: true, lineComment: true, lineStart: text.slice(lineEnd - 1, lineEnd) === "\n" };
+    }
+    if (kind === 3) {
+        const close = findRule(text, "*/", k + 2);
+        const blockEnd = close >= 0 ? close + 2 : text.length;
+        return { end: blockEnd, from: k, to: blockEnd, comment: true, lineComment: false, lineStart: text.slice(blockEnd - 1, blockEnd) === "\n" };
+    }
+    if (kind === 4) {
+        const directive = directiveEndRule(text, k);
+        return { end: directive, from: k, to: directive, comment: false, lineComment: false, lineStart: text.slice(directive - 1, directive) === "\n" };
+    }
+    if (kind === 5) {
+        const quotes = quoteRunRule(text, k);
+        const close = quotesFromRule(text, quotes, k + quotes);
+        const raw = close >= 0 ? close + quotes : text.length;
+        return { end: raw, from: k + 1, to: raw - 1, comment: false, lineComment: false, lineStart: text.slice(raw - 1, raw) === "\n" };
+    }
+    if (kind === 6) {
+        const quoteAt = text.slice(k + 1, k + 2) === "\"" ? k + 1 : k + 2;
+        const verbatim = verbatimEndRule(text, quoteAt + 1);
+        return { end: verbatim, from: quoteAt + 1, to: verbatim - 1, comment: false, lineComment: false, lineStart: text.slice(verbatim - 1, verbatim) === "\n" };
+    }
+    if (kind === 7) {
+        const quoted = closeQuoteRule(text, text.slice(k, k + 1), k + 1);
+        return { end: quoted, from: k + 1, to: quoted - 1, comment: false, lineComment: false, lineStart: text.slice(quoted - 1, quoted) === "\n" };
+    }
+    if (kind === 8) {
+        const literal = charLiteralRule(text, k);
+        return { end: k + literal, from: k + 1, to: k + literal - 1, comment: false, lineComment: false, lineStart: text.slice(k + literal - 1, k + literal) === "\n" };
+    }
+    return { end: k + 1, from: k, to: k, comment: false, lineComment: false, lineStart: false };
+}
+/**
+ * A rule: where the line comments masking records from `k` on start, reading the text one character at a time: inside a
+ * token that ends at `tokenEnd`, a character starts nothing; past it, the next token starts, `lineStart` saying whether
+ * only spaces and tabs come before it on its line.
+ */
+function lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart) {
+    //@ type k nat
+    //@ decreases text.length - k
+    if (k >= text.length)
+        return [];
+    if (k < tokenEnd)
+        return lineCommentsRule(text, cLike, csharp, k + 1, tokenEnd, lineStart);
+    const t = spanRule(text, k, cLike, csharp, lineStart);
+    const rest = lineCommentsRule(text, cLike, csharp, k + 1, t.end, t.lineStart);
+    return t.lineComment ? [k].concat(rest) : rest;
+}
+/**
+ * A rule: the uncommented text from `k` on: each character of a comment token but a line break is a space, and every other
+ * character is the text's own. `comment` says whether the token that ends at `tokenEnd` is a comment.
+ */
+function uncommentedRule(text, cLike, csharp, k, tokenEnd, lineStart, comment) {
+    //@ type k nat
+    //@ decreases text.length - k
+    if (k >= text.length)
+        return "";
+    const c = text.slice(k, k + 1);
+    if (k < tokenEnd)
+        return (comment && !isLineBreak(c, cLike) ? " " : c) + uncommentedRule(text, cLike, csharp, k + 1, tokenEnd, lineStart, comment);
+    const t = spanRule(text, k, cLike, csharp, lineStart);
+    return (t.comment && !isLineBreak(c, cLike) ? " " : c) + uncommentedRule(text, cLike, csharp, k + 1, t.end, t.lineStart, t.comment);
+}
+/** The first index at or after `from` where `text` holds `needle`, or -1 when none does. */
+function findFrom(text, needle, from) {
+    //@ type from nat
+    //@ type k nat
+    // Note: the rule itself, and the facts of it the masking's proof reads.
+    //@ ensures \result === findRule(text, needle, from)
+    //@ ensures \result === 0 - 1 || (\result >= from && \result + needle.length <= text.length && text.slice(\result, \result + needle.length) === needle)
+    let k = from;
+    let found = false;
+    while (!found && k + needle.length <= text.length) {
+        //@ invariant k >= from
+        //@ invariant found ==> (k + needle.length <= text.length && text.slice(k, k + needle.length) === needle)
+        //@ invariant findRule(text, needle, k) === findRule(text, needle, from)
+        //@ decreases text.length + 1 - k + (found ? 0 : 1)
+        if (text.slice(k, k + needle.length) === needle)
+            found = true;
+        else
+            k = k + 1;
+    }
+    return found ? k : 0 - 1;
+}
+/** Where the line that holds `from` ends, as lineEndRule reads it, scanned in a loop. */
+function lineEnd(text, cLike, from) {
+    //@ type from nat
+    //@ type k nat
+    //@ requires from <= text.length
+    // Note: the rule itself, and the facts of it the masking's proof reads.
+    //@ ensures \result === lineEndRule(text, cLike, from)
+    //@ ensures \result >= from && \result <= text.length
+    //@ ensures \result === text.length || isLineBreak(text.slice(\result, \result + 1), cLike)
+    //@ ensures forall(i: nat, i >= from && i < \result ==> !isLineBreak(text.slice(i, i + 1), cLike))
+    let k = from;
+    let found = false;
+    while (!found && k < text.length) {
+        //@ invariant k >= from && k <= text.length
+        //@ invariant lineEndRule(text, cLike, k) === lineEndRule(text, cLike, from)
+        //@ invariant found ==> (k < text.length && isLineBreak(text.slice(k, k + 1), cLike))
+        //@ invariant forall(i: nat, i >= from && i < k ==> !isLineBreak(text.slice(i, i + 1), cLike))
+        //@ decreases text.length - k + (found ? 0 : 1)
+        if (isLineBreak(text.slice(k, k + 1), cLike))
+            found = true;
+        else
+            k = k + 1;
+    }
+    return found ? k : text.length;
+}
+/** Where a C preprocessor line that starts at `at` ends: at the first newline no backslash (or backslash and `\r`) continues, or at the end of the text. */
+function directiveEnd(text, at) {
+    //@ type at nat
+    //@ type end nat
+    //@ ensures \result === directiveEndRule(text, at)
+    let end = at;
+    let open = true;
+    while (open && end < text.length) {
+        //@ invariant end >= at
+        //@ invariant open ==> directiveEndRule(text, end) === directiveEndRule(text, at)
+        //@ invariant !open ==> end === directiveEndRule(text, at)
+        //@ decreases text.length - end + (open ? 1 : 0)
+        if (text.slice(end, end + 1) === "\n" && text.slice(end - 1, end) !== "\\" && !(text.slice(end - 1, end) === "\r" && text.slice(end - 2, end - 1) === "\\"))
+            open = false;
+        else
+            end = end + 1;
+    }
+    return open ? text.length : end;
+}
+/** How many double quotes run from `at`. */
+function quoteRun(text, at) {
+    //@ type at nat
+    //@ type n nat
+    //@ ensures \result === quoteRunRule(text, at)
+    let n = 0;
+    let going = true;
+    while (going && at + n < text.length) {
+        //@ invariant going ==> n + quoteRunRule(text, at + n) === quoteRunRule(text, at)
+        //@ invariant !going ==> n === quoteRunRule(text, at)
+        //@ decreases text.length - (at + n) + (going ? 1 : 0)
+        if (text.slice(at + n, at + n + 1) === "\"")
+            n = n + 1;
+        else
+            going = false;
+    }
+    return n;
+}
+/** The first index at or after `from` where `n` double quotes run, or -1 when none does. */
+function findQuotes(text, n, from) {
+    //@ type n nat
+    //@ type from nat
+    //@ type k nat
+    //@ ensures \result === quotesFromRule(text, n, from)
+    let k = from;
+    let found = false;
+    while (!found && k + n <= text.length) {
+        //@ invariant k >= from
+        //@ invariant !found ==> quotesFromRule(text, n, k) === quotesFromRule(text, n, from)
+        //@ invariant found ==> k === quotesFromRule(text, n, from)
+        //@ decreases text.length + 1 - k + (found ? 0 : 1)
+        if (quoteRun(text, k) >= n)
+            found = true;
+        else
+            k = k + 1;
+    }
+    return found ? k : 0 - 1;
+}
+/** Where a C# verbatim literal ends whose opening quote is at `open`: past its closing quote, two quotes standing for one. */
+function verbatimEnd(text, open) {
+    //@ type open nat
+    //@ type j nat
+    //@ ensures \result === verbatimEndRule(text, open + 1)
+    let j = open + 1;
+    let going = true;
+    while (going && j < text.length) {
+        //@ invariant going ==> verbatimEndRule(text, j) === verbatimEndRule(text, open + 1)
+        //@ invariant !going ==> (j < text.length && j + 1 === verbatimEndRule(text, open + 1))
+        //@ decreases text.length + 1 - j + (going ? 1 : 0)
+        if (text.slice(j, j + 1) === "\"" && text.slice(j + 1, j + 2) !== "\"")
+            going = false;
+        else
+            j = j + (text.slice(j, j + 1) === "\"" ? 2 : 1);
+    }
+    return going ? text.length : j + 1;
+}
+/**
+ * Where a literal on `quote` that opens at `at` ends: past its closing quote, a backslash escaping the next character; a
+ * literal on a quote other than a backtick also ends at the end of its line, and any literal at the end of the text.
+ */
+function quoteEnd(text, at, quote) {
+    //@ type at nat
+    //@ type end nat
+    //@ ensures \result === closeQuoteRule(text, quote, at + 1)
+    let end = at + 1;
+    let open = true;
+    while (open && end < text.length) {
+        //@ invariant open ==> closeQuoteRule(text, quote, end) === closeQuoteRule(text, quote, at + 1)
+        //@ invariant !open ==> (end < text.length && end + 1 === closeQuoteRule(text, quote, at + 1))
+        //@ decreases text.length + 1 - end + (open ? 1 : 0)
+        const char = text.slice(end, end + 1);
+        if (char === quote || (quote !== "`" && char === "\n"))
+            open = false;
+        else
+            end = end + (char === "\\" ? 2 : 1);
+    }
+    return open ? text.length : end + 1;
+}
+/** The token of `text` that starts at `k`, as spanRule reads it, `lineStart` saying whether only spaces and tabs come before it on its line. */
+function token(text, k, cLike, csharp, lineStart) {
+    //@ type k nat
+    //@ requires k < text.length
+    // Note: the rule itself, and what the masking needs of it besides: a token ends past where it starts, and a line comment runs from its two slashes to the end of its line.
+    //@ ensures \result.end === spanRule(text, k, cLike, csharp, lineStart).end && \result.from === spanRule(text, k, cLike, csharp, lineStart).from && \result.to === spanRule(text, k, cLike, csharp, lineStart).to
+    //@ ensures \result.comment === spanRule(text, k, cLike, csharp, lineStart).comment && \result.lineComment === spanRule(text, k, cLike, csharp, lineStart).lineComment && \result.lineStart === spanRule(text, k, cLike, csharp, lineStart).lineStart
+    //@ ensures \result.end >= k + 1
+    //@ ensures \result.comment ==> (\result.from === k && \result.to === \result.end)
+    //@ ensures \result.lineComment ==> (\result.from === k && \result.to === \result.end && \result.comment && \result.end <= text.length && text.slice(k, k + 2) === "//" && (\result.end === text.length || isLineBreak(text.slice(\result.end, \result.end + 1), cLike)) && forall(i: nat, i >= k && i < \result.end ==> !isLineBreak(text.slice(i, i + 1), cLike)))
+    const kind = tokenKindRule(text, k, cLike, csharp, lineStart);
+    if (kind <= 1)
+        return { end: k + 1, from: k, to: k, comment: false, lineComment: false, lineStart: true };
+    if (kind === 2) {
+        const lineEndAt = lineEnd(text, cLike, k);
+        return { end: lineEndAt, from: k, to: lineEndAt, comment: true, lineComment: true, lineStart: text.slice(lineEndAt - 1, lineEndAt) === "\n" };
+    }
+    if (kind === 3) {
+        const close = findFrom(text, "*/", k + 2);
+        const blockEnd = close >= 0 ? close + 2 : text.length;
+        return { end: blockEnd, from: k, to: blockEnd, comment: true, lineComment: false, lineStart: text.slice(blockEnd - 1, blockEnd) === "\n" };
+    }
+    if (kind === 4) {
+        const directive = directiveEnd(text, k);
+        return { end: directive, from: k, to: directive, comment: false, lineComment: false, lineStart: text.slice(directive - 1, directive) === "\n" };
+    }
+    if (kind === 5) {
+        const quotes = quoteRun(text, k);
+        const close = findQuotes(text, quotes, k + quotes);
+        const raw = close >= 0 ? close + quotes : text.length;
+        return { end: raw, from: k + 1, to: raw - 1, comment: false, lineComment: false, lineStart: text.slice(raw - 1, raw) === "\n" };
+    }
+    if (kind === 6) {
+        const quoteAt = text.slice(k + 1, k + 2) === "\"" ? k + 1 : k + 2;
+        const verbatim = verbatimEnd(text, quoteAt);
+        return { end: verbatim, from: quoteAt + 1, to: verbatim - 1, comment: false, lineComment: false, lineStart: text.slice(verbatim - 1, verbatim) === "\n" };
+    }
+    if (kind === 7) {
+        const quoted = quoteEnd(text, k, text.slice(k, k + 1));
+        return { end: quoted, from: k + 1, to: quoted - 1, comment: false, lineComment: false, lineStart: text.slice(quoted - 1, quoted) === "\n" };
+    }
+    if (kind === 8) {
+        const literal = charLiteralRule(text, k);
+        return { end: k + literal, from: k + 1, to: k + literal - 1, comment: false, lineComment: false, lineStart: text.slice(k + literal - 1, k + literal) === "\n" };
+    }
+    return { end: k + 1, from: k, to: k, comment: false, lineComment: false, lineStart: false };
+}
+/**
+ * `text` with its comments and the contents of its string and character literals blanked to spaces (newlines kept), C's
+ * preprocessor lines blanked too; the same with only the comments blanked; and its line comments. `cLike` is C or C#,
+ * and `csharp` C# alone.
+ */
+function maskText(text, cLike, csharp) {
+    // Masking keeps the text's length and every newline, changes a character only to a space, and blanks in the uncommented text only what it blanks in the code
+    //@ ensures \result.code.length === text.length && \result.uncommented.length === text.length
+    //@ ensures forall(i: nat, i < text.length ==> (\result.code.slice(i, i + 1) === text.slice(i, i + 1) || (\result.code.slice(i, i + 1) === " " && !isLineBreak(text.slice(i, i + 1), cLike))))
+    //@ ensures forall(i: nat, i < text.length ==> (\result.uncommented.slice(i, i + 1) === text.slice(i, i + 1) || (\result.uncommented.slice(i, i + 1) === " " && \result.code.slice(i, i + 1) === " ")))
+    // The uncommented text is the text with each comment the masking rule reads blanked to spaces, newlines kept, and nothing else changed
+    //@ ensures \result.uncommented === uncommentedRule(text, cLike, csharp, 0, 0, true, false)
+    // Masking records a line comment exactly where the masking rule starts one, so never inside a literal or another comment, with its line and where that line ends
+    //@ ensures \result.starts.length === lineCommentsRule(text, cLike, csharp, 0, 0, true).length && \result.ends.length === \result.starts.length && \result.lines.length === \result.starts.length
+    //@ ensures forall(c: nat, c < \result.starts.length ==> (\result.starts[c] === lineCommentsRule(text, cLike, csharp, 0, 0, true)[c] && \result.ends[c] === lineEndRule(text, cLike, lineCommentsRule(text, cLike, csharp, 0, 0, true)[c]) && \result.lines[c] === 1 + newlinesBefore(text, cLike, lineCommentsRule(text, cLike, csharp, 0, 0, true)[c])))
+    // Each line comment that masking records runs from two slashes to the end of its line, and both masked texts blank it
+    //@ ensures forall(c: nat, c < \result.starts.length ==> (\result.starts[c] >= 0 && \result.starts[c] < \result.ends[c] && \result.ends[c] <= text.length && text.slice(\result.starts[c], \result.starts[c] + 2) === "//" && (\result.ends[c] === text.length || isLineBreak(text.slice(\result.ends[c], \result.ends[c] + 1), cLike)) && forall(i: nat, i >= \result.starts[c] && i < \result.ends[c] ==> (!isLineBreak(text.slice(i, i + 1), cLike) && \result.code.slice(i, i + 1) === " " && \result.uncommented.slice(i, i + 1) === " "))))
+    //@ type k nat
+    //@ type line nat
+    // Each masked text grows a character at a time in parts, joined onto what came before every 4096 characters: neither a
+    // string node nor an array element is held a character.
+    let codeDone = "";
+    let plainDone = "";
+    let codeParts = [];
+    let plainParts = [];
+    const starts = [];
+    const ends = [];
+    const lines = [];
+    let line = 1;
+    let lineStart = true;
+    let tokenEnd = 0;
+    let from = 0;
+    let to = 0;
+    let comment = false;
+    let k = 0;
+    while (k < text.length) {
+        //@ invariant k <= text.length && (codeDone + codeParts.join("")).length === k && (plainDone + plainParts.join("")).length === k
+        //@ invariant forall(i: nat, i < k ==> ((codeDone + codeParts.join("")).slice(i, i + 1) === text.slice(i, i + 1) || ((codeDone + codeParts.join("")).slice(i, i + 1) === " " && !isLineBreak(text.slice(i, i + 1), cLike))))
+        //@ invariant forall(i: nat, i < k ==> ((plainDone + plainParts.join("")).slice(i, i + 1) === text.slice(i, i + 1) || ((plainDone + plainParts.join("")).slice(i, i + 1) === " " && (codeDone + codeParts.join("")).slice(i, i + 1) === " ")))
+        //@ invariant ends.length === starts.length && lines.length === starts.length
+        //@ invariant forall(c: nat, c < starts.length ==> (starts[c] >= 0 && starts[c] < k && starts[c] < ends[c] && ends[c] <= text.length && text.slice(starts[c], starts[c] + 2) === "//" && (ends[c] === text.length || isLineBreak(text.slice(ends[c], ends[c] + 1), cLike)) && forall(i: nat, i >= starts[c] && i < ends[c] ==> (!isLineBreak(text.slice(i, i + 1), cLike) && (i < k ==> ((codeDone + codeParts.join("")).slice(i, i + 1) === " " && (plainDone + plainParts.join("")).slice(i, i + 1) === " "))))))
+        //@ invariant forall(c: nat, c < starts.length ==> (ends[c] <= k || (from === starts[c] && to === ends[c] && comment && tokenEnd === ends[c])))
+        //@ invariant forall(c: nat, c < starts.length ==> ends[c] <= tokenEnd)
+        //@ invariant line === 1 + newlinesBefore(text, cLike, k)
+        //@ invariant (comment && k < tokenEnd) ==> (from <= k && to === tokenEnd)
+        //@ invariant (plainDone + plainParts.join("")) + uncommentedRule(text, cLike, csharp, k, tokenEnd, lineStart, comment) === uncommentedRule(text, cLike, csharp, 0, 0, true, false)
+        //@ invariant starts.length + lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart).length === lineCommentsRule(text, cLike, csharp, 0, 0, true).length
+        //@ invariant forall(c: nat, c < starts.length ==> starts[c] === lineCommentsRule(text, cLike, csharp, 0, 0, true)[c])
+        //@ invariant forall(c: nat, c < lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart).length ==> lineCommentsRule(text, cLike, csharp, k, tokenEnd, lineStart)[c] === lineCommentsRule(text, cLike, csharp, 0, 0, true)[starts.length + c])
+        //@ invariant forall(c: nat, c < starts.length ==> (ends[c] === lineEndRule(text, cLike, lineCommentsRule(text, cLike, csharp, 0, 0, true)[c]) && lines[c] === 1 + newlinesBefore(text, cLike, lineCommentsRule(text, cLike, csharp, 0, 0, true)[c])))
+        //@ decreases text.length - k
+        if (k >= tokenEnd) {
+            const t = token(text, k, cLike, csharp, lineStart);
+            if (t.lineComment) {
+                starts.push(k);
+                ends.push(t.end);
+                lines.push(line);
+            }
+            tokenEnd = t.end;
+            from = t.from;
+            to = t.to;
+            comment = t.comment;
+            lineStart = t.lineStart;
+        }
+        const ch = text.slice(k, k + 1);
+        const breaks = isLineBreak(ch, cLike);
+        const blank = k >= from && k < to && !breaks;
+        codeParts.push(blank ? " " : ch);
+        plainParts.push(blank && comment ? " " : ch);
+        line = line + (breaks ? 1 : 0);
+        k = k + 1;
+        const full = codeParts.length === 4096;
+        codeDone = full ? codeDone + codeParts.join("") : codeDone;
+        plainDone = full ? plainDone + plainParts.join("") : plainDone;
+        codeParts = full ? [] : codeParts;
+        plainParts = full ? [] : plainParts;
+    }
+    return { code: codeDone + codeParts.join(""), uncommented: plainDone + plainParts.join(""), starts, ends, lines };
+}
+// pdd_spot: masking a C source keeps its length, comment and code alike.
+//@ ensures \result === 11
+function spotMaskKeepsLength() {
+    const masked = maskText("// a\nint b;", true, false);
+    return masked.code.length;
+}
+// pdd_spot: the uncommented text of a TypeScript source keeps its length too.
+//@ ensures \result === 9
+function spotUncommentedKeepsLength() {
+    const masked = maskText("/* a */ b", false, false);
+    return masked.uncommented.length;
+}
+// pdd_spot: a newline inside a block comment stays a newline in the code.
+//@ ensures \result === "\n"
+function spotNewlineKept() {
+    const masked = maskText("/* a\nb */", false, false);
+    return masked.code.slice(4, 5);
+}
+// pdd_spot: a newline after a line comment stays a newline in the uncommented text.
+//@ ensures \result === "\n"
+function spotNewlineKeptUncommented() {
+    const masked = maskText("// a\nb", false, false);
+    return masked.uncommented.slice(4, 5);
+}
+// pdd_spot: the one line comment of a line is recorded from its slashes to the newline that ends the line.
+//@ ensures \result === true
+function spotCommentEndsAtLine() {
+    const masked = maskText("a // b\nc", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 2 && masked.ends[0] === 6;
+}
+// pdd_spot: a line comment on the last line runs to the end of the text, and is recorded on its line, the second.
+//@ ensures \result === true
+function spotCommentOnSecondLine() {
+    const masked = maskText("a\nb // c", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 4 && masked.ends[0] === 8 && masked.lines[0] === 2;
+}
+// pdd_spot: a C# character literal may escape with \x and one hexadecimal digit, so the literal is five characters long.
+//@ ensures \result === 5
+function spotSingleHexEscape() {
+    return charLiteralRule("'\\x4'", 0);
+}
+// pdd_spot: a character literal may escape with \u and four hexadecimal digits, so the literal is eight characters long.
+//@ ensures \result === 8
+function spotUnicodeEscape() {
+    return charLiteralRule("'\\u0041'", 0);
+}
+// pdd_spot: a character literal may escape with a backslash and one character, so the literal is four characters long.
+//@ ensures \result === 4
+function spotSimpleEscape() {
+    return charLiteralRule("'\\n'", 0);
+}
+// pdd_spot: TypeScript ends a line comment at a line separator (U+2028), so the comment is the four characters before it, on line 1.
+//@ ensures \result === true
+function spotLineSeparatorEndsComment() {
+    const masked = maskText("// a\u2028b", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 0 && masked.ends[0] === 4 && masked.lines[0] === 1;
+}
+// pdd_spot: TypeScript counts a paragraph separator (U+2029) as a line's end, so the comment after one is on line 2.
+//@ ensures \result === true
+function spotParagraphSeparatorLine() {
+    const masked = maskText("a\u2029// b", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 2 && masked.ends[0] === 6 && masked.lines[0] === 2;
+}
+// pdd_spot: a TypeScript string holds a line separator, so the slashes after it, inside the string, are no comment.
+//@ ensures \result === 0
+function spotLineSeparatorInString() {
+    const masked = maskText("\"a\u2028// b\"", false, false);
+    return masked.starts.length;
+}
+// pdd_spot: C reads a line separator as no line's end, so the line comment runs on past it to the end of the text.
+//@ ensures \result === true
+function spotLineSeparatorInC() {
+    const masked = maskText("// a\u2028b", true, false);
+    return masked.starts.length === 1 && masked.ends[0] === 6 && masked.lines[0] === 1;
+}
+// pdd_spot: a line separator inside a block comment stays in the code, as a newline does, so the code's lines are the text's.
+//@ ensures \result === true
+function spotLineSeparatorKept() {
+    const text = "/* a\u2028b */";
+    const masked = maskText(text, false, false);
+    return masked.code.slice(4, 5) === text.slice(4, 5) && masked.uncommented.slice(4, 5) === text.slice(4, 5);
+}
+// pdd_spot: two slashes inside a string are no comment.
+//@ ensures \result === 0
+function spotSlashesInString() {
+    const masked = maskText("a = \"// b\";", false, false);
+    return masked.starts.length;
+}
+// pdd_spot: a TypeScript template runs on past a newline, so two slashes on its second line are no comment.
+//@ ensures \result === 0
+function spotSlashesInTemplate() {
+    const masked = maskText("`a\n// b`", false, false);
+    return masked.starts.length;
+}
+// pdd_spot: a C character literal of a double quote opens no string, so the comment after it is recorded.
+//@ ensures \result === true
+function spotQuoteInCharLiteral() {
+    const masked = maskText("c = '\"'; // x", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 9;
+}
+// pdd_spot: in C, a # after the spaces that open a line starts a preprocessor line, and two slashes on it are no comment.
+//@ ensures \result === 0
+function spotIndentedDirective() {
+    const masked = maskText("  # a // b", true, false);
+    return masked.starts.length;
+}
+// pdd_spot: in C, a # after code on its line opens nothing, so the line's comment is recorded.
+//@ ensures \result === true
+function spotHashMidLine() {
+    const masked = maskText("a # // b", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 4;
+}
+// pdd_spot: a C preprocessor line ends at its newline, so a comment on the next line is recorded.
+//@ ensures \result === true
+function spotDirectiveEndsAtNewline() {
+    const masked = maskText("# a // b\n// c", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 9;
+}
+// pdd_spot: a backslash before its newline continues a C preprocessor line, so two slashes on the next line are no comment.
+//@ ensures \result === 0
+function spotDirectiveContinued() {
+    const masked = maskText("# a \\\n// b", true, false);
+    return masked.starts.length;
+}
+// pdd_spot: in TypeScript a single quote opens a string, and two slashes inside it are no comment.
+//@ ensures \result === 0
+function spotSingleQuotedString() {
+    const masked = maskText("'// b'", false, false);
+    return masked.starts.length;
+}
+// pdd_spot: a C character literal of an escaped quote ends at its closing quote, so the comment after it is recorded.
+//@ ensures \result === true
+function spotEscapedCharLiteral() {
+    const masked = maskText("c = '\\''; // x", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 10;
+}
+// pdd_spot: in C a quote that closes no character literal opens nothing, so the comment after it is recorded.
+//@ ensures \result === true
+function spotLoneQuoteInC() {
+    const masked = maskText("x' // y", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 3;
+}
+// pdd_spot: a C# interpolated verbatim string ends at a quote after a backslash, so the comment after it is recorded.
+//@ ensures \result === true
+function spotInterpolatedVerbatim() {
+    const masked = maskText("$@\"a\\\" // b\"", true, true);
+    return masked.starts.length === 1 && masked.starts[0] === 7;
+}
+// pdd_spot: a C# raw string opened by four quotes runs past three to its closing four, so two slashes inside it are no comment.
+//@ ensures \result === 0
+function spotFourQuoteRaw() {
+    const masked = maskText("\"\"\"\" \"\"\" // \"\"\"\"", true, true);
+    return masked.starts.length;
+}
+// pdd_spot: a string not opened on a backtick ends at its line's newline, so a comment on the next line is recorded.
+//@ ensures \result === true
+function spotStringEndsAtNewline() {
+    const masked = maskText("\"a\n// b\"", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 3;
+}
+// pdd_spot: a block comment is blanked in the uncommented text, newlines aside, and in the code.
+//@ ensures \result === true
+function spotBlockBlankedInBoth() {
+    const masked = maskText("a /* b */ c", false, false);
+    return masked.uncommented === "a         c" && masked.code.slice(5, 6) === " ";
+}
+// pdd_spot: two slashes inside a block comment are no line comment.
+//@ ensures \result === 0
+function spotSlashesInBlock() {
+    const masked = maskText("/* // */ a", true, false);
+    return masked.starts.length;
+}
+// pdd_spot: a block comment ends at its first star and slash, so a line comment after it is recorded.
+//@ ensures \result === true
+function spotCommentAfterBlock() {
+    const masked = maskText("/* a */ // b", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 8;
+}
+// pdd_spot: in C, a line that opens with # is a preprocessor line, and two slashes on it are no comment.
+//@ ensures \result === 0
+function spotSlashesInDirective() {
+    const masked = maskText("# a // b", true, false);
+    return masked.starts.length;
+}
+// pdd_spot: in TypeScript, # opens nothing, so the same line's comment is recorded.
+//@ ensures \result === true
+function spotHashInTypeScript() {
+    const masked = maskText("# a // b", false, false);
+    return masked.starts.length === 1 && masked.starts[0] === 4;
+}
+// pdd_spot: a C# verbatim string ends at a quote after a backslash, so the comment after it is recorded.
+//@ ensures \result === true
+function spotVerbatimBackslash() {
+    const masked = maskText("s = @\"a\\\" // b\";", true, true);
+    return masked.starts.length === 1 && masked.starts[0] === 10;
+}
+// pdd_spot: in C the same backslash escapes the quote, and the slashes stay inside the string.
+//@ ensures \result === 0
+function spotEscapedQuoteInC() {
+    const masked = maskText("s = @\"a\\\" // b\";", true, false);
+    return masked.starts.length;
+}
+// pdd_spot: two quotes inside a C# verbatim string are one quote, and the string runs on past them.
+//@ ensures \result === 0
+function spotVerbatimDoubledQuote() {
+    const masked = maskText("@\"a\"\"// b\"", true, true);
+    return masked.starts.length;
+}
+// pdd_spot: a C# raw string runs to its closing three quotes, past a lone quote, so two slashes inside it are no comment.
+//@ ensures \result === 0
+function spotSlashesInRawString() {
+    const masked = maskText("\"\"\" \" // \"\"\"", true, true);
+    return masked.starts.length;
+}
+// pdd_spot: C has no raw strings: the lone quote closes a string, and the slashes after it open a comment.
+//@ ensures \result === true
+function spotNoRawStringInC() {
+    const masked = maskText("\"\"\" \" // \"\"\"", true, false);
+    return masked.starts.length === 1 && masked.starts[0] === 6;
+}
+/** The characters JavaScript's `\\s` and `trim` count as white space, as site-rules.ts's spaceChars lists them. */
+function whiteChars() {
+    return " \t\n\r\u000b\u000c\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+}
+/** Whether `c` is one character JavaScript's `\\s` and `trim` count as white space. */
+function isWhite(c) {
+    // Note: the rule itself, so the attribute scan's proof can read it.
+    //@ ensures \result === isWhite(c)
+    //@ ensures \result <==> (c.length === 1 && whiteChars().indexOf(c) >= 0)
+    return c.length === 1 && whiteChars().indexOf(c) >= 0;
+}
+/**
+ * A rule: from `k` on, for each line of C# `code` (comments and literals blanked) that ends at a newline or at the end
+ * of the code, whether it holds code and every character of code on it lies in an attribute list: a `[...]`, brackets
+ * nested, that opens after only spaces and tabs on its line, or after such a list and white space. The scan at `k` is
+ * in `state` (0 with only spaces and tabs before it on its line, 1 inside a list `depth` brackets deep, 2 past a list
+ * with only white space since, 3 past other code); `sawCode` and `allInside` say whether the line's characters before
+ * `k` hold code, and whether all of it lies in lists.
+ */
+function attributeLinesRule(code, k, state, depth, sawCode, allInside) {
+    //@ type k nat
+    //@ decreases code.length + 1 - k
+    if (k > code.length)
+        return [];
+    const c = code.slice(k, k + 1);
+    if (k === code.length)
+        return [sawCode ? allInside : false];
+    if (c === "\n")
+        return [sawCode ? allInside : false].concat(attributeLinesRule(code, k + 1, state === 1 ? 1 : 0, depth, false, true));
+    const white = isWhite(c);
+    if (state === 1)
+        return attributeLinesRule(code, k + 1, c === "]" && depth - 1 === 0 ? 2 : 1, c === "[" ? depth + 1 : c === "]" ? depth - 1 : depth, sawCode || !white, allInside);
+    if (state !== 3 && c === "[")
+        return attributeLinesRule(code, k + 1, 1, 1, true, allInside);
+    if ((state === 0 && (c === " " || c === "\t")) || (state === 2 && white))
+        return attributeLinesRule(code, k + 1, state, depth, sawCode || !white, allInside && white);
+    return attributeLinesRule(code, k + 1, 3, depth, sawCode || !white, allInside && white);
+}
+/**
+ * Whether each line of C# `code` (comments and literals blanked) holds code and every character of code on it lies in
+ * an attribute list, read in one pass that holds no flag a character.
+ */
+function attributeLineFlags(code) {
+    //@ type k nat
+    // A line is an attribute line exactly when it holds code and every character of code on it lies in a list opened after only spaces and tabs on its line, or after such a list and white space
+    //@ ensures \result.length === attributeLinesRule(code, 0, 0, 0, false, true).length
+    //@ ensures forall(i: nat, i < \result.length ==> \result[i] === attributeLinesRule(code, 0, 0, 0, false, true)[i])
+    const only = [];
+    let state = 0;
+    let depth = 0;
+    let sawCode = false;
+    let allInside = true;
+    let k = 0;
+    while (k <= code.length) {
+        //@ invariant k <= code.length + 1
+        //@ invariant only.length + attributeLinesRule(code, k, state, depth, sawCode, allInside).length === attributeLinesRule(code, 0, 0, 0, false, true).length
+        //@ invariant forall(i: nat, i < only.length ==> only[i] === attributeLinesRule(code, 0, 0, 0, false, true)[i])
+        //@ invariant forall(i: nat, i < attributeLinesRule(code, k, state, depth, sawCode, allInside).length ==> attributeLinesRule(code, k, state, depth, sawCode, allInside)[i] === attributeLinesRule(code, 0, 0, 0, false, true)[only.length + i])
+        //@ decreases code.length + 1 - k
+        const c = code.slice(k, k + 1);
+        if (k === code.length) {
+            only.push(sawCode ? allInside : false);
+        }
+        else if (c === "\n") {
+            only.push(sawCode ? allInside : false);
+            if (state !== 1)
+                state = 0;
+            sawCode = false;
+            allInside = true;
+        }
+        else {
+            const white = isWhite(c);
+            if (state === 1) {
+                sawCode = sawCode || !white;
+                if (c === "[")
+                    depth = depth + 1;
+                else if (c === "]") {
+                    depth = depth - 1;
+                    if (depth === 0)
+                        state = 2;
+                }
+            }
+            else if (state !== 3 && c === "[") {
+                sawCode = true;
+                state = 1;
+                depth = 1;
+            }
+            else if ((state === 0 && (c === " " || c === "\t")) || (state === 2 && white)) {
+                sawCode = sawCode || !white;
+                allInside = allInside && white;
+            }
+            else {
+                sawCode = sawCode || !white;
+                allInside = allInside && white;
+                state = 3;
+            }
+        }
+        k = k + 1;
+    }
+    return only;
+}
+// pdd_spot: a character literal of a hexadecimal escape runs past both its digits to its closing quote.
+//@ ensures \result === 6
+function spotHexEscapeLiteral() {
+    return charLiteralRule("'\\x41'", 0);
+}
+// pdd_spot: a character literal of an octal escape runs past its three digits to its closing quote.
+//@ ensures \result === 6
+function spotOctalEscapeLiteral() {
+    return charLiteralRule("'\\101'", 0);
+}
+// pdd_spot: an octal escape takes at most three digits, so a fourth before the quote makes no character literal.
+//@ ensures \result === 0
+function spotFourOctalDigits() {
+    return charLiteralRule("'\\1012'", 0);
+}
+// pdd_spot: a bracket after code on its line opens no attribute list, so the line is no attribute line.
+//@ ensures \result === true
+function spotBracketAfterCode() {
+    const only = attributeLineFlags("x[0]");
+    return only.length === 1 && only[0] === false;
+}
+// pdd_spot: a second attribute list right after the first one, on the line where it closes, is a list too.
+//@ ensures \result === true
+function spotSecondAttributeList() {
+    const only = attributeLineFlags("[A][B]");
+    return only.length === 1 && only[0] === true;
+}
+// pdd_spot: a line of only an attribute list is an attribute line, and the line of code after it isn't.
+//@ ensures \result === true
+function spotAttributeLine() {
+    const only = attributeLineFlags("[A]\nx");
+    return only.length === 2 && only[0] === true && only[1] === false;
+}
+// pdd_spot: a list after another and a space on the line where the first closes is a list too.
+//@ ensures \result === true
+function spotSpaceBeforeSecondList() {
+    const only = attributeLineFlags("[A] [B]");
+    return only.length === 1 && only[0] === true;
+}
+// pdd_spot: a nested list runs on past a newline through its last closing bracket, so both its lines are attribute lines.
+//@ ensures \result === true
+function spotNestedListSpansNewline() {
+    const only = attributeLineFlags("[[\n]]");
+    return only.length === 2 && only[0] === true && only[1] === true;
+}
+// pdd_spot: a line with a list and ordinary code after it is no attribute line.
+//@ ensures \result === true
+function spotMixedLine() {
+    const only = attributeLineFlags("[A] x");
+    return only.length === 1 && only[0] === false;
+}
+// pdd_spot: a first list must follow only spaces and tabs, so one after a no-break space is no list and the line is no attribute line.
+//@ ensures \result === true
+function spotListAfterNoBreakSpace() {
+    const only = attributeLineFlags("\u00a0[A]");
+    return only.length === 1 && only[0] === false;
+}
+// pdd_spot: white space past the last list, a no-break space among it, leaves the line an attribute line.
+//@ ensures \result === true
+function spotWhiteAfterList() {
+    const only = attributeLineFlags("[A]\u00a0 ");
+    return only.length === 1 && only[0] === true;
+}
+return { isHexDigit, isOctalDigit, digitsRule, findRule, isLineBreak, lineEndRule, directiveEndRule, quoteRunRule, quotesFromRule, verbatimEndRule, closeQuoteRule, newlinesBefore, charLiteralRule, opensVerbatim, tokenKindRule, spanRule, lineCommentsRule, uncommentedRule, findFrom, lineEnd, directiveEnd, quoteRun, findQuotes, verbatimEnd, quoteEnd, token, maskText, spotMaskKeepsLength, spotUncommentedKeepsLength, spotNewlineKept, spotNewlineKeptUncommented, spotCommentEndsAtLine, spotCommentOnSecondLine, spotSingleHexEscape, spotUnicodeEscape, spotSimpleEscape, spotLineSeparatorEndsComment, spotParagraphSeparatorLine, spotLineSeparatorInString, spotLineSeparatorInC, spotLineSeparatorKept, spotSlashesInString, spotSlashesInTemplate, spotQuoteInCharLiteral, spotIndentedDirective, spotHashMidLine, spotDirectiveEndsAtNewline, spotDirectiveContinued, spotSingleQuotedString, spotEscapedCharLiteral, spotLoneQuoteInC, spotInterpolatedVerbatim, spotFourQuoteRaw, spotStringEndsAtNewline, spotBlockBlankedInBoth, spotSlashesInBlock, spotCommentAfterBlock, spotSlashesInDirective, spotHashInTypeScript, spotVerbatimBackslash, spotEscapedQuoteInC, spotVerbatimDoubledQuote, spotSlashesInRawString, spotNoRawStringInC, whiteChars, isWhite, attributeLinesRule, attributeLineFlags, spotHexEscapeLiteral, spotOctalEscapeLiteral, spotFourOctalDigits, spotBracketAfterCode, spotSecondAttributeList, spotAttributeLine, spotSpaceBeforeSecondList, spotNestedListSpansNewline, spotMixedLine, spotListAfterNoBreakSpace, spotWhiteAfterList };
 })();
 
 // backends/trust-kit/site-rules.ts
@@ -1152,6 +2077,7 @@ function blockStart(inBlock, line) {
     //@ type line nat
     //@ type top nat
     //@ requires line >= 1
+    //@ requires line <= inBlock.length + 1
     // The block above a line is the run of comment-only and attribute lines directly above it, ending at the first line that is neither or at the file's start
     //@ ensures \result >= 1 && \result <= line
     //@ ensures forall(k: number, k >= \result && k < line ==> inBlock[k - 1])
@@ -1393,169 +2319,23 @@ const module_backends_trust_kit_sites = (() => {
  * trust gate carries it.
  */
 const { shownPath } = module_workflows_lib_repository_paths;
-const { blankedText, maskC } = module_backends_trust_kit_c_comments;
-const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
+const { maskC } = module_backends_trust_kit_c_comments;
+const { attributeLineFlags, maskText } = module_backends_trust_kit_trust_mask_rules;
+const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
 /** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
 const writtenText = (source) => source.lines.map((line, index) => line + source.ends[index]).join("");
-/** Whether `char` ends a line in `language` once the text is read with \r\n and \r as \n: TypeScript ends one at U+2028 and U+2029 too. */
-const isLineBreak = (char, language) => char === "\n" || (language === "typescript" && (char === "\u2028" || char === "\u2029"));
-/** A C# character literal: one character or escape sequence between quotes. */
-const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
 function maskSource(text, language) {
     if (language === "c")
         return maskC(text);
-    // A byte a character marks what each masked text blanks, 1 the code and 2 the uncommented text, and the texts are
-    // built from runs of it at the end, as the C reading builds them: no array element or string is held a character.
-    const blanks = new Uint8Array(text.length);
-    const comments = [];
-    const blank = (from, to, comment = false) => {
-        for (let index = from; index < to; index++)
-            if (!isLineBreak(text[index], language))
-                blanks[index] |= comment ? 3 : 1;
-    };
-    let line = 1;
-    const count = (from, to) => {
-        for (let index = from; index < to; index++)
-            if (isLineBreak(text[index], language))
-                line++;
-    };
-    let at = 0;
-    let lineStart = true;
-    while (at < text.length) {
-        const char = text[at];
-        const next = text[at + 1];
-        if (isLineBreak(char, language)) {
-            line++;
-            at++;
-            lineStart = true;
-            continue;
-        }
-        if (lineStart && /[ \t]/.test(char)) {
-            at++;
-            continue;
-        }
-        const startOfLine = lineStart;
-        lineStart = false;
-        let end;
-        if (char === "/" && next === "/") {
-            end = at;
-            while (end < text.length && !isLineBreak(text[end], language))
-                end++;
-            comments.push({ line, text: text.slice(at, end) });
-            blank(at, end, true);
-        }
-        else if (char === "/" && next === "*") {
-            const close = text.indexOf("*/", at + 2);
-            end = close < 0 ? text.length : close + 2;
-            blank(at, end, true);
-        }
-        else if (language === "csharp" && startOfLine && char === "#") {
-            // A preprocessor line, with its backslash continuations: none of it is code the gates read.
-            end = at;
-            while (end < text.length && !(text[end] === "\n" && text[end - 1] !== "\\" && !(text[end - 1] === "\r" && text[end - 2] === "\\")))
-                end++;
-            blank(at, end);
-        }
-        else if (language === "csharp" && text.startsWith("\"\"\"", at)) {
-            let quotes = 0;
-            while (text[at + quotes] === "\"")
-                quotes++;
-            const close = text.indexOf("\"".repeat(quotes), at + quotes);
-            end = close < 0 ? text.length : close + quotes;
-            blank(at + 1, end - 1);
-        }
-        else if (language === "csharp" && (char === "@" || char === "$") && /^[@$]{1,2}"/.test(text.slice(at, at + 3)) && text.slice(at, at + 3).includes("@")) {
-            const open = text.indexOf("\"", at);
-            end = open + 1;
-            while (end < text.length && !(text[end] === "\"" && text[end + 1] !== "\""))
-                end += text[end] === "\"" ? 2 : 1;
-            end = Math.min(end + 1, text.length);
-            blank(open + 1, end - 1);
-        }
-        else if (char === "\"" || (language === "typescript" && (char === "'" || char === "`"))) {
-            end = quotedEnd(text, at, char);
-            blank(at + 1, end - 1);
-        }
-        else if (char === "'" && charLiteral.test(text.slice(at, at + 16))) {
-            // In C#, a quote opens a literal only when one closes it a character or an escape later.
-            end = at + charLiteral.exec(text.slice(at, at + 16))[0].length;
-            blank(at + 1, end - 1);
-        }
-        else {
-            at++;
-            continue;
-        }
-        count(at, end);
-        if (text[end - 1] === "\n")
-            lineStart = true;
-        at = end;
-    }
-    return { code: blankedText(text, blanks, 1), uncommented: blankedText(text, blanks, 2), comments };
+    const masked = maskText(text, language !== "typescript", language === "csharp");
+    const comments = masked.starts.map((start, index) => ({ line: masked.lines[index], text: text.slice(start, masked.ends[index]) }));
+    return { code: masked.code, uncommented: masked.uncommented, comments };
 }
 /** The 1-based lines of C# `code` on which every character of code belongs to an attribute list, `[...]` opening a line. */
 function attributeOnlyLines(code) {
-    const inside = new Uint8Array(code.length);
-    let index = 0;
-    while (index < code.length) {
-        const lineStart = index;
-        while (index < code.length && (code[index] === " " || code[index] === "\t"))
-            index++;
-        if (code[index] === "[") {
-            let depth = 0;
-            let end = index;
-            for (; end < code.length; end++) {
-                if (code[end] === "[")
-                    depth++;
-                else if (code[end] === "]" && --depth === 0)
-                    break;
-            }
-            inside.fill(1, index, end + 1);
-            // Further lists on the same line, `[A] [B]`, are attributes too.
-            index = end + 1;
-            while (index < code.length && code[index] !== "\n") {
-                if (code[index] === "[") {
-                    let nested = 0;
-                    let close = index;
-                    for (; close < code.length; close++) {
-                        if (code[close] === "[")
-                            nested++;
-                        else if (code[close] === "]" && --nested === 0)
-                            break;
-                    }
-                    inside.fill(1, index, close + 1);
-                    index = close + 1;
-                }
-                else if (/\s/.test(code[index]))
-                    index++;
-                else
-                    break;
-            }
-        }
-        const newline = code.indexOf("\n", index);
-        index = newline < 0 ? code.length : newline + 1;
-        if (index <= lineStart)
-            index = lineStart + 1;
-    }
-    const only = new Set();
-    let line = 1;
-    let sawCode = false;
-    let allInside = true;
-    for (let at = 0; at <= code.length; at++) {
-        if (at === code.length || code[at] === "\n") {
-            if (sawCode && allInside)
-                only.add(line);
-            line++;
-            sawCode = false;
-            allInside = true;
-        }
-        else if (!/\s/.test(code[at])) {
-            sawCode = true;
-            if (!inside[at])
-                allInside = false;
-        }
-    }
-    return only;
+    const only = attributeLineFlags(code);
+    return new Set(only.flatMap((flag, index) => flag ? [index + 1] : []));
 }
 function readSourceText(path, text, language) {
     // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
@@ -1943,7 +2723,7 @@ function keptVariables(uppers) {
  */
 function pathIndex(uppers) {
     // The PATH rule picks the first variable named PATH in any case, the one whose value a Lean process keeps after the toolchain's bin, and none when the environment has none
-    //@ ensures \result <= uppers.length
+    //@ ensures 0 <= \result && \result <= uppers.length
     //@ ensures \result < uppers.length ==> uppers[\result] === "PATH"
     //@ ensures forall(k: nat, k < \result ==> uppers[k] !== "PATH")
     //@ type at nat
@@ -2959,6 +3739,87 @@ function spotPosixEmpty() {
 return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWindowsFrom, windowsPathFolders, readPosixFrom, posixPathFolders, isSeparator, isDriveLetter, qualified, rooted, keptQualified, keptRooted, windowsAbsoluteFolders, posixAbsoluteFolders, plainFolder, quotedFolder, windowsText, windowsPathText, posixText, posixPathText, spotWindowsOrder, spotQuotedSemicolon, spotRelativeDropped, spotShareKept, spotFolderTrimmed, spotTrimmed, spotDriveSlash, spotDriveRelative, spotServerOnly, spotShareEmpty, spotPosixFolders, spotPosixTrailingColon, spotWindowsText, spotWindowsRoundTrip, spotPosixText, spotPosixRoundTrip, spotPosixOneFolder, spotPosixEmpty };
 })();
 
+// launch-args-rules.ts
+const module_launch_args_rules = (() => {
+/**
+ * How the door starts Git for Windows' sh with an `sh -c` script (`launchArgs` in program-launch.ts). The script goes
+ * to sh in its environment, and sh's own command line holds `-c`, `scriptFromVariable`, a script of pdd-kit's own, and
+ * then every argument that came after the script, each as it was given, in order. sh reads those arguments only as its
+ * positional parameters: none of them, a path read from the environment among them, is ever text sh runs as code.
+ */
+/**
+ * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
+ * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
+ * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
+ */
+const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
+/**
+ * Whether a start hands its script to sh in the environment: on Windows (`windows`), to the sh pdd-kit selects
+ * (`toSh`), with `-c` and a script as its first two arguments.
+ */
+function scriptViaVariable(windows, toSh, args) {
+    //@ ensures \result <==> (windows && toSh && args.length >= 2 && args[0] === "-c")
+    return windows && toSh && args.length >= 2 && args[0] === "-c";
+}
+/**
+ * The arguments sh starts with once its script is in the environment: `-c` and `scriptFromVariable` in place of `-c`
+ * and the script, and every argument after the script as it was, at the same place, so sh reads each as the same
+ * positional parameter the script would have read.
+ */
+function argsAfterScript(args) {
+    //@ type i nat
+    //@ requires args.length >= 2
+    //@ ensures \result.length === args.length
+    //@ ensures \result[0] === "-c" && \result[1] === scriptFromVariable
+    //@ ensures forall(k: nat, 2 <= k && k < args.length ==> \result[k] === args[k])
+    const out = ["-c", scriptFromVariable];
+    let i = 2;
+    while (i < args.length) {
+        //@ invariant 2 <= i && i <= args.length
+        //@ invariant out.length === i
+        //@ invariant out[0] === "-c" && out[1] === scriptFromVariable
+        //@ invariant forall(k: nat, 2 <= k && k < i ==> out[k] === args[k])
+        //@ decreases args.length - i
+        out.push(args[i]);
+        i = i + 1;
+    }
+    return out;
+}
+// pdd_spot: on Windows, to the sh pdd-kit selects, a script goes in the environment.
+//@ ensures \result === true
+function spotScriptViaVariable() {
+    return scriptViaVariable(true, true, ["-c", "echo \"$1\"", "C:\\x"]);
+}
+// pdd_spot: a start that isn't on Windows keeps its script on the command line.
+//@ ensures \result === false
+function spotKeptOffWindows() {
+    return scriptViaVariable(false, true, ["-c", "echo \"$1\"", "/x"]);
+}
+// pdd_spot: a start of another program keeps its arguments.
+//@ ensures \result === false
+function spotKeptForAnotherProgram() {
+    return scriptViaVariable(true, false, ["-c", "echo", "x"]);
+}
+// pdd_spot: an sh run with no -c script keeps its arguments.
+//@ ensures \result === false
+function spotKeptWithoutScript() {
+    return scriptViaVariable(true, true, ["-l", "x"]);
+}
+// pdd_spot: a path the script takes, shell syntax in its name, stays the first positional parameter, as given.
+//@ ensures \result === "C:\\Users\\x\\$(touch y);z"
+function spotPathStaysParameter() {
+    const args = argsAfterScript(["-c", "cd \"$1\"", "C:\\Users\\x\\$(touch y);z"]);
+    return args.length > 2 ? args[2] : "";
+}
+// pdd_spot: sh's own command line holds pdd-kit's script, never the one it is handed.
+//@ ensures \result === "set -- \"$PDD_KIT_SH_SCRIPT\" \"$0\" \"$@\"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c \"$@\""
+function spotOwnScriptOnly() {
+    const args = argsAfterScript(["-c", "rm -rf \"$1\"", "x"]);
+    return args.length > 1 ? args[1] : "";
+}
+return { scriptFromVariable, scriptViaVariable, argsAfterScript, spotScriptViaVariable, spotKeptOffWindows, spotKeptForAnotherProgram, spotKeptWithoutScript, spotPathStaysParameter, spotOwnScriptOnly };
+})();
+
 // backends/path-program.ts
 const module_backends_path_program = (() => {
 const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
@@ -3106,17 +3967,12 @@ return { windowsFolder };
 // program-launch.ts
 const module_program_launch = (() => {
 const { posixPathText, windowsPathText } = module_backends_path_folders;
+const { argsAfterScript, scriptViaVariable } = module_launch_args_rules;
 const { absolutePathFolders, pathName, programOnPath, qualified } = module_backends_path_program;
 const { shProgram } = module_backends_sh;
 const { windowsFolder } = module_backends_windows_folder;
 /** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
 const scriptVariable = "PDD_KIT_SH_SCRIPT";
-/**
- * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
- * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
- * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
- */
-const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
 /**
  * The arguments and environment a start gives `file`, the program the door starts. They are `args` and `env` as
  * given, except for an `sh -c` script on Windows when `file` is the sh pdd-kit runs its scripts in, the Git for Windows
@@ -3126,15 +3982,17 @@ const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT
  * winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash, so pulse-c's check, longer than that,
  * reached sh cut short. The script goes to sh in an environment variable instead, which Windows passes whole, as the
  * only variable of that name in any case, and sh runs `scriptFromVariable`. The script, and every program it runs, sees
- * the same environment, `$0` and arguments as anywhere else.
+ * the same environment, `$0` and arguments as anywhere else. Which starts move their script, and the arguments sh then
+ * gets, are the proved rules of launch-args-rules.ts, which holds `scriptFromVariable` too: every argument after the
+ * script reaches sh as the same positional parameter, never as text sh runs.
  */
 function launchArgs(file, args, env, platform = process.platform, exists) {
-    const script = args[1];
     const sh = platform === "win32" ? shProgram(platform, env, exists) : undefined;
-    if (sh === undefined || args[0] !== "-c" || script === undefined || win32.normalize(file).toLowerCase() !== win32.normalize(sh).toLowerCase())
+    const toSh = sh !== undefined && win32.normalize(file).toLowerCase() === win32.normalize(sh).toLowerCase();
+    if (!scriptViaVariable(platform === "win32", toSh, [...args]))
         return { args: [...args], env };
     const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
-    return { args: ["-c", scriptFromVariable, ...args.slice(2)], env: { ...Object.fromEntries(others), [scriptVariable]: script } };
+    return { args: argsAfterScript([...args]), env: { ...Object.fromEntries(others), [scriptVariable]: args[1] } };
 }
 /** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
 const notOnPath = (program) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
@@ -3643,6 +4501,48 @@ class TrustLedger {
 return { justifiedLine, TrustLedger };
 })();
 
+// backends/link-walk.ts
+const module_backends_link_walk = (() => {
+/**
+ * The one walk pdd-kit makes below a folder that a tool writes by path itself, before its own use there by path. It
+ * imports only Node's own modules, since the committed trust gates carry it.
+ */
+/**
+ * The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing: each part
+ * is read with `lstat`, synchronously, so a handler of the process's exit can ask too. It is a check before a use by
+ * path, for a folder a tool writes by path itself (Cargo's target, git's own folder, a TMPDIR), where folder handles
+ * would contain pdd-kit's writes and none of the tool's; changing the folder between the check and the use needs the
+ * right to write in it, which the person's own folder only they have.
+ */
+function linkBelow(from, path) {
+    // Each folder from `from` down to `path`, found by walking up from `path`: no part of the path is cut out by hand.
+    const chain = [];
+    for (let at = resolve(path); at !== resolve(from); at = dirname(at)) {
+        if (dirname(at) === at) {
+            throw new Error(`${path} isn't below ${from}, so no link on the way to it could be ruled out.`);
+        }
+        chain.unshift(at);
+    }
+    for (const at of chain) {
+        let found;
+        try {
+            found = lstatSync(at);
+        }
+        catch (error) {
+            // Only a part that isn't there ends the walk: nothing below it is there either. Any other failure, such as a
+            // folder that can't be read, rules nothing out, and stops the caller.
+            if (error.code === "ENOENT")
+                return undefined;
+            throw error;
+        }
+        if (found.isSymbolicLink())
+            return at;
+    }
+    return undefined;
+}
+return { linkBelow };
+})();
+
 // backends/new-file.ts
 const module_backends_new_file = (() => {
 /**
@@ -3901,6 +4801,7 @@ const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_progr
 const { leavesFolder } = module_leaves_folder;
 const { TrustLedger } = module_trust_ledger;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
+const { linkBelow } = module_backends_link_walk;
 const { writeNewFile } = module_backends_new_file;
 const { leanBase, leanFile, leanModule } = module_backends_lemmascript_lean_modules;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
@@ -4914,7 +5815,7 @@ async function lemmascriptTrust(options) {
             // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
             // the file's, so a file whose name is near the system's limit still has room for its copy.
             const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-            const unwritten = await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]).join("")).then(() => undefined, (error) => error.message);
+            const unwritten = scratchLink(root, copy, show) ?? await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]).join("")).then(() => undefined, (error) => error.message);
             if (unwritten !== undefined)
                 fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
             else
@@ -5622,6 +6523,21 @@ function refuteCopy(source, skips, typescript) {
  * it: NOT REFUTED. A block whose every error is that marker, at that `fail`, means every attempt failed where the claim
  * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
+/**
+ * Why the gate can't write a scratch file at `path`, beside a file of the project at `root`: a symbolic link on the way
+ * to it below `root`, the name itself included, which would put the write where the link leads, or a part of the way
+ * that can't be read. The scratch files are written by path, by the gate and by lsc, so this is a check before that use:
+ * a link put there in between needs write access to the project's own folder.
+ */
+function scratchLink(root, path, show) {
+    try {
+        const link = linkBelow(root, path);
+        return link === undefined ? undefined : `${show(path)} is reached through the symbolic link ${show(link)}`;
+    }
+    catch (error) {
+        return error.message;
+    }
+}
 async function refuteCheck(options) {
     const { file, source, root, pkg, lean, lsc, run, env, show } = options;
     /** One block per refuted SPOT, however many //@ skip lines it carries. */
@@ -5645,6 +6561,12 @@ async function refuteCheck(options) {
     /** An import line with the test file's own modules named as the scratch copy's. */
     const mapped = (line) => /^import\s/.test(line) ? line.replace(ownModule, `«${stem}.$1»`) : line;
     try {
+        // lsc gen writes the .types.lean and .def.lean beside the copy by path itself, as the check writes the rest.
+        for (const path of Object.values(paths)) {
+            const linked = scratchLink(root, path, show);
+            if (linked !== undefined)
+                return whole(`its scratch files can't be written beside it: ${linked}`);
+        }
         if (Object.values(paths).some(path => existsSync(path)))
             return whole(`${show(paths.ts)} or a file named after it is already there`);
         const copy = refuteCopy(source, new Set(options.refutes.map(refute => refute.skip)), options.typescript);
@@ -6315,6 +7237,1097 @@ function readFStarOutput(output) {
 return { readFStarOutput };
 })();
 
+// backends/fstar-kit/fstar-lexer-rules.ts
+const module_backends_fstar_kit_fstar_lexer_rules = (() => {
+// The F* source scan's reading of an F* or Pulse file, as fstar-lexer.ts's port of F*'s lexer reads it: at each offset,
+// the longest match among F*'s rules, a tie going to the earlier rule; what is a comment, a string's body, white space or
+// a token; and where a fenced ``` block's body ends. fstar-lexer.ts hands in the text as `units`, an ASCII string as long
+// as the text in UTF-16 code units: each unit that is ASCII as itself, and each other as U+007F, DEL. No rule compares a
+// unit with anything but a printable ASCII literal or a line feed: white space and line breaks are read from the tables. With it come eight tables over the same offsets, strings of 0s and 1s
+// that fstar-lexer.ts reads from F*'s Unicode tables, each set at a code point's first unit (see `Tables`). LemmaScript's
+// string model is JavaScript's on ASCII strings, so the proof's offsets are the text's UTF-16 offsets; what Unicode puts
+// in the tables is trusted. This file only decides, so LemmaScript proves it (fstar-lexer-rules.proof.lean).
+//
+// The answer is `fstarMarks`: a string as long as the text, one mark per unit. A space is white space, or the `// IN F*:`
+// F* reads as white space, both kept. `#` is a comment's unit and `*` a string body's, both of which the scan blanks. A
+// letter starts a token F* reads as code (`tokenLetter` says which kind), and `-` goes on with the token. `p` is a pragma
+// that sets options, and `v` the string right after one, whose value is those options.
+//
+// The functions marked "a rule" restate a reader as plain recursion. The contracts use them; fstar-lexer.ts never calls them.
+const R_ANY = 0;
+const R_CODE = 1;
+const R_IDENT = 2;
+const R_NAME = 3;
+const R_BACKTICK = 4;
+const R_WHITE = 5;
+const R_EARLY = 6;
+const R_BLOCK = 7;
+const R_LANG = 8;
+const R_KEYWORD = 9;
+const R_COMMENT = 10;
+const R_IN_FSTAR = 11;
+const R_LINE_COMMENT = 12;
+const R_STRING = 13;
+const R_GREATER = 14;
+const R_OPERATOR = 15;
+const K_WHITE = 0;
+const K_IDENT = 1;
+const K_DIGIT = 2;
+const K_HEX = 3;
+const K_OCT = 4;
+const K_BIN = 5;
+const K_SYMBOL = 6;
+const K_OP = 7;
+const K_LINE = 8;
+/** The unit at `at`, or "" at or past `limit`. */
+function unitIn(units, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === unitIn(units, limit, at)
+    return at < limit ? units.slice(at, at + 1) : "";
+}
+/** Whether the table holds a 1 at `at`; false at or past `limit`. */
+function flagIn(flags, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === flagIn(flags, limit, at)
+    return at < limit && flags.slice(at, at + 1) === "1";
+}
+/** Whether a line break is at `at`, before `limit`. */
+function breakIn(t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === breakIn(t, limit, at)
+    return at < limit && (t.lineBreak.slice(at, at + 1) === "1" || t.lineBreak.slice(at, at + 1) === "2");
+}
+/** Whether a carriage return is at `at`, before `limit`. */
+function returnIn(t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === returnIn(t, limit, at)
+    return at < limit && t.lineBreak.slice(at, at + 1) === "2";
+}
+/** Whether the character at `at` takes two units, both before `limit`. */
+function wideIn(t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === wideIn(t, limit, at)
+    return flagIn(t.wide, limit, at) && at + 2 <= limit;
+}
+/** Where the character at `at` ends. */
+function nextIn(t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === nextIn(t, limit, at)
+    return wideIn(t, limit, at) ? at + 2 : at + 1;
+}
+/** Where `s` ends when it is at `at`, wholly before `limit`; `at` itself when it isn't. */
+function lit(units, limit, at, s) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === lit(units, limit, at, s)
+    return at + s.length <= limit && units.slice(at, at + s.length) === s ? at + s.length : at;
+}
+/** Where `s` ends when it is at `at`, `at` being past `none`; `none` when it isn't. */
+function litAfter(units, limit, at, s, none) {
+    //@ type limit nat
+    //@ type at nat
+    //@ type none nat
+    //@ ensures \result === litAfter(units, limit, at, s, none)
+    return none < at && at < lit(units, limit, at, s) ? lit(units, limit, at, s) : none;
+}
+/** The larger of two offsets. */
+function maxOf(a, b) {
+    //@ type a nat
+    //@ type b nat
+    //@ ensures \result === maxOf(a, b)
+    return a >= b ? a : b;
+}
+function isDigitU(u) {
+    //@ ensures \result === isDigitU(u)
+    return u === "0" || u === "1" || u === "2" || u === "3" || u === "4" || u === "5" || u === "6" || u === "7" || u === "8" || u === "9";
+}
+function isHexU(u) {
+    //@ ensures \result === isHexU(u)
+    return isDigitU(u) || u === "a" || u === "b" || u === "c" || u === "d" || u === "e" || u === "f" || u === "A" || u === "B" || u === "C"
+        || u === "D" || u === "E" || u === "F";
+}
+function isOctU(u) {
+    //@ ensures \result === isOctU(u)
+    return u === "0" || u === "1" || u === "2" || u === "3" || u === "4" || u === "5" || u === "6" || u === "7";
+}
+/** Whether `u` is one of F*'s operator characters, `!$%&*+-.<>=?^|~:@#\/`. */
+function isOpU(u) {
+    //@ ensures \result === isOpU(u)
+    return u === "!" || u === "$" || u === "%" || u === "&" || u === "*" || u === "+" || u === "-" || u === "." || u === "<" || u === ">"
+        || u === "=" || u === "?" || u === "^" || u === "|" || u === "~" || u === ":" || u === "@" || u === "#" || u === "\\" || u === "/";
+}
+/** Whether `u` is one of F*'s symbol characters, `!~?|&=<>$@^+-*\/%.:`. */
+function isSymbolU(u) {
+    //@ ensures \result === isSymbolU(u)
+    return u === "!" || u === "~" || u === "?" || u === "|" || u === "&" || u === "=" || u === "<" || u === ">" || u === "$" || u === "@"
+        || u === "^" || u === "+" || u === "-" || u === "*" || u === "/" || u === "%" || u === "." || u === ":";
+}
+/** Whether the character at `at`, before `limit`, is of the run kind `kind` (one of the `K_` codes). */
+function inClass(units, t, limit, at, kind) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === inClass(units, t, limit, at, kind)
+    if (kind === K_WHITE)
+        return flagIn(t.white, limit, at);
+    if (kind === K_IDENT)
+        return flagIn(t.identChar, limit, at);
+    if (kind === K_LINE)
+        return at < limit && !breakIn(t, limit, at);
+    if (kind === K_DIGIT)
+        return isDigitU(unitIn(units, limit, at));
+    if (kind === K_HEX)
+        return isHexU(unitIn(units, limit, at));
+    if (kind === K_OCT)
+        return isOctU(unitIn(units, limit, at));
+    if (kind === K_BIN)
+        return unitIn(units, limit, at) === "0" || unitIn(units, limit, at) === "1";
+    if (kind === K_SYMBOL)
+        return isSymbolU(unitIn(units, limit, at));
+    return isOpU(unitIn(units, limit, at));
+}
+/** A rule: the end of the run of characters of kind `kind` from `at` on, a character at a time; `at` when none is there. */
+function runRule(units, t, limit, at, kind) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === runRule(units, t, limit, at, kind)
+    //@ decreases limit - at
+    if (at >= limit || !inClass(units, t, limit, at, kind))
+        return at;
+    if (wideIn(t, limit, at))
+        return runRule(units, t, limit, at + 2, kind);
+    return runRule(units, t, limit, at + 1, kind);
+}
+/** The end of the run of characters of kind `kind` from `at` on. */
+function run(units, t, limit, at, kind) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === runRule(units, t, limit, at, kind)
+    let scan = at;
+    let going = at < limit && inClass(units, t, limit, at, kind);
+    while (going) {
+        //@ invariant going === (scan < limit && inClass(units, t, limit, scan, kind))
+        //@ invariant runRule(units, t, limit, scan, kind) === runRule(units, t, limit, at, kind)
+        //@ decreases limit - scan
+        scan = wideIn(t, limit, scan) ? scan + 2 : scan + 1;
+        going = scan < limit && inClass(units, t, limit, scan, kind);
+    }
+    return scan;
+}
+/** A rule: `c` once for each offset from `from` up to `to`. */
+function fillRule(c, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ ensures \result === fillRule(c, from, to)
+    //@ decreases to - from
+    if (from >= to)
+        return "";
+    return c + fillRule(c, from + 1, to);
+}
+/** `c` once for each offset from `from` up to `to`. */
+function fill(c, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ ensures \result === fillRule(c, from, to)
+    let out = "";
+    let at = from;
+    while (at < to) {
+        //@ invariant out + fillRule(c, at, to) === fillRule(c, from, to)
+        //@ decreases to - at
+        out = out + c;
+        at = at + 1;
+    }
+    return out;
+}
+/** Where the line break at `at` ends, `\r\n` being one; `at` when none is there. */
+function newlineEnd(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === newlineEnd(units, t, limit, at)
+    if (returnIn(t, limit, at) && unitIn(units, limit, at + 1) === "\n")
+        return at + 2;
+    return breakIn(t, limit, at) ? nextIn(t, limit, at) : at;
+}
+/** Where the escape at `at` ends: `\` and one of `\"'bfntrv0`, `\x` and two hex digits, or `\u` and four; `at` when none is there. */
+function escapeEnd(units, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === escapeEnd(units, limit, at)
+    if (unitIn(units, limit, at) !== "\\")
+        return at;
+    const c = unitIn(units, limit, at + 1);
+    if (c === "\\" || c === "\"" || c === "'" || c === "b" || c === "f" || c === "n" || c === "t" || c === "r" || c === "v" || c === "0")
+        return at + 2;
+    if (c === "x" && isHexU(unitIn(units, limit, at + 2)) && isHexU(unitIn(units, limit, at + 3)))
+        return at + 4;
+    if (c === "u" && isHexU(unitIn(units, limit, at + 2)) && isHexU(unitIn(units, limit, at + 3)) && isHexU(unitIn(units, limit, at + 4))
+        && isHexU(unitIn(units, limit, at + 5)))
+        return at + 6;
+    return at;
+}
+/** Where the character or escape a character literal holds at `at` ends; `at` when none is there. */
+function charEnd(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === charEnd(units, t, limit, at)
+    if (at >= limit)
+        return at;
+    if (unitIn(units, limit, at) !== "\\")
+        return nextIn(t, limit, at);
+    return escapeEnd(units, limit, at);
+}
+/** Where the character literal at `at` ends, `'c'`, or with `withB` `'c'B`; `at` when none is there. */
+function charLiteralEnd(units, t, limit, at, withB) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === charLiteralEnd(units, t, limit, at, withB)
+    if (unitIn(units, limit, at) !== "'")
+        return at;
+    const close = charEnd(units, t, limit, at + 1);
+    if (at + 1 >= close || unitIn(units, limit, close) !== "'")
+        return at;
+    if (!withB)
+        return close + 1;
+    return unitIn(units, limit, close + 1) === "B" ? close + 2 : at;
+}
+/** A rule: where a comment `depth` deep, read from `at` on, closes, or `limit`; comments nest. */
+function commentRule(units, t, limit, at, depth) {
+    //@ type limit nat
+    //@ type at nat
+    //@ type depth nat
+    //@ ensures \result === commentRule(units, t, limit, at, depth)
+    //@ decreases limit - at
+    if (at >= limit || depth === 0)
+        return at;
+    if (unitIn(units, limit, at) === "(" && unitIn(units, limit, at + 1) === "*")
+        return commentRule(units, t, limit, at + 2, depth + 1);
+    if (at < newlineEnd(units, t, limit, at))
+        return commentRule(units, t, limit, newlineEnd(units, t, limit, at), depth);
+    if (unitIn(units, limit, at) === "*" && unitIn(units, limit, at + 1) === ")")
+        return commentRule(units, t, limit, at + 2, depth - 1);
+    if (wideIn(t, limit, at))
+        return commentRule(units, t, limit, at + 2, depth);
+    return commentRule(units, t, limit, at + 1, depth);
+}
+/** Where the comment whose body starts at `at` ends: comments nest, and one F* never closes ends at `limit`. */
+function commentEnd(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === commentRule(units, t, limit, at, 1)
+    let scan = at;
+    let depth = 1;
+    while (scan < limit && depth > 0) {
+        //@ invariant commentRule(units, t, limit, scan, depth) === commentRule(units, t, limit, at, 1)
+        //@ decreases limit - scan
+        if (unitIn(units, limit, scan) === "(" && unitIn(units, limit, scan + 1) === "*") {
+            scan = scan + 2;
+            depth = depth + 1;
+        }
+        else if (scan < newlineEnd(units, t, limit, scan)) {
+            scan = newlineEnd(units, t, limit, scan);
+        }
+        else if (unitIn(units, limit, scan) === "*" && unitIn(units, limit, scan + 1) === ")") {
+            scan = scan + 2;
+            depth = depth - 1;
+        }
+        else {
+            scan = wideIn(t, limit, scan) ? scan + 2 : scan + 1;
+        }
+    }
+    return scan;
+}
+/**
+ * A rule: where the body of a string read from `at` on ends, at its closing quote or at `limit`. A backslash before a line
+ * break goes on over it, and an escape is read whole, so `\"` doesn't close the string.
+ */
+function bodyRule(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === bodyRule(units, t, limit, at)
+    //@ decreases limit - at
+    if (at >= limit || unitIn(units, limit, at) === "\"")
+        return at;
+    if (unitIn(units, limit, at) === "\\" && at + 1 < newlineEnd(units, t, limit, at + 1))
+        return bodyRule(units, t, limit, newlineEnd(units, t, limit, at + 1));
+    if (at < escapeEnd(units, limit, at))
+        return bodyRule(units, t, limit, escapeEnd(units, limit, at));
+    if (at < newlineEnd(units, t, limit, at))
+        return bodyRule(units, t, limit, newlineEnd(units, t, limit, at));
+    if (wideIn(t, limit, at))
+        return bodyRule(units, t, limit, at + 2);
+    return bodyRule(units, t, limit, at + 1);
+}
+/** Where the body of the string whose body starts at `at` ends: at its closing quote, or at `limit` when none closes it. */
+function bodyEnd(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === bodyRule(units, t, limit, at)
+    let scan = at;
+    let going = at < limit && unitIn(units, limit, at) !== "\"";
+    while (going) {
+        //@ invariant going === (scan < limit && unitIn(units, limit, scan) !== "\"")
+        //@ invariant bodyRule(units, t, limit, scan) === bodyRule(units, t, limit, at)
+        //@ decreases limit - scan
+        if (unitIn(units, limit, scan) === "\\" && scan + 1 < newlineEnd(units, t, limit, scan + 1)) {
+            scan = newlineEnd(units, t, limit, scan + 1);
+        }
+        else if (scan < escapeEnd(units, limit, scan)) {
+            scan = escapeEnd(units, limit, scan);
+        }
+        else if (scan < newlineEnd(units, t, limit, scan)) {
+            scan = newlineEnd(units, t, limit, scan);
+        }
+        else {
+            scan = wideIn(t, limit, scan) ? scan + 2 : scan + 1;
+        }
+        going = scan < limit && unitIn(units, limit, scan) !== "\"";
+    }
+    return scan;
+}
+/** Whether the character at `at` can go inside a double-backtick name: one before `limit` that is no backtick and no line break. */
+function tickedAt(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === tickedAt(units, t, limit, at)
+    return at < limit && unitIn(units, limit, at) !== "`" && !breakIn(t, limit, at);
+}
+/** A rule: where the characters of a double-backtick name read from `at` on stop, a backtick going in only before such a character. */
+function tickRule(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === tickRule(units, t, limit, at)
+    //@ decreases limit - at
+    if (at >= limit)
+        return at;
+    if (tickedAt(units, t, limit, at)) {
+        if (wideIn(t, limit, at))
+            return tickRule(units, t, limit, at + 2);
+        return tickRule(units, t, limit, at + 1);
+    }
+    if (unitIn(units, limit, at) === "`" && tickedAt(units, t, limit, at + 1)) {
+        if (wideIn(t, limit, at + 1))
+            return tickRule(units, t, limit, at + 3);
+        return tickRule(units, t, limit, at + 2);
+    }
+    return at;
+}
+/** Where the characters of a double-backtick name read from `at` on stop. */
+function tickStop(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === tickRule(units, t, limit, at)
+    let scan = at;
+    let going = at < limit && (tickedAt(units, t, limit, at) || (unitIn(units, limit, at) === "`" && tickedAt(units, t, limit, at + 1)));
+    while (going) {
+        //@ invariant going === (scan < limit && (tickedAt(units, t, limit, scan) || (unitIn(units, limit, scan) === "`" && tickedAt(units, t, limit, scan + 1))))
+        //@ invariant tickRule(units, t, limit, scan) === tickRule(units, t, limit, at)
+        //@ decreases limit - scan
+        if (tickedAt(units, t, limit, scan)) {
+            scan = wideIn(t, limit, scan) ? scan + 2 : scan + 1;
+        }
+        else {
+            scan = wideIn(t, limit, scan + 1) ? scan + 3 : scan + 2;
+        }
+        going = scan < limit && (tickedAt(units, t, limit, scan) || (unitIn(units, limit, scan) === "`" && tickedAt(units, t, limit, scan + 1)));
+    }
+    return scan;
+}
+/** Where the double-backtick name ``…`` at `at` ends, whose stop `stop` is; `at` when none is there. */
+function tickEnd(units, limit, at, stop) {
+    //@ type limit nat
+    //@ type at nat
+    //@ type stop nat
+    //@ ensures \result === tickEnd(units, limit, at, stop)
+    if (at === lit(units, limit, at, "``"))
+        return at;
+    return at + 2 < stop && unitIn(units, limit, stop) === "`" && unitIn(units, limit, stop + 1) === "`" ? stop + 2 : at;
+}
+/** A rule: the first `//` from `at` on whose second `/` is before `end`, or `end`. */
+function cutRule(units, at, end) {
+    //@ type at nat
+    //@ type end nat
+    //@ ensures \result === cutRule(units, at, end)
+    //@ decreases end - at
+    if (at + 1 >= end)
+        return end;
+    if (unitIn(units, end, at) === "/" && unitIn(units, end, at + 1) === "/")
+        return at;
+    return cutRule(units, at + 1, end);
+}
+/** Where the token `[at, end)` stops: at its first `//`, which starts a line comment even inside an operator. */
+function cut(units, at, end) {
+    //@ type at nat
+    //@ type end nat
+    //@ ensures \result === cutRule(units, at, end)
+    let scan = at;
+    let going = at + 1 < end && !(unitIn(units, end, at) === "/" && unitIn(units, end, at + 1) === "/");
+    while (going) {
+        //@ invariant going === (scan + 1 < end && !(unitIn(units, end, scan) === "/" && unitIn(units, end, scan + 1) === "/"))
+        //@ invariant cutRule(units, scan, end) === cutRule(units, at, end)
+        //@ decreases end - scan
+        scan = scan + 1;
+        going = scan + 1 < end && !(unitIn(units, end, scan) === "/" && unitIn(units, end, scan + 1) === "/");
+    }
+    return scan + 1 < end ? scan : end;
+}
+/** A rule: the first ``` from `at` on in the whole of `units`, or its length. */
+function closeRule(units, at) {
+    //@ type at nat
+    //@ ensures \result === closeRule(units, at)
+    //@ decreases units.length - at
+    if (at + 3 > units.length)
+        return units.length;
+    if (at < lit(units, units.length, at, "```"))
+        return at;
+    return closeRule(units, at + 1);
+}
+/** The first ``` from `at` on in the whole of `units`, or its length. */
+function closeFrom(units, at) {
+    //@ type at nat
+    //@ ensures \result === closeRule(units, at)
+    let scan = at;
+    let going = at + 3 <= units.length && at === lit(units, units.length, at, "```");
+    while (going) {
+        //@ invariant going === (scan + 3 <= units.length && scan === lit(units, units.length, scan, "```"))
+        //@ invariant closeRule(units, scan) === closeRule(units, at)
+        //@ decreases units.length - scan
+        scan = scan + 1;
+        going = scan + 3 <= units.length && scan === lit(units, units.length, scan, "```");
+    }
+    return scan + 3 <= units.length ? scan : units.length;
+}
+/** The end of a number's suffix `s` after the integer that ends at `e`, `e` past `none`; `none` when it isn't there. */
+function suffixAfter(units, limit, e, s, none) {
+    //@ type limit nat
+    //@ type e nat
+    //@ type none nat
+    //@ ensures \result === suffixAfter(units, limit, e, s, none)
+    return litAfter(units, limit, e, s, none);
+}
+/** The same with a `u` or `U` before the suffix. */
+function unsignedAfter(units, limit, e, s, none) {
+    //@ type limit nat
+    //@ type e nat
+    //@ type none nat
+    //@ ensures \result === unsignedAfter(units, limit, e, s, none)
+    if (e <= none || !(unitIn(units, limit, e) === "u" || unitIn(units, limit, e) === "U"))
+        return none;
+    return litAfter(units, limit, e + 1, s, none);
+}
+/** The end of the suffix `s` after either integer, `j` decimal and `x` based (past `none` only when there is one). */
+function intSuffix(units, limit, j, x, s, none) {
+    //@ type limit nat
+    //@ type j nat
+    //@ type x nat
+    //@ type none nat
+    //@ ensures \result === intSuffix(units, limit, j, x, s, none)
+    return maxOf(suffixAfter(units, limit, j, s, none), suffixAfter(units, limit, x, s, none));
+}
+/** The same with a `u` or `U` before the suffix. */
+function intUnsigned(units, limit, j, x, s, none) {
+    //@ type limit nat
+    //@ type j nat
+    //@ type x nat
+    //@ type none nat
+    //@ ensures \result === intUnsigned(units, limit, j, x, s, none)
+    return maxOf(unsignedAfter(units, limit, j, s, none), unsignedAfter(units, limit, x, s, none));
+}
+/** Where the sign an exponent may take at `at` ends. */
+function skipSign(units, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === skipSign(units, limit, at)
+    return unitIn(units, limit, at) === "+" || unitIn(units, limit, at) === "-" ? at + 1 : at;
+}
+function isE(units, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === isE(units, limit, at)
+    return unitIn(units, limit, at) === "e" || unitIn(units, limit, at) === "E";
+}
+/** A rule: where the based integer at `at` ends (`0x` and hex digits, `0o` and octal ones, `0b` and binary ones), or `at`. */
+function basedRule(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === basedRule(units, t, limit, at)
+    if (unitIn(units, limit, at) !== "0")
+        return at;
+    const c = unitIn(units, limit, at + 1);
+    const kind = c === "x" || c === "X" ? K_HEX : c === "o" || c === "O" ? K_OCT : c === "b" || c === "B" ? K_BIN : K_LINE;
+    if (kind === K_LINE)
+        return at;
+    return at + 2 < runRule(units, t, limit, at + 2, kind) ? runRule(units, t, limit, at + 2, kind) : at;
+}
+/** Where the based integer at `at` ends, or `at`. */
+function basedEnd(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === basedRule(units, t, limit, at)
+    if (unitIn(units, limit, at) !== "0")
+        return at;
+    const c = unitIn(units, limit, at + 1);
+    const kind = c === "x" || c === "X" ? K_HEX : c === "o" || c === "O" ? K_OCT : c === "b" || c === "B" ? K_BIN : K_LINE;
+    if (kind === K_LINE)
+        return at;
+    const digits = run(units, t, limit, at + 2, kind);
+    return at + 2 < digits ? digits : at;
+}
+/** A rule: where the exponent at `k` ends (`e` or `E`, a sign, and one or more digits), or `none`. */
+function exponentRule(units, t, limit, k, none) {
+    //@ type limit nat
+    //@ type k nat
+    //@ type none nat
+    //@ ensures \result === exponentRule(units, t, limit, k, none)
+    if (!isE(units, limit, k))
+        return none;
+    const signEnd = skipSign(units, limit, k + 1);
+    return signEnd < runRule(units, t, limit, signEnd, K_DIGIT) ? runRule(units, t, limit, signEnd, K_DIGIT) : none;
+}
+/** Where the exponent at `k` ends, or `none`. */
+function exponentEnd(units, t, limit, k, none) {
+    //@ type limit nat
+    //@ type k nat
+    //@ type none nat
+    //@ ensures \result === exponentRule(units, t, limit, k, none)
+    if (!isE(units, limit, k))
+        return none;
+    const signEnd = skipSign(units, limit, k + 1);
+    const digits = run(units, t, limit, signEnd, K_DIGIT);
+    return signEnd < digits ? digits : none;
+}
+/** Where an exponent's first digit at `k` ends, the shortest exponent F* rejects a name after, or `none`. */
+function exponentStart(units, limit, k, none) {
+    //@ type limit nat
+    //@ type k nat
+    //@ type none nat
+    //@ ensures \result === exponentStart(units, limit, k, none)
+    if (!isE(units, limit, k))
+        return none;
+    const signEnd = skipSign(units, limit, k + 1);
+    return isDigitU(unitIn(units, limit, signEnd)) ? signEnd + 1 : none;
+}
+/** The end of the name's characters F* rejects after a number ending at `e`, `e` past `none`, or `none`. */
+function badAfter(units, t, limit, e, none) {
+    //@ type limit nat
+    //@ type e nat
+    //@ type none nat
+    //@ ensures \result === badAfter(units, t, limit, e, none)
+    return none < e && e < runRule(units, t, limit, e, K_IDENT) ? runRule(units, t, limit, e, K_IDENT) : none;
+}
+/** The same, read with the loop. */
+function badEnd(units, t, limit, e, none) {
+    //@ type limit nat
+    //@ type e nat
+    //@ type none nat
+    //@ ensures \result === badAfter(units, t, limit, e, none)
+    if (e <= none)
+        return none;
+    const name = run(units, t, limit, e, K_IDENT);
+    return e < name ? name : none;
+}
+/**
+ * The longest of F*'s number tokens at `at`, given where its runs end: `j` its decimal digits, `x` a based integer (or
+ * `at`), `f` a fraction's digits after `j`'s `.` (or `at`), and `bad` the longest number followed by a name's
+ * characters, which F* reads as one bad token (or `at`). An integer takes a suffix, and a fraction an `R`; F* reads no
+ * other number with a fraction or an exponent as one token, unless a name's characters follow it.
+ */
+function numberPick(units, limit, at, j, x, f, bad) {
+    //@ type limit nat
+    //@ type at nat
+    //@ type j nat
+    //@ type x nat
+    //@ type f nat
+    //@ type bad nat
+    //@ ensures \result === numberPick(units, limit, at, j, x, f, bad)
+    const ints = maxOf(j, x);
+    const y = maxOf(intUnsigned(units, limit, j, x, "y", at), intSuffix(units, limit, j, x, "z", at));
+    const y2 = intSuffix(units, limit, j, x, "y", at);
+    const s = maxOf(intUnsigned(units, limit, j, x, "s", at), intSuffix(units, limit, j, x, "s", at));
+    const l = maxOf(intUnsigned(units, limit, j, x, "l", at), intSuffix(units, limit, j, x, "l", at));
+    const bigL = maxOf(intUnsigned(units, limit, j, x, "L", at), intSuffix(units, limit, j, x, "L", at));
+    const sz = intSuffix(units, limit, j, x, "sz", at);
+    const real = at < f && unitIn(units, limit, f) === "R" ? f + 1 : at;
+    return maxOf(maxOf(maxOf(ints, y), maxOf(y2, s)), maxOf(maxOf(l, bigL), maxOf(maxOf(sz, real), bad)));
+}
+/** A rule: where F*'s longest number token at `at` ends, or `at` when no digit is there. */
+function numberRule(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === numberRule(units, t, limit, at)
+    if (!isDigitU(unitIn(units, limit, at)))
+        return at;
+    const j = runRule(units, t, limit, at, K_DIGIT);
+    const x = basedRule(units, t, limit, at);
+    const f = unitIn(units, limit, j) === "." ? runRule(units, t, limit, j + 1, K_DIGIT) : at;
+    const fe = maxOf(exponentRule(units, t, limit, j, at), at < f ? exponentRule(units, t, limit, f, at) : at);
+    const xLF = litAfter(units, limit, x, "LF", at);
+    const fMin = unitIn(units, limit, j) === "." ? j + 1 : at;
+    const feMin = at < fMin ? maxOf(exponentStart(units, limit, j, at), exponentStart(units, limit, f, at)) : exponentStart(units, limit, j, at);
+    const bad = maxOf(maxOf(maxOf(badAfter(units, t, limit, j, at), badAfter(units, t, limit, x, at)), maxOf(badAfter(units, t, limit, f, at), badAfter(units, t, limit, fe, at))), maxOf(badAfter(units, t, limit, xLF, at), maxOf(badAfter(units, t, limit, fMin, at), badAfter(units, t, limit, feMin, at))));
+    return numberPick(units, limit, at, j, x, f, bad);
+}
+/** Where F*'s longest number token at `at` ends, or `at` when no digit is there. */
+function numberEnd(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === numberRule(units, t, limit, at)
+    if (!isDigitU(unitIn(units, limit, at)))
+        return at;
+    const j = run(units, t, limit, at, K_DIGIT);
+    const x = basedEnd(units, t, limit, at);
+    const f = unitIn(units, limit, j) === "." ? run(units, t, limit, j + 1, K_DIGIT) : at;
+    const fe = maxOf(exponentEnd(units, t, limit, j, at), at < f ? exponentEnd(units, t, limit, f, at) : at);
+    const xLF = litAfter(units, limit, x, "LF", at);
+    const fMin = unitIn(units, limit, j) === "." ? j + 1 : at;
+    const feMin = at < fMin ? maxOf(exponentStart(units, limit, j, at), exponentStart(units, limit, f, at)) : exponentStart(units, limit, j, at);
+    const bad = maxOf(maxOf(maxOf(badEnd(units, t, limit, j, at), badEnd(units, t, limit, x, at)), maxOf(badEnd(units, t, limit, f, at), badEnd(units, t, limit, fe, at))), maxOf(badEnd(units, t, limit, xLF, at), maxOf(badEnd(units, t, limit, fMin, at), badEnd(units, t, limit, feMin, at))));
+    return numberPick(units, limit, at, j, x, f, bad);
+}
+/** Where the name whose first character is at `at` ends. */
+function nameRule(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === nameRule(units, t, limit, at)
+    return runRule(units, t, limit, nextIn(t, limit, at), K_IDENT);
+}
+/** The runs the choice of a token at `at` reads, as rules. */
+function scansRule(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === scansRule(units, t, limit, at)
+    return {
+        white: runRule(units, t, limit, at, K_WHITE),
+        ident: flagIn(t.identStart, limit, at) || flagIn(t.ctorStart, limit, at) ? nameRule(units, t, limit, at) : at,
+        block: at < lit(units, limit, at, "```") && flagIn(t.identStart, limit, at + 3) ? nameRule(units, t, limit, at + 3) : at,
+        lang: at < lit(units, limit, at, "#lang-") && flagIn(t.identStart, limit, at + 6) ? nameRule(units, t, limit, at + 6) : at,
+        number: numberRule(units, t, limit, at),
+        op1: runRule(units, t, limit, at + 1, K_OP),
+        op2: runRule(units, t, limit, at + 2, K_OP),
+        op3: runRule(units, t, limit, at + 3, K_OP),
+        op5: runRule(units, t, limit, at + 5, K_OP),
+        op6: runRule(units, t, limit, at + 6, K_OP),
+        sym1: runRule(units, t, limit, at + 1, K_SYMBOL),
+        sym2: runRule(units, t, limit, at + 2, K_SYMBOL),
+        sym3: runRule(units, t, limit, at + 3, K_SYMBOL),
+        tick: tickEnd(units, limit, at, at < lit(units, limit, at, "``") ? tickRule(units, t, limit, at + 2) : at),
+    };
+}
+/** Where the name whose first character is at `at` ends. */
+function nameEnd(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === nameRule(units, t, limit, at)
+    return run(units, t, limit, nextIn(t, limit, at), K_IDENT);
+}
+/** The runs the choice of a token at `at` reads. */
+function scans(units, t, limit, at) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === scansRule(units, t, limit, at)
+    const white = run(units, t, limit, at, K_WHITE);
+    const ident = flagIn(t.identStart, limit, at) || flagIn(t.ctorStart, limit, at) ? nameEnd(units, t, limit, at) : at;
+    const block = at < lit(units, limit, at, "```") && flagIn(t.identStart, limit, at + 3) ? nameEnd(units, t, limit, at + 3) : at;
+    const lang = at < lit(units, limit, at, "#lang-") && flagIn(t.identStart, limit, at + 6) ? nameEnd(units, t, limit, at + 6) : at;
+    const number = numberEnd(units, t, limit, at);
+    const op1 = run(units, t, limit, at + 1, K_OP);
+    const op2 = run(units, t, limit, at + 2, K_OP);
+    const op3 = run(units, t, limit, at + 3, K_OP);
+    const op5 = run(units, t, limit, at + 5, K_OP);
+    const op6 = run(units, t, limit, at + 6, K_OP);
+    const sym1 = run(units, t, limit, at + 1, K_SYMBOL);
+    const sym2 = run(units, t, limit, at + 2, K_SYMBOL);
+    const sym3 = run(units, t, limit, at + 3, K_SYMBOL);
+    const stop = at < lit(units, limit, at, "``") ? tickStop(units, t, limit, at + 2) : at;
+    return { white, ident, block, lang, number, op1, op2, op3, op5, op6, sym1, sym2, sym3, tick: tickEnd(units, limit, at, stop) };
+}
+/** `best`, or the token of kind `rule` ending at `e` when it is longer. */
+function better(best, rule, e) {
+    //@ type e nat
+    //@ ensures \result === better(best, rule, e)
+    return e > best.end ? { rule: rule, end: e } : best;
+}
+/** `best`, or a keyword `kw` at `at` followed by the operator characters that end at `ops`, when that is longer. */
+function keyword(units, limit, best, at, kw, ops) {
+    //@ type limit nat
+    //@ type at nat
+    //@ type ops nat
+    //@ ensures \result === keyword(units, limit, best, at, kw, ops)
+    return at < lit(units, limit, at, kw) && ops > lit(units, limit, at, kw) ? better(best, R_KEYWORD, ops) : best;
+}
+/** `best`, or the fixed token `s` of kind `rule` at `at`, when that is longer. */
+function token(units, limit, best, at, rule, s) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === token(units, limit, best, at, rule, s)
+    return better(best, rule, lit(units, limit, at, s));
+}
+/** The tokens starting with `%`, in F*'s order. */
+function pickPercent(units, limit, at, sc) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === pickPercent(units, limit, at, sc)
+    const p0 = { rule: R_ANY, end: at };
+    const p1 = token(units, limit, token(units, limit, p0, at, R_EARLY, "%splice"), at, R_EARLY, "%splice_t");
+    return better(token(units, limit, p1, at, R_CODE, "%["), R_OPERATOR, sc.sym1);
+}
+/** The tokens starting with a backtick, in F*'s order. */
+function pickBacktick(units, limit, at, sc) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === pickBacktick(units, limit, at, sc)
+    const p0 = { rule: R_ANY, end: at };
+    const p1 = token(units, limit, token(units, limit, token(units, limit, p0, at, R_EARLY, "`%"), at, R_EARLY, "`#"), at, R_EARLY, "`@");
+    return better(better(better(p1, R_BLOCK, sc.block), R_CODE, at + 1), R_BACKTICK, sc.tick);
+}
+/** The tokens starting with `#`, in F*'s order. */
+function pickHash(units, limit, at, sc) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === pickHash(units, limit, at, sc)
+    const p0 = { rule: R_ANY, end: at };
+    const p1 = token(units, limit, token(units, limit, token(units, limit, p0, at, R_EARLY, "#show-options"), at, R_EARLY, "#set-options"), at, R_EARLY, "#reset-options");
+    const p2 = token(units, limit, token(units, limit, token(units, limit, p1, at, R_EARLY, "#push-options"), at, R_EARLY, "#pop-options"), at, R_EARLY, "#restart-solver");
+    const p3 = token(units, limit, token(units, limit, token(units, limit, p2, at, R_EARLY, "#print-effects-graph"), at, R_EARLY, "#check"), at, R_EARLY, "#eval");
+    return token(units, limit, better(p3, R_LANG, sc.lang), at, R_CODE, "#");
+}
+/** The tokens starting with a letter, `_` or `'`: keywords with operators after them, fixed tokens, names and capitalized names. */
+function pickWord(units, t, limit, at, sc) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === pickWord(units, t, limit, at, sc)
+    const p0 = { rule: R_ANY, end: at };
+    const p1 = token(units, limit, p0, at, R_EARLY, "seq![");
+    const p2 = token(units, limit, token(units, limit, token(units, limit, p1, at, R_CODE, "__SOURCE_FILE__"), at, R_CODE, "__LINE__"), at, R_CODE, "__FILELINE__");
+    const p3 = better(better(p2, R_CODE, charLiteralEnd(units, t, limit, at, false)), R_CODE, charLiteralEnd(units, t, limit, at, true));
+    const p4 = keyword(units, limit, keyword(units, limit, keyword(units, limit, p3, at, "match", sc.op5), at, "if", sc.op2), at, "let", sc.op3);
+    const p5 = keyword(units, limit, keyword(units, limit, keyword(units, limit, p4, at, "exists", sc.op6), at, "forall", sc.op6), at, "and", sc.op3);
+    const ident = flagIn(t.identStart, limit, at) ? sc.ident : at;
+    const name = flagIn(t.ctorStart, limit, at) ? sc.ident : at;
+    return token(units, limit, token(units, limit, better(better(p5, R_IDENT, ident), R_NAME, name), at, R_CODE, "u#"), at, R_CODE, "returns$");
+}
+/** The tokens starting with a character beyond ASCII: white space, a line break, `∃` or `∀` and operators, names and math symbols. */
+function pickWide(t, limit, at, sc, newline) {
+    //@ type limit nat
+    //@ type at nat
+    //@ type newline nat
+    //@ ensures \result === pickWide(t, limit, at, sc, newline)
+    const p0 = { rule: R_ANY, end: at };
+    const p1 = better(better(p0, R_WHITE, sc.white), R_WHITE, newline);
+    const p2 = flagIn(t.quant, limit, at) && sc.op1 > at + 1 ? better(p1, R_KEYWORD, sc.op1) : p1;
+    const ident = flagIn(t.identStart, limit, at) ? sc.ident : at;
+    const name = flagIn(t.ctorStart, limit, at) ? sc.ident : at;
+    return better(better(better(p2, R_IDENT, ident), R_NAME, name), R_CODE, flagIn(t.math, limit, at) ? nextIn(t, limit, at) : at);
+}
+/** The tokens starting with `;`, `(`, `/`, `"`, `<`, `|` or `.`. */
+function pickPunctuation(units, limit, at, sc, u) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === pickPunctuation(units, limit, at, sc, u)
+    const p0 = { rule: R_ANY, end: at };
+    if (u === ";")
+        return token(units, limit, token(units, limit, sc.op1 > at + 1 ? better(p0, R_KEYWORD, sc.op1) : p0, at, R_CODE, ";;"), at, R_CODE, ";");
+    if (u === "(")
+        return token(units, limit, token(units, limit, token(units, limit, token(units, limit, p0, at, R_COMMENT, "(*"), at, R_CODE, "(|"), at, R_CODE, "()"), at, R_CODE, "(");
+    if (u === "/")
+        return better(token(units, limit, token(units, limit, token(units, limit, p0, at, R_IN_FSTAR, "// IN F*:"), at, R_LINE_COMMENT, "//"), at, R_CODE, "/\\"), R_OPERATOR, sc.sym1);
+    if (u === "\"")
+        return better(p0, R_STRING, at + 1);
+    if (u === "<") {
+        const lt = token(units, limit, token(units, limit, token(units, limit, token(units, limit, token(units, limit, p0, at, R_CODE, "<|"), at, R_CODE, "<:"), at, R_CODE, "<@"), at, R_CODE, "<--"), at, R_CODE, "<-");
+        return better(better(token(units, limit, lt, at, R_CODE, "<==>"), R_CODE, at + 1), R_OPERATOR, sc.sym1);
+    }
+    if (u === "|") {
+        const bar = token(units, limit, token(units, limit, token(units, limit, token(units, limit, token(units, limit, p0, at, R_CODE, "|>"), at, R_CODE, "|)"), at, R_CODE, "|>"), at, R_CODE, "|]"), at, R_CODE, "|}");
+        const arrow = at < lit(units, limit, at, "|->") ? sc.sym3 : at;
+        return better(better(token(units, limit, bar, at, R_CODE, "|"), R_OPERATOR, arrow), R_OPERATOR, sc.sym1);
+    }
+    const dot = token(units, limit, token(units, limit, token(units, limit, token(units, limit, token(units, limit, p0, at, R_CODE, ".."), at, R_CODE, "."), at, R_CODE, ".[|"), at, R_CODE, ".["), at, R_CODE, ".(|");
+    const mixfix = token(units, limit, token(units, limit, token(units, limit, token(units, limit, token(units, limit, dot, at, R_CODE, ".("), at, R_CODE, ".[]<-"), at, R_CODE, ".()<-"), at, R_CODE, ".(||)<-"), at, R_CODE, ".[||]<-");
+    return token(units, limit, token(units, limit, token(units, limit, token(units, limit, mixfix, at, R_CODE, ".[]"), at, R_CODE, ".()"), at, R_CODE, ".(||)"), at, R_CODE, ".[||]");
+}
+/**
+ * The tokens starting with any other character, in F*'s order: for ASCII, operator tokens, then operators of symbol
+ * characters; beyond ASCII, as `pickWide` says.
+ */
+function pickOperator(units, t, limit, at, sc, u, newline) {
+    //@ type limit nat
+    //@ type at nat
+    //@ type newline nat
+    //@ ensures \result === pickOperator(units, t, limit, at, sc, u, newline)
+    const p0 = { rule: R_ANY, end: at };
+    if (u === "~")
+        return better(token(units, limit, token(units, limit, p0, at, R_CODE, "~"), at, R_CODE, "~>"), R_OPERATOR, sc.sym1);
+    if (u === "-")
+        return better(token(units, limit, token(units, limit, p0, at, R_CODE, "-"), at, R_CODE, "->"), R_OPERATOR, sc.sym1);
+    if (u === "\\")
+        return token(units, limit, p0, at, R_CODE, "\\/");
+    if (u === "$")
+        return better(token(units, limit, token(units, limit, p0, at, R_CODE, "$:"), at, R_CODE, "$"), R_OPERATOR, sc.sym1);
+    if (u === "?")
+        return better(token(units, limit, token(units, limit, p0, at, R_CODE, "?."), at, R_CODE, "?"), R_OPERATOR, sc.sym1);
+    if (u === "{")
+        return token(units, limit, token(units, limit, token(units, limit, token(units, limit, p0, at, R_CODE, "{:pattern"), at, R_CODE, "{:well-founded"), at, R_CODE, "{|"), at, R_CODE, "{");
+    if (u === ":")
+        return token(units, limit, token(units, limit, token(units, limit, p0, at, R_CODE, ":"), at, R_CODE, "::"), at, R_CODE, ":=");
+    if (u === "=")
+        return better(token(units, limit, token(units, limit, p0, at, R_CODE, "="), at, R_CODE, "==>"), R_OPERATOR, sc.sym1);
+    if (u === "!")
+        return better(token(units, limit, p0, at, R_CODE, "!{"), R_OPERATOR, sc.sym1);
+    if (u === "[")
+        return token(units, limit, token(units, limit, token(units, limit, token(units, limit, token(units, limit, p0, at, R_CODE, "[@@@"), at, R_CODE, "[@@"), at, R_CODE, "[@"), at, R_CODE, "[|"), at, R_CODE, "[");
+    if (u === "]" || u === ")" || u === "," || u === "}")
+        return token(units, limit, p0, at, R_CODE, u);
+    if (u === "&")
+        return better(token(units, limit, p0, at, R_CODE, "&"), R_OPERATOR, sc.sym1);
+    if (u === "@" || u === "^" || u === "+")
+        return better(p0, R_OPERATOR, sc.sym1);
+    if (u === "*")
+        return better(better(p0, R_OPERATOR, at < lit(units, limit, at, "**") ? sc.sym2 : at), R_OPERATOR, sc.sym1);
+    if (u === ">")
+        return better(p0, R_GREATER, sc.sym1);
+    return pickWide(t, limit, at, sc, newline);
+}
+/** F*'s choice of token at `at`, given the runs from there: the longest match among its rules, a tie going to the earlier rule. */
+function choose(units, t, limit, at, sc) {
+    //@ type limit nat
+    //@ type at nat
+    //@ ensures \result === choose(units, t, limit, at, sc)
+    const u = unitIn(units, limit, at);
+    const newline = newlineEnd(units, t, limit, at);
+    if (flagIn(t.white, limit, at))
+        return { rule: R_WHITE, end: sc.white };
+    if (breakIn(t, limit, at))
+        return { rule: R_WHITE, end: newline };
+    if (u === "%")
+        return pickPercent(units, limit, at, sc);
+    if (u === "`")
+        return pickBacktick(units, limit, at, sc);
+    if (u === "#")
+        return pickHash(units, limit, at, sc);
+    if (isDigitU(u))
+        return { rule: R_CODE, end: sc.number };
+    if (flagIn(t.identStart, limit, at) || flagIn(t.ctorStart, limit, at))
+        return pickWord(units, t, limit, at, sc);
+    if (u === ";" || u === "(" || u === "/" || u === "\"" || u === "<" || u === "|" || u === ".")
+        return pickPunctuation(units, limit, at, sc, u);
+    return pickOperator(units, t, limit, at, sc, u, newline);
+}
+/**
+ * The mark a token of kind `rule` starts with: `p` for a pragma that sets options (`isOption`), `c` for a fixed token or
+ * a literal, `i` a name, `n` a capitalized name, `b` a double-backtick name, `e` another early token, `k` a block's
+ * fence, `l` a `#lang-` line, `w` a keyword with operator characters after it, `g` an operator after `>`, `o` another
+ * operator, and `a` a character no rule takes.
+ */
+function tokenLetter(rule, isOption) {
+    //@ ensures \result === tokenLetter(rule, isOption)
+    if (rule === R_EARLY)
+        return isOption ? "p" : "e";
+    if (rule === R_CODE)
+        return "c";
+    if (rule === R_IDENT)
+        return "i";
+    if (rule === R_NAME)
+        return "n";
+    if (rule === R_BACKTICK)
+        return "b";
+    if (rule === R_BLOCK)
+        return "k";
+    if (rule === R_LANG)
+        return "l";
+    if (rule === R_KEYWORD)
+        return "w";
+    if (rule === R_GREATER)
+        return "g";
+    if (rule === R_OPERATOR)
+        return "o";
+    return "a";
+}
+/** Whether the early token `[at, end)` is a pragma that sets options, whose string F* reads as them. */
+function isOptionPragma(units, limit, at, end) {
+    //@ type limit nat
+    //@ type at nat
+    //@ type end nat
+    //@ ensures \result === isOptionPragma(units, limit, at, end)
+    return end === lit(units, limit, at, "#set-options") || end === lit(units, limit, at, "#reset-options") || end === lit(units, limit, at, "#push-options");
+}
+/** The step a token, ending at `end` (past `at`), takes when F* reads it as code or white space, from its kind `rule`. */
+function tokenStep(units, limit, at, end, rule, pending, body) {
+    //@ type limit nat
+    //@ type at nat
+    //@ type end nat
+    //@ type body nat
+    //@ ensures \result === tokenStep(units, limit, at, end, rule, pending, body)
+    if (rule === R_WHITE || rule === R_IN_FSTAR)
+        return { next: end, limit: limit, pending: pending, part: fillRule(" ", at, end) };
+    if (rule === R_STRING) {
+        const closed = body < limit;
+        return { next: closed ? body + 1 : body, limit: limit, pending: false, part: (pending ? "v" : "s") + fillRule("*", end, body) + (closed ? "-" : "") };
+    }
+    const option = rule === R_EARLY && isOptionPragma(units, limit, at, end);
+    return { next: end, limit: limit, pending: option, part: tokenLetter(rule, option) + fillRule("-", at + 1, end) };
+}
+/**
+ * A rule: the step from `at`, reading up to `limit`, with `pending` saying whether a pragma that sets options waits for
+ * its string. At a fenced block's close (`at` at `limit`, before the end), it is the close; otherwise F*'s token there.
+ * A comment, a line comment, and an operator cut at a `//`, are blanked to their end. A ``` block's fence makes `limit`
+ * its close, so its body is read as a text of its own; a string is marked to its closing quote, its body blanked.
+ */
+function stepRule(units, t, at, limit, pending) {
+    //@ type at nat
+    //@ type limit nat
+    //@ ensures \result === stepRule(units, t, at, limit, pending)
+    if (at >= limit)
+        return { next: at + 3, limit: units.length, pending: false, part: "k--" };
+    const pick = choose(units, t, limit, at, scansRule(units, t, limit, at));
+    const tokenEnd = pick.end > at ? pick.end : nextIn(t, limit, at);
+    if (pick.rule === R_COMMENT) {
+        const close = commentRule(units, t, limit, tokenEnd, 1);
+        return { next: close, limit: limit, pending: pending, part: fillRule("#", at, close) };
+    }
+    const stop = pick.rule === R_OPERATOR || pick.rule === R_KEYWORD ? cutRule(units, at, tokenEnd) : pick.rule === R_GREATER ? cutRule(units, at + 1, tokenEnd) : tokenEnd;
+    if (pick.rule === R_LINE_COMMENT || at === stop) {
+        const line = at < runRule(units, t, limit, at, K_LINE) ? runRule(units, t, limit, at, K_LINE) : at + 1;
+        return { next: line, limit: limit, pending: pending, part: fillRule("#", at, line) };
+    }
+    if (pick.rule === R_BLOCK)
+        return { next: tokenEnd, limit: closeRule(units, tokenEnd), pending: false, part: "k" + fillRule("-", at + 1, tokenEnd) };
+    return tokenStep(units, limit, at, stop, pick.rule, pending, pick.rule === R_STRING ? bodyRule(units, t, limit, tokenEnd) : tokenEnd);
+}
+/** `tokenStep`, with a string's body read with the loop and the marks filled with it. */
+function tokenSteps(units, t, limit, at, stop, rule, pending, end) {
+    //@ type limit nat
+    //@ type at nat
+    //@ type stop nat
+    //@ type end nat
+    //@ ensures \result === tokenStep(units, limit, at, stop, rule, pending, rule === R_STRING ? bodyRule(units, t, limit, end) : end)
+    if (rule === R_WHITE || rule === R_IN_FSTAR)
+        return { next: stop, limit: limit, pending: pending, part: fill(" ", at, stop) };
+    if (rule === R_STRING) {
+        const body = bodyEnd(units, t, limit, end);
+        const closed = limit > body;
+        return { next: closed ? body + 1 : body, limit: limit, pending: false, part: (pending ? "v" : "s") + fill("*", stop, body) + (closed ? "-" : "") };
+    }
+    const option = rule === R_EARLY && isOptionPragma(units, limit, at, stop);
+    return { next: stop, limit: limit, pending: option, part: tokenLetter(rule, option) + fill("-", at + 1, stop) };
+}
+/** The step from `at`, as `stepRule` says. */
+function step(units, t, at, limit, pending) {
+    //@ type at nat
+    //@ type limit nat
+    // The step rule blanks a comment to its close, nested ones included, and a string's body to its closing quote, and marks any other token F* reads as code
+    //@ ensures \result === stepRule(units, t, at, limit, pending)
+    if (at >= limit)
+        return { next: at + 3, limit: units.length, pending: false, part: "k--" };
+    const pick = choose(units, t, limit, at, scans(units, t, limit, at));
+    const tokenEnd = pick.end > at ? pick.end : nextIn(t, limit, at);
+    if (pick.rule === R_COMMENT) {
+        const close = commentEnd(units, t, limit, tokenEnd);
+        return { next: close, limit: limit, pending: pending, part: fill("#", at, close) };
+    }
+    let stop = tokenEnd;
+    if (pick.rule === R_OPERATOR || pick.rule === R_KEYWORD) {
+        stop = cut(units, at, tokenEnd);
+    }
+    else if (pick.rule === R_GREATER) {
+        stop = cut(units, at + 1, tokenEnd);
+    }
+    if (pick.rule === R_LINE_COMMENT || at === stop) {
+        const lineEnd = run(units, t, limit, at, K_LINE);
+        const line = at < lineEnd ? lineEnd : at + 1;
+        return { next: line, limit: limit, pending: pending, part: fill("#", at, line) };
+    }
+    if (pick.rule === R_BLOCK)
+        return { next: tokenEnd, limit: closeFrom(units, tokenEnd), pending: false, part: "k" + fill("-", at + 1, tokenEnd) };
+    return tokenSteps(units, t, limit, at, stop, pick.rule, pending, tokenEnd);
+}
+/** A rule: the marks of `units` from `at` on, as the steps from there read them (see `fstarMarks`). */
+function marksFrom(units, t, at, limit, pending) {
+    //@ type at nat
+    //@ type limit nat
+    //@ ensures \result === marksFrom(units, t, at, limit, pending)
+    //@ decreases units.length - at
+    if (at >= units.length)
+        return "";
+    if (at >= stepRule(units, t, at, limit, pending).next)
+        return "";
+    return stepRule(units, t, at, limit, pending).part
+        + marksFrom(units, t, stepRule(units, t, at, limit, pending).next, stepRule(units, t, at, limit, pending).limit, stepRule(units, t, at, limit, pending).pending);
+}
+/**
+ * The marks of `units`, one for each unit, as F*'s lexer reads them from the start: a space for white space and for the
+ * `// IN F*:` F* reads as white space, `#` for a comment's unit, `*` for a string body's, a letter for the first unit of
+ * each token F* reads as code (`p` a pragma that sets options and `v` its string; see `tokenLetter` for the others), and
+ * `-` for each of a token's other units.
+ */
+function fstarMarks(units, t) {
+    // The F* lexer rule marks the text a token at a time from its start, taking F*'s longest match each time, as the recursive reader does
+    //@ ensures \result === marksFrom(units, t, 0, units.length, false)
+    let marks = "";
+    let at = 0;
+    let limit = units.length;
+    let pending = false;
+    while (at < units.length) {
+        //@ invariant marks + marksFrom(units, t, at, limit, pending) === marksFrom(units, t, 0, units.length, false)
+        //@ decreases units.length - at
+        const next = step(units, t, at, limit, pending);
+        marks = marks + next.part;
+        at = next.next;
+        limit = next.limit;
+        pending = next.pending;
+    }
+    return marks;
+}
+// The examples: the marks of short texts, with the tables fstar-lexer.ts reads for them, each proved from `fstarMarks`'s
+// contract alone (fstar-lexer-rules.proof.lean) and each run in Node by fstar-lexer-rules.test.ts, whose refuted
+// examples claim a wrong answer from each and must not prove.
+// pdd_spot: a comment nested in another closes only where the outer one closes, and the name after it is code.
+//@ ensures \result === "########i"
+function spotNestedCommentMarks() {
+    return fstarMarks("(*(**)*)x", { identStart: "000000001", identChar: "000000001", ctorStart: "000000000", white: "000000000", lineBreak: "000000000", math: "000000000", quant: "000000000", wide: "000000000" });
+}
+// pdd_spot: a `(*` inside a string opens no comment: the string's quotes are a token, its body is blanked, and the name after it is code.
+//@ ensures \result === "s***-i"
+function spotStringHidesComment() {
+    return fstarMarks("\"a(*\"x", { identStart: "010001", identChar: "010001", ctorStart: "000000", white: "000000", lineBreak: "000000", math: "000000", quant: "000000", wide: "000000" });
+}
+// pdd_spot: a line comment is blanked up to its line feed, which stays as white space, and the next line is code again.
+//@ ensures \result === "i### i"
+function spotLineCommentKeepsLineFeed() {
+    return fstarMarks("x//a\ny", { identStart: "100101", identChar: "100101", ctorStart: "000000", white: "000000", lineBreak: "000010", math: "000000", quant: "000000", wide: "000000" });
+}
+// pdd_spot: `.(*` is the operator `.(` and then `*`, as F* takes the longest token first, so no comment starts there.
+//@ ensures \result === "ic-oi"
+function spotDotParenIsNoComment() {
+    return fstarMarks("x.(*y", { identStart: "10001", identChar: "10001", ctorStart: "00000", white: "00000", lineBreak: "00000", math: "00000", quant: "00000", wide: "00000" });
+}
+// pdd_spot: a comment F* never closes runs to the end of the text.
+//@ ensures \result === "i ###########"
+function spotUnclosedCommentToEnd() {
+    return fstarMarks("x (* unclosed", { identStart: "1000011111111", identChar: "1000011111111", ctorStart: "0000000000000", white: "0100100000000", lineBreak: "0000000000000", math: "0000000000000", quant: "0000000000000", wide: "0000000000000" });
+}
+// pdd_spot: a binary number's digits are 0 and 1 alone, so an & after 0b is a token of its own.
+//@ ensures \result === "c-c"
+function spotBinaryDigitsOnly() {
+    return fstarMarks("0b&", { identStart: "010", identChar: "110", ctorStart: "000", white: "000", lineBreak: "000", math: "000", quant: "000", wide: "000" });
+}
+// pdd_spot: a character literal holds a \u escape of four hex digits, and a B after it is part of it.
+//@ ensures \result === "c--------"
+function spotUnicodeEscapeChar() {
+    return fstarMarks("'\\u00e9'B", { identStart: "101001010", identChar: "101111111", ctorStart: "000000001", white: "000000000", lineBreak: "000000000", math: "000000000", quant: "000000000", wide: "000000000" });
+}
+// pdd_spot: a \u with a character other than a hex digit among its four is no escape, so no character literal starts at its quote.
+//@ ensures \result === "iai-----"
+function spotBrokenUnicodeEscapeNoChar() {
+    return fstarMarks("'\\u12z4'", { identStart: "10100101", identChar: "10111111", ctorStart: "00000000", white: "00000000", lineBreak: "00000000", math: "00000000", quant: "00000000", wide: "00000000" });
+}
+return { fstarMarks, spotNestedCommentMarks, spotStringHidesComment, spotLineCommentKeepsLineFeed, spotDotParenIsNoComment, spotUnclosedCommentToEnd, spotBinaryDigitsOnly, spotUnicodeEscapeChar, spotBrokenUnicodeEscapeNoChar };
+})();
+
 // backends/fstar-kit/fstar-scan-rules.ts
 const module_backends_fstar_kit_fstar_scan_rules = (() => {
 /**
@@ -6656,7 +8669,9 @@ const module_backends_fstar_kit_fstar_lexer = (() => {
  */
 /**
  * The F* source scan's lexer: which text of an F* or Pulse file F* reads as code, as F*'s tokens, the text with what
- * F* doesn't read as code blanked, and the option pragmas. report.ts's scan marks what fstar-scan-rules.ts's rules pick
+ * F* doesn't read as code blanked, and the option pragmas. fstar-lexer-rules.ts, which LemmaScript proves, decides all of
+ * it from the text's units and the Unicode tables this file reads (`fstarMarks`); this file reads the tables, turns the
+ * marks back into the blanked text, the tokens and the pragmas, and reads a pragma's string as F* does. report.ts's scan marks what fstar-scan-rules.ts's rules pick
  * out of them. The lexer is a port of F*'s own lexer at the pinned commits (FStarC.Parser.Lexer, which Pulse's grammar
  * lexes fenced blocks and `#lang-` sections with too): at each token it takes the longest match among F*'s rules, a tie
  * going to the earlier rule, so every token ends where F*'s ends. A comment or a string starts only where F* starts one: never inside a longer token (`.(*` is `.(` and `*`,
@@ -6664,6 +8679,7 @@ const module_backends_fstar_kit_fstar_lexer = (() => {
  * a character literal). The scan blanks every comment and string body and keeps every line feed, so each mark lands on
  * the line F* reports.
  */
+const { fstarMarks } = module_backends_fstar_kit_fstar_lexer_rules;
 const { isFieldName } = module_backends_fstar_kit_fstar_scan_rules;
 const { lowercaseLetters, mathSymbols, modifierLetters, otherLetters, spaceSeparators, titlecaseLetters, uppercaseLetters } = module_backends_fstar_kit_fstar_unicode;
 /**
@@ -6737,45 +8753,17 @@ function isAnyWhite(c) {
 function isNewlineChar(c) {
     return c === 10 || c === 13 || c === 0x2028 || c === 0x2029;
 }
-function isOpChar(c) {
-    return c >= 0 && c < 128 && "!$%&*+-.<>=?^|~:@#\\/".includes(String.fromCharCode(c));
-}
-function isSymbolChar(c) {
-    return c >= 0 && c < 128 && "!~?|&=<>$@^+-*/%.:".includes(String.fromCharCode(c));
-}
-/** The fixed tokens F* tries first: splices, quotations, `seq![` and the pragmas. */
-const earlyLiterals = ["%splice", "%splice_t", "`%", "`#", "`@", "seq![", "#show-options", "#set-options", "#reset-options", "#push-options", "#pop-options", "#restart-solver", "#print-effects-graph", "#check", "#eval"];
-/** The pragmas whose string sets options. */
-const optionPragmas = ["#set-options", "#reset-options", "#push-options"];
-/** The keywords F* reads together with the operator characters after them, as in `let!`. */
-const keywordOperators = ["match", "if", "let", "exists", "∃", "forall", "∀", "and", ";"];
-/** F*'s ASCII operator tokens. */
-const operatorTokens = ["~", "-", "/\\", "\\/", "<:", "$:", "<@", "(|", "|)", "#", "u#", "&", "()", "(", ")", ",", "~>", "->", "<--", "<-", "<==>", "==>", ".", "?.", "?", ".[|", ".[", ".(|", ".(", "$", "{:pattern", "{:well-founded", ":", "::", ":=", ";", "=", "%[", "returns$", "!{", "[@@@", "[@@", "[@", "[|", "{|", "[", "|>", "]", "|]", "|}", "{", "|", "}"];
-/** F*'s mixfix operator tokens. */
-const mixfixTokens = [".[]<-", ".()<-", ".(||)<-", ".[||]<-", ".[]", ".()", ".(||)", ".[||]"];
-function matchLit(text, i, literal) {
-    return text.startsWith(literal, i) ? i + literal.length : -1;
-}
 function star(text, i, f) {
     let j = i;
     while (f(codePointAt(text, j)))
         j = nextAt(text, j);
     return j;
 }
-function plus(text, i, f) {
-    return f(codePointAt(text, i)) ? star(text, nextAt(text, i), f) : -1;
-}
 function matchNewline(text, i) {
     const c = codePointAt(text, i);
     if (c === 13 && text.charCodeAt(i + 1) === 10)
         return i + 2;
     return isNewlineChar(c) ? nextAt(text, i) : -1;
-}
-function matchIdent(text, i) {
-    return isIdentStart(codePointAt(text, i)) ? star(text, nextAt(text, i), isIdentChar) : -1;
-}
-function matchConstructor(text, i) {
-    return isConstructorStart(codePointAt(text, i)) ? star(text, nextAt(text, i), isIdentChar) : -1;
 }
 /** Where the escape at `i` ends: `\` and one of `\"'bfntrv0`, `\x` and two hex digits, or `\u` and four; -1 for none. */
 function matchEscape(text, i) {
@@ -6805,224 +8793,6 @@ function unescape(text, i) {
         return parseInt(text.slice(i + 2, i + 4), 16);
     return codePointAt(text, i + 1);
 }
-function matchChar(text, i) {
-    const c = codePointAt(text, i);
-    if (c < 0)
-        return -1;
-    return c !== 92 ? nextAt(text, i) : matchEscape(text, i);
-}
-function matchCharLit(text, i, withB) {
-    if (text.charAt(i) !== "'")
-        return -1;
-    const j = matchChar(text, i + 1);
-    if (j < 0 || text.charAt(j) !== "'")
-        return -1;
-    if (withB)
-        return text.charAt(j + 1) === "B" ? j + 2 : -1;
-    return j + 1;
-}
-function matchInteger(text, i) {
-    return plus(text, i, isDigit);
-}
-function matchXInteger(text, i) {
-    if (text.charAt(i) !== "0")
-        return -1;
-    const c = text.charAt(i + 1);
-    if (c === "x" || c === "X")
-        return plus(text, i + 2, isHex);
-    if (c === "o" || c === "O")
-        return plus(text, i + 2, d => d >= 48 && d <= 55);
-    if (c === "b" || c === "B")
-        return plus(text, i + 2, d => d === 48 || d === 49);
-    return -1;
-}
-function anyIntegerEnds(text, i) {
-    return [matchInteger(text, i), matchXInteger(text, i)].filter(e => e >= 0);
-}
-function matchIntSuffix(text, i, suffix) {
-    return Math.max(-1, ...anyIntegerEnds(text, i).map(e => matchLit(text, e, suffix)));
-}
-function matchIntUSuffix(text, i, suffix) {
-    return Math.max(-1, ...anyIntegerEnds(text, i).map(e => (text.charAt(e) === "u" || text.charAt(e) === "U" ? matchLit(text, e + 1, suffix) : -1)));
-}
-function matchFloatp(text, i) {
-    const j = matchInteger(text, i);
-    return j < 0 || text.charAt(j) !== "." ? -1 : star(text, j + 1, isDigit);
-}
-function skipSign(text, k) {
-    return text.charAt(k) === "+" || text.charAt(k) === "-" ? k + 1 : k;
-}
-function isE(c) {
-    return c === "e" || c === "E";
-}
-function matchFloate(text, i) {
-    const j = matchInteger(text, i);
-    if (j < 0)
-        return -1;
-    const exponent = (k) => (isE(text.charAt(k)) ? matchInteger(text, skipSign(text, k + 1)) : -1);
-    const withDot = text.charAt(j) === "." ? exponent(star(text, j + 1, isDigit)) : -1;
-    return Math.max(exponent(j), withDot);
-}
-function matchReal(text, i) {
-    const j = matchFloatp(text, i);
-    return j >= 0 && text.charAt(j) === "R" ? j + 1 : -1;
-}
-/** A number with identifier characters after it, which F* rejects. */
-function matchBadNumber(text, i) {
-    const xi = matchXInteger(text, i);
-    const xieee = xi >= 0 ? matchLit(text, xi, "LF") : -1;
-    const j = matchInteger(text, i);
-    const floatpMin = j >= 0 && text.charAt(j) === "." ? j + 1 : -1;
-    const exponentMin = (k) => {
-        if (!isE(text.charAt(k)))
-            return -1;
-        const d = skipSign(text, k + 1);
-        return isDigit(text.charCodeAt(d)) ? d + 1 : -1;
-    };
-    const floateMin = j < 0 ? -1 : floatpMin < 0 ? exponentMin(j) : Math.max(exponentMin(j), exponentMin(star(text, floatpMin, isDigit)));
-    const ends = [j, xi, matchFloatp(text, i), matchFloate(text, i), xieee, floatpMin, floateMin];
-    return Math.max(-1, ...ends.map(e => (e < 0 ? -1 : plus(text, e, isIdentChar))));
-}
-/** Where the double-backtick identifier at `i` ends: two backticks, one or more characters other than a line end, a backtick only before such a character, and two backticks. */
-function matchBacktickIdent(text, i) {
-    if (text.charAt(i) !== "`" || text.charAt(i + 1) !== "`")
-        return -1;
-    const ok = (c) => c >= 0 && c !== 96 && !isNewlineChar(c);
-    let j = i + 2;
-    let n = 0;
-    for (;;) {
-        const c = codePointAt(text, j);
-        if (ok(c))
-            j = nextAt(text, j);
-        else if (c === 96 && ok(codePointAt(text, j + 1)))
-            j = nextAt(text, j + 1);
-        else
-            return n > 0 && c === 96 && text.charAt(j + 1) === "`" ? j + 2 : -1;
-        n++;
-    }
-}
-/** Where `[i, e)` stops: at its first `//`, which starts a line comment even inside an operator. */
-function noComment(text, i, e) {
-    for (let j = i; j + 1 < e; j++)
-        if (text.charAt(j) === "/" && text.charAt(j + 1) === "/")
-            return j;
-    return e;
-}
-/** F*'s choice of token at `i`: the longest match among its rules, a tie going to the earlier rule, and where it ends. */
-function select(text, i) {
-    const c = codePointAt(text, i);
-    if (c === 32 || c === 9 || c === 11 || c === 12)
-        return { rule: "white", end: plus(text, i, isAnyWhite) };
-    if (c === 10 || c === 13)
-        return { rule: "white", end: matchNewline(text, i) };
-    let rule = "any";
-    let end = -1;
-    const attempt = (r, e) => {
-        if (e > i && e > end) {
-            rule = r;
-            end = e;
-        }
-    };
-    for (const literal of earlyLiterals)
-        attempt("early", matchLit(text, i, literal));
-    if (c === 96) {
-        const e = matchLit(text, i, "```");
-        if (e >= 0)
-            attempt("block", matchIdent(text, e));
-    }
-    if (c === 35) {
-        const e = matchLit(text, i, "#lang-");
-        if (e >= 0)
-            attempt("lang", matchIdent(text, e));
-    }
-    if (c === 95)
-        for (const literal of ["__SOURCE_FILE__", "__LINE__", "__FILELINE__"])
-            attempt("code", matchLit(text, i, literal));
-    if (c >= 128) {
-        attempt("white", plus(text, i, isAnyWhite));
-        attempt("white", matchNewline(text, i));
-    }
-    if (c === 39) {
-        attempt("code", matchCharLit(text, i, false));
-        attempt("code", matchCharLit(text, i, true));
-    }
-    attempt("code", c === 96 ? i + 1 : -1);
-    for (const literal of keywordOperators) {
-        const e = matchLit(text, i, literal);
-        if (e >= 0)
-            attempt("keywordOperator", plus(text, e, isOpChar));
-    }
-    if (c === 59)
-        attempt("code", matchLit(text, i, ";;"));
-    attempt("ident", matchIdent(text, i));
-    attempt("name", matchConstructor(text, i));
-    if (isDigit(c)) {
-        attempt("code", Math.max(-1, ...anyIntegerEnds(text, i)));
-        attempt("code", Math.max(matchIntUSuffix(text, i, "y"), matchIntSuffix(text, i, "z")));
-        attempt("code", matchIntSuffix(text, i, "y"));
-        for (const suffix of ["s", "l", "L"]) {
-            attempt("code", matchIntUSuffix(text, i, suffix));
-            attempt("code", matchIntSuffix(text, i, suffix));
-        }
-        attempt("code", matchIntSuffix(text, i, "sz"));
-        attempt("code", matchReal(text, i));
-        attempt("code", matchBadNumber(text, i));
-    }
-    if (c === 40)
-        attempt("comment", matchLit(text, i, "(*"));
-    if (c === 47) {
-        attempt("inFStar", matchLit(text, i, "// IN F*:"));
-        attempt("lineComment", matchLit(text, i, "//"));
-    }
-    attempt("string", c === 34 ? i + 1 : -1);
-    if (c === 96)
-        attempt("backtick", matchBacktickIdent(text, i));
-    if (c === 60)
-        attempt("code", matchLit(text, i, "<|"));
-    if (c === 124)
-        attempt("code", matchLit(text, i, "|>"));
-    if (c === 46)
-        attempt("code", matchLit(text, i, ".."));
-    for (const literal of operatorTokens)
-        attempt("code", matchLit(text, i, literal));
-    if (isOpChar(c)) {
-        const after = (e) => (e < 0 ? -1 : star(text, e, isSymbolChar));
-        const oneOf = (chars) => (chars.includes(String.fromCharCode(c)) ? i + 1 : -1);
-        attempt("code", c === 60 ? i + 1 : -1);
-        attempt("greater", c === 62 ? star(text, i + 1, isSymbolChar) : -1);
-        attempt("operator", after(matchLit(text, i, "**")));
-        attempt("operator", after(matchLit(text, i, "|->")));
-        for (const chars of ["!~?", "|", "&", "=<", "$", "@^", "+-", "*/%"])
-            attempt("operator", after(oneOf(chars)));
-    }
-    if (c >= 128)
-        attempt("code", inCategory(c, mathSymbol) ? nextAt(text, i) : -1);
-    for (const literal of mixfixTokens)
-        attempt("code", matchLit(text, i, literal));
-    return { rule, end };
-}
-/** Where the comment whose body starts at `i` ends: comments nest, and one F* never closes ends with the text. */
-function commentEnd(text, i) {
-    let depth = 1;
-    let j = i;
-    while (j < text.length) {
-        if (text.startsWith("(*", j)) {
-            depth++;
-            j += 2;
-        }
-        else if (matchNewline(text, j) >= 0)
-            j = matchNewline(text, j);
-        else if (text.startsWith("*)", j)) {
-            depth--;
-            j += 2;
-            if (depth === 0)
-                return j;
-        }
-        else
-            j = nextAt(text, j);
-    }
-    return j;
-}
 /** The string whose body starts at `i`: where its body ends, whether a quote closes it, and its value with the escapes read. */
 function stringLiteral(text, i) {
     let value = "";
@@ -7050,73 +8820,80 @@ function stringLiteral(text, i) {
         }
     }
 }
-function blank(text) {
-    return text.replace(/[^\n]/g, " ");
+/** The rule each token mark stands for (see `fstarMarks`). */
+const markRules = {
+    a: "any", b: "backtick", c: "code", e: "early", g: "greater", i: "ident", k: "block", l: "lang", n: "name", o: "operator", p: "early", s: "string", v: "string", w: "keywordOperator",
+};
+/**
+ * `text` as fstar-lexer-rules.ts reads it: `units`, each UTF-16 unit that is ASCII as itself and each other as U+007F,
+ * and the tables, each set at a code point's first unit from F*'s Unicode tables (see `Tables`).
+ */
+function unitsOf(text) {
+    const units = [];
+    const columns = [[], [], [], [], [], [], [], []];
+    for (let i = 0; i < text.length;) {
+        const c = codePointAt(text, i);
+        const width = c > 0xffff ? 2 : 1;
+        const flags = [
+            isIdentStart(c),
+            isIdentChar(c),
+            isConstructorStart(c),
+            isAnyWhite(c),
+            false,
+            c >= 128 && inCategory(c, mathSymbol),
+            c === 0x2203 || c === 0x2200,
+            width === 2,
+        ];
+        for (let unit = 0; unit < width; unit++) {
+            const code = text.charCodeAt(i + unit);
+            units.push(code < 128 ? text.charAt(i + unit) : "\u007f");
+            flags.forEach((flag, k) => columns[k].push(k === 4 ? (unit === 0 && c === 13 ? "2" : unit === 0 && isNewlineChar(c) ? "1" : "0") : unit === 0 && flag ? "1" : "0"));
+        }
+        i += width;
+    }
+    const [identStart, identChar, ctorStart, white, lineBreak, math, quant, wide] = columns.map(column => column.join(""));
+    return { units: units.join(""), tables: { identStart: identStart, identChar: identChar, ctorStart: ctorStart, white: white, lineBreak: lineBreak, math: math, quant: quant, wide: wide } };
 }
 /** `text` lexed as F* lexes it from its start: the text with comments and string bodies blanked, the tokens F* reads as code, and its option pragmas. */
 function lex(text) {
+    const { units, tables } = unitsOf(text);
+    const marks = fstarMarks(units, tables);
     let blanked = "";
+    for (let k = 0; k < text.length; k++)
+        blanked += (marks[k] === "#" || marks[k] === "*") && text[k] !== "\n" ? " " : text[k];
     const tokens = [];
-    const pragmas = [];
-    let pending;
-    let i = 0;
-    while (i < text.length) {
-        const { rule, end: matched } = select(text, i);
-        const end = matched > i ? matched : nextAt(text, i);
-        if (rule === "white" || rule === "inFStar") {
-            blanked += text.slice(i, end);
-            i = end;
+    const letters = [];
+    for (let k = 0; k < marks.length;) {
+        const letter = marks[k];
+        if (!(letter in markRules)) {
+            k++;
             continue;
         }
-        if (rule === "comment") {
-            const e = commentEnd(text, end);
-            blanked += blank(text.slice(i, e));
-            i = e;
-            continue;
-        }
-        const truncated = rule === "operator" || rule === "keywordOperator" ? noComment(text, i, end) : rule === "greater" ? noComment(text, i + 1, end) : end;
-        if (rule === "lineComment" || truncated === i) {
-            const e = star(text, i, c => c >= 0 && !isNewlineChar(c));
-            blanked += blank(text.slice(i, e));
-            i = e;
-            continue;
-        }
-        if (pending !== undefined && rule === "string")
-            pending.options = stringLiteral(text, end).value;
-        pending = undefined;
-        if (rule === "early" && optionPragmas.includes(text.slice(i, end))) {
-            pending = { at: i, options: undefined };
-            pragmas.push(pending);
-        }
-        if (rule === "string") {
-            const literal = stringLiteral(text, end);
-            const e = literal.closed ? literal.body + 1 : literal.body;
-            blanked += `"${blank(text.slice(end, literal.body))}${literal.closed ? "\"" : ""}`;
-            tokens.push({ start: i, end: e, rule });
-            i = e;
-        }
-        else if (rule === "block") {
-            const close = text.indexOf("```", end);
-            const stop = close < 0 ? text.length : close;
-            const inner = lex(text.slice(end, stop));
-            blanked += text.slice(i, end) + inner.blanked + (close < 0 ? "" : "```");
-            tokens.push({ start: i, end, rule });
-            for (const token of inner.tokens)
-                tokens.push({ start: token.start + end, end: token.end + end, rule: token.rule });
-            for (const pragma of inner.pragmas)
-                pragmas.push({ at: pragma.at + end, options: pragma.options });
-            if (close >= 0)
-                tokens.push({ start: close, end: close + 3, rule });
-            i = close < 0 ? stop : close + 3;
-        }
-        else {
-            blanked += text.slice(i, truncated);
-            tokens.push({ start: i, end: truncated, rule });
-            i = truncated;
-        }
+        const inString = letter === "s" || letter === "v";
+        let end = k + 1;
+        while (end < marks.length && (marks[end] === "-" || (inString && marks[end] === "*")))
+            end++;
+        tokens.push({ start: k, end, rule: markRules[letter] });
+        letters.push(letter);
+        k = end;
     }
+    const pragmas = [];
+    tokens.forEach((token, index) => {
+        if (letters[index] !== "p")
+            return;
+        const next = tokens[index + 1];
+        let options;
+        if (next !== undefined && letters[index + 1] === "v") {
+            let body = next.start + 1;
+            while (body < marks.length && marks[body] === "*")
+                body++;
+            options = stringLiteral(text.slice(0, body), next.start + 1).value;
+        }
+        pragmas.push({ at: token.start, options });
+    });
     return { blanked, tokens, pragmas };
 }
+/**
 /**
  * `source` with what F* doesn't read as code blanked: each character of a comment and of a string's body becomes a
  * space, except a line feed, which stays. Everything else, the quotes around strings included, is kept as it is, so
@@ -12157,8 +13934,9 @@ const module_backends_pulse_csharp_trust = (() => {
  *   trust by that source: a plain class derives nothing (doc/translation.md R12.1), wrapping arithmetic is C#'s own
  *   (R22.14), and an unreachable point is a proof obligation (R27.48);
  * - C# the project's Release build compiles otherwise than palcs read it, as `dotnet msbuild` evaluates that build and
- *   the C# compiler reads both (see `markersProgram`), and `[Wrapping]` where that build checks overflow, since it
- *   throws where palcs takes the arithmetic to wrap;
+ *   the C# compiler reads both (see `markersProgram`), a `[Lemma]` that build keeps (no `[Conditional]`, or one on a
+ *   symbol it defines, by the compiler's binding of the attribute, so no alias, target or layout hides it), and `[Wrapping]`
+ *   where that build checks overflow, since it throws where palcs takes the arithmetic to wrap;
  * - a member pal-csharp must verify with no function in a module F* verified cleanly at the C# start palcs's provenance
  *   (`source_range_info.json`) records for it: each method, constructor, operator, property or indexer with a body in
  *   the files given, and each lambda palcs lifts, as the C# compiler reads them (`palcsObligations`), unless
@@ -12191,8 +13969,9 @@ const palcsBin = (home) => join(home, "src", "Pal.Tool", "bin", "Debug", "net10.
  * [Lemma] and reads otherwise there: other tokens, a name bound to another symbol or an expression of another type, or
  * a call ghost in one (PalLang's, a [Spec], a [Lemma], or erased by [Conditional]) and not erased in the other, the C#
  * compiler's own reading of both; a member ghost in one and not the other; a member only the build has; one only palcs's
- * compilation has that isn't ghost or a trust marker; and an error the build has. A ghost member may be absent from the
- * build: what would call it there binds to nothing or to another member, which the bindings compared find.
+ * compilation has that isn't ghost or a trust marker; a [Lemma] the build keeps, with no [Conditional] or one on a symbol
+ * it defines, and any [Lemma] on a local function or a lambda; and an error the build has. A ghost member may be absent
+ * from the build: what would call it there binds to nothing or to another member, which the bindings compared find.
  */
 const markersProgram = `using System.Text.Json;
 using Microsoft.CodeAnalysis;
@@ -12451,8 +14230,12 @@ foreach (var error in build.GetDiagnostics().Where(d => d.Severity == Diagnostic
 bool HasPalAttribute(ISymbol? symbol, params string[] names) => symbol is not null && symbol.GetAttributes().Any(a => a.AttributeClass?.ContainingNamespace?.ToDisplayString() == "PalLang" && names.Contains(a.AttributeClass.Name));
 bool Ghost(ISymbol? symbol) => HasPalAttribute(symbol, "SpecAttribute", "LemmaAttribute");
 var releaseSymbols = new HashSet<string>(options.PreprocessorSymbolNames);
+// The [Conditional] symbols the compiler reads on a method: an attribute named System.Diagnostics.ConditionalAttribute
+// that the compiler takes for the conditional, by its constructor taking one string (Roslyn's
+// AttributeDescription.ConditionalAttribute), whatever assembly declares it; one of that name with another constructor
+// erases nothing.
 List<string> Conditions(ISymbol? symbol) => symbol is IMethodSymbol method
-    ? (method.ReducedFrom ?? method).OriginalDefinition.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute").Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>().ToList()
+    ? (method.ReducedFrom ?? method).OriginalDefinition.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute" && a.AttributeConstructor is { Parameters.Length: 1 } constructor && constructor.Parameters[0].Type.SpecialType == SpecialType.System_String).Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>().ToList()
     : [];
 // Ghost: a [Spec] or a [Lemma], or a method whose every [Conditional] symbol the Release build leaves undefined, so it
 // never runs there; the same rule on both sides, read against the Release build's symbols.
@@ -12559,6 +14342,10 @@ foreach (var (palTree, buildTree) in pairs)
     var buildMembers = buildTree is null ? [] : Members(buildTree, buildModel!);
     foreach (var (key, (node, symbol)) in buildMembers)
     {
+        // A [Lemma], however its attribute is written, runs in the build unless it has a [Conditional] and every one names
+        // a symbol the build leaves undefined, in the project and in its own file: C# keeps a call when any is defined.
+        var lemmaConditions = Conditions(symbol);
+        if (HasPalAttribute(symbol, "LemmaAttribute") && (lemmaConditions.Count == 0 || lemmaConditions.Any(c => releaseSymbols.Contains(c) || Defined(buildTree!, c)))) Print("drift", node.GetLocation(), Named(node, symbol), $"it is a [Lemma] that {buildName} keeps: it has no [Conditional], or one names a symbol that build defines, so calls to it run there");
         if (!palMembers.TryGetValue(key, out var pal)) { Print("drift", node.GetLocation(), Named(node, symbol), $"{buildName} compiles it, and palcs's compilation has no such member"); continue; }
         // A member ghost in one and not the other runs where the proof took it for ghost, or the reverse.
         var (palGhost, builtGhost) = (GhostMember(pal.Symbol, buildTree), GhostMember(symbol, buildTree));
@@ -12568,6 +14355,14 @@ foreach (var (palTree, buildTree) in pairs)
         if (!palTokens.Select(t => t.Text).SequenceEqual(builtTokens.Select(t => t.Text))) Differs(palTokens, builtTokens, Named(pal.Node, pal.Symbol));
         else Bound(pal.Node, palModel, node, buildModel!, Named(pal.Node, pal.Symbol));
     }
+    // A local function or a lambda is no member, so the loop above never reads a [Lemma] on one: the build keeps such a
+    // lemma's calls unless the [Conditional] rule above holds for it too, which the gate doesn't check there.
+    if (buildTree is not null)
+        foreach (var function in buildTree.GetRoot().DescendantNodes().Where(n => n is LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax))
+        {
+            var bound = function is LocalFunctionStatementSyntax local ? buildModel!.GetDeclaredSymbol(local) : buildModel!.GetSymbolInfo(function).Symbol;
+            if (HasPalAttribute(bound, "LemmaAttribute")) Print("drift", function.GetLocation(), bound?.ToDisplayString() ?? function.Kind().ToString(), "it is a [Lemma] on a local function or a lambda, which the gate reads only on a member; make it a member with [Conditional(\\"PAL\\")]");
+        }
     foreach (var (key, (node, symbol)) in palMembers)
     {
         // A ghost member may be absent from the build: what would run it there names nothing, or names another member,
@@ -12651,10 +14446,12 @@ async function releaseBuild(files, root, project) {
  * prints is the source of the account's obligations, and an empty answer would say a file holds nothing to verify. The
  * build reads none of the repository's .NET settings: its own global.json pins the .NET SDK pdd-kit pins, with no
  * roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file
- * above its folder is read. NuGet's configuration still applies, though the program has no package to restore.
+ * above its folder is read. NuGet's configuration still applies, though the program has no package to restore. Its
+ * .csproj names palcs's assemblies by absolute path, from `home` read in the folder pdd-kit runs in, since a relative
+ * one would be read from the program's own folder.
  */
 async function boundMarkers(home, files, cwd, build) {
-    const bin = palcsBin(home);
+    const bin = palcsBin(resolve(home));
     const csproj = [
         "<Project Sdk=\"Microsoft.NET.Sdk\">",
         "  <PropertyGroup>",
@@ -14957,7 +16754,7 @@ function entryAt(text, from, to) {
     }
     let back = to;
     let less = back > from && isSpace(text.slice(back - 1, back));
-    while (less) {
+    while (less && back > from) {
         //@ invariant spacesStart(text, from, to) === spacesStart(text, from, back)
         //@ invariant less === (back > from && isSpace(text.slice(back - 1, back)))
         //@ decreases back
@@ -15243,7 +17040,7 @@ function countAtOrBefore(starts, offset, n) {
     //@ decreases n
     if (n === 0)
         return 0;
-    if (starts[n - 1] <= offset)
+    if (n <= starts.length && starts[n - 1] <= offset)
         return countAtOrBefore(starts, offset, n - 1) + 1;
     return countAtOrBefore(starts, offset, n - 1);
 }
@@ -15265,7 +17062,7 @@ function countStartsUpTo(starts, offset) {
         //@ invariant forall(j: nat, high <= j && j < starts.length ==> starts[j] > offset)
         //@ decreases high - low
         const middle = Math.floor((low + high) / 2);
-        if (starts[middle] <= offset)
+        if (middle < starts.length && starts[middle] <= offset)
             low = middle + 1;
         else
             high = middle;
@@ -15321,11 +17118,11 @@ function aroundOf(starts, ends, differs, furthest, start, end) {
     //@ ensures \result >= 0 ==> \result < starts.length && differs[\result] && starts[\result] <= start && ends[\result] >= end
     //@ ensures \result < 0 ==> forall(j: nat, j < starts.length && differs[j] && starts[j] <= start ==> ends[j] < end)
     const count = countStartsUpTo(starts, start);
-    if (count === 0)
+    if (count <= 0 || count > furthest.length)
         return 0 - 1;
     const best = furthest[count - 1];
     // The key is best - 0, a number by how it is built, for the backend's check of element reads: best comes from a lookup.
-    if (best < 0 || ends[best - 0] < end)
+    if (best < 0 || best >= ends.length || ends[best - 0] < end)
         return 0 - 1;
     return best;
 }
@@ -15336,7 +17133,7 @@ function lengthsBefore(lengths, k) {
     //@ decreases k
     if (k === 0)
         return 0;
-    return lengthsBefore(lengths, k - 1) + lengths[k - 1];
+    return lengthsBefore(lengths, k - 1) + (k <= lengths.length ? lengths[k - 1] : 0);
 }
 /** Where each mark starts in the text with the marks put in: its offset in the text without them, plus the lengths of the marks before it. */
 function markedStarts(ats, lengths) {
@@ -15371,7 +17168,7 @@ function unmarkedAt(ats, lengths, starts, offset) {
     //@ ensures \result.inside === (countAtOrBefore(starts, offset, starts.length) > 0 && offset < starts[countAtOrBefore(starts, offset, starts.length) - 1] + lengths[countAtOrBefore(starts, offset, starts.length) - 1])
     //@ ensures !\result.inside ==> forall(c: nat, c === countAtOrBefore(starts, offset, starts.length) ==> \result.offset === offset - lengthsBefore(lengths, c))
     const count = countStartsUpTo(starts, offset);
-    if (count === 0)
+    if (count <= 0 || count > starts.length)
         return { inside: false, offset: offset };
     const last = count - 1;
     if (offset < starts[last] + lengths[last])
@@ -15477,7 +17274,7 @@ function spotPlaceAround() {
 //@ ensures \result === 0
 function spotEarliestOfEqualEnds() {
     const furthest = furthestDiffering([5, 5], [true, true]);
-    return furthest[1];
+    return furthest.length > 1 ? furthest[1] : 1;
 }
 // pdd_spot: a place around the stretch that doesn't differ is never found.
 //@ ensures \result === 0 - 1
@@ -15883,7 +17680,7 @@ function occursFrom(text, word, p, j) {
 /** A rule: whether `word` occurs whole in `text` at `p`: there, and with no identifier code point just before or just after it. */
 function wholeAt(text, partChars, word, p) {
     //@ type p nat
-    return word.length > 0 && occursFrom(text, word, p, 0) && (p === 0 || !partChars.includes(text[p - 1])) &&
+    return word.length > 0 && p + word.length <= text.length && occursFrom(text, word, p, 0) && (p === 0 || !partChars.includes(text[p - 1])) &&
         (p + word.length >= text.length || !partChars.includes(text.slice(p + word.length, p + word.length + 1)[0]));
 }
 /** A rule: `text` from `p` on with each whole `word` read as `name`, left to right, the first `skip` code points being the rest of one already read. */
@@ -16051,7 +17848,7 @@ function toStandInPoints(text, masked, startChars, partChars, names, index, stan
             const e = partEndAt(text, masked, parts, partChars, i + 1);
             const k = entryAt(index, names, text.slice(i, e));
             // The key is k - 0, a number by how it is built, for the backend's check of element reads: k comes from a lookup.
-            const piece = k < names.length && k < standIns.length ? standIns[k - 0] : text.slice(i, e);
+            const piece = k >= 0 && k < names.length && k < standIns.length ? standIns[k - 0] : text.slice(i, e);
             let j = 0;
             while (j < piece.length) {
                 //@ invariant j <= piece.length
@@ -17352,8 +19149,6 @@ function readVirLog(text) {
         throw new VirLogError("the log doesn't end with the arch_word_bits item Verus writes last, so it may be partial");
     return log;
 }
-/** Whether a path is vstd's, which Verus's own `--no-cheating` exempts and the pinned release provides. */
-const isVstdPath = (path) => path === "vstd" || path.startsWith("vstd::");
 /**
  * The trait impls of `crate.impl_names`, the file `--log impl-names` writes, by their path in `log`, the VIR log of the
  * same run: one line per impl, `<impl>   ###   <trait>   ###   <the trait's type arguments, Self first>   ###   <span>`.
@@ -17434,35 +19229,476 @@ function ghostPaths(log) {
         ghost.delete(friendlyName(path));
     return ghost;
 }
-return { VirLogError, eachVirForm, parseVir, fieldsOf, atomText, parseSpan, readVirPath, rustName, lastRustSegment, parentPath, friendlyName, printNode, pathText, readVirLog, isVstdPath, readImplNames, ghostTraitPaths, ghostPaths };
+return { VirLogError, eachVirForm, parseVir, fieldsOf, atomText, parseSpan, readVirPath, rustName, lastRustSegment, parentPath, friendlyName, printNode, pathText, readVirLog, readImplNames, ghostTraitPaths, ghostPaths };
+})();
+
+// trust-list-rules.ts
+const module_backends_verus_trust_list_rules = (() => {
+/**
+ * The rules the Verus trust list check decides by, on plain values: which items of Verus's log the account reports,
+ * which attributes are trust, the key each reported piece and each line of a trust list is matched by, and the order the
+ * pieces take lines in. trust.ts reads the log and prints the lines; this file only decides, so LemmaScript proves it.
+ */
+/** The crate a path of Verus's log is in: its text before the first `::`, or the whole path when it has none. */
+function crateOf(path) {
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result === (path.indexOf("::") < 0 ? path : path.slice(0, path.indexOf("::")))
+    const cut = path.indexOf("::");
+    return cut < 0 ? path : path.slice(0, cut);
+}
+/** Whether a path is vstd's, which Verus's own `--no-cheating` exempts and the pinned release provides. */
+function isVstdPath(path) {
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (path === "vstd" || path.slice(0, 6) === "vstd::")
+    return path === "vstd" || path.slice(0, 6) === "vstd::";
+}
+/** Whether `name` is a crate of the standard library's or vstd's, whose own items the log holds and nothing here reports. */
+function isToolchainCrate(name) {
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (name === "std" || name === "core" || name === "alloc" || name === "vstd" || name === "verus_builtin" || name === "verus_builtin_macros" || name === "verus_state_machines_macros")
+    return name === "std" || name === "core" || name === "alloc" || name === "vstd" || name === "verus_builtin" || name === "verus_builtin_macros" || name === "verus_state_machines_macros";
+}
+/**
+ * Whether a function of the log is audited, from the module that owns it (`owner`): not vstd's, and in the audited crate when the
+ * account names one (`named`, with its name in `crate`).
+ */
+function functionAudited(owner, crate, named) {
+    // The trust account audits a function only when vstd doesn't own it and, when the account names a crate, the function's own crate is that one
+    //@ ensures \result <==> (!(owner === "vstd" || owner.slice(0, 6) === "vstd::") && (!named || crateOf(owner) === crate))
+    return !isVstdPath(owner) && (!named || crateOf(owner) === crate);
+}
+/** Whether a datatype of the log is audited, from the module that owns it (`owner`): not vstd's or the toolchain's, and in the audited crate when the account names one. */
+function datatypeAudited(owner, crate, named) {
+    // The trust account audits a type only when neither vstd nor the standard library owns it and, when the account names a crate, the type's own crate is that one
+    //@ ensures \result <==> (!(owner === "vstd" || owner.slice(0, 6) === "vstd::") && !isToolchainCrate(crateOf(owner)) && (!named || crateOf(owner) === crate))
+    return !isVstdPath(owner) && !isToolchainCrate(crateOf(owner)) && (!named || crateOf(owner) === crate);
+}
+/**
+ * Whether a function or type the log lists as ignored by Verus is audited: not the toolchain's, not also declared to
+ * Verus (`declared`: the log holds it as a function or a datatype too), and in the audited crate when the account names one.
+ */
+function externalAudited(path, declared, crate, named) {
+    // The trust account audits code Verus ignores only when the standard library and vstd don't own it, Verus doesn't also declare it, and, when the account names a crate, it is in that crate
+    //@ ensures \result <==> (!isToolchainCrate(crateOf(path)) && !declared && (!named || crateOf(path) === crate))
+    return !isToolchainCrate(crateOf(path)) && !declared && (!named || crateOf(path) === crate);
+}
+/** The id of the trust item a `FunctionAttrs` flag adds when Verus prints it true, or "" when the flag isn't trust. */
+function trustFlagId(flag) {
+    // Note: the table itself, so a proof that imports this file can apply it.
+    //@ ensures \result === (flag === "is_external_body" ? "external_body" : flag === "exec_assume_termination" ? "assume_termination" : flag === "exec_allows_no_decreases_clause" ? "exec_allows_no_decreases_clause" : flag === "integer_ring" ? "integer_ring" : flag === "assume_compatibility_with_trait_spec" ? "assume_compatibility_with_trait_spec" : "")
+    if (flag === "is_external_body")
+        return "external_body";
+    if (flag === "exec_assume_termination")
+        return "assume_termination";
+    if (flag === "exec_allows_no_decreases_clause")
+        return "exec_allows_no_decreases_clause";
+    if (flag === "integer_ring")
+        return "integer_ring";
+    if (flag === "assume_compatibility_with_trait_spec")
+        return "assume_compatibility_with_trait_spec";
+    return "";
+}
+/** Whether the trust item a `FunctionAttrs` flag adds is an unproved assumption, which is never a trusted piece: only `assume_termination`'s is. */
+function trustFlagAssumes(flag) {
+    // Note: the table itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> flag === "exec_assume_termination"
+    return flag === "exec_assume_termination";
+}
+/**
+ * Whether a `FunctionAttrs` flag is proof strategy or Verus's modelling of the function, never trust; and
+ * `no_cheating_trusted`, which `#[verus::trusted]` sets to let `--no-cheating` accept the function's assumptions, each of
+ * which the account lists on its own.
+ */
+function isBenignAttribute(flag) {
+    // Note: the table itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (flag === "inline" || flag === "broadcast_forall" || flag === "broadcast_forall_only" || flag === "no_auto_trigger" || flag === "bit_vector" || flag === "atomic" || flag === "is_decrease_by" || flag === "check_recommends" || flag === "nonlinear" || flag === "spinoff_prover" || flag === "memoize" || flag === "print_zero_args" || flag === "print_as_method" || flag === "prophecy_dependent" || flag === "size_of_broadcast_proof" || flag === "is_type_invariant_fn" || flag === "is_unsafe" || flag === "impls_cannot_extend_spec" || flag === "is_async" || flag === "is_drop" || flag === "has_trivial_clone" || flag === "no_cheating_trusted")
+    return flag === "inline" || flag === "broadcast_forall" || flag === "broadcast_forall_only" || flag === "no_auto_trigger" || flag === "bit_vector" || flag === "atomic" || flag === "is_decrease_by" || flag === "check_recommends" || flag === "nonlinear" || flag === "spinoff_prover" || flag === "memoize" || flag === "print_zero_args" || flag === "print_as_method" || flag === "prophecy_dependent" || flag === "size_of_broadcast_proof" || flag === "is_type_invariant_fn" || flag === "is_unsafe" || flag === "impls_cannot_extend_spec" || flag === "is_async" || flag === "is_drop" || flag === "has_trivial_clone" || flag === "no_cheating_trusted";
+}
+/** Whether a `FunctionAttrs` field isn't a flag: a function or a set of places, a number, or none. */
+function isStructuralAttribute(flag) {
+    // Note: the table itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (flag === "auto_ext_equal" || flag === "autospec" || flag === "rlimit")
+    return flag === "auto_ext_equal" || flag === "autospec" || flag === "rlimit";
+}
+/** Whether `c` is one character a regular expression's `\w` matches: an ASCII letter or digit, or `_`. */
+function isWordChar(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && (c >= "A" && c <= "Z" || c >= "a" && c <= "z" || c >= "0" && c <= "9" || c === "_"))
+    return c.length === 1 && (c >= "A" && c <= "Z" || c >= "a" && c <= "z" || c >= "0" && c <= "9" || c === "_");
+}
+/**
+ * Whether a function is a spec function with no body Verus may read (`uninterp spec fn`, or `external_body` on a spec
+ * fn), from its `mode` and its `:item_kind` form as the log prints them: it states nothing, so it assumes nothing.
+ */
+function bodylessSpec(mode, itemKind) {
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (mode === "Spec" && itemKind.slice(0, 18) === "(ItemKind Function" && (itemKind.length === 18 || !isWordChar(itemKind.slice(18, 19))))
+    return mode === "Spec" && itemKind.slice(0, 18) === "(ItemKind Function" && (itemKind.length === 18 || !isWordChar(itemKind.slice(18, 19)));
+}
+/**
+ * What a `FunctionAttrs` field `flag`, which Verus printed as `value`, adds to the account: its trust item's id,
+ * `unknown-attribute` for one this audit can't judge, or "" for nothing. `bodyless` is {@link bodylessSpec} of the function.
+ */
+function attributeItem(flag, value, bodyless) {
+    // The trust account adds an item for every attribute Verus prints true that isn't proof strategy, and for every value it doesn't know, so no attribute is passed over unread
+    //@ ensures \result === "" <==> (value === "false" || (value === "true" ? isBenignAttribute(flag) || (flag === "is_external_body" && bodyless) : isStructuralAttribute(flag) || isBenignAttribute(flag) || trustFlagId(flag) !== ""))
+    //@ ensures value === "true" && trustFlagId(flag) !== "" && !(flag === "is_external_body" && bodyless) ==> \result === trustFlagId(flag)
+    //@ ensures \result !== "" && \result !== trustFlagId(flag) ==> \result === "unknown-attribute"
+    if (value !== "true") {
+        if (value === "false" || isStructuralAttribute(flag) || isBenignAttribute(flag) || trustFlagId(flag) !== "")
+            return "";
+        return "unknown-attribute";
+    }
+    if (flag === "is_external_body" && bodyless)
+        return "";
+    if (trustFlagId(flag) !== "")
+        return trustFlagId(flag);
+    if (isBenignAttribute(flag))
+        return "";
+    return "unknown-attribute";
+}
+/** The key a reported piece is matched by, its id and its Rust name with one space between; and, with its path in place of the name, the piece's identity. */
+function itemKey(id, name) {
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result === id + " " + name
+    return id + " " + name;
+}
+/**
+ * Whether `c` is one character a regular expression's `\s` matches, the white space and line ends JavaScript's trim
+ * takes off too.
+ */
+function isListSpace(c) {
+    // Note: no contract: the rule is this one expression, which a test compares with \s on every code unit.
+    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Whether `c` ends a comment: one of the line ends a regular expression's `.` doesn't match. */
+function endsComment(c) {
+    // Note: no contract: lsc reads no \u escape in a contract, and a test compares the rule with `.` on every code unit.
+    return c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
+}
+/**
+ * The key `line` names, read from its character `i` on, when `inComment` says a comment is open, `commentDone` says one
+ * has ended (a line has one comment: the first `#` to the next line end), `gap` says white space came since the last word
+ * and `key` holds the words so far: the words left once the comment is taken off, joined by single spaces.
+ */
+//@ pure
+function keyFrom(line, i, inComment, commentDone, gap, key) {
+    //@ type i nat
+    //@ decreases line.length - i
+    if (i >= line.length)
+        return key;
+    const c = line.slice(i, i + 1);
+    if (inComment) {
+        if (endsComment(c))
+            return keyFrom(line, i + 1, false, true, true, key);
+        return keyFrom(line, i + 1, true, commentDone, gap, key);
+    }
+    if (c === "#" && !commentDone)
+        return keyFrom(line, i + 1, true, commentDone, gap, key);
+    if (isListSpace(c))
+        return keyFrom(line, i + 1, false, commentDone, true, key);
+    if (gap && key.length > 0)
+        return keyFrom(line, i + 1, false, commentDone, false, key + " " + c);
+    return keyFrom(line, i + 1, false, commentDone, false, key + c);
+}
+/** The key a line of a trust list names: its words, without its comment, joined by single spaces, or "" for a line that names nothing. */
+function lineKey(line) {
+    //@ type i nat
+    // A trust list line names the words left once its comment is taken off, joined by single spaces, so spacing and comments never change which piece it names
+    //@ ensures \result === keyFrom(line, 0, false, false, false, "")
+    let key = "";
+    let gap = false;
+    let inComment = false;
+    let commentDone = false;
+    let i = 0;
+    while (i < line.length) {
+        //@ invariant i <= line.length
+        //@ invariant keyFrom(line, i, inComment, commentDone, gap, key) === keyFrom(line, 0, false, false, false, "")
+        //@ decreases line.length - i
+        const c = line.slice(i, i + 1);
+        if (inComment) {
+            if (endsComment(c)) {
+                inComment = false;
+                commentDone = true;
+                gap = true;
+            }
+        }
+        else if (c === "#" && !commentDone) {
+            inComment = true;
+        }
+        else if (isListSpace(c)) {
+            gap = true;
+        }
+        else {
+            key = gap && key.length > 0 ? key + " " + c : key + c;
+            gap = false;
+        }
+        i = i + 1;
+    }
+    return key;
+}
+/**
+ * The pieces of `items` in the order they take lines of the list: each trusted piece, then each piece of code Verus
+ * ignores, in the account's order and each identity once. An assumption is never a piece.
+ */
+function piecesInOrder(items) {
+    //@ type i nat
+    //@ type j nat
+    // Every reported piece other than an assumption is offered to the list once, and every trusted piece is offered before any code Verus ignores, so trusted pieces take lines first
+    //@ ensures forall(a: nat, forall(b: nat, a < b && b < \result.length && \result[a].ignored ==> \result[b].ignored))
+    //@ ensures forall(a: nat, forall(b: nat, a < b && b < \result.length ==> \result[a].identity !== \result[b].identity))
+    //@ ensures forall(m: nat, m < items.length && !items[m].assumption ==> exists(p: nat, p < \result.length && \result[p].identity === items[m].id + " " + items[m].path))
+    //@ ensures forall(m: nat, m < items.length && !items[m].assumption && !items[m].ignored ==> exists(p: nat, p < \result.length && \result[p].identity === items[m].id + " " + items[m].path && !\result[p].ignored))
+    //@ ensures forall(p: nat, p < \result.length ==> exists(m: nat, m < items.length && !items[m].assumption && \result[p].identity === items[m].id + " " + items[m].path && \result[p].key === items[m].id + " " + items[m].name && \result[p].ignored === items[m].ignored))
+    // Within the trusted pieces and within the code Verus ignores, each piece is offered in the order the account first reports it, and keyed by that first report
+    //@ ensures forall(a: nat, forall(b: nat, a < b && b < \result.length && \result[a].ignored === \result[b].ignored ==> forall(n: nat, n < items.length && !items[n].assumption && items[n].id + " " + items[n].path === \result[b].identity && items[n].ignored === \result[b].ignored ==> exists(m: nat, m < n && !items[m].assumption && items[m].id + " " + items[m].path === \result[a].identity && items[m].ignored === \result[a].ignored))))
+    //@ ensures forall(p: nat, p < \result.length ==> exists(m: nat, m < items.length && !items[m].assumption && items[m].id + " " + items[m].path === \result[p].identity && items[m].ignored === \result[p].ignored && \result[p].key === items[m].id + " " + items[m].name && forall(n: nat, n < m ==> !(!items[n].assumption && items[n].id + " " + items[n].path === \result[p].identity && items[n].ignored === \result[p].ignored))))
+    const pieces = [];
+    const seen = new Set();
+    let i = 0;
+    while (i < items.length) {
+        //@ invariant i <= items.length
+        //@ invariant forall(p: nat, p < pieces.length ==> !pieces[p].ignored)
+        //@ invariant forall(a: nat, forall(b: nat, a < b && b < pieces.length ==> pieces[a].identity !== pieces[b].identity))
+        //@ invariant forall(m: nat, m < i && !items[m].assumption && !items[m].ignored ==> exists(p: nat, p < pieces.length && pieces[p].identity === items[m].id + " " + items[m].path))
+        //@ invariant forall(p: nat, p < pieces.length ==> exists(m: nat, m < i && !items[m].assumption && items[m].id + " " + items[m].path === pieces[p].identity && items[m].ignored === pieces[p].ignored && pieces[p].key === items[m].id + " " + items[m].name && forall(n: nat, n < m ==> !(!items[n].assumption && items[n].id + " " + items[n].path === pieces[p].identity && items[n].ignored === pieces[p].ignored))))
+        //@ invariant forall(a: nat, forall(b: nat, a < b && b < pieces.length ==> forall(n: nat, n < items.length && !items[n].assumption && items[n].id + " " + items[n].path === pieces[b].identity && items[n].ignored === pieces[b].ignored ==> exists(m: nat, m < n && !items[m].assumption && items[m].id + " " + items[m].path === pieces[a].identity && items[m].ignored === pieces[a].ignored))))
+        //@ invariant forall(x: string, seen.has(x) <==> exists(p: nat, p < pieces.length && pieces[p].identity === x))
+        //@ decreases items.length - i
+        const item = items[i];
+        const identity = itemKey(item.id, item.path);
+        if (!item.assumption && !item.ignored && !seen.has(identity)) {
+            pieces.push({ key: itemKey(item.id, item.name), identity: identity, ignored: false });
+            seen.add(identity);
+        }
+        i = i + 1;
+    }
+    let j = 0;
+    while (j < items.length) {
+        //@ invariant j <= items.length
+        //@ invariant forall(a: nat, forall(b: nat, a < b && b < pieces.length && pieces[a].ignored ==> pieces[b].ignored))
+        //@ invariant forall(a: nat, forall(b: nat, a < b && b < pieces.length ==> pieces[a].identity !== pieces[b].identity))
+        //@ invariant forall(m: nat, m < items.length && !items[m].assumption && !items[m].ignored ==> exists(p: nat, p < pieces.length && pieces[p].identity === items[m].id + " " + items[m].path && !pieces[p].ignored))
+        //@ invariant forall(m: nat, m < j && !items[m].assumption ==> exists(p: nat, p < pieces.length && pieces[p].identity === items[m].id + " " + items[m].path))
+        //@ invariant forall(p: nat, p < pieces.length ==> exists(m: nat, m < items.length && (!pieces[p].ignored || m < j) && !items[m].assumption && items[m].id + " " + items[m].path === pieces[p].identity && items[m].ignored === pieces[p].ignored && pieces[p].key === items[m].id + " " + items[m].name && forall(n: nat, n < m ==> !(!items[n].assumption && items[n].id + " " + items[n].path === pieces[p].identity && items[n].ignored === pieces[p].ignored))))
+        //@ invariant forall(a: nat, forall(b: nat, a < b && b < pieces.length && pieces[a].ignored === pieces[b].ignored ==> forall(n: nat, n < items.length && !items[n].assumption && items[n].id + " " + items[n].path === pieces[b].identity && items[n].ignored === pieces[b].ignored ==> exists(m: nat, m < n && !items[m].assumption && items[m].id + " " + items[m].path === pieces[a].identity && items[m].ignored === pieces[a].ignored))))
+        //@ invariant forall(x: string, seen.has(x) <==> exists(p: nat, p < pieces.length && pieces[p].identity === x))
+        //@ decreases items.length - j
+        const later = items[j];
+        const laterIdentity = itemKey(later.id, later.path);
+        if (!later.assumption && later.ignored && !seen.has(laterIdentity)) {
+            pieces.push({ key: itemKey(later.id, later.name), identity: laterIdentity, ignored: true });
+            seen.add(laterIdentity);
+        }
+        j = j + 1;
+    }
+    return pieces;
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by trust-list-rules.test.ts.
+// They sit here, beside the reader their contracts name: lsc 0.6.6 writes an imported function's contract into a test
+// module with that reader unqualified and without its module, so a spot in trust-list-rules.test.ts can't build.
+// pdd_spot: a line with one space between the id and the name names that piece.
+//@ ensures \result === "external_body app::io::read_input"
+function spotLinePlain() {
+    return lineKey("external_body app::io::read_input");
+}
+// pdd_spot: spaces and tabs around and between the words don't change the piece a line names.
+//@ ensures \result === "external_body app::io::read_input"
+function spotLineSpacing() {
+    return lineKey("  external_body \t  app::io::read_input  ");
+}
+// pdd_spot: a comment after the words is no part of the piece a line names.
+//@ ensures \result === "external_body app::io::read_input"
+function spotLineComment() {
+    return lineKey("external_body app::io::read_input  # stated in the plan");
+}
+// pdd_spot: a carriage return at the end of a line, as a file with Windows line ends has, is no part of the piece.
+//@ ensures \result === "external_body app::io::read_input"
+function spotLineCarriageReturn() {
+    return lineKey("external_body app::io::read_input\r");
+}
+// pdd_spot: a line that is only a comment names nothing.
+//@ ensures \result === ""
+function spotLineOnlyComment() {
+    return lineKey("# the trusted pieces the plan states");
+}
+// pdd_spot: a line of only white space names nothing.
+//@ ensures \result === ""
+function spotLineBlank() {
+    return lineKey(" \t ");
+}
+// pdd_spot: a comment ends at a carriage return, and a hash after it is part of the words.
+//@ ensures \result === "x #z"
+function spotCommentEndsAtCarriageReturn() {
+    return lineKey("x # y\r#z");
+}
+// pdd_spot: an external_body flag Verus prints true adds its trusted piece.
+//@ ensures \result === "external_body"
+function spotExternalBody() {
+    return attributeItem("is_external_body", "true", false);
+}
+// pdd_spot: assume_termination's flag adds an item that is an assumption.
+//@ ensures \result === "assume_termination"
+function spotAssumeTermination() {
+    return attributeItem("exec_assume_termination", "true", false);
+}
+// pdd_spot: external_body on a spec function with no body Verus may read adds nothing.
+//@ ensures \result === ""
+function spotBodylessSpec() {
+    return attributeItem("is_external_body", "true", bodylessSpec("Spec", "(ItemKind Function)"));
+}
+// pdd_spot: a flag this audit doesn't know, printed true, adds an unknown-attribute item.
+//@ ensures \result === "unknown-attribute"
+function spotUnknownFlag() {
+    return attributeItem("is_new_kind_of_trust", "true", false);
+}
+// pdd_spot: a field this audit doesn't know, printed with a value other than true or false, adds an unknown-attribute item.
+//@ ensures \result === "unknown-attribute"
+function spotUnknownValue() {
+    return attributeItem("new_field", "Some(3)", false);
+}
+// pdd_spot: a structural field printed true is one this audit can't judge.
+//@ ensures \result === "unknown-attribute"
+function spotStructuralTrue() {
+    return attributeItem("rlimit", "true", false);
+}
+// pdd_spot: proof strategy printed true adds nothing.
+//@ ensures \result === ""
+function spotBenignTrue() {
+    return attributeItem("bit_vector", "true", false);
+}
+// pdd_spot: any flag printed false adds nothing.
+//@ ensures \result === ""
+function spotFlagFalse() {
+    return attributeItem("is_new_kind_of_trust", "false", false);
+}
+// pdd_spot: a structural field printed with a value other than true or false adds nothing.
+//@ ensures \result === ""
+function spotStructuralValue() {
+    return attributeItem("rlimit", "Some(10)", false);
+}
+// pdd_spot: a spec function's kind is read by its whole word: a longer kind name isn't a function's.
+//@ ensures \result === false
+function spotKindWholeWord() {
+    return bodylessSpec("Spec", "(ItemKind FunctionLike)");
+}
+// pdd_spot: a function vstd owns isn't audited.
+//@ ensures \result === false
+function spotVstdFunction() {
+    return functionAudited("vstd::seq", "app", true);
+}
+// pdd_spot: a function of another crate isn't audited when the account names its crate.
+//@ ensures \result === false
+function spotOtherCrateFunction() {
+    return functionAudited("dep::io", "app", true);
+}
+// pdd_spot: a function of the named crate is audited.
+//@ ensures \result === true
+function spotOwnFunction() {
+    return functionAudited("app::io", "app", true);
+}
+// pdd_spot: every crate's function is audited when the account names no crate.
+//@ ensures \result === true
+function spotUnnamedCrate() {
+    return functionAudited("dep::io", "", false);
+}
+// pdd_spot: a type the standard library owns isn't audited.
+//@ ensures \result === false
+function spotStdType() {
+    return datatypeAudited("std::net", "app", true);
+}
+// pdd_spot: a type the named crate owns is audited.
+//@ ensures \result === true
+function spotOwnType() {
+    return datatypeAudited("app::net", "app", true);
+}
+// pdd_spot: a type of another crate isn't audited when the account names its crate.
+//@ ensures \result === false
+function spotOtherCrateType() {
+    return datatypeAudited("dep::net", "app", true);
+}
+// pdd_spot: every crate's type is audited when the account names no crate.
+//@ ensures \result === true
+function spotUnnamedCrateType() {
+    return datatypeAudited("dep::net", "", false);
+}
+// pdd_spot: code Verus ignores that the log also declares isn't audited as ignored code.
+//@ ensures \result === false
+function spotDeclaredExternal() {
+    return externalAudited("app::io::read", true, "app", true);
+}
+// pdd_spot: code of the named crate that Verus ignores is audited.
+//@ ensures \result === true
+function spotOwnExternal() {
+    return externalAudited("app::io::read", false, "app", true);
+}
+// pdd_spot: code of the standard library that Verus ignores isn't audited, even when the account names no crate.
+//@ ensures \result === false
+function spotToolchainExternal() {
+    return externalAudited("core::mem", false, "", false);
+}
+// pdd_spot: code of another crate that Verus ignores isn't audited when the account names its crate.
+//@ ensures \result === false
+function spotOtherCrateExternal() {
+    return externalAudited("dep::io::read", false, "app", true);
+}
+// pdd_spot: code of every crate that Verus ignores is audited when the account names no crate.
+//@ ensures \result === true
+function spotUnnamedCrateExternal() {
+    return externalAudited("dep::io::read", false, "", false);
+}
+// pdd_spot: a trusted piece comes before code Verus ignores, whatever order the account lists them in.
+//@ ensures \result.length === 2 && !\result[0].ignored && \result[0].key === "external_body app::io::read_input" && \result[1].ignored
+function spotTrustedFirst() {
+    return piecesInOrder([
+        { id: "external", name: "app::io::helper", path: "app::io::helper", assumption: false, ignored: true },
+        { id: "external_body", name: "app::io::read_input", path: "app::io::read_input", assumption: false, ignored: false },
+    ]);
+}
+// pdd_spot: an assumption is never a piece.
+//@ ensures \result.length === 0
+function spotAssumptionNoPiece() {
+    return piecesInOrder([{ id: "assume", name: "app::io::read_input", path: "app::io::read_input", assumption: true, ignored: false }]);
+}
+// pdd_spot: an item the account lists twice is one piece.
+//@ ensures \result.length === 1
+function spotOnePiecePerIdentity() {
+    return piecesInOrder([
+        { id: "external_body", name: "app::io::read_input", path: "app::io::read_input", assumption: false, ignored: false },
+        { id: "external_body", name: "app::io::read_input", path: "app::io::read_input", assumption: false, ignored: false },
+    ]);
+}
+// pdd_spot: two trusted pieces Rust names alike take lines in the order the account reports them.
+//@ ensures \result.length === 2 && \result[0].identity === "external_body app::m%0::read" && \result[1].identity === "external_body app::m%1::read"
+function spotAccountOrder() {
+    return piecesInOrder([
+        { id: "external_body", name: "app::m::read", path: "app::m%0::read", assumption: false, ignored: false },
+        { id: "external_body", name: "app::m::read", path: "app::m%1::read", assumption: false, ignored: false },
+    ]);
+}
+// pdd_spot: a piece the account reports twice is keyed by its first report.
+//@ ensures \result.length === 1 && \result[0].key === "external_body app::first"
+function spotFirstReportKeys() {
+    return piecesInOrder([
+        { id: "external_body", name: "app::first", path: "app::f", assumption: false, ignored: false },
+        { id: "external_body", name: "app::second", path: "app::f", assumption: false, ignored: false },
+    ]);
+}
+return { crateOf, isVstdPath, isToolchainCrate, functionAudited, datatypeAudited, externalAudited, trustFlagId, trustFlagAssumes, isBenignAttribute, isStructuralAttribute, isWordChar, bodylessSpec, attributeItem, itemKey, isListSpace, endsComment, keyFrom, lineKey, piecesInOrder, spotLinePlain, spotLineSpacing, spotLineComment, spotLineCarriageReturn, spotLineOnlyComment, spotLineBlank, spotCommentEndsAtCarriageReturn, spotExternalBody, spotAssumeTermination, spotBodylessSpec, spotUnknownFlag, spotUnknownValue, spotStructuralTrue, spotBenignTrue, spotFlagFalse, spotStructuralValue, spotKindWholeWord, spotVstdFunction, spotOtherCrateFunction, spotOwnFunction, spotUnnamedCrate, spotStdType, spotOwnType, spotOtherCrateType, spotUnnamedCrateType, spotDeclaredExternal, spotOwnExternal, spotToolchainExternal, spotOtherCrateExternal, spotUnnamedCrateExternal, spotTrustedFirst, spotAssumptionNoPiece, spotOnePiecePerIdentity, spotAccountOrder, spotFirstReportKeys };
 })();
 
 // trust.ts
 const module_backends_verus_trust = (() => {
-const { fieldsOf, friendlyName, isVstdPath, parentPath, printNode } = module_backends_verus_vir;
+const { attributeItem, bodylessSpec, crateOf, datatypeAudited, externalAudited, functionAudited, itemKey, lineKey, piecesInOrder, trustFlagAssumes } = module_backends_verus_trust_list_rules;
+const { fieldsOf, friendlyName, parentPath, printNode } = module_backends_verus_vir;
 const { printedPath } = module_workflows_lib_printed_path;
-/**
- * The `FunctionAttrs` flags that are proof strategy or Verus's modelling of the function, and never trust; and
- * `no_cheating_trusted`, which `#[verus::trusted]` sets to let `--no-cheating` accept the function's assumptions, each of
- * which this account lists on its own, and which changes nothing Verus checks without that flag.
- */
-const benignAttributes = new Set([
-    "inline", "broadcast_forall", "broadcast_forall_only", "no_auto_trigger", "bit_vector", "atomic", "is_decrease_by", "check_recommends", "nonlinear", "spinoff_prover", "memoize",
-    "print_zero_args", "print_as_method", "prophecy_dependent", "size_of_broadcast_proof", "is_type_invariant_fn", "is_unsafe", "impls_cannot_extend_spec", "is_async", "is_drop", "has_trivial_clone",
-    "no_cheating_trusted",
-]);
-/** The `FunctionAttrs` fields that aren't flags: a function or a set of places, a number, or none. */
-const structuralAttributes = new Set(["auto_ext_equal", "autospec", "rlimit"]);
-/** The crates whose own items the log holds and nothing here reports: the standard library's and vstd's. */
-const toolchainRoots = new Set(["std", "core", "alloc", "vstd", "verus_builtin", "verus_builtin_macros", "verus_state_machines_macros"]);
-const isToolchainPath = (path) => toolchainRoots.has(path.split("::")[0]);
-/** The `FunctionAttrs` flags that are trust, by their name, and whether each is an unproved assumption. */
-const trustFlags = {
-    is_external_body: { id: "external_body", assumption: false, detail: "the body is trusted, not verified" },
-    exec_assume_termination: { id: "assume_termination", assumption: true, detail: "#[verifier::assume_termination] assumes the function terminates, never a trusted piece" },
-    exec_allows_no_decreases_clause: { id: "exec_allows_no_decreases_clause", assumption: false, detail: "#[verifier::exec_allows_no_decreases_clause] lets the function not terminate, and --no-cheating doesn't reject it" },
-    integer_ring: { id: "integer_ring", assumption: false, detail: "#[verifier::integer_ring] hands the goal to Singular, a solver nothing here pins" },
-    assume_compatibility_with_trait_spec: { id: "assume_compatibility_with_trait_spec", assumption: false, detail: "#[verifier::assume_compatibility_with_trait_spec] takes the method as keeping its trait's specification, unchecked, and --no-cheating rejects it" },
+/** What each trust item a `FunctionAttrs` flag adds means, by the item's id ({@link trustFlagId}). */
+const trustDetails = {
+    external_body: "the body is trusted, not verified",
+    assume_termination: "#[verifier::assume_termination] assumes the function terminates, never a trusted piece",
+    exec_allows_no_decreases_clause: "#[verifier::exec_allows_no_decreases_clause] lets the function not terminate, and --no-cheating doesn't reject it",
+    integer_ring: "#[verifier::integer_ring] hands the goal to Singular, a solver nothing here pins",
+    assume_compatibility_with_trait_spec: "#[verifier::assume_compatibility_with_trait_spec] takes the method as keeping its trait's specification, unchecked, and --no-cheating rejects it",
 };
 /**
  * What the VIR log of a crate shows Verus trusting or assuming, read from Verus's own log and nothing else: every
@@ -17480,27 +19716,19 @@ function trustItems(log, scope = {}) {
     const items = [];
     const functions = new Set(log.functions.map(entry => entry.path));
     const datatypes = new Set(log.datatypes.map(entry => entry.path));
-    const ours = (path) => scope.crate === undefined || path.split("::")[0] === scope.crate;
+    const crate = scope.crate ?? "";
+    const scoped = scope.crate !== undefined;
     for (const fn of log.functions) {
-        if (isVstdPath(fn.owningModule) || !ours(fn.owningModule))
+        if (!functionAudited(fn.owningModule, crate, scoped))
             continue;
         const at = (id, assumption, detail, span = fn.span) => items.push({ id, path: fn.path, file: span.file, line: span.line, assumption, ignored: false, detail });
+        const bodyless = bodylessSpec(fn.mode, fn.itemKind);
         for (const [flag, value] of fn.attributes) {
-            if (value !== "true") {
-                if (value !== "false" && !structuralAttributes.has(flag) && !benignAttributes.has(flag) && !(flag in trustFlags))
-                    at("unknown-attribute", false, `Verus prints ${flag} = ${value}, which this audit doesn't know`);
-                continue;
-            }
-            const trust = trustFlags[flag];
-            // A spec function with no body Verus may read (`uninterp spec fn`, or `external_body` on a spec fn) is uninterpreted:
-            // it states nothing, so it assumes nothing; what the proofs assume of it is in the contracts that mention it. A
-            // const or a static is another matter, whatever mode Verus gives it: code that runs reads its value.
-            if (flag === "is_external_body" && fn.mode === "Spec" && /^\(ItemKind Function\b/.test(fn.itemKind))
-                continue;
-            if (trust)
-                at(trust.id, trust.assumption, trust.detail);
-            else if (!benignAttributes.has(flag))
-                at("unknown-attribute", false, `Verus prints ${flag} = true, a flag this audit doesn't know, so it can't tell whether it trusts the function`);
+            const id = attributeItem(flag, value, bodyless);
+            if (id === "unknown-attribute")
+                at(id, false, value === "true" ? `Verus prints ${flag} = true, a flag this audit doesn't know, so it can't tell whether it trusts the function` : `Verus prints ${flag} = ${value}, which this audit doesn't know`);
+            else if (id !== "")
+                at(id, trustFlagAssumes(flag), trustDetails[id]);
         }
         if (fn.proxy !== undefined)
             at("assume_specification", false, "the contract of a library function, taken on trust");
@@ -17517,7 +19745,7 @@ function trustItems(log, scope = {}) {
     for (const datatype of log.datatypes) {
         // Who wrote the spec decides, not the type it is about: vstd's specs of the standard library's types are the
         // toolchain's, and the project's own spec of one (an `external_type_specification` of `std::net::IpAddr`) is trust.
-        if (isVstdPath(datatype.owningModule) || isToolchainPath(datatype.owningModule) || !ours(datatype.owningModule))
+        if (!datatypeAudited(datatype.owningModule, crate, scoped))
             continue;
         if (!datatype.transparent)
             items.push({ id: "external_body", path: datatype.path, file: datatype.span.file, line: datatype.span.line, assumption: false, ignored: false, detail: "the type is opaque to Verus, an external_body, so what its functions say of it is trusted" });
@@ -17526,11 +19754,11 @@ function trustItems(log, scope = {}) {
         // A type of the crate Verus knows, which verified code can hold, with a Drop impl Verus doesn't check: its drop
         // runs wherever verified code lets such a value go. A spec of one of the crate's own types doesn't cover its drop,
         // which the crate writes too; another crate's type's drop is its spec's trust.
-        if (datatype.destructor && !verifiedDrops.has(datatype.path) && (!datatype.proxy || datatype.path.split("::")[0] === scope.crate))
+        if (datatype.destructor && !verifiedDrops.has(datatype.path) && (!datatype.proxy || scoped && crateOf(datatype.path) === crate))
             items.push({ id: "drop", path: datatype.path, file: datatype.span.file, line: datatype.span.line, assumption: false, ignored: false, trait: "core::t%ops::t%drop::t%Drop", detail: "the Drop impl of a type verified code can hold, which Verus ignores: it runs wherever verified code lets such a value go, unchecked" });
     }
     for (const path of log.externalFns) {
-        if (isToolchainPath(path) || functions.has(path) || !ours(path))
+        if (!externalAudited(path, functions.has(path), crate, scoped))
             continue;
         const owner = parentPath(path);
         const trait = log.traitImpls.get(owner);
@@ -17545,7 +19773,7 @@ function trustItems(log, scope = {}) {
             items.push({ id: "external", path, file: "", line: 1, assumption: false, ignored: true, detail: /::impl&%\d+::drop$/.test(path) ? "the drop of a Drop impl Verus ignores; when the type is one verified code can hold, its own `drop` item needs the TRUSTED comment" : "Verus ignores the function, which is declared outside verus! or marked external, and verified code can't call it without a contract" });
     }
     for (const path of log.externalTypes) {
-        if (isToolchainPath(path) || datatypes.has(path) || !ours(path))
+        if (!externalAudited(path, datatypes.has(path), crate, scoped))
             continue;
         items.push({ id: "external", path, file: "", line: 1, assumption: false, ignored: true, detail: "Verus ignores the type, which is declared outside verus! or marked external" });
     }
@@ -17565,7 +19793,7 @@ const describeTrustItems = (items) => items.map(item => `${item.assumption ? "AS
 function compareTrust(items, expected, file) {
     const listed = new Map();
     for (const line of expected.split("\n")) {
-        const key = line.replace(/#.*/, "").trim().split(/\s+/).join(" ");
+        const key = lineKey(line);
         if (key)
             listed.set(key, (listed.get(key) ?? 0) + 1);
     }
@@ -17574,27 +19802,24 @@ function compareTrust(items, expected, file) {
     for (const item of items) {
         if (item.assumption || item.ignored)
             continue;
-        const key = `${item.id} ${friendlyName(item.path)}`;
+        const key = itemKey(item.id, friendlyName(item.path));
         pieces.set(key, (pieces.get(key) ?? new Set()).add(item.path));
     }
-    // Each piece takes a line that names it: the trusted ones first, then code Verus ignores, which may be listed too.
+    // Each piece takes a line that names it, in the order piecesInOrder gives: the trusted ones, then code Verus ignores.
     const taken = new Map();
-    for (const item of [...items.filter(entry => !entry.ignored), ...items.filter(entry => entry.ignored)]) {
-        if (item.assumption || taken.has(`${item.id} ${item.path}`))
-            continue;
-        const key = `${item.id} ${friendlyName(item.path)}`;
-        const count = left.get(key) ?? 0;
+    for (const piece of piecesInOrder(items.map(item => ({ id: item.id, name: friendlyName(item.path), path: item.path, assumption: item.assumption, ignored: item.ignored })))) {
+        const count = left.get(piece.key) ?? 0;
         if (count)
-            left.set(key, count - 1);
-        taken.set(`${item.id} ${item.path}`, count > 0);
+            left.set(piece.key, count - 1);
+        taken.set(piece.identity, count > 0);
     }
     const lines = [];
     for (const item of items) {
-        const key = `${item.id} ${friendlyName(item.path)}`;
+        const key = itemKey(item.id, friendlyName(item.path));
         const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
         if (item.assumption)
             lines.push(`NOT LISTED ${key}  ${printedPath(item.file)}:${item.line}  an assumption is never a trusted piece`);
-        else if (!item.ignored && !taken.get(`${item.id} ${item.path}`))
+        else if (!item.ignored && !taken.get(itemKey(item.id, item.path)))
             lines.push(`NOT LISTED ${key}  ${where}${listed.has(key) ? `  (the list names it ${listed.get(key)} time(s), and Verus keeps ${pieces.get(key).size} item(s) of this name apart: name it once for each)` : ""}`);
     }
     for (const [key, count] of left)
@@ -21870,11 +24095,12 @@ const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttribut
 const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { readPrinterStops, readVerusDocuments, readVerusRun } = module_readers_verus_run;
+const { crateOf, isVstdPath } = module_backends_verus_trust_list_rules;
 const { compareTrust, describeTrustItems, trustItems } = module_backends_verus_trust;
 const { TrustLedger } = module_trust_ledger;
 const { insideFolder } = module_mcp_protocol_rules;
 const { printedPath } = module_workflows_lib_printed_path;
-const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
+const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
  * Verus's trust account of a crate compared with the plan's list of trusted pieces, as `pdd-kit tool verus trust` prints
  * it and as `node .github/pdd-kit/trust-gate.mjs verus`, the trust gate a project commits, runs it in CI. Both run this code: the
@@ -22462,7 +24688,7 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
             return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
         try {
             const log = readVirLog(text);
-            const own = log.functions.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName);
+            const own = log.functions.filter(entry => !isVstdPath(entry.owningModule) && crateOf(entry.owningModule) === crateName);
             lines.push(`--- ${own.length} function(s) Verus checked or trusts in ${crateName} (a function marked #[verifier::external], or outside verus!, is not in the log; a verified crate it depends on is audited on its own)`);
             for (const fn of own)
                 lines.push(`${printedPath(fn.span.file)}:${fn.span.line} ${fn.mode} ${friendlyName(fn.path)}`);
@@ -22472,7 +24698,7 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
             const items = trustItems(log, { crate: crateName, ...names instanceof Map ? { implNames: names } : {} });
             lines.push(`--- ${items.length} trusted or assumed item(s)`, ...items.length ? describeTrustItems(items) : ["none"]);
             // The crate's own functions and datatypes, each with the file it is in, which tells a binary's from its library's of one name.
-            const verified = new Set([...own.map(fn => `${fn.path} ${fn.span.file}`), ...log.datatypes.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName).map(entry => `${entry.path} ${entry.span.file}`)]);
+            const verified = new Set([...own.map(fn => `${fn.path} ${fn.span.file}`), ...log.datatypes.filter(entry => !isVstdPath(entry.owningModule) && crateOf(entry.owningModule) === crateName).map(entry => `${entry.path} ${entry.span.file}`)]);
             const resolutions = await checkResolutions(text, log, own, crate, project, crateName, packageName, flags, run, target, verusArgs, metadata);
             lines.push(...resolutions.lines);
             // The crate's own functions whose bodies Verus checked: no spec function, no assume_specification, no external_body,

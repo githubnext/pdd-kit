@@ -97,6 +97,11 @@ lean_lib ExpandRules where
   srcDir := "src/backends/verus"
   roots := #[`«expand-rules.types», `«expand-rules.def», `«expand-rules.spec», `«expand-rules.proof», `«expand-rules.test.types», `«expand-rules.test.def»]
 
+-- src/backends/fstar-kit/fstar-lexer-rules.ts and its tests
+lean_lib FStarLexerRules where
+  srcDir := "src/backends/fstar-kit"
+  roots := #[`«fstar-lexer-rules.types», `«fstar-lexer-rules.def», `«fstar-lexer-rules.proof», `«fstar-lexer-rules.test.def»]
+
 -- src/backends/fstar-kit/fstar-scan-rules.ts and its tests
 lean_lib FStarScanRules where
   srcDir := "src/backends/fstar-kit"
@@ -141,6 +146,11 @@ lean_lib InstallRules where
 lean_lib JsoncRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«jsonc-rules.types», `«jsonc-rules.def», `«jsonc-rules.spec», `«jsonc-rules.proof», `«jsonc-rules.test.def»]
+
+-- src/launch-args-rules.ts and its tests
+lean_lib LaunchArgsRules where
+  srcDir := "src"
+  roots := #[`«launch-args-rules.types», `«launch-args-rules.def», `«launch-args-rules.proof», `«launch-args-rules.test.def»]
 
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where
@@ -364,6 +374,16 @@ lean_lib ToolchainRules where
 lean_lib TreeDigestRules where
   srcDir := "src"
   roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.spec», `«tree-digest-rules.proof», `«tree-digest-rules.test.def»]
+
+-- src/backends/verus/trust-list-rules.ts and its tests
+lean_lib TrustListRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«trust-list-rules.types», `«trust-list-rules.def», `«trust-list-rules.proof», `«trust-list-rules.test.def»]
+
+-- src/backends/trust-kit/trust-mask-rules.ts and its tests
+lean_lib TrustMaskRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«trust-mask-rules.types», `«trust-mask-rules.def», `«trust-mask-rules.spec», `«trust-mask-rules.proof», `«trust-mask-rules.test.def»]
 
 -- src/backends/lemmascript/ts-marker-rules.ts and its tests
 lean_lib TsMarkerRules where
