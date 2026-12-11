@@ -89,15 +89,16 @@ test("a runner's place is two whole numbers from 1, its own at most the total", 
   for (const text of ["-1/5", "0/5", "6/5", "1/0", "1.5/5", "2", "", "2/5/1"]) assert.equal(runnerPlace(text), undefined, text);
 });
 
-test("test.yml starts one LemmaScript runner for each place unit-shards.ts is given", () => {
+test("test.yml starts one LemmaScript runner for each place unit-shards.ts is given, as many as the plan names", () => {
   const workflow = load(readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "test.yml"), "utf8")) as {
-    jobs: Record<string, { strategy?: { matrix?: { shard?: number[] } }; steps: { run?: string }[] }>;
+    jobs: Record<string, { name?: string; strategy?: { matrix?: { shard?: unknown } }; steps: { run?: string }[] }>;
   };
   const job = workflow.jobs["proofs-lemmascript"]!;
-  const step = job.steps.find(entry => entry.run?.startsWith("node .github/scripts/unit-shards.ts "));
-  const total = Number(/\/(\d+)$/.exec(step?.run ?? "")?.[1]);
-  assert.ok(total >= 1, "the unit-shards step names its total");
-  assert.deepEqual(job.strategy?.matrix?.shard, Array.from({ length: total }, (_, index) => index + 1));
+  const steps = job.steps.filter(entry => entry.run?.includes("node .github/scripts/unit-shards.ts "));
+  assert.equal(steps.length, 2);
+  for (const step of steps) assert.match(step.run!, /node \.github\/scripts\/unit-shards\.ts \$\{\{ matrix\.shard \}\}\/\$\{\{ needs\.plan\.outputs\.lemmascript-runners \}\}/);
+  assert.equal(job.strategy?.matrix?.shard, "${{ fromJSON(needs.plan.outputs.lemmascript-shards) }}");
+  assert.equal(job.name, "proofs (LemmaScript, ${{ matrix.shard }}/${{ needs.plan.outputs.lemmascript-runners }})");
 });
 
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, or why the test that needs it skips. */
