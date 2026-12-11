@@ -244,9 +244,9 @@ export function needTarget(triple: string, k: number): string {
 /** The value of `key` in the manifest's `[header]` section, found in one pass over its lines. */
 export function lookup(lines: string[], header: string, key: string): Found {
   // The lookup rule gives a key the value the last [header] section's last line setting it gives, and none when no such section or line is there
-  //@ type i nat
   //@ ensures \result.found === valueIn(lines, header, key).found
   //@ ensures \result.value === valueIn(lines, header, key).value
+  //@ type i nat
   let open = false;
   let found = false;
   let value = "";
@@ -274,7 +274,7 @@ export function lookup(lines: string[], header: string, key: string): Found {
 
 /** The name the manifest gives the component `name`, found with lookup. */
 export function renamed(lines: string[], name: string): string {
-  // The rename rule takes a component by the name its [renames.<name>] section gives it, and by its own name when there is none
+  // The rename rule takes a component by the name its renames section gives it, and by its own name when there is none
   //@ ensures \result === renamedIn(lines, name)
   const newName = lookup(lines, "renames." + name, "to");
   if (newName.found) return newName.value;
@@ -316,8 +316,7 @@ export function componentName(lines: string[], k: number): string {
  * the first the manifest doesn't list.
  */
 export function toolchainArchives(lines: string[], found: string, pinned: string, triple: string): Toolchain {
-  // The toolchain rule reads a channel manifest only when its SHA-256 is the pinned one, and then takes each of the six components the toolchain needs, each with the SHA-256 the manifest gives it, or names the first it doesn't list
-  //@ type k nat
+  // The toolchain rule reads a manifest only when its SHA-256 is the pinned one, then takes each of the six components the toolchain needs with the SHA-256 it gives, or names the first it doesn't list
   //@ ensures \result.status === "hash" || \result.status === "listed" || \result.status === "unavailable" || \result.status === "unlisted"
   //@ ensures \result.failed >= 0
   //@ ensures (\result.status === "hash") <==> found !== pinned
@@ -328,6 +327,7 @@ export function toolchainArchives(lines: string[], found: string, pinned: string
   //@ ensures \result.status === "unavailable" ==> \result.failed < 6 && !availableIn(lines, sectionOf(needName(lines, \result.failed), needTarget(triple, \result.failed)))
   //@ ensures \result.status === "unlisted" ==> \result.failed < 6 && availableIn(lines, sectionOf(needName(lines, \result.failed), needTarget(triple, \result.failed)))
   //@ ensures (\result.status === "unavailable" || \result.status === "unlisted") ==> \result.failedName === needName(lines, \result.failed)
+  //@ type k nat
   if (found !== pinned) return { status: "hash", failed: 0, failedName: "", names: [], urls: [], hashes: [] };
   const names: string[] = [];
   const urls: string[] = [];
