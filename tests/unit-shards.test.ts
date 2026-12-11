@@ -7,9 +7,10 @@ import { test } from "node:test";
 import { load } from "js-yaml";
 
 import { changesOf, coverageProblem, declaresGlobally, gateTargets, leanHeaderImports, provesEverything, readUnitTimes, runnerParts, runnerPlace, runnerPlan, runnerUnits, touchedUnits, unitGroups, unitSeconds, type Repository, type Targets } from "../.github/scripts/unit-shards.ts";
-import { toolsHome } from "../packages/core/src/backends/install.ts";
+import { lemmascriptRunners } from "../.github/scripts/pr-legs.ts";
 import { lscPin } from "../packages/core/src/backends/lemmascript/lsc.ts";
 import { lscTypeScript } from "../packages/core/src/backends/lemmascript/trust.ts";
+import { pinnedTools } from "../packages/core/test/support/hermetic.ts";
 
 const files: Record<string, string> = {
   "packages/core/src/folder-rules.ts": `export const inside = 1;\n`,
@@ -89,26 +90,34 @@ test("a runner's place is two whole numbers from 1, its own at most the total", 
   for (const text of ["-1/5", "0/5", "6/5", "1/0", "1.5/5", "2", "", "2/5/1"]) assert.equal(runnerPlace(text), undefined, text);
 });
 
-test("test.yml starts one LemmaScript runner for each place unit-shards.ts is given", () => {
+test("test.yml starts one LemmaScript runner for each place unit-shards.ts is given, as many as the plan names", () => {
   const workflow = load(readFileSync(join(import.meta.dirname, "..", ".github", "workflows", "test.yml"), "utf8")) as {
-    jobs: Record<string, { strategy?: { matrix?: { shard?: number[] } }; steps: { run?: string }[] }>;
+    jobs: Record<string, { name?: string; strategy?: { matrix?: { shard?: unknown } }; steps: { run?: string }[] }>;
   };
   const job = workflow.jobs["proofs-lemmascript"]!;
-  const step = job.steps.find(entry => entry.run?.startsWith("node .github/scripts/unit-shards.ts "));
-  const total = Number(/\/(\d+)$/.exec(step?.run ?? "")?.[1]);
-  assert.ok(total >= 1, "the unit-shards step names its total");
-  assert.deepEqual(job.strategy?.matrix?.shard, Array.from({ length: total }, (_, index) => index + 1));
+  const steps = job.steps.filter(entry => entry.run?.includes("node .github/scripts/unit-shards.ts "));
+  assert.equal(steps.length, 2);
+  for (const step of steps) assert.match(step.run!, /node \.github\/scripts\/unit-shards\.ts \$\{\{ matrix\.shard \}\}\/\$\{\{ needs\.plan\.outputs\.lemmascript-runners \}\}/);
+  assert.equal(job.strategy?.matrix?.shard, "${{ fromJSON(needs.plan.outputs.lemmascript-shards) }}");
+  assert.equal(job.name, "proofs (LemmaScript, ${{ matrix.shard }}/${{ needs.plan.outputs.lemmascript-runners }})");
 });
 
-/** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, or why the test that needs it skips. */
-const ts = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
+/** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it in the tools folder. */
+const ts = lscTypeScript({ PDD_KIT_TOOLS_HOME: pinnedTools });
+/**
+ * Why a test that needs the pinned lsc skips, or false when it runs. CI's Linux runners install it, so there a missing
+ * lsc fails the test instead of skipping it.
+ */
+const needsLsc = ts !== undefined || (process.env.CI === "true" && process.platform === "linux") ? false : `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}`;
 
-test("with the committed timings, test.yml's LemmaScript runners hold each of this tree's generated files exactly once", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+test("with the committed timings, test.yml's LemmaScript runners hold each of this tree's generated files exactly once", { skip: needsLsc }, () => {
+  assert.ok(ts, `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}`);
   const top = join(import.meta.dirname, "..");
   const files = execFileSync("git", ["ls-files", "-z"], { cwd: top, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).split("\0").filter(Boolean);
   const repository = { files, read: (path: string) => readFileSync(join(top, path), "utf8") };
   const workflow = readFileSync(join(top, ".github", "workflows", "test.yml"), "utf8");
-  const total = Number(/node \.github\/scripts\/unit-shards\.ts \$\{\{ matrix\.shard \}\}\/(\d+)\n/.exec(workflow)?.[1]);
+  assert.match(workflow, /node \.github\/scripts\/unit-shards\.ts \$\{\{ matrix\.shard \}\}\/\$\{\{ needs\.plan\.outputs\.lemmascript-runners \}\}\n/);
+  const total = lemmascriptRunners.full;
   const seconds = unitSeconds(readUnitTimes(readFileSync(join(top, ".github", "scripts", "lemmascript-unit-times.json"), "utf8")));
   const plan = runnerPlan(repository, total, gateTargets(ts!, repository, top), undefined, seconds);
   assert.equal(plan.parts.length, total);
@@ -117,7 +126,8 @@ test("with the committed timings, test.yml's LemmaScript runners hold each of th
   assert.equal(new Set(generated).size, generated.length, "no generated file is on two runners");
 });
 
-test("units group by their imports as the trust gate resolves them, with the pinned lsc's own TypeScript: a ./unit.js names unit.ts", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+test("units group by their imports as the trust gate resolves them, with the pinned lsc's own TypeScript: a ./unit.js names unit.ts", { skip: needsLsc }, () => {
+  assert.ok(ts, `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}`);
   const tree: Record<string, string> = {
     "tsconfig.json": JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", allowImportingTsExtensions: true } }),
     "packages/core/src/folder-rules.ts": `export const inside = 1;\n`,
@@ -144,9 +154,9 @@ test("units group by their imports as the trust gate resolves them, with the pin
   ]);
 });
 
-test("a pull request proves every unit when it changes CI, the trust gate, the proof backends, a Lake package, the dependencies or tsconfig, or deletes a TypeScript or Lean file", () => {
+test("a pull request proves every unit when it changes CI, the trust gate, the trust ledger, the proof backends, a Lake package, the dependencies or tsconfig, or deletes a TypeScript or Lean file", () => {
   const change = (path: string, deleted = false) => [{ path, deleted }];
-  for (const path of [".github/workflows/native-prebuilds.yml", ".github/pdd-kit/trust-gate.mjs", "packages/core/src/backends/trust-kit/body.mjs", "packages/core/src/backends/lemmascript/trust.ts", "packages/core/src/backends/lean/pins.ts", "packages/core/src/backends/lean-kit/audit.ts", "lakefile.lean", "verified/lemmascript/lakefile.toml", "lean-toolchain", "lake-manifest.json", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.build.json"]) {
+  for (const path of [".github/workflows/native-prebuilds.yml", ".github/pdd-kit/trust-gate.mjs", "packages/core/src/backends/trust-kit/body.mjs", "packages/core/src/backends/lemmascript/trust.ts", "packages/core/src/backends/lean/pins.ts", "packages/core/src/backends/lean-kit/audit.ts", "packages/core/src/backends/lemmascript/lsc.ts", "packages/core/src/backends/lemmascript/faithful.mjs", "packages/core/src/backends/lemmascript/support.ts", "packages/core/src/trust/ledger.ts", "packages/core/src/trust/ledger-rules.ts", "lakefile.lean", "verified/lemmascript/lakefile.toml", "lean-toolchain", "lake-manifest.json", "package.json", "package-lock.json", "tsconfig.json", "tsconfig.build.json"]) {
     assert.notEqual(provesEverything(change(path)), undefined, path);
   }
   assert.match(provesEverything(change("packages/core/src/old-rules.ts", true))!, /deletes packages\/core\/src\/old-rules\.ts/);
@@ -196,6 +206,10 @@ test("a pull request's runners share only the groups its change touches, each ch
   assert.deepEqual(proved([{ path: "README.md", deleted: false }]), [], "a change no unit reads proves none");
   assert.deepEqual(proved([{ path: "packages/core/src/path-rules.ts", deleted: false }, { path: "lakefile.lean", deleted: false }]), all);
   assert.match(runnerUnits(repository, 1, 5, relativeTargets(repository), [{ path: "tsconfig.json", deleted: false }]).why, /^every unit: tsconfig\.json changes how TypeScript/);
+  for (const path of ["packages/core/src/trust/ledger.ts", "packages/core/src/backends/lemmascript/accessors.mjs"]) {
+    assert.deepEqual(proved([{ path, deleted: false }]), all, `${path}, which no unit imports, proves every unit`);
+    assert.match(runnerUnits(repository, 1, 5, relativeTargets(repository), [{ path, deleted: false }]).why, /^every unit: /, path);
+  }
 });
 
 test("a generated file with no TypeScript file beside it, such as one a //@ lean-module names, stands alone, and on a pull request proves every unit", () => {
@@ -238,7 +252,8 @@ test("a Lean file's header imports are read as the pinned Lean reads them: past 
   for (const unreadable of ["import a\ntheorem t : True := trivial\n  public import b\n", "/-! doc -/\nimport A\n", "import\tA\n", "/- never ends\nimport A\n", "import «a\n", "import α\n"]) assert.equal(leanHeaderImports(unreadable), undefined, unreadable);
 });
 
-test("a changed TypeScript or JavaScript file that declares globally before or after the change, or doesn't parse, proves every unit: lsc reads what it declares with every unit, import or not", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+test("a changed TypeScript or JavaScript file that declares globally before or after the change, or doesn't parse, proves every unit: lsc reads what it declares with every unit, import or not", { skip: needsLsc }, () => {
+  assert.ok(ts, `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}`);
   const cases: [string, boolean][] = [
     ["export const x = 1;\n", false],
     ["export {};\ndeclare namespace N { const a: 1; }\n", false],
@@ -264,7 +279,8 @@ test("a changed TypeScript or JavaScript file that declares globally before or a
   assert.match(provesEverything([changes[0]!])!, /src\/removed\.ts declares globally/);
 });
 
-test("a change to a file a unit names only in an import type, in its code or its JSDoc, touches the unit, as lsc reads that type", { skip: ts === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}` : false }, () => {
+test("a change to a file a unit names only in an import type, in its code or its JSDoc, or in a JSDoc @import tag, touches the unit, as lsc reads that type", { skip: needsLsc }, () => {
+  assert.ok(ts, `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}`);
   const tree: Record<string, string> = {
     "tsconfig.json": JSON.stringify({ compilerOptions: { module: "nodenext", moduleResolution: "nodenext", allowImportingTsExtensions: true } }),
     "packages/core/src/shape.ts": `export type Shape = { width: number };\n`,
@@ -272,11 +288,19 @@ test("a change to a file a unit names only in an import type, in its code or its
     "packages/core/src/kind.ts": `export type Kind = "a" | "b";\n`,
     "packages/core/src/kind-rules.js": `/** @param {import("./kind.ts").Kind} kind */\nexport function isA(kind) { return kind === "a"; }\n`,
     "packages/core/src/other-rules.ts": `export const other = 1;\n`, "packages/core/src/other-rules.def.lean": "",
+    "packages/core/src/size.ts": `export type Size = number;\n`,
+    "packages/core/src/size-rules.js": `/** @import { Size } from "./size.ts" */\n/** @param {Size} size */\nexport function big(size) { return size > 9; }\n`,
+    "packages/core/package.json": JSON.stringify({ name: "@example/core", type: "module", imports: { "#shape": { import: "./src/shape-esm.ts", require: "./src/shape-cjs.ts" } } }),
+    "packages/core/src/shape-esm.ts": `export type Shape = { width: number };\n`,
+    "packages/core/src/shape-cjs.ts": `export type Shape = { width: number };\n`,
+    "packages/core/src/mode-rules.ts": `export type Wide = import("#shape", { with: { "resolution-mode": "require" } }).Shape;\nexport type Tall = import("#shape").Shape;\n`,
   };
   const repository = { files: Object.keys(tree), read: (path: string) => tree[path] ?? "" };
   const targets = gateTargets(ts!, repository, "/repository");
   assert.deepEqual(targets("packages/core/src/area-rules.ts"), ["packages/core/src/shape.ts"]);
   assert.deepEqual(targets("packages/core/src/kind-rules.js"), ["packages/core/src/kind.ts"], "an import type in JSDoc counts too");
+  assert.deepEqual(targets("packages/core/src/size-rules.js"), ["packages/core/src/size.ts"], "and so does a JSDoc @import tag");
+  assert.deepEqual([...new Set(targets("packages/core/src/mode-rules.ts"))].sort(), ["packages/core/src/shape-cjs.ts", "packages/core/src/shape-esm.ts"], "a package's #imports lead to the file under each mode, import and require, as a resolution-mode attribute or the file's own format may pick either");
   const proved = (path: string) => Array.from({ length: 2 }, (_, index) => [...runnerUnits(repository, index + 1, 2, targets, [{ path, deleted: false }]).mine]).flat().sort();
   assert.deepEqual(proved("packages/core/src/shape.ts"), ["packages/core/src/area-rules.def.lean"], "a change confined to the imported type's file proves the unit that names it");
 });

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -26,15 +27,15 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
     backend: "lemmascript",
     changes: [{
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
-      add: { run: "node .github/scripts/unit-shards.ts ${{ matrix.shard }}/24" },
-      why: "24 runners share the units by their measured seconds, each with every unit its part imports, by leaving the others' generated files out of this checkout's index: a speed-up, not a check",
+      add: { run: "node .github/scripts/unit-shards.ts ${{ matrix.shard }}/${{ needs.plan.outputs.lemmascript-runners }}" },
+      why: "the plan's runners (24, or as few as six on a pull request that proves only some units) share the units by their measured seconds, each with every unit its part imports, by leaving the others' generated files out of this checkout's index: a speed-up, not a check",
     }, {
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
       add: { run: "npm ci --ignore-scripts --no-audit --no-fund\nnode .github/scripts/unit-backends.ts" },
       why: "the backend's own refusals on each committed unit, as `pdd-kit tool backend` makes them locally, so CI blocks what the local tool refuses; a project's CI runs no pdd-kit, so the backend's own steps can't",
     }, {
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
-      add: { run: "git reset -q\nnode .github/scripts/unit-shards.ts ${{ matrix.shard }}/24 --touched\necho \"units=$(git ls-files '*.def.lean' | wc -l)\" >> \"$GITHUB_OUTPUT\"" },
+      add: { run: "git reset -q\nnode .github/scripts/unit-shards.ts ${{ matrix.shard }}/${{ needs.plan.outputs.lemmascript-runners }} --touched\necho \"units=$(git ls-files '*.def.lean' | wc -l)\" >> \"$GITHUB_OUTPUT\"" },
       why: "on a pull request, the Lean steps prove only the runner's part of the units the change touches, after the check above took every unit: a speed-up, not a check",
     }, {
       before: "Regenerate each committed .def.lean and fail on any difference from the committed generated files",
@@ -46,8 +47,8 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
       why: "on the first runner only, Mathlib's prebuilt files for the faithful subset's evidence below, when this runner had no unit to prove: a speed-up, not a check",
     }, {
       before: "Run the committed .github/pdd-kit/trust-gate.mjs over every committed unit, which passes only when each assumption the proofs rest on carries its TRUSTED comment and none is an escape",
-      add: { run: "node --test packages/core/test/lemmascript-faithful-differential.test.ts" },
-      why: "on the first runner only, the faithful subset's Node-against-Lean evidence, which needs the pinned lsc and the built LemmaScript checkout this job sets up",
+      add: { run: "node --test packages/core/test/lemmascript-faithful-differential.test.ts packages/core/test/lemmascript-gen-capture.test.ts" },
+      why: "on the first runner only, the faithful subset's Node-against-Lean evidence, and the check that the Lean generateLean captures from the pinned lsc gen, which never writes into the project, is byte for byte what lsc gen writes; both need the pinned lsc and the built LemmaScript checkout this job sets up",
     }],
   },
   "proofs-verus": {
@@ -57,8 +58,9 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
       with: [
         { run: "node .github/pdd-kit/trust-gate.mjs verus --crate packages/natives/kernel" },
         { run: "cargo +1.100.0 test --locked -p pdd-kit-natives-kernel", cwd: "packages/natives" },
+        { run: "npm ci --ignore-scripts --no-audit --no-fund\nnpm run build:native\nsource=\"$(node bin/pdd-kit.mjs tool verus source | sed -n 's/^.* is checked out at //p')\"\nPDD_KIT_VERUS_SOURCE=\"$source\" node --test --test-reporter=tap --test-name-pattern \"Rust lexer reads the same tokens\" packages/core/test/spec-quality.test.ts | tee \"$RUNNER_TEMP/rust-lexer.tap\"\ngrep -qx '# pass 2' \"$RUNNER_TEMP/rust-lexer.tap\"" },
       ],
-      why: "PDD Kit's own test fixtures hold Verus code that must fail, so CI checks the one crate it ships proved, with the replaced step's own command, and runs that crate's tests with the Rust that Verus checked it with",
+      why: "PDD Kit's own test fixtures hold Verus code that must fail, so CI checks the one crate it ships proved, with the replaced step's own command, and runs that crate's tests with the Rust that Verus checked it with; with that Rust and the pinned Verus's source, mutants.ts's Rust lexer is compared with rustc's, whose two tests skip on the test job's runners, which have neither",
     }],
   },
   "proofs-tla": {
@@ -122,4 +124,47 @@ test("each proof job in test.yml runs its backend's own CI steps, as knowledge p
       `${name} in .github/workflows/test.yml differs from the CI steps \`node bin/pdd-kit.mjs tool ${job.backend} knowledge\` prints, with this test's changes: copy each changed step's command into its step's run, in the same order`,
     );
   }
+});
+
+test("the lemmascript clause check job reads the plan's units' //@ clauses with the pinned lsc, beside the proof jobs, and its result reports on every run", async () => {
+  type Step = { name?: string; run?: string; if?: string; env?: Record<string, string>; "working-directory"?: string };
+  const workflow = load(await readFile(join(import.meta.dirname, "..", ".github", "workflows", "test.yml"), "utf8")) as { jobs: Record<string, { name?: string; if?: string; needs?: unknown; strategy?: { matrix?: { shard?: unknown } }; steps: Step[] }> };
+  const job = workflow.jobs["lemmascript-clauses"];
+  assert.ok(job, "test.yml has no lemmascript-clauses job");
+  // Its runners share the units the plan gives them, each named by its part, and one check passes only when all of them
+  // did, or when the plan gave them none (.github/scripts/pr-legs.ts's clausePlan; every unit on every run but a pull
+  // request's).
+  assert.equal(job.strategy?.matrix?.shard, "${{ fromJSON(needs.plan.outputs.clause-shards) }}");
+  assert.equal(job.name, "lemmascript clause check (${{ matrix.shard }}/${{ needs.plan.outputs.clause-runners }})");
+  assert.equal(job.needs, "plan", "the clause check needs only the plan, nothing the proof jobs make");
+  assert.equal(job.if, "needs.plan.outputs.clause-runners != '0'", "it runs whenever the plan gives it a unit");
+  const result = workflow.jobs["lemmascript-clauses-result"];
+  assert.equal(result?.name, "lemmascript clause check");
+  assert.deepEqual(result?.needs, ["plan", "lemmascript-clauses"]);
+  assert.equal(result?.if, "always()", "the clause check's result runs even when a runner fails or none ran, so it never shows as skipped");
+  const verdict = result!.steps.at(-1)!;
+  const passes = (plan: string, runners: string, planned: string) => spawnSync("bash", ["--norc", "--noprofile", "-e", "-c", verdict.run!], { env: { ...process.env, PLAN: plan, RUNNERS: runners, PLANNED: planned } }).status === 0;
+  if (process.platform !== "win32") {
+    assert.equal(passes("success", "success", "6"), true);
+    assert.equal(passes("success", "skipped", "0"), true, "a pull request that reaches no unit passes with no runner");
+    for (const [plan, runners, planned] of [["success", "skipped", "2"], ["success", "failure", "6"], ["success", "cancelled", "1"], ["failure", "skipped", "0"], ["success", "skipped", ""]]) {
+      assert.equal(passes(plan!, runners!, planned!), false, `plan ${plan}, runners ${runners}, ${planned} planned`);
+    }
+  }
+  const own = (name: string) => workflow.jobs.test!.steps.find(step => step.name === name);
+  const step = (name: string) => job.steps.find(each => each.name === name);
+  for (const name of [...Object.keys(ciOnly), "Install the pinned lemmascript npm package into pdd-kit's tools folder"]) {
+    assert.equal(step(name)?.run, own(name)?.run, `the clause check's "${name}" isn't the test job's command`);
+    assert.equal(step(name)?.if, own(name)?.if, `the clause check's "${name}" doesn't run when the test job's does`);
+  }
+  const check = job.steps.at(-1)!;
+  assert.equal(check.env?.PDD_KIT_REAL_LEMMASCRIPT, "1", "the clause test skips unless PDD_KIT_REAL_LEMMASCRIPT is 1");
+  assert.equal(check.env?.PDD_KIT_CLAUSE_SHARD, "${{ matrix.shard }}/${{ needs.plan.outputs.clause-runners }}", "each runner reads its own part of the units, and together they read every unit the plan gives");
+  assert.equal(check.env?.PDD_KIT_CLAUSE_UNITS, "${{ needs.plan.outputs.clause-units }}", "the plan's units, or every unit when it names none");
+  const pattern = /--test-name-pattern="([^"]+)" packages\/core\/test\/lemmascript-faithful\.test\.ts$/.exec(check.run ?? "");
+  assert.ok(pattern, `the clause check's last step runs lemmascript-faithful.test.ts by a test name: ${check.run}`);
+  // The name it runs by is the clause test's, so renaming the test can't leave the job running nothing.
+  const tests = await readFile(join(import.meta.dirname, "..", "packages", "core", "test", "lemmascript-faithful.test.ts"), "utf8");
+  const titles = [...tests.matchAll(/^test\("([^"]+)"/gm)].map(match => match[1]!).filter(title => title.includes(pattern[1]!));
+  assert.deepEqual(titles, ["every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite"]);
 });

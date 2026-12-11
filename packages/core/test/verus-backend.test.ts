@@ -2,9 +2,9 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import fs, { accessSync, chownSync, constants, existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { chmod, cp, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -23,14 +23,15 @@ import { verusSupports } from "../src/backends/verus/support.ts";
 import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
-import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
+import { accountRunner, accountTarget, accountTargetProblem, boundedRun, buildConfigProblems, buildEnvironment, configEntries, cutShort, forgetBinary, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
-import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
+import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "../src/backends/verus/trust.ts";
+import { TrustLedger } from "../src/trust/ledger.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
-import { temporary } from "./support/hermetic.ts";
+import { personal, temporary, withVariables } from "./support/hermetic.ts";
 import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
@@ -960,20 +961,18 @@ test("Verus's impl names place each impl at its own line, the impls of two const
 test("a crate of the earlier layout has its account compared with its trusted.txt only exactly: an unlisted external_body, a listed piece Verus doesn't trust, or any assume differs, and code Verus ignores needs no line", () => {
     const item = (id: string, path: string, assumption = false, ignored = false): TrustItem => ({ id, path: path as VirPathText, file: "src/io.rs", line: 3, assumption, ignored, detail: "" });
     const io = item("external_body", "app::io::read_input");
-    assert.deepEqual(compareTrust([io, item("external", "app::router", false, true)], "# stated in the plan's Trusted Computing Base subsection in round 2\nexternal_body   app::io::read_input\n\n", "trusted.txt").at(-1), trustMatches("trusted.txt"));
+    assert.deepEqual(compareTrust([io, item("external", "app::router", false, true)], "# stated in the plan's Trusted Computing Base subsection in round 2\nexternal_body   app::io::read_input\n\n", "trusted.txt").differences, []);
     const extra = compareTrust([io, item("external_body", "app::io::write_output")], "external_body app::io::read_input\n", "trusted.txt");
-    assert.match(extra.join("\n"), /NOT LISTED external_body app::io::write_output/);
-    assert.equal(extra.at(-1), "trust account: DIFFERS from trusted.txt");
-    assert.match(compareTrust([], "external_body app::io::read_input\n", "trusted.txt").join("\n"), /LISTED BUT NOT FOUND external_body app::io::read_input[\s\S]*DIFFERS/);
+    assert.match(extra.differences.join("\n"), /NOT LISTED external_body app::io::write_output/);
+    assert.match(compareTrust([], "external_body app::io::read_input\n", "trusted.txt").differences.join("\n"), /LISTED BUT NOT FOUND external_body app::io::read_input/);
     const assumed = compareTrust([io, item("assume", "app::io::read_input", true)], "external_body app::io::read_input\nassume app::io::read_input\n", "trusted.txt");
-    assert.match(assumed.join("\n"), /NOT LISTED assume app::io::read_input .* an assumption is never a trusted piece/);
-    assert.equal(assumed.at(-1), "trust account: DIFFERS from trusted.txt", "listing an assume never trusts it");
-    assert.equal(compareTrust([item("external_body", "app::t%io::read_input")], "external_body app::io::read_input\n", "trusted.txt").at(-1), trustMatches("trusted.txt"), "a path of the log is listed by its Rust name");
+    assert.match(assumed.differences.join("\n"), /^NOT LISTED assume app::io::read_input .* an assumption is never a trusted piece$/m, "listing an assume never trusts it");
+    assert.deepEqual(compareTrust([item("external_body", "app::t%io::read_input")], "external_body app::io::read_input\n", "trusted.txt").differences, [], "a path of the log is listed by its Rust name");
     // Two items Verus keeps apart that Rust names alike, mod m's f and fn m's f, are two pieces: the list names each.
     const twins = [item("external_body", "app::t%m::f"), item("external_body", "app::m::f")];
-    assert.equal(compareTrust(twins, "external_body app::m::f\nexternal_body app::m::f\n", "trusted.txt").at(-1), trustMatches("trusted.txt"));
-    assert.match(compareTrust(twins, "external_body app::m::f\n", "trusted.txt").join("\n"), /^NOT LISTED external_body app::m::f {2}src\/io\.rs:3 {2}\(the list names it 1 time\(s\), and Verus keeps 2 item\(s\) of this name apart: name it once for each\)$/m);
-    assert.match(compareTrust([io], "external_body app::io::read_input\nexternal_body app::io::read_input\n", "trusted.txt").join("\n"), /^LISTED BUT NOT FOUND external_body app::io::read_input {2}\(the list names it 2 time\(s\), more than the 1 item\(s\) of this name Verus has\)$/m);
+    assert.deepEqual(compareTrust(twins, "external_body app::m::f\nexternal_body app::m::f\n", "trusted.txt").differences, []);
+    assert.match(compareTrust(twins, "external_body app::m::f\n", "trusted.txt").differences.join("\n"), /^NOT LISTED external_body app::m::f {2}src\/io\.rs:3 {2}\(the list names it 1 time\(s\), and Verus keeps 2 item\(s\) of this name apart: name it once for each\)$/m);
+    assert.match(compareTrust([io], "external_body app::io::read_input\nexternal_body app::io::read_input\n", "trusted.txt").differences.join("\n"), /^LISTED BUT NOT FOUND external_body app::io::read_input {2}\(the list names it 2 time\(s\), more than the 1 item\(s\) of this name Verus has\)$/m);
 });
 
 test("the account lists every assumption the proofs rest on, wherever it is written: the project's own spec of a standard-library type or function, an external_body outside the spec module, and none of vstd's", async () => {
@@ -986,7 +985,7 @@ test("the account lists every assumption the proofs rest on, wherever it is writ
         ["external_type_specification", "core::t%net::t%ip_addr::t%IpAddr", "src/verus_specs.rs:7"],
     ], "the project wrote these specs of core's IpAddr, so they are its assumptions, however standard the type");
     const unlisted = compareTrust(items, "assume_specification core::net::ip_addr::impl&%2::is_ipv4\nexternal_body core::net::ip_addr::IpAddr\nexternal_type_specification core::net::ip_addr::IpAddr\n", "trusted.txt");
-    assert.match(unlisted.join("\n"), /NOT LISTED external_body corespec::handlers::clock {2}src\/handlers\.rs:25/, "an external_body in a handler's file, outside the spec module, still counts");
+    assert.match(unlisted.differences.join("\n"), /NOT LISTED external_body corespec::handlers::clock {2}src\/handlers\.rs:25/, "an external_body in a handler's file, outside the spec module, still counts");
 });
 
 test("the VIR reader knows each trait impl, so a method of one written outside verus! stays trust, and the rest of the code Verus ignores is apart", async () => {
@@ -1074,19 +1073,12 @@ test("a trusted folder with a program in it that leads into the project or the t
     const linked = await realpath(join(crate, "verus"));
     assert.ok(environment.problems.some(problem => problem.startsWith(`BUILD ENV PATH: verus is ${linked} (${join(bin, "verus")}), in a folder of the project or the temporary folder`)), environment.problems.join("\n"));
     const ran: string[] = [];
-    const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
-    Object.assign(process.env, env);
-    try {
+    await withVariables(env, async () => {
         const account = await trustAccount(crate, undefined, (argv, options) => { ran.push(argv.join(" ")); return spawnCommand(argv, options); }, verusRelease);
         assert.deepEqual(ran, [], "nothing ran");
         assert.match(account.lines[0]!, /^VERUS: the verus on PATH, \S+crate\/verus, is in a folder of the project or the temporary folder, where the account never runs a program, so no VIR log was read\. Take \S+cargo-home\/bin off PATH, and install Verus /);
         assert.match(account.lines.at(-1) ?? "", /^trust account: \d+ problem\(s\): read the lines above$/);
-    } finally {
-        for (const [key, value] of Object.entries(saved)) {
-            if (value === undefined) delete process.env[key];
-            else process.env[key] = value;
-        }
-    }
+    });
 });
 
 test("a folder of the project is one however a path names it, in another case where names compare without case or by its 8.3 short name on Windows: a CARGO_HOME there is refused, and no program in it is on the account's PATH", async t => {
@@ -1269,7 +1261,7 @@ test("the trust account refuses a build configuration that can make rustc compil
     // A CARGO_HOME elsewhere, as a cache, keeps cargo's default home's programs trusted.
     const home = join(dir, "home");
     await program(join(home, ".cargo", "bin"), "cargo");
-    const cached = await account("", { HOME: home, CARGO_HOME: join(dir, "cargo-cache"), RUSTUP_HOME: process.env.RUSTUP_HOME || join(homedir(), ".rustup"), PATH: [join(home, ".cargo", "bin"), "/usr/bin", "/bin"].join(delimiter) });
+    const cached = await account("", { HOME: home, CARGO_HOME: join(dir, "cargo-cache"), RUSTUP_HOME: personal.rustup, PATH: [join(home, ".cargo", "bin"), "/usr/bin", "/bin"].join(delimiter) });
     assert.deepEqual(cached.problems, []);
     assert.ok(cached.env.PATH!.split(delimiter).includes(join(home, ".cargo", "bin")));
 
@@ -1767,107 +1759,318 @@ test("real Verus: a plan's trusted external_body passes prove when Verus trusts 
     } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
-// The account built in a target folder at the project's root, which a project whose crates sit below it doesn't ignore,
-// so `git status` showed target/pdd-kit-account/ after every trust check.
-test("the account builds in the target folder of the crate's workspace, as cargo metadata reports it, or of the crate, only while that is inside the checkout; never in a target-dir the checkout configures, never at the project's root, and outside the checkout only in CARGO_TARGET_DIR", async t => {
-    if (spawnSync("cargo", ["--version"]).status !== 0) return t.skip("no cargo on this host");
+// The account built in a target folder inside the checkout, whose names the checkout controls: a folder swapped there
+// between a check and a removal sent the removal elsewhere. It builds in pdd-kit's own per-user state instead.
+test("the account builds in a private folder of pdd-kit's own per user, one per checkout, made 0700, marked as PDD Kit's, and refused unless it and the folders on its way are this user's alone; CARGO_TARGET_DIR, which the operator sets, takes it elsewhere only outside the checkout, under the same rule", async t => {
     const dir = realpathSync.native(temporary("pdd-kit-account-target-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
-    const crateAt = async (folder: string, manifest: string) => {
-        await mkdir(join(folder, "src"), { recursive: true });
-        await writeFile(join(folder, "Cargo.toml"), manifest);
-        await writeFile(join(folder, "src", "lib.rs"), "");
-    };
-    const configure = async (crate: string, targetDir: string) => {
-        await mkdir(join(crate, ".cargo"));
-        await writeFile(join(crate, ".cargo", "config.toml"), `[build]\ntarget-dir = ${JSON.stringify(targetDir)}\n`);
-    };
+    const saved = { target: process.env.CARGO_TARGET_DIR, tools: process.env.PDD_KIT_TOOLS_HOME };
+    t.after(() => {
+        for (const [name, value] of [["CARGO_TARGET_DIR", saved.target], ["PDD_KIT_TOOLS_HOME", saved.tools]] as const) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+    });
+    delete process.env.CARGO_TARGET_DIR;
+    process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+    const home = join(dir, "state", "verus", "targets");
     const project = join(dir, "project");
     await mkdir(join(project, ".git"), { recursive: true });
-    const workspace = join(project, "packages", "natives");
-    await crateAt(workspace, '[package]\nname = "natives"\nversion = "0.1.0"\n\n[workspace]\nmembers = ["kernel"]\nexclude = ["loose"]\n');
-    await crateAt(join(workspace, "kernel"), '[package]\nname = "kernel"\nversion = "0.1.0"\n');
-    // Inside the workspace's folder but excluded from it: Cargo builds it on its own.
-    await crateAt(join(workspace, "loose"), '[package]\nname = "loose"\nversion = "0.1.0"\n');
-    const lone = join(project, "crates", "lone");
-    await crateAt(lone, '[package]\nname = "lone"\nversion = "0.1.0"\n');
-    // A target-dir the checkout configures, inside it and outside it: neither is the account's to use.
-    const configured = join(project, "crates", "configured");
-    await crateAt(configured, '[package]\nname = "configured"\nversion = "0.1.0"\n');
-    await configure(configured, "../../build-out");
-    const escaping = join(project, "crates", "escaping");
-    await crateAt(escaping, '[package]\nname = "escaping"\nversion = "0.1.0"\n');
-    await configure(escaping, join(dir, "elsewhere"));
-    const shared = join(dir, "shared-target");
-    const saved = process.env.CARGO_TARGET_DIR;
-    t.after(() => { if (saved === undefined) delete process.env.CARGO_TARGET_DIR; else process.env.CARGO_TARGET_DIR = saved; });
-    delete process.env.CARGO_TARGET_DIR;
-    const metadataOf = (crate: string): { workspace_root?: string; target_directory?: string } => JSON.parse(execFileSync("cargo", ["metadata", "--no-deps", "--format-version", "1"], { cwd: crate, encoding: "utf8", env: process.env }));
-    /** The account's folder for a crate, as `<target>/pdd-kit-account/<checkout>`, split into the target and the rest. */
-    const placed = (crate: string, metadata = metadataOf(crate)) => {
-        const target = accountTarget(crate, metadata);
-        assert.match(target.slice(dirname(dirname(target)).length), /^[\\/]pdd-kit-account[\\/][0-9a-f]{16}$/);
-        return dirname(dirname(target));
-    };
-    assert.equal(placed(join(workspace, "kernel")), join(workspace, "target"), "a workspace member builds in its workspace's target");
-    assert.equal(placed(workspace), join(workspace, "target"), "the workspace's root crate too");
-    assert.equal(placed(join(workspace, "loose")), join(workspace, "loose", "target"), "a crate the workspace excludes builds in its own target");
-    assert.equal(placed(lone), join(lone, "target"), "a crate in no workspace builds in its own target");
-    assert.equal(placed(configured), join(configured, "target"), "a target-dir the checkout configures inside it isn't used");
-    assert.equal(placed(escaping), join(escaping, "target"), "nor one outside it");
-    for (const crate of [join(workspace, "kernel"), workspace, join(workspace, "loose"), lone, configured, escaping]) {
-        const target = accountTarget(crate, metadataOf(crate));
-        assert.ok(!target.startsWith(join(project, "target")), `${crate}'s account adds no folder at the project's root`);
-        assert.equal(basename(dirname(dirname(target))), "target", `${crate}'s account builds in a folder the trust checks read as build output`);
+    const crates = [join(project, "packages", "natives"), join(project, "packages", "natives", "kernel"), join(project, "crates", "lone")];
+    for (const crate of crates) await mkdir(crate, { recursive: true });
+    const mine = join(home, createHash("sha256").update(project).digest("hex"));
+    for (const crate of crates) assert.equal(accountTarget(crate, {}), mine, `${crate} builds in its checkout's one private folder`);
+    for (const folder of [mine, `${mine}-plain`, `${mine}-ascii`]) {
+        const found = statSync(folder);
+        assert.ok(found.isDirectory(), `${folder} is made`);
+        // cargo clean refuses a target folder without the tag Cargo writes in one it makes itself.
+        assert.match(readFileSync(join(folder, "CACHEDIR.TAG"), "utf8"), /^Signature: 8a477f597d28d172789f06886806bc55\n/, `${folder} holds Cargo's cache directory tag`);
+        if (process.platform !== "win32") assert.equal(found.mode & 0o777, 0o700, `${folder} is private to this user`);
     }
-    // A target folder that is a link out of the checkout: no folder the account may use, so it stops.
-    const linked = join(project, "crates", "linked");
-    await crateAt(linked, '[package]\nname = "linked"\nversion = "0.1.0"\n');
-    await mkdir(join(dir, "outside"));
-    let linkMade = true;
-    try { await symlink(join(dir, "outside"), join(linked, "target"), "dir"); } catch { linkMade = false; }
-    if (linkMade) {
-        assert.match(accountTargetProblem(linked, metadataOf(linked)) ?? "", /^ACCOUNT TARGET: .* aren't all inside the checkout .*: set CARGO_TARGET_DIR /);
-        assert.throws(() => accountTarget(linked, metadataOf(linked)), /ACCOUNT TARGET/);
+    // A tag there that isn't Cargo's, as one an interrupted write left empty, is never written over: the account stops
+    // and says to remove it, since cargo clean would refuse the folder.
+    await writeFile(join(`${mine}-plain`, "CACHEDIR.TAG"), "");
+    assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*-plain[\\/]CACHEDIR\.TAG isn't Cargo's cache directory tag .*: remove it, so the account writes it again$/);
+    await rm(join(`${mine}-plain`, "CACHEDIR.TAG"));
+    // Nor is a link to a tag elsewhere, or a pipe, which a read would wait on for ever.
+    await writeFile(join(dir, "elsewhere-tag"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+    let tagLinked = true;
+    try { await symlink(join(dir, "elsewhere-tag"), join(`${mine}-plain`, "CACHEDIR.TAG"), "file"); } catch { tagLinked = false; }
+    if (tagLinked) {
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /CACHEDIR\.TAG isn't Cargo's cache directory tag/, "a link to a tag");
+        await rm(join(`${mine}-plain`, "CACHEDIR.TAG"));
     }
-    assert.equal(accountTargetProblem(lone, metadataOf(lone)), undefined);
-    // Every folder the account builds and cleans in is held to that, a link at any part of its path included: each must
-    // really be inside the checkout, below a folder named target, which the source scans and build copies skip.
-    if (linkMade) {
-        const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
-        const refused = async (name: string, link: (crate: string) => Promise<void>, why: string) => {
-            const crate = join(project, "crates", name);
-            await crateAt(crate, `[package]\nname = "${name}"\nversion = "0.1.0"\n`);
-            await link(crate);
-            assert.match(accountTargetProblem(crate, metadataOf(crate)) ?? "", /^ACCOUNT TARGET: /, why);
-        };
-        await refused("account-link-out", async crate => {
-            await mkdir(join(crate, "target"));
-            await symlink(join(dir, "outside"), join(crate, "target", "pdd-kit-account"), "dir");
-        }, "its pdd-kit-account folder a link out of the checkout");
-        await refused("plain-link-to-source", async crate => {
-            await mkdir(join(crate, "target", "pdd-kit-account"), { recursive: true });
-            await symlink(join(crate, "src"), join(crate, "target", "pdd-kit-account", `${checkout}-plain`), "dir");
-        }, "its plain build's folder a link into the crate's source");
-        await refused("target-to-source", async crate => { await symlink(join(crate, "src"), join(crate, "target"), "dir"); }, "its target folder a link into the crate's source, which the scans read");
-        await refused("target-nowhere", async crate => { await symlink(join(dir, "nowhere"), join(crate, "target"), "dir"); }, "its target folder a link that leads nowhere");
-        // A link to another folder named target inside the checkout is build output too.
-        const shared = join(project, "build", "target");
-        await mkdir(shared, { recursive: true });
-        const crate = join(project, "crates", "target-to-target");
-        await crateAt(crate, '[package]\nname = "target-to-target"\nversion = "0.1.0"\n');
-        await symlink(shared, join(crate, "target"), "dir");
-        assert.equal(accountTargetProblem(crate, metadataOf(crate)), undefined);
+    if (process.platform !== "win32" && spawnSync("mkfifo", [join(`${mine}-plain`, "CACHEDIR.TAG")]).status === 0) {
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /CACHEDIR\.TAG isn't Cargo's cache directory tag/, "a pipe, read without waiting");
+        await rm(join(`${mine}-plain`, "CACHEDIR.TAG"));
     }
+    assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    assert.match(readFileSync(join(`${mine}-plain`, "CACHEDIR.TAG"), "utf8"), /^Signature: 8a477f597d28d172789f06886806bc55\n/, "and it is written again");
+    assert.equal(readFileSync(join(home, ".pdd-kit-verus-targets"), "utf8"), "PDD Kit's Verus trust account builds here.\n", "the folder is marked as PDD Kit's, so uninstall removes only that");
+    // A folder on the way that others can write in could be swapped: the state folder itself is held to it too.
+    if (process.platform !== "win32") {
+        await chmod(join(dir, "state"), 0o777);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, has mode 777, which lets others write in it/);
+        await chmod(join(dir, "state"), 0o700);
+    }
+    // On Linux, a POSIX access list's entry for another user shows in the mode's group bits, its mask, so the same rule
+    // refuses it: one that may write in a folder on the way, and one that may reach one of the account's own.
+    if (process.platform === "linux" && spawnSync("setfacl", ["--version"]).status === 0) {
+        const acl = (args: string[]) => execFileSync("setfacl", args, { stdio: "pipe" });
+        acl(["-m", "u:65534:rwx", join(dir, "state")]);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, has mode 770, which lets others write in it/);
+        acl(["-b", join(dir, "state")]);
+        acl(["-m", "u:65534:rx", mine]);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .* has mode 750, not 700, so others can reach it/);
+        acl(["-b", mine]);
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    }
+    // On macOS, an access list doesn't show in the mode, so it is read too: an entry that lets everyone make a folder in
+    // one on the way is refused, and a deny entry, as a home folder has, is no problem.
+    if (process.platform === "darwin") {
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_subdirectory", join(dir, "state")], { stdio: "pipe" });
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_subdirectory/);
+        execFileSync("/bin/chmod", ["-N", join(dir, "state")], { stdio: "pipe" });
+        execFileSync("/bin/chmod", ["+a", "group:everyone deny delete", join(dir, "state")], { stdio: "pipe" });
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+        execFileSync("/bin/chmod", ["-N", join(dir, "state")], { stdio: "pipe" });
+        // One of the account's own, where its builds make files and folders, counts what they would inherit too.
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_file,file_inherit,only_inherit", mine], { stdio: "pipe" });
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_file in what is made inside it/);
+        execFileSync("/bin/chmod", ["-N", mine], { stdio: "pipe" });
+        // A folder the account is to make one in counts what that folder would inherit, before it is made.
+        const fresh = join(dir, "fresh");
+        await mkdir(fresh, { mode: 0o700 });
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_subdirectory,directory_inherit,only_inherit", fresh], { stdio: "pipe" });
+        process.env.PDD_KIT_TOOLS_HOME = join(fresh, "state", "tools");
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*fresh, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_subdirectory in what is made inside it/);
+        assert.ok(!existsSync(join(fresh, "state")), "nothing was made in it");
+        process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    }
+    // Another checkout of the project has a folder of its own.
+    const other = join(dir, "other");
+    await mkdir(join(other, ".git"), { recursive: true });
+    assert.notEqual(accountTarget(other, {}), mine);
+    // A folder that is a link, or (where the system has modes and owners) has another mode, is refused, and nothing is built.
+    await rm(`${mine}-plain`, { recursive: true });
+    await mkdir(join(dir, "elsewhere"));
+    let linked = true;
+    try { await symlink(join(dir, "elsewhere"), `${mine}-plain`, "dir"); } catch { linked = false; }
+    if (linked) {
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*-plain isn't a folder of its own \(a link, or not a folder\)/);
+        assert.throws(() => accountTarget(crates[0]!, {}), /ACCOUNT TARGET/);
+        await rm(`${mine}-plain`);
+    }
+    if (process.platform !== "win32") {
+        await chmod(mine, 0o755);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .* has mode 755, not 700/);
+        await chmod(mine, 0o700);
+        if (process.getuid?.() === 0) {
+            chownSync(mine, 65534, 65534);
+            assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .* belongs to another user \(uid 65534\)/);
+            chownSync(mine, 0, 0);
+        }
+    }
+    assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    // A state folder inside the checkout is refused, and a folder of targets that was there before stays unmarked, so
+    // uninstall keeps it.
+    process.env.PDD_KIT_TOOLS_HOME = join(project, "state", "tools");
+    assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: pdd-kit's state folder .* is inside the checkout /);
+    process.env.PDD_KIT_TOOLS_HOME = join(dir, "earlier", "tools");
+    await mkdir(join(dir, "earlier", "verus", "targets"), { recursive: true, mode: 0o700 });
+    if (process.platform === "win32") {
+        // Made here, it inherits its access list from the folder above, which isn't the user's alone: refused.
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*targets isn't yours alone: its access list inherits from the folder above it/);
+    } else assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    assert.ok(!existsSync(join(dir, "earlier", "verus", "targets", ".pdd-kit-verus-targets")), "a folder pdd-kit didn't make isn't marked as its own");
+    process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
     // CARGO_TARGET_DIR, which the operator sets, as a shared build cache does, still wins, one folder per checkout inside it.
+    const shared = join(dir, "shared-target");
     process.env.CARGO_TARGET_DIR = shared;
-    assert.equal(placed(join(workspace, "kernel")), shared);
-    if (linkMade) assert.equal(placed(linked, metadataOf(linked)), shared, "the operator's CARGO_TARGET_DIR may be outside the checkout");
-    // A relative one is taken from the crate, as cargo run there takes it, so the copies the account builds elsewhere share it.
+    const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
+    assert.equal(accountTarget(crates[1]!, {}), join(shared, "pdd-kit-account", checkout));
+    if (process.platform !== "win32") assert.equal(statSync(join(shared, "pdd-kit-account")).mode & 0o777, 0o700, "the account's own folder there is private too");
+    // A relative one is taken from the crate, as cargo run there takes it; inside the checkout, whose names the
+    // checkout controls, it is refused, and nothing is made there.
     process.env.CARGO_TARGET_DIR = join("..", "relative-target");
-    assert.equal(placed(join(workspace, "kernel")), join(workspace, "relative-target"));
-    assert.ok(isAbsolute(accountTarget(join(workspace, "kernel"), {})), "the account's folder never depends on where a command runs");
-    assert.equal(resolve(metadataOf(join(workspace, "kernel")).target_directory!), join(workspace, "relative-target"), "where cargo itself puts it, run in the crate");
+    assert.match(accountTargetProblem(crates[1]!, {}) ?? "", /^ACCOUNT TARGET: CARGO_TARGET_DIR, .*relative-target, is inside the checkout /);
+    assert.ok(!existsSync(join(project, "packages", "natives", "relative-target")), "nothing is made inside the checkout");
+    process.env.CARGO_TARGET_DIR = join("..", "..", "..", "..", "outside-target");
+    assert.equal(accountTarget(crates[1]!, {}), join(dir, "outside-target", "pdd-kit-account", checkout), "one outside it is taken from the crate too");
+});
+
+test("a system tool the account asks about a folder that doesn't answer in time is stopped, and says so, never waited on", () => {
+  const ran = boundedRun(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], {}, 300);
+  assert.equal(ran.status, null);
+  assert.match(ran.stderr, /didn't answer within 0\.3 seconds, so it was stopped$/);
+});
+
+// The account read only the folders that weren't there at its first look again: one there then, gone, and made again by
+// the account itself kept the access list it inherited.
+test("on Windows, one of the account's own folders that was there at the first look, gone and made again by the account, is made private and read before anything is made in it", { skip: process.platform !== "win32" && "access lists are Windows'" }, async t => {
+    const dir = realpathSync.native(temporary("pdd-kit-account-again-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const saved = { target: process.env.CARGO_TARGET_DIR, tools: process.env.PDD_KIT_TOOLS_HOME };
+    t.after(() => {
+        for (const [name, value] of [["CARGO_TARGET_DIR", saved.target], ["PDD_KIT_TOOLS_HOME", saved.tools]] as const) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
+    });
     delete process.env.CARGO_TARGET_DIR;
-    assert.equal(placed(join(workspace, "kernel"), {}), join(workspace, "kernel", "target"), "with no workspace in cargo's report, the crate's own target");
+    process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+    const project = join(dir, "project");
+    await mkdir(join(project, ".git"), { recursive: true });
+    const target = accountTarget(project, {});
+    const plain = `${target}-plain`;
+    // At the account's second look at the -plain folder, after its first look found it, the folder goes, so the account
+    // makes it again, with what it inherits from the folder above.
+    const real = fs.lstatSync;
+    let looks = 0;
+    t.mock.method(fs, "lstatSync", (path: fs.PathLike, options?: fs.StatSyncOptions) => {
+        // The first look, then the look before the folder would be made: the second is when it goes.
+        if (String(path) === plain && options?.bigint !== true && ++looks === 2) rmSync(plain, { recursive: true });
+        return real(path, options as never);
+    });
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    assert.equal(accountTarget(project, {}), target);
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+    // Looked at afresh, it is the user's alone: made private when it was made again.
+    assert.equal(accountTargetProblem(project, {}), undefined);
+});
+
+test("forgetting a binary removes every Cargo fingerprint folder that names it, and only those", async t => {
+  const target = temporary("pdd-kit-forget-");
+  t.after(() => rm(target, { recursive: true, force: true }));
+  const fingerprint = async (path: string, names: string[]) => {
+    await mkdir(path, { recursive: true });
+    for (const name of names) await writeFile(join(path, name), "");
+  };
+  await fingerprint(join(target, "debug", "build", "pkg", "u1", "fingerprint"), ["bin-tool", "lib-pkg"]);
+  await fingerprint(join(target, "release", "debug", "build", "pkg", "u2", "fingerprint"), ["bin-tool"]);
+  await fingerprint(join(target, "debug", "build", "pkg", "u3", "fingerprint"), ["bin-other"]);
+  await fingerprint(join(target, "debug", "build", "other", "u4", "fingerprint"), ["bin-tool"]);
+  assert.equal(await forgetBinary(target, "pkg", "tool"), undefined);
+  assert.ok(!existsSync(join(target, "debug", "build", "pkg", "u1", "fingerprint")));
+  assert.ok(!existsSync(join(target, "release", "debug", "build", "pkg", "u2", "fingerprint")));
+  assert.ok(existsSync(join(target, "debug", "build", "pkg", "u3", "fingerprint", "bin-other")), "another binary's fingerprint stays");
+  assert.ok(existsSync(join(target, "debug", "build", "other", "u4", "fingerprint", "bin-tool")), "another package's stays");
+});
+
+test("forgetting a binary whose fingerprint is reached through a link removes nothing, not even a fingerprint checked before it", { skip: process.platform === "win32" && "a link to a folder needs the right to make one" }, async t => {
+  const root = temporary("pdd-kit-forget-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const target = join(root, "target");
+  const elsewhere = join(root, "elsewhere");
+  // Each profile's build folder is looked at before its debug/build folder, so the plain fingerprint is found first.
+  await mkdir(join(target, "debug", "build", "pkg", "u1", "fingerprint"), { recursive: true });
+  await writeFile(join(target, "debug", "build", "pkg", "u1", "fingerprint", "bin-tool"), "");
+  await mkdir(join(elsewhere, "build", "pkg", "u2", "fingerprint"), { recursive: true });
+  await writeFile(join(elsewhere, "build", "pkg", "u2", "fingerprint", "bin-tool"), "");
+  await symlink(elsewhere, join(target, "debug", "debug"), "dir");
+  const said = await forgetBinary(target, "pkg", "tool");
+  assert.ok(said?.endsWith(`is reached through the symbolic link ${join(target, "debug", "debug")}, so nothing was removed`), String(said));
+  assert.ok(existsSync(join(target, "debug", "build", "pkg", "u1", "fingerprint", "bin-tool")), "the fingerprint checked first stays");
+  assert.ok(existsSync(join(elsewhere, "build", "pkg", "u2", "fingerprint", "bin-tool")), "and the one where the link leads");
+});
+
+test("the Verus account prints a source file whose name holds a control character quoted, with the control escaped, in each line that names it", () => {
+    const item = (file: string): TrustItem => ({ id: "external_body", path: "app::io::read_input" as VirPathText, file, line: 3, assumption: false, ignored: false, detail: "" });
+    const clearing = item("src/io\u001b[2J.rs");
+    assert.equal(describeTrustItems([clearing])[0]!.trimEnd(), "trusted    external_body  app::io::read_input  \"src/io\\u001b[2J.rs\":3");
+    const compared = compareTrust([clearing, { ...item("src/bell\u0007.rs"), path: "app::io::write_output" as VirPathText }], "external_body app::io::read_input\n", "trusted\u009b.txt");
+    assert.deepEqual(compared, {
+        header: "--- the trusted items compared with \"trusted\\u009b.txt\", the plan's trusted pieces",
+        differences: ["NOT LISTED external_body app::io::write_output  \"src/bell\\u0007.rs\":3"],
+    });
+    // The account's last line, compared with the list, names the list's file the same way, whether it holds or not.
+    const differs = new TrustLedger();
+    differs.source("src/io.rs");
+    differs.refusal(compared.differences[0]!);
+    assert.equal(differs.verdict("trusted\u009b.txt").lines.at(-1), "trust account: DIFFERS from \"trusted\\u009b.txt\"");
+    const matches = new TrustLedger();
+    matches.source("src/io.rs");
+    matches.nothingToCheck("src/io.rs");
+    assert.equal(matches.verdict("trusted\u009b.txt").lines.at(-1), "trust account: matches \"trusted\\u009b.txt\"");
+});
+
+test("an account that stops before it reads a VIR log prints the trust list it was given quoted, with the control in its name escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = temporary("pdd-kit-account-controls-");
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const crate = join(dir, "crate");
+    await mkdir(join(crate, "src"), { recursive: true });
+    await writeFile(join(crate, "Cargo.toml"), '[package]\nname = "probe"\nversion = "0.1.0"\n');
+    await writeFile(join(crate, "src", "lib.rs"), "");
+    // No verus anywhere the account looks: on PATH, in Cargo's home, or in pdd-kit's tools folder.
+    const saved = { PATH: process.env.PATH, CARGO_HOME: process.env.CARGO_HOME, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME };
+    Object.assign(process.env, { PATH: ["/usr/bin", "/bin"].join(delimiter), CARGO_HOME: join(dir, "cargo-home"), PDD_KIT_TOOLS_HOME: join(dir, "tools") });
+    try {
+        const account = await trustAccount(crate, join(crate, "trusted\u001b[2J.txt"), spawnCommand, verusRelease);
+        assert.equal(account.matches, false);
+        assert.match(account.lines.at(-1)!, /^trust account: DIFFERS from "[^"]*trusted\\u001b\[2J\.txt"$/);
+        assert.doesNotMatch(account.lines.join("\n"), /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+    } finally {
+        for (const [key, value] of Object.entries(saved)) {
+            if (value === undefined) Reflect.deleteProperty(process.env, key);
+            else Object.assign(process.env, { [key]: value });
+        }
+    }
+});
+
+test("an account that refuses the verus on PATH in a folder whose name holds a control character or a parenthesis says to take that folder off PATH, quoted with the control escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = temporary("pdd-kit-refused-verus-");
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    // A verus in the project, reached through a link on PATH from a folder whose name holds a bell and a closing parenthesis.
+    const crate = join(dir, "crate");
+    await mkdir(crate, { recursive: true });
+    await writeFile(join(crate, "verus"), "#!/bin/sh\n", { mode: 0o755 });
+    const bin = join(dir, "ring\u0007ing) bin");
+    await mkdir(bin);
+    await symlink(join(crate, "verus"), join(bin, "verus"));
+    const environment = buildEnvironment(crate, verusRelease.version, { PATH: [bin, "/usr/bin", "/bin"].join(delimiter), CARGO_HOME: join(dir, "cargo-home"), PDD_KIT_TOOLS_HOME: join(dir, "tools") }, "linux");
+    const refused = missingVerus(environment, verusRelease, "linux");
+    assert.ok(refused !== undefined);
+    assert.match(refused.why, /^the verus on PATH, \S*crate\/verus, is in a folder of the project or the temporary folder/);
+    assert.match(refused.fix, /^Take "\/\S*\/ring\\u0007ing\) bin" off PATH, and install Verus /);
+    assert.doesNotMatch(`${refused.why}\n${refused.fix}`, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+});
+
+test("the account's environment refusals print each path and each variable's value quoted, with a control in it escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = realpathSync(temporary("pdd-kit-env-controls-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const crate = join(dir, "crate");
+    // A verus in a folder of the project named with a bell, first on PATH, and variables whose values hold one.
+    const bin = join(crate, "ring\u0007ing");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "verus"), "#!/bin/sh\n", { mode: 0o755 });
+    await mkdir(join(crate, "cargo\u0007home"));
+    const environment = buildEnvironment(crate, verusRelease.version, {
+        PATH: [bin, "/usr/bin", "/bin"].join(delimiter),
+        PDD_KIT_TOOLS_HOME: join(dir, "tools"),
+        CARGO_HOME: join(crate, "cargo\u0007home"),
+        RUSTC: "/opt/ru\u001b[2Jstc",
+        VERUS_Z3_PATH: "/opt/z\u00073",
+    }, "linux");
+    const said = environment.problems.join("\n");
+    assert.match(said, /BUILD ENV PATH: verus is "[^"]*ring\\u0007ing\/verus", in a folder of the project or the temporary folder, .* take "[^"]*ring\\u0007ing" off PATH/);
+    assert.match(said, /BUILD ENV CARGO_HOME="[^"]*cargo\\u0007home" is a folder of the project/);
+    assert.match(said, /BUILD ENV RUSTC="\/opt\/ru\\u001b\[2Jstc": cargo runs it in place of rustc/);
+    assert.match(said, /BUILD ENV VERUS_Z3_PATH="\/opt\/z\\u00073" isn't the Z3 of the Verus on PATH/);
+    assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+});
+
+test("a build configuration the account refuses is named by its file quoted, with a control in the file's folder escaped", async () => {
+    // Cargo writes the file each key comes from after a #; a folder of the project can be named with a bell or an ESC.
+    const origin = "/work/ring\u0007ing/.cargo/config.toml";
+    const run: RunCommand = async argv => argv.includes("json")
+        ? { exit_code: 0, stdout: JSON.stringify({ build: { "rustc-wrapper": "/opt/wrap", rustflags: ["-C", "linker=/opt/ld"] } }), stderr: "", timed_out: false }
+        : { exit_code: 0, stdout: `build.rustc-wrapper = "/opt/wrap" # ${origin}\nbuild.rustflags = [\n    "-C", # /work/esc\u001b[2J/.cargo/config.toml\n    "linker=/opt/ld", # /work/esc\u001b[2J/.cargo/config.toml\n]\n`, stderr: "", timed_out: false };
+    const read = await buildConfigProblems("/work/ring\u0007ing", run, { untrusted: [], trusted: ["/usr/bin"] }, { PATH: "/usr/bin" });
+    const said = read.problems.join("\n");
+    assert.match(said, /BUILD CONFIG build\.rustc-wrapper \("\/work\/ring\\u0007ing\/\.cargo\/config\.toml"\) = "\/opt\/wrap"/, said);
+    assert.match(said, /BUILD CONFIG build\.rustflags \("\/work\/esc\\u001b\[2J\/\.cargo\/config\.toml"\)/, said);
+    assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 });

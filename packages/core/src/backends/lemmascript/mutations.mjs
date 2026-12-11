@@ -2,6 +2,8 @@
 // calls a function the check can't read. Takes the TypeScript compiler API lsc carries (`ts`), a program and one of its
 // source files; mutations.ts runs it and words each problem.
 
+import { declaredInTypeScriptLibrary } from "./typescript-library.mjs";
+
 /** The methods that change their receiver: Array's, Map's and Set's mutators, whatever the receiver's type says. */
 export const mutators = ["push", "pop", "shift", "unshift", "splice", "sort", "reverse", "fill", "copyWithin", "set", "add", "delete", "clear"];
 /** The methods that read their receiver and return nothing that holds it: a fresh name stays unshared through them. */
@@ -70,8 +72,7 @@ export function mutationProblems(ts, program, source, files, extracted = new Map
   const checker = program.getTypeChecker();
   const found = [];
   const lineOf = node => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
-  const library = declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile());
-  const fromLibrary = symbol => (symbol?.declarations ?? []).length > 0 && symbol.declarations.every(library);
+  const fromLibrary = symbol => (symbol?.declarations ?? []).length > 0 && symbol.declarations.every(declaredInTypeScriptLibrary);
   const resolved = symbol => symbol && (symbol.flags & ts.SymbolFlags.Alias) ? checker.getAliasedSymbol(symbol) : symbol;
   /**
    * The file a call's callee is declared in, when it is a function of a TypeScript file of the program's own (not a

@@ -5,7 +5,10 @@
 mod verus_specs;
 
 pub mod contained;
+pub mod install_lock;
 pub mod language_rules;
 pub mod paging;
+pub mod process_job;
 pub mod scope;
 pub mod sigils;
+pub mod walk;

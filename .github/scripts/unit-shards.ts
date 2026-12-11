@@ -43,6 +43,11 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
     return named(target).map(path => inRepository(join(workspace.dir, path)));
   };
   const options = new Map<string, object>();
+  // TypeScript resolves an import in the file's own mode, or in the mode its resolution-mode attribute names, and a mode
+  // picks extensions and package conditions; this follows the file each mode leads to, so no mode lsc reads is left out.
+  const compiler = ts as Ts & { ModuleKind: Record<string, number> };
+  const resolveIn = ts.resolveModuleName as (name: string, containing: string, options: object, host: object, cache?: undefined, redirected?: undefined, mode?: number) => { resolvedModule?: { resolvedFileName: string } };
+  const modes = [undefined, compiler.ModuleKind.ESNext, compiler.ModuleKind.CommonJS];
   return (file: string) => {
     const at = resolve(top, file);
     const config = ts.findConfigFile(dirname(at), host.fileExists) ?? "";
@@ -54,21 +59,22 @@ export function gateTargets(ts: Ts, repository: Repository, top: string = proces
     }
     const text = repository.read(file);
     return [...moduleSpecifiers(ts, at, text), ...typeImportSpecifiers(ts, at, text)].flatMap(specifier => {
-      const resolved = ts.resolveModuleName(specifier, at, chosen, host).resolvedModule?.resolvedFileName;
-      return [...resolved === undefined ? [] : [inRepository(resolved)], ...workspaceFiles(specifier)].filter(path => tracked.has(path));
+      const resolved = modes.flatMap(mode => resolveIn(specifier, at, chosen, host, undefined, undefined, mode).resolvedModule?.resolvedFileName ?? []);
+      return [...new Set([...resolved.map(inRepository), ...workspaceFiles(specifier)])].filter(path => tracked.has(path));
     });
   };
 }
 
 /**
- * The modules a file names in import types, `import("…").T` and `typeof import("…")`, in its code and its JSDoc:
- * TypeScript, and so lsc, reads them as it reads an import, but they are types, not import declarations or calls.
+ * The modules a file names in import types, `import("…").T` and `typeof import("…")`, in its code and its JSDoc, and in
+ * JSDoc `@import` tags: TypeScript, and so lsc, reads them as it reads an import, but they are types and comments, not
+ * import declarations or calls.
  */
 function typeImportSpecifiers(ts: Ts, file: string, text: string): string[] {
   const kind = ts.SyntaxKind;
   const found: string[] = [];
-  const visit = (node: { kind: number; argument?: { literal?: { kind: number; text: string } }; jsDoc?: unknown[] }) => {
-    const literal = node.kind === kind.ImportType ? node.argument?.literal : undefined;
+  const visit = (node: { kind: number; argument?: { literal?: { kind: number; text: string } }; moduleSpecifier?: { kind: number; text: string }; jsDoc?: unknown[] }) => {
+    const literal = node.kind === kind.ImportType ? node.argument?.literal : node.kind === kind.JSDocImportTag ? node.moduleSpecifier : undefined;
     if (literal !== undefined && (literal.kind === kind.StringLiteral || literal.kind === kind.NoSubstitutionTemplateLiteral)) found.push(literal.text);
     for (const doc of node.jsDoc ?? []) visit(doc as never);
     ts.forEachChild(node as never, visit as never);
@@ -243,7 +249,7 @@ export type Change = { path: string; deleted: boolean; global?: boolean };
 
 /**
  * Why a pull request's change needs every unit proved, or undefined when only the units it touches do: it changes CI,
- * the trust gate or the backends that write and check the proofs, a Lake package's setup, the installed dependencies
+ * the trust gate, the trust ledger or the backends that write and check the proofs, a Lake package's setup, the installed dependencies
  * or TypeScript's configuration; it deletes a TypeScript, JavaScript or Lean file, which a unit may have read; or it
  * changes a file that declares globally, which lsc reads with every unit, import or not.
  */
@@ -254,6 +260,7 @@ export function provesEverything(changed: readonly Change[]): string | undefined
     if (global) return `${path} declares globally, before or after the change, and lsc reads what it declares with every unit`;
     if (path.startsWith(".github/")) return `${path} is CI's own`;
     if (/(?:^|\/)src\/backends\/(?:trust-kit|lemmascript|lean|lean-kit)\//.test(path)) return `${path} is in the trust gate or the backends that write and check the proofs`;
+    if (/(?:^|\/)src\/trust\//.test(path)) return `${path} is in the trust ledger, which the trust gate and the backends judge every unit's account by`;
     if (["lakefile.lean", "lakefile.toml", "lean-toolchain", "lake-manifest.json"].includes(name)) return `${path} sets up a Lake package`;
     if (["package.json", "package-lock.json", "npm-shrinkwrap.json"].includes(name)) return `${path} changes the installed dependencies`;
     if (/^tsconfig.*\.json$/.test(name)) return `${path} changes how TypeScript, and so lsc, reads every file`;

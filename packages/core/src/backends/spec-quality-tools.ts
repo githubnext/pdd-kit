@@ -181,22 +181,26 @@ async function keptFolder(folder: string): Promise<string> {
 }
 
 /**
- * A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. On Windows a folder
- * can't go while a handle on it is open, as one a check just ended may hold for a moment more: the whole removal is
- * tried again up to 6 times, 100 ms, then 200 ms, … 600 ms apart, 2.1 s in all however deep the busy entry, before
- * mutate stops. Node's own retries are per entry, and a parent's restart them under it, so they aren't used.
+ * Runs `remove`, the removal of a folder a check just used, until it succeeds. On Windows a folder can't go while a
+ * handle on it is open, as one a check just ended may hold for a moment more: the whole removal is tried again up to 6
+ * times, 100 ms, then 200 ms, … 600 ms apart, 2.1 s in all however deep the busy entry, before mutate stops. Node's own
+ * retries are per entry, and a parent's restart them under it, so they aren't used.
  */
-async function freshTree(snapshot: string, tree: string): Promise<void> {
+async function retryRemoval(remove: () => Promise<void>): Promise<void> {
     for (let attempt = 1; ; attempt++) {
         try {
-            await rm(tree, { recursive: true, force: true });
-            break;
+            return await remove();
         } catch (error) {
             const code = (error as NodeJS.ErrnoException).code;
             if (attempt > 6 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) throw error;
             await new Promise(resolve => setTimeout(resolve, attempt * 100));
         }
     }
+}
+
+/** A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. */
+async function freshTree(snapshot: string, tree: string): Promise<void> {
+    await retryRemoval(() => rm(tree, { recursive: true, force: true }));
     await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
     await ownFolder(tree);
 }
@@ -480,7 +484,16 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 const outcomeOf = (result: ProcessResult): ReportedMutant["outcome"] =>
     checkOutcome(result.left_running !== undefined, result.timed_out, result.error !== undefined || result.exit_code === null, result.exit_code ?? 0);
 
-const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --work <dir> --out <report.json> [--check '<command>' [--cwd <dir>]] [--input <file>]… [--root <dir>] [--max <n>] [--seed <seed>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
+/** `k/n` as part k of n, with 1 <= k <= n, or undefined when it isn't that. */
+const shardOf = (text: string): { index: number; of: number } | undefined => {
+    const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(text);
+    if (match === null) return undefined;
+    const index = Number(match[1]);
+    const of = Number(match[2]);
+    return Number.isSafeInteger(of) && index <= of ? { index, of } : undefined;
+};
+
+const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --work <dir> --out <report.json> [--check '<command>' [--cwd <dir>]] [--input <file>]… [--root <dir>] [--max <n>] [--seed <seed>] [--shard <k>/<n>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
 
 const mutateSummary = "Runs mutation testing on spec, model, or code files in isolated copies and writes JSON.";
 
@@ -524,6 +537,7 @@ const mutateHelp = (backend: string): ToolHelp => {
             { term: "--cwd <dir>", description: "With --check: the working directory inside --root where it runs. Default: ." },
             { term: "--max <count>", description: "Maximum number of mutants to run in seed order (whole number >= 1). Default: 3x the kind's threshold (30 for spec, 60 for model or code)." },
             { term: "--seed <seed>", description: "Seed controlling mutant selection order. Default: pdd-kit." },
+            { term: "--shard <k>/<n>", description: "Runs only part k of n of the run's mutants: those at places k, k + n, k + 2n… in seed order, counting from 1, so n machines can share one run, each with the same --seed and --max. Give spec-quality the n reports together: it reads them as the one run. Not with --sample or --budget." },
             { term: "--timeout <seconds>", description: "Per-mutant wall-clock timeout in seconds (> 0, at most 2147483), used as given. Default: 10x the unmutated check's duration, at least 60; the unmutated check may reuse a build cache a mutant can't, so give one for a slow rebuild." },
             { term: "--jobs <count>", description: "Parallel mutant workers (whole number >= 1). Default: sized from idle CPU cores and free memory. Use 1 when the check writes a fixed external path." },
             { term: "--sample <count>", description: "Fast-iteration limit: test at most <count> mutants, reuse --work cache, and stop at the first survivor." },
@@ -558,7 +572,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
     writesProject: true,
     async run(args, signal, context?: ToolContext) {
         const begun = Date.now();
-        const options = ["--kind", "--check", "--work", "--out", "--root", "--cwd", "--max", "--seed", "--timeout", "--input", "--jobs", "--sample", "--budget"];
+        const options = ["--kind", "--check", "--work", "--out", "--root", "--cwd", "--max", "--seed", "--shard", "--timeout", "--input", "--jobs", "--sample", "--budget"];
         const valueless = args.find((argument, index) => options.includes(argument) && (args[index + 1] === undefined || options.includes(args[index + 1]!)));
         if (valueless !== undefined) throw new UsageError(`${valueless} needs a value.\n${usage}`);
         const kind = kindArgument(optionValue(args, "--kind"));
@@ -579,6 +593,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             if (value !== undefined && wholeNumber(value) === undefined) throw new UsageError(`${name} is a whole number of at least 1, not ${value}.\n${usage}`);
         }
         for (const [name, value] of [["--budget", budgetArgument], ["--timeout", optionValue(args, "--timeout")]] as const) secondsArgument(name, value, usage);
+        const shardArgument = optionValue(args, "--shard");
+        const shard = shardArgument === undefined ? undefined : shardOf(shardArgument);
+        if (shardArgument !== undefined && shard === undefined) throw new UsageError(`--shard is k/n, part k of n with 1 <= k <= n, such as 2/4, not ${shardArgument}.\n${usage}`);
+        if (shard !== undefined && (sampleArgument !== undefined || budgetArgument !== undefined)) throw new UsageError(`--shard runs a full part of a run, which --sample and --budget would cut short: use one or the other.\n${usage}`);
         // The project and --work as the file system has them, every link on the way followed, before mutate writes or
         // removes anything: through a link, a copy could be the project itself, or --work a folder inside it.
         const named = resolve(optionValue(args, "--root") ?? process.cwd());
@@ -763,7 +781,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             }
             if (projectRepository !== undefined) {
                 const folder = folderOf("git", worker);
-                await rm(folder, { recursive: true, force: true });
+                await retryRemoval(() => rm(folder, { recursive: true, force: true }));
                 await cp(projectRepository, folder, { recursive: true });
                 await writeFile(join(tree, ".git"), `gitdir: ${folder.split(sep).join("/")}\n`);
             }
@@ -811,7 +829,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         }
         const all = runMutants(runFiles, kind);
         // The run's mutants, as indices into `all`, in the order it tries them: the seed's order, whose first --max are the ones a run of that size checks.
-        const order = mutantOrder(all, seed).slice(0, max);
+        const order = mutantOrder(all, seed).slice(0, max).filter((_, place) => shard === undefined || place % shard.of === shard.index - 1);
         const iterating = sample !== undefined || budget !== undefined;
         const tried = sample === undefined ? order : order.slice(0, sample);
         const deadline = budget === undefined ? undefined : begun + budget;
@@ -858,7 +876,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
          */
         const workerEnv = async (worker: number, mutant: string, command: OwnCheck | undefined) => {
             const temporary = folderOf("tmp", worker);
-            await rm(temporary, { recursive: true, force: true });
+            await retryRemoval(() => rm(temporary, { recursive: true, force: true }));
             await mkdir(temporary, { recursive: true });
             const builds = `cargo-${worker}${generation.get(worker) ? `-${generation.get(worker)}` : ""}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
             return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: await keptFolder(join(scratch, builds)), PDD_KIT_MUTANT: mutant };
@@ -1033,7 +1051,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const report: MutationReport = {
             schema: mutationReportSchemaId, kind, root, files: relativeFiles.map(path => ({ path, sha256: sha256(texts.get(path)!) })), inputs,
             check, seed, available: all.length, generated: reported.length, killed, timed_out: timedOut.length, unviable: unviable.length,
-            partial, planned: order.length, ...stopped === undefined ? {} : { stopped }, cached, jobs: workers,
+            partial, planned: order.length, ...stopped === undefined ? {} : { stopped }, ...shard === undefined ? {} : { shard }, cached, jobs: workers,
             mutants: reported, started, finished: new Date().toISOString(),
         };
         await mkdir(dirname(resolve(out)), { recursive: true });

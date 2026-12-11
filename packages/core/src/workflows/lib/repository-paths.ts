@@ -2,12 +2,13 @@
  * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
  * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
  * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
- * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
+ * imports only Node's own modules, the pure path rules and printed-path.ts, since the committed trust gate carries it.
  */
 import { realpathSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 
 import { fromRelative } from "../../path-rules.ts";
+import { printedPath } from "./printed-path.ts";
 
 /**
  * A file's real path as its file system stores it, from realPathAsStored: one spelling per file, so two of them are
@@ -48,9 +49,10 @@ export function realPathAsStored(path: string, systemOnly = false): RealPath {
 /**
  * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
  * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
- * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
- * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
- * them alike.
+ * is outside: the path between them is absolute, or its first name, up to the system's separator, is `..`. On POSIX a
+ * backslash is part of a name, so a file named `..\a.c` keeps its repository path. Every spelling of one file (through
+ * a link, in another case on a case-blind file system, or by its Windows 8.3 short name) gives one repository path, so
+ * a trust account compares and shows them alike.
  */
 export function repositoryPath(root: string, path: string): RepoPath | undefined {
   let from: string;
@@ -64,7 +66,7 @@ export function repositoryPath(root: string, path: string): RepoPath | undefined
 
 /**
  * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
- * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * outside `root`, as repositoryPath counts it. A tool that must not act through a link (mutate writes only to a file
  * reached through none) names files by this, never by their real path, which would name the link's target instead.
  */
 export function pathFrom(root: string, path: string): LexicalPath {
@@ -74,6 +76,6 @@ export function pathFrom(root: string, path: string): LexicalPath {
 
 /**
  * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
- * resolve, its path from `root` as written.
+ * resolve, its path from `root` as written. Either is printed as printedPath gives it.
  */
-export const shownPath = (root: string, path: string): RepoPath | LexicalPath => repositoryPath(root, path) ?? pathFrom(root, path);
+export const shownPath = (root: string, path: string): string => printedPath(repositoryPath(root, path) ?? pathFrom(root, path));

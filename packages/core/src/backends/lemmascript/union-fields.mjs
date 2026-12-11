@@ -1,12 +1,13 @@
 // Checks where a LemmaScript file reads a field of a discriminated union, against an allowlist pdd-kit can trust, and
 // asks the pinned lsc's own pipeline for the Lean it emits and the clauses it parsed (`unionProbe`), from the pinned
-// package's files as union-fields.ts finds them (lsc-package.ts `lscPackage`). It imports only Node's own modules, so it
-// loads wherever pdd-kit is installed, under node_modules too, and the trust gate, one file, carries it whole.
-// union-fields.ts says why the allowlist is what it is.
+// package's files as union-fields.ts finds them (lsc-package.ts `lscPackage`). It imports only Node's own modules and
+// typescript-library.mjs, plain JavaScript beside it, so it loads wherever pdd-kit is installed, under node_modules too,
+// and the trust gate, one file, carries it whole. union-fields.ts says why the allowlist is what it is.
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { declaredInTypeScriptLibrary } from "./typescript-library.mjs";
 
 /** Each rule a read or a binding breaks, as union-fields.ts words it. */
 export const rules = ["after-call", "clause-after-call", "lean-unpinned", "lean-types-differ", "lean-undeclared", "lean-unmatched", "lean-ambiguous", "unnarrowed", "through-expression", "computed", "shadowed", "reassigned", "mutated", "not-const", "loop-variable", "aliased", "destructured-parameter", "destructured", "quantifier-over-union", "quantifier-shadows", "clause-unnarrowed", "clause-through-expression"];
@@ -222,7 +223,7 @@ export function codeProblems(ts, program, source, typeDecls = [], allowed = [], 
       const callee = skipWrappers(ts, call.expression);
       if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression)) {
         const space = callee.expression.text, member = callee.name.text;
-        const library = (checker.getSymbolAtLocation(callee.expression)?.declarations ?? []).some(declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
+        const library = (checker.getSymbolAtLocation(callee.expression)?.declarations ?? []).some(declaredInTypeScriptLibrary);
         if (library && (space === "Math" || (space === "Array" && member === "isArray") || (space === "String" && member === "fromCharCode"))) return true;
       }
       return pureIds.has(builtinId(call));

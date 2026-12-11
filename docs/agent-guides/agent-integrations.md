@@ -77,7 +77,7 @@ The marketplace plugins have a marketplace file at the repository root:
 - `.plugin-root/` holds `plugin.json`, `mcp.json`, `scripts/` and the skill copies, in the [Agent Plugins](https://agent-plugins.org) format.
 - `mcp.json` runs `node` with `${PLUGIN_ROOT}/scripts/pdd-kit-mcp.mjs`. `PLUGIN_ROOT` is the plugin's installation folder.
 - Copilot CLI starts a plugin's MCP server in the plugin folder. Its `plugins` entry names `COPILOT_SESSION_CWD`, which `copilot help environment` describes as the session's working directory. So `scripts/pdd-kit.mjs` takes the project folder from it.
-- The plugin has no session-start hook, because Copilot CLI hooks cannot set environment variables for later commands. To put the pinned Verus on the `PATH` of a Copilot session, start Copilot from a shell where you ran `eval "$(pdd-kit tool env)"`.
+- The plugin has no session-start hook, because Copilot CLI hooks cannot set environment variables for later commands. To put the pinned Verus and `lsc` on the `PATH` of a Copilot session, start Copilot from a shell where you ran `eval "$(pdd-kit tool env)"`.
 
 ## Droid
 
@@ -269,9 +269,9 @@ Before you start, open an issue, as [Contributing](../../CONTRIBUTING.md#before-
 
    </details>
 8. Add the docs:
-   - The agent's row in "What setup does for each agent" in [`README.md`](../../README.md) and in [`docs/getting-started/installation.md`](../getting-started/installation.md#what-setup-does-for-each-agent).
+   - The agent's row in [Supported agents](../../README.md#supported-agents) in `README.md` and in [What setup does for each agent](../getting-started/installation.md#what-setup-does-for-each-agent).
    - The agent's `id` in the `--agents` names in both files' option tables.
-   - The agent's name in the README's agent line under the title, and in its "How PDD Kit plugs into your agent" diagram.
+   - The agent's name in the README's "How PDD Kit plugs into your agent" diagram.
    - The agent's name in installation.md's "Before you begin" and "Notes for each agent".
    - The agent's row in "Check your agent's integration" in [`docs/reference/verifying-your-install.md`](../reference/verifying-your-install.md#check-your-agents-integration).
    - A user guide, `apps/<agent>/README.md`, with the same sections as the other guides.
