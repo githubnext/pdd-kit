@@ -985,7 +985,8 @@ jobs:
                 [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }
                 lean_found="$lean_ts"
               done
-              [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
+              [ -n "$lean_found" ] || { printf '\''%s\n'\'' "$1: no TypeScript file git tracks beside it is named for it (by its //@ lean-module name, else by its file name without .ts), so its unit can'\''t be checked: commit its source, or remove it" >&2; exit 1; }
+              printf '\''%s\n'\'' "$lean_found"
             }
           }
           lean_defs() {
@@ -999,7 +1000,7 @@ jobs:
           for generated in $lean_all; do
             IFS="$lean_ifs"; set +f
             source="$(lean_unit "$generated")"
-            [ -z "$source" ] || [ ! -f "$source" ] || lsc gen --backend=lean "$source"
+            lsc gen --backend=lean "$source"
           done
           IFS="$lean_ifs"; set +f
           git diff --exit-code -- '\''*.types.lean'\'' '\''*.def.lean'\'''
@@ -1072,7 +1073,8 @@ jobs:
                 [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }
                 lean_found="$lean_ts"
               done
-              [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
+              [ -n "$lean_found" ] || { printf '\''%s\n'\'' "$1: no TypeScript file git tracks beside it is named for it (by its //@ lean-module name, else by its file name without .ts), so its unit can'\''t be checked: commit its source, or remove it" >&2; exit 1; }
+              printf '\''%s\n'\'' "$lean_found"
             }
           }
           lean_defs() {
@@ -1086,7 +1088,7 @@ jobs:
           lean_all="$(lean_defs)"
           set --
           IFS="$lean_nl"; set -f
-          for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; [ -z "$f" ] || set -- "$@" "$f"; done
+          for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; set -- "$@" "$f"; done
           IFS="$lean_ifs"; set +f
           lean_pkgs="$(for f in "$@"; do lake_package "$f"; done | sort -u)"
           IFS="$lean_nl"; set -f
@@ -1209,7 +1211,8 @@ jobs:
                 [ -z "$lean_found" ] || { printf '\''%s\n'\'' "$1 is named for both $lean_found and $lean_ts: give one of them a //@ lean-module of its own" >&2; exit 1; }
                 lean_found="$lean_ts"
               done
-              [ -z "$lean_found" ] || printf '\''%s\n'\'' "$lean_found"
+              [ -n "$lean_found" ] || { printf '\''%s\n'\'' "$1: no TypeScript file git tracks beside it is named for it (by its //@ lean-module name, else by its file name without .ts), so its unit can'\''t be checked: commit its source, or remove it" >&2; exit 1; }
+              printf '\''%s\n'\'' "$lean_found"
             }
           }
           lean_defs() {
@@ -1221,7 +1224,7 @@ jobs:
           lean_all="$(lean_defs)"
           set --
           IFS="$lean_nl"; set -f
-          for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; [ -z "$f" ] || [ ! -f "$f" ] || set -- "$@" "$f"; done
+          for g in $lean_all; do IFS="$lean_ifs"; set +f; f="$(lean_unit "$g")"; set -- "$@" "$f"; done
           IFS="$lean_ifs"; set +f
           for f in "$@"; do (cd "$(lake_package "$f")"
           named="$(system_run sed -n '\''1s/[[:space:]]*$//p'\'' lean-toolchain 2>/dev/null || :)"
