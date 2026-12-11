@@ -40,48 +40,31 @@ method readEntries (text : String) (separator : String) returns (res : Entries)
     return { records := records, empties := empties, rest := entry }
 
 method spotTwoEntries  returns (res : Entries)
-  ensures ensures_1: ((res.records).size = 2 : Prop)
-  ensures ensures_2: (res.records[0]! = "a.c" : Prop)
-  ensures ensures_3: (res.records[1]! = "b c.c" : Prop)
-  ensures ensures_4: ((res.empties).size = 0 : Prop)
-  ensures ensures_5: (res.rest = "" : Prop)
+  ensures ensures_1: (res = { records := #["a.c", "b c.c"], empties := #[], rest := "" } : Prop)
   do
     let _t0 ← readEntries "a.c|b c.c|" "|"
     return _t0
 
 method spotCutShort  returns (res : Entries)
-  ensures ensures_1: ((res.records).size = 1 : Prop)
-  ensures ensures_2: (res.records[0]! = "a.c" : Prop)
-  ensures ensures_3: ((res.empties).size = 0 : Prop)
-  ensures ensures_4: (res.rest = "b" : Prop)
+  ensures ensures_1: (res = { records := #["a.c"], empties := #[], rest := "b" } : Prop)
   do
     let _t1 ← readEntries "a.c|b" "|"
     return _t1
 
 method spotEmptyEntry  returns (res : Entries)
-  ensures ensures_1: ((res.records).size = 2 : Prop)
-  ensures ensures_2: (res.records[0]! = "a" : Prop)
-  ensures ensures_3: (res.records[1]! = "b" : Prop)
-  ensures ensures_4: ((res.empties).size = 1 : Prop)
-  ensures ensures_5: (res.empties[0]! = 2 : Prop)
-  ensures ensures_6: (res.rest = "" : Prop)
+  ensures ensures_1: (res = { records := #["a", "b"], empties := #[2], rest := "" } : Prop)
   do
     let _t2 ← readEntries "a||b|" "|"
     return _t2
 
 method spotLineFeedName  returns (res : Entries)
-  ensures ensures_1: ((res.records).size = 1 : Prop)
-  ensures ensures_2: (res.records[0]! = "a\nb.c" : Prop)
-  ensures ensures_3: ((res.empties).size = 0 : Prop)
-  ensures ensures_4: (res.rest = "" : Prop)
+  ensures ensures_1: (res = { records := #["a\nb.c"], empties := #[], rest := "" } : Prop)
   do
     let _t3 ← readEntries "a\nb.c|" "|"
     return _t3
 
 method spotEmptyListing  returns (res : Entries)
-  ensures ensures_1: ((res.records).size = 0 : Prop)
-  ensures ensures_2: ((res.empties).size = 0 : Prop)
-  ensures ensures_3: (res.rest = "" : Prop)
+  ensures ensures_1: (res = { records := #[], empties := #[], rest := "" } : Prop)
   do
     let _t4 ← readEntries "" "|"
     return _t4

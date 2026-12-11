@@ -10026,27 +10026,27 @@ function readEntries(text, separator) {
 // The spot functions: exact answers, each proved from the contracts above alone, and each run by git-list-entries.test.ts.
 // They sit here, beside the reader their contracts name.
 // pdd_spot: a listing whose entries each end with the separator reads as those entries, in order, with nothing left over.
-//@ ensures \result.records.length === 2 && \result.records[0] === "a.c" && \result.records[1] === "b c.c" && \result.empties.length === 0 && \result.rest === ""
+//@ ensures \result === { records: ["a.c", "b c.c"], empties: [], rest: "" }
 function spotTwoEntries() {
     return readEntries("a.c|b c.c|", "|");
 }
 // pdd_spot: an entry no separator ends is left over, never a record.
-//@ ensures \result.records.length === 1 && \result.records[0] === "a.c" && \result.empties.length === 0 && \result.rest === "b"
+//@ ensures \result === { records: ["a.c"], empties: [], rest: "b" }
 function spotCutShort() {
     return readEntries("a.c|b", "|");
 }
 // pdd_spot: an empty entry is unread by its number, and the records around it keep their order.
-//@ ensures \result.records.length === 2 && \result.records[0] === "a" && \result.records[1] === "b" && \result.empties.length === 1 && \result.empties[0] === 2 && \result.rest === ""
+//@ ensures \result === { records: ["a", "b"], empties: [2], rest: "" }
 function spotEmptyEntry() {
     return readEntries("a||b|", "|");
 }
 // pdd_spot: a name git prints with a line feed in it is one entry, read as git names it.
-//@ ensures \result.records.length === 1 && \result.records[0] === "a\nb.c" && \result.empties.length === 0 && \result.rest === ""
+//@ ensures \result === { records: ["a\nb.c"], empties: [], rest: "" }
 function spotLineFeedName() {
     return readEntries("a\nb.c|", "|");
 }
 // pdd_spot: an empty listing has no entry and nothing left over.
-//@ ensures \result.records.length === 0 && \result.empties.length === 0 && \result.rest === ""
+//@ ensures \result === { records: [], empties: [], rest: "" }
 function spotEmptyListing() {
     return readEntries("", "|");
 }
@@ -14672,22 +14672,22 @@ function readSdkLines(text) {
 // The spot functions: exact answers, each proved from the contracts above alone, and each run by dotnet-sdk-lines.test.ts.
 // They sit here, beside the readers their contracts name.
 // pdd_spot: a line `<version> [<folder>]` names its SDK by version.
-//@ ensures \result.records.length === 1 && \result.records[0] === "8.0.100" && \result.unread.length === 0
+//@ ensures \result === { records: ["8.0.100"], unread: [] }
 function spotOneSdk() {
     return readSdkLines("8.0.100 [/usr/share/dotnet/sdk]\n");
 }
 // pdd_spot: Windows line ends and the spaces around a line are no part of it.
-//@ ensures \result.records.length === 2 && \result.records[0] === "8.0.100" && \result.records[1] === "10.0.100" && \result.unread.length === 0
+//@ ensures \result === { records: ["8.0.100", "10.0.100"], unread: [] }
 function spotWindowsLines() {
     return readSdkLines("  8.0.100 [C:\\Program Files\\dotnet\\sdk]\r\n10.0.100 [C:\\x]  \r\n");
 }
 // pdd_spot: a line that isn't a version and a folder is unread, as trimmed, never read as an SDK.
-//@ ensures \result.records.length === 0 && \result.unread.length === 1 && \result.unread[0] === "Welcome to .NET!"
+//@ ensures \result === { records: [], unread: ["Welcome to .NET!"] }
 function spotNotAnSdk() {
     return readSdkLines(" Welcome to .NET! \n");
 }
 // pdd_spot: blank lines are neither SDKs nor unread.
-//@ ensures \result.records.length === 0 && \result.unread.length === 0
+//@ ensures \result === { records: [], unread: [] }
 function spotBlankLines() {
     return readSdkLines("\n \t\n\n");
 }

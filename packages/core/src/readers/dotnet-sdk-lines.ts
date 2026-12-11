@@ -217,25 +217,25 @@ export function readSdkLines(text: string): SdkListing {
 // They sit here, beside the readers their contracts name.
 
 // pdd_spot: a line `<version> [<folder>]` names its SDK by version.
-//@ ensures \result.records.length === 1 && \result.records[0] === "8.0.100" && \result.unread.length === 0
+//@ ensures \result === { records: ["8.0.100"], unread: [] }
 export function spotOneSdk(): SdkListing {
   return readSdkLines("8.0.100 [/usr/share/dotnet/sdk]\n");
 }
 
 // pdd_spot: Windows line ends and the spaces around a line are no part of it.
-//@ ensures \result.records.length === 2 && \result.records[0] === "8.0.100" && \result.records[1] === "10.0.100" && \result.unread.length === 0
+//@ ensures \result === { records: ["8.0.100", "10.0.100"], unread: [] }
 export function spotWindowsLines(): SdkListing {
   return readSdkLines("  8.0.100 [C:\\Program Files\\dotnet\\sdk]\r\n10.0.100 [C:\\x]  \r\n");
 }
 
 // pdd_spot: a line that isn't a version and a folder is unread, as trimmed, never read as an SDK.
-//@ ensures \result.records.length === 0 && \result.unread.length === 1 && \result.unread[0] === "Welcome to .NET!"
+//@ ensures \result === { records: [], unread: ["Welcome to .NET!"] }
 export function spotNotAnSdk(): SdkListing {
   return readSdkLines(" Welcome to .NET! \n");
 }
 
 // pdd_spot: blank lines are neither SDKs nor unread.
-//@ ensures \result.records.length === 0 && \result.unread.length === 0
+//@ ensures \result === { records: [], unread: [] }
 export function spotBlankLines(): SdkListing {
   return readSdkLines("\n \t\n\n");
 }

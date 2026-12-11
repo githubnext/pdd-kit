@@ -67,31 +67,31 @@ export function readEntries(text: string, separator: string): Entries {
 // They sit here, beside the reader their contracts name.
 
 // pdd_spot: a listing whose entries each end with the separator reads as those entries, in order, with nothing left over.
-//@ ensures \result.records.length === 2 && \result.records[0] === "a.c" && \result.records[1] === "b c.c" && \result.empties.length === 0 && \result.rest === ""
+//@ ensures \result === { records: ["a.c", "b c.c"], empties: [], rest: "" }
 export function spotTwoEntries(): Entries {
   return readEntries("a.c|b c.c|", "|");
 }
 
 // pdd_spot: an entry no separator ends is left over, never a record.
-//@ ensures \result.records.length === 1 && \result.records[0] === "a.c" && \result.empties.length === 0 && \result.rest === "b"
+//@ ensures \result === { records: ["a.c"], empties: [], rest: "b" }
 export function spotCutShort(): Entries {
   return readEntries("a.c|b", "|");
 }
 
 // pdd_spot: an empty entry is unread by its number, and the records around it keep their order.
-//@ ensures \result.records.length === 2 && \result.records[0] === "a" && \result.records[1] === "b" && \result.empties.length === 1 && \result.empties[0] === 2 && \result.rest === ""
+//@ ensures \result === { records: ["a", "b"], empties: [2], rest: "" }
 export function spotEmptyEntry(): Entries {
   return readEntries("a||b|", "|");
 }
 
 // pdd_spot: a name git prints with a line feed in it is one entry, read as git names it.
-//@ ensures \result.records.length === 1 && \result.records[0] === "a\nb.c" && \result.empties.length === 0 && \result.rest === ""
+//@ ensures \result === { records: ["a\nb.c"], empties: [], rest: "" }
 export function spotLineFeedName(): Entries {
   return readEntries("a\nb.c|", "|");
 }
 
 // pdd_spot: an empty listing has no entry and nothing left over.
-//@ ensures \result.records.length === 0 && \result.empties.length === 0 && \result.rest === ""
+//@ ensures \result === { records: [], empties: [], rest: "" }
 export function spotEmptyListing(): Entries {
   return readEntries("", "|");
 }

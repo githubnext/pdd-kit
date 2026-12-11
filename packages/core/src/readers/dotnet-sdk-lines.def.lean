@@ -152,33 +152,25 @@ method readSdkLines (text : String) returns (res : SdkListing)
     return { records := records, unread := unread }
 
 method spotOneSdk  returns (res : SdkListing)
-  ensures ensures_1: ((res.records).size = 1 : Prop)
-  ensures ensures_2: (res.records[0]! = "8.0.100" : Prop)
-  ensures ensures_3: ((res.unread).size = 0 : Prop)
+  ensures ensures_1: (res = { records := #["8.0.100"], unread := #[] } : Prop)
   do
     let _t8 ← readSdkLines "8.0.100 [/usr/share/dotnet/sdk]\n"
     return _t8
 
 method spotWindowsLines  returns (res : SdkListing)
-  ensures ensures_1: ((res.records).size = 2 : Prop)
-  ensures ensures_2: (res.records[0]! = "8.0.100" : Prop)
-  ensures ensures_3: (res.records[1]! = "10.0.100" : Prop)
-  ensures ensures_4: ((res.unread).size = 0 : Prop)
+  ensures ensures_1: (res = { records := #["8.0.100", "10.0.100"], unread := #[] } : Prop)
   do
     let _t9 ← readSdkLines "  8.0.100 [C:\\Program Files\\dotnet\\sdk]\n10.0.100 [C:\\x]  \n"
     return _t9
 
 method spotNotAnSdk  returns (res : SdkListing)
-  ensures ensures_1: ((res.records).size = 0 : Prop)
-  ensures ensures_2: ((res.unread).size = 1 : Prop)
-  ensures ensures_3: (res.unread[0]! = "Welcome to .NET!" : Prop)
+  ensures ensures_1: (res = { records := #[], unread := #["Welcome to .NET!"] } : Prop)
   do
     let _t10 ← readSdkLines " Welcome to .NET! \n"
     return _t10
 
 method spotBlankLines  returns (res : SdkListing)
-  ensures ensures_1: ((res.records).size = 0 : Prop)
-  ensures ensures_2: ((res.unread).size = 0 : Prop)
+  ensures ensures_1: (res = { records := #[], unread := #[] } : Prop)
   do
     let _t11 ← readSdkLines "\n 	\n\n"
     return _t11
