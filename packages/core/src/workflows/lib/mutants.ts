@@ -387,6 +387,9 @@ function markVerusItems(tokens: readonly Token[], mark: MarkTokens, from: number
                     if (spec !== undefined) markProofClauses(tokens, mark, spec, body, signatureClauses);
                     if (punct(tokens[body], "{")) mark(body, stop, true);
                 }
+                // A spec function's body is its definition, its contract, save the proof inside it, such as a recursive
+                // one's proof block or ghost assert for its termination.
+                if (word(token, "spec") && punct(tokens[body], "{")) markVerusItems(tokens, mark, body + 1, stop - 1);
             }
         } else if (word(token, "assume_specification") && punct(next, "<", "[")) stop = statementEnd(tokens, at + 1, end);
         else if (word(token, "assert", "assume") && (punct(next, "(") || (word(token, "assert") && word(next, "forall")))) {
@@ -599,6 +602,10 @@ function scanExpression(tokens: readonly Token[], from: number, end: number, due
     let depth = 0;
     let operand = !due;
     let start = false;
+    // A `with` clause holds ghost parameters' patterns and types, whose `<…>` brackets a type's arguments, and a type
+    // that its `>` ends is a whole operand, as in `with Tracked(a): Tracked<int> { … }`.
+    let types = false;
+    let angles = 0;
     const waiting: string[] = [];
     for (let at = from; at < end; at++) {
         const token = tokens[at]!;
@@ -616,7 +623,21 @@ function scanExpression(tokens: readonly Token[], from: number, end: number, due
             if (operand && waiting.length === 0 && stop?.(token.text)) return at;
             if (blockWords.has(token.text)) waiting.push(token.text);
             start = token.text !== "atomically" && clauses?.has(token.text) === true && waiting.length === 0;
+            if (start) {
+                types = token.text === "with";
+                angles = 0;
+            }
             operand = start || (!blockWords.has(token.text) && !blockPrefixes.has(token.text) && !["else", "in", "as", "move", "return"].includes(token.text));
+            continue;
+        }
+        if (types && punct(token, "<")) {
+            angles++;
+            operand = false;
+            continue;
+        }
+        if (types && punct(token, ">") && angles > 0) {
+            angles--;
+            operand = true;
             continue;
         }
         if (punct(token, "{") && start) {

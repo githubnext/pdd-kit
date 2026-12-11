@@ -316,6 +316,38 @@ test("in a Rust file, a spec run leaves alone Verus's proof code: decreases, pro
     assert.deepEqual(lines(), [2, 4, 5, 6, 8, 11, 12, 13, 15, 16, 17, 18, 19, 21, 23, 24, 25, 26, 27, 31, 32, 34], "a run of every kind still mutates the proof's");
 });
 
+// A function's `with` clause holds ghost parameters' patterns and types, whose `>` ends a type, so the `{` after it is
+// the body, which stays code. A proof block inside a spec function, as a recursive one's termination hint, is a proof's.
+test("in a Rust file, a with clause's types end before the body, and a proof block inside a spec function is a proof's", () => {
+    const text = [
+        "verus! {",
+        "exec fn only_with(x: u32) -> (r: u32)",
+        "    with Tracked(a): Tracked<int>",
+        "{",
+        "    x + 1",
+        "}",
+        "exec fn with_out(x: u32) -> (r: u32)",
+        "    with Ghost(g): Ghost<u8> -> out: Ghost<u8>",
+        "{",
+        "    x + 2",
+        "}",
+        "spec fn rec(x: int, y: int) -> int",
+        "    decreases x,",
+        "{",
+        "    if x < 1 { 0 } else { proof { assert(x - 3 >= 0); } rec(x - 1, y + 1) + 1 }",
+        "}",
+        "}",
+        "",
+    ].join("\n");
+    const sites = (kind?: "spec" | "code") => mutantsOf(text, "rust", kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    assert.deepEqual([...new Set(mutantsOf(text, "rust", "code").map(mutant => mutant.line))], [5, 10], "each body after a with clause is code");
+    assert.ok(sites("spec").includes("15:<-><="), "the spec function's definition is its contract");
+    for (const proof of ["15:3->4", "15:3->2", "15:>=->>"]) {
+        assert.ok(!sites("spec").includes(proof) && !sites("code").includes(proof), `${proof}, in the proof block, is neither kind's`);
+        assert.ok(sites().includes(proof), `${proof} is still a mutant of a run of every kind`);
+    }
+});
+
 /** Each reviewer's example of a boundary the split must hold, with its spec run's and its code run's mutants. */
 const boundaryCases: Array<{ name: string; path: string; text: string; spec: string[]; code: string[] }> = [
     {
