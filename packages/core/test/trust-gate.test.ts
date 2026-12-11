@@ -2598,12 +2598,12 @@ test("trust-gate's body is what TypeScript's compiler emits from the code `pdd-k
 test("trust-gate's body holds F*'s license in full, since it carries the scan that adapts F*'s lexer, so a project that commits only the gate holds the license too", async () => {
   const license = (await readFile(new URL("../fstar-kit/LICENSE-FStar.txt", trustGateBody), "utf8")).replace(/\r\n/g, "\n").trimEnd();
   const body = await readFile(trustGateBody, "utf8");
-  assert.ok(body.includes("// backends/fstar-kit/fstar-scan-rules.ts\n"), "the gate carries the scan");
+  assert.ok(body.includes("// backends/fstar-kit/fstar-lexer.ts\n"), "the gate carries the scan's lexer");
   const comment = `/* src/backends/fstar-kit/LICENSE-FStar.txt, the license the code above from src/backends/fstar-kit comes under:\n\n${license}\n*/\n`;
   assert.ok(body.includes(comment));
   for (const backend of ["pulse-c", "pulse-csharp", "lemmascript"] as const) {
     const script = await trustGateScript(new Set([backend]));
-    assert.ok(script.includes("// backends/fstar-kit/fstar-scan-rules.ts\n") && script.includes(comment), `the gate written for ${backend} holds the scan and F*'s license`);
+    assert.ok(script.includes("// backends/fstar-kit/fstar-lexer.ts\n") && script.includes(comment), `the gate written for ${backend} holds the scan's lexer and F*'s license`);
   }
 });
 
@@ -2908,26 +2908,45 @@ test("the committed gate's --help prints how to call it for each backend it serv
 });
 
 test("writing the trust gate for the backends in any order serves exactly those backends, carries each body only when one of them needs it and Lean's audit program only with LemmaScript, and --check passes exactly for a backend it serves", async t => {
-  const sequences = (left: readonly GateBackend[]): GateBackend[][] => [[], ...left.flatMap(first => sequences(left.filter(other => other !== first)).map(rest => [first, ...rest]))];
-  const all = sequences(gateBackends).filter(sequence => sequence.length);
-  assert.equal(all.length, 64, "every order of every non-empty set of the four backends");
-  const parsed = new Set<string>();
-  for (const sequence of all) {
-    const folder = join(await project(t, {}), ".github", "pdd-kit");
-    for (const backend of sequence) assert.equal((await writeTrustGate(folder, backend)).exitCode, 0, sequence.join(" "));
-    const served = gateBackends.filter(backend => sequence.includes(backend));
-    const gate = await readFile(join(folder, "trust-gate.mjs"), "utf8");
-    assert.match(gate, new RegExp(`^// pdd-kit trust gate for: ${served.join(", ")}$`, "m"), `${sequence.join(" ")}: the union, never fewer`);
-    assert.equal(/^const kitGate = /m.test(gate), served.some(backend => backend !== "verus"), `${sequence.join(" ")}: the shared body`);
-    assert.equal(/^const verusGate = /m.test(gate), served.includes("verus"), `${sequence.join(" ")}: Verus's body`);
-    assert.equal(existsSync(join(folder, "PddKitAudit.lean")), served.includes("lemmascript"), `${sequence.join(" ")}: the audit program`);
-    for (const backend of gateBackends) assert.equal((await writeTrustGate(folder, backend, true)).exitCode, served.includes(backend) ? 0 : 1, `${sequence.join(" ")}: --check for ${backend}`);
-    if (!parsed.has(served.join())) {
-      parsed.add(served.join());
-      await execFileAsync(process.execPath, ["--check", join(folder, "trust-gate.mjs")]);
+  // What writing a backend's gate leaves in the folder depends only on the folder's files and the backend. So writing each
+  // backend a gate doesn't serve yet into a copy of the folder of each set of backends reached, and finding the same files
+  // for a set however it was reached, shows that every order of every set leaves that set's files, which are then checked
+  // once per set.
+  const filesOf = async (folder: string) => Object.fromEntries(await Promise.all((await readdir(folder)).sort().map(async name => [name, await readFile(join(folder, name), "utf8")])));
+  const folders = new Map<string, string>();
+  const files = new Map<string, Record<string, string>>();
+  const sets: GateBackend[][] = [[]];
+  let writes = 0;
+  for (let at = 0; at < sets.length; at++) {
+    const served = sets[at]!;
+    for (const backend of gateBackends.filter(other => !served.includes(other))) {
+      const folder = join(await project(t, {}), ".github", "pdd-kit");
+      if (served.length) await cp(folders.get(served.join())!, folder, { recursive: true });
+      assert.equal((await writeTrustGate(folder, backend)).exitCode, 0, `${served.join(" ")} then ${backend}`);
+      writes++;
+      const union = gateBackends.filter(other => other === backend || served.includes(other));
+      const written = await filesOf(folder);
+      const known = files.get(union.join());
+      if (known) assert.deepEqual(written, known, `${served.join(" ")} then ${backend}: the files another order left for ${union.join(", ")}`);
+      else {
+        folders.set(union.join(), folder);
+        files.set(union.join(), written);
+        sets.push(union);
+      }
     }
   }
-  assert.equal(parsed.size, 15, "each of the 15 sets parses");
+  assert.equal(writes, 32, "each backend written into the folder of each set that doesn't serve it, the empty one included");
+  assert.equal(sets.length - 1, 15, "every non-empty set of the four backends");
+  for (const served of sets.slice(1)) {
+    const folder = folders.get(served.join())!;
+    const gate = files.get(served.join())!["trust-gate.mjs"]!;
+    assert.match(gate, new RegExp(`^// pdd-kit trust gate for: ${served.join(", ")}$`, "m"), `${served.join(" ")}: the union, never fewer`);
+    assert.equal(/^const kitGate = /m.test(gate), served.some(backend => backend !== "verus"), `${served.join(" ")}: the shared body`);
+    assert.equal(/^const verusGate = /m.test(gate), served.includes("verus"), `${served.join(" ")}: Verus's body`);
+    assert.equal("PddKitAudit.lean" in files.get(served.join())!, served.includes("lemmascript"), `${served.join(" ")}: the audit program`);
+    for (const backend of gateBackends) assert.equal((await writeTrustGate(folder, backend, true)).exitCode, served.includes(backend) ? 0 : 1, `${served.join(" ")}: --check for ${backend}`);
+    await execFileAsync(process.execPath, ["--check", join(folder, "trust-gate.mjs")]);
+  }
 });
 
 test("pdd-kit tool <backend> trust-gate without --dir writes and checks .github/pdd-kit in the repository's top folder, from any folder inside it", async t => {
