@@ -1,16 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.webp" />
-    <source media="(prefers-reduced-motion: reduce)" srcset=".github/assets/hero-light.webp" />
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.gif" />
-    <img src=".github/assets/hero-light.gif" alt="An animation in an app window titled src/cache.rs, floating on a soft pastel background. A promise types out: insert never grows the cache past its capacity. Beside it is a grid of squares, one for each input. Tests check 6 inputs and turn those squares green. Then the proof sweeps across the whole grid, turning the squares green, and catches one in red: len() = capacity + 1. Your agent fixes the code, the red square turns green, and the proof reads proved for every input." width="100%" />
-  </picture>
-</p>
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/tagline-dark.webp" />
-    <img src=".github/assets/tagline-light.webp" alt="Proof infrastructure to make agent code trustable" width="522" />
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset=".github/assets/hero-light.png" />
+    <img src=".github/assets/hero-light.png" alt="PDD Kit: Proof infrastructure to make agent code trustable." width="100%" />
   </picture>
 </p>
 
@@ -21,8 +13,6 @@
 <p align="center">
   <a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-languages">Supported languages</a> · <a href="#supported-agents">Supported agents</a>
 </p>
-
-# PDD Kit
 
 Proof-Driven Development Kit (PDD Kit) adds formal verification to the coding agent of your choice. It plans a [spec](docs/reference/glossary.md#spec) with you, proves your code against it, and ships that verified code while reporting what is [proven, tested, and trusted](#ship-it-and-report-honestly).
 
