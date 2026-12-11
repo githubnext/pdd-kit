@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  PDD Kit is built with PDD Kit. Every commit runs <a href="https://github.com/githubnext/pdd-kit/actions/workflows/test.yml">its own proofs in CI</a> (<a href="packages/natives/kernel">Verus</a>, <a href="packages/core/lakefile.lean">LemmaScript</a>, <a href="models/tla">TLA+</a>).
+  <em>PDD Kit is <a href="https://github.com/githubnext/pdd-kit/actions/workflows/test.yml">built with PDD Kit</a>.</em>
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@ Formal verification is a methodology that lets you mathematically prove that eve
 
 Your coding agent writes code faster than anyone can review it, and tests check only the examples someone thought to write. A proof checks every case you defined, so you can trust what your agent ships without reading every line.
 
-PDD Kit lets you write correct code with the coding agent you already use. If this sounds like something you'd like, **[Try it now →](#install)**.
+PDD Kit lets you write correct code with the agent you already use. If this sounds like something you'd like, **[Try it now&nbsp;→](#install)**.
 
 ## What it does
 
