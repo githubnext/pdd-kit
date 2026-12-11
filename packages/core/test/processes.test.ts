@@ -1,9 +1,12 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
+
+import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { spawnRun } from "../src/backends/lemmascript/trust.ts";
 import { runCommand } from "../src/backends/pulse-c/build.ts";
@@ -12,8 +15,8 @@ import { spawnCommand } from "../src/backends/verus/account.ts";
 import { isValidPositivePid } from "../src/process-group.ts";
 import { processFailure, runProcess } from "../src/workflows/lib/processes.ts";
 import { eventually } from "./support/eventually.ts";
-import { temporary } from "./support/hermetic.ts";
-import { writeStandIn } from "./support/stand-in.ts";
+import { temporary, withVariables } from "./support/hermetic.ts";
+import { programFile, writeStandIn } from "./support/stand-in.ts";
 
 // A check or a proof has no wall-clock limit, so the backend tools that run one give runProcess no timeout.
 test("a command run with no timeout runs until it ends, and an abort still stops it", async () => {
@@ -98,6 +101,39 @@ test("on Windows, a timeout ends a process the command started detached, since t
     running = [detached];
     assert.equal(alive(detached), false, "the call settles once the job holds no process");
     running = [];
+});
+
+// Node.js runs a command before pdd-kit can put it in the command's job, in a job of Node.js's own that lets go of what
+// the command starts: a process the command started in that moment was in no job of the command's, so a timeout left it
+// running, holding the command's folder (a mutant's tree-1 stayed busy). The job takes what the command started before
+// it held it too. The test opens that moment wide: the command's job is made only once its script is running.
+test("on Windows, the command's job takes what the command started before the job held it, so ending the job ends it too", { skip: process.platform === "win32" ? false : "a command's process group holds it from its start on POSIX" }, async t => {
+    const dir = temporary("pdd-kit-job-early-");
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const pidFile = join(dir, "script.pid");
+    const at = pidFile.split("\\").join("/");
+    // The stand-in's launcher starts Git's sh at once; the script it runs writes its own Windows process id, then waits.
+    writeStandIn(join(bin, "early"), `#!/bin/sh\ncat /proc/$$/winpid > '${at}.tmp' && mv '${at}.tmp' '${at}'\nsleep 60\n`);
+    const child = spawn(join(bin, programFile("early")), [], { cwd: dir, stdio: "ignore", windowsHide: true });
+    let running: number[] = [];
+    t.after(() => { for (const pid of running) if (isValidPositivePid(pid)) try { process.kill(pid); } catch {} });
+    running = [child.pid!];
+    await eventually(() => existsSync(pidFile), { signal: t.signal });
+    const script = Number(readFileSync(pidFile, "utf8").trim());
+    assert.ok(isValidPositivePid(script), `the script wrote its process id: ${script}`);
+    running = [child.pid!, script];
+    const native = await loadNativeBinding();
+    const job = native.processJobStart(child.pid!);
+    try {
+        assert.ok(native.processJobActive(job) >= 2, "the job holds the command and the script it started before the job did");
+        native.processJobEnd(job);
+        await eventually(() => native.processJobActive(job) === 0, { signal: t.signal });
+        assert.equal(alive(script), false, "the script ended with the job");
+        running = [];
+    } finally {
+        native.processJobClose(job, false);
+    }
 });
 
 // What a command that ends by itself started runs on, on every system: only a timeout or an abort ends it. The command
@@ -257,14 +293,10 @@ test("on Windows, a shell started by its path with no PATH folder that names its
 // Node on Windows hands a child the parent's own PATH when the child's environment has none, relative entries and all.
 test("on Windows, a program started with no PATH of its own gets only folders that name their drive or share, never pdd-kit's relative ones", { skip: process.platform === "win32" ? false : "Node hands a child the parent's PATH on Windows only" }, async () => {
     const pathName = Object.keys(process.env).find(name => name.toUpperCase() === "PATH") ?? "Path";
-    const kept = process.env[pathName];
-    process.env[pathName] = `tools;.;${kept ?? ""}`;
-    try {
+    await withVariables({ [pathName]: `tools;.;${process.env.PATH ?? ""}` }, async () => {
         const ran = await runProcess([process.execPath, "-e", "process.stdout.write(process.env.PATH ?? process.env.Path ?? '')"], { cwd: temporary("pdd-kit-windows-path-"), env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }, signal: AbortSignal.timeout(60_000) });
         const entries = ran.stdout.split(";").filter(Boolean);
         assert.ok(entries.length > 0, ran.stderr);
         for (const entry of entries) assert.match(entry, /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/, `the child's PATH ${ran.stdout}`);
-    } finally {
-        process.env[pathName] = kept;
-    }
+    });
 });

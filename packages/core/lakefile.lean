@@ -20,6 +20,11 @@ lean_lib AnnotationRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«annotation-rules.types», `«annotation-rules.def», `«annotation-rules.spec», `«annotation-rules.proof», `«annotation-rules.test.def»]
 
+-- src/backends/artifact-rules.ts and its tests
+lean_lib ArtifactRules where
+  srcDir := "src/backends"
+  roots := #[`«artifact-rules.types», `«artifact-rules.def», `«artifact-rules.spec», `«artifact-rules.proof», `«artifact-rules.test.types», `«artifact-rules.test.def», `«artifact-rules.test.proof»]
+
 -- src/backends/verus/ascii-rules.ts and its tests
 lean_lib AsciiRules where
   srcDir := "src/backends/verus"
@@ -77,6 +82,11 @@ lean_lib DeriveRules where
   srcDir := "src/backends/verus"
   roots := #[`«derive-rules.types», `«derive-rules.def», `«derive-rules.spec», `«derive-rules.proof», `«derive-rules.test.def»]
 
+-- src/backends/dispatch-rules.ts and its tests
+lean_lib DispatchRules where
+  srcDir := "src/backends"
+  roots := #[`«dispatch-rules.types», `«dispatch-rules.def», `«dispatch-rules.proof», `«dispatch-rules.test.types», `«dispatch-rules.test.def», `«dispatch-rules.test.proof»]
+
 -- src/backends/lemmascript/drift-rules.ts and its tests
 lean_lib DriftRules where
   srcDir := "src/backends/lemmascript"
@@ -101,6 +111,11 @@ lean_lib ImportRules where
 lean_lib InstallLockRules where
   srcDir := "src/backends"
   roots := #[`«install-lock-rules.types», `«install-lock-rules.def», `«install-lock-rules.spec», `«install-lock-rules.proof», `«install-lock-rules.test.def»]
+
+-- src/backends/install-rules.ts and its tests
+lean_lib InstallRules where
+  srcDir := "src/backends"
+  roots := #[`«install-rules.types», `«install-rules.def», `«install-rules.spec», `«install-rules.proof», `«install-rules.test.def»]
 
 -- src/backends/lemmascript/jsonc-rules.ts and its tests
 lean_lib JsoncRules where
@@ -167,6 +182,16 @@ lean_lib PathRules where
   srcDir := "src"
   roots := #[`«path-rules.types», `«path-rules.def», `«path-rules.spec», `«path-rules.proof», `«path-rules.test.def»]
 
+-- src/backends/pinned-download-rules.ts and its tests
+lean_lib PinnedDownloadRules where
+  srcDir := "src/backends"
+  roots := #[`«pinned-download-rules.types», `«pinned-download-rules.def», `«pinned-download-rules.proof», `«pinned-download-rules.test.types», `«pinned-download-rules.test.def», `«pinned-download-rules.test.proof»]
+
+-- src/plans/plan-test-rules.ts and its tests
+lean_lib PlanTestRules where
+  srcDir := "src/plans"
+  roots := #[`«plan-test-rules.types», `«plan-test-rules.def», `«plan-test-rules.spec», `«plan-test-rules.proof», `«plan-test-rules.test.types», `«plan-test-rules.test.spec», `«plan-test-rules.test.def», `«plan-test-rules.test.proof»]
+
 -- src/plans/plan-verdict-rules.ts and its tests
 lean_lib PlanVerdictRules where
   srcDir := "src/plans"
@@ -183,6 +208,12 @@ lean_lib ProcessGroupRules where
   srcDir := "src"
   roots := #[`«process-group-rules.types», `«process-group-rules.def», `«process-group-rules.proof»,
     `«process-group-rules.test.types», `«process-group-rules.test.def», `«process-group-rules.test.proof»]
+
+-- src/workflows/lib/process-result-rules.ts and its tests
+lean_lib ProcessResultRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«process-result-rules.types», `«process-result-rules.def», `«process-result-rules.proof»,
+    `«process-result-rules.test.types», `«process-result-rules.test.def», `«process-result-rules.test.proof»]
 
 -- src/process-stat-rules.ts and its tests
 lean_lib ProcessStatRules where
@@ -272,6 +303,12 @@ lean_lib TlcConfigRules where
   roots := #[`«tlc-config-rules.types», `«tlc-config-rules.def», `«tlc-config-rules.spec», `«tlc-config-rules.proof»,
     `«tlc-config-rules.test.types», `«tlc-config-rules.test.def», `«tlc-config-rules.test.proof»]
 
+-- src/backends/tla/tlc-outcome-rules.ts and its tests
+lean_lib TlcOutcomeRules where
+  srcDir := "src/backends/tla"
+  roots := #[`«tlc-outcome-rules.types», `«tlc-outcome-rules.def», `«tlc-outcome-rules.proof», `«tlc-outcome-rules.test.types»,
+    `«tlc-outcome-rules.test.def», `«tlc-outcome-rules.test.proof»]
+
 -- src/backends/tool-mark.ts and its tests
 lean_lib ToolMark where
   srcDir := "src/backends"
@@ -321,3 +358,8 @@ lean_lib VerusResultRules where
 lean_lib VirRules where
   srcDir := "src/backends/verus"
   roots := #[`«vir-rules.types», `«vir-rules.def», `«vir-rules.spec», `«vir-rules.proof», `«vir-rules.test.def»]
+
+-- src/zip-read-rules.ts and its tests
+lean_lib ZipReadRules where
+  srcDir := "src"
+  roots := #[`«zip-read-rules.types», `«zip-read-rules.def», `«zip-read-rules.spec», `«zip-read-rules.proof», `«zip-read-rules.test.def»]
