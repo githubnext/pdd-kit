@@ -34,7 +34,7 @@ import { basename, dirname, extname, join, relative, resolve, sep } from "node:p
 import { parseLeanAudit, type AuditedConstant } from "../lean-kit/audit-records.ts";
 import { isAllowedAxiom, isNativeAxiom, passesGate } from "../lean-kit/audit-rules.ts";
 import { legacyRoot } from "../layout.ts";
-import { blockTop, matchTrusted, readSourceText, verdict, type Site, type SourceText } from "../trust-kit/sites.ts";
+import { blockTop, matchTrusted, readSourceText, verdict, writtenText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { pinnedLeanEnvironment } from "../lean-kit/elan.ts";
 import { readLeanCommands, type ByteRange, type LeanCommand, type LeanHeader } from "../../readers/lean-commands.ts";
 import { commandProgram, notOnPath, resolveProgram, spawnProgram } from "../../program-launch.ts";
@@ -715,6 +715,26 @@ function inTurn<T>(work: () => Promise<T>): Promise<T> {
   return turn;
 }
 
+/**
+ * `file` named in the folder it really is in, spelled from `root`, when that folder is inside the project; else `file` as
+ * it is. lsc reads a file in its tsconfig.json's project only by the path that project lists it at, so a file named
+ * through a link to a folder inside the project is read as created, and the trust gate's account and mutate's check
+ * step are the same however its folder is named. The file's own name stays the one it was given, a link or not, so a
+ * file that isn't a test stays one; a folder whose real path is outside the project keeps its name, so no link leads the
+ * check out of the project.
+ */
+function inRealFolder(root: string, file: string): string {
+  const real = (path: string) => {
+    try {
+      return realPathAsStored(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  const inside = relative(real(root), real(dirname(file)));
+  return leavesFolder(inside) ? file : join(root, inside, basename(file));
+}
+
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promise<{ text: string; ok: boolean }> {
   const run = options.run ?? spawnRun;
@@ -739,17 +759,8 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     if (first === undefined) named.set(identity(file), file);
     else if (first !== file) twice.push([first, file]);
   }
-  // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in,
-  // spelled from `root`, when that is inside the project: lsc reads a file in its tsconfig.json's project only by the path
-  // that project lists it at, so a file named through a link to a folder inside the project is read as created, and its
-  // account is the same however its folder is named. Its own name stays the one it was given, a link or not, so a file
-  // that isn't a test stays one. A folder whose real path is outside the project keeps its given name: no link leads the
-  // check out of the project.
-  const realRoot = identity(root);
-  for (const [at, file] of named) {
-    const inside = relative(realRoot, identity(dirname(file)));
-    if (!leavesFolder(inside)) named.set(at, join(root, inside, basename(file)));
-  }
+  // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in.
+  for (const [at, file] of named) named.set(at, inRealFolder(root, file));
   const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
   /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
   const checked = (path: string) => named.get(identity(path));
@@ -953,7 +964,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
       // the file's, so a file whose name is near the system's limit still has room for its copy.
       const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-      const unwritten = await writeNewFile(copy, source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n")).then(() => undefined, (error: Error) => error.message);
+      const unwritten = await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]!).join("")).then(() => undefined, (error: Error) => error.message);
       if (unwritten !== undefined) fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
       else try {
         const all = await run([process.execPath, lsc!, "extract", copy], root, env);
@@ -1210,7 +1221,7 @@ export async function refuteSpots(options: { files: readonly string[]; root: str
     }
     return lsc;
   };
-  for (const file of options.files.map(file => resolve(root, file)).filter(isTestFile)) {
+  for (const file of options.files.map(file => inRealFolder(root, resolve(root, file))).filter(isTestFile)) {
     const text = await readFile(file, "utf8").catch(() => undefined);
     if (text === undefined) { problem(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`); continue; }
     const source = readSourceText(file, text, "typescript");
@@ -1490,9 +1501,9 @@ function commentRanges(ts: Ts, file: string, text: string): { pos: number; end: 
  * the copy's files written over the test file's own or, turned off, change what the test file states.
  */
 export function refuteCopy(source: SourceText, skips: ReadonlySet<number>, typescript: Ts | undefined): { text: string } | { problem: string } {
-  const text = source.lines.join("\n");
+  const text = writtenText(source);
   const starts: number[] = [];
-  for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index]!.length + 1, index++) starts.push(at);
+  for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index]!.length + source.ends[index]!.length, index++) starts.push(at);
   let comments: { pos: number; end: number }[] | undefined;
   /** Whether column `at` of line `index` starts the line's code and lies in a comment TypeScript reads. */
   const directive = (index: number, at: number) => {
@@ -1517,9 +1528,9 @@ export function refuteCopy(source: SourceText, skips: ReadonlySet<number>, types
       if (!directive(index, match.index)) return { problem: `line ${index + 1} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` };
       copy = `${copy.slice(0, match.index)}//  lean-module${copy.slice(match.index + "//@ lean-module".length)}`;
     }
-    lines.push(copy);
+    lines.push(copy + source.ends[index]!);
   }
-  return { text: lines.join("\n") };
+  return { text: lines.join("") };
 }
 
 type RefuteCheckOptions = {
@@ -1560,7 +1571,7 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
   const dir = dirname(file);
   // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them:
   // after its `//@ lean-module <name>` when it has one (lsc reads the first anywhere in the text), else after the file.
-  const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
+  const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(writtenText(source))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
   /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
   const ownFile = (part: "spec" | "proof") => join(dirname(file), `${own}.${part}.lean`);
   // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
