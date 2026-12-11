@@ -71,7 +71,7 @@ function needTools() {
 /** `value` as a Lean term. */
 function leanTerm(value: Value): string {
     if (value === undefined) return "none";
-    if (typeof value === "number") return value < 0 ? `(${value})` : String(value);
+    if (typeof value === "number" || typeof value === "bigint") return value < 0 ? `(${value})` : String(value);
     if (typeof value === "boolean") return String(value);
     if (typeof value === "string") return leanString(value);
     if (Array.isArray(value)) return `#[${value.map(leanTerm).join(", ")}]`;
@@ -148,7 +148,8 @@ export function readRepr(text: string): unknown {
             return out;
         }
         const number = /^-?\d+/.exec(rest)?.[0];
-        if (number !== undefined) { at += number.length; return Number(number); }
+        // Lean prints every integer alike: one past JavaScript's safe integers is a bigint's, read whole.
+        if (number !== undefined) { at += number.length; return Number.isSafeInteger(Number(number)) ? Number(number) : BigInt(number); }
         const name = /^[A-Za-z_«][\w'.«»-]*/.exec(rest)?.[0];
         if (name === undefined) throw new Error(`can't read ${rest} in ${text}`);
         at += name.length;
@@ -301,11 +302,17 @@ async function run(programs: readonly Program[]): Promise<{ answers: Map<string,
     }
 }
 
-/** A call as the list of unbuilt calls names it: the function and its arguments as JSON. */
-const callKey = ([name, args]: Call) => `${name}(${args.map(arg => JSON.stringify(arg) ?? "undefined").join(", ")})`;
+/** `value` as JSON, a bigint written as its digits and `n`. */
+const json = (value: unknown) => JSON.stringify(value, (_key, item: unknown) => typeof item === "bigint" ? `${item}n` : item);
 
-/** JavaScript's -0, which Lean's integers don't have and `===` doesn't tell from 0, as 0. */
-const noNegativeZero = (value: unknown): unknown => Object.is(value, -0) ? 0 : Array.isArray(value) ? value.map(noNegativeZero) : value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([field, item]) => [field, noNegativeZero(item)])) : value;
+/** A call as the list of unbuilt calls names it: the function and its arguments as JSON. */
+const callKey = ([name, args]: Call) => `${name}(${args.map(arg => json(arg) ?? "undefined").join(", ")})`;
+
+/**
+ * Node's answer as Lean's reads back: JavaScript's -0, which Lean's integers don't have and `===` doesn't tell from 0,
+ * as 0, and a bigint as the integer Lean prints, a number when it is a safe integer.
+ */
+const noNegativeZero = (value: unknown): unknown => Object.is(value, -0) ? 0 : typeof value === "bigint" ? (Number.isSafeInteger(Number(value)) ? Number(value) : value) : Array.isArray(value) ? value.map(noNegativeZero) : value !== null && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([field, item]) => [field, noNegativeZero(item)])) : value;
 
 /**
  * The calls whose answers differ, each as one line. A call whose Lean doesn't build gave no answer and is no difference:
@@ -315,14 +322,14 @@ function differences(program: Program, answers: readonly Answer[]): string[] {
     const out: string[] = [];
     for (const [call, answer] of answers.entries()) {
         const [name, args] = program.calls[call]!;
-        const shown = `${name}(${args.map(arg => JSON.stringify(nodeValue(arg))).join(", ")})`;
-        if (answer.leanError === "<none>") out.push(`${shown}: Lean's method gave none, Node ${JSON.stringify(answer.node)}`);
+        const shown = `${name}(${args.map(arg => json(nodeValue(arg))).join(", ")})`;
+        if (answer.leanError === "<none>") out.push(`${shown}: Lean's method gave none, Node ${json(answer.node)}`);
         else if (answer.leanError !== undefined) continue;
         else {
             try {
                 assert.deepStrictEqual(answer.lean, noNegativeZero(answer.node));
             } catch {
-                out.push(`${shown}: Lean ${JSON.stringify(answer.lean)}, Node ${JSON.stringify(answer.node)}`);
+                out.push(`${shown}: Lean ${json(answer.lean)}, Node ${json(answer.node)}`);
             }
         }
     }
@@ -498,6 +505,41 @@ test("Node's reading and Lean's of every clause the subset admits agree on each 
         const divergent = clauseFamily.divergent;
         const node = divergent.node(module[divergent.fn]!(...divergent.args.map(nodeValue)));
         assert.deepEqual([printed.get(checks.length - 1), node], [true, false]);
+    } finally {
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test("the pinned lsc writes a function with an //@ extern line of its own name as an opaque, translating none of its body", { skip, timeout: 600_000 }, async () => {
+    needTools();
+    const root = temporary("pdd-kit-faithful-extern-");
+    try {
+        const generate = async (name: string, source: string) => {
+            const folder = join(root, name);
+            await mkdir(folder, { recursive: true });
+            await writeFile(join(folder, "case.ts"), source);
+            const generated = lsc(["gen", "--backend=lean", "case.ts"], folder);
+            assert.equal(generated.status, 0, `lsc gen refused ${name}: ${generated.stderr}`);
+            return readFile(join(folder, "case.types.lean"), "utf8");
+        };
+        const body = ["export function hexCharacter(digits: string): string {", "  return String.fromCodePoint(parseInt(digits, 16));", "}", "export function first(text: string): string {", "  return hexCharacter(text);", "}"];
+        // Its own name, above it or past its body's first statement: an opaque of its signature, and no def of its body.
+        for (const [name, lines] of Object.entries({
+            above: ["// TRUSTED: the digits as a character.", "//@ extern hexCharacter", ...body],
+            inside: ["// TRUSTED: the digits as a character.", "export function hexCharacter(digits: string): string {", "  const code = parseInt(digits, 16);", "  //@ extern hexCharacter", "  return String.fromCodePoint(code);", "}", ...body.slice(3)],
+        })) {
+            const lean = await generate(name, `${lines.join("\n")}\n`);
+            assert.match(lean, /^opaque hexCharacter \(digits : String\) : String$/m, `${name}:\n${lean}`);
+            assert.doesNotMatch(lean, /^def hexCharacter\b/m, `${name}:\n${lean}`);
+        }
+        // A line lsc's grammar doesn't read, with two spaces before extern: the body is translated, a def and no opaque.
+        const spaced = await generate("spaced", `${["// TRUSTED: the digits as a character.", "//@  extern hexCharacter", "export function hexCharacter(digits: string): string {", "  return digits + \"!\";", "}", ...body.slice(3)].join("\n")}\n`);
+        assert.match(spaced, /^def hexCharacter\b/m, spaced);
+        assert.doesNotMatch(spaced, /^opaque hexCharacter\b/m, spaced);
+        // Another function's name: an opaque of that name, and nothing at all of this one, which the subset refuses.
+        const other = await generate("other", `${["// TRUSTED: the digits as a character.", "//@ extern other", ...body].join("\n")}\n`);
+        assert.match(other, /^opaque other \(digits : String\) : String$/m, other);
+        assert.doesNotMatch(other, /^(?:def|opaque) hexCharacter\b/m, other);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
