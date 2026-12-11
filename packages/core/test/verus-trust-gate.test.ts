@@ -15,7 +15,7 @@ import { runTool } from "../src/backends/tool-cli.ts";
 import { verusProve } from "../src/backends/verus/index.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { trustGateFile, trustGateScript, verusGateBody } from "../src/backends/trust-kit/file.ts";
-import { spawnCommand, trustAccount, verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
+import { spawnCommand, trustAccount, verusBundleName, verusInstallLines, type CommandResult } from "../src/backends/verus/account.ts";
 import { platformOf } from "../src/backends/install.ts";
 import { programFile, systemFolders, writeStandIn } from "./support/stand-in.ts";
 import { zip } from "./support/zip.ts";
@@ -785,6 +785,79 @@ test("in place: each proof-oriented test, a function marked /// pdd_spot, needs 
     assert.match(verdict(misplaced.out) ?? "", notJustified, misplaced.out);
 });
 
+/** The documents a run's standard output holds, each from a line `{` to a line `}`, as `--output-json` writes them. */
+const documentBlocks = (stdout: string): { start: number; end: number }[] => {
+    const lines = stdout.split("\n");
+    const blocks: { start: number; end: number }[] = [];
+    for (let at = 0; at < lines.length; at++) {
+        if (lines[at] !== "{") continue;
+        const end = lines.indexOf("}", at);
+        blocks.push({ start: at, end });
+        at = end;
+    }
+    return blocks;
+};
+
+// The evidence-ablation suite: on a crate the account justifies, with and without a trust list, each piece of evidence
+// Verus's runs give is taken away in turn, each such run's success too, and an unknown line is added to each run's
+// output. Every variant must leave the account unjustified: a verdict that still holds rests on something other than
+// the evidence it names.
+test("evidence ablation: each document a target's run writes, its exit status, its VIR log, and an unknown line in its output, taken away or added in turn, leaves the account unjustified, with or without a trust list, where it was justified whole", async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }, { kind: "bin", name: "tool", src: "src/lib.rs", log: vir("lemmas-and-io.vir") }] }]);
+    await writeFile(join(crate, "src", "io.rs"), [
+        "use vstd::prelude::*;", "", "verus! {", "", "// TRUSTED: reads standard input, which no proof models.", "#[verifier::external_body]", "pub fn read_input() -> u64 { 0 }", "",
+        "pub mod lemmas {", "    use vstd::prelude::*;", "", "", "    // TRUSTED: the lemma the input's bound rests on, stated by the reader's documentation.", "    #[verifier::external_body]", "    pub proof fn read_input() {}", "}", "", "} // verus!", "",
+    ].join("\n"));
+    // The log's SPOT, increment::increment_spots::spot_increment_three, at spots/increment.rs:6, so the test build's run is evidence too.
+    await mkdir(join(crate, "spots"));
+    await writeFile(join(crate, "spots", "increment.rs"), ["use vstd::prelude::*;", "", "verus! {", "", "/// pdd_spot: three goes to four.", "fn spot_increment_three() {}", "", "} // verus!", ""].join("\n"));
+    const list = join(crate, "trusted.txt");
+    await writeFile(list, "external_body increment::io::lemmas::read_input\nexternal_body increment::io::read_input\n");
+    // The runs whose output is evidence: Verus's runs of a target with --output-json, each known by its arguments but for
+    // its log's folder, a new one each run; the account may start runs in any order.
+    const evidence = (argv: readonly string[]) => argv.includes("--output-json");
+    const runKey = (argv: readonly string[]) => argv.map((arg, at) => argv[at - 1] === "--log-dir" ? "<logs>" : arg).join(" ");
+    /** Each variant the account still justified or matched. */
+    const held: string[] = [];
+    for (const expect of [undefined, list]) {
+        const whole: { argv: readonly string[]; stdout: string }[] = [];
+        const baseline = await withVariables(env, () => trustAccount(crate, expect, async (argv, options) => {
+            const result = await spawnCommand(argv, options);
+            whole.push({ argv, stdout: result.stdout });
+            return result;
+        }, verusRelease));
+        assert.equal(baseline.matches, true, baseline.lines.join("\n"));
+        const runs = whole.flatMap(call => evidence(call.argv) ? [{ key: runKey(call.argv), documents: documentBlocks(call.stdout).length }] : []);
+        assert.deepEqual(runs.map(run => run.documents).sort(), [1, 1, 2, 2], "the library's and the binary's runs and their test builds' runs, a binary's with its library's document");
+        type Ablation = { name: string; change: (result: CommandResult, argv: readonly string[]) => Promise<CommandResult> | CommandResult };
+        const ablations = (documents: number): Ablation[] => [
+            { name: "its exit status set to 1", change: result => ({ ...result, exit_code: 1 }) },
+            { name: "an unknown line added to its output", change: result => ({ ...result, stdout: `${result.stdout}an unknown line\n` }) },
+            { name: "its VIR log taken away", change: async (result, argv) => { await rm(join(argv[argv.indexOf("--log-dir") + 1]!, "crate.vir"), { force: true }); return result; } },
+            ...Array.from({ length: documents }, (_, which): Ablation => ({ name: `its document ${which + 1} taken away`, change: result => {
+                const block = documentBlocks(result.stdout)[which]!;
+                const lines = result.stdout.split("\n");
+                return { ...result, stdout: [...lines.slice(0, block.start), ...lines.slice(block.end + 1)].join("\n") };
+            } })),
+        ];
+        for (const run of runs) {
+            for (const ablation of ablations(run.documents)) {
+                let applied = 0;
+                const ablated = await withVariables(env, () => trustAccount(crate, expect, async (argv, options) => {
+                    const result = await spawnCommand(argv, options);
+                    if (runKey(argv) !== run.key) return result;
+                    applied++;
+                    return await ablation.change(result, argv);
+                }, verusRelease));
+                const name = `${expect === undefined ? "without" : "with"} a trust list, ${run.key.replace(/ --target-dir \S+/, "")}: ${ablation.name}`;
+                assert.equal(applied, 1, name);
+                if (ablated.matches) held.push(name);
+            }
+        }
+    }
+    assert.deepEqual(held, []);
+});
+
 // The tool exits 125 where the gate exits 1 when cargo refused the crate before Verus verified anything: mutate counts
 // such a mutant unviable, and CI's step fails on either.
 test("pdd-kit tool verus trust and the committed gate exit 0 exactly when the account is justified or matches its list, 1 when it isn't or can't be read (the tool 125 when cargo refused the crate), and 2 when --crate isn't a folder", async t => {
@@ -1131,7 +1204,27 @@ test("a crate scaffold hasn't set up is reported as not set up, with the scaffol
     // the shell on its standard input, which hands it over byte for byte on Windows too.
     const parsed = spawnSync("sh", ["-c", 'IFS= read -r word; eval "set -- $word"; [ "$#" = 1 ] && printf %s "$1"'], { input: word!, encoding: "utf8" });
     assert.equal(parsed.stdout, await realpath(spaced), parsed.stderr);
+    if (process.platform !== "win32") {
+        // In a folder named with a bell, and with a trust list named with an ESC sequence, the whole refusal prints each
+        // name quoted with its control escaped: the folder, the command that sets it up, and the comparison's line.
+        const ringing = join(dirname(crate), "ring\u0007ing");
+        await cp(crate, ringing, { recursive: true });
+        const controlled = await tool(env, "trust", ["--crate", ringing, "--expect", join(ringing, "trusted\u001b[2J.txt")]);
+        assert.equal(controlled.code, 1, controlled.out);
+        assert.match(controlled.out, /NOT SET UP "[^"]*ring\\u0007ing": package increment .* Run pdd-kit tool verus scaffold --crate "[^"]*ring\\u0007ing[^"]*", which sets it up/);
+        assert.match(controlled.out, /\ntrust account: DIFFERS from "[^"]*trusted\\u001b\[2J\.txt"\n?$/);
+        assert.doesNotMatch(controlled.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+    }
     assert.deepEqual((await calls()).filter(call => call.startsWith("cargo verus")), [], "Verus never ran");
+});
+
+test("an account of a crate in a folder whose name holds a control character prints that folder quoted, in each command it ran too", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
+    const ringing = join(dirname(crate), "ring\u0007ing");
+    await cp(crate, ringing, { recursive: true });
+    const run = await tool(env, "trust", ["--crate", ringing]);
+    assert.match(run.out, /^\$ cargo verus verify --target-dir "[^"]*ring\\u0007ing[^"]*" /m, run.out);
+    assert.doesNotMatch(run.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 });
 
 test("trust-gate.mjs verus --help or -h alone prints how to call it on stdout and exits 0; with anything else it is a mistake that exits 2, never a pass; neither runs anything", async t => {
