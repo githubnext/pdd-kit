@@ -169,11 +169,14 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 0;", "  const q = order[1]! - (0);", "  return p + q;", "}"),
         ],
         refuses: [
-            // Only a subtraction of the number literal 0 is `e` itself: not 1, not a name that holds 0, not 0 - e, not -0.
+            // Only a subtraction of `0` as written is `e` itself: not 1, not a name that holds 0, not 0 - e, not -0, and not 0.0
+            // or 1e-400, which TypeScript also reads as 0 but lsc writes as a scientific literal.
             [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 1;", "  return p;", "}"), "arithmetic"],
             [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const z = 0;", "  const p = order[0]! - z;", "  return p;", "}"), "arithmetic"],
             [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = 0 - order[0]!;", "  return p;", "}"), "arithmetic"],
             [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - -0;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 0.0;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 1e-400;", "  return p;", "}"), "arithmetic"],
             // The element `e - 0` subtracts from is still read only where it is shown to be there.
             [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  const p = order[0]! - 0;", "  return p;", "}"), "element-read"],
             // A //@ type line naming a //@ type nat alias makes the name a natural number, as the alias does.
