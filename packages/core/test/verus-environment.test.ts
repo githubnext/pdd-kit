@@ -16,7 +16,6 @@ import { verusBundleName, verusInstallLines } from "../src/backends/verus/accoun
 import { findUnzipLines, unzipLine } from "../src/backends/unzip-rules.ts";
 import { systemProgramLine } from "../src/backends/verus/system.ts";
 import { platformOf, type Artifact } from "../src/backends/install.ts";
-import { temporary } from "./support/hermetic.ts";
 import { shArgv, systemEnv, writeStandIn } from "./support/stand-in.ts";
 import { shell } from "./support/shell.ts";
 import { zip } from "./support/zip.ts";
