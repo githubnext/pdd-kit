@@ -146,7 +146,8 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
  * moment may keep only one of them, which leaves the other's files unshown until it runs again.
  */
 export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal): Promise<boolean> {
-  if (!await keepsProgress(root)) return false;
+  // An exit status is a whole number, as the proved rules below read it: anything else is no run to record.
+  if (!Number.isSafeInteger(exitCode) || !await keepsProgress(root)) return false;
   // Only a passing run records the files' fingerprint, so a failed run's receipt edited to read as a pass matches no files.
   const worktree = recordedWorktree(exitCode, await worktreeState(root, signal) ?? "") || undefined;
   const run: ReceiptRun = { exitCode, worktree, targets: [...targets], at: new Date().toISOString() };
@@ -163,7 +164,8 @@ const isTarget = (value: unknown): value is ReceiptTarget =>
 function runOf(value: unknown): ReceiptRun | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const run = value as Record<string, unknown>;
-  if (typeof run.exitCode !== "number" || typeof run.at !== "string") return undefined;
+  // An exit status is a whole number, as the proved rules read it.
+  if (typeof run.exitCode !== "number" || !Number.isSafeInteger(run.exitCode) || typeof run.at !== "string") return undefined;
   if (run.worktree !== undefined && run.worktree !== null && typeof run.worktree !== "string") return undefined;
   const targets = run.targets ?? [];
   if (!Array.isArray(targets) || !targets.every(isTarget)) return undefined;
