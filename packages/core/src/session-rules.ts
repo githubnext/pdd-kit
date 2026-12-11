@@ -16,7 +16,7 @@ export function sessionFolders(hasVerus: boolean, verusFolder: string, binFolder
  * installed, that Z3 exists, and the shell's VERUS_Z3_PATH (`current`, "" when it isn't set) is empty.
  */
 export function verusZ3Setting(hasVerus: boolean, z3Exists: boolean, current: string, z3: string): string {
-  // The session rule names the pinned Verus's Z3 in VERUS_Z3_PATH only when Verus is installed, that Z3 exists, and VERUS_Z3_PATH isn't set already
+  // The session rule names the pinned Verus's Z3 in VERUS_Z3_PATH only when Verus is installed, that Z3 exists, and VERUS_Z3_PATH is unset or empty
   //@ ensures (hasVerus && z3Exists && current === "") ==> \result === z3
   //@ ensures !(hasVerus && z3Exists && current === "") ==> \result === ""
   if (hasVerus && z3Exists && current === "") return z3;
