@@ -126,7 +126,9 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
     roots := #[`«distance.def», `«distance.proof», `«distance.test.def»]
   ```
 
-  Next to `foo.ts`, `lsc gen --backend=lean foo.ts` writes `foo.types.lean` and `foo.def.lean`: generated, never edited,
+  The `lsc` here is the one setup installed in pdd-kit's tools folder, which `pdd-kit tool env` puts first on `PATH`
+  (pdd-setup's **Load PDD Kit's environment**): `lsc version` names its release. Next to `foo.ts`,
+  `lsc gen --backend=lean foo.ts` writes `foo.types.lean` and `foo.def.lean`: generated, never edited,
   the same bytes on every run. You write `foo.spec.lean` (ghost definitions, lemmas) and `foo.proof.lean`. Module names are
   global across the Lake packages. Setup leaves LemmaScript's checkout with only its core library, so its own examples
   (`clamp`, `swap` and others) take no name from you; `//@ lean-module <name>` settles a clash between two of your files.

@@ -45,7 +45,9 @@ ones from a guide or memory.
 ### Load PDD Kit's environment
 
 `pdd-kit tool env` prints the shell lines that put the Verus pdd-kit installed first on `PATH`, name its Z3 in
-`VERUS_Z3_PATH`, and put the `pdd-kit` command on `PATH`. When your agent's PDD Kit integration loads them as a
+`VERUS_Z3_PATH`, put the `lsc` pdd-kit installed for LemmaScript on `PATH`, and put the `pdd-kit` command on `PATH`.
+They put `lsc` there only when its install in pdd-kit's tools folder is one pdd-kit takes; when it isn't, they say why on
+standard error, and installing it again with the lines `pdd-kit tool lemmascript knowledge` prints puts it right. When your agent's PDD Kit integration loads them as a
 session starts, every shell already has them. Otherwise, load them in the shell before a backend command, the
 ready check included.
 

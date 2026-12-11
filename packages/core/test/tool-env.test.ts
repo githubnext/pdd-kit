@@ -1,12 +1,14 @@
-import { temporary } from "./support/hermetic.ts";
+import { pinnedTools, temporary } from "./support/hermetic.ts";
+import { fakeLscPackage } from "./support/lemmascript-project.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { lscPin } from "../src/backends/lemmascript/pins.ts";
 import { verusBundleName } from "../src/backends/verus/account.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { pddKitBinDirectory } from "../src/session.ts";
@@ -113,4 +115,36 @@ test("a call it can't read still exits 0, for a session hook, with a note on std
     assert.equal(stdout, "", args.join(" "));
     assert.match(stderr, /pdd-kit tool env/, args.join(" "));
   }
+});
+
+test("the sh lines put the pinned lsc on PATH when pdd-kit takes its install, so the skills' bare lsc runs it; a lemmascript it doesn't take stays off PATH with a note on stderr, and no lemmascript at all says nothing", { skip: posix }, async t => {
+  const folders = scratch(t);
+  const programs = join(folders.tools, "lemmascript", lscPin.version, "node_modules", ".bin");
+  // No lemmascript in the tools folder: nothing about it, as for a person who doesn't use LemmaScript.
+  const none = toolEnv([], folders);
+  assert.equal(none.code, 0, none.stderr);
+  assert.equal(none.stderr, "");
+  assert.ok(!sourced(none.stdout, "/usr/bin:/bin").PATH.split(":").includes(programs));
+  // An install pdd-kit takes: its programs folder goes first on PATH, before pdd-kit, and `lsc` runs the pinned package.
+  await fakeLscPackage(folders.tools, "console.log(`pinned lsc ${process.argv.slice(2).join(\" \")}`);");
+  const taken = toolEnv([], folders);
+  assert.equal(taken.code, 0, taken.stderr);
+  assert.equal(taken.stderr, "");
+  assert.deepEqual(sourced(taken.stdout, "/usr/bin:/bin").PATH.split(":"), [programs, pddKitBinDirectory, "/usr/bin", "/bin"]);
+  const ran = spawnSync("/bin/sh", ["-c", `${taken.stdout}lsc gen --backend=lean src/a.ts`], { env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin` }, encoding: "utf8" });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.equal(ran.stdout, "pinned lsc gen --backend=lean src/a.ts\n");
+  // One pdd-kit doesn't take (another version in the package): lsc stays off PATH, and stderr says why and how to install it.
+  writeFileSync(join(folders.tools, "lemmascript", lscPin.version, "node_modules", "lemmascript", "package.json"), JSON.stringify({ name: "lemmascript", version: "0.0.1", bin: { lsc: "tools/dist/lsc.js" } }));
+  const refused = toolEnv([], folders);
+  assert.equal(refused.code, 0);
+  assert.ok(!sourced(refused.stdout, "/usr/bin:/bin").PATH.split(":").includes(programs), refused.stdout);
+  assert.match(refused.stderr, /^pdd-kit tool env leaves lsc off PATH: lemmascript \S+ isn't installed as PDD Kit installs it in .*Install it there with the command PDD Kit's LemmaScript knowledge prints/);
+  assert.equal(refused.stderr.split("\n").filter(Boolean).length, 1, refused.stderr);
+});
+
+test("the pinned lsc's programs folder, which a session puts on PATH, holds lsc and no TypeScript compiler, npm or Node of its own to stand in for a project's", { skip: existsSync(join(pinnedTools, "lemmascript", lscPin.version, "node_modules", ".bin")) ? false : `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}` }, () => {
+  const programs = readdirSync(join(pinnedTools, "lemmascript", lscPin.version, "node_modules", ".bin")).map(name => name.replace(/\.(?:cmd|ps1)$/i, ""));
+  assert.ok(programs.includes("lsc"), programs.join(", "));
+  for (const shadow of ["tsc", "tsserver", "node", "npm", "npx", "ts-node", "tsx"]) assert.ok(!programs.includes(shadow), `${shadow} is in the pinned lsc's programs: ${programs.join(", ")}`);
 });

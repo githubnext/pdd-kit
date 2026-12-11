@@ -3,6 +3,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { lscHome, lscPackage } from "./backends/lemmascript/lsc-package.ts";
+import { lscPin } from "./backends/lemmascript/pins.ts";
+import { toolsHome } from "./backends/tools-home.ts";
 import { userPinnedVerus } from "./backends/verus/bundle.ts";
 import { powershellPathLine, powershellQuote, shPathLine, shQuote } from "./shell-words.ts";
 
@@ -17,6 +20,8 @@ export const pddKitBinDirectory = fileURLToPath(new URL("../bin", import.meta.ur
 export interface SessionEnvironment {
   pathPrepend: string[];
   env: Record<string, string>;
+  /** Why a pinned tool that is in pdd-kit's tools folder isn't on PATH, one plain line each. */
+  notes?: string[];
 }
 
 export interface SessionEnvironmentOptions {
@@ -27,23 +32,48 @@ export interface SessionEnvironmentOptions {
 }
 
 /**
+ * The folder of programs of pdd-kit's install of the pinned lemmascript package, `node_modules/.bin` in `lscHome`, when
+ * `lscPackage` takes that install, as pdd-kit's own runs of lsc do: the skills run `lsc` by name. It holds `lsc` and
+ * the commands of lemmascript's own packages (claimcheck, lemmascript-guard), and no TypeScript compiler, so nothing in
+ * it stands in for a project's own tools. Else why not, when the tools folder holds a lemmascript at all; nothing when
+ * it holds none, as a person who doesn't use LemmaScript has no reason to hear about it.
+ */
+function pinnedLscPrograms(env: NodeJS.ProcessEnv): { folder: string } | { note: string } | undefined {
+  if (!existsSync(join(toolsHome(env), "lemmascript"))) return undefined;
+  const home = lscHome(env);
+  try {
+    lscPackage(lscPin.version, home);
+  } catch (error) {
+    return { note: `pdd-kit tool env leaves lsc off PATH: ${error instanceof Error ? error.message : String(error)}` };
+  }
+  const folder = join(home, "node_modules", ".bin");
+  if (!existsSync(join(folder, process.platform === "win32" ? "lsc.cmd" : "lsc"))) return { note: `pdd-kit tool env leaves lsc off PATH: ${folder} holds no lsc. Install lemmascript ${lscPin.version} there again with the command PDD Kit's LemmaScript knowledge prints` };
+  return { folder };
+}
+
+/**
  * The environment an agent session gives its shell: the pinned Verus first when it is installed where only the person
  * writes (pdd-kit's tools folder or `~/.local/verus`; its release bundle holds `verus`, `cargo-verus` and Z3, and the
  * skills run `cargo verus verify` and `verus` directly), with its Z3 named in VERUS_Z3_PATH unless that is set already,
- * so a crate nothing changed in stays fresh between runs; then the `pdd-kit` command. It only looks: it installs nothing
- * (pdd-setup does), and never takes a program from the session's folder.
+ * so a crate nothing changed in stays fresh between runs; then the pinned lsc, when pdd-kit's install of it is one
+ * pdd-kit takes (`pinnedLscPrograms`), since the skills run `lsc` by name too; then the `pdd-kit` command. It only
+ * looks: it installs nothing (pdd-setup does), and never takes a program from the session's folder.
  */
 export async function sessionEnvironment({ env = process.env, home = homedir() }: SessionEnvironmentOptions): Promise<SessionEnvironment> {
   const pathPrepend: string[] = [];
   const variables: Record<string, string> = {};
+  const notes: string[] = [];
   const verus = userPinnedVerus(env, home);
   if (verus !== undefined) {
     pathPrepend.push(verus);
     const z3 = join(verus, process.platform === "win32" ? "z3.exe" : "z3");
     if (!env.VERUS_Z3_PATH && existsSync(z3)) variables.VERUS_Z3_PATH = z3;
   }
+  const lsc = pinnedLscPrograms(env);
+  if (lsc !== undefined && "folder" in lsc) pathPrepend.push(lsc.folder);
+  if (lsc !== undefined && "note" in lsc) notes.push(lsc.note);
   pathPrepend.push(pddKitBinDirectory);
-  return { pathPrepend, env: variables };
+  return { pathPrepend, env: variables, ...notes.length ? { notes } : {} };
 }
 
 /** The shells `pdd-kit tool env` writes for. */

@@ -16,10 +16,10 @@ type Io = { out(text: string): void; err(text: string): void };
 const knowledgeSummary = "Prints skills, pinned tools, setup commands, layout, CI steps, and optional tools for a backend.";
 
 const envHelp: ToolHelp = {
-  summary: "Prints the shell lines that put the pinned Verus and pdd-kit on an agent's PATH.",
+  summary: "Prints the shell lines that put the pinned Verus, the pinned lsc and pdd-kit on an agent's PATH.",
   usage: "pdd-kit tool env [--shell sh|powershell]",
   details: [
-    "Agents without a PDD Kit extension run it when a session starts. It puts the pinned Verus first on PATH when it is installed in pdd-kit's tools folder or ~/.local/verus (its bundle holds verus, cargo-verus and Z3), names its Z3 in VERUS_Z3_PATH unless that is set, and puts the pdd-kit command on PATH. It only looks: it installs and downloads nothing (pdd-setup installs Verus), and it never puts a folder of the current project on PATH.",
+    "Agents without a PDD Kit extension run it when a session starts. It puts the pinned Verus first on PATH when it is installed in pdd-kit's tools folder or ~/.local/verus (its bundle holds verus, cargo-verus and Z3), names its Z3 in VERUS_Z3_PATH unless that is set, then the pinned lsc when pdd-kit's install of it in the tools folder is one pdd-kit takes (that folder holds lsc and lemmascript's own commands, and no TypeScript compiler), and puts the pdd-kit command on PATH. It only looks: it installs and downloads nothing (pdd-setup installs Verus and lsc), and it never puts a folder of the current project on PATH. When the tools folder holds a lemmascript that pdd-kit doesn't take, it prints why on stderr and leaves lsc off PATH.",
     "It always exits 0, so a session hook that runs it never fails: a problem prints a note on stderr and nothing on stdout. On Windows, use --shell powershell.",
   ],
   options: [
@@ -294,7 +294,9 @@ async function printEnvironment(args: readonly string[], io: Io): Promise<number
     return 0;
   }
   try {
-    io.out(formatSessionEnvironment(await sessionEnvironment({ cwd: process.cwd() }), shell as EnvironmentShell));
+    const environment = await sessionEnvironment({ cwd: process.cwd() });
+    io.out(formatSessionEnvironment(environment, shell as EnvironmentShell));
+    for (const note of environment.notes ?? []) io.err(`${note}\n`);
   } catch (error) {
     io.err(`pdd-kit tool env couldn't read this session's environment, so it printed none: ${error instanceof Error ? error.message : String(error)}\n`);
   }
