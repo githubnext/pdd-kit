@@ -758,7 +758,7 @@ async function standInDotnet(dir: string, sdk: string, compile: readonly string[
 
 // palcs compiles only the files it's given: a unit's sources are its project's Compile items, and its SPOTs are translated
 // beside them, never a test of the runner's own. A weakened Ensures verifies against the code, and only the SPOT kills it.
-test("pulse-csharp's own check covers the unit's project and its SPOTs, never another test, so a SPOT kills a weakened contract", async t => {
+test("pulse-csharp's own check covers the unit's project and its SPOTs, never another test, so a SPOT kills a weakened contract", { skip: process.platform === "win32" && "palcs runs only on the pinned SDK in pdd-kit's tools folder, which pdd-kit installs on no Windows machine, as pal-csharp has no Windows build" }, async t => {
   const dir = await folder(t);
   // The pinned SDK where pdd-setup installs it, the only dotnet palcs runs on: it runs the palcs.dll it is given as a script.
   const tools = join(dir, "tools");
