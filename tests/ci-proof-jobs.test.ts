@@ -57,8 +57,9 @@ const jobs: Record<string, { backend: string; changes: Change[] }> = {
       with: [
         { run: "node .github/pdd-kit/trust-gate.mjs verus --crate packages/natives/kernel" },
         { run: "cargo +1.100.0 test --locked -p pdd-kit-natives-kernel", cwd: "packages/natives" },
+        { run: "npm ci --ignore-scripts --no-audit --no-fund\nnpm run build:native\nsource=\"$(node bin/pdd-kit.mjs tool verus source | sed -n 's/^.* is checked out at //p')\"\nPDD_KIT_VERUS_SOURCE=\"$source\" node --test --test-reporter=tap --test-name-pattern \"Rust lexer reads the same tokens\" packages/core/test/spec-quality.test.ts | tee \"$RUNNER_TEMP/rust-lexer.tap\"\ngrep -qx '# pass 2' \"$RUNNER_TEMP/rust-lexer.tap\"" },
       ],
-      why: "PDD Kit's own test fixtures hold Verus code that must fail, so CI checks the one crate it ships proved, with the replaced step's own command, and runs that crate's tests with the Rust that Verus checked it with",
+      why: "PDD Kit's own test fixtures hold Verus code that must fail, so CI checks the one crate it ships proved, with the replaced step's own command, and runs that crate's tests with the Rust that Verus checked it with; with that Rust and the pinned Verus's source, mutants.ts's Rust lexer is compared with rustc's, whose two tests skip on the test job's runners, which have neither",
     }],
   },
   "proofs-tla": {
@@ -122,4 +123,39 @@ test("each proof job in test.yml runs its backend's own CI steps, as knowledge p
       `${name} in .github/workflows/test.yml differs from the CI steps \`node bin/pdd-kit.mjs tool ${job.backend} knowledge\` prints, with this test's changes: copy each changed step's command into its step's run, in the same order`,
     );
   }
+});
+
+test("the lemmascript clause check job reads every unit's //@ clauses with the pinned lsc, on every run, beside the proof jobs", async () => {
+  type Step = { name?: string; run?: string; if?: string; env?: Record<string, string>; "working-directory"?: string };
+  const workflow = load(await readFile(join(import.meta.dirname, "..", ".github", "workflows", "test.yml"), "utf8")) as { jobs: Record<string, { name?: string; if?: string; needs?: unknown; strategy?: { matrix?: { shard?: number[] } }; steps: Step[] }> };
+  const job = workflow.jobs["lemmascript-clauses"];
+  assert.ok(job, "test.yml has no lemmascript-clauses job");
+  // Its runners share the units, each named by its part, and one check passes only when all of them did.
+  const shards = job.strategy?.matrix?.shard ?? [];
+  assert.ok(shards.length > 0, "the clause check's runners are a matrix of shards");
+  assert.deepEqual(shards, shards.map((_, index) => index + 1), "the shards are 1 to n");
+  assert.equal(job.name, `lemmascript clause check (\${{ matrix.shard }}/${shards.length})`);
+  const result = workflow.jobs["lemmascript-clauses-result"];
+  assert.equal(result?.name, "lemmascript clause check");
+  assert.equal(result?.needs, "lemmascript-clauses");
+  assert.equal(result?.if, "always()", "the clause check's result runs even when a runner fails, so it never shows as skipped");
+  assert.match(result?.steps.at(-1)?.run ?? "", /\[ "\$RUNNERS" = success \]/);
+  // It runs on every pull request, merge group and push, and waits on no other job.
+  assert.equal(job.if, undefined, "the clause check runs on every run");
+  assert.equal(job.needs, undefined, "the clause check needs nothing the proof jobs make");
+  const own = (name: string) => workflow.jobs.test!.steps.find(step => step.name === name);
+  const step = (name: string) => job.steps.find(each => each.name === name);
+  for (const name of [...Object.keys(ciOnly), "Install the pinned lemmascript npm package into pdd-kit's tools folder"]) {
+    assert.equal(step(name)?.run, own(name)?.run, `the clause check's "${name}" isn't the test job's command`);
+    assert.equal(step(name)?.if, own(name)?.if, `the clause check's "${name}" doesn't run when the test job's does`);
+  }
+  const check = job.steps.at(-1)!;
+  assert.equal(check.env?.PDD_KIT_REAL_LEMMASCRIPT, "1", "the clause test skips unless PDD_KIT_REAL_LEMMASCRIPT is 1");
+  assert.equal(check.env?.PDD_KIT_CLAUSE_SHARD, `\${{ matrix.shard }}/${shards.length}`, "each runner reads its own part of the units, and together they read every unit");
+  const pattern = /--test-name-pattern="([^"]+)" packages\/core\/test\/lemmascript-faithful\.test\.ts$/.exec(check.run ?? "");
+  assert.ok(pattern, `the clause check's last step runs lemmascript-faithful.test.ts by a test name: ${check.run}`);
+  // The name it runs by is the clause test's, so renaming the test can't leave the job running nothing.
+  const tests = await readFile(join(import.meta.dirname, "..", "packages", "core", "test", "lemmascript-faithful.test.ts"), "utf8");
+  const titles = [...tests.matchAll(/^test\("([^"]+)"/gm)].map(match => match[1]!).filter(title => title.includes(pattern[1]!));
+  assert.deepEqual(titles, ["every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite"]);
 });
