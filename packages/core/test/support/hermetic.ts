@@ -1,8 +1,9 @@
 /**
  * Folders for tests that don't depend on the machine running them. Loaded first in every test file's process, this
  * module gives the process a temporary folder of its own, behind a link, and points TMPDIR (TEMP and TMP on Windows) at
- * the link. A test makes each folder it needs through the functions below, never under the runner's temporary folder
- * or home directly, which the hermetic-tests class guard (HT-3) checks.
+ * the link; and it gives the process a home of its own, HOME (USERPROFILE on Windows) and the XDG folders, keeping only
+ * the person's rustup and Elan homes. A test makes each folder it needs through the functions below, never under the
+ * runner's temporary folder or home directly, which the hermetic-tests class guard (HT-3) checks.
  *
  * The folder is behind a link because macOS's /var is a link to /private/var: a path a test makes there and the real
  * path a tool reports for it must compare as the same, on every machine, not only on a Mac.
@@ -23,14 +24,15 @@ const windows = process.platform === "win32";
 export const pinnedTools = resolve(process.env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools"));
 
 /**
- * The person's own home and Rust homes, as they were when this module loaded, before support/setup.ts or a test gave the
- * process a home of its own: a test that runs a real tool hands on the toolchains the person installed, which a fresh
- * home lacks.
+ * The person's own home, Rust homes and Elan home, as they were when this module loaded, before it gave the process a
+ * home of its own: a test that runs a real tool hands on the toolchains the person installed, which a fresh home lacks.
  */
 export const personal = {
   home: homedir(),
   rustup: process.env.RUSTUP_HOME || join(homedir(), ".rustup"),
   cargo: process.env.CARGO_HOME || join(homedir(), ".cargo"),
+  elan: process.env.ELAN_HOME || join(homedir(), ".elan"),
+  tools: pinnedTools,
 };
 
 // A test file's process inherits the folder its runner made here: its own goes beside that one, not inside, so a path
@@ -75,6 +77,22 @@ process.on("exit", () => {
     }
   }
 });
+
+// A home of the process's own, so nothing the person keeps in theirs (a git or shell configuration, a sign-in, a cache)
+// reaches a test. rustup's and Elan's homes, and pdd-kit's tools folder, stay the person's, so rustup, Elan and pdd-kit
+// still find the toolchains and pinned tools installed there, as they would through the person's HOME.
+process.env.RUSTUP_HOME ||= personal.rustup;
+process.env.ELAN_HOME ||= personal.elan;
+process.env.PDD_KIT_TOOLS_HOME ||= personal.tools;
+const ownHome = home();
+for (const [name, folder] of Object.entries({
+  HOME: ownHome, USERPROFILE: ownHome,
+  XDG_CONFIG_HOME: join(ownHome, ".config"), XDG_DATA_HOME: join(ownHome, ".local", "share"),
+  XDG_CACHE_HOME: join(ownHome, ".cache"), XDG_STATE_HOME: join(ownHome, ".local", "state"),
+})) {
+  mkdirSync(folder, { recursive: true });
+  process.env[name] = folder;
+}
 
 /*
  * A test file's process exits only after the end of its module has run. Under --test-force-exit, which CI passes, the
@@ -153,23 +171,39 @@ function assign(values: Readonly<Record<string, string | undefined>>): void {
   }
 }
 
-// For each test that set variables through setVariables, the value each had before the test first set it.
-const before = new WeakMap<object, Record<string, string | undefined>>();
+/** Whether this process's environment reads a variable's name in any case, as Windows' does, where PATH and Path are one. */
+function namesInAnyCase(): boolean {
+  const probe = "PDD_KIT_HERMETIC_CASE_PROBE";
+  const had = process.env[probe];
+  process.env[probe] = "1";
+  const anyCase = process.env[probe.toLowerCase()] === "1";
+  if (had === undefined) delete process.env[probe];
+  else process.env[probe] = had;
+  return anyCase;
+}
+
+// For each test that set variables through setVariables, the name and the value each had before the test first set
+// it, by the variable it is: its name, or its name in upper case where the environment reads names in any case.
+const before = new WeakMap<object, Map<string, [string, string | undefined]>>();
 
 /**
  * Sets each of `values` in this process's environment for the rest of test `t`, deleting a variable given undefined.
  * When the test ends, each variable it set this way gets back the value it had before the test first set it, however
- * many times it was set.
+ * many times it was set, and on Windows however its name was spelled each time.
  */
 export function setVariables(t: { after(fn: () => void): void }, values: Readonly<Record<string, string | undefined>>): void {
   let saved = before.get(t);
   if (saved === undefined) {
-    const restore: Record<string, string | undefined> = {};
+    const restore = new Map<string, [string, string | undefined]>();
     before.set(t, restore);
-    t.after(() => assign(restore));
+    t.after(() => assign(Object.fromEntries(restore.values())));
     saved = restore;
   }
-  for (const name of Object.keys(values)) if (!Object.hasOwn(saved, name)) saved[name] = process.env[name];
+  const anyCase = namesInAnyCase();
+  for (const name of Object.keys(values)) {
+    const variable = anyCase ? name.toUpperCase() : name;
+    if (!saved.has(variable)) saved.set(variable, [name, process.env[name]]);
+  }
   assign(values);
 }
 
