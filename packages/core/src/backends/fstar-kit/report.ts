@@ -1,4 +1,5 @@
-import { readFStarOutput } from "../../readers/fstar.ts";
+import { readFStarOutput, type FStarIssue } from "../../readers/fstar.ts";
+import { describeReport, type IssueFacts } from "../../readers/fstar-rules.ts";
 import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 import type { SourceMarker } from "../types.ts";
 import { scanMarks } from "./fstar-scan-rules.ts";
@@ -33,18 +34,16 @@ export function readFStarMessages(output: string): { messages: FStarMessage[]; e
  */
 export function describeFStarOutput(output: string): string[] {
   const read = readFStarOutput(output);
-  const lines = read.records.flatMap(record => record.kind === "verified" ? [`F* says: Verified ${record.iface ? "i'face (or impl+i'face)" : "module"}: ${printedText(record.module)}`] : []);
-  for (const record of read.records) {
-    if (record.kind !== "issue") continue;
-    const message = record.issue;
-    const where = `${message.file === undefined ? "?" : printedPath(message.file)}:${message.line}`;
-    if (message.level === "Error") lines.push(`ERROR ${message.number ?? -1} ${where}: ${printedText(message.text)}`);
-    else if (message.number === escapeReport) lines.push(`ASSUMPTION reported (335) ${where}: ${printedText(message.text)}`);
-    else if (message.number === tacticAdmit) lines.push(`ADMITTED GOAL reported (296) ${where}: ${printedText(message.text)}`);
-  }
-  if (read.unread.length) lines.push(`${read.unread.length} line(s) F* printed that pdd-kit can't read; read the raw output`);
-  return lines;
+  // F*'s module names, files and texts are its own output, which the report quotes, so each control in them is written as \u{…}.
+  const verified = read.records.flatMap(record => record.kind === "verified" ? [{ name: printedText(record.module), iface: record.iface }] : []);
+  const issues = read.records.flatMap(record => record.kind === "issue" ? [issueFacts(record.issue)] : []);
+  return describeReport(verified, issues, read.unread.length);
 }
+
+/** `issue` as the report's rules take it: a number and a file each with whether F* gave one. */
+const issueFacts = (issue: FStarIssue): IssueFacts => ({
+  level: issue.level, numbered: issue.number !== undefined, number: issue.number ?? 0, fileKnown: issue.file !== undefined, file: issue.file === undefined ? "" : printedPath(issue.file), line: issue.line, text: printedText(issue.text),
+});
 
 /**
  * The names whose every use is an escape hatch, in F* or Pulse: Prims' `admit`, `magic`, `unsafe_coerce` and `_assume`
