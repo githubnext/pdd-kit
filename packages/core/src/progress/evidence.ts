@@ -6,6 +6,7 @@ import { checkPlan } from "../plans/plan-check.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import type { PlanProgress, ProgressRecord, StepClaim } from "./progress-record.ts";
 import { proofToolOf, readReceipt, worktreeState } from "./receipts.ts";
+import { evidenceNeeded, receiptProblem } from "./step-rules.ts";
 
 export const planFolder = (root: string, slug: string) => join(root, ".pdd-kit", "plans", slug);
 
@@ -39,9 +40,10 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     const tool = proofToolOf(backend);
     const receipt = await readReceipt(root, backend, tool);
     const command = `pdd-kit tool ${backend} ${tool}`;
-    if (receipt === undefined) return `no run of ${command} is recorded for this project: run it, and record proved once it passes`;
-    if (receipt.exitCode !== 0) return `the last run of ${command} failed (exit ${receipt.exitCode}): fix what it named and run it again`;
-    if (receipt.worktree !== now) return `the project's files changed since ${command} last passed: run it again, and record proved once it passes`;
+    const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, receipt?.worktree === now);
+    if (problem === "none") return `no run of ${command} is recorded for this project: run it, and record proved once it passes`;
+    if (problem === "failed") return `the last run of ${command} failed (exit ${receipt!.exitCode}): fix what it named and run it again`;
+    if (problem === "stale") return `the project's files changed since ${command} last passed: run it again, and record proved once it passes`;
   }
   return undefined;
 }
@@ -60,19 +62,25 @@ async function shippedRefusal(root: string, plan: PlanProgress | undefined): Pro
 /** Why the backend isn't shown to be set up: its ready check hasn't passed through pdd-kit. */
 async function setUpRefusal(root: string, backend: string): Promise<string | undefined> {
   const receipt = await readReceipt(root, backend, "ready");
-  if (receipt === undefined) return `no ready check of ${backend} is recorded for this project: run pdd-kit tool ${backend} ready, and record setup.ready once it passes`;
-  if (receipt.exitCode !== 0) return `${backend}'s last ready check failed (exit ${receipt.exitCode}): run the install steps pdd-kit tool ${backend} knowledge prints, then pdd-kit tool ${backend} ready again`;
+  // A ready check is about the tools, not the project's files, so any files it ran on count.
+  const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, true);
+  if (problem === "none") return `no ready check of ${backend} is recorded for this project: run pdd-kit tool ${backend} ready, and record setup.ready once it passes`;
+  if (problem === "failed") return `${backend}'s last ready check failed (exit ${receipt!.exitCode}): run the install steps pdd-kit tool ${backend} knowledge prints, then pdd-kit tool ${backend} ready again`;
   return undefined;
 }
 
-/** Why the project's own files contradict `claim`, or undefined when they back it (or it needs no evidence). */
+/**
+ * Why the project's own files contradict `claim`, or undefined when they back it (or it needs no evidence): which
+ * evidence a step needs is step-rules.ts's evidenceNeeded.
+ */
 export async function evidenceRefusal(root: string, record: ProgressRecord, claim: StepClaim, signal?: AbortSignal): Promise<string | undefined> {
   const { target, step } = claim;
-  if (target.kind === "setup") return step === "setup.ready" ? await setUpRefusal(root, target.backend) : undefined;
+  const needed = evidenceNeeded(target.kind, step);
+  if (needed === "setup-ready" && target.kind === "setup") return await setUpRefusal(root, target.backend);
   if (target.kind !== "plan") return undefined;
   const plan = record.plans.find(entry => entry.slug === target.slug);
-  if (step === "plan.ready") return await readyRefusal(root, target.slug, signal);
-  if (step === "proved") return await provedRefusal(root, plan, signal);
-  if (step === "ship.done") return await shippedRefusal(root, plan);
+  if (needed === "plan-ready") return await readyRefusal(root, target.slug, signal);
+  if (needed === "proved") return await provedRefusal(root, plan, signal);
+  if (needed === "shipped") return await shippedRefusal(root, plan);
   return undefined;
 }

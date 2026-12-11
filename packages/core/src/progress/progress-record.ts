@@ -3,7 +3,8 @@ import { join, resolve } from "node:path";
 
 import { containedFolder, type ContainedWrites } from "../backends/contained-writes.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
-import { isPlanStep, isQuickStep, isSetupStep, transitionRefusal, tryKindOf, tryRefusal, type PlanStep, type QuickStep, type SetupStep, type Step } from "./progress-rules.ts";
+import { isPlanStep, isQuickStep, isSetupStep, tryKindOf, type PlanStep, type QuickStep, type SetupStep, type Step } from "./progress-rules.ts";
+import { planClaimRefusal, quickClaimRefusal, setupClaimRefusal, triesAfter } from "./step-rules.ts";
 
 export interface HistoryEntry { step: Step; at: string; try?: number; backend?: string; note?: string }
 export interface PlanProgress { slug: string; step?: PlanStep; tries: { review: number; attack: number }; backends: string[]; note?: string; history: HistoryEntry[] }
@@ -104,31 +105,21 @@ function planIn(record: ProgressRecord, slug: string): PlanProgress {
   return plan;
 }
 
-/** Why `claim` doesn't fit the steps of its target, or undefined when it does. */
+/**
+ * Why `claim` doesn't fit the steps of its target, or undefined when it does: step-rules.ts's planClaimRefusal,
+ * setupClaimRefusal and quickClaimRefusal decide, on the plan's step and tries this reads from `record`. A claim's try is
+ * a whole number, as `pdd-kit tool progress record` reads it.
+ */
 export function claimRefusal(record: ProgressRecord, claim: StepClaim): string | undefined {
   const { target, step } = claim;
+  const tryGiven = claim.try !== undefined;
   if (target.kind === "plan") {
-    if (!isSlug(target.slug)) return `"${target.slug}" isn't a plan's slug: it names the plan's folder under .pdd-kit/plans, in lowercase letters, digits and dashes`;
-    if (!isPlanStep(step)) return isSetupStep(step) ? `${step} belongs to a backend's setup: record it with --setup BACKEND` : `${step} belongs to inline work: record it with --quick`;
     const plan = record.plans.find(entry => entry.slug === target.slug);
-    const refused = transitionRefusal(plan?.step, step);
-    if (refused !== undefined) return refused;
     const kind = tryKindOf(step);
-    if (kind !== undefined) {
-      if (claim.try === undefined) return `${step} counts tries: give the try with --try N`;
-      const tried = tryRefusal(kind, plan?.tries[kind] ?? 0, claim.try);
-      if (tried !== undefined) return tried;
-    } else if (claim.try !== undefined) return `${step} counts no tries, so it takes no --try`;
-    if (step === "plan.backend" && claim.backend === undefined) return `plan.backend names the backend the plan chose: give it with --backend BACKEND`;
-    if ((step === "blocked" || step === "failed") && !claim.note?.trim()) return `${step} says why: give the reason with --note TEXT`;
-    return undefined;
+    return planClaimRefusal(isSlug(target.slug), target.slug, step, plan?.step ?? "", kind === undefined ? 0 : plan?.tries[kind] ?? 0, tryGiven, claim.try ?? 0, claim.backend !== undefined, Boolean(claim.note?.trim())) || undefined;
   }
-  if (target.kind === "setup") {
-    if (!isSetupStep(step)) return `a backend's setup records only ${["setup.install", "setup.connect", "setup.ready"].join(", ")}, not ${step}`;
-    return claim.try === undefined ? undefined : `${step} counts no tries, so it takes no --try`;
-  }
-  if (!isQuickStep(step)) return `inline work records only quick.checking and quick.done, not ${step}`;
-  return claim.try === undefined ? undefined : `${step} counts no tries, so it takes no --try`;
+  if (target.kind === "setup") return setupClaimRefusal(step, tryGiven) || undefined;
+  return quickClaimRefusal(step, tryGiven) || undefined;
 }
 
 /** `record` with `claim` applied at time `at`. The claim must have passed {@link claimRefusal} and its evidence. */
@@ -139,10 +130,7 @@ export function applyClaim(record: ProgressRecord, claim: StepClaim, at: string)
     const plan = planIn(next, target.slug);
     const planStep = step as PlanStep;
     plan.step = planStep;
-    const kind = tryKindOf(planStep);
-    if (kind !== undefined && claim.try !== undefined) plan.tries[kind] = claim.try;
-    if (planStep === "approved") plan.tries.review = 0;
-    if (planStep === "proved" || planStep === "blocked" || planStep === "failed") plan.tries.attack = 0;
+    plan.tries = triesAfter(planStep, claim.try !== undefined, claim.try ?? 0, plan.tries.review, plan.tries.attack);
     if (claim.backend !== undefined && !plan.backends.includes(claim.backend)) plan.backends.push(claim.backend);
     if (claim.note !== undefined) plan.note = claim.note;
     else if (planStep !== "blocked" && planStep !== "failed") delete plan.note;
