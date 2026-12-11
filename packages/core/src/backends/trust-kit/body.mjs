@@ -722,7 +722,8 @@ return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, sp
 // workflows/lib/printed-path.ts
 const module_workflows_lib_printed_path = (() => {
 /**
- * How an account prints a path a project chose. It imports nothing, since the committed trust gates carry it.
+ * How an account prints a path a project chose, and text a tool wrote. It imports nothing, since the committed trust
+ * gates carry it.
  */
 /**
  * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
@@ -734,7 +735,13 @@ function printedPath(path) {
         return path;
     return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
-return { printedPath };
+/**
+ * Text a tool wrote, in a log or its output, as a refusal or an account prints it: each C0 or C1 control as `\u{…}`,
+ * since a terminal acts on it (ESC and U+009B start a sequence, a newline starts a line the tool never wrote). DEL is
+ * left as it is: it starts no sequence, and JSON.stringify, which names a character a reader refuses, leaves it so too.
+ */
+const printedText = (text) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+return { printedPath, printedText };
 })();
 
 // workflows/lib/repository-paths.ts

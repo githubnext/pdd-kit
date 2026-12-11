@@ -2,7 +2,8 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { parseVir, readVirLog, readVirPath, VirLogError, type VirNode } from "../src/backends/verus/vir.ts";
+import { describeTrustItems, trustItems } from "../src/backends/verus/trust.ts";
+import { parseVir, readImplNames, readVirLog, readVirPath, VirLogError, type VirNode } from "../src/backends/verus/vir.ts";
 import { endsAtom, isControl, isVirBlank, readVirForm, stringStop } from "../src/backends/verus/vir-rules.ts";
 
 // The proofs of vir-rules.ts read a text as Unicode characters, and Node reads it as UTF-16 code units. Each rule tests a
@@ -173,7 +174,7 @@ test("vir.ts reads every form and path as the regular expressions it replaced di
   }
 });
 
-test("a log whose atom holds a C1 control or ESC is refused at that atom, before readVirPath reads it, and no refusal of the log prints a C0 or C1 control", () => {
+test("a log whose atom holds a C1 control or ESC is refused at that atom, before readVirPath reads it, and no refusal of the log or its impl names, nor a trust item read from them, prints a C0 or C1 control", () => {
   // checkPaths hands readVirPath only the atoms readVirForm read, and an atom holds no control character, so the path
   // readVirPath's refusal prints as it is never holds one. With a printable character in its place, the atom gets there.
   const log = (c: string) => `(trait app::tdis%x${c}y)\n(arch_word_bits (ArchWordBits Either32Or64))\n`;
@@ -199,5 +200,24 @@ test("a log whose atom holds a C1 control or ESC is refused at that atom, before
       const { error } = outcome(read);
       if (error !== undefined) assert.doesNotMatch(error, /[\u0000-\u001f\u0080-\u009f]/, JSON.stringify(t));
     }
+  }
+  // Impl names, the file Verus writes beside the log, one line `<impl>   ###   <trait>   ###   <types>   ###   <span>` an
+  // impl: with controls in each part, no refusal holds one, and nor does a trust item line the account prints from what
+  // they place. Its impl's type is read from them, and its file, the span's, is a path, printed through printedPath.
+  const implLog = readVirLog("(trait_impl app::impl&%0 core::t%clone::t%Clone)\n(external_fn (Fun :path app::impl&%0::clone))\n(arch_word_bits (ArchWordBits Either32Or64))\n");
+  assert.throws(() => readImplNames("app::impl&%0   ###   core::clone::Clone   ###   app::A\u009b31m   ###   src/lib.rs:3:1: 3:9 (#0)\n", implLog), { message: 'line 1 of the impl names names a type with "\\u{9b}", a character Verus never writes in one: app::A\\u{9b}31m' });
+  const names = readImplNames("app::impl&%0   ###   core::clone::Clone   ###   app::A   ###   src/\u001b[31m.rs:3:1: 3:9 (#0)\n", implLog);
+  assert.match(describeTrustItems(trustItems(implLog, { crate: "app", implNames: names })).join("\n"), /external {2}app::impl&%0::clone {2}"src\/\\u001b\[31m\.rs":3 {2}a method of an impl of core::clone::Clone for app::A /);
+  const parts = [["app::impl&%0", "app::impl&%1", ...controls], ["core::clone::Clone", ...controls], ["app::A", "app::B<u8>", ...controls], ["src/lib.rs:3:1: 3:9 (#0)", "src/", "lib.rs", ":3:1: 3:9 (#", "0)", ...controls]];
+  for (let n = 0; n < 40000; n++) {
+    const line = parts.map(part => text(part, 3) || part[0]!).join(["   ###   ", "   ###   ", "  ###  "][next(3)]!) + ["\n", "\r\n", ""][next(3)]!;
+    let shown: string[] = [];
+    try {
+      shown = describeTrustItems(trustItems(implLog, { crate: "app", implNames: readImplNames(line, implLog) }));
+    } catch (error) {
+      assert.ok(error instanceof VirLogError, String(error));
+      shown = [error.message];
+    }
+    for (const said of shown) assert.doesNotMatch(said, /[\u0000-\u001f\u0080-\u009f]/, JSON.stringify(line));
   }
 });

@@ -16,6 +16,7 @@
  */
 
 import { readVirEscapes, readVirForm, readVirPathParts, readVirSegment, type VirFormScan } from "./vir-rules.ts";
+import { printedText } from "../../workflows/lib/printed-path.ts";
 
 export type VirNode = { t: "atom"; s: string } | { t: "str"; s: string } | { t: "list"; i: VirNode[] };
 
@@ -30,18 +31,11 @@ function stringValue(text: string, start: number, end: number): string | undefin
   return value;
 }
 
-/**
- * Text of the log as a refusal writes it: each C0 or C1 control as `\u{…}`, since a terminal acts on it (ESC and U+009B
- * start a sequence, a newline starts a line the log never wrote). DEL is left as it is: it starts no sequence, and
- * JSON.stringify, which names a character the reader refuses, leaves it so too.
- */
-const shownLogText = (text: string) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, c => `\\u{${c.charCodeAt(0).toString(16)}}`);
-
 /** The refusal of the quoted string of `text` from `start` to `end`, whose escapes Verus never writes. */
-const escapeProblem = (text: string, start: number, end: number) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${shownLogText(text.slice(start, Math.min(end, start + 200)))}`);
+const escapeProblem = (text: string, start: number, end: number) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${printedText(text.slice(start, Math.min(end, start + 200)))}`);
 
-/** A character of the log as a refusal names it: quoted as JSON writes it, with a C1 control, which JSON leaves as it is, as {@link shownLogText} writes it. */
-const shownCharacter = (c: string) => shownLogText(JSON.stringify(c));
+/** A character of the log as a refusal names it: quoted as JSON writes it, with a C1 control, which JSON leaves as it is, as {@link printedText} writes it. */
+const shownCharacter = (c: string) => printedText(JSON.stringify(c));
 
 /** Why the log can't be read where `scan` stopped, in words. */
 function formProblem(text: string, scan: VirFormScan): string {
@@ -250,8 +244,8 @@ export function printNode(node: VirNode): string {
   return `(${node.i.map(printNode).join(" ")})`;
 }
 
-/** A node as a refusal shows it: printNode's text as {@link shownLogText} writes it. An atom holds no control, so each is in a string, from an escape (`\n`, `\u{9b}`) the reader read. */
-const shownNode = (node: VirNode) => shownLogText(printNode(node));
+/** A node as a refusal shows it: printNode's text as {@link printedText} writes it. An atom holds no control, so each is in a string, from an escape (`\n`, `\u{9b}`) the reader read. */
+const shownNode = (node: VirNode) => printedText(printNode(node));
 
 const requiredFields = ["name", "owning_module", "mode", "item_kind", "attrs", "proxy", "require", "ensure"];
 
@@ -435,10 +429,14 @@ export function readImplNames(text: string, log: VirLog): Map<VirPathText, ImplN
   if (lines.length !== paths.length) throw new VirLogError(`the impl names list ${lines.length} impl(s), and the VIR log ${paths.length}`);
   for (const [index, line] of lines.entries()) {
     const parts = line.split("   ###   ");
-    if (parts.length !== 4) throw new VirLogError(`a line of the impl names isn't <impl> ### <trait> ### <types> ### <span>: ${line.slice(0, 200)}`);
+    if (parts.length !== 4) throw new VirLogError(`a line of the impl names isn't <impl> ### <trait> ### <types> ### <span>: ${printedText(line.slice(0, 200))}`);
     const [impl, trait, types, span] = parts as [string, string, string, string];
     const [path, traitPath] = paths[index]!;
-    if (impl.trim() !== friendlyName(path) || trait.trim() !== friendlyName(traitPath)) throw new VirLogError(`line ${index + 1} of the impl names is ${impl.trim()} of ${trait.trim()}, and the VIR log's impl there is ${path} of ${traitPath}`);
+    if (impl.trim() !== friendlyName(path) || trait.trim() !== friendlyName(traitPath)) throw new VirLogError(`line ${index + 1} of the impl names is ${printedText(impl.trim())} of ${printedText(trait.trim())}, and the VIR log's impl there is ${path} of ${traitPath}`);
+    // Verus writes the types from Rust names, primitives and numbers (typ_to_diagnostic_str), never with a control
+    // character, and the account prints the impl's type as it is. The span's file is a path, which is printed through printedPath.
+    const control = /[\u0000-\u001f\u0080-\u009f]/.exec(types.trim());
+    if (control) throw new VirLogError(`line ${index + 1} of the impl names names a type with ${shownCharacter(control[0])}, a character Verus never writes in one: ${printedText(types.trim().slice(0, 200))}`);
     let depth = 0;
     let end = types.length;
     for (let at = 0; at < types.length; at++) {
