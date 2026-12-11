@@ -728,7 +728,7 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
       "  return [refusal, repo, target, unsupported];",
       "}",
     ].join("\n"),
-  }, 19);
+  }, 20);
 });
 
 test("PI-5 follows a path to a message through a variable that holds it, and through a function passed by reference", () => {
