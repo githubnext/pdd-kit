@@ -1,8 +1,10 @@
 // The faithful subset: the TypeScript the pinned lsc translates to Lean that computes what Node computes, read with the
 // TypeScript compiler the pinned lsc carries. faithful.ts says why the subset exists and runs this file; the entries it
 // admits are the data in faithful-subset.json, and each entry's constraint is a rule here, keyed by the entry's id. A node
-// no entry admits is refused, so anything this file doesn't know is refused too. It imports nothing, so the committed
-// trust gate can carry it.
+// no entry admits is refused, so anything this file doesn't know is refused too. It imports only typescript-library.mjs,
+// the one test of what TypeScript's own library is, which imports nothing.
+
+import { declaredInTypeScriptLibrary } from "./typescript-library.mjs";
 
 /**
  * The problems in `source`, a file of a LemmaScript unit read by `program` with `ts`: each node of the file that no
@@ -108,7 +110,7 @@ function makeContext(ts, program, source) {
     named: (node, name) => {
       const symbol = typeOf(node).getSymbol?.() ?? typeOf(node).symbol;
       const declarations = symbol?.declarations ?? [];
-      return symbol?.getName?.() === name && declarations.length > 0 && declarations.every(declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
+      return symbol?.getName?.() === name && declarations.length > 0 && declarations.every(declaredInTypeScriptLibrary);
     },
   };
   is.primitive = node => is.number(node) || is.string(node) || is.boolean(node);
@@ -219,12 +221,23 @@ function pathOf(ts, node) {
 /** The name a term's path starts from: `url` for `len:url.pathname`. */
 const rootOf = term => term.slice(term.indexOf(":") + 1).split(".")[0];
 
+/**
+ * A number literal's value, when lsc reads it as Node does, or nothing. TypeScript's `text` is the value Node gives the
+ * literal. The pinned lsc reads the literal's spelling without its `_`s, `Number(node.getText().replace(/_/g, ""))`
+ * (tools/src/extract.ts:473-475 at b360450d), and writes that value in decimal (ir.ts:229, decimalNumberLiteral). The
+ * two differ for a legacy octal literal: Node reads `010` as 8, and lsc as 10.
+ */
+function literalValue(node) {
+  const value = Number(node.text);
+  return Number(node.getText().replace(/_/g, "")) === value ? value : undefined;
+}
+
 /** `node` as `term + constant`, or nothing when it isn't one. */
 function linear(ts, node) {
   node = unwrap(ts, node);
   if (ts.isNonNullExpression(node)) return undefined;
-  if (ts.isNumericLiteral(node)) return { term: "0", constant: Number(node.text) };
-  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(unwrap(ts, node.operand))) return { term: "0", constant: -Number(unwrap(ts, node.operand).text) };
+  if (ts.isNumericLiteral(node)) return literalValue(node) === undefined ? undefined : { term: "0", constant: literalValue(node) };
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(unwrap(ts, node.operand))) return literalValue(unwrap(ts, node.operand)) === undefined ? undefined : { term: "0", constant: -literalValue(unwrap(ts, node.operand)) };
   if (ts.isIdentifier(node)) return { term: `v:${node.text}`, constant: 0 };
   if (ts.isPropertyAccessExpression(node) && node.name.text === "length" && pathOf(ts, node.expression) !== undefined) return { term: `len:${pathOf(ts, node.expression)}`, constant: 0 };
   if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.MinusToken)) {
@@ -658,8 +671,22 @@ const rules = {
     if (!node.name) return "has no name";
     if (!node.body) {
       if (!hasModifier(ts, node, ts.SyntaxKind.DeclareKeyword)) return "has no body";
-      const named = new RegExp(`^\\s*//@\\s*extern\\s+${node.name.text}\\b`, "m");
-      return named.test(node.getFullText(source)) ? { walk: [] } : "is a declare function with no //@ extern contract";
+      // lsc writes a declare function as an opaque with its contract when a line of its text is an `//@ extern` directive in
+      // lsc's own grammar and no `//@ skip` leads it. Only a comment leading it counts here, and every name its lines give
+      // is the function's own.
+      const comments = (ts.getLeadingCommentRanges(source.text, node.pos) ?? []).map(range => source.text.slice(range.pos, range.end));
+      const named = comments.flatMap(comment => [...comment.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].map(match => match[1]));
+      return named.length && named.every(name => name === node.name.text) && !leadingDirective(ts, source, node, "skip") ? { walk: [] } : "is a declare function with no //@ extern contract";
+    }
+    // lsc writes a function as an opaque, translating none of its body, when a line of its own text, above it or in its
+    // body, is an `//@ extern` directive in lsc's own grammar and no `//@ skip` leads it; the opaque takes the name the
+    // first such line gives, or the function's own. The trust gate asks a TRUSTED comment of it.
+    const text = node.getFullText(source);
+    if (/^[ \t]*\/\/@ extern\b/m.test(text) && !leadingDirective(ts, source, node, "skip")) {
+      const named = [...text.matchAll(/^[ \t]*\/\/@ extern[ \t]+(\S+)/gm)].map(match => match[1]);
+      const other = named.find(name => name !== node.name.text);
+      if (other !== undefined) return `has an \`//@ extern ${other}\` line, which names another function: lsc writes an opaque \`${other}\` of this function's signature and leaves \`${node.name.text}\` undefined`;
+      return { walk: [] };
     }
     for (const parameter of node.parameters) {
       if (!ts.isIdentifier(parameter.name)) return `destructures parameter \`${parameter.name.getText(source)}\``;
@@ -777,7 +804,8 @@ const rules = {
     return "names a class, an enum, a namespace or another binding lsc doesn't translate as a value";
   },
   "number-literal": (node, { ts }) => {
-    const value = Number(node.text);
+    const value = literalValue(node);
+    if (value === undefined) return "is spelled so that lsc reads it as another number than Node does: a legacy octal literal, which Node reads as octal (010 is 8) and lsc as decimal (10)";
     return Number.isInteger(value) && Math.abs(value) <= maxSafe ? undefined : "isn't an integer within ±(2^53 - 1): lsc translates a number as a Lean integer";
   },
   "string-literal": node => literalText(node.text),
@@ -904,7 +932,7 @@ const rules = {
     if (node.questionDotToken) return "reads with `?.`";
     const name = node.name.text;
     const receiver = node.expression;
-    if (ts.isCallExpression(node.parent) && node.parent.expression === node) return methodCall(context, node.parent);
+    if (ts.isCallExpression(node.parent) && node.parent.expression === node) return filterOrMap(context, node.parent) === undefined ? methodCall(context, node.parent) : false;
     if (name === "length") return is.string(receiver) || is.array(receiver) ? { walk: [receiver] } : "reads length of something that isn't a string or an array";
     if (is.string(receiver) || is.array(receiver) || is.number(receiver) || is.boolean(receiver)) return `reads \`${name}\` of a string, array, number or boolean`;
     const symbol = context.checker.getSymbolAtLocation(node.name);
@@ -937,6 +965,8 @@ const rules = {
     if (node.questionDotToken || node.typeArguments) return "calls with `?.` or type arguments";
     if (node.arguments.some(ts.isSpreadElement)) return "spreads arguments";
     const callee = node.expression;
+    // Math.trunc is the math-trunc entry's to admit or refuse.
+    if (mathCall(context, node) === "trunc") return false;
     if (ts.isPropertyAccessExpression(callee)) return { walk: [callee] };
     if (!ts.isIdentifier(callee)) return "calls something other than a named function";
     const declaration = context.declarationOf(callee);
@@ -967,13 +997,87 @@ const rules = {
   "callback": (node, context) => {
     const { ts } = context;
     const call = node.parent;
+    if (ts.isCallExpression(call) && call.arguments[0] === node && filterOrMap(context, call) !== undefined) return false;
     if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) || !["some", "every"].includes(call.expression.name.text) || !context.is.array(call.expression.expression)) return "is an arrow function other than a callback of an array's some or every";
+    if (isAsync(ts, node)) return "is async, so it gives a promise, which JavaScript reads as true";
     if (node.parameters.length !== 1 || !ts.isIdentifier(node.parameters[0].name) || node.parameters[0].initializer || node.parameters[0].dotDotDotToken) return "takes other than one plain parameter";
     if (ts.isBlock(node.body)) return "has a block body";
     if (!context.is.boolean(node.body)) return "doesn't give a boolean";
     return { walk: [node.body] };
   },
+  "filter-map": (node, context) => {
+    const { ts, is } = context;
+    if (ts.isArrowFunction(node)) {
+      const call = node.parent;
+      const method = ts.isCallExpression(call) && call.arguments[0] === node ? filterOrMap(context, call) : undefined;
+      if (method === undefined) return false;
+      if (isAsync(ts, node)) return `is async, so \`${method}\` gets a promise for each element, not the value lsc's Lean computes`;
+      if (!onePlainParameter(ts, node)) return "takes other than one plain parameter: JavaScript hands a callback the element, its index and the array, and lsc's Lean the element alone";
+      if (ts.isBlock(node.body)) return "has a block body";
+      if (method === "filter" && !is.boolean(node.body)) return "doesn't give a boolean";
+      return { walk: [node.body] };
+    }
+    const call = node.parent;
+    const method = ts.isCallExpression(call) && call.expression === node ? filterOrMap(context, call) : undefined;
+    if (method === undefined) return false;
+    if (node.questionDotToken || call.arguments.length !== 1) return `calls \`${method}\` other than with one callback`;
+    const callback = unwrap(ts, call.arguments[0]);
+    if (ts.isArrowFunction(callback)) return { walk: [node.expression, callback] };
+    const declaration = ts.isIdentifier(callback) ? context.declarationOf(callback) : undefined;
+    if (!declaration || !ts.isFunctionDeclaration(declaration) || declaration.getSourceFile() !== context.source || !declaration.body) return `passes \`${method}\` something other than an arrow or a function the file declares`;
+    if (isAsync(ts, declaration)) return `passes \`${method}\` an async function, which gives a promise for each element`;
+    if (!onePlainParameter(ts, declaration)) return `passes \`${method}\` a function that takes other than one plain parameter: JavaScript hands it the element, its index and the array, and lsc's Lean the element alone`;
+    if (method === "filter" && declaration.type?.kind !== ts.SyntaxKind.BooleanKeyword) return "passes `filter` a function that isn't declared to give a boolean";
+    return { walk: [node.expression] };
+  },
+  "math-trunc": (node, context) => {
+    if (mathCall(context, node) !== "trunc") return false;
+    if (node.arguments.length !== 1 || !context.is.number(node.arguments[0])) return "calls `Math.trunc` other than on one number";
+    if (!context.is.number(node)) return "calls `Math.trunc` where a declaration types its result as other than a number";
+    // The subset's numbers are safe integers and it has no `/`, so the argument is whole, and lsc's Lean writes the call as the argument itself.
+    return { walk: [node.arguments[0]] };
+  },
 };
+
+/** The method, `filter` or `map`, that `call` calls on an array; undefined for any other call. */
+function filterOrMap(context, call) {
+  const { ts, is } = context;
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || !["filter", "map"].includes(callee.name.text) || !is.array(callee.expression)) return undefined;
+  return callee.name.text;
+}
+
+/** Whether the function `node` takes exactly one parameter, a plain name with no default or rest. */
+const onePlainParameter = (ts, node) => node.parameters.length === 1 && ts.isIdentifier(node.parameters[0].name) && !node.parameters[0].initializer && !node.parameters[0].dotDotDotToken && !node.parameters[0].questionToken;
+
+/** The member of the global Math that the call `node` calls, as `Math.<name>(…)`; undefined for any other call. */
+function mathCall(context, node) {
+  const { ts } = context;
+  // A plain call only: lsc refuses an optional chain (`Math?.trunc(x)`, `Math.trunc?.(x)`), which the call and property
+  // rules then name.
+  if (!ts.isCallExpression(node) || node.questionDotToken || node.typeArguments || !ts.isPropertyAccessExpression(node.expression) || node.expression.questionDotToken) return undefined;
+  const owner = node.expression.expression;
+  if (!ts.isIdentifier(owner) || owner.text !== "Math") return undefined;
+  // Only the global object's own Math: every declaration of the name is ambient, at the top of a declaration file that is
+  // no module, so no import, parameter or local is it. Its value at run time is then the engine's own unless code
+  // replaces it, which the backend's accessor check refuses anywhere in the program; the math-trunc rule checks the types.
+  const declarations = context.checker.getSymbolAtLocation(owner)?.declarations ?? [];
+  if (!declarations.length || !declarations.every(declaration => globalAmbient(ts, declaration))) return undefined;
+  return node.expression.name.text;
+}
+
+/** Whether `declaration` is ambient at the top of a declaration file that is no module: a declaration of the global scope. */
+const globalAmbient = (ts, declaration) => {
+  const file = declaration.getSourceFile();
+  return file.isDeclarationFile && !ts.isExternalModule(file) && ts.findAncestor(declaration.parent, ts.isModuleDeclaration) === undefined;
+};
+
+/** Whether a comment leading `node` is the directive `//@ <keyword>`, as lsc reads a declaration's leading directives. */
+const leadingDirective = (ts, source, node, keyword) => (ts.getLeadingCommentRanges(source.text, node.pos) ?? [])
+  .some(range => new RegExp(`^[ \\t]*//@ ${keyword}\\b`, "m").test(source.text.slice(range.pos, range.end)));
+
+/** Whether the function `node` is declared async. */
+const isAsync = (ts, node) => (node.modifiers ?? []).some(modifier => modifier.kind === ts.SyntaxKind.AsyncKeyword);
 
 /** The other operand of the binary expression `node` is in. */
 const otherSide = (ts, node) => {
@@ -1690,6 +1794,22 @@ function walkClause(e, parent, facts, visit) {
       // The bound name is a new one: no fact about an outer binding of that name holds of it.
       const outer = facts.filter(fact => rootOf(fact.a) !== e.var && rootOf(fact.b) !== e.var);
       walkClause(e.body, e, [...outer, ...e.varTy?.kind === "nat" ? [{ a: "0", b: `v:${e.var}`, c: 0 }] : []], visit);
+      return;
+    }
+    case "optChain": {
+      // A step is no expression of its own: lsc reads it on the value before it (the object's, when it is there, nullish
+      // or optional) as the field read, element read or call it would be on that value, so each is read as that, of a
+      // value written `?.`, which no fact names. An element read of it is then never shown in range. Its index or
+      // arguments are read as any other expressions.
+      down(e.obj);
+      let value = { kind: "var", name: "?.", ty: e.obj.ty.kind === "nullish" || e.obj.ty.kind === "optional" ? e.obj.ty.inner : e.obj.ty };
+      for (const step of e.chain) {
+        if (step.kind === "field") value = { kind: "field", obj: value, field: step.name, ty: step.ty };
+        else if (step.kind === "index") value = { kind: "index", obj: value, idx: step.idx, ty: step.ty };
+        else value = { kind: "call", fn: value, args: step.args, ty: step.ty, callKind: step.callKind };
+        visit(value, e, facts);
+        for (const inner of step.kind === "index" ? [step.idx] : step.kind === "call" ? step.args : []) down(inner);
+      }
       return;
     }
     default:
