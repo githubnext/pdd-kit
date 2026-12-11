@@ -7,6 +7,7 @@
  */
 import { relative, resolve } from "node:path";
 
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 import { accessorProblemsIn } from "./accessors.ts";
 import { closureProblems } from "./closures.ts";
 import { defaultProblems } from "./defaults.ts";
@@ -40,7 +41,7 @@ export type SoundnessLsc = {
 export async function soundnessProblems(files: readonly string[], root: string, lsc: SoundnessLsc, signal: AbortSignal, options: { importsAccounted?: boolean } = {}): Promise<SoundnessProblem[]> {
   const unit = files.map(file => relative(root, resolve(root, file)));
   const problems: SoundnessProblem[] = [];
-  const at = (file: string, line: number | undefined) => `${file}${line === undefined ? "" : ` line ${line}`}`;
+  const at = (file: string, line: number | undefined) => `${printedPath(file)}${line === undefined ? "" : ` line ${line}`}`;
   for (const file of files) {
     const path = resolve(root, file);
     for (const problem of accessorProblemsIn(path, unit.map(other => resolve(root, other)))) {
@@ -48,7 +49,7 @@ export async function soundnessProblems(files: readonly string[], root: string, 
     }
     for (const problem of await closureProblems(path, signal, { root, unit })) {
       if (problem.contract && options.importsAccounted) continue;
-      if (problem.kind === "unreadable") problems.push({ file, check: "closure", detail: problem.detail, reason: `${file} ${problem.detail}` });
+      if (problem.kind === "unreadable") problems.push({ file, check: "closure", detail: problem.detail, reason: `${printedPath(file)} ${problem.detail}` });
       else problems.push({ file, line: problem.line, check: problem.kind === "closure" ? "closure" : problem.kind === "scope" ? "scope" : "module state", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` });
     }
   }
@@ -56,7 +57,7 @@ export async function soundnessProblems(files: readonly string[], root: string, 
   const reports = new Map<string, LscReport>();
   for (const file of files) {
     const extracted = await lsc.extract(file);
-    if ("problem" in extracted) return [{ file, check: "lsc extract", detail: extracted.problem, reason: `${file}: ${extracted.problem}` }];
+    if ("problem" in extracted) return [{ file, check: "lsc extract", detail: extracted.problem, reason: `${printedPath(file)}: ${extracted.problem}` }];
     const defaults = defaultProblems(extracted.report);
     if (defaults.length) return defaults.map(problem => ({ file, line: problem.line, check: "default", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` }));
     reports.set(file, extracted.report);
@@ -64,8 +65,8 @@ export async function soundnessProblems(files: readonly string[], root: string, 
   for (const file of files) {
     const path = resolve(root, file);
     const generated = await generateLeanWith(lsc.run, path, root);
-    if (generated.refused !== undefined) return [{ file, check: "lsc gen", detail: `lsc gen --backend=lean refuses it: ${generated.refused}`, reason: `lsc gen --backend=lean refuses ${file}: ${generated.refused}` }];
-    if (generated.warnings.length) return [...new Set(generated.warnings)].map(warning => ({ file, check: "lsc gen", detail: `lsc gen --backend=lean warns: ${warning}`, reason: `lsc gen --backend=lean warns about ${file}: ${warning}` }));
+    if (generated.refused !== undefined) return [{ file, check: "lsc gen", detail: `lsc gen --backend=lean refuses it: ${generated.refused}`, reason: `lsc gen --backend=lean refuses ${printedPath(file)}: ${generated.refused}` }];
+    if (generated.warnings.length) return [...new Set(generated.warnings)].map(warning => ({ file, check: "lsc gen", detail: `lsc gen --backend=lean warns: ${warning}`, reason: `lsc gen --backend=lean warns about ${printedPath(file)}: ${warning}` }));
     // A change lsc's Lean doesn't follow and a union read outside the allowlist are refused together, each with its line.
     const found = changeProblems(path, new Map(files.map(other => [resolve(root, other), reports.get(other)!.functions])), new Set(reports.get(file)!.externs.map(entry => entry.qualified)), undefined, root)
       .map(problem => ({ file, ...problem.line === undefined ? {} : { line: problem.line }, check: "change", detail: problem.detail, reason: `${at(file, problem.line)}: ${problem.detail}` }));

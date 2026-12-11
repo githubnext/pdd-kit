@@ -6,7 +6,10 @@
  * runner's temporary folder or home directly, which the hermetic-tests class guard (HT-3) checks.
  *
  * The folder is behind a link because macOS's /var is a link to /private/var: a path a test makes there and the real
- * path a tool reports for it must compare as the same, on every machine, not only on a Mac.
+ * path a tool reports for it must compare as the same, on every machine, not only on a Mac. Like macOS's own
+ * /var/folders/…/T, the folder is a real one reached through the link, not the link itself: .NET on macOS opens TMPDIR
+ * with O_NOFOLLOW for a named mutex, which the dotnet command's first run takes for NuGet's migrations, and fails when
+ * TMPDIR is itself a link.
  */
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -39,7 +42,9 @@ export const personal = {
 // A test file's process inherits the folder its runner made here: its own goes beside that one, not inside, so a path
 // doesn't grow at each level.
 const inherited = tmpdir();
-const runner = basename(inherited) === "link" && basename(dirname(inherited)).startsWith("pdd-kit-tmp-") ? dirname(dirname(inherited)) : inherited;
+const runner = basename(inherited) === "tmp" && basename(dirname(inherited)) === "link" && basename(dirname(dirname(inherited))).startsWith("pdd-kit-tmp-")
+  ? dirname(dirname(dirname(inherited)))
+  : inherited;
 /** Whether `folder`, where it really is, or a folder above that, holds a git checkout's `.git`. */
 const inCheckout = (folder: string): boolean => {
   const checked = (at: string): boolean => existsSync(join(at, ".git")) || (dirname(at) !== at && checked(dirname(at)));
@@ -62,15 +67,16 @@ const outsideCheckouts = (): string => {
 };
 const parent = outsideCheckouts();
 const own = mkdtempSync(join(parent, "pdd-kit-tmp-"));
-const linked = join(own, "link");
 // Private, whatever the umask, as a folder of the user's own work is: code that refuses a folder others can write in runs here.
 mkdirSync(join(own, "real"), { mode: 0o700 });
+mkdirSync(join(own, "real", "tmp"), { mode: 0o700 });
 // A junction on Windows, which needs no privilege to make; elsewhere the type is ignored.
-symlinkSync(join(own, "real"), linked, "junction");
+symlinkSync(join(own, "real"), join(own, "link"), "junction");
+const linked = join(own, "link", "tmp");
 for (const name of windows ? ["TEMP", "TMP"] : ["TMPDIR"]) process.env[name] = linked;
 // Folders made outside this process's temporary folder, removed with it when the process exits.
 const shortFolders: string[] = [];
-process.on("exit", () => {
+const removeFolders = (): void => {
   for (const folder of [own, ...shortFolders]) {
     try {
       rmSync(folder, { recursive: true, force: true });
@@ -78,7 +84,22 @@ process.on("exit", () => {
       // A folder a test left unreadable stays behind, as it would have in the runner's temporary folder.
     }
   }
-});
+};
+process.on("exit", removeFolders);
+// A process a signal stops never runs its exit handlers: Ctrl+C, a test runner that is itself stopped, or a closed
+// terminal would leave the folders. So SIGINT, SIGTERM or SIGHUP removes them first and then stops the process as the
+// signal would have. Where something else also listens for the signal, as the test runner's own process does, that
+// listener decides, and when it ends the process the exit handler removes them. On Windows a signal another process
+// sends ends a process at once, with no handler run.
+if (!windows) {
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
+    process.once(signal, () => {
+      if (process.listenerCount(signal) > 0) return;
+      removeFolders();
+      process.kill(process.pid, signal);
+    });
+  }
+}
 
 // A home of the process's own, so nothing the person keeps in theirs (a git or shell configuration, a sign-in, a cache)
 // reaches a test. rustup's and Elan's homes, and pdd-kit's tools folder, stay the person's, so rustup, Elan and pdd-kit
