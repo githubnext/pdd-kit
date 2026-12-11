@@ -75,7 +75,9 @@ The workflow sets these environment variables:
 
 For `palcs/`, `build.sh` downloads Microsoft's archive of the .NET SDK that `palcsSdkPin` names. It checks the archive
 by its SHA-256 and SHA-512 before it unpacks it, builds pal-csharp with that SDK alone, and records the archive as a
-build input.
+build input. It downloads the .NET runtime with `palcs/fetch.mjs`, which keeps a download only from an https URL whose
+SHA-256, and SHA-512 when one is pinned, are the pinned ones. Which arguments it takes and which digests are wrong are
+`packages/core/src/backends/pinned-download-rules.ts`'s proved rules. A run that fails leaves no file where it writes.
 
 The script does these things:
 
@@ -118,4 +120,4 @@ These scripts support every family:
 | `manifest.mjs` | Writes `SHA256SUMS` and `tools-manifest.json` from the archives. It refuses a set that differs from the inventory. |
 | `zip-read.mjs` | Reads the entries of a zip archive or jar. It reads an archive only when each entry's bytes lie in the file, one after another before the central directory, and the end records' counts and offsets agree. |
 | `unzip.sh` | Installs one archive the way the core does. The build, smoke and suite scripts use it. |
-| `check-fstar-lib.mjs` | Checks an F\* library's modules in dependency order, as its Makefile would. |
+| `check-fstar-lib.mjs` | Checks an F\* library's modules in dependency order, as its Makefile would. Which modules can be checked next, and which files F\* gave no rule for, are `packages/core/src/fstar-lib-rules.ts`'s proved rules. |
