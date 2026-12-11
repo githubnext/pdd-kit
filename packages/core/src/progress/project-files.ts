@@ -5,6 +5,8 @@ import { constants, type BigIntStats } from "node:fs";
 import { lstat, open, readlink, type FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
 
+import { printedPath } from "../workflows/lib/printed-path.ts";
+
 /** What is at a path below the project's root, looked at without following a link. */
 export type Opened =
   | { kind: "missing" | "folder" | "other" }
@@ -26,7 +28,7 @@ export async function openBelow(root: string, path: string): Promise<Opened> {
       if (gone(error)) return undefined;
       throw error;
     });
-    if (found?.isSymbolicLink()) throw new Error(`${path} is reached through the link ${folder}, so it isn't read`);
+    if (found?.isSymbolicLink()) throw new Error(`${printedPath(path)} is reached through the link ${printedPath(folder)}, so it isn't read`);
   }
   let handle: FileHandle;
   try {
@@ -45,7 +47,7 @@ export async function openBelow(root: string, path: string): Promise<Opened> {
       await handle.close();
       return { kind: "link", target: await readlink(path) };
     }
-    if (found.dev !== named.dev || found.ino !== named.ino) throw new Error(`${path} changed while it was opened`);
+    if (found.dev !== named.dev || found.ino !== named.ino) throw new Error(`${printedPath(path)} changed while it was opened`);
     if (!found.isFile()) {
       await handle.close();
       return { kind: found.isDirectory() ? "folder" : "other" };

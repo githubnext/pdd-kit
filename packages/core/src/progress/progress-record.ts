@@ -6,6 +6,7 @@ import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { containedFolder, NativeModuleMissing, type ContainedWrites } from "../backends/contained-writes.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
+import { printedPath } from "../workflows/lib/printed-path.ts";
 import { isPlanStep, isQuickStep, isSetupStep, tryKindOf, type PlanStep, type QuickStep, type SetupStep, type Step } from "./progress-rules.ts";
 import { openBelow } from "./project-files.ts";
 import { planClaimRefusal, quickClaimRefusal, setupClaimRefusal, triesAfter } from "./step-rules.ts";
@@ -119,7 +120,7 @@ export async function readProjectFile(root: string, path: string): Promise<strin
     // never through a link at or below the project's root (see openBelow), so the record still reads.
     const opened = await openBelow(root, path);
     if (opened.kind === "missing") return undefined;
-    if (opened.kind !== "file") throw new Error(`${path} isn't a regular file of its own, so it isn't read`);
+    if (opened.kind !== "file") throw new Error(`${printedPath(path)} isn't a regular file of its own, so it isn't read`);
     try {
       return await opened.handle.readFile("utf8");
     } finally {
@@ -230,7 +231,7 @@ async function openLock(lock: string): Promise<number> {
 async function holdingLock<T>(files: ContainedWrites, root: string, work: () => Promise<T>): Promise<T> {
   const lock = lockFile(root);
   await files.writeNew(lock, "");
-  if (await files.kind(lock) !== "file") throw new Error(`${lock} isn't a regular file, so the record can't be locked`);
+  if (await files.kind(lock) !== "file") throw new Error(`${printedPath(lock)} isn't a regular file, so the record can't be locked`);
   const native = await loadNativeBinding();
   const deadline = Date.now() + 10_000;
   for (;;) {
@@ -242,7 +243,7 @@ async function holdingLock<T>(files: ContainedWrites, root: string, work: () => 
     } finally {
       closeSync(fd);
     }
-    if (Date.now() > deadline) throw new RecordBusy(`another pdd-kit has held ${lock} for 10 seconds, so nothing was recorded: try again once it has finished`);
+    if (Date.now() > deadline) throw new RecordBusy(`another pdd-kit has held ${printedPath(lock)} for 10 seconds, so nothing was recorded: try again once it has finished`);
     await sleep(50);
   }
 }
@@ -255,7 +256,7 @@ async function holdingLock<T>(files: ContainedWrites, root: string, work: () => 
 async function ensureIgnored(files: ContainedWrites, root: string): Promise<void> {
   if (await files.writeNew(ignoreFile(root), "*\n")) return;
   const found = await files.read(ignoreFile(root));
-  if (found === undefined) throw new Error(`${ignoreFile(root)} can't be read, so the state folder may not ignore itself in git`);
+  if (found === undefined) throw new Error(`${printedPath(ignoreFile(root))} can't be read, so the state folder may not ignore itself in git`);
   if (found.text !== "*\n") await files.replace(ignoreFile(root), Buffer.from("*\n"));
 }
 

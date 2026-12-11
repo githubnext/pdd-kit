@@ -112,11 +112,13 @@ test("approval needs the plan at plan.ready, and plan.ready needs a plan that pa
   const missing = await progress(root, "record", "refunds", "plan.ready");
   assert.equal(missing.code, 1);
   assert.match(missing.err, /there is no \.pdd-kit\/plans\/refunds\/plan\.md to approve/);
+  assert.doesNotMatch(missing.err, /\\/, "the plan's path is shown with / on every system");
   await mkdir(join(root, ".pdd-kit", "plans", "refunds"), { recursive: true });
   await writeFile(join(root, ".pdd-kit", "plans", "refunds", "plan.md"), "# Not a plan\n");
   const failing = await progress(root, "record", "refunds", "plan.ready");
   assert.equal(failing.code, 1);
   assert.match(failing.err, /doesn't pass its check .*run pdd-kit tool plan check \.pdd-kit\/plans\/refunds\/plan\.md/);
+  assert.doesNotMatch(failing.err, /\\/, "the plan's path is shown with / on every system");
 });
 
 test("reviewer tries go one at a time, may start over, and stop at five", native, async t => {

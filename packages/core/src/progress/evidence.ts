@@ -1,8 +1,8 @@
-import { join, relative } from "node:path";
+import { join } from "node:path";
 
 import { gateBackends, trustGateState, type GateBackend } from "../backends/trust-kit/file.ts";
 import { checkPlan } from "../plans/plan-check.ts";
-import { pathFrom } from "../workflows/lib/repository-paths.ts";
+import { shownPath } from "../workflows/lib/repository-paths.ts";
 import { planFormalLinks } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
@@ -21,7 +21,7 @@ const firstLine = (text: string) => text.replace(/\r\n?/g, "\n").split("\n").fin
 async function readyRefusal(root: string, slug: string, signal?: AbortSignal): Promise<string | undefined> {
   const folder = planFolder(root, slug);
   const planPath = join(folder, "plan.md");
-  const shown = relative(root, planPath);
+  const shown = shownPath(root, planPath);
   const plan = await readText(root, planPath);
   if (plan === undefined) return `there is no ${shown} to approve: write the plan with create-plan-artifact first`;
   const check = await checkPlan(plan, signal, { tests: { repo: root, planDir: folder } });
@@ -29,7 +29,7 @@ async function readyRefusal(root: string, slug: string, signal?: AbortSignal): P
   if (verdict !== "passes") return `${shown} doesn't pass its check (${verdict === "fails" ? "it has problems to fix" : "some of it couldn't be read"}): run pdd-kit tool plan check ${shown}, fix what it names, then record plan.ready again`;
   const decisions = await readText(root, join(folder, "decisions.md"));
   const status = decisions === undefined ? undefined : firstLine(decisions);
-  if (!/^Status:\s*ready to prove\.?$/i.test(status ?? "")) return `${relative(root, join(folder, "decisions.md"))} doesn't start with "Status: ready to prove", which pdd-plan writes once both reviewers approve and the plan check passes`;
+  if (!/^Status:\s*ready to prove\.?$/i.test(status ?? "")) return `${shownPath(root, join(folder, "decisions.md"))} doesn't start with "Status: ready to prove", which pdd-plan writes once both reviewers approve and the plan check passes`;
   return undefined;
 }
 
@@ -39,7 +39,7 @@ async function readyRefusal(root: string, slug: string, signal?: AbortSignal): P
  */
 async function provedFiles(root: string, slug: string, signal?: AbortSignal): Promise<{ files: string[] } | { refused: string }> {
   const folder = planFolder(root, slug);
-  const shown = pathFrom(root, join(folder, "plan.md"));
+  const shown = shownPath(root, join(folder, "plan.md"));
   const plan = await readText(root, join(folder, "plan.md"));
   if (plan === undefined) return { refused: `pdd-kit can't read ${shown}, whose formal specs link the files the proof is of` };
   const files = await linkedFiles(planFormalLinks(plan), { repo: root, planDir: folder }, signal);
