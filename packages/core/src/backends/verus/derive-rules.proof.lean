@@ -414,6 +414,8 @@ prove_correct unmarkedAt by
         (fun j h1 h2 => ensures_4 j (by omega) h2) starts.size (le_refl _)]
       omega
     simp only [hc]
+  -- The count is countStartsUpTo's, which is at most the number of starts.
+  all_goals try exact ensures_2
   · simp [if_cond]
   · intro _ c hcc
     rw [show c = 0 by omega, Pure.lengthsBefore]; simp
