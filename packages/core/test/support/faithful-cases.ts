@@ -786,8 +786,17 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             lines("export function f(xs: number[], idx: number[]): boolean {", "  //@ requires forall(k: nat, k < idx.length ==> 0 <= idx[k] && idx[k] < xs.length)", "  //@ ensures \\result <==> forall(k: nat, forall(s: nat, k < idx.length && s === idx[k] ==> xs[s] > 0))", "  return true;", "}"),
             // A call of a spec function is a term: one call has one value in a clause.
             lines("//@ pure", "export function dashAt(parts: string[], i: number): number {", "  //@ type i nat", "  //@ type \\result nat", "  //@ decreases parts.length - i", "  if (i >= parts.length) return i;", "  if (parts[i] === \"-\") return i;", "  return dashAt(parts, i + 1);", "}", "export function f(parts: string[]): boolean {", "  //@ ensures \\result <==> (parts.length > dashAt(parts, 0) + 1 && parts[dashAt(parts, 0) + 1] === \"\")", "  return true;", "}"),
+            // An element of an element is read through the path of the element it is in, at a name or a linear index: plan
+            // check's unknown-test rule, and a loop that has read declared[f - 1] (H-1278).
+            lines("//@ pure", "export function isLastPart(name: string, part: string): boolean {", "  return name === part;", "}", "export function isUnknownTest(tags: string[], ran: string[], names: string[], declared: string[][]): boolean {", "  //@ ensures \\result <==> (names.length === 1 && exists(i: nat, i < tags.length && ran.includes(tags[i])) && forall(g: nat, g < declared.length ==> !exists(i: nat, i < declared[g].length && (declared[g][i] === names[0] || isLastPart(declared[g][i], names[0])))))", "  return names.length === 1 && tags.some(t => ran.includes(t)) && !declared.some(row => row.includes(names[0]!));", "}"),
+            lines("export function anyDeclared(declared: string[][], name: string): boolean {", "  //@ type f nat", "  let f = 0;", "  let anywhere = false;", "  while (f < declared.length && !anywhere) {", "    //@ invariant f <= declared.length", "    //@ invariant anywhere ==> f >= 1 && exists(i: nat, i < declared[f - 1].length && declared[f - 1][i] === name)", "    //@ decreases declared.length - f", "    anywhere = declared[f]!.includes(name);", "    f = f + 1;", "  }", "  return anywhere;", "}"),
         ],
         refuses: [
+            // The element read through holds only where the element it is in does: declared[g] with g < 5, not g < declared.length,
+            // a three-level read whose middle element isn't bounded, and an element's length read where the element isn't.
+            lines("export function f(declared: string[][], name: string): boolean {", "  //@ ensures \\result <==> exists(g: nat, g < 5 && exists(i: nat, i < declared[g].length && declared[g][i] === name))", "  return declared.some(row => row.includes(name));", "}"),
+            lines("export function f(a: string[][][]): boolean {", "  //@ ensures \\result <==> forall(g: nat, g < a.length ==> forall(h: nat, h < 3 ==> forall(i: nat, i < a[g][h].length ==> a[g][h][i] !== \"\")))", "  return true;", "}"),
+            lines("export function f(text: string, marks: string[]): boolean {", "  //@ ensures \\result <==> exists(i: nat, i < 9 && marks[i].length <= text.length && text.length - marks[i].length < 2)", "  return true;", "}"),
             // A record's field named length is a number like any other: it bounds no index, and may be negative.
             lines("export interface R {", "  length: number;", "}", "export function f(xs: number[], r: R): boolean {", "  //@ ensures \\result <==> (r.length < xs.length ==> xs[r.length] === 3)", "  return true;", "}"),
             // Lean's default of a string-literal union is its first member, which a comparison with it doesn't tell apart.
@@ -844,8 +853,14 @@ export const clauseCases: Record<string, { admits: string[]; refuses: string[] }
             lines("export interface Span {", "  lo: number; //@ type nat", "  hi: number; //@ type nat", "}", "export function f(s: string, sp: Span): boolean {", "  //@ ensures \\result <==> (sp.hi === sp.lo + 1 && sp.hi - 1 < s.length)", "  return true;", "}"),
             // An element of the result is of the type lsc writes for the result, here an integer, so Lean computes 0 - 1 beside it.
             lines("export function f(xs: number[]): number[] {", "  //@ ensures forall(k: nat, k < \\result.length ==> \\result[k] >= 0 - 1)", "  return xs;", "}"),
+            // An element's length is a length (H-1279): a fact about marks[i].length bounds a subtraction of it, in a
+            // comparison and in a slice's bound, as plan check's endsWithOne writes it.
+            lines("export function f(text: string, marks: string[]): boolean {", "  //@ ensures \\result <==> exists(i: nat, i < marks.length && marks[i].length <= text.length && text.length - marks[i].length < 2)", "  return marks.some(m => m.length <= text.length && text.length - m.length < 2);", "}"),
+            lines("export function endsWithOne(text: string, marks: string[]): boolean {", "  //@ ensures \\result <==> exists(i: nat, i < marks.length && marks[i].length <= text.length && text.slice(text.length - marks[i].length, text.length) === marks[i])", "  return marks.some(m => m.length <= text.length && text.slice(text.length - m.length, text.length) === m);", "}"),
         ],
         refuses: [
+            // A fact about one element's length says nothing of another's.
+            lines("export function f(text: string, marks: string[]): boolean {", "  //@ ensures \\result <==> exists(i: nat, i < marks.length && exists(j: nat, j < marks.length && marks[j].length <= text.length && text.length - marks[i].length < 2))", "  return true;", "}"),
             lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length - 3 < 0", "  return s.length < 3;", "}"),
             // A const lsc writes with no type takes its value's: a length is a natural number in Lean, whatever lsc's IR says.
             lines("export function f(s: string): boolean {", "  const n = s.length;", "  //@ assert n - 3 >= 0", "  return true;", "}"),
@@ -993,6 +1008,23 @@ export const clauseFamily = {
         "  }",
         "  return out;",
         "}",
+        // Reads of an element of an element, through the element they are in, and an element's length as a length (H-1278, H-1279).
+        "export function declaredAnywhere(declared: string[][], name: string): boolean {",
+        "  //@ ensures \\result <==> exists(g: nat, g < declared.length && exists(i: nat, i < declared[g].length && declared[g][i] === name))",
+        "  return declared.some(row => row.includes(name));",
+        "}",
+        "export function allFilled(a: string[][][]): boolean {",
+        "  //@ ensures \\result <==> forall(g: nat, g < a.length ==> forall(h: nat, h < a[g].length ==> forall(i: nat, i < a[g][h].length ==> a[g][h][i] !== \"\")))",
+        "  return a.every(x => x.every(y => y.every(z => z !== \"\")));",
+        "}",
+        "export function withinOne(text: string, marks: string[]): boolean {",
+        "  //@ ensures \\result <==> exists(i: nat, i < marks.length && marks[i].length <= text.length && text.length - marks[i].length < 2)",
+        "  return marks.some(m => m.length <= text.length && text.length - m.length < 2);",
+        "}",
+        "export function endsWithOne(text: string, marks: string[]): boolean {",
+        "  //@ ensures \\result <==> exists(i: nat, i < marks.length && marks[i].length <= text.length && text.slice(text.length - marks[i].length, text.length) === marks[i])",
+        "  return marks.some(m => m.length <= text.length && text.slice(text.length - m.length, text.length) === m);",
+        "}",
         "export function head(xs: number[]): number {",
         "  //@ ensures \\result === xs[0]",
         "  if (xs.length > 0) return xs[0]!;",
@@ -1029,6 +1061,12 @@ export const clauseFamily = {
         ...([["*)", 0], ["a*)", 1], ["ab", 0], ["(* x *)", 5], ["", 0], ["*)", 1]] as [string, number][]).map(([text, start]) => ({ fn: "closeAt", ensures: 1, args: [text, start], node: (r: unknown) => r === text.length || (start + 2 <= (r as number) && (r as number) - 2 >= start && text.slice((r as number) - 2, r as number) === "*)") })),
         ...["", "a", "ab", "});", "abcdef"].flatMap(text => [0, 1, 2, 3, 4, 5, 6].map(w => ({ fn: "sliceBack", ensures: 1, args: [text, w], node: (r: unknown) => r === text.slice(w - 3, w) }))),
         ...[[], [false], [true], [false, true, false], [true, false, true], [false, false]].map(xs => ({ fn: "lastSeen", ensures: 2, args: [xs], node: (r: unknown) => (r as number[]).every((v, k) => v >= 0 - 1 && v <= k) })),
+        ...([[[], "x"], [[[]], "x"], [[["a"], []], "a"], [[[], ["", "x"]], ""], [[["x"], ["y"]], "z"], [[[], []], ""]] as [string[][], string][]).map(([declared, name]) => ({ fn: "declaredAnywhere", ensures: 1, args: [declared, name], node: (r: unknown) => r === declared.some(row => row.includes(name)) })),
+        ...([[], [[]], [[[]]], [[["a"], []], [["b", "c"]]], [[["a", ""]]], [[[], [""]], [["x"]]]] as string[][][][]).map(a => ({ fn: "allFilled", ensures: 1, args: [a], node: (r: unknown) => r === a.every(x => x.every(y => y.every(z => z !== ""))) })),
+        ...([["", []], ["", [""]], ["abc", ["ab", ""]], ["abc", ["abcd"]], ["c", ["", "c"]], ["ab", ["a"]], ["abc", ["a"]]] as [string, string[]][]).flatMap(([text, marks]) => [
+            { fn: "withinOne", ensures: 1, args: [text, marks], node: (r: unknown) => r === marks.some(m => m.length <= text.length && text.length - m.length < 2) },
+            { fn: "endsWithOne", ensures: 1, args: [text, marks], node: (r: unknown) => r === marks.some(m => m.length <= text.length && text.slice(text.length - m.length, text.length) === m) },
+        ]),
     ] as { fn: string; ensures: number; args: Value[]; node: (result: unknown) => boolean }[],
     /** The clause outside the subset, on an input where Lean's reading and Node's differ. */
     divergent: { fn: "head", ensures: 1, args: [[]] as Value[], node: (r: unknown) => r === ([] as number[])[0] },
