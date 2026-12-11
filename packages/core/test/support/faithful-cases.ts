@@ -116,8 +116,17 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         ],
     },
     "assignment": {
-        admits: [lines("export function f(x: number): number {", "  let a = x;", "  a = a + 1;", "  a++;", "  return a;", "}")],
+        admits: [
+            // `while (b)` with b given its value E just before the loop and again last in the body knows what E says.
+            lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"),
+            lines("export function f(x: number): number {", "  let a = x;", "  a = a + 1;", "  a++;", "  return a;", "}")],
         refuses: [
+            // A continue skips the last assignment, so the head can see a stale b.
+            [lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    if (e === 0) continue;", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"), "assignment"],
+            // The last assignment gives b another value than the one before the loop.
+            [lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    trailing = e >= from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"), "assignment"],
+            // A write of E's name in the body comes before the read.
+            [lines("function isSpace(c: string): boolean {", "  return c === \" \";", "}", "export function f(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}"), "assignment"],
             [lines("//@ type nat", "type Index = number;", "export function f(x: number): number {", "  //@ type at Index", "  let at: Index = 0;", "  at = x;", "  return at;", "}"), "assignment"],
             [lines("export function f(x: number): number {", "  x = x + 1;", "  return x;", "}"), "assignment"],
             // A let of a `//@ type nat` alias is a natural number in lsc's Lean.
@@ -163,8 +172,22 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         refuses: [[lines("export function f(p: boolean): string {", "  return `${p}`;", "}"), "template"]],
     },
     "arithmetic": {
-        admits: [lines("export function f(x: number, y: number, s: string): string {", "  return s + (x * y - 3) + (x % 4);", "}")],
+        admits: [
+            lines("export function f(x: number, y: number, s: string): string {", "  return s + (x * y - 3) + (x % 4);", "}"),
+            // `e - 0` is `e` in Lean, whether lsc types `e` as a Nat or an Int, and in Node.
+            lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 0;", "  const q = order[1]! - (0);", "  return p + q;", "}"),
+        ],
         refuses: [
+            // The rule admits only `0` as written: not 1, not a name that holds 0, not 0 - e, not -0, and not another spelling of
+            // 0 such as 0.0 or 1e-400.
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 1;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const z = 0;", "  const p = order[0]! - z;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = 0 - order[0]!;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - -0;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 0.0;", "  return p;", "}"), "arithmetic"],
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  if (order.length < 2) return 0;", "  const p = order[0]! - 1e-400;", "  return p;", "}"), "arithmetic"],
+            // The element `e - 0` subtracts from is still read only where it is shown to be there.
+            [lines("function keyOrder(): number[] {", "  return [2, 0, 1];", "}", "export function f(): number {", "  const order = keyOrder();", "  const p = order[0]! - 0;", "  return p;", "}"), "element-read"],
             // A //@ type line naming a //@ type nat alias makes the name a natural number, as the alias does.
             [lines("//@ type nat", "type Index = number;", "export function g(s: string): Index {", "  //@ type \\result Index", "  return s.length;", "}", "export function f(s: string): number {", "  const d = g(s) - 5;", "  return d;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Index = number;", "export function f(): Index {", "  //@ type \\result Index", "  return 0 - 1;", "}"), "arithmetic"],
@@ -906,6 +929,9 @@ export const families: Record<string, Family> = {
             "export function sumDown(xs: number[]): number {", "  //@ type j nat", "  if (xs.length === 0) return 0;", "  let s = 0;", "  let j = xs.length - 1;", "  while (j > 0) {", "    //@ decreases j", "    s = s + xs[j]!;", "    j = j - 1;", "  }", "  return s;", "}",
             // `if (b)` just after `b = E`.
             "export function firstFilled(lines: string[], start: number): number {", "  //@ type start nat", "  //@ type k nat", "  let k = start;", "  let more = k < lines.length;", "  if (more) more = lines[k]! === \"\";", "  while (more) {", "    //@ decreases lines.length - k", "    k = k + 1;", "    more = k < lines.length;", "    if (more) more = lines[k]! === \"\";", "  }", "  return k;", "}",
+            // `while (b)` with b given its value just before the loop and again last in the body.
+            "function isSpace(c: string): boolean {", "  return c === \" \";", "}",
+            "export function trimEnd(s: string, from: number, end: number): number {", "  //@ type from nat", "  //@ type end nat", "  //@ type e nat", "  let e = end;", "  let trailing = e > from && isSpace(s.slice(e - 1, e));", "  while (trailing) {", "    //@ decreases e", "    e = e - 1;", "    trailing = e > from && isSpace(s.slice(e - 1, e));", "  }", "  return e;", "}",
             // A name a //@ type nat alias types.
             "//@ type nat", "type Offset = number;",
             "export function lineEndAt(units: string[], at: Offset): number {", "  let end: Offset = at;", "  while (end < units.length && units[end] !== \"x\") {", "    //@ decreases units.length - end", "    end = end + 1;", "  }", "  return end;", "}",
@@ -920,6 +946,7 @@ export const families: Record<string, Family> = {
             ["occursAt", [["a", "b", "c"], ["b", "c"], 1, 0]], ["occursAt", [["a", "b", "c"], ["b", "c"], 1, 1]], ["occursAt", [["a", "b", "c"], ["b", "c"], 2, 1]], ["occursAt", [[], ["a"], 0, 0]], ["occursAt", [["a"], [], 0, 0]], ["occursAt", [["a", "b"], ["a", "b"], 0, 3]],
             ["startsWord", [["a", "b"], ["b"], 1]], ["startsWord", [["b", "b"], ["b"], 1]], ["startsWord", [["a"], [], 0]], ["startsWord", [["a", "b"], ["a", "b", "c"], 0]], ["startsWord", [["x", "a"], ["a"], 1]], ["startsWord", [["a", "b"], ["b"], 0]],
             ["firstFilled", [["", "", "a"], 0]], ["firstFilled", [["a"], 0]], ["firstFilled", [[], 0]], ["firstFilled", [["", ""], 1]], ["firstFilled", [["", "b"], 5]],
+            ["trimEnd", ["", 0, 0]], ["trimEnd", ["   ", 0, 3]], ["trimEnd", ["   ", 1, 3]], ["trimEnd", ["ab  ", 0, 4]], ["trimEnd", ["ab  ", 3, 4]], ["trimEnd", [" a ", 0, 3]], ["trimEnd", ["x", 0, 1]], ["trimEnd", ["  ", 0, 1]], ["trimEnd", ["abc", 0, 3]], ["trimEnd", [" ", 0, 1]],
             ["lineEndAt", [["a", "x"], 0]], ["lineEndAt", [["a", "b"], 1]], ["lineEndAt", [[], 0]], ["lineEndAt", [["x"], 0]], ["lineEndAt", [["a", "b", "x"], 2]], ["lineEndAt", [["a"], 3]],
         ] as Call[]),
     },
@@ -967,10 +994,29 @@ export const families: Record<string, Family> = {
         ),
         calls: texts.map(s => ["spotLen", [s]] as Call).concat([["spotLen", ["abcdef"]], ["spotLen", ["é☃"]], ["spotLen", ["    "]], ["spotLen", ["x"]], ["spotLen", ["--x--"]], ["spotLen", ["\\"]], ["spotLen", ["\""]]]),
     },
+    // `e - 0` on a //@ type nat name, on an integer, negative ones among them, and on the elements of an array a call
+    // returns, integers and natural numbers: e itself, in Lean as in Node.
+    "zero-subtractions": {
+        source: lines(
+            "//@ type nat", "type Offset = number;",
+            "function keyOrder(n: number): number[] {", "  return [n, 0 - n, 2];", "}",
+            "function offsets(n: Offset): Offset[] {", "  return [n, n + 1];", "}",
+            "export function natLess(n: Offset): number {", "  return n - 0;", "}",
+            "export function intLess(x: number): number {", "  return x - 0;", "}",
+            "export function firstTwo(n: number): number {", "  const order = keyOrder(n);", "  if (order.length < 2) return 0;", "  const p = order[0]! - 0;", "  const q = order[1]! - (0);", "  return p * 10 + q;", "}",
+            "export function natFirst(n: Offset): number {", "  const os = offsets(n);", "  if (os.length < 1) return -1;", "  return os[0]! - 0;", "}",
+        ),
+        calls: [
+            ...[0, 1, 5, 123].map(n => ["natLess", [n]] as Call),
+            ...[-7, -1, 0, 1, 7, 9007199254740991].map(x => ["intLess", [x]] as Call),
+            ...[-4, -1, 0, 3, 9, 40].map(n => ["firstTwo", [n]] as Call),
+            ...[0, 2, 8, 1000].map(n => ["natFirst", [n]] as Call),
+        ],
+    },
 };
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
-export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots"];
+export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "literal-spellings", "records", "arrays", "maps", "trunc", "elements", "optionals", "collections", "imports", "spots", "zero-subtractions"];
 
 // ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
