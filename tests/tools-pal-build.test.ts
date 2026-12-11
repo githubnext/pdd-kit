@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { llvmInstall } from "../packages/core/src/backends/pulse-c/index.ts";
-import { palLlvmDarwinX64, palLlvmMajor } from "../packages/core/src/backends/pulse-c/llvm.ts";
+import { palLlvmMajor } from "../packages/core/src/backends/pulse-c/llvm.ts";
+import { palLlvmDarwinX64 } from "../packages/core/src/backends/pulse-c/pal.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 // The tool set's PAL build installs LLVM on Linux as root. It must do that only through the pulse-c backend's own
