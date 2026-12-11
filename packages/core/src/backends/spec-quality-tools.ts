@@ -180,9 +180,27 @@ async function keptFolder(folder: string): Promise<string> {
     return folder;
 }
 
+/**
+ * Runs `remove`, the removal of a folder a check just used, until it succeeds. On Windows a folder can't go while a
+ * handle on it is open, as one a check just ended may hold for a moment more: the whole removal is tried again up to 6
+ * times, 100 ms, then 200 ms, … 600 ms apart, 2.1 s in all however deep the busy entry, before mutate stops. Node's own
+ * retries are per entry, and a parent's restart them under it, so they aren't used.
+ */
+async function retryRemoval(remove: () => Promise<void>): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await remove();
+        } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (attempt > 6 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) throw error;
+            await new Promise(resolve => setTimeout(resolve, attempt * 100));
+        }
+    }
+}
+
 /** A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. */
 async function freshTree(snapshot: string, tree: string): Promise<void> {
-    await rm(tree, { recursive: true, force: true });
+    await retryRemoval(() => rm(tree, { recursive: true, force: true }));
     await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
     await ownFolder(tree);
 }
@@ -749,7 +767,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             }
             if (projectRepository !== undefined) {
                 const folder = folderOf("git", worker);
-                await rm(folder, { recursive: true, force: true });
+                await retryRemoval(() => rm(folder, { recursive: true, force: true }));
                 await cp(projectRepository, folder, { recursive: true });
                 await writeFile(join(tree, ".git"), `gitdir: ${folder.split(sep).join("/")}\n`);
             }
@@ -844,7 +862,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
          */
         const workerEnv = async (worker: number, mutant: string, command: OwnCheck | undefined) => {
             const temporary = folderOf("tmp", worker);
-            await rm(temporary, { recursive: true, force: true });
+            await retryRemoval(() => rm(temporary, { recursive: true, force: true }));
             await mkdir(temporary, { recursive: true });
             const builds = `cargo-${worker}${generation.get(worker) ? `-${generation.get(worker)}` : ""}-${sha256(JSON.stringify(command === undefined ? ["given", within, given] : ["own", command.line])).slice(0, 12)}`;
             return { ...process.env, TMPDIR: temporary, TEMP: temporary, TMP: temporary, CARGO_TARGET_DIR: await keptFolder(join(scratch, builds)), PDD_KIT_MUTANT: mutant };
@@ -1094,7 +1112,7 @@ const differentialHelp = (backend: string): ToolHelp => {
         summary: differentialSummary,
         usage: `pdd-kit tool ${backend} differential <harness> --out <report.json> [options]`,
         details: [
-            "Reads manifest.json from <harness>. Pairwise harnesses run generate (PDD_CASES inputs for PDD_SEED), feed edge_cases and generated JSON lines to run_original and run_model (or run_extracted), and compare every output. Replay harnesses run replay over PDD_CASES traces and read a final JSON summary line. An optional coverage command reports real-code line coverage (0 to 100).",
+            "Reads manifest.json from <harness>. Pairwise harnesses run generate (PDD_CASES inputs for PDD_SEED), feed edge_cases and generated JSON lines to run_original and run_model (or run_extracted), and compare every output. Replay harnesses run replay over PDD_CASES traces and read a final JSON summary line, which counts as a replay only when its replayed equals cases plus edge_cases. An optional coverage command reports real-code line coverage (0 to 100).",
         ],
         arguments: [
             { term: "<harness>", description: "Path to the unit's crosscheck directory (containing manifest.json) or directly to its manifest.json." },
@@ -1196,15 +1214,19 @@ const differential: BackendTool = {
             const replayed = await run(manifest.replay!, "", "replay");
             const last = lines(replayed.stdout).at(-1);
             try {
-                const summary = JSON.parse(last ?? "") as { cases?: unknown; edge_cases?: unknown; disagreements?: unknown; examples?: unknown };
+                const summary = JSON.parse(last ?? "") as { cases?: unknown; edge_cases?: unknown; disagreements?: unknown; replayed?: unknown; examples?: unknown };
                 const whole = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
                 caseCount = whole(summary.cases) ? summary.cases : 0;
                 edgeCount = whole(summary.edge_cases) ? summary.edge_cases : 0;
                 disagreements = whole(summary.disagreements) ? summary.disagreements : 0;
                 if (!whole(summary.cases) || !whole(summary.disagreements) || (summary.edge_cases !== undefined && !whole(summary.edge_cases))) errors.push("replay's last line names no whole, non-negative cases, edge_cases and disagreements");
+                // A replay is evidence only over the traces TLC judged, so the summary must say it judged every one.
+                else if (!whole(summary.replayed) || summary.replayed !== caseCount + edgeCount) {
+                    errors.push(`replay's last line says TLC judged ${whole(summary.replayed) ? summary.replayed : "no number of"} traces, not all ${caseCount + edgeCount} (cases plus edge_cases): name them as "replayed"`);
+                }
                 if (Array.isArray(summary.examples)) for (const example of summary.examples.slice(0, 5)) examples.push({ input: JSON.stringify(example), original: "", model: "" });
             } catch {
-                errors.push("replay's last line isn't the JSON summary {\"cases\",\"edge_cases\",\"disagreements\"}");
+                errors.push("replay's last line isn't the JSON summary {\"cases\",\"edge_cases\",\"disagreements\",\"replayed\"}");
             }
         }
         let coverage: number | null = null;

@@ -1,18 +1,17 @@
-import { temporary } from "./support/hermetic.ts";
+import { personal, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { link, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, dirname, join, posix, relative } from "node:path";
 import { test } from "node:test";
 
 import { containedFolder } from "../src/backends/contained-writes.ts";
 import type { Resolution } from "../src/backends/types.ts";
 import { verusRust } from "../src/backends/verus/release.ts";
-import { applyMutant, codeMask, mutantLanguage, mutantsOf, sampleMutants, sourceTokens } from "../src/workflows/lib/mutants.ts";
+import { applyMutant, codeMask, mutantLanguage, mutantsOf, sampleMutants, sourceTokens, type MutantLanguage } from "../src/workflows/lib/mutants.ts";
 import {
     judgeSpecQuality, mutationScore, requiredRuns, settleSpecQuality, specQualityThresholds,
     type ContainedFiles, type JudgeInput, type MutationReport, type UnitRuns,
@@ -34,6 +33,139 @@ test("mutants edit only code: never a comment, a string, a Rust generic, an arro
     assert.deepEqual(edits("Inv == x <= 3 \\* x < 9\n(* x = 1 *)\n", "tla"), ["relational:<=-><", "constant:3->4", "constant:3->2"]);
     assert.deepEqual(edits("def inc (x : Int) : Int := x + 1 -- x - 1\n/- x * 2 -/\n", "lean"), ["arithmetic:+->-", "constant:1->2", "constant:1->0"]);
     assert.deepEqual(edits('def f(x):\n    """x - 1"""\n    return not x > 0  # x < 2\n', "python"), ["negation:not ->", "relational:>->>=", "constant:0->1"]);
+});
+
+// JavaScript (.js, .mjs, .cjs) reads a single-quoted string as TypeScript does: nothing in one is mutated, and a `"` or
+// `/*` inside one hides nothing after it. Where `'` is a character literal's, as in C++, Go, Java and Dafny, a primed name or a digit separator
+// stays code.
+test("a JavaScript file's single-quoted strings are strings: nothing in one is mutated, and nothing after one is hidden", () => {
+    for (const file of ["a.js", "a.mjs", "a.cjs"]) assert.equal(mutantLanguage(file), "javascript", file);
+    // JSX text isn't JavaScript: an apostrophe in it would open a string and hide the code after it. A .tsx file keeps the
+    // C-like reading, and .jsx has no mutant language.
+    assert.equal(mutantLanguage("a.tsx"), "c-like");
+    assert.equal(mutantLanguage("a.jsx"), undefined);
+    assert.deepEqual(mutantsOf("export const View = (x: number) => <p>don't {x || 0}</p>;\n", mutantLanguage("a.tsx")!).filter(mutant => mutant.operator === "logical").length, 1, "the || after JSX text's apostrophe is code");
+    const logicalLines = (text: string, language: MutantLanguage) => mutantsOf(text, language).filter(mutant => mutant.operator === "logical").map(mutant => mutant.line);
+    assert.deepEqual(logicalLines("const x = 'a \"b\" || c';\nconst y = p || q;\n", "javascript"), [2], "the || inside the string is never mutated");
+    assert.deepEqual(logicalLines("const s = 'case \"$v\" in /*) ;; esac';\nconst y = p || q;\n", "javascript"), [2], "the /* inside the string hides nothing after it");
+    for (const [text, file] of [["var x' := x + 1;\n", "a.dfy"], ["int n = 1'000 + k;\n", "a.cpp"]] as const) {
+        assert.deepEqual(mutantsOf(text, mutantLanguage(file)!).filter(mutant => mutant.operator === "arithmetic").map(mutant => mutant.line), [1], `${file}: the + after a ' is code`);
+    }
+});
+
+// A regular expression is read as JavaScript reads it: a `/` after no operand opens one, which runs to its own unescaped
+// `/` outside a character class, so a quote in it is no string and hides nothing after it, and a `/` after an operand
+// divides.
+test("in TypeScript and JavaScript a regular expression's quote opens no string, and a division is code", () => {
+    const logical = (text: string, language: MutantLanguage) => mutantsOf(text, language).filter(mutant => mutant.operator === "logical").map(mutant => mutant.line);
+    for (const language of ["typescript", "javascript"] as const) {
+        assert.deepEqual(logical("function f(value) {\n  return /^'/.test(value) || fallback;\n}\n", language), [2], `${language}: the || after a regex holding a quote is code`);
+        assert.deepEqual(logical("const t = typeof /'/ === 'object' || a;\n", language), [1], `${language}: a regex after typeof`);
+        assert.deepEqual(logical("const r = /[/']/.test(s) || b;\n", language), [1], `${language}: a / inside a character class doesn't close the regex`);
+        assert.deepEqual(logical("const q = a / b || c / d;\nconst w = x || y;\n", language), [1, 2], `${language}: a / after an operand divides`);
+        // Read as a regex, `/ b + c /` would hide the `+`; two divisions leave it code.
+        assert.ok(mutantsOf("const q = a / b + c / d;\n", language).some(mutant => mutant.operator === "arithmetic"), `${language}: the + between two divisions is code`);
+    }
+});
+
+// Whether a `/` opens a regular expression depends on the syntax before it, not only its last character: a `)` that ends
+// an if, while, for or with statement's head is followed by a statement, which may start with a regex, while any other
+// `)` ends an operand; a postfix `++` or `--` ends an operand too. A name, including a keyword read as a property's name
+// or one written in other scripts, is an operand.
+test("in TypeScript and JavaScript a / after a statement's head opens a regex, and one after a postfix ++, a call or a name divides", () => {
+    const logical = (text: string, language: MutantLanguage) => mutantsOf(text, language).filter(mutant => mutant.operator === "logical").map(mutant => mutant.line);
+    for (const language of ["typescript", "javascript"] as const) {
+        assert.deepEqual(logical("if (ok) /'/.test(s) || fallback();\n", language), [1], `${language}: a regex after an if statement's head`);
+        assert.deepEqual(logical("while (f(a)) /'/.test(s) || g();\n", language), [1], `${language}: a while head holding a call`);
+        assert.deepEqual(logical("for await (const x of xs) /'/.test(x) || h();\n", language), [1], `${language}: a for await head`);
+        for (const operand of ["(a)", "i++", "i--", "o.return", "café"]) {
+            assert.ok(mutantsOf(`const q = ${operand} / 2 * c / 3;\n`, language).some(mutant => mutant.operator === "arithmetic" && mutant.original === "*"), `${language}: the * after ${operand} / 2 is code`);
+        }
+        assert.deepEqual(logical("f(/\\\n|| a, b / c);\n", language), [2], `${language}: a regex's escape doesn't carry it over its line's end`);
+    }
+});
+
+// The tokens before a `/` decide it, so a comment between two of them changes nothing: a keyword after a `.` and a comment
+// is still a property's name, a `++` after an operand and a comment is still postfix, and `for` and a comment before
+// `await` still make a for await head. A line break, in a comment too, makes a `++` prefix, as JavaScript reads it.
+test("in TypeScript and JavaScript a comment between two tokens changes nothing about a /", () => {
+    const logical = (text: string, language: MutantLanguage) => mutantsOf(text, language).filter(mutant => mutant.operator === "logical").map(mutant => mutant.line);
+    for (const language of ["typescript", "javascript"] as const) {
+        for (const operand of ["o./* c */return", "o. // c\nreturn", "i /* c */ ++"]) {
+            assert.ok(mutantsOf(`const q = ${operand} / 2 * c / 3;\n`, language).some(mutant => mutant.operator === "arithmetic" && mutant.original === "*"), `${language}: the * after ${operand} / 2 is code`);
+        }
+        assert.deepEqual(logical("for /* c */ await (const x of xs) /'/.test(x) || h();\n", language), [1], `${language}: a for await head with a comment in it`);
+        assert.deepEqual(logical("i /*\n*/ ++/'/.test(s) || b;\n", language), [2], `${language}: a ++ after a comment holding a line break is prefix`);
+    }
+});
+
+// A `}` that ends an object literal ends an operand, so a `/` after it divides; one that ends a block is followed by a
+// statement, which may start with a regex. A `{` opens an object literal where an expression goes, a conditional's `:`
+// too, but not after a label's or a case's `:`, nor after a return that a line break ends.
+test("in TypeScript and JavaScript a / after an object literal divides, and one after a block opens a regex", () => {
+    const logical = (text: string, language: MutantLanguage) => mutantsOf(text, language).filter(mutant => mutant.operator === "logical").map(mutant => mutant.line);
+    for (const language of ["typescript", "javascript"] as const) {
+        for (const text of ["const q = {a: 1} / 2 * c / 3;\n", "const o = {a: {b: 1} / 2 * c / 3};\n", "f(x, {a} / 2 * c / 3);\n", "const o = p?.q ? x : {a: 1} / 2 * c / 3;\n"]) {
+            assert.ok(mutantsOf(text, language).some(mutant => mutant.operator === "arithmetic" && mutant.original === "*"), `${language}: the * in ${JSON.stringify(text)} is code`);
+        }
+        for (const text of ["if (x) {}\n/'/.test(s) || b;\n", "const f = () => {}\n/'/.test(s) || b;\n", "switch (x) { case 1: {} /'/.test(s) || b; }\n", "function f(s, b) {\n  return\n  {}\n/'/.test(s) || b;\n}\n"]) {
+            const line = text.startsWith("switch") ? 1 : text.startsWith("function") ? 4 : 2;
+            assert.deepEqual(logical(text, language), [line], `${language}: the || after a regex after a block in ${JSON.stringify(text)} is code`);
+        }
+    }
+});
+
+// A LemmaScript //@ line is spec, which no token of the code before or after it reads: a regex after one is a regex, and
+// a keyword after a `.` and one is still a property's name. A `.` right after a number's digits is its decimal point.
+test("in TypeScript a //@ line between two tokens changes nothing about a /, and a / after a number's decimal point divides", () => {
+    const edits = (text: string) => mutantsOf(text, "typescript").map(mutant => `${mutant.line}:${mutant.operator}:${mutant.original}`);
+    assert.ok(edits("export function f(s: string, b: boolean): boolean {\n  //@ requires s.length > 0\n  /'/.test(s) || b;\n  return b;\n}\n").includes("3:logical:||"), "the || after a regex that follows a //@ line is code");
+    assert.ok(edits("const q = o.\n//@ assert c > 0\nreturn / 2 * c / 3;\n").includes("3:arithmetic:*"), "a keyword after a . and a //@ line is a property's name");
+    for (const language of ["typescript", "javascript"] as const) {
+        assert.ok(mutantsOf("const q = 1. / 2 * c / 3;\n", language).some(mutant => mutant.operator === "arithmetic" && mutant.original === "*"), `${language}: the * after 1. / 2 is code`);
+    }
+});
+
+// A template literal's `${…}` holds code, as TypeScript and JavaScript read it: the template's text and its `${` and `}`
+// are string, and what lies between them is code. A `{`…`}`, a string, a comment or a regex inside one doesn't end it,
+// and a template nested in one has its own text and `${…}`. Other C-like languages' backtick strings, such as Go's raw
+// strings, have no `${…}`.
+test("in TypeScript and JavaScript a template literal's ${…} is code, and its text is not", () => {
+    const logical = (text: string, language: MutantLanguage) => mutantsOf(text, language).filter(mutant => mutant.operator === "logical").map(mutant => mutant.start);
+    const at = (text: string, ...marks: string[]) => marks.map(mark => text.indexOf(mark) + mark.search(/&&|\|\|/));
+    for (const language of ["typescript", "javascript"] as const) {
+        const plain = "const s = `x ${a || b}`;\n";
+        assert.deepEqual(logical(plain, language), at(plain, "a ||"), `${language}: the || in a \${…} is code`);
+        const text = "const s = `a || b ${c}`;\nconst t = p && q;\n";
+        assert.deepEqual(logical(text, language), at(text, "p &&"), `${language}: the || in a template's text is not code`);
+        const braces = "const s = `${f({ k: a }) || b} ${c && d} e || f`;\n";
+        assert.deepEqual(logical(braces, language), at(braces, ") ||", "c &&"), `${language}: an object's } doesn't end the \${…}`);
+        const nested = "const s = `a ${b ? `c ${d || e} f && g` : h && i} j || k`;\n";
+        assert.deepEqual(logical(nested, language), at(nested, "d ||", "h &&"), `${language}: a nested template has its own text and \${…}`);
+        const quoted = "const s = `${'}' || a} ${x /* } */ && y}`;\n";
+        assert.deepEqual(logical(quoted, language), at(quoted, "' ||", "/ &&"), `${language}: a } in a string or a comment doesn't end the \${…}`);
+        for (const regex of ["const s = `${/}/.test(a) || b}`;\n", "const s = `${ /* c */ /}/.test(a) || b}`;\n", "const s = tag`${/}/.test(a) || b}`;\n"]) {
+            assert.deepEqual(logical(regex, language), at(regex, ") ||"), `${language}: a / right after \${ opens a regex: ${regex}`);
+        }
+        for (const division of ["const q = `x` / 2 * c / 3;\n", "const q = `x` /* c */ / 2 * c / 3;\n", "const q = `${x}` / 2 * c / 3;\n", "const q = `${ {a: 1} / 2 * c / 3 }`;\n"]) {
+            assert.ok(mutantsOf(division, language).some(mutant => mutant.operator === "arithmetic" && mutant.original === "*"), `${language}: a / after a template divides: ${division}`);
+        }
+        assert.deepEqual(logical("const s = `\\${a || b}`;\n", language), [], `${language}: an escaped \$ opens no \${…}`);
+    }
+    assert.deepEqual(logical("s := `${a || b}`\n", "c-like"), [], "a Go raw string has no ${…}");
+});
+
+test("a + beside a string literal joins strings, so no mutant turns it into a -, which neither TypeScript nor Lean's String reads", () => {
+    const typescript = '//@ ensures \\result === "run " + zip + " -d " + into\nexport function line(zip: string, into: string): string {\n  return "run " + zip + " -d " + into;\n}\n';
+    assert.deepEqual(edits(typescript, mutantLanguage("unzip-rules.ts")!), ["relational:===->!=="]);
+    assert.deepEqual(edits("const s = 'a' + x + `b${y}` + z;\n", mutantLanguage("s.ts")!), []);
+    assert.deepEqual(edits("const s = 'a' + x;\n", mutantLanguage("s.mjs")!), [], "JavaScript's single quotes delimit strings too");
+    assert.deepEqual(edits("var y := x' + 1;\n", mutantLanguage("a.dfy")!), ["arithmetic:+->-", "constant:1->2", "constant:1->0"], "a primed name's ' is no quote");
+    assert.deepEqual(edits('const n = "ab".length + 1 + x + "cd".length;\n', mutantLanguage("n.ts")!), [
+        "arithmetic:+->-", "constant:1->2", "constant:1->0", "arithmetic:+->-", "arithmetic:+->-",
+    ], "a + whose operands are a string's length adds numbers");
+    assert.deepEqual(edits('string s = "a" + x; int n = x + 1;\n', mutantLanguage("S.cs")!), ["arithmetic:+->-", "constant:1->2", "constant:1->0"]);
+    assert.deepEqual(edits('out += "x"; n += 1;\n', mutantLanguage("o.ts")!), ["increment:+=->-=", "constant:1->2", "constant:1->0"], "so is a += of a string");
 });
 
 test("a spec written where a comment or a string would be is mutated too: LemmaScript's //@ lines and pal-csharp's spec attributes", () => {
@@ -104,15 +236,19 @@ test("in a C file, PAL's annotation macros are its spec: a spec run mutates only
     assert.deepEqual([spec.length, code.length], [30, 7]);
 });
 
-test("in a Rust file, Verus's spec is its clauses, spec and proof functions, proof blocks and ghost code inside verus!", () => {
+// A spec run mutates Verus's contract; a proof's spec (the ghost let, the loop's decreases, the proof block and the
+// ghost assert here) is mutated by neither run, since a survivor there shows only a proof hint the proof didn't need.
+test("in a Rust file, Verus's contract is its clauses, spec functions and proof functions' signatures inside verus!; its proof code is neither kind's", () => {
     const spec = [
         "6:2->3", "6:2->1", "6:*->+",
         "10:>=->>", "10:0->1",
         "11:>=->>",
         "16:<-><=", "16:1000->1001", "16:1000->999",
         "17:==->!=", "17:==->!=", "17:>->>=", "17:0->1", "17:+->-", "17:0->1",
-        "19:2->3", "19:2->1", "19:*->+",
         "23:<=-><", "23:2->3", "23:2->1", "23:==->!=", "23:*->+",
+    ];
+    const proof = [
+        "19:2->3", "19:2->1", "19:*->+",
         "24:2->3", "24:2->1", "24:-->+",
         "29:>=->>", "29:0->1",
         "30:==->!=",
@@ -125,10 +261,90 @@ test("in a Rust file, Verus's spec is its clauses, spec and proof functions, pro
         "37:>->>=", "37:3->4", "37:3->2",
         "38:&&->||", "38:!=->==", "38:7->8", "38:7->6",
     ];
-    assert.deepEqual(fixtureSites("double.rs", "spec"), spec, "the clauses, the spec fn and the proof fn, the ghost let, the proof block and the ghost assert");
+    assert.deepEqual(fixtureSites("double.rs", "spec"), spec, "the clauses but the loop's decreases, the spec fn and the proof fn's signature");
     assert.deepEqual(fixtureSites("double.rs", "code"), code, "the exec code in verus!, and the plain Rust outside it, whose requires is a variable");
-    assert.deepEqual([...spec, ...code].sort(), fixtureSites("double.rs").sort(), "together they are every mutant, each once");
-    assert.deepEqual([spec.length, code.length], [29, 17]);
+    assert.deepEqual([...spec, ...code, ...proof].sort(), fixtureSites("double.rs").sort(), "with the proof's, they are every mutant, each once");
+    assert.deepEqual([spec.length, code.length, proof.length], [20, 17, 9]);
+});
+
+// Which of Verus's spec is a proof's follows the pinned Verus's syntax: a function's or a loop's decreases (with its when
+// and via), a prover (by), ghost parameters (with), a proof block or a proof macro, a proof function's body, a ghost
+// assert, assert forall or assume, a ghost or tracked let, and Ghost(…) or Tracked(…). Inside a spec function, the
+// decreases and a choose are its definition's, so its contract's.
+test("in a Rust file, a spec run leaves alone Verus's proof code: decreases, provers, ghost code, proof blocks and proof functions' bodies", () => {
+    const text = [
+        "verus! {",
+        "spec fn pick(s: Seq<int>) -> int decreases s.len() when s.len() >= 0 { if s.len() == 0 { 0 } else { choose|i: int| i < s.len() + 1 } }",
+        "proof fn lemma_pos(x: int)",
+        "    requires x > 0,",
+        "    ensures x + 1 > 1,",
+        "    decreases x + 2,",
+        "{",
+        "    assert(x * 2 > 0) by (nonlinear_arith);",
+        "}",
+        "fn f(x: u32) -> (r: u32) by (nonlinear_arith)",
+        "    requires x < 100,",
+        "    ensures r == x + 1,",
+        "    decreases x - 1 when x > 2,",
+        "{",
+        "    let ghost g: int = x + 3;",
+        "    let mut i: u32 = 0;",
+        "    while i < 4",
+        "        invariant i <= 4,",
+        "        decreases 4 - i,",
+        "    {",
+        "        i = i + 1;",
+        "    }",
+        "    proof { lemma_pos(x as int + 5); }",
+        "    assert forall|j: int| j > 6 implies j >= 6 by {}",
+        "    assume(x < 7);",
+        "    let k = h(Ghost(x * 12));",
+        "    x + 1",
+        "}",
+        "}",
+        "#[verus_spec(r =>",
+        "    requires y > 8,",
+        "    decreases y - 9,",
+        ")]",
+        "fn g(y: u32) -> u32 { proof!{ assert(y * 10 > 0); } y * 11 }",
+        "",
+    ].join("\n");
+    const lines = (kind?: "spec" | "code") => [...new Set(mutantsOf(text, "rust", kind).map(mutant => mutant.line))].sort((a, b) => a - b);
+    assert.deepEqual(lines("spec"), [2, 4, 5, 11, 12, 18, 31], "the spec fn whole, the clauses that state a promise and the loop's invariant");
+    assert.deepEqual(lines("code"), [16, 17, 21, 27, 34], "the exec code");
+    assert.deepEqual(lines(), [2, 4, 5, 6, 8, 11, 12, 13, 15, 16, 17, 18, 19, 21, 23, 24, 25, 26, 27, 31, 32, 34], "a run of every kind still mutates the proof's");
+});
+
+// A function's `with` clause holds ghost parameters' patterns and types, whose `>` ends a type, so the `{` after it is
+// the body, which stays code. A proof block inside a spec function, as a recursive one's termination hint, is a proof's.
+test("in a Rust file, a with clause's types end before the body, and a proof block inside a spec function is a proof's", () => {
+    const text = [
+        "verus! {",
+        "exec fn only_with(x: u32) -> (r: u32)",
+        "    with Tracked(a): Tracked<int>",
+        "{",
+        "    x + 1",
+        "}",
+        "exec fn with_out(x: u32) -> (r: u32)",
+        "    with Ghost(g): Ghost<u8> -> out: Ghost<u8>",
+        "{",
+        "    x + 2",
+        "}",
+        "spec fn rec(x: int, y: int) -> int",
+        "    decreases x,",
+        "{",
+        "    if x < 1 { 0 } else { proof { assert(x - 3 >= 0); } rec(x - 1, y + 1) + 1 }",
+        "}",
+        "}",
+        "",
+    ].join("\n");
+    const sites = (kind?: "spec" | "code") => mutantsOf(text, "rust", kind).map(mutant => `${mutant.line}:${mutant.original}->${mutant.replacement}`);
+    assert.deepEqual([...new Set(mutantsOf(text, "rust", "code").map(mutant => mutant.line))], [5, 10], "each body after a with clause is code");
+    assert.ok(sites("spec").includes("15:<-><="), "the spec function's definition is its contract");
+    for (const proof of ["15:3->4", "15:3->2", "15:>=->>"]) {
+        assert.ok(!sites("spec").includes(proof) && !sites("code").includes(proof), `${proof}, in the proof block, is neither kind's`);
+        assert.ok(sites().includes(proof), `${proof} is still a mutant of a run of every kind`);
+    }
 });
 
 /** Each reviewer's example of a boundary the split must hold, with its spec run's and its code run's mutants. */
@@ -368,7 +584,7 @@ test("a comment between any two tokens of a Rust or C file changes no mutant's k
 
 /** The bin folder of the pinned Rust release's toolchain (verusRust), as rustup installed it for this machine; undefined when it isn't installed. */
 const pinnedRust = (() => {
-    const toolchains = join(process.env.RUSTUP_HOME ?? join(homedir(), ".rustup"), "toolchains");
+    const toolchains = join(personal.rustup, "toolchains");
     const toolchain = existsSync(toolchains) ? readdirSync(toolchains).find(name => name.startsWith(`${verusRust.version}-`)) : undefined;
     const bin = toolchain === undefined ? undefined : join(toolchains, toolchain, "bin");
     return bin !== undefined && existsSync(join(bin, process.platform === "win32" ? "cargo.exe" : "cargo")) ? bin : undefined;
