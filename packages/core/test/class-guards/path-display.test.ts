@@ -43,7 +43,11 @@ const messageFunction = /^(?:warn|notify|say|print|refuse|fail)$/;
 function callsDeclared(node: Node, files: Record<string, string[]>): boolean {
   if (!Node.isCallExpression(node)) return false;
   const callee = node.getExpression();
-  const name = Node.isPropertyAccessExpression(callee) ? callee.getNameNode() : callee;
+  return declaredIn(Node.isPropertyAccessExpression(callee) ? callee.getNameNode() : callee, files);
+}
+
+/** Whether the declarations of the function `name` names sit in a file whose path ends with one of `files`' keys, under its names. */
+function declaredIn(name: Node, files: Record<string, string[]>): boolean {
   const symbol = name.getSymbol();
   const target = symbol?.isAlias() ? symbol.getAliasedSymbol() : symbol;
   if (target === undefined) return false;
@@ -77,15 +81,35 @@ const pathMethods = new Set(["replace", "replaceAll", "trim", "trimEnd", "trimSt
 /** A name that holds paths: `paths`, `files`, `folders` or `dirs`, alone or ending a longer name. */
 const pathsName = /(?:Paths|Files|Folders|Dirs)$|^(?:paths|files|folders|dirs)$/;
 
-/** What a name declared once with `const` was set to; nothing for any other name. */
+/** The values assigned to the name a `let` declares, after its declaration: the right side of each `name = value`. */
+function assignedLater(declared: Node): Node[] {
+  if (!Node.isIdentifier(declared)) return [];
+  return declared.findReferencesAsNodes().flatMap(reference => {
+    const parent = reference.getParent();
+    return parent !== undefined && Node.isBinaryExpression(parent) && parent.getLeft() === reference && parent.getOperatorToken().getText() === "=" ? [parent.getRight()] : [];
+  });
+}
+
+/**
+ * What a name declared once with `const` was set to, or what one declared with `let` holds at any time: its initializer
+ * and each value assigned to it later. Nothing for any other name.
+ */
 function setTo(name: Node): Node[] {
   const symbol = name.getSymbol();
   return (symbol?.getDeclarations() ?? []).flatMap(declaration => {
     if (!Node.isVariableDeclaration(declaration) || !Node.isIdentifier(declaration.getNameNode())) return [];
     const list = declaration.getParent();
+    if (!Node.isVariableDeclarationList(list)) return [];
     const initializer = declaration.getInitializer();
-    return Node.isVariableDeclarationList(list) && list.getFlags() & ts.NodeFlags.Const && initializer !== undefined ? [initializer] : [];
+    const initial = initializer === undefined ? [] : [initializer];
+    if (list.getFlags() & ts.NodeFlags.Const) return initial;
+    return list.getFlags() & ts.NodeFlags.Let ? [...initial, ...assignedLater(declaration.getNameNode())] : [];
   });
+}
+
+/** Whether `node` is a template that interpolates a path as it is, not through printedPath or shownPath. */
+function heldTemplate(node: Node, pathCalls: ReadonlySet<Node>, depth: number): boolean {
+  return Node.isTemplateExpression(node) && node.getTemplateSpans().some(span => !callsDeclared(span.getExpression(), printers) && pathValue(span.getExpression(), pathCalls, depth));
 }
 
 /**
@@ -97,6 +121,8 @@ function setTo(name: Node): Node[] {
  * - a string named for a path;
  * - either branch of a condition, or either side of `??` or `||`, that is one of these;
  * - an element of a list of paths, such as `files[0]`, or what `.catch` keeps of a promised path;
+ * - a name declared once and set to a template that interpolates one of these as it is, such as the `${file}:${line}`
+ *   `where` holds until a message prints `${where}`;
  * - a name declared once and set to any of these, or a parameter some call of its function gives one of these.
  */
 function pathValue(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean {
@@ -131,7 +157,7 @@ function pathValue(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean
   }
   if (Node.isIdentifier(node)) {
     if (!computedString(node)) return false;
-    return pathName.test(node.getText()) || depth < followed && (setTo(node).some(value => pathValue(value, pathCalls, depth + 1)) || givenPath(node, pathCalls, depth + 1));
+    return pathName.test(node.getText()) || depth < followed && (setTo(node).some(value => pathValue(value, pathCalls, depth + 1) || heldTemplate(value, pathCalls, depth + 1)) || givenPath(node, pathCalls, depth + 1));
   }
   if (Node.isPropertyAccessExpression(node)) return pathName.test(node.getName()) && computedString(node);
   return false;
@@ -158,6 +184,29 @@ function givenPath(name: Node, pathCalls: ReadonlySet<Node>, depth: number): boo
 }
 
 /**
+ * Whether the function `name` names, passed by reference, gives a path: node:path's own, one that gives a repository's
+ * path, or a function declared once whose body or each of whose returns gives one. printedPath and shownPath give what a
+ * person may read.
+ */
+function functionGivesPath(name: Node, pathCalls: ReadonlySet<Node>, depth: number): boolean {
+  if (declaredIn(name, printers)) return false;
+  if (declaredIn(name, pathDoors)) return true;
+  const imported = name.getSymbol()?.getDeclarations()[0];
+  if (imported !== undefined && Node.isImportSpecifier(imported)) {
+    const from = imported.getImportDeclaration().getModuleSpecifierValue();
+    if ((from === "path" || from === "node:path") && pathFunctions.includes(imported.getName())) return true;
+  }
+  if (depth >= followed) return false;
+  const bodies = [...setTo(name), ...name.getSymbol()?.getDeclarations().filter(Node.isFunctionDeclaration) ?? []].flatMap(fn => {
+    if (Node.isArrowFunction(fn) && !Node.isBlock(fn.getBody())) return [fn.getBody()];
+    if (!(Node.isArrowFunction(fn) || Node.isFunctionExpression(fn) || Node.isFunctionDeclaration(fn))) return [];
+    const returns = fn.getDescendants().filter(Node.isReturnStatement).filter(at => at.getFirstAncestor(up => Node.isArrowFunction(up) || Node.isFunctionExpression(up) || Node.isFunctionDeclaration(up) || Node.isMethodDeclaration(up)) === fn);
+    return returns.flatMap(at => at.getExpression() ?? []);
+  });
+  return bodies.length > 0 && bodies.every(body => pathValue(body, pathCalls, depth + 1));
+}
+
+/**
  * Whether `node` is a list of paths: one a map makes of paths, a filter, sort or slice of one, a list literal of paths, a
  * list of strings named for paths, or a name declared once and set to any of these. A map through printedPath or
  * shownPath makes a list a person may read.
@@ -179,6 +228,8 @@ function pathList(node: Node, pathCalls: ReadonlySet<Node>, depth = 0): boolean 
     if (!Node.isPropertyAccessExpression(callee)) return false;
     if (callee.getName() === "map") {
       const [mapper] = node.getArguments();
+      // `files.map(toRelative)`: a function passed by reference.
+      if (mapper !== undefined && Node.isIdentifier(mapper)) return functionGivesPath(mapper, pathCalls, depth);
       if (mapper === undefined || !(Node.isArrowFunction(mapper) || Node.isFunctionExpression(mapper))) return false;
       const body = mapper.getBody();
       return Node.isBlock(body) ? false : pathValue(body, pathCalls, depth);
@@ -231,6 +282,37 @@ function functionName(fn: Node): Node | undefined {
   return undefined;
 }
 
+/**
+ * Where what a function passed by reference to a map gives ends up: the `.join(…)` that joins the list, as in
+ * `names.map(stale).join(", ")`, or else the list itself, as in `lines.push(...names.map(stale))`. Nothing when
+ * `reference` isn't the function a `.map` or `.flatMap` is given.
+ */
+function mappedUse(reference: Node): Node | undefined {
+  const map = reference.getParent();
+  if (map === undefined || !Node.isCallExpression(map) || map.getArguments()[0] !== reference) return undefined;
+  const mapCallee = map.getExpression();
+  if (!Node.isPropertyAccessExpression(mapCallee) || !["map", "flatMap"].includes(mapCallee.getName())) return undefined;
+  const join = map.getParent();
+  if (join !== undefined && Node.isPropertyAccessExpression(join) && join.getName() === "join") {
+    const joined = join.getParent();
+    if (joined !== undefined && Node.isCallExpression(joined) && joined.getExpression() === join) return joined;
+  }
+  return map;
+}
+
+/**
+ * Whether what a variable holds reaches a message a person reads: some read of the name `declared` declares, wherever it
+ * is, is one, as `throw new Error(why)` is for `const why = `can't read ${file}``.
+ */
+function heldPrinted(declared: Node, depth: number): boolean {
+  if (depth >= returnsFollowed || !Node.isIdentifier(declared)) return false;
+  return declared.findReferencesAsNodes().some(reference => {
+    const parent = reference.getParent();
+    const assigned = parent !== undefined && Node.isBinaryExpression(parent) && parent.getLeft() === reference && parent.getOperatorToken().getText() === "=";
+    return !assigned && reference !== declared && message(reference, depth + 1);
+  });
+}
+
 /** What returnPrinted found, by function and by how many functions out it was asked from, for one run of PI-5. */
 const callsPrinted = new Map<Node, Map<number, boolean>>();
 
@@ -254,8 +336,9 @@ function returnPrinted(fn: Node, depth: number): boolean {
       const access = reference.getParent();
       const callee = access !== undefined && Node.isPropertyAccessExpression(access) && access.getNameNode() === reference ? access : reference;
       const call = callee.getParent();
-      if (call === undefined || !Node.isCallExpression(call) || call.getExpression() !== callee) continue;
-      if (!message(call, depth + 1)) {
+      const use = call !== undefined && Node.isCallExpression(call) && call.getExpression() === callee ? call : mappedUse(callee);
+      if (use === undefined) continue;
+      if (!message(use, depth + 1)) {
         printed = false;
         break;
       }
@@ -277,7 +360,7 @@ function message(template: Node, depth = 0): boolean {
     if (Node.isTemplateExpression(at) && accountTag.test(at.getHead().getLiteralText())) return true;
     const parent = at.getParent();
     if (parent === undefined) return false;
-    if (Node.isParenthesizedExpression(parent) || Node.isConditionalExpression(parent) || Node.isBinaryExpression(parent) && parent.getOperatorToken().getText() === "+" || Node.isTemplateSpan(parent) || Node.isTemplateExpression(parent)) {
+    if (Node.isParenthesizedExpression(parent) || Node.isConditionalExpression(parent) || Node.isBinaryExpression(parent) && parent.getOperatorToken().getText() === "+" || Node.isTemplateSpan(parent) || Node.isTemplateExpression(parent) || Node.isSpreadElement(parent)) {
       at = parent;
       continue;
     }
@@ -302,6 +385,12 @@ function message(template: Node, depth = 0): boolean {
     return fn !== undefined && returnPrinted(fn, depth);
   }
   if ((Node.isArrowFunction(parent)) && parent.getBody() === at) return returnPrinted(parent, depth);
+  // `const why = `can't read ${file}``, or `note = `wrote ${path}``: a message when what the variable holds is printed.
+  if (Node.isVariableDeclaration(parent) && parent.getInitializer() === at) return heldPrinted(parent.getNameNode(), depth);
+  if (Node.isBinaryExpression(parent) && parent.getRight() === at && parent.getOperatorToken().getText() === "=") {
+    const declared = parent.getLeft().getSymbol()?.getDeclarations()[0];
+    return declared !== undefined && Node.isVariableDeclaration(declared) && heldPrinted(declared.getNameNode(), depth);
+  }
   return Node.isPropertyAssignment(parent) && messageProperty.test(parent.getName());
 }
 
@@ -379,6 +468,188 @@ const printedCompared: GuardRule = {
 
 guardRule(printedCompared, new URL("./path-display.allow.json", import.meta.url));
 
+/** The functions that print text a tool wrote for a person, by the file that declares them: each package's printed-path.ts. */
+const tailPrinters: Record<string, string[]> = {
+  "printed-path.ts": ["printedTail", "printedText"],
+};
+
+/** A run's output a tool wrote: its standard error, its standard output, or both together. */
+const streamName = /^(?:stdout|stderr|output)$/;
+
+/** A string's or a list's own methods that keep text a tool wrote what it was: trimmed, cut, split into lines and joined. */
+const textMethods = new Set(["trim", "trimEnd", "trimStart", "slice", "substring", "split", "join", "at", "replace", "replaceAll", "toString", "filter", "map"]);
+
+/** The functions that cut the end off text a tool wrote, by the file that declares them. */
+const tailCuts: Record<string, string[]> = {
+  "workflows/lib/processes.ts": ["tail"],
+  "backends/verus/account.ts": ["lastChars"],
+};
+
+/** Lists a person reads that PI-5's names don't cover: a command's own output lines. */
+const outputList = /^(?:out|output|said)$/;
+
+/** The properties that hold what a person reads, of the ones PI-5 names, less `text`, which a record of text also has. */
+const tailProperty = /^(?:error|problem|refused|refusal|reason|why|message|note|detail|summary|warning)$/;
+
+/** Whether a template is prose a person reads: some of its own text, not only what it interpolates, holds a letter. */
+const prose = (template: Node): boolean => Node.isTemplateExpression(template)
+  && [template.getHead().getLiteralText(), ...template.getTemplateSpans().map(span => span.getLiteral().getLiteralText())].some(text => /[A-Za-z]/.test(text));
+
+/** Whether `node` writes words a person reads: a string, or a template's own text, in it holds a letter. */
+const worded = (node: Node): boolean => [node, ...node.getDescendants()].some(part => (Node.isStringLiteral(part) || Node.isNoSubstitutionTemplateLiteral(part)) && /[A-Za-z]/.test(part.getLiteralText()) || prose(part));
+
+/** A call that writes its argument to a file, which no person reads as the run's message. */
+const fileWrite = /(?:^|\.)(?:write|append)File(?:Sync)?$/;
+
+/**
+ * Where a tool's output at `node` ends up, followed through what keeps it the tool's text: parentheses, a condition,
+ * `+`, `||` and `??`, a template, a string's or a list's own methods and elements, the cuts tail and lastChars, a list a
+ * join joins, a name declared once with `const`, each line a `for … of` takes from it, and the calls of a function
+ * that returns it, such as `errorTail(ran)`. `shown` is the tool's output as it stands when it entered prose, a template whose own
+ * words a person reads; from there, every place it ends up is a message but a file's contents. Without prose, a message
+ * is a throw, an error, a list a person reads, a message's property, a block of lines with words in it, or what
+ * message() finds. printedTail and printedText print it; any other call takes it as input.
+ */
+function rawTails(node: Node, depth: number, seen: Set<Node>, hits: Hit[], shown?: Node): void {
+  if (seen.has(node)) return;
+  seen.add(node);
+  const parent = node.getParent();
+  const raw = (why: string): void => {
+    hits.push(hit(shown ?? node, why));
+  };
+  const end = () => {
+    if (shown !== undefined) raw("a tool's output a message prints raw");
+    else if (message(node)) raw("a tool's output a message prints raw");
+  };
+  if (parent === undefined) return end();
+  const up = (next: Node) => rawTails(next, depth, seen, hits, shown);
+  if (Node.isParenthesizedExpression(parent) || Node.isNonNullExpression(parent) || Node.isAsExpression(parent) || Node.isAwaitExpression(parent) || Node.isSpreadElement(parent)) return up(parent);
+  if (Node.isConditionalExpression(parent) && parent.getCondition() !== node) return up(parent);
+  if (Node.isBinaryExpression(parent) && ["+", "||", "??"].includes(parent.getOperatorToken().getText())) return up(parent);
+  if (Node.isTemplateSpan(parent)) {
+    const template = parent.getParent();
+    if (template === undefined) return;
+    return rawTails(template, depth, seen, hits, shown ?? (prose(template) ? node : undefined));
+  }
+  if (Node.isPropertyAccessExpression(parent) && parent.getExpression() === node) {
+    const call = parent.getParent();
+    if (!textMethods.has(parent.getName()) || call === undefined || !Node.isCallExpression(call) || call.getExpression() !== parent) return;
+    // `.map(show)`: each element through a named function, such as a printer, is no longer the tool's text as it was.
+    if (parent.getName() === "map" && !call.getArguments().every(argument => Node.isArrowFunction(argument) || Node.isFunctionExpression(argument))) return;
+    // `.map(line => `  ${printedTail(line)}`)`: each element printed.
+    if (parent.getName() === "map" && call.getArguments().some(argument => argument.getDescendantsOfKind(ts.SyntaxKind.CallExpression).some(inner => callsDeclared(inner, tailPrinters)))) return;
+    return up(call);
+  }
+  // `version.stdout.split("\n")[0]`: a line of it.
+  if (Node.isElementAccessExpression(parent) && parent.getExpression() === node) return up(parent);
+  // `for (const line of run.stdout.split("\n"))`: each line of it, under the loop's name.
+  if (Node.isForOfStatement(parent) && parent.getExpression() === node) {
+    const list = parent.getInitializer();
+    const declaration = Node.isVariableDeclarationList(list) ? list.getDeclarations()[0] : undefined;
+    const name = declaration?.getNameNode();
+    if (depth >= followed || name === undefined || !Node.isIdentifier(name)) return;
+    for (const reference of name.findReferencesAsNodes()) if (reference !== name && reference.getSourceFile() === node.getSourceFile()) rawTails(reference, depth + 1, seen, hits, shown);
+    return;
+  }
+  // `const errorTail = (ran: Ran) => (ran.stderr || ran.stdout).trim()…`: what each call of a function returns. Once
+  // the tool's output is in prose, each call returns a message with it in, which is raw wherever the call ends up
+  // unless it's printed there, as in `printedTail(stderrExcerpt(stderr, cut))`.
+  if (Node.isArrowFunction(parent) && parent.getBody() === node || Node.isReturnStatement(parent)) {
+    const fn = Node.isArrowFunction(parent) ? parent : parent.getFirstAncestor(at => Node.isFunctionDeclaration(at) || Node.isArrowFunction(at) || Node.isFunctionExpression(at) || Node.isMethodDeclaration(at));
+    const name = fn === undefined ? undefined : functionName(fn);
+    if (depth < followed && name !== undefined && Node.isIdentifier(name)) {
+      let called = false;
+      let passed = false;
+      for (const reference of name.findReferencesAsNodes()) {
+        const call = reference.getParent();
+        if (reference === name || call === undefined || Node.isImportSpecifier(call) || Node.isExportSpecifier(call)) continue;
+        if (!Node.isCallExpression(call) || call.getExpression() !== reference) {
+          // `lines.map(quoted)`: the function passed on by name, whose calls can't be followed.
+          passed = true;
+          continue;
+        }
+        called = true;
+        rawTails(call, depth + 1, seen, hits, shown === undefined ? undefined : call);
+      }
+      if (called && !(shown !== undefined && passed)) return;
+    }
+    return end();
+  }
+  if (Node.isCallExpression(parent) && parent.getArguments().includes(node)) {
+    if (callsDeclared(parent, tailPrinters)) return;
+    if (callsDeclared(parent, tailCuts)) return up(parent);
+    const callee = parent.getExpression();
+    if (fileWrite.test(callee.getText())) return;
+    if (Node.isPropertyAccessExpression(callee) && callee.getName() === "push" && outputList.test(listName(callee.getExpression()))) return raw("a tool's output a list of output lines holds raw");
+    return end();
+  }
+  if (Node.isArrayLiteralExpression(parent)) {
+    // `[`$ ${command}`, "exit 1", tail(output)].join("\n")`: a block of lines a person reads, by its words.
+    const lines = parent.getElements().some(element => element !== node && worded(element));
+    const join = parent.getParent();
+    const call = join?.getParent();
+    if (join !== undefined && Node.isPropertyAccessExpression(join) && join.getName() === "join" && call !== undefined && Node.isCallExpression(call)) {
+      if (lines) return raw("a tool's output a block of lines prints raw");
+      return up(call);
+    }
+    const holder = parent.getParent();
+    // A list of lines with words that a function returns, as `return [`It doesn't build:`, ...lines]`, is lines a person reads.
+    const returned = holder !== undefined && (Node.isReturnStatement(holder) || Node.isArrowFunction(holder));
+    const named = holder !== undefined && (Node.isPropertyAssignment(holder) || Node.isVariableDeclaration(holder)) && messageList.test(holder.getName());
+    if (shown !== undefined || lines && returned || named || message(parent)) raw("a tool's output a list of lines prints raw");
+    return;
+  }
+  if (Node.isPropertyAssignment(parent) && parent.getInitializer() === node) {
+    if (shown !== undefined || tailProperty.test(parent.getName())) raw("a tool's output a message prints raw");
+    return;
+  }
+  if (Node.isVariableDeclaration(parent) && parent.getInitializer() === node) {
+    const name = parent.getNameNode();
+    const list = parent.getParent();
+    if (depth >= followed || !Node.isIdentifier(name) || !Node.isVariableDeclarationList(list) || !(list.getFlags() & ts.NodeFlags.Const)) return end();
+    for (const reference of name.findReferencesAsNodes()) if (reference !== name && reference.getSourceFile() === node.getSourceFile()) rawTails(reference, depth + 1, seen, hits, shown);
+    return;
+  }
+  end();
+}
+
+/** PI-7's hits in `file`: each place a person reads a tool's output, a run's stdout or stderr, raw. */
+function unprintedTails(file: SourceFile): Hit[] {
+  const hits: Hit[] = [];
+  const seen = new Set<Node>();
+  for (const access of file.getDescendants().filter(Node.isPropertyAccessExpression)) {
+    if (!streamName.test(access.getName()) || !computedString(access)) continue;
+    const parent = access.getParent();
+    // `run.stdout = …`: a run's output being written, not read.
+    if (parent !== undefined && Node.isBinaryExpression(parent) && parent.getLeft() === access && /^[-+]?=$/.test(parent.getOperatorToken().getText())) continue;
+    rawTails(access, 0, seen, hits);
+  }
+  // `(stdout: string, stderr: string) => …` and `const { stdout } = run`: a run's output a parameter or a binding holds.
+  for (const name of file.getDescendants().filter(Node.isIdentifier)) {
+    if (!streamName.test(name.getText()) || !computedString(name)) continue;
+    const parent = name.getParent();
+    if (parent === undefined || Node.isParameterDeclaration(parent) || Node.isBindingElement(parent) || Node.isPropertyAccessExpression(parent) && parent.getNameNode() === name || Node.isPropertyAssignment(parent) && parent.getNameNode() === name || Node.isShorthandPropertyAssignment(parent) || Node.isPropertySignature(parent)) continue;
+    const declarations = name.getSymbol()?.getDeclarations() ?? [];
+    if (declarations.length && declarations.every(declaration => Node.isParameterDeclaration(declaration) || Node.isBindingElement(declaration))) rawTails(name, 0, seen, hits);
+  }
+  return hits;
+}
+
+const tailDisplay: GuardRule = {
+  id: "PI-7",
+  everywhere: true,
+  why: "a message pdd-kit shows a person prints what a tool wrote through printedTail, so a tool's output can't drive the terminal",
+  fix: "interpolate printedTail(text) (packages/core/src/workflows/lib/printed-path.ts): it keeps line breaks and tabs and writes every other control as \\u{…}",
+  find: (project: Project) => {
+    callsPrinted.clear();
+    const found = project.getSourceFiles().flatMap(unprintedTails);
+    // A tool's output that two sources reach, as stdout and stderr joined, is one place it is printed.
+    return [...new Map(found.map(one => [`${one.file}:${one.line}:${one.text}`, one])).values()];
+  },
+};
+
+guardRule(tailDisplay, new URL("./tool-tail.allow.json", import.meta.url));
+
 test("PI-5 finds a path a message prints raw, and not one printedPath or shownPath prints, a constant, or a path a run builds", () => {
   plantedViolation(pathDisplay, {
     "src/workflows/lib/printed-path.ts": "export function printedPath(path: string): string { return path; }\n",
@@ -449,10 +720,50 @@ test("PI-5 finds a path a message prints raw, and not one printedPath or shownPa
       "  problems.push(`DRIFT at ${keyOf(file)}`);",
       // None: a list a person reads through printedPath.
       "  if (outside.length) throw new Error(`${outside.map(printedPath).join(\", \")} are outside`);",
+      // One hit: a path a name holds in a template until a message prints it. None: one held through printedPath.
+      "  const where = `${file}:1`;",
+      "  problems.push(`DRIFT at ${where}`);",
+      "  const shownWhere = `${printedPath(file)}:1`;",
+      "  problems.push(`DRIFT at ${shownWhere}`);",
       "  return [refusal, repo, target, unsupported];",
       "}",
     ].join("\n"),
-  }, 18);
+  }, 20);
+});
+
+test("PI-5 follows a path to a message through a variable that holds it, and through a function passed by reference", () => {
+  plantedViolation(pathDisplay, {
+    "src/workflows/lib/printed-path.ts": "export function printedPath(path: string): string { return path; }\n",
+    "src/held.ts": [
+      'import { join } from "node:path";',
+      'import { printedPath } from "./workflows/lib/printed-path.ts";',
+      "const stale = (file: string) => `${file} is stale`;",
+      "const inSource = (name: string): string => join(\"src\", name) as string;",
+      "export function report(root: string, file: string, names: string[], lines: string[]) {",
+      // Two hits: a message held in a const and thrown, and one a let takes later and a list a person reads holds.
+      "  const why = `can't read ${file}`;",
+      "  if (!file) throw new Error(why);",
+      "  let note = \"\";",
+      "  note = `wrote ${join(root, file) as string}`;",
+      "  lines.push(note);",
+      // One hit: a path a let takes later, which a message prints.
+      "  let target = \"\";",
+      "  target = join(root, file) as string;",
+      "  lines.push(`DRIFT ${target}`);",
+      // Two hits: stale's path, which a message prints wherever stale is passed by reference, to a map whose list a
+      // message joins and to a map spread into a list a person reads; and a list of paths a named function maps.
+      "  lines.push(`NOTE ${names.map(stale).join(\", \")}`);",
+      "  lines.push(...names.map(stale));",
+      "  if (names.length) throw new Error(`${names.map(inSource).join(\", \")} are outside`);",
+      // None: the same through printedPath, and a held template no person reads.
+      "  const fine = `can't read ${printedPath(file)}`;",
+      "  if (!file) throw new Error(fine);",
+      "  lines.push(`NOTE ${names.map(printedPath).join(\", \")}`);",
+      "  const key = `${file}\\0`;",
+      "  return key;",
+      "}",
+    ].join("\n"),
+  }, 5);
 });
 
 test("PI-6 finds a comparison that reads what printedPath prints, and not one of the path itself", () => {
@@ -471,4 +782,57 @@ test("PI-6 finds a comparison that reads what printedPath prints, and not one of
       "}",
     ].join("\n"),
   }, 4);
+});
+
+test("PI-7 finds a tool's output a message prints raw, and not one printedTail or printedText prints, one a parser reads, or a file's contents", () => {
+  plantedViolation(tailDisplay, {
+    "src/workflows/lib/printed-path.ts": "export const printedTail = (text: string) => text;\nexport const printedText = (text: string) => text;\n",
+    "src/workflows/lib/processes.ts": "export const tail = (text: string, length = 4000) => text.slice(-length);\n",
+    "src/tails.ts": [
+      'import { printedTail, printedText } from "./workflows/lib/printed-path.ts";',
+      'import { tail } from "./workflows/lib/processes.ts";',
+      "type Run = { stdout: string; stderr: string; output: string; code: number };",
+      "declare function writeFile(path: string, text: string): void;",
+      "declare function parse(text: string): string[];",
+      "export function report(run: Run, lines: string[], out: string[], command: string) {",
+      // Seven hits: a throw's prose, a list a person reads, a command's output lines, a name followed to its message, a
+      // refusal's property, a parameter's prose, and a block of lines a join joins.
+      "  if (run.code) throw new Error(`git failed: ${run.stderr.trim()}`);",
+      "  lines.push(`exit ${run.code}: ${tail(run.stdout, 100)}`);",
+      "  out.push(\"--- last output\", tail(`${run.stdout}${run.stderr}`, 1500));",
+      "  const said = tail(run.stderr, 600);",
+      "  if (!run.code) lines.push(`it said ${said}`);",
+      "  const refusal = { problem: run.stderr.trim() };",
+      "  const reason = (stderr: string) => `the run failed: ${stderr}`;",
+      "  lines.push(reason(run.stderr));",
+      "  const block = [`$ ${command}`, \"exit 1\", tail(run.output, 20)].join(\"\\n\");",
+      // Four hits: a line of it, each line a loop takes, a function's return at its call, and lines a map makes.
+      "  lines.push(run.stdout.split(\"\\n\")[0]!);",
+      "  for (const line of run.stderr.split(\"\\n\")) lines.push(`  ${line}`);",
+      "  const errorTail = (ran: Run) => ran.stderr.trim().split(\"\\n\").slice(-3).join(\" \");",
+      "  lines.push(`it failed: ${errorTail(run)}`);",
+      "  lines.push(...run.stdout.split(\"\\n\").filter(Boolean).map(line => `  ${line}`));",
+      // One hit: what a run wrote, passed on to the terminal as it is.
+      "  process.stdout.write(run.stdout);",
+      // None: through printedTail or printedText, a parser's input, a file's contents, a run's output written.
+      "  lines.push(`exit ${run.code}: ${printedTail(tail(run.stdout, 100))}`);",
+      "  lines.push(`it printed ${printedText(run.stdout)}`);",
+      "  const parsed = parse(`${run.stdout}${run.stderr}`);",
+      "  writeFile(\"HEAD\", `ref: ${run.stdout}\\n`);",
+      "  run.stdout = \"\";",
+      // None: each line a map prints, and names a set holds.
+      "  lines.push(...run.stdout.split(\"\\n\").map(line => `  ${printedTail(line)}`));",
+      "  process.stderr.write(printedTail(run.stderr));",
+      // One hit: a function's prose with a tool's output in it, printed at its call but passed on by name too.
+      "  const quoted = (stderr: string) => `it said ${stderr}`;",
+      "  lines.push(printedTail(quoted(run.stderr)));",
+      "  lines.push(...lines.map(quoted));",
+      // None: a function's prose with a tool's output in it, whose every call is printed.
+      "  const excerpt = (stderr: string) => stderr === \"\" ? \"\" : `: the last of it was ${stderr}`;",
+      "  lines.push(`it failed${printedTail(excerpt(run.stderr))}`);",
+      "  const names = new Set([\"CDPATH\", ...run.stdout.split(\"\\n\")]);",
+      "  return [refusal, block, parsed, names];",
+      "}",
+    ].join("\n"),
+  }, 13);
 });

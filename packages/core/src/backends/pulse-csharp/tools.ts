@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { runProcess, shellQuote, tail } from "../../workflows/lib/processes.ts";
+import { printedTail } from "../../workflows/lib/printed-path.ts";
 import { describeFStarOutput, fstarEnvironmentNotes, pulseLibraries, scanFStarSource } from "../fstar-kit/index.ts";
 import { UsageError, type ToolHelp } from "../tool-help.ts";
 import type { BackendGate, BackendTool } from "../types.ts";
@@ -14,6 +15,7 @@ import { csharpMarkers } from "./markers.ts";
 import { palcsHome, palcsLine, runPalcs } from "./palcs.ts";
 import { palcsPaths } from "./setup.ts";
 import { requireBuilt, requireStarted } from "../programs.ts";
+import { printedText } from "../../workflows/lib/printed-path.ts";
 
 const csharpArguments = (args: readonly string[], cwd: string) => args.filter(argument => !argument.startsWith("--")).map(file => resolve(cwd, file));
 
@@ -45,14 +47,14 @@ const report: BackendTool = {
     const files = csharpArguments(args, cwd);
     if (!files.length) throw new UsageError("Name the C# files to check: pdd-kit tool pulse-csharp report <file.cs>…");
     const fix = "Run pdd-setup, which builds pal-csharp's palcs at its pin.";
-    await requireBuilt("palcs", palcsPaths(home).palcs, fix);
+    await requireBuilt("palcs", palcsPaths(home).palcsDll, fix, false);
     const out = await mkdtemp(join(tmpdir(), "pdd-kit-pulse-csharp-report-"));
     const lines: string[] = [];
     try {
       const palcs = await runPalcs(home, files, out, cwd, signal);
-      requireStarted("palcs", palcsPaths(home).palcs, palcs.startError, fix);
+      requireStarted("palcs's dotnet", palcs.program, palcs.startError, fix);
       lines.push(`$ ${palcs.command}`, `exit ${palcs.exitCode ?? "none"}`, ...palcs.problems.map(problem => `PROBLEM ${problem}`));
-      lines.push(palcs.diagnostics.length ? "palcs diagnostics:" : "palcs reports no diagnostic.", ...palcs.diagnostics.map(diagnostic => `  ${diagnostic.severity.toUpperCase()} ${palcsLine(diagnostic, cwd)}`));
+      lines.push(palcs.diagnostics.length ? "palcs diagnostics:" : "palcs reports no diagnostic.", ...palcs.diagnostics.map(diagnostic => `  ${printedText(diagnostic.severity.toUpperCase())} ${palcsLine(diagnostic, cwd)}`));
       for (const file of files) lines.push(...csharpMarkers(await readFile(file, "utf8").catch(() => "")).map(marker => `C# ${file.replace(`${cwd}/`, "")}:${marker.line}: ${marker.marker}: ${marker.text}`));
       const paths = palcsPaths(home);
       for (const name of palcs.modules) {
@@ -60,7 +62,7 @@ const report: BackendTool = {
         // F*'s output is read as F* prints it with no locale of the user's, as every tool output pdd-kit reads is.
         const run = await runProcess(["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv], { cwd: out, signal, env: { ...process.env, LC_ALL: "C" } });
         lines.push(`$ ${argv.map(shellQuote).join(" ")}`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...describeFStarOutput(run.stdout));
-        if (run.exit_code !== 0) lines.push("--- last output ---", tail(run.stdout, 1_500));
+        if (run.exit_code !== 0) lines.push("--- last output ---", printedTail(tail(run.stdout, 1_500)));
         lines.push(...scanFStarSource(await readFile(join(out, name), "utf8")).map(marker => `generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}`));
       }
       const environment = fstarEnvironmentNotes(process.env);

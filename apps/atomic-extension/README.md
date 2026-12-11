@@ -8,6 +8,10 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Atomic. You a
 - **`ast_grep`**: code search by syntax tree, in 62 languages. Atomic uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The package adds it as a tool that Atomic calls directly. Its line in the chat shows the pattern and the number of matches.
 - **`pldb`**: an [MCP server](../../docs/reference/glossary.md#mcp-server), a helper program that gives Atomic tools, that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too. The package declares it for every session.
 - **The `pdd-kit` command in Atomic's shell**, with PDD Kit's proof tools such as Verus, first on its `PATH`.
+- **Verification progress on screen**: a status line in Atomic's footer, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`.
+  - **Progress bar**: fills across eight equal milestones; the active step counts as half, and `✗` means blocked or failed. On narrow screens it drops the next step, then the bar, before it cuts words.
+  - **Checklist overlay (`/pdd-status`)**: shows the active and next steps, then each stage (`Set up`, `Plan`, `Prove`, `Ship`). Each step shows a mark and status word (`done`, `now`, `to do`, `stopped`), so color is never the only cue. Press Esc to close it.
+  - **Local record**: both views read `.pdd-kit/state/progress.json`, updated by skills and ignored by git. Progress stays local to your machine, and CI's trust gate decides what is proved. Run `pdd-kit tool progress show --format checklist` to print it in a shell.
 
 <details>
 <summary>What each skill does</summary>
@@ -28,7 +32,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Atomic. You a
 
 ## Requirements
 
-- [Atomic](https://github.com/bastani-inc/atomic) 0.12.1 or later. To check, run `atomic --version`.
+- [Atomic](https://github.com/bastani-inc/atomic) 0.12.4 or later. To check, run `atomic --version`.
 - Node.js 24.20 or later. To check, run `node --version`.
 
 ## Install

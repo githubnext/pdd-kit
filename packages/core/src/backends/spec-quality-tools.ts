@@ -22,7 +22,7 @@ import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
 import type { ArtifactRelation, BackendGate, BackendTool, CheckStep, ToolContext, ToolPin } from "./types.ts";
-import { printedPath } from "../workflows/lib/printed-path.ts";
+import { printedPath, printedTail } from "../workflows/lib/printed-path.ts";
 
 /**
  * The three tools every backend shares for judging a spec's quality: `mutate`, which runs a check on each small mutant
@@ -285,7 +285,7 @@ async function projectGit(root: string, directory: string, git: string, env: Nod
     const run = (args: string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}) => runProcess([git, ...args], { cwd: root, env, signal, ...options });
     const ran = async (what: string, args: string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}) => {
         const result = await run(args, options);
-        if (result.exit_code !== 0 || result.stdout_truncated) throw new Error(`git can't ${what} for mutate's copies of ${printedPath(root)}: ${tail(`${result.stdout}${result.stderr}`, 2_000)}`);
+        if (result.exit_code !== 0 || result.stdout_truncated) throw new Error(`git can't ${what} for mutate's copies of ${printedPath(root)}: ${printedTail(tail(`${result.stdout}${result.stderr}`, 2_000))}`);
         return result.stdout;
     };
     if ((await run(["rev-parse", "--is-inside-work-tree"])).stdout.trim() !== "true") return undefined;
@@ -293,7 +293,7 @@ async function projectGit(root: string, directory: string, git: string, env: Nod
     const format = (await ran("read the project's object format", ["rev-parse", "--show-object-format"])).trim();
     // Exit 1 is no such setting.
     const settings = await run(["config", "-z", "--get-regexp", "^core\\.(autocrlf|eol|safecrlf|ignorecase|precomposeunicode|symlinks|filemode)$"]);
-    if (settings.exit_code !== 0 && settings.exit_code !== 1) throw new Error(`git can't read the project's config for mutate's copies of ${printedPath(root)}: ${tail(settings.stderr, 2_000)}`);
+    if (settings.exit_code !== 0 && settings.exit_code !== 1) throw new Error(`git can't read the project's config for mutate's copies of ${printedPath(root)}: ${printedTail(tail(settings.stderr, 2_000))}`);
     const branch = (await run(["symbolic-ref", "-q", "HEAD"])).stdout.trim();
     const commit = (await run(["rev-parse", "-q", "--verify", "HEAD"])).stdout.trim();
     // Its file monitor, a command the project's config may name, never runs for mutate's read of the index.
@@ -342,7 +342,7 @@ const kindArgument = (value: string | undefined): MutationKind | undefined =>
 /** A whole number of at least 1, or undefined when it isn't one. */
 const wholeNumber = (value: string | undefined) => {
     const parsed = Number(value);
-    return value !== undefined && Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined;
+    return value !== undefined && Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
 };
 
 /** Every file of `directory` by its path and its text's SHA-256, and every link by its target, in path order: the same tree has the same digest. */
@@ -726,7 +726,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // git's variables that name a repository, which would take the backend's own check's git past its copy's: those
         // its git lists, and the ones git documents when there is no git to ask.
         const variables = git === undefined ? undefined : await runProcess([git, "rev-parse", "--local-env-vars"], { cwd: root, signal });
-        if (variables !== undefined && (variables.exit_code !== 0 || variables.stdout_truncated || !variables.stdout.trim())) throw new Error(`git can't list its repository variables for mutate's copies: ${tail(`${variables.stdout}${variables.stderr}`, 2_000)}`);
+        if (variables !== undefined && (variables.exit_code !== 0 || variables.stdout_truncated || !variables.stdout.trim())) throw new Error(`git can't list its repository variables for mutate's copies: ${printedTail(tail(`${variables.stdout}${variables.stderr}`, 2_000))}`);
         const dropped = new Set(["CDPATH", ...gitRepositoryVariables, ...variables?.stdout.split("\n").map(name => name.trim()).filter(Boolean) ?? []].map(name => name.toUpperCase()));
         /** `env` for the backend's own check: no CDPATH, which could take a script's cd to another checkout, and none of git's variables that name a repository, whatever their case (Windows reads names in any). */
         const ownEnv = (env: NodeJS.ProcessEnv = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !dropped.has(name.toUpperCase())));
@@ -892,7 +892,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const measure = await measured(async onSpawn => heldCheck(1, command, { signal, env: await workerEnv(1, "", command), onSpawn }));
             const { result } = measure;
             if (result.exit_code !== 0) {
-                throw new Error([`the check fails on the unmutated files (exit ${result.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${command?.line ?? given!}`, tail(`${result.stdout}${result.stderr}`, 4_000)].join("\n"));
+                throw new Error([`the check fails on the unmutated files (exit ${result.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${command?.line ?? given!}`, printedTail(tail(`${result.stdout}${result.stderr}`, 4_000))].join("\n"));
             }
             baselineMs = Math.max(baselineMs, measure.ms);
             loads.push(measure.load);
@@ -972,7 +972,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         };
         const results = new Map<number, Result>();
         let next = 0;
-        let stopAt = Number.POSITIVE_INFINITY;
+        // An iteration run's first survivor's position; tried.length, past every mutant, while none has survived.
+        let stopAt = tried.length;
         const timeUp = new AbortController();
         const running = new Map<number, AbortController>();
         const record = async (position: number, result: Result) => {
@@ -986,7 +987,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const timer = deadline === undefined ? undefined : setTimeout(() => timeUp.abort(), Math.max(0, deadline - Date.now()));
         const worker = async (index: number) => {
             // After the caller cancels, no worker takes another mutant, so none copies a tree or writes a mutant for a run that already failed.
-            for (let position = next++; takesNext(position, tried.length, stopAt !== Number.POSITIVE_INFINITY, stopAt, timeUp.signal.aborted, signal.aborted); position = next++) {
+            for (;;) {
+                const position = next;
+                next++;
+                if (!takesNext(position, tried.length, stopAt < tried.length, stopAt, timeUp.signal.aborted, signal.aborted)) break;
                 const reused = reusable.get(position);
                 if (reused !== undefined) {
                     await record(position, { outcome: reused, cached: true });
@@ -1002,11 +1006,11 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 }
             }
         };
-        /** What the report lists: the mutants in the order tried, up to the first that didn't run and, when iterating, the first survivor. */
-        const reportedPositions = () => {
+        /** How many the report lists: the mutants in the order tried, up to the first that didn't run and, when iterating, the first survivor. */
+        const reportedCount = () => {
             const has = tried.map((_, position) => results.has(position));
             const outcomes = tried.map((_, position) => results.get(position)?.outcome ?? "error");
-            return Array.from({ length: reportedLength(outcomes, has, iterating) }, (_, position) => position);
+            return reportedLength(outcomes, has, iterating);
         };
         let rerun = 0;
         try {
@@ -1014,7 +1018,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             // Beside other checks a mutant can time out, or end abnormally for want of memory, where alone it wouldn't: each that
             // did runs again alone, within the budget; one the budget leaves no time for has no outcome, so the run is partial.
             if (workers > 1) {
-                for (const position of reportedPositions()) {
+                for (let position = 0, count = reportedCount(); position < count; position++) {
                     if (position > stopAt) break;
                     if (!rerunsAlone(workers, results.get(position)!.outcome)) continue;
                     // After the caller cancels, no rerun copies a tree or writes a mutant for a run that already failed.
@@ -1034,7 +1038,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         } finally {
             clearTimeout(timer);
         }
-        const positions = reportedPositions().sort((left, right) => tried[left]! - tried[right]!);
+        const positions = Array.from({ length: reportedCount() }, (_, position) => position).sort((left, right) => tried[left]! - tried[right]!);
         const reported: ReportedMutant[] = positions.map(position => {
             const mutant = all[tried[position]!]!;
             return { id: `${mutant.file}:${mutant.id}`, file: mutant.file, operator: mutant.operator, line: mutant.line, before: mutant.before, after: mutant.after, outcome: results.get(position)!.outcome };
@@ -1205,7 +1209,7 @@ const differential: BackendTool = {
         const run = async (argv: readonly string[], input: string, name: string) => {
             const result = await runProcess(argv, { cwd: dir, timeoutMs: limit, signal, env, input });
             if (result.timed_out) errors.push(`${name} timed out after ${(limit ?? 0) / 1000} s`);
-            else if (result.exit_code !== 0) errors.push(`${name} exited ${result.exit_code ?? "by signal"}: ${tail(result.stderr.trim() || result.stdout.trim(), 300)}`);
+            else if (result.exit_code !== 0) errors.push(`${name} exited ${result.exit_code ?? "by signal"}: ${printedTail(tail(result.stderr.trim() || result.stdout.trim(), 300))}`);
             return result;
         };
         if (pairwise) {

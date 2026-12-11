@@ -224,6 +224,29 @@ function linkedFile(target: string, place: Required<Pick<TestsPlace, "repo">> & 
 }
 
 /**
+ * The repository's files that `links` name, each resolved as plan check resolves a plan's links: from the plan's folder
+ * or the repository's top, or by a hosted link's path, as a file the repository has. Undefined when the repository's
+ * files can't be listed.
+ */
+export async function linkedFiles(links: readonly string[], place: Required<Pick<TestsPlace, "repo">> & TestsPlace, signal: AbortSignal = new AbortController().signal): Promise<string[] | undefined> {
+  let files: ContainedWrites;
+  try {
+    files = await containedWrites(place.repo);
+  } catch {
+    return undefined;
+  }
+  try {
+    const known = new Set(await repositoryFiles(place.repo, files, signal));
+    return [...new Set(links.flatMap(target => linkedFile(target, place, known) ?? []))];
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return undefined;
+  } finally {
+    files.close();
+  }
+}
+
+/**
  * Where the plan's tests break the rule: a scenario whose check ran naming a test no file declares, and a test of the
  * unit's tests files that no scenario names. Without a repository, a plan that names tests or links code is unread.
  */
@@ -288,7 +311,11 @@ async function testProblemsIn(repo: string, files: ContainedWrites, tests: Retur
   for (const { at, tags, names } of scenarios) {
     if (isUnknownTest(tags, ran, names, declaredNames)) problems.push({ at, problem: "test-unknown", found: names[0]! });
   }
-  const testsFiles = [...declared.keys()].filter(file => isTestsFile(linked.has(file), namesIn(file), scenarioTests)).sort();
+  // A test a linked file declares is that file's, so its name makes no other file one of the unit's tests files. Only its
+  // tests count: an ordinary function there that shares a test's name leaves the test's own file in.
+  const linkedNames = [...declared.keys()].filter(file => linked.has(file))
+    .flatMap(file => declared.get(file)!.filter(({ test }) => test).map(({ name }) => name));
+  const testsFiles = [...declared.keys()].filter(file => isTestsFile(linked.has(file), namesIn(file), scenarioTests, linkedNames)).sort();
   for (const file of testsFiles) {
     for (const { name, line, test } of declared.get(file)!) {
       if (isMissingTest(test, name, lastPart(name), scenarioTests)) {

@@ -45,7 +45,7 @@
     "rule": "TR-1",
     "file": "packages/core/src/backends/lemmascript/trust.ts",
     "symbol": "lemmascriptTrust",
-    "count": 3,
+    "count": 4,
     "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
   },
   {
@@ -73,13 +73,6 @@
     "rule": "TR-1",
     "file": "packages/core/src/backends/lemmascript/union-fields.ts",
     "symbol": "declaresUnion",
-    "count": 1,
-    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
-  },
-  {
-    "rule": "TR-1",
-    "file": "packages/core/src/backends/lemmascript/union-fields.ts",
-    "symbol": "unionFieldProblems",
     "count": 1,
     "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
   },
@@ -271,6 +264,13 @@
     "symbol": "repositoryFiles",
     "count": 1,
     "reason": "reads git's output; moves into a git reader under src/readers/"
+  },
+  {
+    "rule": "TR-1",
+    "file": "packages/core/src/workflows/lib/printed-path.ts",
+    "symbol": "printedTail",
+    "count": 1,
+    "reason": "Prints a tool's output, it doesn't read it: the replace writes each control a terminal acts on as \\u{…} and keeps every other character, so no line is read, matched or dropped."
   },
   {
     "rule": "TR-1",

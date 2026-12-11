@@ -5,9 +5,11 @@ import { dirname, join, resolve } from "node:path";
 
 import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { readDotnetSdks } from "../../readers/dotnet-sdks.ts";
+import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
 import { programOnPath } from "../path-program.ts";
 import { toolsHome } from "../tools-home.ts";
-import { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson, sdkInstalledMark } from "./setup.ts";
+import { dotnetSdkFolder, palcsSdkPin, sdkCliHome, sdkGlobalJson, sdkInstalledMark } from "./setup.ts";
+import { printedTail } from "../../workflows/lib/printed-path.ts";
 
 /** How to get the pinned SDK, for a refusal. */
 export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
@@ -16,12 +18,26 @@ export const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (
 export const dotnetSdkHome = (env: NodeJS.ProcessEnv = process.env) => resolve(toolsHome(env), palcsSdkPin.tool, palcsSdkPin.version);
 
 /**
- * What `program` runs with besides `env`: for the pinned folder's dotnet, DOTNET_ROOT on that folder and no telemetry or
- * first-run setup, so no other installation's SDKs or workloads mix in; nothing for any other dotnet.
+ * What `program` runs with besides `env`: for the pinned folder's dotnet, DOTNET_ROOT on that folder, its CLI's home
+ * inside it (`sdkCliHome`), and no logo, telemetry or first-run setup, so no other installation's SDKs or workloads mix in
+ * and a fresh HOME sets nothing up; and TMPDIR as the real path of the temporary folder it names, since .NET opens that
+ * folder for a named mutex refusing a link (as NuGet's restore does on macOS). Nothing for any other dotnet.
  */
 export function dotnetEnv(program: string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
     const home = dotnetSdkHome(env);
-    return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
+    if (dirname(program) !== home) return {};
+    const temporary = realTemporaryFolder(env);
+    return { DOTNET_ROOT: home, DOTNET_CLI_HOME: join(home, sdkCliHome), DOTNET_NOLOGO: "1", DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1", ...temporary === undefined ? {} : { TMPDIR: temporary } };
+}
+
+/** The real path of the temporary folder TMPDIR names, or undefined when it names none, where .NET takes its own. */
+function realTemporaryFolder(env: NodeJS.ProcessEnv): string | undefined {
+    if (!env.TMPDIR) return undefined;
+    try {
+        return realPathAsStored(env.TMPDIR);
+    } catch {
+        return undefined;
+    }
 }
 
 type Ran = { code: number | null; stdout: string; stderr: string };
@@ -93,7 +109,7 @@ export function dotnetSdk(env: NodeJS.ProcessEnv = process.env): Promise<string>
             const version = await run([program, "--version"], scratch, { ...env, ...dotnetEnv(program, env) });
             const reported = version.stdout.trim();
             if (version.code === 0 && reported === palcsSdkPin.version) return program;
-            const said = version.code === 0 ? `runs SDK ${reported || "(nothing)"}` : `can't run it: ${(version.stdout + version.stderr).trim().split("\n").slice(-2).join(" ")}`;
+            const said = version.code === 0 ? `runs SDK ${printedTail(reported) || "(nothing)"}` : `can't run it: ${printedTail((version.stdout + version.stderr).trim().split("\n").slice(-2).join(" "))}`;
             throw new Error(`pdd-kit's own .NET projects build with .NET SDK ${palcsSdkPin.version} exactly, and ${program}, under a global.json that pins it, ${said}: ${sdkInstallHint}.`);
         } finally {
             await rm(scratch, { recursive: true, force: true });
@@ -107,5 +123,5 @@ export function dotnetSdk(env: NodeJS.ProcessEnv = process.env): Promise<string>
 /** The SDK `dotnet --version` reports in `folder`, as the project there selects it by its own global.json; for the record. */
 export async function projectSdk(program: string, folder: string, env: NodeJS.ProcessEnv = process.env): Promise<string> {
     const version = await run([program, "--version"], folder, env);
-    return version.code === 0 && version.stdout.trim() ? version.stdout.trim() : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
+    return version.code === 0 && version.stdout.trim() ? printedTail(version.stdout.trim()) : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
 }

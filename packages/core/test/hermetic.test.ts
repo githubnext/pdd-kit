@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
-import { eventually, untilExit } from "./support/eventually.ts";
+import { eventually, untilExit, untilFile } from "./support/eventually.ts";
 import { home, setVariables, shortSocketFolder, temporary, withVariables } from "./support/hermetic.ts";
 
 const hermetic = new URL("./support/hermetic.ts", import.meta.url).href;
@@ -88,7 +88,7 @@ test("a folder from temporary() or shortSocketFolder() is there for the test's a
   assert.match(run.stdout, /after hook sees its folders: true/, run.stdout + run.stderr);
 });
 
-test("a run leaves nothing in its runner's temporary folder when a test fails, or when SIGINT, SIGTERM or SIGHUP stops a test file's process, which the signal still stops", async t => {
+test("a run leaves nothing in its runner's temporary folder when a test fails, or when SIGINT, SIGTERM or SIGHUP stops a test file's process, which the signal still stops, after a signal another listener caught too", async t => {
   const fixtures = temporary();
   const ready = join(fixtures, "ready.json");
   const fixture = join(fixtures, "folders.test.mjs");
@@ -99,6 +99,7 @@ test("a run leaves nothing in its runner's temporary folder when a test fails, o
     'test("makes its folders, then fails or waits to be stopped", async () => {',
     "  temporary();",
     "  const short = shortSocketFolder();",
+    '  if (process.env.END === "caught") process.once("SIGINT", () => writeFileSync(`${process.env.READY}.caught`, ""));',
     "  writeFileSync(`${process.env.READY}.part`, JSON.stringify({ pid: process.pid, short }));",
     "  renameSync(`${process.env.READY}.part`, process.env.READY);",
     '  if (process.env.END === "fail") throw new Error("the test fails");',
@@ -106,21 +107,29 @@ test("a run leaves nothing in its runner's temporary folder when a test fails, o
     "});",
   ].join("\n"));
   // How a run of the fixture ends, and what it leaves: anything in its runner's temporary folder, and the short socket
-  // folder if it's still there. A test file's process the signal didn't stop would pass once its wait is over.
-  const leftover = async (end: "fail" | NodeJS.Signals): Promise<{ code: number | null; left: string[] }> => {
+  // folder if it's still there. A test file's process the signal didn't stop would pass once its wait is over. "caught"
+  // sends SIGINT twice: the fixture's own listener catches the first and the process goes on, and the second stops it.
+  const leftover = async (end: "fail" | "caught" | NodeJS.Signals): Promise<{ code: number | null; left: string[] }> => {
     const runner = temporary("pdd-kit-runner-");
-    rmSync(ready, { force: true });
+    for (const file of [ready, `${ready}.caught`]) rmSync(file, { force: true });
     const env = { ...process.env, NODE_TEST_CONTEXT: undefined, TMPDIR: runner, TEMP: runner, TMP: runner, READY: ready, END: end };
     const run = spawn(process.execPath, ["--import", hermetic, "--test", "--test-force-exit", fixture], { env, stdio: "ignore" });
+    t.after(() => run.kill("SIGKILL"));
     await eventually(() => existsSync(ready) || run.exitCode !== null || run.signalCode !== null, t);
     assert.ok(existsSync(ready), `the fixture's test ran and made its folders (${end})`);
     const { pid, short } = JSON.parse(readFileSync(ready, "utf8")) as { pid: number; short: string };
-    if (end !== "fail") process.kill(pid, end);
+    if (end === "caught") {
+      process.kill(pid, "SIGINT");
+      await untilFile(`${ready}.caught`, t);
+      process.kill(pid, "SIGINT");
+    } else if (end !== "fail") process.kill(pid, end);
     const { code } = await untilExit(run, t);
     return { code, left: [...readdirSync(runner), ...(existsSync(short) ? [short] : [])] };
   };
   assert.deepEqual(await leftover("fail"), { code: 1, left: [] }, "a failing test");
-  if (!windows) for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) assert.deepEqual(await leftover(signal), { code: 1, left: [] }, `a test file's process stopped by ${signal}`);
+  if (windows) return;
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) assert.deepEqual(await leftover(signal), { code: 1, left: [] }, `a test file's process stopped by ${signal}`);
+  assert.deepEqual(await leftover("caught"), { code: 1, left: [] }, "a test file's process stopped by a second SIGINT, after its own listener caught the first");
 });
 
 test("home() is a home a git commit takes its author from, whose shell start-up files are empty", () => {
@@ -203,6 +212,24 @@ test("a test file's process gets a home of its own, HOME, USERPROFILE and the XD
   assert.equal(seen.identity, true, "a home() of its own, with a git identity");
   assert.deepEqual([seen.rustup, seen.elan, seen.tools, seen.cargo], [join(person, ".rustup"), join(person, ".elan"), join(person, ".pdd-kit", "tools"), undefined], "rustup's and Elan's homes and pdd-kit's tools folder stay the person's; Cargo's home isn't set");
   assert.deepEqual(seen.personal, { home: person, rustup: join(person, ".rustup"), cargo: join(person, ".cargo"), elan: join(person, ".elan"), tools: join(person, ".pdd-kit", "tools") });
+});
+
+test("a test file's process keeps none of the runner's Cargo and Rust build settings, its build folder, target, profiles, linkers, flags, aliases, rustc and wrappers, which personal.cargoTarget's build folder aside no test reads, and keeps its Cargo home", () => {
+  const script = [
+    `import { personal } from ${JSON.stringify(hermetic)};`,
+    'console.log(JSON.stringify({ cargoTarget: personal.cargoTarget, build: Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(?:CARGO|RUST)/i.test(name))) }));',
+  ].join("\n");
+  const build = temporary("pdd-kit-cargo-target-");
+  const cargoHome = temporary("pdd-kit-cargo-home-");
+  const settings = {
+    CARGO_TARGET_DIR: build, CARGO_BUILD_TARGET: "x86_64-unknown-linux-gnu", CARGO_BUILD_RUSTFLAGS: "-Dwarnings", CARGO_ENCODED_RUSTFLAGS: "-Dwarnings",
+    CARGO_PROFILE_DEV_DEBUG: "0", CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: "cc", CARGO_HOST_LINKER: "cc", CARGO_UNSTABLE_BUILD_STD: "core", CARGO_ALIAS_VERUS: "build",
+    RUSTC: "rustc", RUSTC_WRAPPER: "sccache", RUSTC_WORKSPACE_WRAPPER: "clippy-driver", RUSTFLAGS: "-Dwarnings", RUSTDOCFLAGS: "-Dwarnings",
+  };
+  const inherited = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:CARGO|RUST)/i.test(name)));
+  const homes = { CARGO_HOME: cargoHome, RUSTUP_HOME: temporary("pdd-kit-rustup-home-"), RUSTUP_TOOLCHAIN: "1.100.0" };
+  const seen = JSON.parse(execFileSync(process.execPath, ["--import", hermetic, "--input-type=module", "-e", script], { env: { ...inherited, ...settings, ...homes }, encoding: "utf8" }));
+  assert.deepEqual(seen, { cargoTarget: build, build: homes }, "the Cargo and rustup homes and the toolchain stay");
 });
 
 test("an environment that already holds the case probe's lower-case name still reads as one that tells names apart, so two names differing only in case each get their value back", { skip: windows && "Windows reads a name in any case" }, () => {
