@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -142,8 +141,9 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
 
 /**
  * Whether the files' fingerprint reads each of `paths`, given from the project's top with `/` between names: git lists
- * it as a file of the project it doesn't ignore (as worktreeState reads them), outside .pdd-kit, and it is a file, not a
- * link, whose target's content the fingerprint doesn't read. A run is shown current on such a file alone.
+ * it as a file of the project it doesn't ignore (as worktreeState reads them), outside .pdd-kit, and it is a file reached
+ * through no link, at it or on the way to it, whose target's content the fingerprint wouldn't read. A run is shown
+ * current on such a file alone.
  */
 export async function inFingerprint(root: string, paths: readonly string[], signal?: AbortSignal): Promise<boolean> {
   if (paths.length === 0) return true;
@@ -153,7 +153,13 @@ export async function inFingerprint(root: string, paths: readonly string[], sign
     // matches none of them.
     const listed = new Set((await gitOutput(root, ["--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...paths], signal)).toString("utf8").split("\0"));
     if (!paths.every(path => listed.has(path))) return false;
-    for (const path of paths) if (!(await lstat(join(root, path))).isFile()) return false;
+    // Opened below the root without following a link, on the way or at the file: a folder that is a link keeps its files
+    // in git's index, but the fingerprint reads only the link's text.
+    for (const path of paths) {
+      const opened = await openBelow(root, join(root, path));
+      if (opened.kind !== "file") return false;
+      await opened.handle.close();
+    }
     return true;
   } catch (error) {
     if (signal?.aborted) throw error;

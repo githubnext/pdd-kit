@@ -140,6 +140,8 @@ export function checkedTargets(backend: string, tool: string, args: readonly str
 
 /** The spec tla tlc checks, its folder and the configuration it reads, from the project's top, as tla tlc reads its arguments; undefined when one is outside the project. */
 function tlcReads(args: readonly string[], fromTop: (word: string) => string | undefined): { folder: string; spec: string; config: string } | undefined {
+  // TLC's own -config, which tla tlc refuses, would name another configuration than --config: then nothing is bound.
+  if (args.some(word => word === "-config" || word.startsWith("-config="))) return undefined;
   const at = specIndex([...args], "--config");
   if (at < 0) return undefined;
   const config = optionValue([...args], "--config");

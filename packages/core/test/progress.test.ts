@@ -333,6 +333,7 @@ test("a run's targets bind only files the fingerprint reads: a TLC run's spec an
   await writeFile(join(model, "MCH.cfg"), "INIT Init\n");
   const tlc = () => receiptTargets("tla", "tlc", ["models/tla/H/MCH.tla"], helpOf("tla", "tlc"), root, root);
   assert.deepEqual(await tlc(), [{ path: "models/tla/H", folder: true }], "both files git reads");
+  assert.deepEqual(await receiptTargets("tla", "tlc", ["models/tla/H/MCH.tla", "-config", "models/tla/H/MCH.cfg"], helpOf("tla", "tlc"), root, root), [], "TLC's own -config, which tla tlc refuses, binds nothing");
   await writeFile(join(root, ".gitignore"), "*.cfg\n");
   assert.deepEqual(await tlc(), [], "a configuration git ignores binds nothing");
   await writeFile(join(root, ".gitignore"), "");
@@ -344,6 +345,30 @@ test("a run's targets bind only files the fingerprint reads: a TLC run's spec an
   await writeFile(join(root, "ignored.ts"), "export const b = 1;\n");
   await writeFile(join(root, ".gitignore"), "ignored.ts\n");
   assert.deepEqual(await receiptTargets("lemmascript", "trust", ["kept.ts", "ignored.ts"], helpOf("lemmascript", "trust"), root, root), [{ path: "kept.ts", folder: false }], "a file git ignores binds nothing");
+});
+
+test("a file reached through a folder that is a link binds nothing, though git still lists it", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
+  const root = await project(t, true);
+  const helpOf = (backend: string, tool: string) => {
+    const help = (registry.find(entry => entry.id === backend)!.tools as Record<string, { help?: ToolHelp | ((backendId: string) => ToolHelp) }>)[tool]!.help!;
+    return typeof help === "function" ? help(backend) : help;
+  };
+  const model = join(root, "models", "tla", "H");
+  await mkdir(model, { recursive: true });
+  await writeFile(join(model, "Main.tla"), "---- MODULE Main ----\n====\n");
+  await writeFile(join(model, "Main.cfg"), "INIT Init\n");
+  execFileSync("git", ["-C", root, "add", "models"]);
+  const tlc = () => receiptTargets("tla", "tlc", ["models/tla/H/Main.tla"], helpOf("tla", "tlc"), root, root);
+  assert.deepEqual(await tlc(), [{ path: "models/tla/H", folder: true }]);
+  // The tracked folder becomes a link to a folder outside the project: git's index still lists its files, but the
+  // fingerprint reads only the link's text, so what TLC reads there could change unseen.
+  const outside = temporary("pdd-kit-outside-model-");
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, "Main.tla"), "---- MODULE Main ----\n====\n");
+  await writeFile(join(outside, "Main.cfg"), "INIT Init\n");
+  await rm(model, { recursive: true });
+  await symlink(outside, model, "dir");
+  assert.deepEqual(await tlc(), [], "a folder that is a link binds nothing");
 });
 
 test("proved needs each file the plan proves to be one the fingerprint reads, never a link", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
