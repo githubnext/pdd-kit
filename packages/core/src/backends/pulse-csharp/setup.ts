@@ -149,7 +149,9 @@ export const sdkCliHome = "cli-home";
  * and define `pinned_sdk`, which succeeds when `$sdk/dotnet --list-sdks`, run with the environment a build there gets
  * (`pinnedEnv`), exits 0 and lists the pinned SDK.
  */
-const pinnedEnv = sh`DOTNET_ROOT="$sdk" DOTNET_CLI_HOME="$sdk"/${sdkCliHome} DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1`.text;
+// TMPDIR is the real path of the temporary folder: .NET opens it for a named mutex refusing a link, as NuGet's restore
+// does on macOS (see dotnet.ts's dotnetEnv).
+const pinnedEnv = sh`DOTNET_ROOT="$sdk" DOTNET_CLI_HOME="$sdk"/${sdkCliHome} DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 TMPDIR="$(cd -P -- "\${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)"`.text;
 const pinnedSdkLines = [
     'tools="${PDD_KIT_TOOLS_HOME:-}"',
     'tools="${tools#"${tools%%[![:space:]]*}"}"',
@@ -179,7 +181,7 @@ const pinnedDotnetLines = [
     "if pinned_sdk; then",
     '    dotnet="$sdk/dotnet"',
     `    ${pinnedEnv}`,
-    "    export DOTNET_ROOT DOTNET_CLI_HOME DOTNET_NOLOGO DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+    "    export DOTNET_ROOT DOTNET_CLI_HOME DOTNET_NOLOGO DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE TMPDIR",
     "else",
     "    dotnet=dotnet",
     "fi",

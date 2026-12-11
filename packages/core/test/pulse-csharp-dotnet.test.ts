@@ -644,6 +644,23 @@ test("where the tools folder has no pinned SDK, runPalcs installs it there as se
   assert.equal(existsSync(join(home, sdkInstalledMark)), false);
 });
 
+test("every run of the pinned SDK's dotnet gets TMPDIR as that folder's real path, since .NET opens it refusing a link, as NuGet's restore does on macOS", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-palcs-tmpdir-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { checkout, log, home } = await palcsStandIns(root);
+  const real = join(root, "tmp-real");
+  const link = join(root, "tmp-link");
+  await mkdir(real);
+  await symlink(real, link);
+  await writeFile(join(home, "dotnet"), `#!/bin/sh\n[ "$1" = --list-sdks ] && { echo "10.0.405 [${home}/sdk]"; exit 0; }\necho "tmp=$TMPDIR" >> "${log}"\n`);
+  const tools = join(root, "tools");
+  assert.equal(dotnetEnv(join(home, "dotnet"), { PDD_KIT_TOOLS_HOME: tools, TMPDIR: link }).TMPDIR, real, "pdd-kit's own runs");
+  assert.equal(dotnetEnv(join(root, "bin", "dotnet"), { PDD_KIT_TOOLS_HOME: tools, TMPDIR: link }).TMPDIR, undefined, "a dotnet from PATH runs with the environment as it is");
+  const shell = await shellPalcs(root, checkout, log, { PATH: "/usr/bin:/bin", HOME: root, PDD_KIT_TOOLS_HOME: tools, TMPDIR: link });
+  assert.equal(shell.status, 0, shell.stderr);
+  assert.equal(shell.log, `tmp=${real}`, "palcs() in setup's smoke, check, prove and CI");
+});
+
 test("runPalcs installs the SDK into the tools folder it then looks in: a relative PDD_KIT_TOOLS_HOME is read from where pdd-kit runs, never from the folder palcs runs in", { skip: skipOnWindows }, async t => {
   const root = await realpath(temporary("pdd-kit-palcs-relative-tools-"));
   t.after(() => rm(root, { recursive: true, force: true }));

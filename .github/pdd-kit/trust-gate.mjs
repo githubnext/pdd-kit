@@ -11614,7 +11614,9 @@ const sdkCliHome = "cli-home";
  * and define `pinned_sdk`, which succeeds when `$sdk/dotnet --list-sdks`, run with the environment a build there gets
  * (`pinnedEnv`), exits 0 and lists the pinned SDK.
  */
-const pinnedEnv = sh `DOTNET_ROOT="$sdk" DOTNET_CLI_HOME="$sdk"/${sdkCliHome} DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1`.text;
+// TMPDIR is the real path of the temporary folder: .NET opens it for a named mutex refusing a link, as NuGet's restore
+// does on macOS (see dotnet.ts's dotnetEnv).
+const pinnedEnv = sh `DOTNET_ROOT="$sdk" DOTNET_CLI_HOME="$sdk"/${sdkCliHome} DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 TMPDIR="$(cd -P -- "\${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)"`.text;
 const pinnedSdkLines = [
     'tools="${PDD_KIT_TOOLS_HOME:-}"',
     'tools="${tools#"${tools%%[![:space:]]*}"}"',
@@ -11643,7 +11645,7 @@ const pinnedDotnetLines = [
     "if pinned_sdk; then",
     '    dotnet="$sdk/dotnet"',
     `    ${pinnedEnv}`,
-    "    export DOTNET_ROOT DOTNET_CLI_HOME DOTNET_NOLOGO DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE",
+    "    export DOTNET_ROOT DOTNET_CLI_HOME DOTNET_NOLOGO DOTNET_CLI_TELEMETRY_OPTOUT DOTNET_SKIP_FIRST_TIME_EXPERIENCE TMPDIR",
     "else",
     "    dotnet=dotnet",
     "fi",
@@ -12009,6 +12011,7 @@ return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, s
 const module_backends_pulse_csharp_dotnet = (() => {
 const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { readDotnetSdks } = module_readers_dotnet_sdks;
+const { realPathAsStored } = module_workflows_lib_repository_paths;
 const { programOnPath } = module_backends_path_program;
 const { toolsHome } = module_backends_tools_home;
 const { dotnetSdkFolder, palcsSdkPin, sdkCliHome, sdkGlobalJson, sdkInstalledMark } = module_backends_pulse_csharp_setup;
@@ -12019,11 +12022,26 @@ const dotnetSdkHome = (env = process.env) => resolve(toolsHome(env), palcsSdkPin
 /**
  * What `program` runs with besides `env`: for the pinned folder's dotnet, DOTNET_ROOT on that folder, its CLI's home
  * inside it (`sdkCliHome`), and no logo, telemetry or first-run setup, so no other installation's SDKs or workloads mix in
- * and a fresh HOME sets nothing up; nothing for any other dotnet.
+ * and a fresh HOME sets nothing up; and TMPDIR as the real path of the temporary folder it names, since .NET opens that
+ * folder for a named mutex refusing a link (as NuGet's restore does on macOS). Nothing for any other dotnet.
  */
 function dotnetEnv(program, env = process.env) {
     const home = dotnetSdkHome(env);
-    return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_HOME: join(home, sdkCliHome), DOTNET_NOLOGO: "1", DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
+    if (dirname(program) !== home)
+        return {};
+    const temporary = realTemporaryFolder(env);
+    return { DOTNET_ROOT: home, DOTNET_CLI_HOME: join(home, sdkCliHome), DOTNET_NOLOGO: "1", DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1", ...temporary === undefined ? {} : { TMPDIR: temporary } };
+}
+/** The real path of the temporary folder TMPDIR names, or undefined when it names none, where .NET takes its own. */
+function realTemporaryFolder(env) {
+    if (!env.TMPDIR)
+        return undefined;
+    try {
+        return realPathAsStored(env.TMPDIR);
+    }
+    catch {
+        return undefined;
+    }
 }
 const run = (argv, cwd, env) => new Promise(done => {
     const file = commandProgram(argv[0], cwd, env);

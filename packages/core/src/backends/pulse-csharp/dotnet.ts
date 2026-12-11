@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { commandProgram, notOnPath, spawnProgram } from "../../program-launch.ts";
 import { readDotnetSdks } from "../../readers/dotnet-sdks.ts";
+import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
 import { programOnPath } from "../path-program.ts";
 import { toolsHome } from "../tools-home.ts";
 import { dotnetSdkFolder, palcsSdkPin, sdkCliHome, sdkGlobalJson, sdkInstalledMark } from "./setup.ts";
@@ -18,11 +19,24 @@ export const dotnetSdkHome = (env: NodeJS.ProcessEnv = process.env) => resolve(t
 /**
  * What `program` runs with besides `env`: for the pinned folder's dotnet, DOTNET_ROOT on that folder, its CLI's home
  * inside it (`sdkCliHome`), and no logo, telemetry or first-run setup, so no other installation's SDKs or workloads mix in
- * and a fresh HOME sets nothing up; nothing for any other dotnet.
+ * and a fresh HOME sets nothing up; and TMPDIR as the real path of the temporary folder it names, since .NET opens that
+ * folder for a named mutex refusing a link (as NuGet's restore does on macOS). Nothing for any other dotnet.
  */
 export function dotnetEnv(program: string, env: NodeJS.ProcessEnv = process.env): Record<string, string> {
     const home = dotnetSdkHome(env);
-    return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_HOME: join(home, sdkCliHome), DOTNET_NOLOGO: "1", DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
+    if (dirname(program) !== home) return {};
+    const temporary = realTemporaryFolder(env);
+    return { DOTNET_ROOT: home, DOTNET_CLI_HOME: join(home, sdkCliHome), DOTNET_NOLOGO: "1", DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1", ...temporary === undefined ? {} : { TMPDIR: temporary } };
+}
+
+/** The real path of the temporary folder TMPDIR names, or undefined when it names none, where .NET takes its own. */
+function realTemporaryFolder(env: NodeJS.ProcessEnv): string | undefined {
+    if (!env.TMPDIR) return undefined;
+    try {
+        return realPathAsStored(env.TMPDIR);
+    } catch {
+        return undefined;
+    }
 }
 
 type Ran = { code: number | null; stdout: string; stderr: string };
