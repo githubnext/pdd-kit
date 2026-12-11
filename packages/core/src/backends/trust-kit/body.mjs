@@ -4072,7 +4072,7 @@ async function lemmascriptTrust(options) {
             if (mismatch.differs.length)
                 fail(`IMPORT     ${show(file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
             else if (proved)
-                lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
+                lines.push(`proven     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
             else
                 sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
         }
@@ -4133,7 +4133,7 @@ async function lemmascriptTrust(options) {
             const theorem = byName.get(`${name}.spec`);
             const triple = byName.get(`${name}.spec_triple`);
             if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name)
-                account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+                account.lines.push(`proven     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
             else
                 failed(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
         }
@@ -4684,7 +4684,7 @@ async function refuteCheck(options) {
         const axioms = [...new Set([...types.matchAll(/^(?:@\[[^\]\n]*\]\s*)?axiom\s+([^\s({:]+)/gm)].map(match => match[1]))];
         const mirrors = new Set([...types.matchAll(/^def\s+([^\s({:]+)/gm)].map(match => match[1]));
         const nonce = randomBytes(8).toString("hex");
-        const marker = `pdd-kit refute ${nonce} unproved`;
+        const marker = `pdd-kit refute ${nonce} unproven`;
         const check = [...kept, "", ...attemptTactic, ""];
         /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s, under the commands that scope that SPOT's proof. */
         const attemptsAt = (name) => {
@@ -5768,7 +5768,7 @@ const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_
 /** The last line of an account that holds, which the prove command and CI read. */
 const justifiedLine = "trust account: justified";
 /** The line for an obligation no evidence covers. */
-const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+const uncoveredLine = (fact) => `UNPROVEN   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
 /** The line for evidence that covers no obligation. */
 const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
 /** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
@@ -9187,7 +9187,7 @@ async function palTrust(options) {
             && other.contract.text === contract.text && (!other.contract.divergent || contract.divergent));
         const label = `${assumed.kind === "pure" ? "the _pure" : "the"} outside function ${name}, whose contract PAL assumes`;
         if (proved !== undefined && proved.origin.file !== undefined) {
-            lines.push(`proved     ${name}  PAL wrote a proved ${proved.module} with the same contract from ${show(proved.origin.file)}`);
+            lines.push(`proven     ${name}  PAL wrote a proven ${proved.module} with the same contract from ${show(proved.origin.file)}`);
             const definer = (readings[proved.run] ?? []).find(reading => reading.raw.some(declaration => declaration.body && declaration.functions[0] === name));
             links.push({ name, binder: definer?.file ?? proved.origin.file });
             sites.push({ label, ...source === undefined ? {} : { source }, anchors: source === undefined ? [] : [origin.start.line], optional: true });

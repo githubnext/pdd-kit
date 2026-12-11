@@ -577,7 +577,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
       // number), makes that axiom say what the proof never covered, which can prove anything (upstream LemmaScript#469).
       const mismatch = proved ? typedImport(extern, extracted.get(input!)!, report, name!) : { typed: false, differs: [] };
       if (mismatch.differs.length) fail(`IMPORT     ${show(file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input!)}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
-      else if (proved) lines.push(`proved     ${extern.qualified}  imported from ${show(input!)}, which this gate checks too`);
+      else if (proved) lines.push(`proven     ${extern.qualified}  imported from ${show(input!)}, which this gate checks too`);
       else sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
     }
   }
@@ -630,7 +630,7 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     for (const name of report.functions) {
       const theorem = byName.get(`${name}.spec`);
       const triple = byName.get(`${name}.spec_triple`);
-      if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+      if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) account.lines.push(`proven     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
       else failed(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
     }
     const externAxioms = [...new Set([...generated].map(entry => entry.split("\0")[1]!))];
@@ -1158,7 +1158,7 @@ async function refuteCheck(options: RefuteCheckOptions): Promise<{ ok: boolean; 
     const axioms = [...new Set([...types.matchAll(/^(?:@\[[^\]\n]*\]\s*)?axiom\s+([^\s({:]+)/gm)].map(match => match[1]!))];
     const mirrors = new Set([...types.matchAll(/^def\s+([^\s({:]+)/gm)].map(match => match[1]!));
     const nonce = randomBytes(8).toString("hex");
-    const marker = `pdd-kit refute ${nonce} unproved`;
+    const marker = `pdd-kit refute ${nonce} unproven`;
     const check = [...kept, "", ...attemptTactic, ""];
     /** Each attempt at proving `name`: grind; simp with the contracts the scratch types state; each SPOT's own script, as `name`'s, under the commands that scope that SPOT's proof. */
     const attemptsAt = (name: string): { scope: string[][]; script: string[] }[] => {

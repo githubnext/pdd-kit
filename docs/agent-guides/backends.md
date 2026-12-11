@@ -141,7 +141,7 @@ The install ends in one of three states:
 
 pal-csharp's F\*, which pal-csharp's `make tools` builds from source in about 35 minutes, is kept in the Actions cache by the commit `palcsFStar` pins and the platform, as pal-csharp's own CI keeps it. The first run at a new pin builds it; later runs restore it, and their install needs no OCaml. `pdd-kit tool pulse-csharp knowledge` names the same cache for a project's CI.
 
-A new backend needs a `cells` entry in `scripts/install-matrix.ts` for its layout, proved unit, refuted unit with expected message, and real-tool tests. `tests/install-matrix.test.ts` fails until the backend has one.
+A new backend needs a `cells` entry in `scripts/install-matrix.ts` for its layout, proven unit, refuted unit with expected message, and real-tool tests. `tests/install-matrix.test.ts` fails until the backend has one.
 
 ### Verus trust account
 
@@ -253,7 +253,7 @@ LemmaScript translates TypeScript `//@` contracts to Lean with `lsc` (Velvet), i
 
 - **Soundness checks (`support.ts`):** Catches four things that `lsc` accepts unsoundly: mutable closure captures, non-literal default parameters, module-scope state, and union reads outside an allowlist (`union-fields.ts`). The closure and module-state check (`closures.ts`) reads the TypeScript with the compiler of the pinned `lsc`, which parses it as `lsc` does, so it needs no native module. It also refuses a bare block that declares a name, a `for` counter named like any outer binding, and shadowing inside functions. Also refuses array or object mutations that `lsc` does not follow and calls it cannot read (`mutations.ts`). Also refuses anything that could define or redefine a property, which `lsc` reads as plain data (`accessors.ts`). Also refuses importing a function with a `//@ type` line on a parameter or result, because callers assume the TypeScript types.
 - **Axiom audit (`report --axioms`):** Replays the file's compiled `.olean` modules through the Lean kernel. It runs no project command.
-- **Trust gate:** Each function that `lsc extract` reads needs a `<f>.spec` theorem. That theorem states its generated `<f>.spec_triple`, proved by `prove_correct <f>`. `PddKitAudit.lean` checks it. The gate resolves imports with the TypeScript compiler of `lsc`. It proves an import from a checked file only when both `lsc` reports match each argument type and the result type. A `//@ type` line on the function or a type alias, a destructured parameter, or a missing type fails the import.
+- **Trust gate:** Each function that `lsc extract` reads needs a `<f>.spec` theorem. That theorem states its generated `<f>.spec_triple`, proven by `prove_correct <f>`. `PddKitAudit.lean` checks it. The gate resolves imports with the TypeScript compiler of `lsc`. It proves an import from a checked file only when both `lsc` reports match each argument type and the result type. A `//@ type` line on the function or a type alias, a destructured parameter, or a missing type fails the import.
 
 </details>
 
@@ -265,7 +265,7 @@ Pulse for C proves C in place with PAL (`pal.h`). When PAL refuses a construct, 
 - **`survey` and `report`:** They run PAL on the C files, with each library's `pal_specs.h` included first (`--include`).
 - **Check, prove, and CI steps:** They fail first when a library's copy of `pal.h` is not the pinned PAL's own `test/pal.h`.
 - **`toolchain`:** It takes no C files. It finds the `fstar.exe` on `PATH`. Then it compares the SHA-256 hashes of `fstar.exe`, and of the `krml`, `krmllib`, and bundled Z3 in that F\* install, with the pins.
-- **Trust gate:** It decides only from PAL and F\* output: the modules, the intermediate representation, `source_range_info.json`, and F\* JSON messages. It allows F\* escapes only for the three target facts of PAL. A repository file must preprocess the same under PAL and under the build's `$CC`, with the `pal.h` annotations removed. A proved function with external linkage must be the only strong (`T`) object definition in `nm`. An `nm` or dependency-file line the gate cannot read fails, and so does an `nm` letter that does not say what the link binds.
+- **Trust gate:** It decides only from PAL and F\* output: the modules, the intermediate representation, `source_range_info.json`, and F\* JSON messages. It allows F\* escapes only for the three target facts of PAL. A repository file must preprocess the same under PAL and under the build's `$CC`, with the `pal.h` annotations removed. A proven function with external linkage must be the only strong (`T`) object definition in `nm`. An `nm` or dependency-file line the gate cannot read fails, and so does an `nm` letter that does not say what the link binds.
 
 </details>
 

@@ -95,7 +95,7 @@ export function trustItems(log: VirLog, scope: TrustScope = {}): TrustItem[] {
       else if (!benignAttributes.has(flag)) at("unknown-attribute", false, `Verus prints ${flag} = true, a flag this audit doesn't know, so it can't tell whether it trusts the function`);
     }
     if (fn.proxy !== undefined) at("assume_specification", false, "the contract of a library function, taken on trust");
-    for (const assumption of fn.assumptions) at("assume", true, "an assume, an admit or an assume_ in the function, however a macro wrote it, is an unproved assumption, never a trusted piece", assumption);
+    for (const assumption of fn.assumptions) at("assume", true, "an assume, an admit or an assume_ in the function, however a macro wrote it, is an unproven assumption, never a trusted piece", assumption);
     for (const call of fn.undeclaredCalls.filter(entry => entry.callee === undefined || !functions.has(entry.callee))) at("assume_externals_available_without_declaration", false, `calls ${call.callee === undefined ? "a function" : friendlyName(call.callee)}, which Verus has no declaration for, through assume_externals_available_without_declaration`, call);
   }
   // The types whose Drop impl Verus checks: each verified `drop`'s impl is for the type its trait arguments name.

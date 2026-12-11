@@ -3,7 +3,7 @@
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.webp" />
     <source media="(prefers-reduced-motion: reduce)" srcset=".github/assets/hero-light.webp" />
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.gif" />
-    <img src=".github/assets/hero-light.gif" alt="An animation in an app window titled src/cache.rs, floating on a soft pastel background. A promise types out: insert never grows the cache past its capacity. Beside it is a grid of squares, one for each input. Tests check 6 inputs and turn those squares green. Then the proof sweeps across the whole grid, turning the squares green, and catches one in red: len() = capacity + 1. Your agent fixes the code, the red square turns green, and the proof reads proved for every input." width="100%" />
+    <img src=".github/assets/hero-light.gif" alt="An animation in an app window titled src/cache.rs, floating on a soft pastel background. A promise types out: insert never grows the cache past its capacity. Beside it is a grid of squares, one for each input. Tests check 6 inputs and turn those squares green. Then the proof sweeps across the whole grid, turning the squares green, and catches one in red: len() = capacity + 1. Your agent fixes the code, the red square turns green, and the proof reads proven for every input." width="100%" />
   </picture>
 </p>
 
@@ -21,7 +21,7 @@
 
 # PDD Kit
 
-Proof-Driven Development Kit (PDD Kit) adds formal verification to the coding agent you already use. It plans a [spec](docs/reference/glossary.md#spec) with you, proves your code against it, and reports what is [proved, tested and trusted](#ship-it-and-report-honestly).
+Proof-Driven Development Kit (PDD Kit) adds formal verification to the coding agent you already use. It plans a [spec](docs/reference/glossary.md#spec) with you, proves your code against it, and reports what is [proven, tested and trusted](#ship-it-and-report-honestly).
 
 **It plugs into your agent.** One installer adds PDD Kit to each agent it finds. Every agent gets the same [skills](docs/reference/glossary.md#skill), the [`pdd-kit` command](docs/reference/glossary.md#pdd-kit-command) and the [`ast_grep`](docs/reference/glossary.md#ast_grep) code-search tool. You work in your agent, with no separate app.
 
@@ -66,7 +66,7 @@ Once the proof passes, two adversaries, separate agents on other model families,
 
 | Mark | What it means for you |
 | --- | --- |
-| **Proved** | The proof tool ran and passed. The claim holds for every input that the spec covers. |
+| **Proven** | The proof tool ran and passed. The claim holds for every input that the spec covers. |
 | **Tested** | Tests passed for the inputs that they check. Other inputs are not checked. |
 | **Trusted** | Assumed without a proof, such as a library or the operating system. A `// TRUSTED:` comment above it in your code gives the reason. If the reason is wrong, a claim that relies on it can be wrong. |
 | **Not promised** | Outside the report, such as speed, or behavior that nobody wrote down. |
@@ -196,7 +196,7 @@ Uninstall lists what it removes and keeps, and asks you to type `yes`. It keeps 
 
 ## Try it
 
-Start your agent in your project's folder, for example `cd my-project`, then `claude`. Then ask for what you want proved, in your own words:
+Start your agent in your project's folder, for example `cd my-project`, then `claude`. Then ask for what you want proven, in your own words:
 
 ```text
 Prove that src/cache.rs::insert keeps the capacity bound.
@@ -207,7 +207,7 @@ Which proof backend would take src/queue.ts, and why?
 The agent loads the `pdd-kit-manual` skill, which picks one of two paths and tells you which:
 
 - **Several [units](docs/reference/glossary.md#unit), or intent that is not clear:** PDD Kit writes a plan. It proves the plan after you approve it.
-- **One small, pure function:** PDD Kit does the work inline and replies in the chat. It calls a result proved only if a check that it ran passed.
+- **One small, pure function:** PDD Kit does the work inline and replies in the chat. It calls a result proven only if a check that it ran passed.
 
 ### What you see
 
@@ -218,7 +218,7 @@ On the plan path, you see these steps in your agent:
 1. **The plan.** It writes the plan in `.pdd-kit/plans/SLUG/` in your project. `SLUG` is the folder name that the agent chooses and reports. Then it asks you to review the plan. Read `plan.md`, and tell the agent what to change. When the plan is `ready to prove`, reply `Prove the plan.` to approve it.
 1. **The proof.** The first time a proof backend is needed, PDD Kit installs its proof tool in `~/.pdd-kit/tools`, which needs network access. Then it proves the code, and the adversaries try to break the proof.
 1. **CI.** `pdd-ship` edits your build and CI files to run the proof, with no separate question. It pushes nothing unless you ask. To skip this step, ask for a proof only.
-1. **The report.** The agent's last reply starts with the outcome: pass; blocked, with the blocker; or fail, with what is still open. Then it lists what is proved, tested and trusted, with each command that it ran and the exit code. Only a pass is a proof.
+1. **The report.** The agent's last reply starts with the outcome: pass; blocked, with the blocker; or fail, with what is still open. Then it lists what is proven, tested and trusted, with each command that it ran and the exit code. Only a pass is a proof.
 
 The agent sets the first line of `decisions.md` in the plan folder, and your reply does not change it. `Status: ready to prove` means that the plan check passed and both reviewers approved the spec. With `Status: draft`, PDD Kit proves the plan only when you ask for that plan, and the report says that the plan was not approved.
 
@@ -261,7 +261,7 @@ flowchart LR
     plan -- "you approve the plan" --> prove["pdd-prove<br/>proof, 2 adversaries"]
     prove -- "break found" --> prove
     prove --> ship["pdd-ship<br/>build and CI gate"]
-    inline --> report["Report<br/>proved · tested · trusted"]
+    inline --> report["Report<br/>proven · tested · trusted"]
     ship --> report
 ```
 

@@ -37,7 +37,7 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
 
 - **A function's contract** is its `//@ requires` and `//@ ensures`, on the function in the user's file, immediately
   before the function or before its first statement; `lsc extract` lists the clauses it read, and a clause it doesn't
-  list is one the proof never sees. A plan's stub adds `//@ extern` until it is proved: an `//@ extern` body is never
+  list is one the proof never sees. A plan's stub adds `//@ extern` until it is proven: an `//@ extern` body is never
   checked. Invariants and `decreases` are `//@` lines too.
 - **The plan's words above each promise.** The `//` comment above each `//@ ensures` that states one of the plan's
   invariants, and each `//@ contract` line, is that invariant's sentence, word for word, as the plan titles its fold.
@@ -64,7 +64,7 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
 - **Why an assumption is safe** goes in a `// TRUSTED: <why>` comment directly above each `//@ extern`, one per extern,
   and above each import of a function no file the gate checks proves, one per function. Read the `.types.lean` for such
   a function: where `lsc` makes it opaque, the proof assumes it is deterministic and pure and takes its `//@` contract,
-  if it has one, as an axiom, so `next() - next() === 0` proves for a counter while node returns -1. An import is proved
+  if it has one, as an axiom, so `next() - next() === 0` proves for a counter while node returns -1. An import is proven
   only when its file is one the gate also checks and `lsc` reads the function there.
 - **SPOTs and client proofs** are the package's own tests, in the `<file>.test.ts` beside the code: an exported function
   marked `// pdd_spot: <what it pins>` that calls the code on concrete inputs, with an `//@ ensures` stating the exact
@@ -218,12 +218,12 @@ shows the gap:
 
 **Scope.** Specify and prove only the functions the plan or request names, and the callees their proofs need. Leave
 every other function as it is, even one the same file or its tests use; when a callee needs a contract the request
-doesn't settle, say so and stop rather than choose one. Every function of a file the unit proves is proved: the trust gate
+doesn't settle, say so and stop rather than choose one. Every function of a file the unit proves is proven: the trust gate
 fails a `//@ verify` that leaves one out, since `lsc` then translates only the functions that carry it. When a file also holds
 functions the plan leaves alone, the plan says whether to prove them too or move them to a file of their own; don't choose
 for it.
 
-**Model.** The TypeScript is the program, and `lsc` is the translator: it is not proved, so it is a trusted piece (`lsc-translation`).
+**Model.** The TypeScript is the program, and `lsc` is the translator: it is not proven, so it is a trusted piece (`lsc-translation`).
 LemmaScript proofs assume the values a unit reads are plain data of the types they declare, with no getters, setters or proxies,
 and an unchanged standard library: `lsc` models every object as plain data, so a getter behind a value can make the TypeScript
 do what the proof rules out. Inside the unit the backend refuses, anywhere in its files, everything that could define or redefine a property: a getter, setter or `accessor`
@@ -247,12 +247,12 @@ and `no-global-assign`, or equivalent checks; pdd-kit checks its own code the sa
 other than to call one of their members, makes no parameter a number.
 Record `number-is-int` wherever the unit does arithmetic, `Unknown` for an `any` or `unknown` value, each `//@ extern` function with its
 contract, `skip:<function>` for a `//@ skip`, and `verify:<file>` for a file with `//@ verify`. Each entrypoint in scope (a route handler,
-an exported function, a component) is annotated and proved as itself, its contract stating everything it does for its caller; each call
+an exported function, a component) is annotated and proven as itself, its contract stating everything it does for its caller; each call
 it makes outside verification (the database, the network, the framework) is a `//@ extern` with a contract, a trusted piece, even
 `//@ ensures true` when the proof needs nothing from it. Whether `lsc` takes a construct the entrypoint uses (`async` and
 `await`, a class, a non-integer number) is what its source and a probe say at the installed version (see the end of **The work**), never this
 skill or memory. When `lsc` refuses the entrypoint's body, a state machine goes to a TLA+ model as itself in
-`models/tla/<Module>/`, and other code is a trusted boundary with tests, never a proved helper behind an unproved route;
+`models/tla/<Module>/`, and other code is a trusted boundary with tests, never a proven helper behind an unproven route;
 the plan cites the refusal.
 
 **Specify.** A contract is `//@ requires` and `//@ ensures` before the function. A SPOT pins one exact answer (see **Where things go**);
@@ -295,7 +295,7 @@ missing: read the warned lines.
 
 ## A state machine in place
 
-A screen's reducer or store, or a connection's lifecycle, is proved on the TypeScript itself: the invariant is the
+A screen's reducer or store, or a connection's lifecycle, is proven on the TypeScript itself: the invariant is the
 contract of the transition function, `//@ requires` on the incoming state and `//@ ensures` on the result, and the
 initial state satisfies it.
 
@@ -326,7 +326,7 @@ export function step(s: State, e: Event): State {
 
 This covers every order of events: `initial` establishes the invariant, and `step` keeps it for any event from any state
 that has it, so by induction it holds after every sequence of clicks, replies, failures and timers, however they
-interleave. That is the safety a model checker would explore, proved on the code that ships. State the invariant over
+interleave. That is the safety a model checker would explore, proven on the code that ships. State the invariant over
 what the person sees and can do (at most one request in flight, "submitting" exactly while one is), and prove the
 screen's own handler or component that computes the next state and makes its calls: each request, timer and store it
 calls is a `//@ extern` with a contract, and its results come back as events. A SPOT pins a short story: from `initial()`,

@@ -22,7 +22,7 @@ long and only an audit or an attack needs it, so leave it unread while you write
 
 A `PASS` needs a completed search with no violation, zero states left on the queue, and at least one check enabled.
 A simulation, a depth bound, or a temporal property checked under `SYMMETRY` can't establish `PASS`.
-If the wrapper prints `UNCHECKED`, report the property as unchecked, never as proved. Include the reason it prints.
+If the wrapper prints `UNCHECKED`, report the property as unchecked, never as proven. Include the reason it prints.
 A `COUNTEREXAMPLE` shows a violation. An `ERROR` means TLC couldn't complete the check.
 Don't shrink a constant, add a constraint, an `ASSUME`, or fairness, or drop a property to make TLC pass.
 Report the change you need instead. A clean trace replay covers the traces it replayed. It doesn't prove that the code
@@ -198,6 +198,6 @@ tests (a Playwright run, a reducer test that feeds events) and replays each sequ
 reaches but the code shows, or a transition the code takes that the model has no action for, is a model error to fix
 before any property counts.
 
-A screen proved in place can still have a `protocol` unit here for what no transition's contract states: another tab or
+A screen proven in place can still have a `protocol` unit here for what no transition's contract states: another tab or
 client on the same state, the server's own concurrency, or a reply that must eventually come. Model those actors and
 properties, not the transitions the in-place proof already covers.

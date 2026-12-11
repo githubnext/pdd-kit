@@ -14,7 +14,7 @@ import { accountedFor, hasMatch, justified, problemCount, type Ledger, type Trus
 export const justifiedLine = "trust account: justified";
 
 /** The line for an obligation no evidence covers. */
-const uncoveredLine = (fact: TrustFact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+const uncoveredLine = (fact: TrustFact) => `UNPROVEN   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
 
 /** The line for evidence that covers no obligation. */
 const strayLine = (fact: TrustFact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;

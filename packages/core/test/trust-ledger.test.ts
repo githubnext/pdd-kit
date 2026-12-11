@@ -62,7 +62,7 @@ test("an obligation with no evidence, or evidence of another kind, and evidence 
   ledger.evidence("proof", "wrap", "PddKitAudit");
   assert.deepEqual(ledger.verdict(), {
     lines: [
-      "UNPROVED   src/clamp.ts:4  proof clamp: the tools' output holds no evidence for it",
+      "UNPROVEN   src/clamp.ts:4  proof clamp: the tools' output holds no evidence for it",
       "STRAY      lake build  refuted clamp: evidence for nothing the account had to check",
       "trust account: 2 problem(s): read the lines above",
     ],
