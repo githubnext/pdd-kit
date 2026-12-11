@@ -28,6 +28,9 @@ on:
       - packages/core/src/backends/verus/release.ts
       - packages/core/src/backends/lemmascript/pins.ts
       - packages/core/src/backends/lemmascript/lsc.ts
+      - packages/core/src/backends/lemmascript/lsc-lock.json
+      - packages/core/src/backends/lemmascript/lsc-lock.ts
+      - packages/core/src/backends/lemmascript/lsc-package.ts
       - packages/core/src/backends/lean-kit/pins.ts
       - packages/core/src/backends/pulse-c/pal.ts
       - packages/core/src/backends/pulse-c/toolchain.ts
