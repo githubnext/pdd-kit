@@ -7321,6 +7321,7 @@ const { compiledOutCounts, globsOrRenames, itemHeads, matchedInOrder, useTreePat
 const { closingBracket } = module_backends_verus_rust_text_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { rustName } = module_backends_verus_vir;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Whether the verifier compiles what the build compiles. The crate is expanded twice with rustc's own
  * `-Zunpretty=expanded`: once as a plain build (`cargo rustc`), and once by Verus itself (`cargo verus verify -- -Zunpretty=expanded`),
@@ -7667,9 +7668,9 @@ function specModuleProblems(items, path, scope) {
         if (inner.module !== undefined)
             out.push(...specModuleProblems(inner.items, `${path}::${inner.module}`, scope));
         else if (reExport(inner.key) && !ghostUse(inner.key.replace(/^pub\b(?:\s*\([^)]*\))?\s*/, ""), undefined, scope))
-            out.push(`RE-EXPORT FROM THE SPEC MODULE ${path}: ${short(inner.key)}  (a pub use there lets verifier-only code reach something the build compiles elsewhere under the spec module's name)`);
+            out.push(`RE-EXPORT FROM THE SPEC MODULE ${printedPath(path)}: ${short(inner.key)}  (a pub use there lets verifier-only code reach something the build compiles elsewhere under the spec module's name)`);
         else if (!inner.ghost && !erasedLeftover(inner.key) && !/^use\b/.test(inner.key))
-            out.push(`RUNS IN THE SPEC MODULE ${path}: ${short(inner.key)}  (the spec module is compiled only for the verifier, so nothing in it may run: only specs and lemmas)`);
+            out.push(`RUNS IN THE SPEC MODULE ${printedPath(path)}: ${short(inner.key)}  (the spec module is compiled only for the verifier, so nothing in it may run: only specs and lemmas)`);
     }
     return out;
 }
@@ -7697,7 +7698,7 @@ function expansionDifferences(plain, verifier, path = "crate", top = true, scope
             const at = plainContainers.findIndex(other => other.heading === item.heading);
             if (at === -1) {
                 if (!item.ghost)
-                    out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships)`);
+                    out.push(`COMPILED ONLY FOR THE VERIFIER ${printedPath(path)}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships)`);
                 continue;
             }
             const [other] = plainContainers.splice(at, 1);
@@ -7712,19 +7713,19 @@ function expansionDifferences(plain, verifier, path = "crate", top = true, scope
             else if (top && item.module === "verus_specs")
                 out.push(...specModuleProblems(item.items, `${path}::verus_specs`, scope));
             else
-                out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: mod ${item.module}  (the build never compiles it, so what the verifier checks there isn't what ships)`);
+                out.push(`COMPILED ONLY FOR THE VERIFIER ${printedPath(path)}: mod ${item.module}  (the build never compiles it, so what the verifier checks there isn't what ships)`);
             continue;
         }
         if (matched[flat++])
             continue;
         if (!item.ghost && !ghostUse(item.key, module, scope) && !erasedLeftover(item.key))
-            out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships${/^(?:pub(?:\s*\([^)]*\))?\s+)?use\b/.test(withoutLints(item.key)) ? useReason(item.key, module, scope) : ""})`);
+            out.push(`COMPILED ONLY FOR THE VERIFIER ${printedPath(path)}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships${/^(?:pub(?:\s*\([^)]*\))?\s+)?use\b/.test(withoutLints(item.key)) ? useReason(item.key, module, scope) : ""})`);
     }
     for (const [index, item] of plainItems.entries())
         for (let copy = 0; copy < compiledOut[index]; copy++)
-            out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(item.key)}  (the build ships it and no proof sees it)`);
+            out.push(`COMPILED OUT UNDER THE VERIFIER ${printedPath(path)}: ${short(item.key)}  (the build ships it and no proof sees it)`);
     for (const other of plainContainers)
-        out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(other.key)}  (the build ships it and no proof sees it)`);
+        out.push(`COMPILED OUT UNDER THE VERIFIER ${printedPath(path)}: ${short(other.key)}  (the build ships it and no proof sees it)`);
     for (const [name, other] of plainModules) {
         const listed = buildOnly?.modules.get(name) ?? 0;
         if (listed > 0) {
@@ -7732,7 +7733,7 @@ function expansionDifferences(plain, verifier, path = "crate", top = true, scope
             out.push(...buildOnlyProblems(name, other, verifier, path, buildOnly.uses));
         }
         else
-            out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: mod ${name}  (the build ships it and no proof sees it)`);
+            out.push(`COMPILED OUT UNDER THE VERIFIER ${printedPath(path)}: mod ${name}  (the build ships it and no proof sees it)`);
     }
     return out;
 }
@@ -8008,7 +8009,7 @@ const allKeys = (items) => items.flatMap(item => item.module !== undefined ? [`m
  */
 function buildOnlyProblems(name, module, siblings, path, uses) {
     const out = [];
-    const where = `BUILD-ONLY MODULE ${path}::${name}`;
+    const where = `BUILD-ONLY MODULE ${printedPath(path)}::${name}`;
     const why = "(verified code can't reach a module only the build compiles only as long as it stays out of every name and trait verified code uses)";
     if (siblings.some(item => boundNames(item).includes(name)))
         out.push(`${where}: the verifier compiles another item named ${name} in its place  ${why}`);
@@ -8058,7 +8059,7 @@ async function buildScriptProblem(path) {
     if (text === undefined)
         return undefined;
     const match = lookingForVerus.exec(maskRust(text).code.replace(/\s+/g, " ") + text.replace(/\s+/g, " "));
-    return match ? `BUILD SCRIPT ${path} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
+    return match ? `BUILD SCRIPT ${printedPath(path)} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
 }
 return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, expansionDifferences, macroDefinitions, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, implTrait, buildScriptProblem };
 })();
@@ -8196,6 +8197,80 @@ function readPrinterStops(stderr) {
 return { readVerusRun, readVerusDocuments, readPrinterStops };
 })();
 
+// ledger-record-rules.ts
+const module_trust_ledger_record_rules = (() => {
+/**
+ * `ledger` with the obligation `fact` recorded: something the account has to check, of its kind and key, enumerated
+ * from its source; and, when that source isn't one the ledger holds, `unknown`, the line refusing it.
+ */
+function withObligation(fact, ledger, unknown) {
+    // Recording an obligation adds it with the kind, key and source given, so only evidence of that kind and key covers it, and a refusal exactly when its source wasn't given
+    //@ ensures \result.obligations === ledger.obligations.concat([fact])
+    //@ ensures ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals
+    //@ ensures !ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals.concat([unknown])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const refusals = !ledger.sources.includes(fact.source) ? ledger.refusals.concat([unknown]) : ledger.refusals;
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations.concat([fact]), evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with evidence recorded: what the tools' own output shows was checked, of `fact`'s kind and key, seen at its where. */
+function withEvidence(fact, ledger) {
+    // Recording evidence adds it with the kind and key given and no source, so it covers only an obligation of that kind and key, whatever source the obligation came from
+    //@ ensures \result.evidence === ledger.evidence.concat([{ kind: fact.kind, key: fact.key, source: "", where: fact.where }])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const recorded = { kind: fact.kind, key: fact.key, source: "", where: fact.where };
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence.concat([recorded]), refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `name` recorded as a source the account was given: added at the end, unless the ledger holds it. */
+function withSource(name, ledger) {
+    // Recording a source adds it at the end only when the ledger doesn't hold it, so each source is recorded once
+    //@ ensures \result.sources.includes(name)
+    //@ ensures ledger.sources.includes(name) ==> \result === ledger
+    //@ ensures !ledger.sources.includes(name) ==> \result.sources === ledger.sources.concat([name])
+    //@ ensures \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    // Note: a ledger whose sources are each recorded once keeps them so.
+    //@ ensures forall(i: nat, forall(j: nat, i < j && j < ledger.sources.length ==> ledger.sources[i] !== ledger.sources[j])) ==> forall(i: nat, forall(j: nat, i < j && j < \result.sources.length ==> \result.sources[i] !== \result.sources[j]))
+    if (!ledger.sources.includes(name)) {
+        return { sources: ledger.sources.concat([name]), empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+    }
+    return ledger;
+}
+/**
+ * `ledger` with the source `name` declared to hold nothing to check, by its obligation source; and, when `name` isn't a
+ * source the ledger holds, `unknown`, the line refusing it.
+ */
+function withNothingToCheck(name, ledger, unknown) {
+    // Note: the declaration accounts for the source as ledger-rules' accountedFor reads it, and refuses a source the account wasn't given, as an obligation does.
+    //@ ensures \result.empty === ledger.empty.concat([name])
+    //@ ensures ledger.sources.includes(name) ==> \result.refusals === ledger.refusals
+    //@ ensures !ledger.sources.includes(name) ==> \result.refusals === ledger.refusals.concat([unknown])
+    //@ ensures \result.sources === ledger.sources && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const refusals = !ledger.sources.includes(name) ? ledger.refusals.concat([unknown]) : ledger.refusals;
+    return { sources: ledger.sources, empty: ledger.empty.concat([name]), obligations: ledger.obligations, evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a problem the account found, recorded as a refusal. */
+function withRefusal(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.refusals === ledger.refusals.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals.concat([line]), unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a tool record the account can't read, recorded as unread. */
+function withUnread(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.unread === ledger.unread.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.incomplete === ledger.incomplete
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread.concat([line]), incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a source the account couldn't read whole, recorded as incomplete. */
+function withIncomplete(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.incomplete === ledger.incomplete.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete.concat([line]) };
+}
+return { withObligation, withEvidence, withSource, withNothingToCheck, withRefusal, withUnread, withIncomplete };
+})();
+
 // ledger-rules.ts
 const module_trust_ledger_rules = (() => {
 /**
@@ -8317,6 +8392,7 @@ return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount,
 
 // ledger.ts
 const module_trust_ledger = (() => {
+const { withEvidence, withIncomplete, withNothingToCheck, withObligation, withRefusal, withSource, withUnread } = module_trust_ledger_record_rules;
 const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
 const { printedPath } = module_workflows_lib_printed_path;
 /**
@@ -8327,7 +8403,8 @@ const { printedPath } = module_workflows_lib_printed_path;
  * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
  * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
  * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
- * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ * ledger this module made can be judged. Each record goes through ledger-record-rules.ts, which says what it adds. It
+ * imports only those two rule files, so the committed trust gate can carry it.
  */
 /** The last line of an account that holds, which the prove command and CI read. */
 const justifiedLine = "trust account: justified";
@@ -8361,6 +8438,8 @@ function displayed(entry) {
     }
     return shown;
 }
+/** The line refusing a source the account wasn't given, which an obligation or a declaration named. */
+const unknownLine = (name) => `UNKNOWN    ${name}: not a source the account was given`;
 /** The line for evidence that covers no obligation. */
 const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
 /** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
@@ -8368,10 +8447,10 @@ class TrustLedger {
     #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
     /**
      * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
-     * by its obligation source's word that it holds nothing to check.
+     * by its obligation source's word that it holds nothing to check. A name given again is recorded once.
      */
     source(name) {
-        this.#facts.sources.push(name);
+        this.#facts = withSource(name, this.#facts);
     }
     /**
      * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
@@ -8379,26 +8458,28 @@ class TrustLedger {
      * account wasn't given is a problem, and the line naming it comes back for the account to print.
      */
     obligation(from, kind, key, where) {
-        this.#facts.obligations.push({ kind, key, source: from, where });
-        return this.#unknown(from);
+        const line = unknownLine(from);
+        const known = this.#facts.sources.includes(from);
+        this.#facts = withObligation({ kind, key, source: from, where }, this.#facts, line);
+        return known ? undefined : line;
     }
     /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
     evidence(kind, key, where) {
-        this.#facts.evidence.push({ kind, key, source: "", where });
+        this.#facts = withEvidence({ kind, key, source: "", where }, this.#facts);
     }
     /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
     refusal(line) {
-        this.#facts.refusals.push(line);
+        this.#facts = withRefusal(line, this.#facts);
         return line;
     }
     /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
     unread(line) {
-        this.#facts.unread.push(line);
+        this.#facts = withUnread(line, this.#facts);
         return line;
     }
     /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
     incomplete(line) {
-        this.#facts.incomplete.push(line);
+        this.#facts = withIncomplete(line, this.#facts);
         return line;
     }
     /**
@@ -8427,12 +8508,10 @@ class TrustLedger {
      * wasn't given is a problem, and the line naming it comes back for the account to print.
      */
     nothingToCheck(name) {
-        this.#facts.empty.push(name);
-        return this.#unknown(name);
-    }
-    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
-    #unknown(name) {
-        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+        const line = unknownLine(name);
+        const known = this.#facts.sources.includes(name);
+        this.#facts = withNothingToCheck(name, this.#facts, line);
+        return known ? undefined : line;
     }
     /**
      * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
@@ -8658,9 +8737,10 @@ return { realPathAsStored, repositoryPath, pathFrom, shownPath };
 const module_backends_link_walk = (() => {
 const { lstatSync } = node_fs;
 const { dirname, resolve } = node_path;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * The one walk pdd-kit makes below a folder that a tool writes by path itself, before its own use there by path. It
- * imports only Node's own modules, since the committed trust gates carry it.
+ * imports only Node's own modules and printed-path.ts, since the committed trust gates carry it.
  */
 /**
  * The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing: each part
@@ -8674,7 +8754,7 @@ function linkBelow(from, path) {
     const chain = [];
     for (let at = resolve(path); at !== resolve(from); at = dirname(at)) {
         if (dirname(at) === at) {
-            throw new Error(`${path} isn't below ${from}, so no link on the way to it could be ruled out.`);
+            throw new Error(`${printedPath(path)} isn't below ${printedPath(from)}, so no link on the way to it could be ruled out.`);
         }
         chain.unshift(at);
     }

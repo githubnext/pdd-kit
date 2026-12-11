@@ -3037,6 +3037,7 @@ const { buildGuardLine, systemLine, systemProgramLine } = module_backends_system
 const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { elanPin, elanToolchainFolder, leanToolchainPin } = module_backends_lean_kit_pins;
 const { keptVariables, leanOverrides, pathIndex, pinnedSettings } = module_backends_lean_kit_toolchain_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Each target elan and Lean may publish an archive for, with what `$system` (system.ts's systemLine) reads on the
  * machines it runs on, as `case` patterns: `uname -s` and `uname -m` joined by a dash, and `-musl` after them on a Linux
@@ -3315,11 +3316,142 @@ async function pinnedLeanEnvironment(dir, env = process.env) {
     if (named !== leanToolchainPin.toolchain) {
         const shown = file.replace(/[\x00-\x1f\x7f]/g, "");
         const says = toolchainName.test(named) ? `names ${named}, not ${leanToolchainPin.toolchain}` : `doesn't name ${leanToolchainPin.toolchain}`;
-        return { problem: `${shown} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
+        return { problem: `${printedPath(shown)} ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there` };
     }
     return pinnedLeanInstalled(env, process.platform);
 }
 return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
+})();
+
+// readers/lean-commands-rules.ts
+const module_readers_lean_commands_rules = (() => {
+/**
+ * Where each line of the reading of a Lean file's commands goes (readers/lean-commands.ts), given what the line holds:
+ * the order the reading prints its lines in decides which is the file's header, which are its commands, which is their
+ * count and which is the error Lean reported, and every other line that isn't blank is unread. lean-commands.ts reads
+ * each line's JSON and checks its shape; this file only places the lines, so LemmaScript proves it.
+ *
+ * A line's kind, as lean-commands.ts reads it: 0 for a line of nothing but blanks, 1 for one that isn't JSON, 2 for a
+ * header, 3 for a command, 4 for the count of commands, 5 for an error Lean reported, and 6 for any other JSON. Any
+ * other number is read as 6 is.
+ */
+/**
+ * Where the lines of kinds `kinds` go. The first header is the file's header, unless a command came before it; each
+ * command before the count is one of the file's commands; the first count is the count; and the first error is Lean's
+ * error. Each later error is an error too, and is left out: Lean's first one stops the reading. Every other line that
+ * isn't blank is unread: a line that isn't JSON or is no line the reading prints, a header after the header or after a
+ * command, and a command or a count after the count.
+ */
+function placeLines(kinds) {
+    // Each line but a blank one or a later error is the header, a command, the count, the error or unread; the header precedes the commands, they the count, each first of its kind.
+    //@ ensures \result.header === -1 || (0 <= \result.header && \result.header < kinds.length && kinds[\result.header] === 2)
+    //@ ensures \result.count === -1 || (0 <= \result.count && \result.count < kinds.length && kinds[\result.count] === 4)
+    //@ ensures \result.error === -1 || (0 <= \result.error && \result.error < kinds.length && kinds[\result.error] === 5)
+    //@ ensures forall(k: nat, k < \result.records.length ==> 0 <= \result.records[k] && \result.records[k] < kinds.length && kinds[\result.records[k]] === 3)
+    //@ ensures forall(k: nat, k < \result.unread.length ==> 0 <= \result.unread[k] && \result.unread[k] < kinds.length && kinds[\result.unread[k]] !== 0 && kinds[\result.unread[k]] !== 5)
+    //@ ensures forall(k: nat, k + 1 < \result.records.length ==> \result.records[k] < \result.records[k + 1])
+    //@ ensures forall(k: nat, k + 1 < \result.unread.length ==> \result.unread[k] < \result.unread[k + 1])
+    //@ ensures forall(k: nat, k < \result.records.length ==> \result.header < \result.records[k] && (\result.count === -1 || \result.records[k] < \result.count))
+    //@ ensures forall(k: nat, k < \result.unread.length ==> \result.unread[k] !== \result.header && \result.unread[k] !== \result.count)
+    //@ ensures forall(k: nat, k < \result.unread.length && kinds[\result.unread[k]] === 3 ==> 0 <= \result.count && \result.count < \result.unread[k])
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] !== 0 && kinds[p] !== 5 ==> p === \result.header || p === \result.count || exists(k: nat, k < \result.records.length && \result.records[k] === p) || exists(k: nat, k < \result.unread.length && \result.unread[k] === p))
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 3 && (\result.count === -1 || p < \result.count) ==> exists(k: nat, k < \result.records.length && \result.records[k] === p))
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 2 ==> (0 <= \result.header && \result.header <= p) || exists(k: nat, k < \result.records.length && \result.records[k] < p))
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 4 ==> 0 <= \result.count && \result.count <= p)
+    //@ ensures forall(p: nat, p < kinds.length && kinds[p] === 5 ==> 0 <= \result.error && \result.error <= p)
+    //@ type at nat
+    let header = -1;
+    let count = -1;
+    let error = -1;
+    const records = [];
+    const unread = [];
+    let at = 0;
+    while (at < kinds.length) {
+        //@ invariant 0 <= at && at <= kinds.length
+        //@ invariant header === -1 || (0 <= header && header < at && kinds[header] === 2)
+        //@ invariant count === -1 || (0 <= count && count < at && kinds[count] === 4)
+        //@ invariant error === -1 || (0 <= error && error < at && kinds[error] === 5)
+        //@ invariant forall(k: nat, k < records.length ==> 0 <= records[k] && records[k] < at && kinds[records[k]] === 3)
+        //@ invariant forall(k: nat, k < unread.length ==> 0 <= unread[k] && unread[k] < at && kinds[unread[k]] !== 0 && kinds[unread[k]] !== 5)
+        //@ invariant forall(k: nat, k + 1 < records.length ==> records[k] < records[k + 1])
+        //@ invariant forall(k: nat, k + 1 < unread.length ==> unread[k] < unread[k + 1])
+        //@ invariant forall(k: nat, k < records.length ==> header < records[k] && (count === -1 || records[k] < count))
+        //@ invariant forall(k: nat, k < unread.length ==> unread[k] !== header && unread[k] !== count)
+        //@ invariant forall(k: nat, k < unread.length && kinds[unread[k]] === 3 ==> 0 <= count && count < unread[k])
+        //@ invariant forall(p: nat, p < at && kinds[p] !== 0 && kinds[p] !== 5 ==> p === header || p === count || exists(k: nat, k < records.length && records[k] === p) || exists(k: nat, k < unread.length && unread[k] === p))
+        //@ invariant forall(p: nat, p < at && kinds[p] === 3 && (count === -1 || p < count) ==> exists(k: nat, k < records.length && records[k] === p))
+        //@ invariant forall(p: nat, p < at && kinds[p] === 2 ==> (0 <= header && header <= p) || exists(k: nat, k < records.length && records[k] < p))
+        //@ invariant forall(p: nat, p < at && kinds[p] === 4 ==> 0 <= count && count <= p)
+        //@ invariant forall(p: nat, p < at && kinds[p] === 5 ==> 0 <= error && error <= p)
+        //@ decreases kinds.length - at
+        const kind = kinds[at];
+        if (kind === 0) {
+            at = at + 1;
+        }
+        else if (kind === 2 && header < 0 && records.length === 0) {
+            header = at;
+            at = at + 1;
+        }
+        else if (kind === 3 && count < 0) {
+            records.push(at);
+            at = at + 1;
+        }
+        else if (kind === 4 && count < 0) {
+            count = at;
+            at = at + 1;
+        }
+        else if (kind === 5) {
+            if (error < 0) {
+                error = at;
+            }
+            at = at + 1;
+        }
+        else {
+            unread.push(at);
+            at = at + 1;
+        }
+    }
+    return { header, records, count, error, unread };
+}
+// pdd_spot: a header, two commands and their count are the header, the commands and the count, and nothing is unread.
+//@ ensures \result === true
+function spotWholeReading() {
+    const placed = placeLines([2, 3, 3, 4]);
+    return placed.header === 0 && placed.records.length === 2 && placed.records[0] === 1 && placed.records[1] === 2
+        && placed.count === 3 && placed.error === -1 && placed.unread.length === 0;
+}
+// pdd_spot: a blank line is in no place, and unread neither.
+//@ ensures \result === true
+function spotBlankLeftOut() {
+    const placed = placeLines([0, 2, 0]);
+    return placed.header === 1 && placed.records.length === 0 && placed.count === -1 && placed.unread.length === 0;
+}
+// pdd_spot: a header after a command is unread, the file's header is none, and the command stays a command.
+//@ ensures \result === true
+function spotHeaderAfterCommandUnread() {
+    const placed = placeLines([3, 2]);
+    return placed.header === -1 && placed.records.length === 1 && placed.records[0] === 0 && placed.unread.length === 1
+        && placed.unread[0] === 1;
+}
+// pdd_spot: a command after the count is unread.
+//@ ensures \result === true
+function spotCommandAfterCountUnread() {
+    const placed = placeLines([3, 4, 3]);
+    return placed.records.length === 1 && placed.count === 1 && placed.unread.length === 1 && placed.unread[0] === 2;
+}
+// pdd_spot: Lean's first error is its error, a later one is left out, and neither is unread.
+//@ ensures \result === true
+function spotFirstErrorKept() {
+    const placed = placeLines([5, 5]);
+    return placed.error === 0 && placed.unread.length === 0;
+}
+// pdd_spot: a line that isn't JSON, and a JSON line that is none the reading prints, are unread.
+//@ ensures \result === true
+function spotStrangeLinesUnread() {
+    const placed = placeLines([1, 6, 9]);
+    return placed.unread.length === 3 && placed.unread[0] === 0 && placed.unread[1] === 1 && placed.unread[2] === 2;
+}
+return { placeLines, spotWholeReading, spotBlankLeftOut, spotHeaderAfterCommandUnread, spotCommandAfterCountUnread, spotFirstErrorKept, spotStrangeLinesUnread };
 })();
 
 // readers/lean-commands.ts
@@ -3332,43 +3464,57 @@ const module_readers_lean_commands = (() => {
  * when the reading gives them), and the last counts the commands. In their place, a line can give the error Lean reported reading the file.
  * A range is a pair of UTF-8 byte offsets, of a source's first byte and of the byte after it. The reader reads its input
  * whole: a line that is none of these is returned as unread, on which the caller refuses rather than guess where a command
- * starts or ends.
+ * starts or ends. Which line is which, by their order, is lean-commands-rules.ts's to decide, as LemmaScript proves it.
  */
+const { placeLines } = module_readers_lean_commands_rules;
 const isRange = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isSafeInteger) && 0 <= value[0] && value[0] <= value[1];
 const isRenamed = (value) => typeof value === "object" && value !== null && typeof value.module === "string" && isRange(value.range);
 const isPart = (value) => typeof value === "object" && value !== null && typeof value.kind === "string" && isRange(value.range);
+/**
+ * What one line holds, by its JSON's shape alone: blanks (0), no JSON (1), a header (2), a command (3), the count (4),
+ * an error (5) or any other JSON (6). Where the line goes, by the lines before it, is lean-commands-rules.ts's to decide.
+ */
+function lineOf(line) {
+    if (line.trim() === "")
+        return { kind: 0, entry: {} };
+    let value;
+    try {
+        value = JSON.parse(line);
+    }
+    catch {
+        return { kind: 1, entry: {} };
+    }
+    const entry = (typeof value === "object" && value !== null ? value : {});
+    const keys = Object.keys(entry).sort().join(",");
+    if (keys === "added,header,renamed" && Number.isSafeInteger(entry.header) && entry.header >= 0 && Array.isArray(entry.renamed) && entry.renamed.every(isRenamed) && typeof entry.added === "boolean")
+        return { kind: 2, entry };
+    if ((keys === "parts" || keys === "args,parts") && Array.isArray(entry.parts) && entry.parts.length && entry.parts.every(isPart)
+        && (entry.args === undefined || Array.isArray(entry.args) && entry.args.every(arg => arg === null || isRange(arg))))
+        return { kind: 3, entry };
+    if (keys === "commands" && Number.isSafeInteger(entry.commands))
+        return { kind: 4, entry };
+    if (keys === "error" && typeof entry.error?.text === "string" && (entry.error.line === undefined || Number.isSafeInteger(entry.error.line)))
+        return { kind: 5, entry };
+    return { kind: 6, entry };
+}
 /** `stdout`, the reading's output, read whole. */
 function readLeanCommands(stdout) {
-    const read = { header: undefined, records: [], count: undefined, error: undefined, unread: [] };
-    for (const line of stdout.split("\n")) {
-        if (line.trim() === "")
-            continue;
-        let value;
-        try {
-            value = JSON.parse(line);
-        }
-        catch {
-            read.unread.push(line);
-            continue;
-        }
-        const entry = (typeof value === "object" && value !== null ? value : {});
-        const keys = Object.keys(entry).sort().join(",");
-        if (keys === "added,header,renamed" && Number.isSafeInteger(entry.header) && entry.header >= 0 && Array.isArray(entry.renamed) && entry.renamed.every(isRenamed) && typeof entry.added === "boolean" && read.header === undefined && !read.records.length) {
-            read.header = { end: entry.header, renamed: entry.renamed, added: entry.added };
-        }
-        else if ((keys === "parts" || keys === "args,parts") && Array.isArray(entry.parts) && entry.parts.length && entry.parts.every(isPart)
-            && (entry.args === undefined || Array.isArray(entry.args) && entry.args.every(arg => arg === null || isRange(arg))) && read.count === undefined) {
-            read.records.push({ parts: entry.parts, ...entry.args === undefined ? {} : { args: entry.args } });
-        }
-        else if (keys === "commands" && Number.isSafeInteger(entry.commands) && read.count === undefined)
-            read.count = entry.commands;
-        else if (keys === "error" && typeof entry.error?.text === "string" && (entry.error.line === undefined || Number.isSafeInteger(entry.error.line))) {
-            read.error ??= { line: entry.error.line, text: entry.error.text };
-        }
-        else
-            read.unread.push(line);
-    }
-    return read;
+    const texts = stdout.split("\n");
+    const lines = texts.map(lineOf);
+    const placed = placeLines(lines.map(line => line.kind));
+    const at = (index) => lines[index].entry;
+    const header = placed.header < 0 ? undefined : at(placed.header);
+    const error = placed.error < 0 ? undefined : at(placed.error).error;
+    return {
+        header: header === undefined ? undefined : { end: header.header, renamed: header.renamed, added: header.added },
+        records: placed.records.map(index => {
+            const { parts, args } = at(index);
+            return { parts: parts, ...args === undefined ? {} : { args: args } };
+        }),
+        count: placed.count < 0 ? undefined : at(placed.count).commands,
+        error: error === undefined ? undefined : { line: error.line, text: error.text },
+        unread: placed.unread.map(index => texts[index]),
+    };
 }
 return { readLeanCommands };
 })();
@@ -4231,6 +4377,80 @@ async function realPathWithin(folder, path) {
 return { leavesFolder, realPathWithin };
 })();
 
+// trust/ledger-record-rules.ts
+const module_trust_ledger_record_rules = (() => {
+/**
+ * `ledger` with the obligation `fact` recorded: something the account has to check, of its kind and key, enumerated
+ * from its source; and, when that source isn't one the ledger holds, `unknown`, the line refusing it.
+ */
+function withObligation(fact, ledger, unknown) {
+    // Recording an obligation adds it with the kind, key and source given, so only evidence of that kind and key covers it, and a refusal exactly when its source wasn't given
+    //@ ensures \result.obligations === ledger.obligations.concat([fact])
+    //@ ensures ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals
+    //@ ensures !ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals.concat([unknown])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const refusals = !ledger.sources.includes(fact.source) ? ledger.refusals.concat([unknown]) : ledger.refusals;
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations.concat([fact]), evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with evidence recorded: what the tools' own output shows was checked, of `fact`'s kind and key, seen at its where. */
+function withEvidence(fact, ledger) {
+    // Recording evidence adds it with the kind and key given and no source, so it covers only an obligation of that kind and key, whatever source the obligation came from
+    //@ ensures \result.evidence === ledger.evidence.concat([{ kind: fact.kind, key: fact.key, source: "", where: fact.where }])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const recorded = { kind: fact.kind, key: fact.key, source: "", where: fact.where };
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence.concat([recorded]), refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `name` recorded as a source the account was given: added at the end, unless the ledger holds it. */
+function withSource(name, ledger) {
+    // Recording a source adds it at the end only when the ledger doesn't hold it, so each source is recorded once
+    //@ ensures \result.sources.includes(name)
+    //@ ensures ledger.sources.includes(name) ==> \result === ledger
+    //@ ensures !ledger.sources.includes(name) ==> \result.sources === ledger.sources.concat([name])
+    //@ ensures \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    // Note: a ledger whose sources are each recorded once keeps them so.
+    //@ ensures forall(i: nat, forall(j: nat, i < j && j < ledger.sources.length ==> ledger.sources[i] !== ledger.sources[j])) ==> forall(i: nat, forall(j: nat, i < j && j < \result.sources.length ==> \result.sources[i] !== \result.sources[j]))
+    if (!ledger.sources.includes(name)) {
+        return { sources: ledger.sources.concat([name]), empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+    }
+    return ledger;
+}
+/**
+ * `ledger` with the source `name` declared to hold nothing to check, by its obligation source; and, when `name` isn't a
+ * source the ledger holds, `unknown`, the line refusing it.
+ */
+function withNothingToCheck(name, ledger, unknown) {
+    // Note: the declaration accounts for the source as ledger-rules' accountedFor reads it, and refuses a source the account wasn't given, as an obligation does.
+    //@ ensures \result.empty === ledger.empty.concat([name])
+    //@ ensures ledger.sources.includes(name) ==> \result.refusals === ledger.refusals
+    //@ ensures !ledger.sources.includes(name) ==> \result.refusals === ledger.refusals.concat([unknown])
+    //@ ensures \result.sources === ledger.sources && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const refusals = !ledger.sources.includes(name) ? ledger.refusals.concat([unknown]) : ledger.refusals;
+    return { sources: ledger.sources, empty: ledger.empty.concat([name]), obligations: ledger.obligations, evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a problem the account found, recorded as a refusal. */
+function withRefusal(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.refusals === ledger.refusals.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals.concat([line]), unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a tool record the account can't read, recorded as unread. */
+function withUnread(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.unread === ledger.unread.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.incomplete === ledger.incomplete
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread.concat([line]), incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a source the account couldn't read whole, recorded as incomplete. */
+function withIncomplete(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.incomplete === ledger.incomplete.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete.concat([line]) };
+}
+return { withObligation, withEvidence, withSource, withNothingToCheck, withRefusal, withUnread, withIncomplete };
+})();
+
 // trust/ledger-rules.ts
 const module_trust_ledger_rules = (() => {
 /**
@@ -4360,8 +4580,10 @@ const module_trust_ledger = (() => {
  * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
  * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
  * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
- * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ * ledger this module made can be judged. Each record goes through ledger-record-rules.ts, which says what it adds. It
+ * imports only those two rule files, so the committed trust gate can carry it.
  */
+const { withEvidence, withIncomplete, withNothingToCheck, withObligation, withRefusal, withSource, withUnread } = module_trust_ledger_record_rules;
 const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
 const { printedPath } = module_workflows_lib_printed_path;
 /** The last line of an account that holds, which the prove command and CI read. */
@@ -4396,6 +4618,8 @@ function displayed(entry) {
     }
     return shown;
 }
+/** The line refusing a source the account wasn't given, which an obligation or a declaration named. */
+const unknownLine = (name) => `UNKNOWN    ${name}: not a source the account was given`;
 /** The line for evidence that covers no obligation. */
 const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
 /** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
@@ -4403,10 +4627,10 @@ class TrustLedger {
     #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
     /**
      * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
-     * by its obligation source's word that it holds nothing to check.
+     * by its obligation source's word that it holds nothing to check. A name given again is recorded once.
      */
     source(name) {
-        this.#facts.sources.push(name);
+        this.#facts = withSource(name, this.#facts);
     }
     /**
      * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
@@ -4414,26 +4638,28 @@ class TrustLedger {
      * account wasn't given is a problem, and the line naming it comes back for the account to print.
      */
     obligation(from, kind, key, where) {
-        this.#facts.obligations.push({ kind, key, source: from, where });
-        return this.#unknown(from);
+        const line = unknownLine(from);
+        const known = this.#facts.sources.includes(from);
+        this.#facts = withObligation({ kind, key, source: from, where }, this.#facts, line);
+        return known ? undefined : line;
     }
     /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
     evidence(kind, key, where) {
-        this.#facts.evidence.push({ kind, key, source: "", where });
+        this.#facts = withEvidence({ kind, key, source: "", where }, this.#facts);
     }
     /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
     refusal(line) {
-        this.#facts.refusals.push(line);
+        this.#facts = withRefusal(line, this.#facts);
         return line;
     }
     /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
     unread(line) {
-        this.#facts.unread.push(line);
+        this.#facts = withUnread(line, this.#facts);
         return line;
     }
     /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
     incomplete(line) {
-        this.#facts.incomplete.push(line);
+        this.#facts = withIncomplete(line, this.#facts);
         return line;
     }
     /**
@@ -4462,12 +4688,10 @@ class TrustLedger {
      * wasn't given is a problem, and the line naming it comes back for the account to print.
      */
     nothingToCheck(name) {
-        this.#facts.empty.push(name);
-        return this.#unknown(name);
-    }
-    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
-    #unknown(name) {
-        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+        const line = unknownLine(name);
+        const known = this.#facts.sources.includes(name);
+        this.#facts = withNothingToCheck(name, this.#facts, line);
+        return known ? undefined : line;
     }
     /**
      * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
@@ -4505,8 +4729,9 @@ return { justifiedLine, TrustLedger };
 const module_backends_link_walk = (() => {
 /**
  * The one walk pdd-kit makes below a folder that a tool writes by path itself, before its own use there by path. It
- * imports only Node's own modules, since the committed trust gates carry it.
+ * imports only Node's own modules and printed-path.ts, since the committed trust gates carry it.
  */
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing: each part
  * is read with `lstat`, synchronously, so a handler of the process's exit can ask too. It is a check before a use by
@@ -4519,7 +4744,7 @@ function linkBelow(from, path) {
     const chain = [];
     for (let at = resolve(path); at !== resolve(from); at = dirname(at)) {
         if (dirname(at) === at) {
-            throw new Error(`${path} isn't below ${from}, so no link on the way to it could be ruled out.`);
+            throw new Error(`${printedPath(path)} isn't below ${printedPath(from)}, so no link on the way to it could be ruled out.`);
         }
         chain.unshift(at);
     }
@@ -12877,6 +13102,7 @@ const { readNulList } = module_readers_git_list;
 const { symbolClass } = module_readers_nm;
 const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palAst, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
 const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, outputPlaces, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
+const { printedPath } = module_workflows_lib_printed_path;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 const palIrFile = "pal.ir";
 const targetFact = /^assume Palow_(?:little_endian : Pulse\.Lib\.C\.Palow\.Target\.little_endian == (?:true|false)|ptr_64 : Pulse\.Lib\.C\.Palow\.Target\.ptr_64 == (?:true|false)|max_align : FStar\.SizeT\.v Pulse\.Lib\.C\.Palow\.Target\.max_align == \d+)$/;
@@ -13557,7 +13783,7 @@ async function palTrust(options) {
                 const generated = body.split("\n");
                 const lineFeedsOnly = !/[\r\u2028\u2029]/.test(body);
                 if (!lineFeedsOnly)
-                    fail(`ESCAPE     generated ${file}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
+                    fail(`ESCAPE     generated ${printedPath(file)}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
                 for (const marker of scanFStarSource(body)) {
                     const declaration = /^ */.exec(generated[marker.line - 1])[0].length;
                     const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration ? palWrote(generated, marker.line - 1, module, origin) : undefined;
@@ -13568,7 +13794,7 @@ async function palTrust(options) {
                         continue;
                     }
                     escapes++;
-                    fail(`ESCAPE     generated ${file}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+                    fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
                 }
             }
             const standard = palFiles.has(name) || palModule.exec(name)?.[1] === origin?.declName;
@@ -13627,7 +13853,7 @@ async function palTrust(options) {
                     same = false;
                 }
                 if (!same) {
-                    fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${file}, so what PAL read can't be told: name the file without \`..\``);
+                    fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${printedPath(file)}, so what PAL read can't be told: name the file without \`..\``);
                     continue;
                 }
             }
@@ -13913,6 +14139,166 @@ async function palTrust(options) {
 return { palIrFile, irDeclarations, palTrust };
 })();
 
+// readers/palcs-ranges-rules.ts
+const module_readers_palcs_ranges_rules = (() => {
+/**
+ * The decisions readers/palcs-ranges.ts makes while it reads palcs's `source_range_info.json`, on plain values, proved
+ * with LemmaScript: whether an entry places a construct, and which entries become records and which are unread, every
+ * entry one or the other, in their order. JSON.parse, the shape checks of an entry and of each position, and the words
+ * of each unread line stay in palcs-ranges.ts.
+ */
+/** Whether `line` and `character` are a position palcs writes: both 0-based, so neither is below 0. */
+//@ pure
+function positionRead(line, character) {
+    return line >= 0 && character >= 0;
+}
+/** Whether an entry places a construct: it is in palcs's shape, and its range starts and ends at positions palcs writes. */
+//@ pure
+function entryRead(entry) {
+    // Note: the call is the function itself, which readRecords and unreadEntries rely on.
+    //@ ensures \result === entryRead(entry)
+    return entry.shaped && positionRead(entry.startLine, entry.startCharacter) && positionRead(entry.endLine, entry.endCharacter);
+}
+/** How many of the first `n` entries place a construct. */
+//@ pure
+function readBefore(entries, n) {
+    //@ type n nat
+    //@ type \result nat
+    //@ decreases n
+    if (n < 1 || n > entries.length)
+        return 0;
+    return readBefore(entries, n - 1) + (entryRead(entries[n - 1]) ? 1 : 0);
+}
+/**
+ * The constructs the entries place, in the entries' order: each entry that places one, as its module, its construct,
+ * its C# file and where its range starts.
+ */
+function readRecords(entries) {
+    //@ type i nat
+    // Every entry that places a construct is a record, in order, as its module, construct, file and the start of its range, and nothing else is
+    //@ ensures \result.length === readBefore(entries, entries.length)
+    //@ ensures forall(k: nat, k < entries.length && entryRead(entries[k]) ==> readBefore(entries, k) < \result.length)
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && entryRead(entries[k]) && j === readBefore(entries, k) && j < \result.length ==> \result[j].module === entries[k].module && \result[j].construct === entries[k].construct && \result[j].file === entries[k].file))
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && entryRead(entries[k]) && j === readBefore(entries, k) && j < \result.length ==> \result[j].line === entries[k].startLine && \result[j].character === entries[k].startCharacter))
+    const records = [];
+    let i = 0;
+    while (i < entries.length) {
+        //@ invariant i <= entries.length
+        //@ invariant records.length === readBefore(entries, i)
+        //@ invariant forall(k: nat, k < i && entryRead(entries[k]) ==> readBefore(entries, k) < records.length)
+        //@ invariant forall(k: nat, forall(j: nat, k < i && entryRead(entries[k]) && j === readBefore(entries, k) && j < records.length ==> records[j].module === entries[k].module && records[j].construct === entries[k].construct && records[j].file === entries[k].file))
+        //@ invariant forall(k: nat, forall(j: nat, k < i && entryRead(entries[k]) && j === readBefore(entries, k) && j < records.length ==> records[j].line === entries[k].startLine && records[j].character === entries[k].startCharacter))
+        //@ decreases entries.length - i
+        const entry = entries[i];
+        if (entryRead(entry))
+            records.push({ module: entry.module, construct: entry.construct, file: entry.file, line: entry.startLine, character: entry.startCharacter });
+        i = i + 1;
+    }
+    return records;
+}
+/** The entries that place no construct, by their index in the array, in order. */
+function unreadEntries(entries) {
+    //@ type i nat
+    // Every entry that places no construct is unread, by its index, in order, and nothing else is, so with the records every entry is told
+    //@ ensures \result.length + readBefore(entries, entries.length) === entries.length
+    //@ ensures forall(k: nat, k < entries.length && !entryRead(entries[k]) ==> readBefore(entries, k) <= k && k < \result.length + readBefore(entries, k))
+    //@ ensures forall(k: nat, forall(j: nat, k < entries.length && !entryRead(entries[k]) && j + readBefore(entries, k) === k && j < \result.length ==> \result[j] === k))
+    const unread = [];
+    let i = 0;
+    while (i < entries.length) {
+        //@ invariant i <= entries.length
+        //@ invariant unread.length + readBefore(entries, i) === i
+        //@ invariant forall(k: nat, k < i && !entryRead(entries[k]) ==> readBefore(entries, k) <= k && k < unread.length + readBefore(entries, k))
+        //@ invariant forall(k: nat, forall(j: nat, k < i && !entryRead(entries[k]) && j + readBefore(entries, k) === k && j < unread.length ==> unread[j] === k))
+        //@ decreases entries.length - i
+        if (!entryRead(entries[i]))
+            unread.push(i);
+        i = i + 1;
+    }
+    return unread;
+}
+// The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
+// tests module without those helpers, so a spot there couldn't build. palcs-ranges-rules.test.ts runs them in Node, and
+// its refuted spots claim a wrong answer from a spot's proved contract.
+/** Three entries as palcs's shape checks see them, each starting at line 5, character 4: one in palcs's shape, one not, and one whose range ends before line 0. */
+//@ pure
+function sampleEntries() {
+    // Note: the call is the function itself, which the spot functions rely on.
+    //@ ensures \result === sampleEntries()
+    const line = 5;
+    const character = 4;
+    return [
+        { shaped: true, module: "M", construct: "Pay", file: "Pay.cs", startLine: line, startCharacter: character, endLine: 9, endCharacter: 1 },
+        { shaped: false, module: "", construct: "", file: "", startLine: line, startCharacter: character, endLine: line, endCharacter: character },
+        { shaped: true, module: "M", construct: "Fee", file: "Fee.cs", startLine: line, startCharacter: character, endLine: -1, endCharacter: character },
+    ];
+}
+// pdd_spot: an entry in palcs's shape at positions palcs writes is a record, at its range's start.
+//@ ensures \result === 5
+function spotRecordStart() {
+    const entries = sampleEntries();
+    const records = readRecords(entries);
+    if (records.length !== 1)
+        return entries.length;
+    return records[0].line;
+}
+// pdd_spot: a record starts at its range's start character.
+//@ ensures \result === 4
+function spotRecordCharacter() {
+    const entries = sampleEntries();
+    const records = readRecords(entries);
+    if (records.length !== 1)
+        return entries.length;
+    return records[0].character;
+}
+// pdd_spot: a record names the construct its entry names.
+//@ ensures \result === "Pay"
+function spotRecordConstruct() {
+    const records = readRecords(sampleEntries());
+    if (records.length !== 1)
+        return "";
+    return records[0].construct;
+}
+// pdd_spot: an entry not in palcs's shape is unread, by its index.
+//@ ensures \result === 1
+function spotUnshapedUnread() {
+    const entries = sampleEntries();
+    const unread = unreadEntries(entries);
+    if (unread.length !== 2)
+        return entries.length;
+    return unread[0];
+}
+// pdd_spot: an entry whose range ends before line 0 is unread, though it is in palcs's shape.
+//@ ensures \result === 2
+function spotNegativeEndUnread() {
+    const entries = sampleEntries();
+    const unread = unreadEntries(entries);
+    if (unread.length !== 2)
+        return entries.length;
+    return unread[1];
+}
+// pdd_spot: a position at line 0 and character 0 is one palcs writes.
+//@ ensures \result === true
+function spotOriginRead() {
+    const origin = 0;
+    return positionRead(origin, origin);
+}
+// pdd_spot: a position at character -1 is not.
+//@ ensures \result === false
+function spotNegativeCharacter() {
+    const negative = -1;
+    return positionRead(0, negative);
+}
+// pdd_spot: no entries are neither records nor unread.
+//@ ensures \result === 0
+function spotEmpty() {
+    const records = readRecords([]);
+    const unread = unreadEntries([]);
+    return records.length + unread.length;
+}
+return { positionRead, entryRead, readBefore, readRecords, unreadEntries, sampleEntries, spotRecordStart, spotRecordCharacter, spotRecordConstruct, spotUnshapedUnread, spotNegativeEndUnread, spotOriginRead, spotNegativeCharacter, spotEmpty };
+})();
+
 // readers/palcs-ranges.ts
 const module_readers_palcs_ranges = (() => {
 /**
@@ -13920,22 +14306,27 @@ const module_readers_palcs_ranges = (() => {
  * in, its name, and the C# span it came from. The shape is palcs's own, at the pinned pal-csharp (Pal.Tool's
  * `Provenance`): an array of `{ module, file, construct, source: { file, range: { start, end } } }`, each position a
  * 0-based `{ line, character }`. Every entry not in that shape is unread, so a caller refuses rather than take a construct
- * it can't place for one palcs never emitted.
+ * it can't place for one palcs never emitted. Which entries are records and which are unread, every entry one or the
+ * other, in order, is decided in palcs-ranges-rules.ts, proved with LemmaScript.
  */
+const { readRecords, unreadEntries } = module_readers_palcs_ranges_rules;
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
-const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "character"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.character) && value.line >= 0 && value.character >= 0;
-/** The construct one entry of the array names, or undefined when the entry isn't in palcs's shape. */
-function constructOf(entry) {
+/** Whether `value` is a position in palcs's shape: exactly a line and a character, both safe integers. Whether they are 0 or more, palcs-ranges-rules.ts decides. */
+const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "character"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.character);
+/** An entry not in palcs's shape, as palcs-ranges-rules.ts takes one. */
+const unshaped = { shaped: false, module: "", construct: "", file: "", startLine: 0, startCharacter: 0, endLine: 0, endCharacter: 0 };
+/** One entry of the array as palcs-ranges-rules.ts reads it: whether it is in palcs's shape, and its fields when it is. */
+function entryOf(entry) {
     if (!isObject(entry) || !hasExactly(entry, ["module", "file", "construct", "source"]))
-        return undefined;
+        return unshaped;
     const { module, file, construct, source } = entry;
     if (typeof module !== "string" || typeof file !== "string" || typeof construct !== "string" || !isObject(source) || !hasExactly(source, ["file", "range"]))
-        return undefined;
+        return unshaped;
     const { range } = source;
     if (typeof source.file !== "string" || !isObject(range) || !hasExactly(range, ["start", "end"]) || !isPosition(range.start) || !isPosition(range.end))
-        return undefined;
-    return { module, construct, file: source.file, line: range.start.line, character: range.start.character };
+        return unshaped;
+    return { shaped: true, module, construct, file: source.file, startLine: range.start.line, startCharacter: range.start.character, endLine: range.end.line, endCharacter: range.end.character };
 }
 /** What `source_range_info.json` holds, read whole: each construct, and each entry, or the whole text, it can't read. */
 function readSourceRanges(text) {
@@ -13948,16 +14339,10 @@ function readSourceRanges(text) {
     }
     if (!Array.isArray(value))
         return { records: [], unread: ["source_range_info.json isn't a list of constructs"] };
-    const records = [];
-    const unread = [];
-    value.forEach((entry, at) => {
-        const read = constructOf(entry);
-        if (read === undefined)
-            unread.push(`source_range_info.json's entry ${at} isn't a construct and its C# span: ${JSON.stringify(entry).slice(0, 200)}`);
-        else
-            records.push(read);
-    });
-    return { records, unread };
+    const listed = value;
+    const entries = listed.map(entryOf);
+    const unread = unreadEntries(entries).map(at => `source_range_info.json's entry ${at} isn't a construct and its C# span: ${JSON.stringify(listed[at]).slice(0, 200)}`);
+    return { records: readRecords(entries), unread };
 }
 return { readSourceRanges };
 })();
@@ -14686,6 +15071,7 @@ const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
+const { printedPath } = module_workflows_lib_printed_path;
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 const trustedAttributes = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
 /** The file palcs's `--print-ir` output is kept in, beside the modules it wrote. */
@@ -15125,9 +15511,9 @@ async function projectOf(file, root) {
         if (projects.length === 1)
             return join(dir, projects[0]);
         if (projects.length > 1)
-            throw new Error(`${dir} holds ${projects.length} projects, so which one compiles ${file} can't be told`);
+            throw new Error(`${printedPath(dir)} holds ${projects.length} projects, so which one compiles ${printedPath(file)} can't be told`);
         if (dir === root || dirname(dir) === dir)
-            throw new Error(`no project above ${file} compiles it`);
+            throw new Error(`no project above ${printedPath(file)} compiles it`);
     }
 }
 /**
@@ -15388,7 +15774,7 @@ async function palcsTrust(options) {
         // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
         if (options.project !== undefined)
             for (const file of build.files.filter(entry => !files.includes(entry)))
-                fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
+                fail(`DRIFT      ${printedPath(pathFrom(root, file))}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
     }
     const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
     if (typeof markers === "string")
@@ -23175,6 +23561,7 @@ const { compiledOutCounts, globsOrRenames, itemHeads, matchedInOrder, useTreePat
 const { closingBracket } = module_backends_verus_rust_text_rules;
 const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
 const { rustName } = module_backends_verus_vir;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Whether the verifier compiles what the build compiles. The crate is expanded twice with rustc's own
  * `-Zunpretty=expanded`: once as a plain build (`cargo rustc`), and once by Verus itself (`cargo verus verify -- -Zunpretty=expanded`),
@@ -23521,9 +23908,9 @@ function specModuleProblems(items, path, scope) {
         if (inner.module !== undefined)
             out.push(...specModuleProblems(inner.items, `${path}::${inner.module}`, scope));
         else if (reExport(inner.key) && !ghostUse(inner.key.replace(/^pub\b(?:\s*\([^)]*\))?\s*/, ""), undefined, scope))
-            out.push(`RE-EXPORT FROM THE SPEC MODULE ${path}: ${short(inner.key)}  (a pub use there lets verifier-only code reach something the build compiles elsewhere under the spec module's name)`);
+            out.push(`RE-EXPORT FROM THE SPEC MODULE ${printedPath(path)}: ${short(inner.key)}  (a pub use there lets verifier-only code reach something the build compiles elsewhere under the spec module's name)`);
         else if (!inner.ghost && !erasedLeftover(inner.key) && !/^use\b/.test(inner.key))
-            out.push(`RUNS IN THE SPEC MODULE ${path}: ${short(inner.key)}  (the spec module is compiled only for the verifier, so nothing in it may run: only specs and lemmas)`);
+            out.push(`RUNS IN THE SPEC MODULE ${printedPath(path)}: ${short(inner.key)}  (the spec module is compiled only for the verifier, so nothing in it may run: only specs and lemmas)`);
     }
     return out;
 }
@@ -23551,7 +23938,7 @@ function expansionDifferences(plain, verifier, path = "crate", top = true, scope
             const at = plainContainers.findIndex(other => other.heading === item.heading);
             if (at === -1) {
                 if (!item.ghost)
-                    out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships)`);
+                    out.push(`COMPILED ONLY FOR THE VERIFIER ${printedPath(path)}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships)`);
                 continue;
             }
             const [other] = plainContainers.splice(at, 1);
@@ -23566,19 +23953,19 @@ function expansionDifferences(plain, verifier, path = "crate", top = true, scope
             else if (top && item.module === "verus_specs")
                 out.push(...specModuleProblems(item.items, `${path}::verus_specs`, scope));
             else
-                out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: mod ${item.module}  (the build never compiles it, so what the verifier checks there isn't what ships)`);
+                out.push(`COMPILED ONLY FOR THE VERIFIER ${printedPath(path)}: mod ${item.module}  (the build never compiles it, so what the verifier checks there isn't what ships)`);
             continue;
         }
         if (matched[flat++])
             continue;
         if (!item.ghost && !ghostUse(item.key, module, scope) && !erasedLeftover(item.key))
-            out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships${/^(?:pub(?:\s*\([^)]*\))?\s+)?use\b/.test(withoutLints(item.key)) ? useReason(item.key, module, scope) : ""})`);
+            out.push(`COMPILED ONLY FOR THE VERIFIER ${printedPath(path)}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships${/^(?:pub(?:\s*\([^)]*\))?\s+)?use\b/.test(withoutLints(item.key)) ? useReason(item.key, module, scope) : ""})`);
     }
     for (const [index, item] of plainItems.entries())
         for (let copy = 0; copy < compiledOut[index]; copy++)
-            out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(item.key)}  (the build ships it and no proof sees it)`);
+            out.push(`COMPILED OUT UNDER THE VERIFIER ${printedPath(path)}: ${short(item.key)}  (the build ships it and no proof sees it)`);
     for (const other of plainContainers)
-        out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(other.key)}  (the build ships it and no proof sees it)`);
+        out.push(`COMPILED OUT UNDER THE VERIFIER ${printedPath(path)}: ${short(other.key)}  (the build ships it and no proof sees it)`);
     for (const [name, other] of plainModules) {
         const listed = buildOnly?.modules.get(name) ?? 0;
         if (listed > 0) {
@@ -23586,7 +23973,7 @@ function expansionDifferences(plain, verifier, path = "crate", top = true, scope
             out.push(...buildOnlyProblems(name, other, verifier, path, buildOnly.uses));
         }
         else
-            out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: mod ${name}  (the build ships it and no proof sees it)`);
+            out.push(`COMPILED OUT UNDER THE VERIFIER ${printedPath(path)}: mod ${name}  (the build ships it and no proof sees it)`);
     }
     return out;
 }
@@ -23862,7 +24249,7 @@ const allKeys = (items) => items.flatMap(item => item.module !== undefined ? [`m
  */
 function buildOnlyProblems(name, module, siblings, path, uses) {
     const out = [];
-    const where = `BUILD-ONLY MODULE ${path}::${name}`;
+    const where = `BUILD-ONLY MODULE ${printedPath(path)}::${name}`;
     const why = "(verified code can't reach a module only the build compiles only as long as it stays out of every name and trait verified code uses)";
     if (siblings.some(item => boundNames(item).includes(name)))
         out.push(`${where}: the verifier compiles another item named ${name} in its place  ${why}`);
@@ -23912,7 +24299,7 @@ async function buildScriptProblem(path) {
     if (text === undefined)
         return undefined;
     const match = lookingForVerus.exec(maskRust(text).code.replace(/\s+/g, " ") + text.replace(/\s+/g, " "));
-    return match ? `BUILD SCRIPT ${path} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
+    return match ? `BUILD SCRIPT ${printedPath(path)} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
 }
 return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, expansionDifferences, macroDefinitions, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, implTrait, buildScriptProblem };
 })();
@@ -24050,6 +24437,80 @@ function readPrinterStops(stderr) {
 return { readVerusRun, readVerusDocuments, readPrinterStops };
 })();
 
+// ledger-record-rules.ts
+const module_trust_ledger_record_rules = (() => {
+/**
+ * `ledger` with the obligation `fact` recorded: something the account has to check, of its kind and key, enumerated
+ * from its source; and, when that source isn't one the ledger holds, `unknown`, the line refusing it.
+ */
+function withObligation(fact, ledger, unknown) {
+    // Recording an obligation adds it with the kind, key and source given, so only evidence of that kind and key covers it, and a refusal exactly when its source wasn't given
+    //@ ensures \result.obligations === ledger.obligations.concat([fact])
+    //@ ensures ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals
+    //@ ensures !ledger.sources.includes(fact.source) ==> \result.refusals === ledger.refusals.concat([unknown])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const refusals = !ledger.sources.includes(fact.source) ? ledger.refusals.concat([unknown]) : ledger.refusals;
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations.concat([fact]), evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with evidence recorded: what the tools' own output shows was checked, of `fact`'s kind and key, seen at its where. */
+function withEvidence(fact, ledger) {
+    // Recording evidence adds it with the kind and key given and no source, so it covers only an obligation of that kind and key, whatever source the obligation came from
+    //@ ensures \result.evidence === ledger.evidence.concat([{ kind: fact.kind, key: fact.key, source: "", where: fact.where }])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const recorded = { kind: fact.kind, key: fact.key, source: "", where: fact.where };
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence.concat([recorded]), refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `name` recorded as a source the account was given: added at the end, unless the ledger holds it. */
+function withSource(name, ledger) {
+    // Recording a source adds it at the end only when the ledger doesn't hold it, so each source is recorded once
+    //@ ensures \result.sources.includes(name)
+    //@ ensures ledger.sources.includes(name) ==> \result === ledger
+    //@ ensures !ledger.sources.includes(name) ==> \result.sources === ledger.sources.concat([name])
+    //@ ensures \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    // Note: a ledger whose sources are each recorded once keeps them so.
+    //@ ensures forall(i: nat, forall(j: nat, i < j && j < ledger.sources.length ==> ledger.sources[i] !== ledger.sources[j])) ==> forall(i: nat, forall(j: nat, i < j && j < \result.sources.length ==> \result.sources[i] !== \result.sources[j]))
+    if (!ledger.sources.includes(name)) {
+        return { sources: ledger.sources.concat([name]), empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+    }
+    return ledger;
+}
+/**
+ * `ledger` with the source `name` declared to hold nothing to check, by its obligation source; and, when `name` isn't a
+ * source the ledger holds, `unknown`, the line refusing it.
+ */
+function withNothingToCheck(name, ledger, unknown) {
+    // Note: the declaration accounts for the source as ledger-rules' accountedFor reads it, and refuses a source the account wasn't given, as an obligation does.
+    //@ ensures \result.empty === ledger.empty.concat([name])
+    //@ ensures ledger.sources.includes(name) ==> \result.refusals === ledger.refusals
+    //@ ensures !ledger.sources.includes(name) ==> \result.refusals === ledger.refusals.concat([unknown])
+    //@ ensures \result.sources === ledger.sources && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    const refusals = !ledger.sources.includes(name) ? ledger.refusals.concat([unknown]) : ledger.refusals;
+    return { sources: ledger.sources, empty: ledger.empty.concat([name]), obligations: ledger.obligations, evidence: ledger.evidence, refusals: refusals, unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a problem the account found, recorded as a refusal. */
+function withRefusal(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.refusals === ledger.refusals.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.unread === ledger.unread && \result.incomplete === ledger.incomplete
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals.concat([line]), unread: ledger.unread, incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a tool record the account can't read, recorded as unread. */
+function withUnread(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.unread === ledger.unread.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.incomplete === ledger.incomplete
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread.concat([line]), incomplete: ledger.incomplete };
+}
+/** `ledger` with `line`, a source the account couldn't read whole, recorded as incomplete. */
+function withIncomplete(line, ledger) {
+    // Recording a refusal, an unread record or an incomplete read adds its line and changes nothing else, so it only adds a problem and never removes one
+    //@ ensures \result.incomplete === ledger.incomplete.concat([line])
+    //@ ensures \result.sources === ledger.sources && \result.empty === ledger.empty && \result.obligations === ledger.obligations && \result.evidence === ledger.evidence && \result.refusals === ledger.refusals && \result.unread === ledger.unread
+    return { sources: ledger.sources, empty: ledger.empty, obligations: ledger.obligations, evidence: ledger.evidence, refusals: ledger.refusals, unread: ledger.unread, incomplete: ledger.incomplete.concat([line]) };
+}
+return { withObligation, withEvidence, withSource, withNothingToCheck, withRefusal, withUnread, withIncomplete };
+})();
+
 // ledger-rules.ts
 const module_trust_ledger_rules = (() => {
 /**
@@ -24171,6 +24632,7 @@ return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount,
 
 // ledger.ts
 const module_trust_ledger = (() => {
+const { withEvidence, withIncomplete, withNothingToCheck, withObligation, withRefusal, withSource, withUnread } = module_trust_ledger_record_rules;
 const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
 const { printedPath } = module_workflows_lib_printed_path;
 /**
@@ -24181,7 +24643,8 @@ const { printedPath } = module_workflows_lib_printed_path;
  * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
  * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
  * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
- * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ * ledger this module made can be judged. Each record goes through ledger-record-rules.ts, which says what it adds. It
+ * imports only those two rule files, so the committed trust gate can carry it.
  */
 /** The last line of an account that holds, which the prove command and CI read. */
 const justifiedLine = "trust account: justified";
@@ -24215,6 +24678,8 @@ function displayed(entry) {
     }
     return shown;
 }
+/** The line refusing a source the account wasn't given, which an obligation or a declaration named. */
+const unknownLine = (name) => `UNKNOWN    ${name}: not a source the account was given`;
 /** The line for evidence that covers no obligation. */
 const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
 /** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
@@ -24222,10 +24687,10 @@ class TrustLedger {
     #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
     /**
      * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
-     * by its obligation source's word that it holds nothing to check.
+     * by its obligation source's word that it holds nothing to check. A name given again is recorded once.
      */
     source(name) {
-        this.#facts.sources.push(name);
+        this.#facts = withSource(name, this.#facts);
     }
     /**
      * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
@@ -24233,26 +24698,28 @@ class TrustLedger {
      * account wasn't given is a problem, and the line naming it comes back for the account to print.
      */
     obligation(from, kind, key, where) {
-        this.#facts.obligations.push({ kind, key, source: from, where });
-        return this.#unknown(from);
+        const line = unknownLine(from);
+        const known = this.#facts.sources.includes(from);
+        this.#facts = withObligation({ kind, key, source: from, where }, this.#facts, line);
+        return known ? undefined : line;
     }
     /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
     evidence(kind, key, where) {
-        this.#facts.evidence.push({ kind, key, source: "", where });
+        this.#facts = withEvidence({ kind, key, source: "", where }, this.#facts);
     }
     /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
     refusal(line) {
-        this.#facts.refusals.push(line);
+        this.#facts = withRefusal(line, this.#facts);
         return line;
     }
     /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
     unread(line) {
-        this.#facts.unread.push(line);
+        this.#facts = withUnread(line, this.#facts);
         return line;
     }
     /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
     incomplete(line) {
-        this.#facts.incomplete.push(line);
+        this.#facts = withIncomplete(line, this.#facts);
         return line;
     }
     /**
@@ -24281,12 +24748,10 @@ class TrustLedger {
      * wasn't given is a problem, and the line naming it comes back for the account to print.
      */
     nothingToCheck(name) {
-        this.#facts.empty.push(name);
-        return this.#unknown(name);
-    }
-    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
-    #unknown(name) {
-        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+        const line = unknownLine(name);
+        const known = this.#facts.sources.includes(name);
+        this.#facts = withNothingToCheck(name, this.#facts, line);
+        return known ? undefined : line;
     }
     /**
      * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
@@ -24512,9 +24977,10 @@ return { realPathAsStored, repositoryPath, pathFrom, shownPath };
 const module_backends_link_walk = (() => {
 const { lstatSync } = node_fs;
 const { dirname, resolve } = node_path;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * The one walk pdd-kit makes below a folder that a tool writes by path itself, before its own use there by path. It
- * imports only Node's own modules, since the committed trust gates carry it.
+ * imports only Node's own modules and printed-path.ts, since the committed trust gates carry it.
  */
 /**
  * The first symbolic link below `from` on the way to `path`, which is inside it, `path` included, or nothing: each part
@@ -24528,7 +24994,7 @@ function linkBelow(from, path) {
     const chain = [];
     for (let at = resolve(path); at !== resolve(from); at = dirname(at)) {
         if (dirname(at) === at) {
-            throw new Error(`${path} isn't below ${from}, so no link on the way to it could be ruled out.`);
+            throw new Error(`${printedPath(path)} isn't below ${printedPath(from)}, so no link on the way to it could be ruled out.`);
         }
         chain.unshift(at);
     }

@@ -157,10 +157,20 @@ lean_lib LaunchArgsRules where
   srcDir := "src"
   roots := #[`«launch-args-rules.types», `«launch-args-rules.def», `«launch-args-rules.proof», `«launch-args-rules.test.def»]
 
+-- src/readers/lean-commands-rules.ts and its tests
+lean_lib LeanCommandsRules where
+  srcDir := "src/readers"
+  roots := #[`«lean-commands-rules.types», `«lean-commands-rules.def», `«lean-commands-rules.proof», `«lean-commands-rules.test.def»]
+
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where
   srcDir := "src/backends/lean-kit"
   roots := #[`«marker-rules.types», `«marker-rules.def», `«marker-rules.spec», `«marker-rules.proof», `«marker-rules.test.def»]
+
+-- src/trust/ledger-record-rules.ts and its tests
+lean_lib LedgerRecordRules where
+  srcDir := "src/trust"
+  roots := #[`«ledger-record-rules.types», `«ledger-record-rules.def», `«ledger-record-rules.proof», `«ledger-record-rules.test.types», `«ledger-record-rules.test.def», `«ledger-record-rules.test.proof»]
 
 -- src/trust/ledger-rules.ts and its tests
 lean_lib LedgerRules where
@@ -227,6 +237,16 @@ lean_lib PackZipRules where
 lean_lib PalAnnotationRules where
   srcDir := "src/backends/pulse-c"
   roots := #[`«pal-annotation-rules.types», `«pal-annotation-rules.def», `«pal-annotation-rules.spec», `«pal-annotation-rules.proof», `«pal-annotation-rules.test.def»]
+
+-- src/readers/palcs-ranges-rules.ts and its tests
+lean_lib PalcsRangesRules where
+  srcDir := "src/readers"
+  roots := #[`«palcs-ranges-rules.types», `«palcs-ranges-rules.def», `«palcs-ranges-rules.spec», `«palcs-ranges-rules.proof», `«palcs-ranges-rules.test.def»]
+
+-- src/part-rules.ts and its tests
+lean_lib PartRules where
+  srcDir := "src"
+  roots := #[`«part-rules.types», `«part-rules.def», `«part-rules.spec», `«part-rules.proof», `«part-rules.test.def»]
 
 -- src/backends/path-folders.ts and its tests
 lean_lib PathFolders where
