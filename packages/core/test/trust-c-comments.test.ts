@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { cDialects, readC } from "../src/backends/trust-kit/c-comments.ts";
 import { maskSource } from "../src/backends/trust-kit/sites.ts";
 import { temporary } from "./support/hermetic.ts";
+import { seeded } from "./support/seeded.ts";
 
 // clang's raw lexer is the oracle: `clang -cc1 -dump-raw-tokens` prints each token of a C file as the dialect -std
 // names lexes it, comments included, with no macro expanded and no #if read.
@@ -56,11 +57,7 @@ function clangLineComments(text: string, std: string, folder: string): number[] 
 
 /** `count` texts of up to `longest` pieces, from a seed. */
 function seededTexts(seed: number, count: number, pieces: string[], longest: number): string[] {
-  let state = seed;
-  const next = (n: number) => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return Math.floor(state / 65536) % n;
-  };
+  const next = seeded(seed);
   return Array.from({ length: count }, () => Array.from({ length: 1 + next(longest) }, () => pieces[next(pieces.length)]).join(""));
 }
 

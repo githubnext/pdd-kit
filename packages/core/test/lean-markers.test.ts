@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { leanMarkers } from "../src/backends/lean-kit/markers.ts";
+import { seeded } from "./support/seeded.ts";
 
 // lean-kit/markers.ts splits the lines, trims the text, and holds the watched words and the space and hidden
 // characters that it gives the proved rules in marker-rules.ts. So its answers are compared with the regular expressions
@@ -59,8 +60,7 @@ test("the Lean marker scan reports what its regular expressions did, on every co
     "x'", "sorry'", "local", "scoped", "instance", "set_option", "maxRecDepth", "pp.", "linter.x", "theorem t := by",
     "\u00a0", "\u2028", "\u200e", "\u{1F600}", "\uD800", "\uDC00",
   ];
-  let seed = 20261209;
-  const next = (n: number) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const next = seeded(20261209);
   let compared = 0;
   for (let n = 0; n < 30000; n++) {
     const source = Array.from({ length: 1 + next(16) }, () => pieces[next(pieces.length)]).join("");
