@@ -23,7 +23,7 @@
 import { spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs";
-import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
@@ -1077,23 +1077,41 @@ async function trustedExterns(packageName: string, flags: readonly string[], run
  * `target` is checked, before the account builds in it, to be build output inside the checkout where it really is. Below
  * it, Cargo lays out plain folders, so a link on the way to a fingerprint folder isn't Cargo's. Every fingerprint
  * folder that names the binary is walked before any is removed: when one is reached through a link, nothing is
- * removed, and the problem says where the link is. The removal itself is by path, as Cargo's own writes there are: the
- * walk is a check before that use, and a swap in between needs write access to the account's own target.
+ * removed, and the problem says where the link is. Each is then moved aside within its own folder and removed only
+ * while what moved is the very folder the walk checked, by device and number; a folder swapped in on the way since
+ * moves instead, is put back, and nothing is removed. The removal of the folder moved aside is by path, as Cargo's own
+ * writes there are.
  */
 export async function forgetBinary(target: string, packageName: string, binary: string): Promise<string | undefined> {
-  const fingerprints: string[] = [];
+  const cannot = `the binary ${binary} can't be compiled again for its expansion`;
+  // Each fingerprint folder that names the binary, with the folder the walk checked: its device and number.
+  const fingerprints: { dir: string; checked: { dev: bigint; ino: bigint } }[] = [];
   for (const profile of await readdir(target).catch(() => [] as string[])) {
     for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {
       for (const unit of await readdir(units).catch(() => [] as string[])) {
         const dir = join(units, unit, "fingerprint");
         if (!(await readdir(dir).catch(() => [] as string[])).includes(`bin-${binary}`)) continue;
         const link = linkBelow(target, dir);
-        if (link !== undefined) return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
-        fingerprints.push(dir);
+        if (link !== undefined) return `${cannot}: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
+        const { dev, ino } = await lstat(dir, { bigint: true });
+        fingerprints.push({ dir, checked: { dev, ino } });
       }
     }
   }
-  for (const dir of fingerprints) await rm(dir, { recursive: true, force: true });
+  // Each is moved, in its own folder, to a name of its own, and removed there only while what moved is the folder the
+  // walk checked: a folder swapped in on the way since moves instead, is put back, and nothing is removed.
+  const parked = await Promise.all(fingerprints.map(async ({ dir, checked }) => {
+    const away = join(dirname(dir), `.${basename(dir)}.pdd-kit-forget-${randomBytes(6).toString("hex")}`);
+    await rename(dir, away);
+    const moved = await lstat(away, { bigint: true }).catch(() => undefined);
+    return { dir, away, same: moved?.isDirectory() === true && moved.dev === checked.dev && moved.ino === checked.ino };
+  }));
+  const changed = parked.find(entry => !entry.same);
+  if (changed !== undefined) {
+    for (const { dir, away } of parked) await rename(away, dir).catch(() => undefined);
+    return `${cannot}: its Cargo fingerprint, ${changed.dir}, changed between its check and its removal, so nothing was removed`;
+  }
+  for (const { away } of parked) await rm(away, { recursive: true, force: true });
   return undefined;
 }
 

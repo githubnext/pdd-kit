@@ -19926,7 +19926,7 @@ const module_backends_verus_account = (() => {
 const { spawn } = node_child_process;
 const { createHash, randomBytes } = node_crypto;
 const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } = node_fs;
-const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
+const { cp, lstat, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } = node_fs_promises;
 const { homedir, tmpdir } = node_os;
 const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
 const { shQuote } = module_shell_words;
@@ -20979,10 +20979,14 @@ async function trustedExterns(packageName, flags, run, metadata, root, names, ed
  * `target` is checked, before the account builds in it, to be build output inside the checkout where it really is. Below
  * it, Cargo lays out plain folders, so a link on the way to a fingerprint folder isn't Cargo's. Every fingerprint
  * folder that names the binary is walked before any is removed: when one is reached through a link, nothing is
- * removed, and the problem says where the link is. The removal itself is by path, as Cargo's own writes there are: the
- * walk is a check before that use, and a swap in between needs write access to the account's own target.
+ * removed, and the problem says where the link is. Each is then moved aside within its own folder and removed only
+ * while what moved is the very folder the walk checked, by device and number; a folder swapped in on the way since
+ * moves instead, is put back, and nothing is removed. The removal of the folder moved aside is by path, as Cargo's own
+ * writes there are.
  */
 async function forgetBinary(target, packageName, binary) {
+    const cannot = `the binary ${binary} can't be compiled again for its expansion`;
+    // Each fingerprint folder that names the binary, with the folder the walk checked: its device and number.
     const fingerprints = [];
     for (const profile of await readdir(target).catch(() => [])) {
         for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {
@@ -20992,13 +20996,28 @@ async function forgetBinary(target, packageName, binary) {
                     continue;
                 const link = linkBelow(target, dir);
                 if (link !== undefined)
-                    return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
-                fingerprints.push(dir);
+                    return `${cannot}: its Cargo fingerprint, ${dir}, is reached through the symbolic link ${link}, so nothing was removed`;
+                const { dev, ino } = await lstat(dir, { bigint: true });
+                fingerprints.push({ dir, checked: { dev, ino } });
             }
         }
     }
-    for (const dir of fingerprints)
-        await rm(dir, { recursive: true, force: true });
+    // Each is moved, in its own folder, to a name of its own, and removed there only while what moved is the folder the
+    // walk checked: a folder swapped in on the way since moves instead, is put back, and nothing is removed.
+    const parked = await Promise.all(fingerprints.map(async ({ dir, checked }) => {
+        const away = join(dirname(dir), `.${basename(dir)}.pdd-kit-forget-${randomBytes(6).toString("hex")}`);
+        await rename(dir, away);
+        const moved = await lstat(away, { bigint: true }).catch(() => undefined);
+        return { dir, away, same: moved?.isDirectory() === true && moved.dev === checked.dev && moved.ino === checked.ino };
+    }));
+    const changed = parked.find(entry => !entry.same);
+    if (changed !== undefined) {
+        for (const { dir, away } of parked)
+            await rename(away, dir).catch(() => undefined);
+        return `${cannot}: its Cargo fingerprint, ${changed.dir}, changed between its check and its removal, so nothing was removed`;
+    }
+    for (const { away } of parked)
+        await rm(away, { recursive: true, force: true });
     return undefined;
 }
 /**

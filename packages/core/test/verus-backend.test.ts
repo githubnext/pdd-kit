@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { chmod, cp, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import fsPromises, { chmod, cp, link, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -1905,4 +1906,39 @@ test("forgetting a binary whose fingerprint is reached through a link removes no
   assert.ok(said?.endsWith(`is reached through the symbolic link ${join(target, "debug", "debug")}, so nothing was removed`), String(said));
   assert.ok(existsSync(join(target, "debug", "build", "pkg", "u1", "fingerprint", "bin-tool")), "the fingerprint checked first stays");
   assert.ok(existsSync(join(elsewhere, "build", "pkg", "u2", "fingerprint", "bin-tool")), "and the one where the link leads");
+});
+
+test("forgetting a binary removes only the fingerprint it checked: one swapped for another through a link on the way when the removal starts is left, and says so", { skip: process.platform === "win32" && "a link to a folder needs the right to make one" }, async t => {
+  const root = temporary("pdd-kit-forget-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const target = join(root, "target");
+  const units = join(target, "debug", "build", "pkg");
+  const elsewhere = join(root, "elsewhere");
+  for (const folder of [join(units, "u1", "fingerprint"), join(elsewhere, "u1", "fingerprint")]) {
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, "bin-tool"), "");
+  }
+  // When the removal starts, the package's build folder is swapped for a link to a folder of the same shape elsewhere.
+  let swapped = false;
+  const swap = async () => {
+    if (swapped) return;
+    swapped = true;
+    await rename(units, `${units}.before`);
+    await symlink(elsewhere, units, "dir");
+  };
+  for (const name of ["rm", "rename"] as const) {
+    const real = fsPromises[name] as (...args: unknown[]) => Promise<unknown>;
+    t.mock.method(fsPromises, name, async (...args: unknown[]) => {
+      if (String(args[0]).startsWith(join(units, "u1", "fingerprint"))) await swap();
+      return await real(...args);
+    });
+  }
+  syncBuiltinESMExports();
+  t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+  const said = await forgetBinary(target, "pkg", "tool");
+  t.mock.restoreAll();
+  syncBuiltinESMExports();
+  assert.ok(swapped, "the removal started");
+  assert.ok(existsSync(join(elsewhere, "u1", "fingerprint", "bin-tool")), "the fingerprint where the link leads is still there");
+  assert.match(said ?? "", /changed between its check and its removal/);
 });
