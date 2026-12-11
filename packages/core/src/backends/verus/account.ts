@@ -31,7 +31,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep,
 import { shQuote } from "../../shell-words.ts";
 import { linkBelow } from "../link-walk.ts";
 import { ancestorProblem, folderAclScript, inheritanceProblem, ownerOnlyProblem, readFolderAcls, readWhoamiUser } from "../../readers/windows-acl.ts";
-import { macAclProblem, readMacAcl } from "../../readers/macos-acl.ts";
+import { macAclProblem, readMacAcl, type MacAclScope } from "../../readers/macos-acl.ts";
 import { toolsHome } from "../tools-home.ts";
 import { windowsFolder } from "../windows-folder.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
@@ -233,14 +233,15 @@ function folderProblem(folder: string, found: Stats | undefined, own: boolean): 
   if (own) {
     if (found.uid !== uid) return `ACCOUNT TARGET: ${printedPath(folder)} belongs to another user (uid ${found.uid}): ${fix}`;
     if ((mode & 0o777) !== 0o700) return `ACCOUNT TARGET: ${printedPath(folder)} has mode ${(mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
-    return undefined;
+    // The account's builds make files and folders in it, so on macOS what they would inherit counts too.
+    return process.platform === "darwin" ? macAccessListProblem(folder, fix, "all") : undefined;
   }
   if (found.uid !== uid && found.uid !== 0) return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
   // A group can hold other users, so group write is others' write too; either needs the sticky bit. On Linux a POSIX
   // access list shows its mask as the mode's group bits, and the mask bounds every named user's and group's entry, so
   // this refuses any of them that may write too (and the 700 above, any that may reach one of the account's own).
   if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0) return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
-  return process.platform === "darwin" ? macAccessListProblem(folder, fix) : undefined;
+  return process.platform === "darwin" ? macAccessListProblem(folder, fix, "itself") : undefined;
 }
 
 /** How long one of the system's own tools the account asks about a folder may run before it is taken for one that hangs. */
@@ -261,15 +262,15 @@ const cannotTell = (why: string, folder: string) => `ACCOUNT TARGET: ${why}, so 
 
 /**
  * On macOS, whose mode bits don't show a folder's access list, why the folder `folder`'s list lets someone other than
- * its owner change what it holds (see macAclProblem), or nothing when it doesn't: read with `/bin/ls -led`, and a list
- * that can't be read whole is a refusal.
+ * its owner change it, or what `scope` says is made inside (see macAclProblem), or nothing when it doesn't: read with
+ * `/bin/ls -led`, and a list that can't be read whole is a refusal.
  */
-function macAccessListProblem(folder: string, fix: string): string | undefined {
+function macAccessListProblem(folder: string, fix: string, scope: MacAclScope): string | undefined {
   const ran = boundedRun("/bin/ls", ["-led", folder], { LC_ALL: "C" }, systemToolTimeoutMs);
   if (ran.status !== 0) return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${ran.stderr.trim().slice(0, 300)})`, folder);
   const read = readMacAcl(ran.stdout);
   if (read.unread.length || read.records.length !== 1) return cannotTell(`the access list of ${printedPath(folder)} can't be read (${read.unread.join("; ")})`, folder);
-  const problem = macAclProblem(read.records[0]!);
+  const problem = macAclProblem(read.records[0]!, scope);
   return problem === undefined ? undefined : `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, can be changed by others: ${problem}; remove that entry (chmod -a), or ${fix}`;
 }
 
@@ -418,6 +419,9 @@ function privateChain(leaves: readonly string[], own: string, checkout: string):
   for (const folder of chain) {
     let found = lstatSync(folder, { throwIfNoEntry: false });
     if (found === undefined) {
+      // On macOS, what a folder made here would inherit from the folder above counts before it is made.
+      const inherits = process.platform === "darwin" ? macAccessListProblem(dirname(folder), "set CARGO_TARGET_DIR to a folder of your own for the account's builds", "folders") : undefined;
+      if (inherits !== undefined) return { problem: inherits };
       try {
         mkdirSync(folder, { mode: 0o700 });
         made.add(folder);

@@ -33,16 +33,27 @@ export function readMacAcl(output: string): { records: MacFolderAcl[]; unread: s
 const changing = ["write", "append", "add_file", "add_subdirectory", "delete_child", "delete", "writesecurity", "chown"];
 
 /**
- * Why the folder whose access list is `acl` lets an account other than its owner change what it holds, or nothing when
- * it doesn't: an allow entry for anyone but the owner with a right that changes it. An entry only for what is made
- * inside (only_inherit) isn't the folder's own, and a deny entry, as a home folder's "everyone deny delete", takes
- * nothing away from the owner's guard.
+ * Which entries of a folder's access list count: those for the folder itself (`itself`, a folder on the way); those
+ * and the ones a folder made inside inherits (`folders`, a folder the account is to make one in); or those and every
+ * one a file or folder made inside inherits (`all`, one of the account's own, where its builds make both).
  */
-export function macAclProblem(acl: MacFolderAcl): string | undefined {
+export type MacAclScope = "itself" | "folders" | "all";
+
+/**
+ * Why the folder whose access list is `acl` lets an account other than its owner change it or, as `scope` says, what is
+ * made inside, or nothing when it doesn't: an allow entry that counts for anyone but the owner with a right that
+ * changes a folder or file. An entry only for what is made inside (only_inherit) counts only through what inherits it;
+ * a deny entry, as a home folder's "everyone deny delete", takes nothing away from the owner's guard.
+ */
+export function macAclProblem(acl: MacFolderAcl, scope: MacAclScope = "itself"): string | undefined {
   for (const entry of acl.entries) {
-    if (!entry.allows || entry.rights.includes("only_inherit") || entry.principal === `user:${acl.owner}`) continue;
+    if (!entry.allows || entry.principal === `user:${acl.owner}`) continue;
+    const itself = !entry.rights.includes("only_inherit");
+    const toFolders = scope !== "itself" && entry.rights.includes("directory_inherit");
+    const toFiles = scope === "all" && entry.rights.includes("file_inherit");
+    if (!itself && !toFolders && !toFiles) continue;
     const granted = entry.rights.filter(right => changing.includes(right));
-    if (granted.length) return `its access list lets ${entry.principal} ${granted.join(", ")} (${entry.text})`;
+    if (granted.length) return `its access list lets ${entry.principal} ${granted.join(", ")}${itself ? "" : " in what is made inside it"} (${entry.text})`;
   }
   return undefined;
 }

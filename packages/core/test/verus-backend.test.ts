@@ -1833,6 +1833,19 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
         execFileSync("/bin/chmod", ["+a", "group:everyone deny delete", join(dir, "state")], { stdio: "pipe" });
         assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
         execFileSync("/bin/chmod", ["-N", join(dir, "state")], { stdio: "pipe" });
+        // One of the account's own, where its builds make files and folders, counts what they would inherit too.
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_file,file_inherit,only_inherit", mine], { stdio: "pipe" });
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_file in what is made inside it/);
+        execFileSync("/bin/chmod", ["-N", mine], { stdio: "pipe" });
+        // A folder the account is to make one in counts what that folder would inherit, before it is made.
+        const fresh = join(dir, "fresh");
+        await mkdir(fresh, { mode: 0o700 });
+        execFileSync("/bin/chmod", ["+a", "group:everyone allow add_subdirectory,directory_inherit,only_inherit", fresh], { stdio: "pipe" });
+        process.env.PDD_KIT_TOOLS_HOME = join(fresh, "state", "tools");
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*fresh, on the way to the account's builds, can be changed by others: its access list lets group:everyone add_subdirectory in what is made inside it/);
+        assert.ok(!existsSync(join(fresh, "state")), "nothing was made in it");
+        process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+        assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
     }
     // Another checkout of the project has a folder of its own.
     const other = join(dir, "other");

@@ -8496,18 +8496,23 @@ function readMacAcl(output) {
  */
 const changing = ["write", "append", "add_file", "add_subdirectory", "delete_child", "delete", "writesecurity", "chown"];
 /**
- * Why the folder whose access list is `acl` lets an account other than its owner change what it holds, or nothing when
- * it doesn't: an allow entry for anyone but the owner with a right that changes it. An entry only for what is made
- * inside (only_inherit) isn't the folder's own, and a deny entry, as a home folder's "everyone deny delete", takes
- * nothing away from the owner's guard.
+ * Why the folder whose access list is `acl` lets an account other than its owner change it or, as `scope` says, what is
+ * made inside, or nothing when it doesn't: an allow entry that counts for anyone but the owner with a right that
+ * changes a folder or file. An entry only for what is made inside (only_inherit) counts only through what inherits it;
+ * a deny entry, as a home folder's "everyone deny delete", takes nothing away from the owner's guard.
  */
-function macAclProblem(acl) {
+function macAclProblem(acl, scope = "itself") {
     for (const entry of acl.entries) {
-        if (!entry.allows || entry.rights.includes("only_inherit") || entry.principal === `user:${acl.owner}`)
+        if (!entry.allows || entry.principal === `user:${acl.owner}`)
+            continue;
+        const itself = !entry.rights.includes("only_inherit");
+        const toFolders = scope !== "itself" && entry.rights.includes("directory_inherit");
+        const toFiles = scope === "all" && entry.rights.includes("file_inherit");
+        if (!itself && !toFolders && !toFiles)
             continue;
         const granted = entry.rights.filter(right => changing.includes(right));
         if (granted.length)
-            return `its access list lets ${entry.principal} ${granted.join(", ")} (${entry.text})`;
+            return `its access list lets ${entry.principal} ${granted.join(", ")}${itself ? "" : " in what is made inside it"} (${entry.text})`;
     }
     return undefined;
 }
@@ -8692,7 +8697,8 @@ function folderProblem(folder, found, own) {
             return `ACCOUNT TARGET: ${printedPath(folder)} belongs to another user (uid ${found.uid}): ${fix}`;
         if ((mode & 0o777) !== 0o700)
             return `ACCOUNT TARGET: ${printedPath(folder)} has mode ${(mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
-        return undefined;
+        // The account's builds make files and folders in it, so on macOS what they would inherit counts too.
+        return process.platform === "darwin" ? macAccessListProblem(folder, fix, "all") : undefined;
     }
     if (found.uid !== uid && found.uid !== 0)
         return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
@@ -8701,7 +8707,7 @@ function folderProblem(folder, found, own) {
     // this refuses any of them that may write too (and the 700 above, any that may reach one of the account's own).
     if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0)
         return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
-    return process.platform === "darwin" ? macAccessListProblem(folder, fix) : undefined;
+    return process.platform === "darwin" ? macAccessListProblem(folder, fix, "itself") : undefined;
 }
 /** How long one of the system's own tools the account asks about a folder may run before it is taken for one that hangs. */
 const systemToolTimeoutMs = 10_000;
@@ -8719,17 +8725,17 @@ function boundedRun(program, args, env, timeoutMs) {
 const cannotTell = (why, folder) => `ACCOUNT TARGET: ${why}, so pdd-kit can't tell that the build folder ${printedPath(folder)} is yours alone, and the account, which cleans and removes there, doesn't run`;
 /**
  * On macOS, whose mode bits don't show a folder's access list, why the folder `folder`'s list lets someone other than
- * its owner change what it holds (see macAclProblem), or nothing when it doesn't: read with `/bin/ls -led`, and a list
- * that can't be read whole is a refusal.
+ * its owner change it, or what `scope` says is made inside (see macAclProblem), or nothing when it doesn't: read with
+ * `/bin/ls -led`, and a list that can't be read whole is a refusal.
  */
-function macAccessListProblem(folder, fix) {
+function macAccessListProblem(folder, fix, scope) {
     const ran = boundedRun("/bin/ls", ["-led", folder], { LC_ALL: "C" }, systemToolTimeoutMs);
     if (ran.status !== 0)
         return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${ran.stderr.trim().slice(0, 300)})`, folder);
     const read = readMacAcl(ran.stdout);
     if (read.unread.length || read.records.length !== 1)
         return cannotTell(`the access list of ${printedPath(folder)} can't be read (${read.unread.join("; ")})`, folder);
-    const problem = macAclProblem(read.records[0]);
+    const problem = macAclProblem(read.records[0], scope);
     return problem === undefined ? undefined : `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, can be changed by others: ${problem}; remove that entry (chmod -a), or ${fix}`;
 }
 /** Whether the Windows path `path` is the folder `folder` or inside it, by Windows' own comparison of paths. */
@@ -8889,6 +8895,10 @@ function privateChain(leaves, own, checkout) {
     for (const folder of chain) {
         let found = lstatSync(folder, { throwIfNoEntry: false });
         if (found === undefined) {
+            // On macOS, what a folder made here would inherit from the folder above counts before it is made.
+            const inherits = process.platform === "darwin" ? macAccessListProblem(dirname(folder), "set CARGO_TARGET_DIR to a folder of your own for the account's builds", "folders") : undefined;
+            if (inherits !== undefined)
+                return { problem: inherits };
             try {
                 mkdirSync(folder, { mode: 0o700 });
                 made.add(folder);
