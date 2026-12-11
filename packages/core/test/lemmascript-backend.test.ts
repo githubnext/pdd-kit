@@ -4,7 +4,7 @@ import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
@@ -1505,14 +1505,14 @@ const real = (() => {
 })();
 
 // The real tests' prove commands end with `pdd-kit tool lemmascript trust`, which this checkout answers.
-if (real === false) process.env.PATH = `${await pddKitShim()}${delimiter}${process.env.PATH ?? ""}`;
+if (real === false) process.env.PATH = `${pddKitShim()}${delimiter}${process.env.PATH ?? ""}`;
 
 // The shared setup gives this file a home and a tools folder of its own, empty. The real tests run the person's own
 // Lean, from their Elan home, and the trust gate runs the pinned lsc from their tools folder, linked into this file's.
 if (real === false) {
     process.env.ELAN_HOME = personalHomes.elan;
-    await mkdir(join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript"), { recursive: true });
-    await symlink(pinnedLscFolder, join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript", lscPin.version));
+    mkdirSync(join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript"), { recursive: true });
+    symlinkSync(pinnedLscFolder, join(process.env.PDD_KIT_TOOLS_HOME!, "lemmascript", lscPin.version));
 }
 
 /** A TypeScript package with its Lake package at its root, for the files under `src/`, verified in place, building `modules`, that requires the LemmaScript checkout by path and shares its built packages, so only the fixture's own modules are built. */
@@ -1522,6 +1522,9 @@ async function fixture(modules: readonly string[], files: Record<string, string>
     await mkdir(join(cwd, "src"));
     await writeTrustGate(join(cwd, ".github", "pdd-kit"), "lemmascript");
     await writeFile(join(cwd, "package.json"), "{ \"name\": \"fixture\" }\n");
+    // One tsconfig.json that holds src/, with lsc's own options for a file that has none: lsc reads the files in one
+    // project, so one's proof of a function covers another's import of it.
+    await writeFile(join(cwd, "tsconfig.json"), `${JSON.stringify({ compilerOptions: { strict: true, target: "ESNext", lib: ["ESNext"] }, include: ["src"] })}\n`);
     await writeFile(join(pkg, "lean-toolchain"), await readFile(join(checkout!, "lean-toolchain"), "utf8").catch(() => `${lscPin.lean}\n`));
     await writeFile(join(pkg, "lakefile.lean"), [
         "import Lake", "open Lake DSL", "",
