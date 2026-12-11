@@ -12,6 +12,19 @@ A run of the `tools` workflow has three stages:
 3. For a pushed `tools-YYYY.MM.DD[.n]` tag on a commit that is on `main`, it publishes the archives as one GitHub
    Release. A pull request, a nightly run and a manual run build and smoke-test only.
 
+A tag, a nightly run and a manual run build every family. A pull request builds only the families that its change
+reaches. Its `plan` job (`.github/scripts/tools-plan.ts`) follows each family's scripts through what they import and
+the paths that they name. It builds each family whose scripts read a changed file, the families that use that family's
+zips, and the families whose zips those use. A change builds every family when it touches any of these:
+
+- A file that every family reads, or that more than one family reads: the workflows, scripts/tools' own scripts, the
+  installer, or a shared pin module.
+- A deleted script.
+- A path that the plan can't follow.
+
+A family's dependencies are listed in the plan's `familyJobs` table. `tests/tools-plan.test.ts` checks that table
+against `tools.yml` and against the zips that each family's scripts read.
+
 ## The release
 
 Each archive is named `<tool>-<version>-<platform>.zip`. An archive that serves every platform is `<tool>-<version>.zip`.
@@ -103,6 +116,6 @@ These scripts support every family:
 | `glibc-floor.mjs` | Finds the newest glibc symbol version that a folder's Linux binaries need, including the libraries inside its jars. |
 | `inventory.mjs` | Names the archives a run must produce: each pinned tool at its version, on the platforms its family builds. |
 | `manifest.mjs` | Writes `SHA256SUMS` and `tools-manifest.json` from the archives. It refuses a set that differs from the inventory. |
-| `zip-read.mjs` | Reads one entry of a zip archive. |
+| `zip-read.mjs` | Reads the entries of a zip archive or jar. It reads an archive only when each entry's bytes lie in the file, one after another before the central directory, and the end records' counts and offsets agree. |
 | `unzip.sh` | Installs one archive the way the core does. The build, smoke and suite scripts use it. |
-| `check-fstar-lib.mjs` | Checks an F\* library's modules in dependency order, as its Makefile would. |
+| `check-fstar-lib.mjs` | Checks an F\* library's modules in dependency order, as its Makefile would. Which modules can be checked next, and which files F\* gave no rule for, are `packages/core/src/fstar-lib-rules.ts`'s proved rules. |
