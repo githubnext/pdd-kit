@@ -3,8 +3,8 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@bastani/atomic";
-import { Text } from "@bastani/atomic-tui";
-import { astGrepSummary, astGrepTool, progressDisplay, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
+import { Key, matchesKey, Text, truncateToWidth, visibleWidth } from "@bastani/atomic-tui";
+import { astGrepSummary, astGrepTool, progressDisplay, progressPanel, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
 
 /** The PDD Kit skills: vendored into the published package, or the repository's own copy in a checkout. */
 function skillsRoot(): string | undefined {
@@ -60,6 +60,21 @@ export default function pddKit(atomic: ExtensionAPI): void {
     prependPath(environment.pathPrepend);
     Object.assign(process.env, environment.env);
     if (ctx.hasUI) await progress.start(ctx.cwd, ctx.ui);
+  });
+
+  atomic.registerCommand("pdd", {
+    description: "Show where this project's verification stands, step by step",
+    handler: async (_args, ctx) => {
+      if (!ctx.hasUI) return;
+      await ctx.ui.custom<void>((tui, theme, _keybindings, done) => progressPanel(ctx.cwd, {
+        requestRender: () => tui.requestRender(),
+        close: () => done(),
+        isClose: data => matchesKey(data, Key.escape),
+        measure: visibleWidth,
+        fit: (text, width) => truncateToWidth(text, width),
+        dim: text => theme.fg("dim", text),
+      }), { overlay: true });
+    },
   });
 
   atomic.on("tool_execution_end", async () => {

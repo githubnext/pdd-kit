@@ -16,14 +16,16 @@ type Handler = (event: unknown, ctx: unknown) => unknown;
 function loadExtension() {
   const tools = new Map<string, any>();
   const handlers = new Map<string, Handler[]>();
+  const commands = new Map<string, any>();
   pddKit({
+    registerCommand: (name: string, command: any) => commands.set(name, command),
     registerTool: (tool: any) => tools.set(tool.name, tool),
     on: (event: string, handler: Handler) => handlers.set(event, [...(handlers.get(event) ?? []), handler]),
   } as any);
   const fire = async (event: string, ctx: unknown) => {
     for (const handler of handlers.get(event) ?? []) await handler({ type: event }, ctx);
   };
-  return { tools, handlers, fire };
+  return { tools, handlers, commands, fire };
 }
 
 const coreSkills = fileURLToPath(new URL("../../skills/core", import.meta.url));
@@ -87,27 +89,55 @@ describe("PDD Kit for Atomic", () => {
     assert.deepEqual(drawn, []);
   });
 
-  test("the footer and the checklist show the project's verification progress, follow its record, and clear at shutdown", async () => {
+  test("the footer shows the project's verification progress, follows its record, and clears at shutdown", async () => {
     const project = join(scratch, "progress-project");
     await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
     const record = (step: string) => JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step, tries: { review: 0, attack: 0 }, backends: [], history: [{ step, at: "2026-12-11T10:00:00.000Z" }] }] });
     await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("plan.spec"));
     const status = new Map<string, string | undefined>();
-    const widgets = new Map<string, string[] | undefined>();
-    const ui = { setStatus: (key: string, text: string | undefined) => status.set(key, text), setWidget: (key: string, lines: string[] | undefined) => widgets.set(key, lines) };
+    const widgets: string[] = [];
+    const ui = { setStatus: (key: string, text: string | undefined) => status.set(key, text), setWidget: (key: string) => widgets.push(key) };
     const extension = loadExtension();
     await inScratchHome(["/usr/bin"], async () => {
       await extension.fire("session_start", { cwd: project, hasUI: true, ui });
     });
-    assert.equal(status.get("pdd-kit"), "PDD · refunds · Writing the contracts · Next: check them");
-    assert.equal(widgets.get("pdd-kit")?.[0], "refunds");
-    assert.equal(widgets.get("pdd-kit")?.[2], "● Contracts written and checked");
+    assert.equal(status.get("pdd-kit"), "PDD refunds ✓●○○○○○○ 2/8 · Writing the contracts · Next: check them");
+    assert.deepEqual(widgets, [], "nothing takes rows above the prompt");
     await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("plan.check"));
     await extension.fire("tool_execution_end", {});
-    assert.equal(status.get("pdd-kit"), "PDD · refunds · Checking the contracts · Next: reviewers check them");
+    assert.equal(status.get("pdd-kit"), "PDD refunds ✓●○○○○○○ 2/8 · Checking the contracts · Next: reviewers check them");
     await extension.fire("session_shutdown", {});
     assert.equal(status.get("pdd-kit"), undefined);
-    assert.equal(widgets.get("pdd-kit"), undefined);
+  });
+
+  test("/pdd opens the whole checklist over the chat, with its cue to close, and Esc closes it", async () => {
+    const project = join(scratch, "progress-project-panel");
+    await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
+    await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-11T10:00:00.000Z" }] }] }));
+    let rendered: () => void = () => {};
+    const ready = new Promise<void>(done => void (rendered = done));
+    let options: any;
+    let panel: any;
+    let result: Promise<unknown> | undefined;
+    const ui = {
+      custom: (factory: any, given: any) => {
+        options = given;
+        result = new Promise(done => {
+          panel = factory({ requestRender: () => rendered() }, { fg: (_color: string, text: string) => text }, {}, done);
+        });
+        return result;
+      },
+    };
+    const opened = loadExtension().commands.get("pdd").handler("", { cwd: project, hasUI: true, ui });
+    await ready;
+    assert.equal(options.overlay, true);
+    const lines: string[] = panel.render(80);
+    assert.match(lines[0]!, /^╭─ PDD Kit ─+╮$/);
+    assert.ok(lines.some(line => line.includes("● Contracts written and checked")));
+    assert.match(lines.at(-1)!, /^╰─ Esc to close ─+╯$/);
+    assert.equal(panel.handleInput("\x1b"), true);
+    await opened;
+    await result;
   });
 
   test("the package offers the research-paper server the core names", async () => {

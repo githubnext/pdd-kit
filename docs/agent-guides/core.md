@@ -38,8 +38,9 @@ This guide is for contributors who change [`packages/core`](../../packages/core/
 - `pldbServer`: the `pldb` MCP server.
 - `pddKitBinDirectory`: the `pdd-kit` command's folder.
 - `astGrepTool`, `astGrepParams`, `runAstGrep`, `astGrepSummary`, `astGrepDoc` and `ToolError`: `ast_grep` for the native integrations.
-- `progressDisplay()` and `progressKey`: keep one session's status line and checklist in step with the project's progress record. An integration calls `start(cwd, surface)` when a session starts, `refresh()` after a tool runs, and `stop()` at shutdown. `surface` is any object with `setStatus(key, text)` and `setWidget(key, lines)`.
-- `progressView`, `watchProgress`, `readProgress`, `progressRoot`, `progressLine`, `progressChecklist` and `backendTitles`: the same, a piece at a time, for an integration that draws progress its own way.
+- `progressDisplay()` and `progressKey`: keep one session's status line in step with the project's progress record. An integration calls `start(cwd, surface)` when a session starts, `refresh()` after a tool runs, and `stop()` at shutdown. `surface` is any object with `setStatus(key, text)`.
+- `progressPanel(cwd, host)`, `panelLines` and `panelCloseCue`: the whole checklist in a box titled PDD Kit, with "Esc to close" in its bottom edge, as a component an overlay can mount. It follows the record while open. `host` gives it the agent's redraw, close, Esc test, text width, cut and dim style, so the core imports no agent's terminal library.
+- `progressView`, `watchProgress`, `readProgress`, `progressRoot`, `progressLine`, `progressStrip`, `progressChecklist` and `backendTitles`: the same, a piece at a time, for an integration that draws progress its own way.
 
 </details>
 

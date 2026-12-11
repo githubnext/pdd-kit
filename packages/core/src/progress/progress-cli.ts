@@ -39,8 +39,8 @@ export const progressRecordHelp: ToolHelp = {
     projectOption,
   ],
   exitCodes: exitCodes("Recorded; stdout is the new status line."),
-  example: "pdd-kit tool progress record refunds plan.review --try 2",
-  expectedOutput: "PDD · refunds · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan",
+  example: "pdd-kit tool progress record refunds plan.check",
+  expectedOutput: "PDD refunds ✓●○○○○○○ 2/8 · Checking the contracts · Next: reviewers check them",
 };
 
 export const progressPlansHelp: ToolHelp = {
@@ -51,7 +51,7 @@ export const progressPlansHelp: ToolHelp = {
   options: [projectOption],
   exitCodes: exitCodes("Recorded; stdout is the status line."),
   example: "pdd-kit tool progress plans refunds ledger payouts",
-  expectedOutput: "PDD · refunds (1 of 3) · Not started",
+  expectedOutput: "PDD refunds (1 of 3) ○○○○○○○○ 0/8 · Not started",
 };
 
 const formats = ["line", "checklist", "json"] as const;
@@ -87,7 +87,7 @@ const progressHelp: ToolHelp = {
   options: [],
   exitCodes: exitCodes("The command ran."),
   example: "pdd-kit tool progress show",
-  expectedOutput: "PDD · refunds · Writing the contracts · Next: check them",
+  expectedOutput: "PDD refunds ✓●○○○○○○ 2/8 · Writing the contracts · Next: check them",
 };
 
 const asksForHelp = (arg: string | undefined) => arg === "-h" || arg === "--help";

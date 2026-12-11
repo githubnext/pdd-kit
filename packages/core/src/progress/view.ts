@@ -37,13 +37,12 @@ export function watchProgress(root: string, onChange: () => void, intervalMs = 1
   return () => unwatchFile(file, listener);
 }
 
-/** Where an agent's terminal shows PDD Kit's progress: a keyed status line and a keyed block of lines, each cleared with undefined. */
+/** Where an agent's terminal shows PDD Kit's status line: a keyed status, cleared with undefined. */
 export interface ProgressSurface {
   setStatus(key: string, text: string | undefined): void;
-  setWidget(key: string, lines: string[] | undefined): void;
 }
 
-/** Keeps one agent session's status line and checklist in step with the project's progress record. */
+/** Keeps one agent session's status line in step with the project's progress record. */
 export interface ProgressDisplay {
   /** Draws the progress of the project `cwd` is in on `surface`, and redraws it whenever the record changes. */
   start(cwd: string, surface: ProgressSurface): Promise<void>;
@@ -61,15 +60,12 @@ export function progressDisplay(): ProgressDisplay {
     const shown = current;
     if (shown === undefined) return;
     const view = await progressView(shown.cwd).catch(() => undefined);
-    if (current !== shown) return;
-    shown.surface.setStatus(progressKey, view?.line);
-    shown.surface.setWidget(progressKey, view?.checklist.length ? view.checklist : undefined);
+    if (current === shown) shown.surface.setStatus(progressKey, view?.line);
   };
   const stop = () => {
     if (current === undefined) return;
     current.unwatch();
     current.surface.setStatus(progressKey, undefined);
-    current.surface.setWidget(progressKey, undefined);
     current = undefined;
   };
   return {
@@ -81,5 +77,79 @@ export function progressDisplay(): ProgressDisplay {
     },
     refresh: draw,
     stop,
+  };
+}
+
+/** What a progress panel needs from the agent's terminal: how to redraw, close, read a key, and measure and style text. */
+export interface ProgressPanelHost {
+  requestRender(): void;
+  close(): void;
+  /** Whether a key the panel received closes it: Esc. */
+  isClose(data: string): boolean;
+  /** How many columns `text` takes on screen. */
+  measure(text: string): number;
+  /** `text` cut to `width` columns. */
+  fit(text: string, width: number): string;
+  dim?(text: string): string;
+}
+
+/** A panel over the chat that shows the whole checklist, follows the record while open, and closes on Esc. */
+export interface ProgressPanel {
+  render(width: number): string[];
+  invalidate(): void;
+  handleInput(data: string): boolean;
+  dispose(): void;
+}
+
+export const panelCloseCue = "Esc to close";
+
+/** The checklist in a box titled PDD Kit, with the cue to close it in its bottom edge. */
+export function panelLines(checklist: readonly string[], width: number, host: Pick<ProgressPanelHost, "measure" | "fit" | "dim">): string[] {
+  const body = checklist.length === 0 ? ["No verification in progress in this project."] : [...checklist];
+  const title = " PDD Kit ";
+  const cue = ` ${panelCloseCue} `;
+  const widest = Math.max(...body.map(line => host.measure(line)), host.measure(title) + 2, host.measure(cue) + 2);
+  const inner = Math.max(1, Math.min(widest + 2, width - 2));
+  const dim = host.dim ?? (text => text);
+  const edge = (left: string, label: string, right: string) => {
+    const fill = Math.max(0, inner - host.measure(label) - 1);
+    return `${left}─${label}${"─".repeat(fill)}${right}`;
+  };
+  const row = (line: string) => {
+    const text = host.fit(line, inner - 2);
+    return `│ ${text}${" ".repeat(Math.max(0, inner - 2 - host.measure(text)))} │`;
+  };
+  return [edge("╭", title, "╮"), ...body.map(row), edge("╰", dim(cue), "╯")];
+}
+
+/** The panel for the project `cwd` is in: it reads the record now, and again each time the record changes while open. */
+export function progressPanel(cwd: string, host: ProgressPanelHost): ProgressPanel {
+  let checklist: string[] = [];
+  let unwatch: (() => void) | undefined;
+  let closed = false;
+  const load = async () => {
+    const view = await progressView(cwd).catch(() => undefined);
+    if (closed) return;
+    checklist = view?.checklist ?? [];
+    host.requestRender();
+  };
+  void progressRoot(cwd).catch(() => cwd).then(root => {
+    if (!closed) unwatch = watchProgress(root, () => void load());
+  });
+  void load();
+  const dispose = () => {
+    closed = true;
+    unwatch?.();
+  };
+  return {
+    render: width => panelLines(checklist, width, host),
+    invalidate() {},
+    handleInput(data) {
+      if (!host.isClose(data)) return false;
+      dispose();
+      host.close();
+      return true;
+    },
+    dispose,
   };
 }

@@ -80,9 +80,10 @@ export function progressLine(record: ProgressRecord, titles: BackendTitles = {},
   }
   const plan = focusPlan(record);
   if (plan === undefined) return fit("PDD · No verification in progress", width);
-  if (plan.step === undefined) return fit(`PDD · ${plan.slug}${ofPlans(record, plan)} · Not started`, width);
+  const head = `PDD ${plan.slug}${ofPlans(record, plan)} ${progressStrip(plan.step)}`;
+  if (plan.step === undefined) return fit(`${head} · Not started`, width);
   const words = planWords(plan, plan.step);
-  return fit(`PDD · ${plan.slug}${ofPlans(record, plan)} · ${words.now}${words.next === undefined ? "" : ` · Next: ${words.next}`}`, width);
+  return fit(`${head} · ${words.now}${words.next === undefined ? "" : ` · Next: ${words.next}`}`, width);
 }
 
 type Mark = "✓" | "●" | "○" | "✗";
@@ -96,6 +97,12 @@ function milestoneMarks(step: PlanStep | undefined): Mark[] {
     if (finishesMilestone(step)) return "✓";
     return step === "blocked" || step === "failed" ? "✗" : "●";
   });
+}
+
+/** A plan's milestones as one mark each, and the milestone it is on of how many, as `✓✓●○○○○○ 3/8`. */
+export function progressStrip(step: PlanStep | undefined): string {
+  const at = step === undefined ? 0 : milestoneOf(step) + 1;
+  return `${milestoneMarks(step).join("")} ${at}/${milestones.length}`;
 }
 
 /** The progress as a short checklist: the plan's title, its backends' setup, and its eight milestones. At most ten lines. */

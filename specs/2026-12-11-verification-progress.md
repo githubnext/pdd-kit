@@ -250,8 +250,8 @@ record_step(project, claim)
 **Rendering, plain words** (`pdd-voice`): no "stage", "round", "adversary" or "SPOT":
 
 ```text
-line:       PDD · refunds (1 of 3) · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan
-waiting:    PDD · refunds · Waiting for you: approve the plan (.pdd-kit/plans/refunds/plan.md)
+line:       PDD refunds (1 of 3) ✓✓●○○○○○ 3/8 · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan
+waiting:    PDD refunds ✓✓✓✓●○○○ 5/8 · Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)
 checklist:  refunds, plan 1 of 3
              ✓ Verus set up
              ✓ What it should do
@@ -264,13 +264,13 @@ checklist:  refunds, plan 1 of 3
              ○ Build and CI
 ```
 
-The checklist stays at most 10 lines (Pi's `MAX_WIDGET_LINES`). The line is cut to `--width`, or to `COLUMNS` in a status-line command.
+Nothing takes rows above the prompt by default: the footer line carries one mark per milestone (`✓` done, `●` current, `✗` blocked or failed, `○` to come) and which milestone of eight. The checklist, at most 10 lines, opens on demand with `/pdd` as an overlay boxed under a PDD Kit title, with "Esc to close" in its bottom edge. The line is cut to `--width`, or to `COLUMNS` in a status-line command.
 
 **Refresh per agent:**
 
 | Agent | Mechanism | Refresh |
 | --- | --- | --- |
-| Atomic, Pi | `setStatus` + `setWidget(placement: "aboveEditor")` | `watch_progress` + `tool_result` + `session_start` (statuses reset on reload) |
+| Atomic, Pi | `setStatus` in the footer, with the eight-mark stepper; `/pdd` opens the checklist as an overlay (`ctx.ui.custom`, `overlay: true`) that says "Esc to close" | `watch_progress` + `tool_execution_end` + `session_start` (statuses reset on reload) |
 | OpenCode 2.x / 1.x | `ui.slot({ append: "prompt.footer.status" })` / `api.slots.register` | reactive signal fed by `watch_progress` |
 | Amp | `amp.experimental?.createStatusItem().update({ text })` | `tool.result`, `session.start` |
 | Claude Code, Copilot CLI | user `statusLine` → `pdd-kit tool progress show --format line` | per assistant message; `refreshInterval: 5` |

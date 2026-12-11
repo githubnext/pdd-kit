@@ -3,8 +3,8 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
-import { astGrepSummary, astGrepTool, progressDisplay, pldbServer, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
+import { Key, matchesKey, Text, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { astGrepSummary, astGrepTool, progressDisplay, progressPanel, pldbServer, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
 
 /** The PDD Kit skills: vendored into the published package, or the repository's own copy in a checkout. */
 function skillsRoot(): string | undefined {
@@ -62,6 +62,21 @@ export default function pddKit(pi: ExtensionAPI): void {
     prependPath(environment.pathPrepend);
     Object.assign(process.env, environment.env);
     if (ctx.hasUI) await progress.start(ctx.cwd, ctx.ui);
+  });
+
+  pi.registerCommand("pdd", {
+    description: "Show where this project's verification stands, step by step",
+    handler: async (_args, ctx) => {
+      if (!ctx.hasUI) return;
+      await ctx.ui.custom<void>((tui, theme, _keybindings, done) => progressPanel(ctx.cwd, {
+        requestRender: () => tui.requestRender(),
+        close: () => done(),
+        isClose: data => matchesKey(data, Key.escape),
+        measure: visibleWidth,
+        fit: (text, width) => truncateToWidth(text, width),
+        dim: text => theme.fg("dim", text),
+      }), { overlay: true });
+    },
   });
 
   pi.on("tool_execution_end", async () => {
