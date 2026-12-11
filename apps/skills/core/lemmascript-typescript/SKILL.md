@@ -31,7 +31,8 @@ else, with the rewrite that brings it in, such as a guard that shows an index is
 compare instead of subtracting from a length (`s.length < 3`, not `s.length - 3 < 0`), since the subset admits neither otherwise. The
 subset's tests run both only on numbers that are safe integers whose results stay within ±(2^53 − 1), and on strings with no character
 outside the Basic Multilingual Plane, so a proof says nothing about `node` outside them. A unit whose callers pass numbers from outside
-checks them at the boundary (`Number.isSafeInteger`, or a range), and the plan states each unit's domain.
+checks them at the boundary (`Number.isSafeInteger`, or a range), and the plan states each unit's domain. Bigints have no such bound,
+but divide one (`/` or `%`) only by a literal other than `0n`: by `0n`, `node` throws where the Lean gives a value.
 
 ## Where things go
 
@@ -244,7 +245,8 @@ object: `globalThis`, `global`, `window` or `self` other than to read or write o
 (`globalThis.fetch = …`, never `valueOf` or `__defineGetter__`), `eval`, `Function`, `Reflect` or `Object` other than to call one of their members directly, a
 read of `constructor` by any key whose type may name it, other than to read its `name`, a `Reflect.get` or
 property-descriptor read by a key the check can't read, `Object.getOwnPropertyDescriptors`, `node:vm`, `node:inspector` or
-`node:repl`, or `this` in sloppy-mode code. Outside the unit, a key that may be any string, on an untyped value or a record, is assumed not to
+`node:repl`, or `this` in sloppy-mode code. The check reads every file of the tsconfig project for these, tests and their
+helpers too, and a refusal one of them causes names that file and line, and how to write it instead. Outside the unit, a key that may be any string, on an untyped value or a record, is assumed not to
 reach a built-in such as a `Math` member or `constructor`, and a module loaded by a computed name is assumed not to
 replace one. Back that assumption in the project with lint rules such as ESLint's `no-new-func`, `no-extend-native`
 and `no-global-assign`, or equivalent checks; pdd-kit checks its own code the same way. A `require` or `import()` in the unit's files, or in a file they import, or `Reflect` or `Object` taken
