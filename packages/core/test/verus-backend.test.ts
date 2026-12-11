@@ -1918,15 +1918,7 @@ test("a system tool the account asks about a folder that doesn't answer in time 
 test("on Windows, one of the account's own folders that was there at the first look, gone and made again by the account, is made private and read before anything is made in it", { skip: process.platform !== "win32" && "access lists are Windows'" }, async t => {
     const dir = realpathSync.native(temporary("pdd-kit-account-again-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
-    const saved = { target: process.env.CARGO_TARGET_DIR, tools: process.env.PDD_KIT_TOOLS_HOME };
-    t.after(() => {
-        for (const [name, value] of [["CARGO_TARGET_DIR", saved.target], ["PDD_KIT_TOOLS_HOME", saved.tools]] as const) {
-            if (value === undefined) delete process.env[name];
-            else process.env[name] = value;
-        }
-    });
-    delete process.env.CARGO_TARGET_DIR;
-    process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+    setVariables(t, { CARGO_TARGET_DIR: undefined, PDD_KIT_TOOLS_HOME: join(dir, "state", "tools") });
     const project = join(dir, "project");
     await mkdir(join(project, ".git"), { recursive: true });
     const target = accountTarget(project, {});
