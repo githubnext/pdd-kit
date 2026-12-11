@@ -13,9 +13,12 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # A pull request's runs share one group, so a new push cancels the old run; every other run has a group of its own and
-  # finishes, since a group keeps only one waiting run and cancels the rest.
-  group: test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  # Merges land on main faster than a run for each commit can finish under the jobs this repository's runners take at
+  # once (about 70, shared), so main is checked in batches: its pushes share one group, where the running run finishes
+  # and only the newest waiting one runs after it (a group keeps one waiting run and cancels the rest), which checks
+  # main's combined state. A pull request's runs share one group, so a new push cancels the old run. The nightly run, a
+  # run by hand and a merge group each have a group of their own, so each always finishes.
+  group: test-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'push' && 'main-push' || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -81,6 +84,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # A pull request's or merge group's merge commit and its first parent, main, which the class guards compare
+          # their hits with.
+          fetch-depth: 2
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -131,6 +137,12 @@ jobs:
       - name: Build the native addon
         run: |
           if [ -f packages/natives/package.json ]; then npm run build --workspace @githubnext/pdd-kit-natives; fi
+
+      # The addon's loader, packages/natives/index.js and its types, is what napi-rs's pinned CLI writes on each build,
+      # never code of PDD Kit's own: the build just rewrote both, and they must match what is committed.
+      - name: Check that the native addon's loader is napi-rs's own output
+        if: runner.os == 'Linux'
+        run: git diff --exit-code -- packages/natives/index.js packages/natives/index.d.ts
 
       - name: Typecheck
         run: |
@@ -1021,6 +1033,21 @@ jobs:
           done
           exit "$status"'
 
+      # The faithful subset's evidence: Node and the Lean the pinned lsc generates answer the same calls of every family
+      # the subset's entries stand on, and each known mistranslation does what its row records at the pin. One runner
+      # runs it, with Mathlib's prebuilt files fetched first when that runner had no unit to prove.
+      - name: Fetch Mathlib's prebuilt files for the faithful subset's evidence
+        if: matrix.shard == 1 && steps.touched.outputs.units == '0'
+        working-directory: .pdd-kit/vendor/LemmaScript
+        run: lake exe cache get
+
+      - name: Run Node against the pinned lsc's Lean on the faithful subset
+        if: matrix.shard == 1
+        run: node --test packages/core/test/lemmascript-faithful-differential.test.ts
+        env:
+          PDD_KIT_REAL_LEMMASCRIPT: '1'
+          PDD_KIT_LEMMASCRIPT_CHECKOUT: ${{ github.workspace }}/.pdd-kit/vendor/LemmaScript
+
       # Only a push to main, the nightly run or a run by hand saves what it restored, fetched and built, once for each set
       # of pins; a pull request or a merge group only reads it, so a change under review never writes what main's runs
       # restore.
@@ -1174,7 +1201,16 @@ jobs:
 
       - name: 'Install the Rust channel the Verus release names'
         run: |
-          sh -c 'r="$(command -v rustup || echo "${CARGO_HOME:-$HOME/.cargo}/bin/rustup")" && "$r" toolchain install 1.100.0 && "$r" component add rust-src --toolchain 1.100.0 && { "$r" default >/dev/null 2>&1 || "$r" default 1.100.0; }'
+          sh -c 'r="$(command -v rustup || echo "${CARGO_HOME:-$HOME/.cargo}/bin/rustup")" && "$r" toolchain install 1.100.0 && "$r" component add rust-src --toolchain 1.100.0 && { "$r" default >/dev/null 2>&1 || "$r" default 1.100.0; } || exit 1
+          command -v cargo >/dev/null 2>&1 && exit 0
+          system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="${pdd_rest%%:*}"; pdd_rest="${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '\''%s\n'\'' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '\''%s\n'\'' "there is no $1 in the system'\''s folders, so it didn'\''t run" >&2; return 127; }; shift; "$pdd_program" "$@"; }
+          f="$r"; while [ -L "$f" ]; do l="$(system_run readlink "$f")"; case "$l" in /*) f="$l" ;; *) f="${f%/*}/$l" ;; esac; done
+          case "$(system_run uname -s)" in MINGW* | MSYS*) exe=.exe ;; *) exe= ;; esac
+          bin=; for folder in "${r%/*}" "${f%/*}"; do if [ -f "$folder/cargo$exe" ] && [ -x "$folder/cargo$exe" ]; then bin="$(CDPATH= cd -P -- "$folder" && pwd -P && echo x)" && bin="${bin%?x}"; break; fi; done
+          [ -n "$bin" ] || { echo "cargo isn'\''t on PATH, and the rustup at $r has none beside it, so cargo verus can'\''t run: install Rust with rustup, then run this again" >&2; exit 1; }
+          case "$bin" in *[[:cntrl:]]* | *:* | [!/]*) echo "cargo isn'\''t on PATH, and the folder of the cargo beside the rustup at $r can'\''t be one PATH entry: it isn'\''t absolute, or its name holds a control character or a colon, so it wasn'\''t put on PATH" >&2; exit 1 ;; esac
+          if [ -n "$exe" ]; then bin="$(system_run cygpath -w "$bin" && echo x)" && bin="${bin%?x}" || { echo "cygpath can'\''t name $bin as Windows does, so it wasn'\''t put on PATH" >&2; exit 1; }; case "$bin" in *[[:cntrl:]]* | *";"*) echo "cargo isn'\''t on PATH, and the folder of the cargo beside the rustup at $r, $bin as Windows names it, holds a control character or a semicolon, so it wasn'\''t put on PATH" >&2; exit 1 ;; [A-Za-z]:\\* | \\\\*) ;; *) echo "cargo isn'\''t on PATH, and cygpath names the folder of the cargo beside the rustup at $r $bin, which isn'\''t an absolute Windows folder, so it wasn'\''t put on PATH" >&2; exit 1 ;; esac; fi
+          if [ -n "${GITHUB_PATH:-}" ]; then printf '\''%s\n'\'' "$bin" >> "$GITHUB_PATH"; else echo "cargo isn'\''t on PATH: add $bin, where the cargo of the rustup at $r is, to PATH" >&2; fi'
 
       - name: 'Install the pinned Verus release bundle'
         run: |
