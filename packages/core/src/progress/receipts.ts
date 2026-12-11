@@ -9,6 +9,7 @@ import { notOnPath, resolveProgram, spawnProgram } from "../program-launch.ts";
 import { readIndexEntries } from "../readers/git-index.ts";
 import { readNulList } from "../readers/git-list.ts";
 import { keepsProgress, stateFolder, writeState } from "./progress-record.ts";
+import { recordedWorktree } from "./step-rules.ts";
 
 /** What one run of a gate tool found about the project's files as they were then. */
 export interface Receipt { backend: string; tool: string; exitCode: number; worktree: string | undefined; at: string }
@@ -136,7 +137,9 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
  */
 export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, signal?: AbortSignal): Promise<boolean> {
   if (!await keepsProgress(root)) return false;
-  const receipt: Receipt = { backend, tool, exitCode, worktree: await worktreeState(root, signal), at: new Date().toISOString() };
+  // Only a passing run records the files' fingerprint, so a failed run's receipt edited to read as a pass matches no files.
+  const worktree = recordedWorktree(exitCode, await worktreeState(root, signal) ?? "") || undefined;
+  const receipt: Receipt = { backend, tool, exitCode, worktree, at: new Date().toISOString() };
   return await writeState(root, receiptName(backend, tool), `${JSON.stringify(receipt, null, 2)}\n`);
 }
 

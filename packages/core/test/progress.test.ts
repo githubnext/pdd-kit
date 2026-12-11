@@ -159,6 +159,20 @@ test("proved needs the plan's backend to have passed its trust account on the fi
   assert.equal(proved.out, "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓▓░ 88% · Proved · Next: make the build and CI check the proof\n");
 });
 
+test("a failed run's receipt records no fingerprint of the files, so passing it off as a pass shows nothing proved", native, async t => {
+  const root = await project(t, true);
+  await seed(root, planAt("refunds", "prove.repair"));
+  assert.ok(await issueReceipt(root, "verus", "trust", 1));
+  const file = join(root, ".pdd-kit", "state", "receipts", "verus-trust.json");
+  const receipt = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+  assert.equal(receipt.exitCode, 1);
+  assert.equal(receipt.worktree, undefined, "a failed run records no fingerprint");
+  await writeFile(file, JSON.stringify({ ...receipt, exitCode: 0 }));
+  const passedOff = await progress(root, "record", "refunds", "proved");
+  assert.equal(passedOff.code, 1, passedOff.out);
+  assert.match(passedOff.err, /the project's files changed since pdd-kit tool verus trust last passed/);
+});
+
 test("a receipt is left only in a project that keeps a progress record", native, async t => {
   const root = await project(t, true);
   assert.equal(await issueReceipt(root, "verus", "trust", 0), false);
