@@ -45,7 +45,7 @@ import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
-import { printedPath } from "../../workflows/lib/printed-path.ts";
+import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 export const trustedAttributes: readonly string[] = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
@@ -671,12 +671,12 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
       entries = JSON.parse(diagnostics);
       if (!Array.isArray(entries)) throw new Error("not a list");
     } catch (error) {
-      lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`));
+      lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${printedText(error instanceof Error ? error.message : String(error))}`));
     }
     for (const entry of entries) {
       const at = `${show(resolve(root, entry.file ?? ""))}:${(entry.range?.start?.line ?? -1) + 1}`;
-      if (entry.code === "PALCS0900" || entry.code === "PALCS0902") fail(`ASSUMPTION ${entry.code} ${at}  ${entry.message ?? ""}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
-      else if (entry.severity === "error") fail(`PALCS      ${entry.code ?? "?"} ${at}  ${entry.message ?? ""}`);
+      if (entry.code === "PALCS0900" || entry.code === "PALCS0902") fail(`ASSUMPTION ${entry.code} ${at}  ${printedText(entry.message ?? "")}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
+      else if (entry.severity === "error") fail(`PALCS      ${printedText(entry.code ?? "?")} ${at}  ${printedText(entry.message ?? "")}`);
     }
   }
 

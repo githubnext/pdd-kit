@@ -2577,16 +2577,7 @@ return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLea
 
 // readers/lean-commands.ts
 const module_readers_lean_commands = (() => {
-/**
- * A reader of what the LemmaScript trust account's reading of a Lean file, command by command, prints (`commandsProgram`,
- * run with `lean --run`): one JSON object a line. The first gives the file's header: the byte after its last token, each
- * import it read as another module, by its range and that module, and whether it imported one the file doesn't. Each next
- * line is a command (the commands its `in`s chain, each with its syntax kind and range, and the ranges of its arguments
- * when the reading gives them), and the last counts the commands. In their place, a line can give the error Lean reported reading the file.
- * A range is a pair of UTF-8 byte offsets, of a source's first byte and of the byte after it. The reader reads its input
- * whole: a line that is none of these is returned as unread, on which the caller refuses rather than guess where a command
- * starts or ends.
- */
+const { printedText } = module_workflows_lib_printed_path;
 const isRange = (value) => Array.isArray(value) && value.length === 2 && value.every(Number.isSafeInteger) && 0 <= value[0] && value[0] <= value[1];
 const isRenamed = (value) => typeof value === "object" && value !== null && typeof value.module === "string" && isRange(value.range);
 const isPart = (value) => typeof value === "object" && value !== null && typeof value.kind === "string" && isRange(value.range);
@@ -2601,7 +2592,7 @@ function readLeanCommands(stdout) {
             value = JSON.parse(line);
         }
         catch {
-            read.unread.push(line);
+            read.unread.push(printedText(line));
             continue;
         }
         const entry = (typeof value === "object" && value !== null ? value : {});
@@ -2619,7 +2610,7 @@ function readLeanCommands(stdout) {
             read.error ??= { line: entry.error.line, text: entry.error.text };
         }
         else
-            read.unread.push(line);
+            read.unread.push(printedText(line));
     }
     return read;
 }
@@ -5387,15 +5378,7 @@ return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers,
 
 // readers/fstar.ts
 const module_readers_fstar = (() => {
-/**
- * The reader of what F* prints when it checks a file with `--message_format json`: each issue as the JSON line F* prints
- * for it, and each of F*'s own lines that say what it verified or how many errors it reported. Every other line is
- * unread, so a caller refuses rather than take a line it can't read as nothing said.
- *
- * The shapes are F*'s own (FStarC.Errors' `json_of_issue`, FStarC.Range.Type's `json_of_range`, and FStarC.Main's
- * `finished_message`, at the pinned F*): an issue is `{ msg, level, range, number, ctx }`, its level one of `Error`,
- * `Warning`, `Info` and `NotImplemented`, its range `null` or `{ def, use }`, each a file and two positions.
- */
+const { printedText } = module_workflows_lib_printed_path;
 const levels = new Set(["Error", "Warning", "Info", "NotImplemented"]);
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
@@ -5452,7 +5435,7 @@ function readFStarOutput(output) {
         else if (line === "All verification conditions discharged successfully")
             records.push({ kind: "errors", count: 0 });
         else
-            unread.push(line);
+            unread.push(printedText(line));
     }
     return { records, unread };
 }
@@ -6160,6 +6143,7 @@ return { auditedFStarCommits, blankFStar, isEscapeName, isSolverOverride, isHarm
 // backends/fstar-kit/report.ts
 const module_backends_fstar_kit_report = (() => {
 const { readFStarOutput } = module_readers_fstar;
+const { printedPath, printedText } = module_workflows_lib_printed_path;
 const { scanMarks } = module_backends_fstar_kit_fstar_scan_rules;
 /** F*'s escape-hatch report: every use of `assume`, `admit`, `magic`, `unsafe_coerce`, a top-level `assume` and the options that admit queries, under `--report_assumes`. */
 const escapeReport = 335;
@@ -6186,18 +6170,18 @@ function readFStarMessages(output) {
  */
 function describeFStarOutput(output) {
     const read = readFStarOutput(output);
-    const lines = read.records.flatMap(record => record.kind === "verified" ? [`F* says: Verified ${record.iface ? "i'face (or impl+i'face)" : "module"}: ${record.module}`] : []);
+    const lines = read.records.flatMap(record => record.kind === "verified" ? [`F* says: Verified ${record.iface ? "i'face (or impl+i'face)" : "module"}: ${printedText(record.module)}`] : []);
     for (const record of read.records) {
         if (record.kind !== "issue")
             continue;
         const message = record.issue;
-        const where = `${message.file ?? "?"}:${message.line}`;
+        const where = `${message.file === undefined ? "?" : printedPath(message.file)}:${message.line}`;
         if (message.level === "Error")
-            lines.push(`ERROR ${message.number ?? -1} ${where}: ${message.text}`);
+            lines.push(`ERROR ${message.number ?? -1} ${where}: ${printedText(message.text)}`);
         else if (message.number === escapeReport)
-            lines.push(`ASSUMPTION reported (335) ${where}: ${message.text}`);
+            lines.push(`ASSUMPTION reported (335) ${where}: ${printedText(message.text)}`);
         else if (message.number === tacticAdmit)
-            lines.push(`ADMITTED GOAL reported (296) ${where}: ${message.text}`);
+            lines.push(`ADMITTED GOAL reported (296) ${where}: ${printedText(message.text)}`);
     }
     if (read.unread.length)
         lines.push(`${read.unread.length} line(s) F* printed that pdd-kit can't read; read the raw output`);
@@ -6469,15 +6453,7 @@ return { justifiedLine, TrustLedger };
 
 // readers/clang-ast.ts
 const module_readers_clang_ast = (() => {
-/**
- * A reader of the AST clang prints with `-Xclang -ast-dump=json` (LLVM 20's JSONNodeDumper): every function declaration
- * it holds, with where clang places it, its earlier declaration, its storage class, its body and its annotate
- * attributes. It reads the AST whole: a declaration it can't read is unread, for the caller to refuse on, never left out.
- *
- * clang prints a place's file only when it differs from the place printed before it, and its line only when the file or
- * the line does, so each place is read in the order clang printed it, from the places before it. A place a macro made
- * holds two: where its text is spelled and where the macro was expanded.
- */
+const { printedText } = module_workflows_lib_printed_path;
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 /** Whether `value` is a place as clang prints one: a byte offset, a column and a token's length. */
 const isPlace = (value) => typeof value.offset === "number" && typeof value.col === "number" && typeof value.tokLen === "number";
@@ -6499,7 +6475,7 @@ function readClangAst(json) {
         root = JSON.parse(json);
     }
     catch (error) {
-        return { records: [], unread: [`it isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+        return { records: [], unread: [`it isn't JSON: ${printedText(error instanceof Error ? error.message : String(error))}`] };
     }
     if (!isObject(root) || root.kind !== "TranslationUnitDecl")
         return { records: [], unread: ["it isn't a translation unit's AST"] };
@@ -6522,7 +6498,7 @@ function readClangAst(json) {
             continue;
         }
         if (node && !isObject(value)) {
-            unread.push(`a node of its tree is ${JSON.stringify(value)?.slice(0, 80)}, not a declaration, statement or attribute`);
+            unread.push(`a node of its tree is ${printedText(String(JSON.stringify(value)?.slice(0, 80)))}, not a declaration, statement or attribute`);
             continue;
         }
         if (!isObject(value))
@@ -6537,7 +6513,7 @@ function readClangAst(json) {
         if (node && value.kind === "FunctionDecl")
             functions.push(value);
         if (node && value.inner !== undefined && !Array.isArray(value.inner))
-            unread.push(`a ${String(value.kind)} node's children aren't a list`);
+            unread.push(`a ${printedText(String(value.kind))} node's children aren't a list`);
         const children = Object.entries(value);
         for (let index = children.length - 1; index >= 0; index--)
             stack.push({ value: children[index][1], node: children[index][0] === "inner" && Array.isArray(children[index][1]) });
@@ -6550,16 +6526,16 @@ function readClangAst(json) {
         const name = node.name;
         const shown = typeof name === "string" ? name : "a function";
         if (typeof id !== "string" || typeof name !== "string") {
-            unread.push(`${shown} has no id or name`);
+            unread.push(`${printedText(shown)} has no id or name`);
             continue;
         }
         if (node.previousDecl !== undefined && typeof node.previousDecl !== "string") {
-            unread.push(`${name} names its earlier declaration in no way clang does`);
+            unread.push(`${printedText(name)} names its earlier declaration in no way clang does`);
             continue;
         }
         const start = isObject(node.range) ? located(places, node.range.begin, "expansionLoc") : undefined;
         if (start === undefined) {
-            unread.push(`${name} (${id}) starts at no place in a file`);
+            unread.push(`${printedText(name)} (${printedText(id)}) starts at no place in a file`);
             continue;
         }
         const inner = Array.isArray(node.inner) ? node.inner.filter(isObject) : [];
@@ -6763,6 +6739,7 @@ return { isBlank, nameSpan, ruleNames, unescapeName, spotWindowsPathKept, spotPl
 // readers/depfile.ts
 const module_readers_depfile = (() => {
 const { ruleNames, unescapeName } = module_readers_depfile_names;
+const { printedText } = module_workflows_lib_printed_path;
 /** Where a line's targets end: the first colon no backslash escapes with a blank or the line's end after it, so a drive letter's (`C:\`) never ends them. */
 const separator = /(?<!\\):(?:\s|$)/;
 /**
@@ -6780,12 +6757,12 @@ function readDepfile(dependencies, cwd) {
     const unread = [];
     const lines = dependencies.replace(/\\\r?\n/g, " ").split(/\r?\n/).filter(line => line.trim());
     const rules = lines.filter(line => separator.test(line));
-    unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${line.trim()}" isn't a rule`));
-    unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${line.trim()}" names no target`));
+    unread.push(...lines.filter(line => !separator.test(line)).map(line => `"${printedText(line.trim())}" isn't a rule`));
+    unread.push(...rules.filter(line => !line.slice(0, line.search(separator)).trim()).map(line => `"${printedText(line.trim())}" names no target`));
     const [first, ...rest] = rules.map(line => line.slice(line.search(separator) + 1));
     if (first === undefined)
         unread.push("it holds no rule");
-    unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${rule.trim()}"`));
+    unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${printedText(rule.trim())}"`));
     const files = [];
     const named = ruleNames(first ?? "");
     // GCC and clang name the file they compiled first, so a first rule that names nothing isn't one they wrote.
@@ -6795,7 +6772,7 @@ function readDepfile(dependencies, cwd) {
         unread.push(`its first rule holds "\\", a backslash that escapes nothing`);
     for (const name of named.names) {
         if (/\$(?!\$)/.test(name.replace(/\$\$/g, "")))
-            unread.push(`"${name}" holds a $ that isn't Make's $$ escape`);
+            unread.push(`"${printedText(name)}" holds a $ that isn't Make's $$ escape`);
         else
             files.push(resolve(cwd, unescapeName(name)));
     }
@@ -6806,6 +6783,7 @@ return { readDepfile };
 
 // readers/git-list.ts
 const module_readers_git_list = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The reader of a NUL-separated listing git prints with `-z` (`git ls-files -z`, `git diff --name-only -z`): each entry
  * ends with a NUL, so a path is read exactly as git names it, whatever characters it holds. A listing that doesn't end
@@ -6831,7 +6809,7 @@ function readNulList(output) {
     const last = parts.pop();
     const unread = [];
     if (last !== "")
-        unread.push(`"${last}" ends the listing without a NUL, so it may be cut short`);
+        unread.push(`"${printedText(last)}" ends the listing without a NUL, so it may be cut short`);
     const records = [];
     for (const [at, part] of parts.entries()) {
         if (part === "")
@@ -7101,6 +7079,7 @@ const module_readers_nm = (() => {
  * rather than guess what the object defines.
  */
 const { readPosixLine, symbolClass: classOf } = module_readers_nm_line;
+const { printedText } = module_workflows_lib_printed_path;
 /** What the link makes of a symbol with the ELF `nm -P` letter `type`: `unknown` for every letter that doesn't tell its binding, and for any other text. */
 function symbolClass(type) {
     return classOf(type);
@@ -7149,7 +7128,7 @@ function posixLines(listing) {
             continue;
         const read = readPosixLine(line);
         if (!read.ok)
-            unread.push(line.trim());
+            unread.push(printedText(line.trim()));
         else
             entries.push([read.name, read.letter, read.value || undefined]);
     }
@@ -7186,7 +7165,7 @@ function coffSymbols(listing, prefix) {
             const [, kind = "", value = ""] = defaults.length === 1 ? defaults[0] : [];
             read = /^[Tt]$/.test(kind) ? "W" : /^[BbDdRr]$/.test(kind) ? "V" : kind === "A" && /^0+$/.test(value) ? "w" : "";
             if (!read) {
-                unread.push(`${symbol} ${type}, a weak external whose default ${defaults.length ? `is ${defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and ")}` : "nm doesn't list"}`);
+                unread.push(`${printedText(symbol)} ${printedText(type)}, a weak external whose default ${defaults.length ? `is ${printedText(defaults.map(([name, of, at]) => `${name} ${of}${at === undefined ? "" : ` ${at}`}`).join(" and "))}` : "nm doesn't list"}`);
                 continue;
             }
         }
@@ -7226,13 +7205,13 @@ function machOSymbols(listing, prefix) {
     for (const line of listing.split(/\r?\n/).filter(entry => entry.trim())) {
         const parsed = /^([0-9a-fA-F]+)?\s*\(([^)]*)\)\s+(?:\(alignment [^)]*\)\s+)?(.*?)\s*(\S+)$/.exec(line);
         if (parsed === null) {
-            unread.push(line.trim());
+            unread.push(printedText(line.trim()));
             continue;
         }
         const [, address, where, described, symbol] = parsed;
         // A symbol the object needs from another one has no address, and every other one has its own.
         if ((address === undefined) !== (where === "undefined")) {
-            unread.push(`${symbol} in (${where}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
+            unread.push(`${printedText(symbol)} in (${printedText(where)}) ${address === undefined ? "with no address" : `at ${address}, where a symbol the object needs has none`}`);
             continue;
         }
         const notes = described.match(/\[[^\]]*\]/g) ?? [];
@@ -7245,7 +7224,7 @@ function machOSymbols(listing, prefix) {
                     : section !== null ? machOLabels.get(label)?.[where === "__TEXT,__text" ? 0 : 1]
                         : undefined;
         if (type === undefined) {
-            unread.push(`${symbol} in (${where}) as "${described.trim()}"`);
+            unread.push(`${printedText(symbol)} in (${printedText(where)}) as "${printedText(described.trim())}"`);
             continue;
         }
         const name = cName(symbol, prefix);
@@ -9902,13 +9881,7 @@ return { palIrFile, irDeclarations, palTrust };
 
 // readers/palcs-ranges.ts
 const module_readers_palcs_ranges = (() => {
-/**
- * The reader of palcs's `source_range_info.json` (pal-csharp's R2.2): for each construct palcs emitted, the module it is
- * in, its name, and the C# span it came from. The shape is palcs's own, at the pinned pal-csharp (Pal.Tool's
- * `Provenance`): an array of `{ module, file, construct, source: { file, range: { start, end } } }`, each position a
- * 0-based `{ line, character }`. Every entry not in that shape is unread, so a caller refuses rather than take a construct
- * it can't place for one palcs never emitted.
- */
+const { printedText } = module_workflows_lib_printed_path;
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 const hasExactly = (value, keys) => Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 const isPosition = (value) => isObject(value) && hasExactly(value, ["line", "character"]) && Number.isSafeInteger(value.line) && Number.isSafeInteger(value.character) && value.line >= 0 && value.character >= 0;
@@ -9931,7 +9904,7 @@ function readSourceRanges(text) {
         value = JSON.parse(text);
     }
     catch (error) {
-        return { records: [], unread: [`source_range_info.json isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+        return { records: [], unread: [`source_range_info.json isn't JSON: ${printedText(error instanceof Error ? error.message : String(error))}`] };
     }
     if (!Array.isArray(value))
         return { records: [], unread: ["source_range_info.json isn't a list of constructs"] };
@@ -9940,7 +9913,7 @@ function readSourceRanges(text) {
     value.forEach((entry, at) => {
         const read = constructOf(entry);
         if (read === undefined)
-            unread.push(`source_range_info.json's entry ${at} isn't a construct and its C# span: ${JSON.stringify(entry).slice(0, 200)}`);
+            unread.push(`source_range_info.json's entry ${at} isn't a construct and its C# span: ${printedText(String(JSON.stringify(entry)).slice(0, 200))}`);
         else
             records.push(read);
     });
@@ -9951,6 +9924,7 @@ return { readSourceRanges };
 
 // readers/dotnet-sdks.ts
 const module_readers_dotnet_sdks = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * The SDKs `dotnet --list-sdks` lists, one a line as `<version> [<folder>]`, by version; and each other line that holds
  * anything, so a listing that can't be read is told from one that lists no SDK.
@@ -9963,7 +9937,7 @@ function readDotnetSdks(listing) {
         if (listed)
             records.push(listed[1]);
         else
-            unread.push(`"${line}" isn't an SDK's version and folder`);
+            unread.push(`"${printedText(line)}" isn't an SDK's version and folder`);
     }
     return { records, unread };
 }
@@ -10606,7 +10580,7 @@ const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
-const { printedPath } = module_workflows_lib_printed_path;
+const { printedPath, printedText } = module_workflows_lib_printed_path;
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 const trustedAttributes = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
 /** The file palcs's `--print-ir` output is kept in, beside the modules it wrote. */
@@ -11210,14 +11184,14 @@ async function palcsTrust(options) {
                 throw new Error("not a list");
         }
         catch (error) {
-            lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`));
+            lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${printedText(error instanceof Error ? error.message : String(error))}`));
         }
         for (const entry of entries) {
             const at = `${show(resolve(root, entry.file ?? ""))}:${(entry.range?.start?.line ?? -1) + 1}`;
             if (entry.code === "PALCS0900" || entry.code === "PALCS0902")
-                fail(`ASSUMPTION ${entry.code} ${at}  ${entry.message ?? ""}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
+                fail(`ASSUMPTION ${entry.code} ${at}  ${printedText(entry.message ?? "")}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
             else if (entry.severity === "error")
-                fail(`PALCS      ${entry.code ?? "?"} ${at}  ${entry.message ?? ""}`);
+                fail(`PALCS      ${printedText(entry.code ?? "?")} ${at}  ${printedText(entry.message ?? "")}`);
         }
     }
     // The modules F* verified with no error and no escape, by module name: the evidence a member was verified comes only from these.

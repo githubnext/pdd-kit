@@ -1,6 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
+import { printedText } from "../../workflows/lib/printed-path.ts";
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import type { Unit } from "../types.ts";
 import { pinnedDotnetProgram } from "./dotnet.ts";
@@ -34,10 +35,11 @@ export async function runPalcs(home: string, files: readonly string[], out: stri
     else {
         try {
             diagnostics = (JSON.parse(text) as { severity?: string; code?: string; message?: string; file?: string; range?: { start?: { line?: number } } }[]).map(entry => ({
-                severity: entry.severity ?? "error", code: entry.code ?? "", message: entry.message ?? "", file: resolve(cwd, entry.file ?? ""), line: (entry.range?.start?.line ?? -1) + 1,
+                // The code and message are palcs's text, which each refusal and report quotes, so each control in them is written as \u{…}.
+                severity: entry.severity ?? "error", code: printedText(entry.code ?? ""), message: printedText(entry.message ?? ""), file: resolve(cwd, entry.file ?? ""), line: (entry.range?.start?.line ?? -1) + 1,
             }));
         } catch (error) {
-            problems.push(`palcs's diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`);
+            problems.push(`palcs's diagnostics.json isn't a list of diagnostics: ${printedText(error instanceof Error ? error.message : String(error))}`);
         }
     }
     const written = (await readdir(out).catch(() => [] as string[])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti")).sort();

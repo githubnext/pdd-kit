@@ -1,3 +1,5 @@
+import { printedText } from "../workflows/lib/printed-path.ts";
+
 /**
  * A reader of the AST clang prints with `-Xclang -ast-dump=json` (LLVM 20's JSONNodeDumper): every function declaration
  * it holds, with where clang places it, its earlier declaration, its storage class, its body and its annotate
@@ -60,7 +62,7 @@ export function readClangAst(json: string): ClangAst {
   try {
     root = JSON.parse(json) as Json;
   } catch (error) {
-    return { records: [], unread: [`it isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+    return { records: [], unread: [`it isn't JSON: ${printedText(error instanceof Error ? error.message : String(error))}`] };
   }
   if (!isObject(root) || root.kind !== "TranslationUnitDecl") return { records: [], unread: ["it isn't a translation unit's AST"] };
   // clang prints the list of a translation unit's declarations even when it holds none: a tree without it is cut short.
@@ -81,7 +83,7 @@ export function readClangAst(json: string): ClangAst {
       continue;
     }
     if (node && !isObject(value)) {
-      unread.push(`a node of its tree is ${JSON.stringify(value)?.slice(0, 80)}, not a declaration, statement or attribute`);
+      unread.push(`a node of its tree is ${printedText(String(JSON.stringify(value)?.slice(0, 80)))}, not a declaration, statement or attribute`);
       continue;
     }
     if (!isObject(value)) continue;
@@ -91,7 +93,7 @@ export function readClangAst(json: string): ClangAst {
       places.set(value, file === undefined || line === undefined ? undefined : { file, line, offset: value.offset as number });
     }
     if (node && value.kind === "FunctionDecl") functions.push(value);
-    if (node && value.inner !== undefined && !Array.isArray(value.inner)) unread.push(`a ${String(value.kind)} node's children aren't a list`);
+    if (node && value.inner !== undefined && !Array.isArray(value.inner)) unread.push(`a ${printedText(String(value.kind))} node's children aren't a list`);
     const children = Object.entries(value);
     for (let index = children.length - 1; index >= 0; index--) stack.push({ value: children[index]![1], node: children[index]![0] === "inner" && Array.isArray(children[index]![1]) });
   }
@@ -102,10 +104,10 @@ export function readClangAst(json: string): ClangAst {
     const id = node.id;
     const name = node.name;
     const shown = typeof name === "string" ? name : "a function";
-    if (typeof id !== "string" || typeof name !== "string") { unread.push(`${shown} has no id or name`); continue; }
-    if (node.previousDecl !== undefined && typeof node.previousDecl !== "string") { unread.push(`${name} names its earlier declaration in no way clang does`); continue; }
+    if (typeof id !== "string" || typeof name !== "string") { unread.push(`${printedText(shown)} has no id or name`); continue; }
+    if (node.previousDecl !== undefined && typeof node.previousDecl !== "string") { unread.push(`${printedText(name)} names its earlier declaration in no way clang does`); continue; }
     const start = isObject(node.range) ? located(places, node.range.begin, "expansionLoc") : undefined;
-    if (start === undefined) { unread.push(`${name} (${id}) starts at no place in a file`); continue; }
+    if (start === undefined) { unread.push(`${printedText(name)} (${printedText(id)}) starts at no place in a file`); continue; }
     const inner = Array.isArray(node.inner) ? node.inner.filter(isObject) : [];
     const body = inner.find(child => child.kind === "CompoundStmt");
     records.push({

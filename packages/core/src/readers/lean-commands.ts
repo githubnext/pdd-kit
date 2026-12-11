@@ -1,3 +1,5 @@
+import { printedText } from "../workflows/lib/printed-path.ts";
+
 /**
  * A reader of what the LemmaScript trust account's reading of a Lean file, command by command, prints (`commandsProgram`,
  * run with `lean --run`): one JSON object a line. The first gives the file's header: the byte after its last token, each
@@ -39,7 +41,7 @@ export function readLeanCommands(stdout: string): LeanCommands {
     try {
       value = JSON.parse(line);
     } catch {
-      read.unread.push(line);
+      read.unread.push(printedText(line));
       continue;
     }
     const entry = (typeof value === "object" && value !== null ? value : {}) as { header?: unknown; renamed?: unknown; added?: unknown; parts?: unknown; args?: unknown; commands?: unknown; error?: { line?: unknown; text?: unknown } };
@@ -52,7 +54,7 @@ export function readLeanCommands(stdout: string): LeanCommands {
     } else if (keys === "commands" && Number.isSafeInteger(entry.commands) && read.count === undefined) read.count = entry.commands as number;
     else if (keys === "error" && typeof entry.error?.text === "string" && (entry.error.line === undefined || Number.isSafeInteger(entry.error.line))) {
       read.error ??= { line: entry.error.line as number | undefined, text: entry.error.text };
-    } else read.unread.push(line);
+    } else read.unread.push(printedText(line));
   }
   return read;
 }
