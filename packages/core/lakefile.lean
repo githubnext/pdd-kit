@@ -187,6 +187,11 @@ lean_lib PathRules where
   srcDir := "src"
   roots := #[`«path-rules.types», `«path-rules.def», `«path-rules.spec», `«path-rules.proof», `«path-rules.test.def»]
 
+-- src/plans/plan-test-rules.ts and its tests
+lean_lib PlanTestRules where
+  srcDir := "src/plans"
+  roots := #[`«plan-test-rules.types», `«plan-test-rules.def», `«plan-test-rules.spec», `«plan-test-rules.proof», `«plan-test-rules.test.types», `«plan-test-rules.test.spec», `«plan-test-rules.test.def», `«plan-test-rules.test.proof»]
+
 -- src/plans/plan-verdict-rules.ts and its tests
 lean_lib PlanVerdictRules where
   srcDir := "src/plans"
@@ -203,6 +208,12 @@ lean_lib ProcessGroupRules where
   srcDir := "src"
   roots := #[`«process-group-rules.types», `«process-group-rules.def», `«process-group-rules.proof»,
     `«process-group-rules.test.types», `«process-group-rules.test.def», `«process-group-rules.test.proof»]
+
+-- src/workflows/lib/process-result-rules.ts and its tests
+lean_lib ProcessResultRules where
+  srcDir := "src/workflows/lib"
+  roots := #[`«process-result-rules.types», `«process-result-rules.def», `«process-result-rules.proof»,
+    `«process-result-rules.test.types», `«process-result-rules.test.def», `«process-result-rules.test.proof»]
 
 -- src/process-stat-rules.ts and its tests
 lean_lib ProcessStatRules where
