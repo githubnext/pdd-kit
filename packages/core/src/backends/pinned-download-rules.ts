@@ -39,10 +39,13 @@ export function verifiedDownloadLines(part: string, file: string, url: string, s
   ];
 }
 
-/** A pinned install's sh lines: `set -eu`, then the verified download, then `after`, such as the lines that unpack it. */
+/**
+ * A pinned install's sh lines: `set -eu`, then the verified download, then `after`, such as the lines that unpack it. The
+ * shell stops at the first line that fails, so `after` runs only once the download's SHA-256 is the pinned one.
+ */
 export function pinnedInstallLines(part: string, file: string, url: string, sha256: string, after: string[]): string[] {
   //@ type k nat
-  // A pinned install stops at its first failing line, so what follows the download, such as unpacking it, runs only on a download whose SHA-256 is the pinned one
+  // A tool download that pdd-kit pins by SHA-256 is unpacked or kept only after its SHA-256 matches the pin
   //@ ensures \result.length === 5 + after.length
   //@ ensures \result[0] === "set -eu"
   //@ ensures forall(k: nat, k < 4 ==> \result[k + 1] === verifiedDownloadLines(part, file, url, sha256)[k])
