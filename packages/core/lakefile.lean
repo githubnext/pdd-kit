@@ -20,6 +20,11 @@ lean_lib AnnotationRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«annotation-rules.types», `«annotation-rules.def», `«annotation-rules.spec», `«annotation-rules.proof», `«annotation-rules.test.def»]
 
+-- src/backends/artifact-rules.ts and its tests
+lean_lib ArtifactRules where
+  srcDir := "src/backends"
+  roots := #[`«artifact-rules.types», `«artifact-rules.def», `«artifact-rules.spec», `«artifact-rules.proof», `«artifact-rules.test.types», `«artifact-rules.test.def», `«artifact-rules.test.proof»]
+
 -- src/backends/verus/ascii-rules.ts and its tests
 lean_lib AsciiRules where
   srcDir := "src/backends/verus"
@@ -77,6 +82,11 @@ lean_lib DeriveRules where
   srcDir := "src/backends/verus"
   roots := #[`«derive-rules.types», `«derive-rules.def», `«derive-rules.spec», `«derive-rules.proof», `«derive-rules.test.def»]
 
+-- src/backends/dispatch-rules.ts and its tests
+lean_lib DispatchRules where
+  srcDir := "src/backends"
+  roots := #[`«dispatch-rules.types», `«dispatch-rules.def», `«dispatch-rules.proof», `«dispatch-rules.test.types», `«dispatch-rules.test.def», `«dispatch-rules.test.proof»]
+
 -- src/backends/lemmascript/drift-rules.ts and its tests
 lean_lib DriftRules where
   srcDir := "src/backends/lemmascript"
@@ -106,6 +116,11 @@ lean_lib ImportRules where
 lean_lib InstallLockRules where
   srcDir := "src/backends"
   roots := #[`«install-lock-rules.types», `«install-lock-rules.def», `«install-lock-rules.spec», `«install-lock-rules.proof», `«install-lock-rules.test.def»]
+
+-- src/backends/install-rules.ts and its tests
+lean_lib InstallRules where
+  srcDir := "src/backends"
+  roots := #[`«install-rules.types», `«install-rules.def», `«install-rules.spec», `«install-rules.proof», `«install-rules.test.def»]
 
 -- src/backends/lemmascript/jsonc-rules.ts and its tests
 lean_lib JsoncRules where

@@ -1,7 +1,7 @@
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { commandProgram, notOnPath, spawnProgram, type ResolvedProgram } from "../../program-launch.ts";
-import { signalProcessGroup, stopChildProcessGroup } from "../../process-group.ts";
+import { killProcessTree, signalProcessGroup, stopChildProcessGroup } from "../../process-group.ts";
 
 export { shellQuote } from "../../shell-lines.ts";
 
@@ -13,6 +13,13 @@ export type ProcessResult = {
   timed_out: boolean;
   /** Set when the command printed more than `maxStdoutBytes`: `stdout` holds only the first part. */
   stdout_truncated?: true;
+  /**
+   * Set when the command exited and its stdout was still open when reading stopped, after the grace period, since a
+   * process it started held it: `stdout` may lack what came after.
+   */
+  stdout_open?: true;
+  /** The same of stderr: `stderr` may lack what came after. */
+  stderr_open?: true;
   /** Set when stderr ran past what is kept: `stderr` holds only its last part. */
   stderr_truncated?: true;
   error?: string;
@@ -77,7 +84,8 @@ let jobsLoaded: Promise<Jobs | Error> | undefined;
 const loadJobs = () => jobsLoaded ??= loadNativeBinding().then(binding => binding, (error: unknown) => error instanceof Error ? error : new Error(String(error)));
 
 /**
- * Runs `command` as argv, without a shell, in its own process group so a timeout or abort kills everything it started.
+ * Runs `command` as argv, without a shell, in its own process group so a timeout or abort kills everything it started,
+ * as {@link killProcessTree} ends it: what its processes started in process groups of their own too.
  * Windows has no process group: there the command is put in a job object of its own just after it starts, while Node
  * still holds its process, unless its `gate` puts it in its owner's job. The job holds what the command starts from then
  * on. Node can't start a process suspended, so a process the command starts in the moment before, and one its job lets
@@ -123,6 +131,8 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
     let spawnError: string | undefined;
     let exitCode: number | null | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
+    let stdoutEnded = false;
+    let stderrEnded = false;
     let leftRunning: string | undefined;
     // On Windows, the command's job, made now, while Node still holds the command's process; or why there is none.
     const live = jobs instanceof Error ? undefined : jobs;
@@ -151,7 +161,8 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
       killing = true;
       if (job === undefined || live === undefined) {
         if (noJob !== undefined) leftRunning = `what it started may still run: ${noJob}`;
-        return stopChildProcessGroup(child, "SIGKILL", ownGroup);
+        // On POSIX, the command's group and what its members started in groups of their own.
+        return ownGroup ? killProcessTree(child) : stopChildProcessGroup(child, "SIGKILL", ownGroup);
       }
       const held = job;
       treePending = true;
@@ -196,6 +207,7 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
       kill();
     };
     options.signal.addEventListener("abort", onAbort, { once: true });
+    stdoutStream.on("end", () => { stdoutEnded = true; });
     stdoutStream.on("data", (chunk: Buffer) => {
       const room = maxStdoutBytes - stdoutBytes;
       if (chunk.length > room) stdoutTruncated = true;
@@ -204,6 +216,7 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
       stdoutChunks.push(kept);
       stdoutBytes += kept.length;
     });
+    stderrStream.on("end", () => { stderrEnded = true; });
     stderrStream.setEncoding("utf8").on("data", (chunk: string) => {
       stderr += chunk;
       if (stderr.length > maxStderrChars) {
@@ -299,6 +312,8 @@ function started(file: ResolvedProgram, args: readonly string[], options: Proces
         stderr,
         timed_out: timedOut,
         ...(stdoutTruncated ? { stdout_truncated: true as const } : {}),
+        ...(exitCode !== undefined && !timedOut && !stdoutEnded ? { stdout_open: true as const } : {}),
+        ...(exitCode !== undefined && !timedOut && !stderrEnded ? { stderr_open: true as const } : {}),
         ...(stderrTruncated ? { stderr_truncated: true as const } : {}),
         ...(spawnError ? { error: spawnError } : {}),
         ...(leftRunning ? { left_running: leftRunning } : {}),

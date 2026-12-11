@@ -8,10 +8,19 @@
  * path a tool reports for it must compare as the same, on every machine, not only on a Mac.
  */
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const windows = process.platform === "win32";
+
+/**
+ * pdd-kit's tools folder as this process found it, before support/setup.ts points PDD_KIT_TOOLS_HOME at an empty one
+ * of its own: where a test reads what a pinned tool carries, such as the pinned lsc's TypeScript compiler, and never
+ * installs or writes. CI's Linux test runners install the pinned lsc there, so those tests run instead of skipping.
+ */
+export const pinnedTools = resolve(process.env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools"));
 
 // A test file's process inherits the folder its runner made here: its own goes beside that one, not inside, so a path
 // doesn't grow at each level.
@@ -56,6 +65,37 @@ process.on("exit", () => {
   }
 });
 
+/*
+ * A test file's process exits only after the end of its module has run. Under --test-force-exit, which CI passes, the
+ * runner ends a file's process once every test registered so far is done: a module-level await after a test, in the
+ * file or in a module it imports, lets that happen while a module still waits, and every test after the await is never
+ * registered and never runs, with the file reported as passing. Preloaded (--import), this module's load hook notes when
+ * the test file loads, before any module it imports runs, and marks the end of the test file's source; a process that
+ * loaded the file, never reached that end and was about to exit 0 exits 1, saying so. One already failing keeps its own
+ * code. Imported by the test file itself, it comes after the file was loaded, so it notes nothing and checks nothing.
+ */
+const testFile = process.argv[1];
+if (testFile !== undefined) {
+  const urls = new Set([testFile, (() => { try { return realpathSync(testFile); } catch { return testFile; } })()].map(path => pathToFileURL(path).href));
+  let loaded = false;
+  registerHooks({
+    load(url, context, next) {
+      const result = next(url, context);
+      if (!urls.has(url) || result.source == null) return result;
+      loaded = true;
+      const text = typeof result.source === "string" ? result.source : new TextDecoder().decode(result.source);
+      return { ...result, source: `${text}\n;globalThis.pddKitTestFileEnded = true;\n` };
+    },
+  });
+  process.on("exit", code => {
+    // A named member, not a computed key: the LemmaScript backend reads the whole project, and a read of globalThis by a
+    // key it can't spell may reach any global, so it would refuse every unit's element reads.
+    if (code !== 0 || !loaded || (globalThis as { pddKitTestFileEnded?: true }).pddKitTestFileEnded) return;
+    process.stderr.write(`${testFile} ended before the end of its module ran, so the tests after that point never ran: a module-level await after a test, in the file or a module it imports, lets --test-force-exit end the file once the tests before it are done. Register every test before awaiting at module level.\n`);
+    process.exitCode = 1;
+  });
+}
+
 /**
  * A new, empty folder in this process's temporary folder. It stays until the test file's process exits, so a test's
  * after hooks can still use it, even in a test that was cancelled: Node runs a test's after hooks in the order they were
@@ -92,4 +132,46 @@ export function shortSocketFolder(): string {
   const folder = mkdtempSync(windows ? join(parent, "pk-") : "/tmp/pk-");
   shortFolders.push(folder);
   return folder;
+}
+
+/** Sets each of `values` in this process's environment, deleting a variable given undefined. */
+function assign(values: Readonly<Record<string, string | undefined>>): void {
+  for (const [name, value] of Object.entries(values)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+}
+
+// For each test that set variables through setVariables, the value each had before the test first set it.
+const before = new WeakMap<object, Record<string, string | undefined>>();
+
+/**
+ * Sets each of `values` in this process's environment for the rest of test `t`, deleting a variable given undefined.
+ * When the test ends, each variable it set this way gets back the value it had before the test first set it, however
+ * many times it was set.
+ */
+export function setVariables(t: { after(fn: () => void): void }, values: Readonly<Record<string, string | undefined>>): void {
+  let saved = before.get(t);
+  if (saved === undefined) {
+    const restore: Record<string, string | undefined> = {};
+    before.set(t, restore);
+    t.after(() => assign(restore));
+    saved = restore;
+  }
+  for (const name of Object.keys(values)) if (!Object.hasOwn(saved, name)) saved[name] = process.env[name];
+  assign(values);
+}
+
+/**
+ * Runs `run` with each of `values` set in this process's environment, a variable given undefined deleted, and gives each
+ * back the value it had once `run` settles.
+ */
+export async function withVariables<T>(values: Readonly<Record<string, string | undefined>>, run: () => Promise<T>): Promise<T> {
+  const saved = Object.fromEntries(Object.keys(values).map(name => [name, process.env[name]]));
+  assign(values);
+  try {
+    return await run();
+  } finally {
+    assign(saved);
+  }
 }
