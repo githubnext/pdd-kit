@@ -1,0 +1,1529 @@
+// The faithful subset: the TypeScript the pinned lsc translates to Lean that computes what Node computes, read with the
+// TypeScript compiler the pinned lsc carries. faithful.ts says why the subset exists and runs this file; the entries it
+// admits are the data in faithful-subset.json, and each entry's constraint is a rule here, keyed by the entry's id. A node
+// no entry admits is refused, so anything this file doesn't know is refused too. It imports nothing, so the committed
+// trust gate can carry it.
+
+/**
+ * The problems in `source`, a file of a LemmaScript unit read by `program` with `ts`: each node of the file that no
+ * entry of `subset` admits, with its line, the entry or kind it was refused as, and why. `subset` is faithful-subset.json
+ * parsed; an entry whose id has no rule here is an error, since the data would then admit something nothing checks.
+ * `pin` is the version and commit of the lsc pdd-kit pins, which translates the unit: a subset checked at another
+ * version or commit admits nothing.
+ */
+export function faithfulProblems(ts, program, source, subset, pin) {
+  const pinned = pinProblem(subset, pin);
+  if (pinned) return [pinned];
+  const names = kindNames(ts);
+  const entries = new Map();
+  for (const entry of subset.entries) {
+    if (entry.clause) continue;
+    if (!(entry.id in rules)) throw new Error(`faithful-subset.json names ${entry.id}, which faithful.mjs has no rule for`);
+    for (const kind of entry.kinds) {
+      if (!(kind in ts.SyntaxKind)) throw new Error(`faithful-subset.json's ${entry.id} names ${kind}, which isn't a TypeScript syntax kind`);
+      entries.set(kind, [...entries.get(kind) ?? [], entry]);
+    }
+  }
+  const context = makeContext(ts, program, source);
+  const problems = [];
+  const visit = node => {
+    const kind = names.get(node.kind);
+    const candidates = entries.get(kind) ?? [];
+    let walk;
+    const reasons = [];
+    for (const entry of candidates) {
+      const verdict = rules[entry.id](node, context);
+      if (verdict === false) continue;
+      if (verdict === undefined || typeof verdict === "object") { walk = verdict?.walk ?? children(ts, node); reasons.length = 0; break; }
+      reasons.push({ entry, reason: verdict });
+    }
+    if (walk === undefined) {
+      const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
+      const text = shown(node.getText(source));
+      problems.push(reasons.length
+        ? { line, construct: reasons[0].entry.id, detail: `\`${text}\` ${reasons[0].reason}` }
+        : { line, construct: kind, detail: `\`${text}\` is a ${kind}, which no entry of the faithful subset admits` });
+      return;
+    }
+    for (const child of walk) if (child !== undefined) visit(child);
+  };
+  for (const statement of source.statements) visit(statement);
+  return problems.sort((a, b) => a.line - b.line);
+}
+
+/** Why `subset` can't vouch for the lsc pinned at `pin`, when it was checked at another version or commit. */
+function pinProblem(subset, pin) {
+  if (pin?.version === subset.lsc.version && pin?.commit === subset.lsc.commit) return undefined;
+  return { construct: "lsc pin", detail: `can't be checked against the faithful subset: faithful-subset.json was checked against lsc ${subset.lsc.version} at ${subset.lsc.commit}, and the pinned lsc is ${pin?.version} at ${pin?.commit}. Run the Node-versus-Lean differential suite at the new pin, and record its version and commit in faithful-subset.json` };
+}
+
+const shown = text => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > 80 ? `${flat.slice(0, 79)}…` : flat;
+};
+
+/** Each syntax kind's name, skipping the `First…`/`Last…` aliases TypeScript gives some kinds. */
+function kindNames(ts) {
+  const map = new Map();
+  for (const [name, value] of Object.entries(ts.SyntaxKind)) {
+    if (typeof value !== "number" || /^(?:First|Last)[A-Z]/.test(name)) continue;
+    if (!map.has(value)) map.set(value, name);
+  }
+  return map;
+}
+
+/** The children a node holds, punctuation left out: a rule that admits a node checks its own punctuation. */
+function children(ts, node) {
+  const found = [];
+  ts.forEachChild(node, child => { found.push(child); });
+  return found.filter(child => !ts.isPunctuation(child.kind));
+}
+
+// ── What the rules read ────────────────────────────────────────────────────────────────────────────────────────────
+
+function makeContext(ts, program, source) {
+  const checker = program.getTypeChecker();
+  // An element read's type is its element's: the read rule decides what an out-of-range read gives.
+  const typeOf = node => {
+    const inner = unwrap(ts, node);
+    const read = ts.isNonNullExpression(inner) ? unwrap(ts, inner.expression) : inner;
+    const type = checker.getTypeAtLocation(read);
+    return ts.isElementAccessExpression(read) ? checker.getNonNullableType(type) : type;
+  };
+  const only = (type, mask) => type.flags & ts.TypeFlags.Union ? type.types.every(member => only(member, mask)) : (type.flags & mask) !== 0 && (type.flags & ~mask) === 0;
+  const is = {
+    number: node => only(typeOf(node), ts.TypeFlags.NumberLike),
+    string: node => only(typeOf(node), ts.TypeFlags.StringLike),
+    boolean: node => only(typeOf(node), ts.TypeFlags.BooleanLike),
+    array: node => checker.isArrayType(typeOf(node)),
+    optional: node => {
+      const type = typeOf(node);
+      if (!(type.flags & ts.TypeFlags.Union)) return false;
+      const members = type.types;
+      return members.some(member => member.flags & ts.TypeFlags.Undefined) && members.every(member => member.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike));
+    },
+    // A built-in collection: the global `name` of TypeScript's own library, never a type the code declares by that name,
+    // whose methods lsc doesn't write.
+    named: (node, name) => {
+      const symbol = typeOf(node).getSymbol?.() ?? typeOf(node).symbol;
+      const declarations = symbol?.declarations ?? [];
+      return symbol?.getName?.() === name && declarations.length > 0 && declarations.every(declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
+    },
+  };
+  is.primitive = node => is.number(node) || is.string(node) || is.boolean(node);
+  const declarationOf = node => {
+    const symbol = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node ? checker.getShorthandAssignmentValueSymbol(node.parent) : checker.getSymbolAtLocation(node);
+    return symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
+  };
+  const functionOf = node => {
+    for (let at = node.parent; at; at = at.parent) if (ts.isFunctionDeclaration(at) || ts.isArrowFunction(at) || ts.isFunctionExpression(at)) return at;
+    return undefined;
+  };
+  const outermostFunction = node => {
+    let found;
+    for (let at = node.parent; at; at = at.parent) if (ts.isFunctionDeclaration(at) || ts.isArrowFunction(at) || ts.isFunctionExpression(at)) found = at;
+    return found;
+  };
+  const spot = /\.test\.[cm]?tsx?$/.test(source.fileName);
+  return { ts, checker, source, typeOf, only, is, declarationOf, functionOf, outermostFunction, spot, facts: new Map() };
+}
+
+/** Whether `node` sits at the top of the file. */
+const atModuleScope = (ts, node) => ts.isSourceFile(node.parent);
+
+/** The name a declaration binds, when it is a plain identifier. */
+const plainName = (ts, declaration) => declaration.name && ts.isIdentifier(declaration.name) ? declaration.name.text : undefined;
+
+/** Every name declared in `fn`, its parameters and its nested functions' parameters included, in order. */
+function declaredNames(ts, fn) {
+  const found = [];
+  const walk = node => {
+    // A type's parameter names (`(x: number) => number`) bind nothing at run time.
+    if (ts.isTypeNode(node)) return;
+    if ((ts.isParameter(node) || ts.isVariableDeclaration(node)) && ts.isIdentifier(node.name)) found.push(node.name.text);
+    else if (ts.isFunctionDeclaration(node) && node !== fn && node.name) found.push(node.name.text);
+    ts.forEachChild(node, walk);
+  };
+  walk(fn);
+  return found;
+}
+
+/** The names bound at the top of the file: its functions, its variables and what it imports. */
+function moduleNames(ts, source) {
+  const found = new Set();
+  for (const statement of source.statements) {
+    if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement)) && statement.name) found.add(statement.name.text);
+    if (ts.isVariableStatement(statement)) for (const declaration of statement.declarationList.declarations) if (ts.isIdentifier(declaration.name)) found.add(declaration.name.text);
+    if (ts.isImportDeclaration(statement) && statement.importClause) {
+      const clause = statement.importClause;
+      if (clause.name) found.add(clause.name.text);
+      const bindings = clause.namedBindings;
+      if (bindings && ts.isNamespaceImport(bindings)) found.add(bindings.name.text);
+      if (bindings && ts.isNamedImports(bindings)) for (const element of bindings.elements) found.add(element.name.text);
+    }
+  }
+  return found;
+}
+
+const hasModifier = (ts, node, kind) => (node.modifiers ?? []).some(modifier => modifier.kind === kind);
+const onlyModifiers = (ts, node, kinds) => (node.modifiers ?? []).every(modifier => kinds.includes(modifier.kind));
+
+/** Whether `statement` always leaves its function: a return or throw, or a block whose last statement does. */
+function exits(ts, statement) {
+  if (ts.isReturnStatement(statement) || ts.isThrowStatement(statement)) return true;
+  if (ts.isBlock(statement)) return statement.statements.length > 0 && exits(ts, statement.statements[statement.statements.length - 1]);
+  if (ts.isIfStatement(statement)) return statement.elseStatement !== undefined && exits(ts, statement.thenStatement) && exits(ts, statement.elseStatement);
+  return false;
+}
+
+/**
+ * The while or for loop a `break` or `continue` leaves or goes on with: the nearest loop around it in its own function,
+ * or undefined when a function, a switch or another kind of loop comes first, none of which lsc lowers as a JavaScript
+ * loop.
+ */
+function loopOf(ts, jump) {
+  for (let node = jump.parent; node; node = node.parent) {
+    if (ts.isWhileStatement(node) || ts.isForStatement(node)) return node;
+    if (ts.isIterationStatement(node, false) || ts.isSwitchStatement(node) || ts.isFunctionLike(node) || ts.isSourceFile(node)) return undefined;
+  }
+  return undefined;
+}
+
+const unwrap = (ts, node) => {
+  while (ts.isParenthesizedExpression(node)) node = node.expression;
+  return node;
+};
+
+// ── Ranges: what is known about an index or a slice bound where it is read ─────────────────────────────────────────
+//
+// A fact is `a - b <= c` over terms: `0`, a name (`v:k`) and an array or string's length (`len:xs`). Names are the
+// function's own, which are unique in it (the declaration rule refuses a second binding of a name), so a term needs no
+// symbol. Facts come from the function's `//@ requires` and `//@ type x nat` lines, its `const`s, `let`s that only
+// grow, and the conditions that dominate the read; a fact about a name changed between its condition and the read, or
+// in a loop around the read that its condition is outside of, is dropped.
+
+/** `node`'s text when it is a name or a chain of field reads from one (`url.pathname`), or nothing. */
+function pathOf(ts, node) {
+  node = unwrap(ts, node);
+  if (ts.isIdentifier(node)) return node.text;
+  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken) {
+    const base = pathOf(ts, node.expression);
+    return base === undefined ? undefined : `${base}.${node.name.text}`;
+  }
+  return undefined;
+}
+
+/** The name a term's path starts from: `url` for `len:url.pathname`. */
+const rootOf = term => term.slice(term.indexOf(":") + 1).split(".")[0];
+
+/** `node` as `term + constant`, or nothing when it isn't one. */
+function linear(ts, node) {
+  node = unwrap(ts, node);
+  if (ts.isNonNullExpression(node)) return undefined;
+  if (ts.isNumericLiteral(node)) return { term: "0", constant: Number(node.text) };
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(unwrap(ts, node.operand))) return { term: "0", constant: -Number(unwrap(ts, node.operand).text) };
+  if (ts.isIdentifier(node)) return { term: `v:${node.text}`, constant: 0 };
+  if (ts.isPropertyAccessExpression(node) && node.name.text === "length" && pathOf(ts, node.expression) !== undefined) return { term: `len:${pathOf(ts, node.expression)}`, constant: 0 };
+  if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.MinusToken)) {
+    const left = linear(ts, node.left);
+    const right = linear(ts, node.right);
+    if (!left || !right) return undefined;
+    const sign = node.operatorToken.kind === ts.SyntaxKind.PlusToken ? 1 : -1;
+    if (right.term === "0") return { term: left.term, constant: left.constant + sign * right.constant };
+    if (left.term === "0" && sign === 1) return { term: right.term, constant: left.constant + right.constant };
+  }
+  return undefined;
+}
+
+/** The names `node` mentions, with each length's array. */
+function mentioned(ts, node) {
+  const found = new Set();
+  const walk = at => {
+    if (ts.isIdentifier(at)) found.add(at.text);
+    ts.forEachChild(at, walk);
+  };
+  walk(node);
+  return found;
+}
+
+/** The facts `left op right` gives when it is `truth`, for two linear forms and op one of <, <=, >, >=, ===, !==. */
+function comparisonFacts(left, right, op, truth) {
+  // left op right, as left.term - right.term <op> right.constant - left.constant.
+  const k = right.constant - left.constant;
+  const negated = { "<": ">=", "<=": ">", ">": "<=", ">=": "<", "===": "!==", "!==": "===" };
+  switch (truth ? op : negated[op]) {
+    case "<": return [{ a: left.term, b: right.term, c: k - 1 }];
+    case "<=": return [{ a: left.term, b: right.term, c: k }];
+    case ">": return [{ a: right.term, b: left.term, c: -k - 1 }];
+    case ">=": return [{ a: right.term, b: left.term, c: -k }];
+    case "===": return [{ a: left.term, b: right.term, c: k }, { a: right.term, b: left.term, c: -k }];
+    case "!==": return [{ ne: true, a: left.term, b: right.term, c: k }];
+    default: return [];
+  }
+}
+
+const operators = ts => ({
+  [ts.SyntaxKind.LessThanToken]: "<", [ts.SyntaxKind.LessThanEqualsToken]: "<=", [ts.SyntaxKind.GreaterThanToken]: ">",
+  [ts.SyntaxKind.GreaterThanEqualsToken]: ">=", [ts.SyntaxKind.EqualsEqualsEqualsToken]: "===", [ts.SyntaxKind.ExclamationEqualsEqualsToken]: "!==",
+});
+
+/** The facts that hold when `condition` is `truth`: `{ a, b, c }` for `a - b <= c`, and `{ ne }` for `a - b !== c`. */
+function conditionFacts(ts, condition, truth) {
+  condition = unwrap(ts, condition);
+  if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken) return conditionFacts(ts, condition.operand, !truth);
+  if (!ts.isBinaryExpression(condition)) return [];
+  const op = condition.operatorToken.kind;
+  if (op === ts.SyntaxKind.AmpersandAmpersandToken) return truth ? [...conditionFacts(ts, condition.left, true), ...conditionFacts(ts, condition.right, true)] : [];
+  if (op === ts.SyntaxKind.BarBarToken) return truth ? [] : [...conditionFacts(ts, condition.left, false), ...conditionFacts(ts, condition.right, false)];
+  const name = operators(ts)[op];
+  if (name === undefined) return [];
+  // A string compared with "": its length is 0, or at least 1.
+  for (const [side, other] of [[condition.left, condition.right], [condition.right, condition.left]]) {
+    const empty = unwrap(ts, other);
+    const path = pathOf(ts, side);
+    if ((ts.isStringLiteral(empty) || ts.isNoSubstitutionTemplateLiteral(empty)) && empty.text === "" && path !== undefined && (name === "===" || name === "!==")) {
+      return comparisonFacts({ term: `len:${path}`, constant: 0 }, { term: "0", constant: 0 }, name, truth);
+    }
+  }
+  const left = linear(ts, condition.left);
+  const right = linear(ts, condition.right);
+  return left && right ? comparisonFacts(left, right, name, truth) : [];
+}
+
+/**
+ * The `//@ <keyword> …` annotations of `fn`, each as its expression's text, where the pinned lsc reads a function's
+ * annotations (extract.ts's collectAnnotations): the line comments leading the function, and those leading the first
+ * statement of its body. A comment anywhere else, or text in a string or a template, is none of the function's.
+ */
+function annotationLines(ts, fn, source, keyword) {
+  const found = [];
+  const pattern = new RegExp(`^\\/\\/@\\s*${keyword}\\s+(.*?)\\s*$`);
+  const first = fn.body && ts.isBlock(fn.body) ? fn.body.statements[0] : undefined;
+  for (const node of first ? [fn, first] : [fn]) {
+    for (const range of ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? []) {
+      if (range.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
+      const match = pattern.exec(source.text.slice(range.pos, range.end).trim());
+      if (match) found.push(match[1]);
+    }
+  }
+  return found;
+}
+
+/** The facts a `//@ requires` line states, parsed as TypeScript; one that doesn't parse as an expression states none. */
+function requiresFacts(ts, text) {
+  if (/\\|==>|<==>|\bforall\b|\bexists\b/.test(text)) return [];
+  const parsed = ts.createSourceFile("requires.ts", `(${text});`, ts.ScriptTarget.ESNext, true);
+  const statement = parsed.statements[0];
+  if (parsed.statements.length !== 1 || !ts.isExpressionStatement(statement)) return [];
+  return conditionFacts(ts, statement.expression, true);
+}
+
+/** Where each name of `fn` is changed: assignments, `++` and `--`, and calls that change an array in place. */
+function changes(ts, fn) {
+  const found = [];
+  const walk = node => {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment && ts.isIdentifier(unwrap(ts, node.left))) found.push({ name: unwrap(ts, node.left).text, at: node, value: node.operatorToken.kind === ts.SyntaxKind.EqualsToken ? node.right : undefined });
+    if ((ts.isPostfixUnaryExpression(node) || ts.isPrefixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) && ts.isIdentifier(unwrap(ts, node.operand))) found.push({ name: unwrap(ts, node.operand).text, at: node, step: node.operator === ts.SyntaxKind.PlusPlusToken ? 1 : -1 });
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(unwrap(ts, node.expression.expression)) && arrayChangers.has(node.expression.name.text)) found.push({ name: `len:${unwrap(ts, node.expression.expression).text}`, at: node });
+    ts.forEachChild(node, walk);
+  };
+  walk(fn);
+  return found;
+}
+
+const arrayChangers = new Set(["push", "pop", "shift", "unshift", "splice", "fill", "copyWithin", "sort", "reverse", "set", "delete", "clear", "add"]);
+
+/** The loops between `inner` and `outer`, `inner` excluded. */
+function loopsAround(ts, inner, outer) {
+  const found = [];
+  for (let at = inner.parent; at && at !== outer; at = at.parent) if (ts.isWhileStatement(at) || ts.isForStatement(at) || ts.isDoStatement(at) || ts.isForOfStatement(at) || ts.isForInStatement(at)) found.push(at);
+  return found;
+}
+
+const contains = (outer, inner) => inner.pos >= outer.pos && inner.end <= outer.end;
+
+/**
+ * What is known at `node` in `fn`: closed facts, as a lookup of the tightest `a - b <= c`. A fact from a condition
+ * holds at `node` only when nothing it names changes between the condition and `node`, and no loop around `node` that
+ * the condition is outside of changes it.
+ */
+function factsAt(context, fn, node, query) {
+  const { ts, source } = context;
+  const all = changes(ts, fn);
+  const facts = [];
+  const changedBetween = (names, from) => all.some(change => {
+    // A for loop's own step runs after its body, and its condition is read again after it.
+    if (ts.isForStatement(from.parent) && from.parent.condition === from && from.parent.incrementor && contains(from.parent.incrementor, change.at)) return false;
+    const name = change.name;
+    // A change to a name changes every term read through it; a change in place changes the length it names.
+    const touched = name.startsWith("len:") ? [...names].some(term => term === name) : [...names].some(term => rootOf(term) === name);
+    if (!touched) return false;
+    if (change.at.pos >= from.end && change.at.end <= node.pos) return true;
+    return loopsAround(ts, node, fn).some(loop => !contains(loop, from) && contains(loop, change.at));
+  });
+  const termsOf = fact => new Set([fact.a, fact.b].filter(term => term !== "0"));
+  const guarded = (list, from) => {
+    for (const fact of list) if (!changedBetween(termsOf(fact), from)) facts.push(fact);
+  };
+  // What the function's contract and types say: its parameters never change (the assignment rule), so these hold everywhere.
+  for (const text of annotationLines(ts, fn, source, "requires")) facts.push(...requiresFacts(ts, text).filter(fact => ![...termsOf(fact)].some(term => all.some(change => change.name === rootOf(term) || change.name === term))));
+  for (const text of annotationLines(ts, fn, source, "type")) {
+    const match = /^(\S+)\s+nat\b/.exec(text);
+    if (match) facts.push({ a: "0", b: `v:${match[1]}`, c: 0 });
+  }
+  // Declarations: a const's value, a const array literal's length, and a let that only grows or only shrinks.
+  const declarations = [];
+  const walk = at => {
+    if (ts.isVariableDeclaration(at) && ts.isIdentifier(at.name) && at.initializer) declarations.push(at);
+    ts.forEachChild(at, walk);
+  };
+  walk(fn);
+  for (const declaration of declarations) {
+    const name = declaration.name.text;
+    const list = declaration.parent;
+    const isConst = ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.Const) !== 0;
+    const mine = all.filter(change => change.name === name || change.name === `len:${name}`);
+    const value = unwrap(ts, declaration.initializer);
+    if (isConst && ts.isArrayLiteralExpression(value) && !value.elements.some(ts.isSpreadElement) && !mine.length) {
+      facts.push({ a: `len:${name}`, b: "0", c: value.elements.length }, { a: "0", b: `len:${name}`, c: -value.elements.length });
+    }
+    const initial = linear(ts, value);
+    // What the callee promises names its arguments as they were at the call: it holds at the read only while nothing
+    // it names changes in between.
+    if (isConst && ts.isCallExpression(value)) guarded(calleeFacts(context, value, `v:${name}`), declaration);
+    if (isConst && initial) {
+      if (!changedBetween(new Set([initial.term].filter(term => term !== "0")), declaration)) facts.push({ a: `v:${name}`, b: initial.term, c: initial.constant }, { a: initial.term, b: `v:${name}`, c: -initial.constant });
+    } else if (isConst) {
+      const range = interval(context, fn, value, []);
+      if (range.low !== undefined) facts.push({ a: "0", b: `v:${name}`, c: -range.low });
+      if (range.high !== undefined) facts.push({ a: `v:${name}`, b: "0", c: range.high });
+    } else if (initial && initial.term === "0") {
+      const steps = mine.map(change => change.step ?? (change.value && (() => {
+        const next = linear(ts, change.value);
+        return next && next.term === `v:${name}` ? next.constant : undefined;
+      })()));
+      if (steps.every(step => step !== undefined && step >= 0)) facts.push({ a: "0", b: `v:${name}`, c: -initial.constant });
+      if (steps.every(step => step !== undefined && step <= 0)) facts.push({ a: `v:${name}`, b: "0", c: initial.constant });
+    }
+  }
+  // The conditions that dominate `node`, walking out to the function.
+  for (let child = node, parent = node.parent; parent && child !== fn; child = parent, parent = parent.parent) {
+    if (ts.isIfStatement(parent) && child !== parent.expression) guarded(conditionFacts(ts, parent.expression, child === parent.thenStatement), parent.expression);
+    else if (ts.isConditionalExpression(parent) && child !== parent.condition) guarded(conditionFacts(ts, parent.condition, child === parent.whenTrue), parent.condition);
+    else if (ts.isBinaryExpression(parent) && child === parent.right && parent.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) guarded(conditionFacts(ts, parent.left, true), parent.left);
+    else if (ts.isBinaryExpression(parent) && child === parent.right && parent.operatorToken.kind === ts.SyntaxKind.BarBarToken) guarded(conditionFacts(ts, parent.left, false), parent.left);
+    else if ((ts.isWhileStatement(parent) || ts.isForStatement(parent)) && child === parent.statement && (parent.expression ?? parent.condition) !== undefined) guarded(conditionFacts(ts, parent.expression ?? parent.condition, true), parent.expression ?? parent.condition);
+    else if (ts.isBlock(parent)) {
+      for (const statement of parent.statements) {
+        if (statement === child) break;
+        if (ts.isIfStatement(statement) && exits(ts, statement.thenStatement) && statement.elseStatement === undefined) guarded(conditionFacts(ts, statement.expression, false), statement);
+      }
+    }
+  }
+  // `len:p` is a length only where p is a string or an array: a field of a record named `length` is a number like any
+  // other, which may be negative. A fact about one that isn't is dropped, and a length is never negative.
+  const isLength = term => !term.startsWith("len:") || sequencePath(context, fn, term.slice(4));
+  const kept = facts.filter(fact => isLength(fact.a) && isLength(fact.b));
+  for (const term of new Set([...kept.flatMap(fact => [fact.a, fact.b]), ...query])) if (term.startsWith("len:") && isLength(term)) kept.push({ a: "0", b: term, c: 0 });
+  return close(kept, query);
+}
+
+/**
+ * Whether `path` (`xs`, `p.items`) names a string or an array in `fn`: its first name is one of `fn`'s own parameters
+ * or bindings (names are unique in a function) or a binding at the top of the file, and each field after it is read
+ * through the checker's types.
+ */
+function sequencePath(context, fn, path) {
+  const { ts, checker } = context;
+  const [root, ...fields] = path.split(".");
+  let declaration;
+  const named = at => (ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && at.name.text === root;
+  const walk = at => {
+    // A type's parameter names (`(input: number) => number`) bind nothing at run time, as declaredNames reads them.
+    if (declaration || ts.isTypeNode(at)) return;
+    if (named(at)) declaration = at;
+    else ts.forEachChild(at, walk);
+  };
+  walk(fn);
+  for (const statement of declaration ? [] : context.source.statements) {
+    if (ts.isVariableStatement(statement)) declaration ??= statement.declarationList.declarations.find(named);
+  }
+  if (!declaration) return false;
+  let type = checker.getTypeAtLocation(declaration.name);
+  for (const field of fields) {
+    const property = type.getProperty(field);
+    if (!property) return false;
+    type = checker.getTypeOfSymbolAtLocation(property, declaration);
+  }
+  return sequenceType(context, type);
+}
+
+/** Whether `type` is a string or an array (a tuple, or a union of them, included). */
+const sequenceType = (context, type) => type.isUnion()
+  ? type.types.every(member => sequenceType(context, member))
+  : (type.flags & context.ts.TypeFlags.StringLike) !== 0 || context.checker.isArrayType(type) || context.checker.isTupleType(type);
+
+/**
+ * What a call to a function of the file promises about its result, bound to `result`: each `//@ ensures` line of the
+ * callee that is a comparison of `\\result` with constants and its parameters' lengths, read with the call's arguments
+ * for the parameters. A clause about anything else promises nothing here.
+ */
+function calleeFacts(context, call, result) {
+  const { ts, source } = context;
+  if (!ts.isIdentifier(call.expression)) return [];
+  const callee = context.declarationOf(call.expression);
+  if (!callee || !ts.isFunctionDeclaration(callee) || !callee.body || callee.getSourceFile() !== source) return [];
+  // A callee's ensures holds only where its requires did, which nothing here shows: a callee with one promises nothing.
+  if (annotationLines(ts, callee, source, "requires").length) return [];
+  const argument = new Map(callee.parameters.map((parameter, i) => [ts.isIdentifier(parameter.name) ? parameter.name.text : "", call.arguments[i] && pathOf(ts, call.arguments[i])]));
+  const facts = [];
+  for (const text of annotationLines(ts, callee, source, "ensures")) {
+    if (!text.includes("\\result")) continue;
+    const named = text.replace(/\\result\b/g, "__result");
+    for (const fact of requiresFacts(ts, named)) {
+      const rename = term => {
+        if (term === "0") return term;
+        if (term === "v:__result") return result;
+        const path = term.startsWith("len:") ? argument.get(term.slice(4)) : undefined;
+        return path === undefined ? undefined : `len:${path}`;
+      };
+      const [a, b] = [rename(fact.a), rename(fact.b)];
+      if (a !== undefined && b !== undefined) facts.push({ ...fact, a, b });
+    }
+  }
+  return facts;
+}
+
+/** The tightest `a - b <= c` the facts give, closed under adding two facts and under `a - b !== c` at a bound. */
+function close(facts, query = []) {
+  const terms = [...new Set(facts.flatMap(fact => [fact.a, fact.b]).concat("0", ...query))];
+  const index = new Map(terms.map((term, i) => [term, i]));
+  const n = terms.length;
+  // The bound on terms[i] - terms[j], at i * n + j: 0 for a term and itself, Infinity (none) for the rest at first.
+  const d = new Float64Array(n * n).fill(Infinity);
+  for (let i = 0; i < n; i++) d[i * n + i] = 0;
+  const apply = () => {
+    for (let k = 0; k < n; k++) for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (d[i * n + k] + d[k * n + j] < d[i * n + j]) d[i * n + j] = d[i * n + k] + d[k * n + j];
+  };
+  for (const fact of facts) if (!fact.ne) {
+    const [i, j] = [index.get(fact.a), index.get(fact.b)];
+    d[i * n + j] = Math.min(d[i * n + j], fact.c);
+  }
+  apply();
+  let refined = false;
+  for (const fact of facts) if (fact.ne) {
+    const [i, j] = [index.get(fact.a), index.get(fact.b)];
+    if (-d[j * n + i] === fact.c) { d[j * n + i] = -(fact.c + 1); refined = true; }
+    if (d[i * n + j] === fact.c) { d[i * n + j] = fact.c - 1; refined = true; }
+  }
+  if (refined) apply();
+  return (a, b) => {
+    if (a === b) return 0;
+    const [i, j] = [index.get(a), index.get(b)];
+    return i === undefined || j === undefined ? Infinity : d[i * n + j];
+  };
+}
+
+/** The values `node` can have at it, as far as constants and the conditions inside it tell. */
+function interval(context, fn, node, outer) {
+  const { ts } = context;
+  node = unwrap(ts, node);
+  const known = linear(ts, node);
+  if (known && known.term === "0") return { low: known.constant, high: known.constant };
+  if (ts.isConditionalExpression(node)) {
+    const truth = interval(context, fn, node.whenTrue, [...outer, ...conditionFacts(ts, node.condition, true)]);
+    const falsity = interval(context, fn, node.whenFalse, [...outer, ...conditionFacts(ts, node.condition, false)]);
+    return {
+      low: truth.low === undefined || falsity.low === undefined ? undefined : Math.min(truth.low, falsity.low),
+      high: truth.high === undefined || falsity.high === undefined ? undefined : Math.max(truth.high, falsity.high),
+    };
+  }
+  if (known) {
+    const bound = close(outer);
+    const low = -bound("0", known.term);
+    const high = bound(known.term, "0");
+    return { low: Number.isFinite(low) ? low + known.constant : undefined, high: Number.isFinite(high) ? high + known.constant : undefined };
+  }
+  return {};
+}
+
+/** `node` as `plus - minus + constant` over two terms, or nothing when it isn't one. */
+function difference(ts, node) {
+  node = unwrap(ts, node);
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.MinusToken) return undefined;
+  const left = linear(ts, node.left);
+  const right = linear(ts, node.right);
+  return left && right ? { plus: left.term, minus: right.term, constant: left.constant - right.constant } : undefined;
+}
+
+/** Whether `index` is at least `least` (0 unless given), and below `array`'s length when one is given, where it is read. */
+function inRange(context, index, array, least = 0) {
+  const { ts } = context;
+  const fn = context.outermostFunction(index) ?? context.functionOf(index);
+  if (!fn) return false;
+  const form = linear(ts, index);
+  if (!form) {
+    // A bound such as `text.length - suffix.length`: at least 0 when minus - plus <= constant.
+    const split = array === undefined && difference(ts, index);
+    return !!split && factsAt(context, fn, index, [split.plus, split.minus])(split.minus, split.plus) <= split.constant - least;
+  }
+  const arrayPath = array === undefined ? undefined : pathOf(ts, array);
+  if (array !== undefined && arrayPath === undefined) return false;
+  const lengthTerm = arrayPath && `len:${arrayPath}`;
+  const bound = factsAt(context, fn, index, [form.term, ...lengthTerm ? [lengthTerm] : []]);
+  // index >= least: 0 - term <= constant - least.
+  if (!(bound("0", form.term) <= form.constant - least)) return false;
+  if (array === undefined) return true;
+  // index < length: term - len <= -1 - constant.
+  return bound(form.term, lengthTerm) <= -1 - form.constant;
+}
+
+// ── The rules, one per entry of faithful-subset.json ───────────────────────────────────────────────────────────────
+//
+// A rule gets a node of a kind its entry names and returns nothing to admit it with all its children checked, `{ walk }`
+// to admit it with only those children checked (the rest are names or types, which compute nothing), why it refuses,
+// or `false` when the node is another entry's (a module-scope statement for a function's entry, another operator).
+
+const lscReadsNoCall = (ts, statement) => {
+  // A node:test call on its own, in a SPOT file, with no `//@` in it: lsc 0.6.6 reads none of it.
+  if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) return false;
+  const callee = statement.expression.expression;
+  return ts.isIdentifier(callee) && ["test", "it", "describe", "suite"].includes(callee.text);
+};
+
+const literalText = text => {
+  for (const char of text) {
+    const point = char.codePointAt(0);
+    if (point > 0xffff || (point >= 0xd800 && point <= 0xdfff)) return `holds ${point > 0xffff ? "a character outside the BMP" : "a lone surrogate"}, which Lean's String counts as one character and JavaScript as two UTF-16 units`;
+  }
+  return undefined;
+};
+
+const maxSafe = 2 ** 53 - 1;
+
+/** Whether `node` is an argument of a call. */
+const isArgument = (ts, node) => ts.isCallExpression(node.parent) && node.parent.arguments.includes(node);
+
+/** Whether `node`'s value is only tested for truth: it is the operand of `!`, or an `if` or loop's whole condition. */
+const testedOnly = (ts, node) => {
+  const parent = node.parent;
+  if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) return true;
+  if ((ts.isIfStatement(parent) || ts.isWhileStatement(parent)) && parent.expression === node) return true;
+  return false;
+};
+
+/** The literal `node` is compared with by `===` or `!==`, when it is. */
+const comparedWith = (ts, node) => {
+  const parent = node.parent;
+  if (!ts.isBinaryExpression(parent)) return undefined;
+  const op = parent.operatorToken.kind;
+  if (op !== ts.SyntaxKind.EqualsEqualsEqualsToken && op !== ts.SyntaxKind.ExclamationEqualsEqualsToken) return undefined;
+  const other = unwrap(ts, parent.left === node ? parent.right : parent.left);
+  return ts.isStringLiteral(other) || ts.isNoSubstitutionTemplateLiteral(other) || ts.isNumericLiteral(other) || other.kind === ts.SyntaxKind.TrueKeyword || other.kind === ts.SyntaxKind.FalseKeyword ? other : undefined;
+};
+
+/** Whether `node`'s type is number, string or boolean itself, whose default in Lean is 0, "" or false. */
+const plainType = (context, node) => ["number", "string", "boolean"].includes(context.checker.typeToString(context.typeOf(node)));
+
+/** Lean's default for a literal's type, which an out-of-range read gives: 0, "" or false. */
+const isLeanDefault = (ts, literal) => (ts.isNumericLiteral(literal) && Number(literal.text) === 0) || ((ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal)) && literal.text === "") || literal.kind === ts.SyntaxKind.FalseKeyword;
+
+const stringMethods = { slice: [1, 2], indexOf: [1, 1] };
+const arrayMethods = { includes: [1, 1], join: [1, 1], concat: [1, 1], slice: [1, 2], some: [1, 1], every: [1, 1], push: [1, 1], pop: [0, 0] };
+const mapMethods = { get: [1, 1], has: [1, 1], set: [2, 2] };
+const setMethods = { has: [1, 1], add: [1, 1] };
+/** Methods that change what they're called on: a statement of their own only, since lsc drops a change used as a value. */
+const statementOnly = new Set(["push", "pop", "set", "add"]);
+
+const rules = {
+  // Module scope.
+  "import": (node, { ts }) => node.importClause === undefined ? "imports a module only for what running it does, which lsc doesn't translate" : { walk: [] },
+  "type-declaration": (node, { ts }) => atModuleScope(ts, node) ? { walk: [] } : "declares a type inside a function",
+  "function-declaration": (node, context) => {
+    const { ts, source } = context;
+    if (!atModuleScope(ts, node)) return "is a function declared inside another function";
+    if (!onlyModifiers(ts, node, [ts.SyntaxKind.ExportKeyword, ts.SyntaxKind.DeclareKeyword])) return "has a modifier other than export";
+    if (node.asteriskToken) return "is a generator";
+    if (node.typeParameters) return "has type parameters";
+    if (!node.name) return "has no name";
+    if (!node.body) {
+      if (!hasModifier(ts, node, ts.SyntaxKind.DeclareKeyword)) return "has no body";
+      const named = new RegExp(`^\\s*//@\\s*extern\\s+${node.name.text}\\b`, "m");
+      return named.test(node.getFullText(source)) ? { walk: [] } : "is a declare function with no //@ extern contract";
+    }
+    for (const parameter of node.parameters) {
+      if (!ts.isIdentifier(parameter.name)) return `destructures parameter \`${parameter.name.getText(source)}\``;
+      if (parameter.questionToken || parameter.dotDotDotToken || parameter.initializer) return `has an optional, rest or default parameter, \`${parameter.getText(source)}\``;
+      if (parameter.name.text === "this") return "has a this parameter";
+    }
+    const local = declaredNames(ts, node);
+    const outer = moduleNames(ts, source);
+    const seen = new Set();
+    for (const name of local) {
+      if (seen.has(name)) return `binds \`${name}\` twice. lsc gives every binding in a function one scope (a bare block's \`const\` shadows the outer one for the rest of the function, a \`for\` counter the function's own name), so a name is bound once in a function`;
+      if (outer.has(name)) return `binds \`${name}\`, a name the file binds at its top too. lsc can read the wrong one (a \`for\` counter named like a module \`const\` replaces it after the loop), so a function binds only names the file doesn't`;
+      seen.add(name);
+    }
+    return { walk: [node.body] };
+  },
+  "module-const": (node, context) => {
+    const { ts } = context;
+    if (!atModuleScope(ts, node)) return false;
+    if (!onlyModifiers(ts, node, [ts.SyntaxKind.ExportKeyword])) return "has a modifier other than export";
+    const list = node.declarationList;
+    if (!(list.flags & ts.NodeFlags.Const) || list.declarations.length !== 1) return "is a module-scope binding other than one const";
+    const declaration = list.declarations[0];
+    const value = declaration.initializer && unwrap(ts, declaration.initializer);
+    const literal = value && (ts.isNumericLiteral(value) || ts.isStringLiteral(value) || ts.isNoSubstitutionTemplateLiteral(value) || value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword || (ts.isPrefixUnaryExpression(value) && value.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(value.operand)));
+    if (!ts.isIdentifier(declaration.name) || !literal) return "is a module-scope const that isn't a number, string or boolean literal, which lsc translates as a value that never changes";
+    return { walk: [value] };
+  },
+  "test-call": (node, context) => {
+    const { ts, source } = context;
+    if (!atModuleScope(ts, node)) return false;
+    if (!context.spot || !lscReadsNoCall(ts, node)) return "is a module-scope statement lsc may translate, other than a node:test call in a SPOT file";
+    if (/\/\/@/.test(node.getFullText(source).slice(node.getFullText(source).indexOf(node.getText(source))))) return "is a node:test call with a //@ line in it, which lsc translates";
+    const callee = node.expression.expression;
+    const declaration = context.declarationOf(callee);
+    if (!declaration || !ts.isImportSpecifier(declaration) || declaration.parent.parent.parent.moduleSpecifier.text !== "node:test") return "calls a test function that isn't node:test's";
+    return { walk: [] };
+  },
+
+  // Statements in a function.
+  "block": (node, { ts }) => {
+    const parent = node.parent;
+    const body = (ts.isFunctionDeclaration(parent) || ts.isArrowFunction(parent)) && parent.body === node;
+    const branch = (ts.isIfStatement(parent) && (parent.thenStatement === node || parent.elseStatement === node)) || ((ts.isWhileStatement(parent) || ts.isForStatement(parent)) && parent.statement === node);
+    return body || branch ? undefined : "is a block of its own. lsc flattens it into the function, so a binding in it shadows the outer one for the rest of the function. Move its statements out, renaming what it declares";
+  },
+  "return": (node, { ts }) => node.expression ? { walk: [node.expression] } : "returns no value",
+  "if": (node, context) => context.is.boolean(node.expression) ? undefined : "tests a condition that isn't a boolean. Compare it explicitly",
+  "while": (node, context) => context.is.boolean(node.expression) ? undefined : "tests a condition that isn't a boolean",
+  "for": (node, context) => {
+    const { ts } = context;
+    const init = node.initializer;
+    if (!init || !ts.isVariableDeclarationList(init) || !(init.flags & ts.NodeFlags.Let) || init.declarations.length !== 1 || !ts.isIdentifier(init.declarations[0].name) || !init.declarations[0].initializer) return "isn't `for (let i = …; …; …)` with one counter";
+    if (!node.condition || !context.is.boolean(node.condition)) return "has no boolean condition";
+    const counter = init.declarations[0].name.text;
+    const step = node.incrementor && unwrap(context.ts, node.incrementor);
+    const steps = step && (((ts.isPostfixUnaryExpression(step) || ts.isPrefixUnaryExpression(step)) && step.operator === ts.SyntaxKind.PlusPlusToken && ts.isIdentifier(step.operand) && step.operand.text === counter)
+      || (ts.isBinaryExpression(step) && step.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(step.left) && step.left.text === counter));
+    if (!steps) return "changes something other than its counter after each pass";
+    return { walk: [init.declarations[0].initializer, node.condition, ts.isBinaryExpression(step) ? step.right : undefined, node.statement] };
+  },
+  "break": (node, { ts }) => {
+    if (node.label) return "breaks to a label, which lsc doesn't translate";
+    return loopOf(ts, node) ? { walk: [] } : "leaves something other than a while or for loop of its own function";
+  },
+  "continue": (node, { ts }) => {
+    if (node.label) return "continues at a label, which lsc doesn't translate";
+    return loopOf(ts, node) ? { walk: [] } : "goes on with something other than a while or for loop of its own function";
+  },
+  "local-declaration": (node, context) => {
+    const { ts } = context;
+    if (atModuleScope(ts, node)) return false;
+    if (node.modifiers?.length) return "has a modifier";
+    const list = node.declarationList;
+    const scoped = list.flags & ts.NodeFlags.BlockScoped;
+    if (scoped !== ts.NodeFlags.Const && scoped !== ts.NodeFlags.Let) return "is a var or a using, which lsc doesn't scope as TypeScript does";
+    const walk = [];
+    for (const declaration of list.declarations) {
+      if (!ts.isIdentifier(declaration.name)) return `destructures \`${declaration.name.getText(context.source)}\``;
+      if (!declaration.initializer) return `declares \`${declaration.name.text}\` with no value`;
+      if (declaration.exclamationToken) return `declares \`${declaration.name.text}\` with \`!\``;
+      if (natNames(context, node).has(declaration.name.text) && !inRange(context, declaration.initializer, undefined)) return `gives \`${declaration.name.text}\`, a \`//@ type … nat\` name, a value nothing shows is at least 0: lsc's Lean holds it as a natural number, which stops at 0`;
+      walk.push(declaration.initializer);
+    }
+    return { walk };
+  },
+  "assignment": (node, context) => {
+    const { ts } = context;
+    if (atModuleScope(ts, node)) return false;
+    const expression = unwrap(ts, node.expression);
+    if (ts.isCallExpression(expression)) return { walk: [expression] };
+    const stops = "lsc's Lean holds a `//@ type … nat` name as a natural number, so a value below 0 is 0 there and below 0 in JavaScript";
+    if ((ts.isPostfixUnaryExpression(expression) || ts.isPrefixUnaryExpression(expression)) && (expression.operator === ts.SyntaxKind.PlusPlusToken || expression.operator === ts.SyntaxKind.MinusMinusToken)) {
+      const why = localLet(context, expression.operand);
+      if (why) return why;
+      if (expression.operator === ts.SyntaxKind.MinusMinusToken && natNames(context, node).has(unwrap(ts, expression.operand).text) && !inRange(context, expression.operand, undefined, 1)) return `takes 1 from a natural-number name where nothing shows it is at least 1: ${stops}`;
+      return { walk: [] };
+    }
+    if (!ts.isBinaryExpression(expression) || expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return "is an expression statement other than `name = value`, `name++` or a call";
+    const why = localLet(context, expression.left);
+    if (why) return why;
+    if (natNames(context, node).has(unwrap(ts, expression.left).text) && !inRange(context, expression.right, undefined)) return `gives a natural-number name a value nothing shows is at least 0: ${stops}`;
+    return { walk: [expression.right] };
+  },
+
+  // Expressions.
+  "identifier": (node, context) => {
+    const { ts } = context;
+    const declaration = context.declarationOf(node);
+    if (node.text === "undefined" && declaration === undefined) return isOptionalSlot(context, node) ? undefined : "is undefined where the value isn't an optional number, string or boolean";
+    if (!declaration) return "names nothing the file declares";
+    if (declaration.getSourceFile() !== context.source) return "names something declared in another file";
+    if (ts.isParameter(declaration) || ts.isFunctionDeclaration(declaration) || ts.isImportSpecifier(declaration) || ts.isImportClause(declaration) || ts.isNamespaceImport(declaration)) return undefined;
+    if (ts.isVariableDeclaration(declaration)) return undefined;
+    return "names a class, an enum, a namespace or another binding lsc doesn't translate as a value";
+  },
+  "number-literal": (node, { ts }) => {
+    const value = Number(node.text);
+    return Number.isInteger(value) && Math.abs(value) <= maxSafe ? undefined : "isn't an integer within ±(2^53 - 1): lsc translates a number as a Lean integer";
+  },
+  "string-literal": node => literalText(node.text),
+  "boolean-literal": () => undefined,
+  "template": (node, context) => {
+    const { ts } = context;
+    const texts = [node.head.text, ...node.templateSpans.map(span => span.literal.text)];
+    for (const text of texts) { const why = literalText(text); if (why) return why; }
+    for (const span of node.templateSpans) if (!context.is.string(span.expression) && !context.is.number(span.expression)) return `puts \`${span.expression.getText(context.source)}\` in the text, which isn't a string or a number`;
+    return { walk: node.templateSpans.map(span => span.expression) };
+  },
+  "arithmetic": (node, context) => {
+    const { ts, is } = context;
+    const op = node.operatorToken.kind;
+    if (op === ts.SyntaxKind.PlusToken && (is.string(node.left) || is.string(node.right))) {
+      return (is.string(node.left) || is.number(node.left)) && (is.string(node.right) || is.number(node.right)) ? { walk: [node.left, node.right] } : "adds a string to something that isn't a string or a number";
+    }
+    if (op === ts.SyntaxKind.PercentToken) {
+      const divisor = unwrap(ts, node.right);
+      if (!is.number(node.left) || !ts.isNumericLiteral(divisor) || Number(divisor.text) === 0) return "takes a remainder by something other than a number literal that isn't 0: by 0, JavaScript gives NaN and lsc's Lean the dividend";
+      return { walk: [node.left, node.right] };
+    }
+    if (op === ts.SyntaxKind.PlusToken || op === ts.SyntaxKind.MinusToken || op === ts.SyntaxKind.AsteriskToken) {
+      if (!is.number(node.left) || !is.number(node.right)) return "does arithmetic on something that isn't a number";
+      if (op === ts.SyntaxKind.MinusToken && !computedAsInt(context, node) && !inRange(context, node, undefined)) return "subtracts from a length or a `//@ type … nat` name where nothing shows the result is at least 0: lsc's Lean can compute it as a natural number, which stops at 0 (`s.length - 3 < 0` is false for \"ab\"), where JavaScript goes below it. Guard it with a comparison first (`if (s.length < 3) …`), or compare without subtracting (`s.length < 3`)";
+      return { walk: [node.left, node.right] };
+    }
+    return false;
+  },
+  "comparison": (node, context) => {
+    const { ts, is } = context;
+    const op = node.operatorToken.kind;
+    const equality = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsEqualsToken;
+    const order = op === ts.SyntaxKind.LessThanToken || op === ts.SyntaxKind.LessThanEqualsToken || op === ts.SyntaxKind.GreaterThanToken || op === ts.SyntaxKind.GreaterThanEqualsToken;
+    if (equality) {
+      const undefinedSide = [node.left, node.right].find(side => ts.isIdentifier(unwrap(ts, side)) && unwrap(ts, side).text === "undefined");
+      if (undefinedSide) return is.optional(otherSide(ts, undefinedSide)) ? { walk: [otherSide(ts, undefinedSide)] } : "compares with undefined something that isn't an optional number, string or boolean";
+      const same = (is.number(node.left) && is.number(node.right)) || (is.string(node.left) && is.string(node.right)) || (is.boolean(node.left) && is.boolean(node.right));
+      return same ? { walk: [node.left, node.right] } : "compares values that aren't both numbers, both strings or both booleans: lsc's `=` on anything else isn't JavaScript's `===`";
+    }
+    if (order) return (is.number(node.left) && is.number(node.right)) || (is.string(node.left) && is.string(node.right)) ? { walk: [node.left, node.right] } : "orders values that aren't both numbers or both strings";
+    return false;
+  },
+  "logical": (node, context) => {
+    const { ts, is } = context;
+    const op = node.operatorToken.kind;
+    if (op !== ts.SyntaxKind.AmpersandAmpersandToken && op !== ts.SyntaxKind.BarBarToken) return false;
+    return is.boolean(node.left) && is.boolean(node.right) ? { walk: [node.left, node.right] } : "joins values that aren't both booleans: JavaScript's `&&` and `||` give back an operand, not a boolean";
+  },
+  "map-get-default": (node, context) => {
+    const { ts, checker, typeOf, only } = context;
+    if (node.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken) return false;
+    // lsc writes `m.get(k) ?? d` as `if m.contains k then m[k]! else d`, which is what Node computes when the Map holds
+    // no undefined or null: a Map whose values are only numbers, only strings or only booleans.
+    const read = unwrap(ts, node.left);
+    const getter = ts.isCallExpression(read) ? read.expression : undefined;
+    if (!getter || !ts.isPropertyAccessExpression(getter) || getter.questionDotToken || getter.name.text !== "get" || read.arguments.length !== 1 || !context.is.named(getter.expression, "Map")) {
+      return "defaults something other than a Map's get with one key: lsc writes `??` only for that";
+    }
+    const map = typeOf(getter.expression);
+    const value = map.objectFlags & ts.ObjectFlags.Reference ? checker.getTypeArguments(map)[1] : undefined;
+    const mask = value && [ts.TypeFlags.NumberLike, ts.TypeFlags.StringLike, ts.TypeFlags.BooleanLike].find(flags => only(value, flags));
+    if (!mask) return "defaults a Map whose values aren't only numbers, only strings or only booleans: a Map that can hold undefined or null gives the default in JavaScript where lsc's Lean gives what it holds";
+    const fallback = unwrap(ts, node.right);
+    const literal = ts.isNumericLiteral(fallback) || ts.isStringLiteral(fallback) || fallback.kind === ts.SyntaxKind.TrueKeyword || fallback.kind === ts.SyntaxKind.FalseKeyword
+      || (ts.isPrefixUnaryExpression(fallback) && fallback.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(unwrap(ts, fallback.operand)));
+    if (!literal && !ts.isIdentifier(fallback)) return "defaults to something other than a literal or a name";
+    if (!only(typeOf(fallback), mask)) return "defaults to a value of another type than the Map's values";
+    return { walk: [node.left, node.right] };
+  },
+  "unary": (node, context) => {
+    const { ts } = context;
+    if (node.operator === ts.SyntaxKind.ExclamationToken) return context.is.boolean(node.operand) ? undefined : "negates something that isn't a boolean";
+    if (node.operator === ts.SyntaxKind.MinusToken) {
+      if (!context.is.number(node.operand)) return "negates something that isn't a number";
+      if (isArgument(ts, node)) return "is a negative number as an argument, which lsc writes without its parentheses, so the Lean doesn't build. Bind it to a const first";
+      // lsc writes `-` before its operand as it writes it, with no parentheses: `-(a - b)` becomes Lean's `-a - b`.
+      const operand = unwrap(ts, node.operand);
+      if (!ts.isIdentifier(operand) && !ts.isNumericLiteral(operand) && !ts.isPropertyAccessExpression(operand) && !ts.isElementAccessExpression(operand) && !ts.isCallExpression(operand)) {
+        return "negates an expression, which lsc writes after the `-` with no parentheses, so Lean negates only its first part. Bind the expression to a const first, and negate the const";
+      }
+      return undefined;
+    }
+    return "uses an operator the subset doesn't admit";
+  },
+  "conditional": (node, context) => context.is.boolean(node.condition) ? undefined : "tests a condition that isn't a boolean",
+  "parenthesized": () => undefined,
+  "property": (node, context) => {
+    const { ts, is } = context;
+    if (node.questionDotToken) return "reads with `?.`";
+    const name = node.name.text;
+    const receiver = node.expression;
+    if (ts.isCallExpression(node.parent) && node.parent.expression === node) return methodCall(context, node.parent);
+    if (name === "length") return is.string(receiver) || is.array(receiver) ? { walk: [receiver] } : "reads length of something that isn't a string or an array";
+    if (is.string(receiver) || is.array(receiver) || is.number(receiver) || is.boolean(receiver)) return `reads \`${name}\` of a string, array, number or boolean`;
+    const symbol = context.checker.getSymbolAtLocation(node.name);
+    const declarations = symbol?.declarations ?? [];
+    if (!declarations.length || !declarations.every(declaration => ts.isPropertySignature(declaration) || ts.isPropertyAssignment(declaration) || ts.isShorthandPropertyAssignment(declaration))) return `reads \`${name}\`, which isn't a plain data field (an accessor, a method or a library property)`;
+    return { walk: [receiver] };
+  },
+  "element-read": (node, context) => {
+    const { ts, is } = context;
+    if (node.questionDotToken) return "reads with `?.`";
+    if (is.string(node.expression)) return "reads a character of a string with `[]`, which lsc writes as Lean's `s[i]!`, which doesn't build. Use `s.slice(i, i + 1)`";
+    if (!is.array(node.expression)) return "reads an element of something that isn't an array";
+    if (!is.number(node.argumentExpression)) return "reads an element at an index that isn't a number";
+    // An out-of-range read is undefined in JavaScript and the element type's default (0, "" or false) in lsc's Lean.
+    const read = ts.isNonNullExpression(node.parent) ? node.parent : node;
+    if (inRange(context, node.argumentExpression, node.expression)) return { walk: [node.expression, node.argumentExpression] };
+    // Past the end, Lean's read gives the default, which a test for truth or a literal tells apart as JavaScript's
+    // undefined would be; a negative index is no such read, since Lean reads it as element 0.
+    // Only for an element that is a number, a string or a boolean itself: Lean's default of a string-literal union is
+    // its first member, which a test for truth or a literal doesn't tell apart.
+    const nonNegative = inRange(context, node.argumentExpression, undefined) && plainType(context, read);
+    if (nonNegative && is.boolean(read) && testedOnly(ts, read)) return { walk: [node.expression, node.argumentExpression] };
+    const literal = nonNegative && comparedWith(ts, read);
+    if (literal && !isLeanDefault(ts, literal)) return { walk: [node.expression, node.argumentExpression] };
+    return "reads an element where nothing shows the index is in range: out of range, JavaScript gives undefined and lsc's Lean the element type's default (0, \"\" or false). Guard the read with `i < xs.length` (an if, `&&`, a loop condition, an early return or a `//@ requires`), or compare the element with `===` to a literal that isn't 0, \"\" or false";
+  },
+  "non-null": (node, { ts }) => ts.isElementAccessExpression(unwrap(ts, node.expression)) ? undefined : "asserts a value isn't undefined, which lsc's Lean takes on trust",
+  "call": (node, context) => {
+    const { ts } = context;
+    if (node.questionDotToken || node.typeArguments) return "calls with `?.` or type arguments";
+    if (node.arguments.some(ts.isSpreadElement)) return "spreads arguments";
+    const callee = node.expression;
+    if (ts.isPropertyAccessExpression(callee)) return { walk: [callee] };
+    if (!ts.isIdentifier(callee)) return "calls something other than a named function";
+    const declaration = context.declarationOf(callee);
+    if (!declaration || declaration.getSourceFile() !== context.source) return "calls something the file doesn't declare";
+    if (!ts.isFunctionDeclaration(declaration) && !ts.isImportSpecifier(declaration) && !ts.isImportClause(declaration)) return "calls a function value, not a function the file declares or imports";
+    return { walk: node.arguments };
+  },
+  "array-literal": (node, context) => {
+    const { ts } = context;
+    for (const element of node.elements) if (ts.isSpreadElement(element) && !context.is.array(element.expression)) return "spreads something that isn't an array";
+    return { walk: node.elements.map(element => ts.isSpreadElement(element) ? element.expression : element) };
+  },
+  "object-literal": (node, context) => {
+    const { ts } = context;
+    const walk = [];
+    for (const property of node.properties) {
+      if (ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name))) walk.push(property.initializer);
+      else if (ts.isShorthandPropertyAssignment(property) && !property.objectAssignmentInitializer) walk.push(property.name);
+      else return `has \`${property.getText(context.source)}\`, which isn't a plain \`name: value\` field`;
+    }
+    return { walk };
+  },
+  "new-collection": (node, context) => {
+    const { ts } = context;
+    if (!ts.isIdentifier(node.expression) || !["Map", "Set"].includes(node.expression.text) || context.declarationOf(node.expression)?.getSourceFile() === context.source) return "constructs something other than an empty Map or Set";
+    return node.arguments === undefined || node.arguments.length === 0 ? { walk: [] } : "constructs a Map or Set from values";
+  },
+  "callback": (node, context) => {
+    const { ts } = context;
+    const call = node.parent;
+    if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression) || !["some", "every"].includes(call.expression.name.text) || !context.is.array(call.expression.expression)) return "is an arrow function other than a callback of an array's some or every";
+    if (node.parameters.length !== 1 || !ts.isIdentifier(node.parameters[0].name) || node.parameters[0].initializer || node.parameters[0].dotDotDotToken) return "takes other than one plain parameter";
+    if (ts.isBlock(node.body)) return "has a block body";
+    if (!context.is.boolean(node.body)) return "doesn't give a boolean";
+    return { walk: [node.body] };
+  },
+};
+
+/** The other operand of the binary expression `node` is in. */
+const otherSide = (ts, node) => {
+  let at = node;
+  while (ts.isParenthesizedExpression(at.parent)) at = at.parent;
+  const parent = at.parent;
+  return parent.left === at ? parent.right : parent.left;
+};
+
+/** Whether `node`, `undefined`, is a field's or a return's value where an optional number, string or boolean is expected. */
+function isOptionalSlot(context, node) {
+  const { ts, checker } = context;
+  const expected = checker.getContextualType(node);
+  if (!expected || !(expected.flags & ts.TypeFlags.Union)) return false;
+  return expected.types.some(member => member.flags & ts.TypeFlags.Undefined) && expected.types.every(member => member.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike));
+}
+
+/** Why `target` can't be assigned: it must name a `let` of its own function. */
+function localLet(context, target) {
+  const { ts } = context;
+  target = unwrap(ts, target);
+  if (!ts.isIdentifier(target)) return "assigns to something other than a name";
+  const declaration = context.declarationOf(target);
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Let)) return `assigns to \`${target.text}\`, which isn't a let`;
+  if (context.functionOf(declaration) !== context.functionOf(target)) return `assigns to \`${target.text}\`, a let of another function`;
+  return undefined;
+}
+
+/** The names `node`'s function types as natural numbers: by a `//@ type … nat` line, or as a parameter or a binding of a `//@ type nat` alias. */
+function natNames(context, node) {
+  const { ts, source } = context;
+  const fn = context.outermostFunction(node);
+  return new Set(fn ? [...annotationLines(ts, fn, source, "type").map(text => /^(\S+)\s+nat\b/.exec(text)?.[1]).filter(name => name !== undefined), ...aliasNames(context, fn)] : []);
+}
+
+/** The parameters and bindings of `fn`, its own and its inner functions', that a `//@ type nat` alias types, the file's or an import's. */
+function aliasNames(context, fn) {
+  const { ts } = context;
+  const found = [];
+  const walk = at => {
+    if ((ts.isParameter(at) || ts.isVariableDeclaration(at)) && ts.isIdentifier(at.name) && natAliasOf(context, at.type)) found.push(at.name.text);
+    ts.forEachChild(at, walk);
+  };
+  walk(fn);
+  return found;
+}
+
+/**
+ * The type alias `type` names, through an import of it, when a `//@ type nat` line above it types it, as lsc reads one:
+ * `type Offset = number`, which lsc's Lean declares `abbrev Offset := Nat`.
+ */
+function natAliasOf(context, type) {
+  const { ts } = context;
+  if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName) || type.typeArguments) return undefined;
+  let symbol = context.checker.getSymbolAtLocation(type.typeName);
+  if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = context.checker.getAliasedSymbol(symbol);
+  const declaration = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
+  if (!declaration || !ts.isTypeAliasDeclaration(declaration) || declaration.type.kind !== ts.SyntaxKind.NumberKeyword) return undefined;
+  const text = declaration.getSourceFile().text;
+  return (ts.getLeadingCommentRanges(text, declaration.getFullStart()) ?? []).some(range => natLine(text.slice(range.pos, range.end))) ? declaration : undefined;
+}
+
+
+const natLine = comment => /^\/\/@\s*type\s+nat\s*$/.test(comment.trim());
+
+/**
+ * Whether the field `read` reads is one its record types `//@ type nat`, as lsc reads a field's type: the comment after
+ * it, `end: number; //@ type nat`. (A field of a `//@ type nat` alias lsc's Lean declares an integer.)
+ */
+function natField(context, read) {
+  const { ts } = context;
+  const symbol = context.checker.getSymbolAtLocation(read.name);
+  const declarations = symbol?.declarations ?? [];
+  if (declarations.length !== 1 || !ts.isPropertySignature(declarations[0])) return false;
+  const text = declarations[0].getSourceFile().text;
+  return (ts.getTrailingCommentRanges(text, declarations[0].end) ?? []).some(range => natLine(text.slice(range.pos, range.end)));
+}
+
+const arithmetic = ts => new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken, ts.SyntaxKind.AsteriskToken, ts.SyntaxKind.PercentToken]);
+const comparisons = ts => new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanToken, ts.SyntaxKind.GreaterThanEqualsToken, ts.SyntaxKind.EqualsEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken]);
+
+/**
+ * Whether lsc's Lean computes the subtraction `node` on integers: the arithmetic and comparisons around it, which Lean
+ * elaborates as one, have a leaf Lean holds as an integer (a number parameter, an element of a number array, a number
+ * field, a call that gives an integer, or a name bound to one of these). Otherwise every leaf may be a natural number (a
+ * length, a literal, a name bound to one), and Lean's subtraction stops at 0.
+ */
+function computedAsInt(context, node) {
+  const { ts } = context;
+  let root = node;
+  for (;;) {
+    const parent = root.parent;
+    if (ts.isParenthesizedExpression(parent) || (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.MinusToken)) { root = parent; continue; }
+    if (ts.isBinaryExpression(parent) && (arithmetic(ts).has(parent.operatorToken.kind) || comparisons(ts).has(parent.operatorToken.kind)) && context.is.number(parent.left) && context.is.number(parent.right)) { root = parent; continue; }
+    break;
+  }
+  const nat = natNames(context, node);
+  if (hasIntLeaf(context, root, nat, 0)) return true;
+  // Lean elaborates the arithmetic at the integer it is expected to give: a number function's return, or an argument
+  // for a number parameter of a function of the file that no `//@ type … nat` line types.
+  const parent = root.parent;
+  if (ts.isReturnStatement(parent)) {
+    const fn = context.functionOf(parent);
+    return !!fn && ts.isFunctionDeclaration(fn) && context.is.number(parent.expression) && !natAliasOf(context, fn.type) && !annotationLines(ts, fn, context.source, "type").some(text => /^\\result\s+nat\b/.test(text));
+  }
+  if (ts.isCallExpression(parent) && parent.arguments.includes(root) && ts.isIdentifier(parent.expression)) {
+    // The function called, through an import of it when it is one.
+    let symbol = context.checker.getSymbolAtLocation(parent.expression);
+    if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = context.checker.getAliasedSymbol(symbol);
+    const callee = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
+    const parameter = callee && ts.isFunctionDeclaration(callee) ? callee.parameters[parent.arguments.indexOf(root)] : undefined;
+    return !!parameter && ts.isIdentifier(parameter.name) && context.is.number(parameter.name) && !natAliasOf(context, parameter.type) && !annotationLines(ts, callee, callee.getSourceFile(), "type").some(text => new RegExp(`^${parameter.name.text}\\s+nat\\b`).test(text));
+  }
+  return false;
+}
+
+function hasIntLeaf(context, node, nat, depth) {
+  const { ts } = context;
+  node = unwrap(ts, node);
+  if (depth > 8) return false;
+  if (ts.isBinaryExpression(node) && (arithmetic(ts).has(node.operatorToken.kind) || comparisons(ts).has(node.operatorToken.kind))) return hasIntLeaf(context, node.left, nat, depth) || hasIntLeaf(context, node.right, nat, depth);
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken) return hasIntLeaf(context, node.operand, nat, depth);
+  if (ts.isConditionalExpression(node)) return hasIntLeaf(context, node.whenTrue, nat, depth) && hasIntLeaf(context, node.whenFalse, nat, depth);
+  return isIntLeaf(context, node, nat, depth);
+}
+
+/** Whether lsc's Lean holds the leaf `node` as an integer, never a natural number. */
+function isIntLeaf(context, node, nat, depth) {
+  const { ts } = context;
+  node = unwrap(ts, node);
+  if (ts.isNonNullExpression(node)) node = unwrap(ts, node.expression);
+  if (!context.is.number(node)) return false;
+  if (ts.isNumericLiteral(node)) return false;
+  // A field is an integer when lsc's Lean declares it one: a field of a named record type (an interface or a type alias,
+  // which lsc writes as a structure with each field's type), or of a parameter. An array's element is one only read from
+  // a parameter, which lsc's Lean gives its declared type: a local array has no type written on it, so `[1]` is an array
+  // of natural numbers there.
+  if (ts.isPropertyAccessExpression(node)) return node.name.text !== "length" && !context.is.string(node.expression) && !context.is.array(node.expression) && !natField(context, node) && (fromParameter(context, node.expression) || namedRecord(context, node.expression));
+  if (ts.isElementAccessExpression(node)) return context.is.array(node.expression) && fromParameter(context, node.expression) && integerElements(context, node.expression);
+  if (ts.isCallExpression(node)) {
+    if (ts.isPropertyAccessExpression(node.expression)) return node.expression.name.text === "indexOf";
+    const callee = context.declarationOf(node.expression);
+    return !!callee && ts.isFunctionDeclaration(callee) && callee.getSourceFile() === context.source && !natAliasOf(context, callee.type) && !annotationLines(ts, callee, context.source, "type").some(text => /^\\result\s+nat\b/.test(text));
+  }
+  if (!ts.isIdentifier(node) || nat.has(node.text)) return false;
+  const declaration = context.declarationOf(node);
+  if (!declaration || ((ts.isParameter(declaration) || ts.isVariableDeclaration(declaration)) && natAliasOf(context, declaration.type))) return false;
+  // A parameter of the function itself; a callback's takes its type from the array, which may hold natural numbers.
+  if (ts.isParameter(declaration)) return ts.isFunctionDeclaration(declaration.parent);
+  if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+    if (!hasIntLeaf(context, declaration.initializer, nat, depth + 1)) return false;
+    // A let is an integer only when every value it is given is.
+    const fn = context.outermostFunction(declaration);
+    return !fn || changes(ts, fn).filter(change => change.name === node.text).every(change => change.value !== undefined && hasIntLeaf(context, change.value, nat, depth + 1));
+  }
+  return false;
+}
+
+/** Whether `node`'s type is a record the file names: an interface, or a type alias of an object type. */
+function namedRecord(context, node) {
+  const { ts } = context;
+  const type = context.typeOf(node);
+  const symbol = type.aliasSymbol ?? type.getSymbol?.() ?? type.symbol;
+  return (symbol?.declarations ?? []).some(declaration => ts.isInterfaceDeclaration(declaration) || (ts.isTypeAliasDeclaration(declaration) && ts.isTypeLiteralNode(declaration.type)));
+}
+
+/**
+ * Whether lsc's Lean holds the elements of the array `node` names as integers: the parameter or field it is declares it
+ * `number[]`, `readonly number[]`, `Array<number>` or `ReadonlyArray<number>`, with no `//@ type` line about it. An alias
+ * of number is no integer there: `//@ type nat` above `type Offset = number` makes `Offset[]` lsc's `Array Offset`, an
+ * array of natural numbers.
+ */
+function integerElements(context, node) {
+  const { ts } = context;
+  node = unwrap(ts, node);
+  const symbol = context.checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
+  const declaration = symbol?.declarations?.length === 1 ? symbol.declarations[0] : undefined;
+  if (!declaration || !(ts.isParameter(declaration) || ts.isPropertySignature(declaration)) || !declaration.type || !ts.isIdentifier(declaration.name)) return false;
+  let type = declaration.type;
+  if (ts.isTypeOperatorNode(type) && type.operator === ts.SyntaxKind.ReadonlyKeyword) type = type.type;
+  const element = ts.isArrayTypeNode(type) ? type.elementType
+    : ts.isTypeReferenceNode(type) && ts.isIdentifier(type.typeName) && ["Array", "ReadonlyArray"].includes(type.typeName.text) && type.typeArguments?.length === 1 ? type.typeArguments[0] : undefined;
+  if (element?.kind !== ts.SyntaxKind.NumberKeyword) return false;
+  const file = declaration.getSourceFile();
+  if (ts.isPropertySignature(declaration)) return !(ts.getTrailingCommentRanges(file.text, declaration.end) ?? []).some(range => /^\/\/@/.test(file.text.slice(range.pos, range.end).trim()));
+  return !annotationLines(ts, declaration.parent, file, "type").some(text => text.split(/\s+/)[0] === declaration.name.text);
+}
+
+/** Whether `node` is a parameter of a function declaration, or a field read from one (`p.items`). */
+function fromParameter(context, node) {
+  const { ts } = context;
+  node = unwrap(ts, node);
+  if (ts.isPropertyAccessExpression(node) && !node.questionDotToken) return fromParameter(context, node.expression);
+  if (!ts.isIdentifier(node)) return false;
+  const declaration = context.declarationOf(node);
+  return !!declaration && ts.isParameter(declaration) && ts.isFunctionDeclaration(declaration.parent);
+}
+
+/** Whether a method call is one the subset admits, by what it is called on. */
+function methodCall(context, call) {
+  const { ts, is } = context;
+  const access = call.expression;
+  const name = access.name.text;
+  const receiver = access.expression;
+  const table = is.string(receiver) ? stringMethods : is.array(receiver) ? arrayMethods : is.named(receiver, "Map") ? mapMethods : is.named(receiver, "Set") ? setMethods : undefined;
+  if (!table) return `calls \`${name}\` on something that isn't a string, an array, a Map or a Set`;
+  if (!Object.hasOwn(table, name)) return `calls \`${name}\`, a method the subset doesn't admit on ${is.string(receiver) ? "a string" : is.array(receiver) ? "an array" : "a Map or Set"}`;
+  const [least, most] = table[name];
+  if (call.arguments.length < least || call.arguments.length > most) return `calls \`${name}\` with ${call.arguments.length} argument(s)`;
+  if (statementOnly.has(name) && !ts.isExpressionStatement(call.parent)) return `uses \`${name}\`'s change as a value, which lsc drops: make the call a statement of its own`;
+  if (statementOnly.has(name)) {
+    const target = unwrap(ts, receiver);
+    const declaration = ts.isIdentifier(target) ? context.declarationOf(target) : undefined;
+    const value = declaration && ts.isVariableDeclaration(declaration) && declaration.initializer && unwrap(ts, declaration.initializer);
+    const fresh = value && (ts.isArrayLiteralExpression(value) || ts.isNewExpression(value)) && context.outermostFunction(declaration) === context.outermostFunction(call);
+    // lsc writes pop as `if xs.size > 0 then xs.extract 0 (xs.size - 1) else xs`, JavaScript's pop on an array no other
+    // name reaches: a const, which nothing binds to another array after it is made.
+    if (fresh && name === "pop" && !(declaration.parent.flags & ts.NodeFlags.Const)) return `pops \`${receiver.getText(context.source)}\`, a let, which may hold another array by then: pop only a \`const\` the function binds to \`[]\``;
+    if (!fresh) return `changes \`${receiver.getText(context.source)}\` with \`${name}\`, which isn't an array, Map or Set the function makes itself: lsc's Lean changes a copy, so every other name for it keeps the old value. Change only a \`const\` or \`let\` the function binds to \`[]\`, \`new Map()\` or \`new Set()\``;
+  }
+  if (name === "slice") for (const bound of call.arguments) if (!inRange(context, bound, undefined)) return `slices at \`${bound.getText(context.source)}\`, which nothing shows is at least 0: lsc's Lean counts a negative bound as 0, and JavaScript counts it back from the end. Guard it, or compute a bound that can't be negative`;
+  if (name === "includes" || name === "indexOf") for (const argument of call.arguments) if (!is.primitive(argument)) return `looks for \`${argument.getText(context.source)}\`, which isn't a number, string or boolean`;
+  // lsc's Lean compares a Map's keys and a Set's elements by value, and JavaScript by reference past the primitives.
+  if (table === mapMethods || table === setMethods) if (call.arguments[0] && !is.primitive(call.arguments[0])) return `keys a Map or Set by \`${call.arguments[0].getText(context.source)}\`, which isn't a number, string or boolean: lsc's Lean compares it by value, and JavaScript by reference`;
+  return { walk: [receiver, ...call.arguments] };
+}
+
+// ── Clauses: the `//@` lines lsc reads, from its own typed IR ──────────────────────────────────────────────────────
+//
+// lsc parses a clause itself, so the clauses are read from what it parsed: `lsc info --typed --bodies`, its typed IR,
+// with lsc's own types. A clause is a Lean Prop, so a read lsc translates unfaithfully changes what the clause says, not
+// what the code computes: `xs[0] === ""` holds in Lean for an empty array, and a length minus a number stops at 0. The
+// clause entries of faithful-subset.json constrain those reads; a clause is guarded by what comes before a read in it
+// (the left of `==>` or `&&`, a quantifier's bound), by the function's requires, and by the other clauses of its group
+// (the ensures together, a loop's invariants together), which the proof holds all at once. `decreases` is a measure,
+// read only while the loop runs, and isn't checked.
+
+/** An IR expression as `term + constant`, or nothing. */
+function irLinear(e) {
+  if (!e) return undefined;
+  if (e.kind === "num") return { term: "0", constant: e.value };
+  if (e.kind === "var") return { term: `v:${e.name}`, constant: 0 };
+  if (e.kind === "unop" && e.op === "-" && e.expr.kind === "num") return { term: "0", constant: -e.expr.value };
+  // Only a string's or an array's length is one, never negative: a record's field named length is a number like any other.
+  if (e.kind === "field" && e.field === "length" && ["array", "string"].includes(e.obj.ty?.kind) && irPath(e.obj) !== undefined) return { term: `len:${irPath(e.obj)}`, constant: 0 };
+  if (e.kind === "binop" && (e.op === "+" || e.op === "-")) {
+    const left = irLinear(e.left);
+    const right = irLinear(e.right);
+    if (!left || !right) return undefined;
+    const sign = e.op === "+" ? 1 : -1;
+    if (right.term === "0") return { term: left.term, constant: left.constant + sign * right.constant };
+    if (left.term === "0" && sign === 1) return { term: right.term, constant: left.constant + right.constant };
+  }
+  return undefined;
+}
+
+/** A name or a chain of field reads from one, as text. */
+function irPath(e) {
+  if (e.kind === "var") return e.name;
+  if (e.kind === "field") {
+    const base = irPath(e.obj);
+    return base === undefined ? undefined : `${base}.${e.field}`;
+  }
+  return undefined;
+}
+
+/** The facts an IR condition gives when it is `truth`. */
+function irFacts(e, truth) {
+  if (!e) return [];
+  if (e.kind === "unop" && e.op === "!") return irFacts(e.expr, !truth);
+  if (e.kind !== "binop") return [];
+  if (e.op === "&&") return truth ? [...irFacts(e.left, true), ...irFacts(e.right, true)] : [];
+  if (e.op === "||") return truth ? [] : [...irFacts(e.left, false), ...irFacts(e.right, false)];
+  if (!["<", "<=", ">", ">=", "===", "!=="].includes(e.op)) return [];
+  for (const [side, other] of [[e.left, e.right], [e.right, e.left]]) {
+    if (other.kind === "str" && other.value === "" && side.ty?.kind === "string" && irPath(side) !== undefined && (e.op === "===" || e.op === "!==")) {
+      return comparisonFacts({ term: `len:${irPath(side)}`, constant: 0 }, { term: "0", constant: 0 }, e.op, truth);
+    }
+  }
+  const left = irLinear(e.left);
+  const right = irLinear(e.right);
+  return left && right ? comparisonFacts(left, right, e.op, truth) : [];
+}
+
+/** A short TypeScript-like text for an IR expression, for a message. */
+function irText(e) {
+  switch (e?.kind) {
+    case "var": return e.name;
+    case "num": return String(e.value);
+    case "str": return JSON.stringify(e.value);
+    case "bool": return String(e.value);
+    case "field": return `${irText(e.obj)}.${e.field}`;
+    case "index": return `${irText(e.obj)}[${irText(e.idx)}]`;
+    case "binop": return `${irText(e.left)} ${e.op} ${irText(e.right)}`;
+    case "unop": return `${e.op}${irText(e.expr)}`;
+    default: return "…";
+  }
+}
+
+const irDefault = e => (e.kind === "num" && e.value === 0) || (e.kind === "str" && e.value === "") || (e.kind === "bool" && e.value === false);
+
+/** The rules for clause entries: each gets an IR node, its parent and the facts at it, and returns why it refuses, or nothing. */
+const clauseRules = {
+  "clause-element-read": (e, parent, bound) => {
+    if (e.kind !== "index") return false;
+    if (e.obj.ty?.kind === "string") return "reads a character of a string with [], which a clause reads as Lean's: use .slice(i, i + 1)";
+    if (e.obj.ty?.kind !== "array") return false;
+    const index = irLinear(e.idx);
+    const path = irPath(e.obj);
+    // An index lsc types as a natural number is never negative; any other must be shown not to be, since Lean reads a
+    // negative index as element 0.
+    const nonNegative = e.idx.ty?.kind === "nat" || (index !== undefined && bound("0", index.term) <= index.constant);
+    if (nonNegative && index && path !== undefined && bound(index.term, `len:${path}`) <= -1 - index.constant) return undefined;
+    if (nonNegative && parent?.kind === "unop" && parent.op === "!" && e.ty?.kind === "bool") return undefined;
+    // Only for an element that is a number, a string or a boolean itself: Lean's default of a string-literal union is its
+    // first member, which a literal doesn't tell apart.
+    if (nonNegative && parent?.kind === "binop" && (parent.op === "===" || parent.op === "!==") && ["int", "nat", "string", "bool"].includes(e.ty?.kind)) {
+      const other = parent.left === e ? parent.right : parent.left;
+      if (["num", "str", "bool"].includes(other.kind) && !irDefault(other)) return undefined;
+    }
+    return "reads an element where nothing before it in the clause, the requires or the clause's group shows the index is in range: Lean reads an out-of-range element as the type's default (0, \"\" or false), which JavaScript never does. Put `i < xs.length ==>` (or `&&`) before the read";
+  },
+  "clause-subtraction": (e, parent, bound, intTrees) => {
+    if (e.kind !== "binop" || e.op !== "-" || !["nat", "int"].includes(e.ty?.kind ?? e.left.ty?.kind)) return false;
+    // Lean elaborates the arithmetic around a subtraction as one: it is an integer one when a leaf is surely an integer.
+    if (intTrees.get(e) === true) return undefined;
+    const form = irLinear(e);
+    if (form && bound("0", form.term) <= form.constant) return undefined;
+    const left = irLinear(e.left);
+    const right = irLinear(e.right);
+    if (left && right && right.term !== "0" && left.term !== "0" && bound(right.term, left.term) <= left.constant - right.constant) return undefined;
+    return "subtracts natural numbers where nothing before it in the clause shows the result is at least 0: Lean's stops at 0, JavaScript's goes below it. Compare instead (`a < b + 1` for `a - b < 1`), or put the bound before it";
+  },
+};
+
+/** The kinds of lsc's IR statements that are loops, each carrying its `//@ invariant` clauses. */
+const loopKinds = new Set(["while", "forof"]);
+
+/**
+ * Every statement of an IR body, nested ones included, in order: a loop's body, an if's branches, a switch's cases and
+ * default, and the arms of a match lsc makes when it narrows an optional (someBody, noneBody) or a union (its cases and
+ * fallthrough).
+ */
+function statementsOf(stmts) {
+  const found = [];
+  for (const stmt of Array.isArray(stmts) ? stmts : []) {
+    if (!stmt || typeof stmt !== "object") continue;
+    found.push(stmt);
+    for (const inner of [stmt.body, stmt.then, stmt.else, stmt.defaultBody, stmt.someBody, stmt.noneBody, stmt.fallthrough, ...(Array.isArray(stmt.cases) ? stmt.cases : []).map(c => c?.body)]) found.push(...statementsOf(inner));
+  }
+  return found;
+}
+
+/**
+ * How many clauses lsc's typed IR makes of a `//@` clause's text: one per conjunct of a `&&` chain at its top, each
+ * conjunct counted the same way inside its parentheses, as lsc flattens `a && (b && c)` to three; and one when anything
+ * else (`||`, `==>`, `<==>`, `?:`) is at its top. Text in quotes is no part of the structure.
+ */
+export function conjunctCount(text) {
+  // Each position's depth in parentheses and brackets, outside quotes; undefined inside a quote.
+  const scan = clause => {
+    const depths = [];
+    let depth = 0;
+    let quote;
+    for (let at = 0; at < clause.length; at++) {
+      const char = clause[at];
+      if (quote) {
+        depths.push(undefined);
+        if (char === "\\") { depths.push(undefined); at++; }
+        else if (char === quote) quote = undefined;
+        continue;
+      }
+      if (char === "\"" || char === "'" || char === "`") { quote = char; depths.push(undefined); continue; }
+      if ("([{".includes(char)) depth++;
+      depths.push(depth);
+      if (")]}".includes(char)) depth--;
+    }
+    return depths;
+  };
+  let clause = text.trim();
+  // Parentheses around the whole: the `(` at 0 closes at the end.
+  for (;;) {
+    if (!clause.startsWith("(")) break;
+    const depths = scan(clause);
+    const closes = depths.findIndex((depth, at) => at > 0 && depth === 1 && clause[at] === ")");
+    if (closes !== clause.length - 1) break;
+    clause = clause.slice(1, -1).trim();
+  }
+  const depths = scan(clause);
+  const top = at => depths[at] === 0;
+  const parts = [];
+  let from = 0;
+  for (let at = 0; at < clause.length; at++) {
+    if (!top(at)) continue;
+    if (clause.startsWith("&&", at)) { parts.push(clause.slice(from, at)); from = at + 2; at++; }
+    else if (clause.startsWith("||", at) || clause.startsWith("==>", at) || clause[at] === "?") return 1;
+  }
+  parts.push(clause.slice(from));
+  return parts.length === 1 ? 1 : parts.reduce((sum, part) => sum + conjunctCount(part), 0);
+}
+
+/**
+ * Why lsc's typed IR doesn't hold every clause `extracted` (lsc extract's functions, its own account of what it read)
+ * says each function has, so that a clause it leaves out would go unchecked: a function missing, or a different number
+ * of requires, ensures, invariants of each loop, or asserts. Nothing when they agree.
+ */
+export function clauseEvidenceProblems(info, extracted) {
+  const typed = new Map((Array.isArray(info?.functions) ? info.functions : []).map(fn => [fn?.name, fn]));
+  const problems = [];
+  const differ = (fn, what, read, has) => problems.push({ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc extract reads ${read} ${what} in \`${fn}\`, and lsc's typed IR holds ${has}` });
+  const count = texts => (Array.isArray(texts) ? texts : []).reduce((sum, text) => sum + (typeof text === "string" ? conjunctCount(text) : 1), 0);
+  for (const fn of Array.isArray(extracted) ? extracted : []) {
+    const ir = typed.get(fn?.name);
+    if (!ir) { problems.push({ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc's typed IR leaves out \`${fn?.name}\`, which lsc extract reads` }); continue; }
+    for (const kind of ["requires", "ensures"]) {
+      const read = count(fn[kind]);
+      const has = Array.isArray(ir[kind]) ? ir[kind].length : 0;
+      if (read !== has) differ(fn.name, `${kind} clause(s)`, read, has);
+    }
+    const loops = statements => statementsOf(statements).filter(stmt => loopKinds.has(stmt.kind));
+    const [readLoops, typedLoops] = [loops(fn.body), loops(ir.body)];
+    const read = readLoops.map(loop => count(loop.invariants));
+    const has = typedLoops.map(loop => Array.isArray(loop.invariants) ? loop.invariants.length : 0);
+    if (read.join(",") !== has.join(",")) differ(fn.name, "invariant(s), loop by loop", `[${read.join(", ")}]`, `[${has.join(", ")}]`);
+    const asserts = statements => statementsOf(statements).filter(stmt => stmt.kind === "assert").length;
+    if (asserts(fn.body) !== asserts(ir.body)) differ(fn.name, "assert(s)", asserts(fn.body), asserts(ir.body));
+  }
+  return problems;
+}
+
+/**
+ * The problems in the clauses of `info`, lsc's typed IR of a file (`lsc info --typed --bodies`, parsed), under the
+ * clause entries of `subset`: each with its function, the clause's kind and number among that function's clauses of
+ * its kind, the entry, and why. `pin` must be the lsc the subset was checked at, as for faithfulProblems.
+ */
+export function clauseProblems(info, subset, pin) {
+  const pinned = pinProblem(subset, pin);
+  if (pinned) return [pinned];
+  const entries = subset.entries.filter(entry => entry.clause);
+  for (const entry of entries) if (!(entry.id in clauseRules)) throw new Error(`faithful-subset.json names ${entry.id}, which faithful.mjs has no clause rule for`);
+  // An IR with no function list, or a function with no clause lists or body, is one pdd-kit can't read: it refuses it.
+  if (!info || typeof info !== "object" || !Array.isArray(info.functions)) return [{ construct: "lsc info", detail: "can't have its //@ clauses checked: lsc's typed IR lists no functions" }];
+  for (const fn of info.functions) {
+    if (!fn || !Array.isArray(fn.requires) || !Array.isArray(fn.ensures) || !Array.isArray(fn.body)) return [{ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc's typed IR gives ${typeof fn?.name === "string" ? `\`${fn.name}\`` : "a function"} no requires, ensures or body list` }];
+    for (const stmt of statementsOf(fn.body)) {
+      if (loopKinds.has(stmt.kind) && !Array.isArray(stmt.invariants)) return [{ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc's typed IR gives a loop of \`${fn.name}\` no invariant list` }];
+      if (stmt.kind === "assert" && (!stmt.expr || typeof stmt.expr !== "object")) return [{ construct: "lsc info", detail: `can't have its //@ clauses checked: lsc's typed IR gives an assert of \`${fn.name}\` no clause` }];
+    }
+  }
+  const problems = [];
+  /** The problems in one clause, given the facts that hold around it. */
+  let intTrees = new WeakMap();
+  const inClause = (clause, facts) => {
+    const found = [];
+    walkClause(clause, undefined, facts, (e, parent, at) => {
+      for (const entry of entries) {
+        const verdict = clauseRules[entry.id](e, parent, (a, b) => {
+          const terms = [...new Set([a, b])].filter(term => term !== "0");
+          const lengths = [...new Set([...at.flatMap(fact => [fact.a, fact.b]), ...terms])].filter(term => term.startsWith("len:")).map(term => ({ a: "0", b: term, c: 0 }));
+          return close([...at, ...lengths], terms)(a, b);
+        }, intTrees);
+        if (verdict !== false && verdict !== undefined) found.push({ construct: entry.id, read: irText(e), detail: `\`${irText(e)}\` ${verdict}` });
+      }
+    });
+    return found;
+  };
+  /**
+   * The clauses of a group the subset admits, and the problems of the rest. A clause may lean on another of its group
+   * only once that one is admitted without leaning on it: in rounds, each admitting what the facts of the earlier ones
+   * show, so no two clauses vouch for each other.
+   */
+  const settle = (group, facts) => {
+    const admitted = new Set();
+    for (let more = true; more;) {
+      more = false;
+      const known = [...facts, ...[...admitted].flatMap(clause => irFacts(clause, true))];
+      for (const clause of group) if (!admitted.has(clause) && inClause(clause, known).length === 0) { admitted.add(clause); more = true; }
+    }
+    const known = [...facts, ...[...admitted].flatMap(clause => irFacts(clause, true))];
+    return { admitted, refused: group.map((clause, index) => admitted.has(clause) ? [] : inClause(clause, known).map(problem => ({ ...problem, index: index + 1 }))) };
+  };
+  for (const fn of info.functions ?? []) {
+    intTrees = integerTrees(fn);
+    const base = [];
+    for (const param of fn.params ?? []) if (param.ty?.kind === "nat") base.push({ a: "0", b: `v:${param.name}`, c: 0 });
+    if (fn.returnTy?.kind === "nat") base.push({ a: "0", b: "v:\\result", c: 0 });
+    const record = (kind, refused) => { for (const list of refused) for (const problem of list) problems.push({ function: fn.name, clause: kind, ...problem }); };
+    const requires = settle(fn.requires ?? [], base);
+    record("requires", requires.refused);
+    // The other clauses lean only on the requires the subset admits.
+    const assumed = [...base, ...[...requires.admitted].flatMap(clause => irFacts(clause, true))];
+    record("ensures", settle(fn.ensures ?? [], assumed).refused);
+    for (const stmt of statementsOf(fn.body)) {
+      if (loopKinds.has(stmt.kind)) record("invariant", settle(stmt.invariants, assumed).refused);
+      if (stmt.kind === "assert") record("assert", settle([stmt.expr], assumed).refused);
+    }
+  }
+  return problems;
+}
+
+const arithmeticOps = new Set(["+", "-", "*", "/", "%"]);
+const comparisonOps = new Set(["<", "<=", ">", ">=", "===", "!=="]);
+
+/**
+ * For each subtraction in `fn`'s clauses, whether Lean computes it on integers: whether the arithmetic and comparisons
+ * around it, which Lean elaborates as one, have a leaf that is surely an integer in lsc's Lean. Such a leaf is one of
+ * `fn`'s parameters typed int, `\result` typed int, a quantifier's name bound as an int, a `let mut` typed int (lsc writes
+ * its type), a field of int type, an element of an int parameter array, a call that gives an int, or a `const` whose value
+ * has such a leaf. A `const` lsc writes with no type, as `let n := s.length`, takes its value's: a natural number from a
+ * length or a literal, whatever lsc's IR types it as.
+ */
+function integerTrees(fn) {
+  const lets = new Map();
+  for (const stmt of statementsOf(fn.body)) if (stmt.kind === "let") lets.set(stmt.name, [...lets.get(stmt.name) ?? [], stmt]);
+  const params = new Map((fn.params ?? []).map(param => [param.name, param.ty?.kind]));
+  const intVar = (name, bound, depth) => {
+    if (bound.has(name)) return bound.get(name) === "int";
+    if (name === "\\result") return fn.returnTy?.kind === "int";
+    if (params.has(name)) return params.get(name) === "int";
+    const declared = lets.get(name) ?? [];
+    return declared.length > 0 && declared.every(stmt => stmt.mutable ? stmt.ty?.kind === "int" : depth < 8 && intLeaf(stmt.init, bound, depth + 1));
+  };
+  const intLeaf = (e, bound, depth) => {
+    if (!e || typeof e !== "object") return false;
+    switch (e.kind) {
+      case "binop": return (arithmeticOps.has(e.op) || comparisonOps.has(e.op)) && (intLeaf(e.left, bound, depth) || intLeaf(e.right, bound, depth));
+      case "unop": return e.op === "-" && intLeaf(e.expr, bound, depth);
+      case "conditional": return intLeaf(e.then, bound, depth) && intLeaf(e.else, bound, depth);
+      case "var": return intVar(e.name, bound, depth);
+      case "field": return e.field !== "length" && e.ty?.kind === "int";
+      // An element of an array whose type lsc writes: a parameter's, a field's (a structure's fields carry their types), or
+      // a `let mut`'s. A `const`'s array literal carries none, and Lean may hold its elements as natural numbers.
+      case "index": return e.ty?.kind === "int" && (e.obj.kind === "field" || (e.obj.kind === "var" && (params.get(e.obj.name) === "array" || (lets.get(e.obj.name) ?? []).some(stmt => stmt.mutable && stmt.ty?.kind === "array") && (lets.get(e.obj.name) ?? []).every(stmt => stmt.mutable))));
+      case "call": return e.ty?.kind === "int";
+      default: return false;
+    }
+  };
+  const trees = new WeakMap();
+  /** Marks each subtraction of the arithmetic tree rooted at `root` with whether the tree has an integer leaf. */
+  const mark = (root, bound) => {
+    const isInt = intLeaf(root, bound, 0);
+    const down = e => {
+      if (e?.kind === "binop" && (arithmeticOps.has(e.op) || comparisonOps.has(e.op))) {
+        if (e.op === "-") trees.set(e, isInt);
+        down(e.left);
+        down(e.right);
+      } else if (e?.kind === "unop" && e.op === "-") down(e.expr);
+      else if (e?.kind === "conditional") { down(e.then); down(e.else); }
+    };
+    down(root);
+  };
+  /** Finds each arithmetic tree's root in a clause, with the quantifier names bound around it. */
+  const visit = (e, bound, inTree) => {
+    if (!e || typeof e !== "object") return;
+    const arithmetic = e.kind === "binop" && (arithmeticOps.has(e.op) || comparisonOps.has(e.op));
+    if (arithmetic && !inTree) mark(e, bound);
+    if (e.kind === "forall" || e.kind === "exists") { visit(e.body, new Map([...bound, [e.var, e.varTy?.kind]]), false); return; }
+    for (const [key, value] of Object.entries(e)) {
+      if (key === "ty" || key === "varTy") continue;
+      const children = Array.isArray(value) ? value : [value];
+      for (const child of children) if (child && typeof child === "object" && typeof child.kind === "string") visit(child, bound, arithmetic || (inTree && (child.kind === "unop" || child.kind === "conditional")));
+    }
+  };
+  const clauses = [...fn.requires ?? [], ...fn.ensures ?? []];
+  for (const stmt of statementsOf(fn.body)) {
+    if (loopKinds.has(stmt.kind)) clauses.push(...stmt.invariants ?? []);
+    if (stmt.kind === "assert") clauses.push(stmt.expr);
+  }
+  for (const clause of clauses) visit(clause, new Map(), false);
+  return trees;
+}
+
+/** Walks a clause, giving each node its parent and the facts that hold at it. */
+function walkClause(e, parent, facts, visit) {
+  if (!e || typeof e !== "object") return;
+  visit(e, parent, facts);
+  const down = (child, more = []) => walkClause(child, e, more.length ? [...facts, ...more] : facts, visit);
+  switch (e.kind) {
+    case "binop":
+      if (e.op === "==>" || e.op === "&&") { down(e.left); down(e.right, irFacts(e.left, true)); return; }
+      if (e.op === "||") { down(e.left); down(e.right, irFacts(e.left, false)); return; }
+      down(e.left); down(e.right); return;
+    case "conditional": down(e.cond); down(e.then, irFacts(e.cond, true)); down(e.else, irFacts(e.cond, false)); return;
+    case "forall": case "exists": {
+      // The bound name is a new one: no fact about an outer binding of that name holds of it.
+      const outer = facts.filter(fact => rootOf(fact.a) !== e.var && rootOf(fact.b) !== e.var);
+      walkClause(e.body, e, [...outer, ...e.varTy?.kind === "nat" ? [{ a: "0", b: `v:${e.var}`, c: 0 }] : []], visit);
+      return;
+    }
+    default:
+      for (const [key, value] of Object.entries(e)) {
+        if (key === "ty" || key === "varTy") continue;
+        if (Array.isArray(value)) for (const item of value) down(item);
+        else if (value && typeof value === "object" && typeof value.kind === "string") down(value);
+      }
+  }
+}
