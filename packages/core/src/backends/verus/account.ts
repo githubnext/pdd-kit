@@ -2021,10 +2021,10 @@ async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackag
 
 /**
  * The proof-oriented tests the sources mark, each a function whose doc comment opens `/// pdd_spot`: the file, the
- * function's name and the line its doc comment is on; or, for a mark with no function after it, the line refusing it.
+ * function's name and the line its doc comment is on; or, for a mark with no function after it, that line, `refused`.
  */
-export function spotsIn(source: Source): ({ file: string; name: string; line: number; at: { line: number; column: number } } | { refused: string })[] {
-  const spots: ({ file: string; name: string; line: number; at: { line: number; column: number } } | { refused: string })[] = [];
+export function spotsIn(source: Source): ({ file: string; name: string; line: number; at: { line: number; column: number } } | { refused: number })[] {
+  const spots: ({ file: string; name: string; line: number; at: { line: number; column: number } } | { refused: number })[] = [];
   // The code with each attribute blanked, nested brackets and all: only attributes, other comments and a function's
   // qualifiers stand between the mark and its function.
   // In UTF-16 code units, as the attribute ranges and comment offsets count; only the column is counted in characters.
@@ -2035,7 +2035,7 @@ export function spotsIn(source: Source): ({ file: string; name: string; line: nu
     if (!/^\/\/\/\s*pdd_spot\b/.test(comment.text.trim())) continue;
     // A function's head as refutedItems reads one, its name any Unicode identifier, raw (`r#type`) or not.
     const fn = /^(\s*)(?:(pub(?:\s*\([^)]*\))?)\s+)?((?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?|exec|proof|spec|open|closed|default)\s+)*)fn\s+(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/u.exec(code.slice(comment.end));
-    if (fn === null) spots.push({ refused: `SPOT FORM  ${source.path}:${comment.line}  a /// pdd_spot doc line that no function follows, so no proof-oriented test is there for Verus to verify` });
+    if (fn === null) spots.push({ refused: comment.line });
     else {
       // Where its declaration starts, past its attributes, as Verus's log places a function: at its visibility; with none,
       // at its first Rust qualifier (const, async, unsafe, extern, default), or at `fn`, past Verus's own exec, proof,
@@ -2064,12 +2064,17 @@ function spotObligations(ledger: TrustLedger, sources: readonly Source[], show: 
   const keys = new Set<string>();
   for (const source of sources) {
     const spots = spotsIn(source);
-    if (spots.length) ledger.source(source.path);
+    // Each file by its path from the crate, with `/` between names on every system, as the account shows it.
+    const from = show(source.path);
+    if (spots.length) ledger.source(from);
     for (const spot of spots) {
-      if ("refused" in spot) { lines.push(ledger.refusal(spot.refused)); continue; }
+      if ("refused" in spot) {
+        lines.push(ledger.refusal(`SPOT FORM  ${from}:${spot.refused}  a /// pdd_spot doc line that no function follows, so no proof-oriented test is there for Verus to verify`));
+        continue;
+      }
       const key = spotKey(show(spot.file), spot.at.line, spot.at.column, spot.name);
       keys.add(key);
-      const unknown = ledger.obligation(source.path, "spot", key, `${show(spot.file)}:${spot.line}`);
+      const unknown = ledger.obligation(from, "spot", key, `${show(spot.file)}:${spot.line}`);
       if (unknown !== undefined) lines.push(unknown);
     }
   }
