@@ -251,17 +251,39 @@ export function evidenceNeeded(target: string, step: string): string {
 
 /**
  * What a backend's last run of a tool shows: "none" when no run is recorded (`found` false), "failed" when it exited
- * other than 0, "stale" when the project's files changed since (`sameFiles` false), and "" when it passed on the files
- * as they are.
+ * other than 0, "stale" when the project's files changed since (`sameFiles` false), "uncovered" when the passing runs'
+ * targets leave a file the plan proves unchecked (`covered` false), and "" when it passed on the files as they are.
  */
-export function receiptProblem(found: boolean, exitCode: number, sameFiles: boolean): string {
-  // A run shows a step only when it is recorded, exited 0 and ran on the files as they are now
-  //@ ensures \result === "" <==> (found && exitCode === 0 && sameFiles)
-  //@ ensures \result === (!found ? "none" : exitCode !== 0 ? "failed" : !sameFiles ? "stale" : "")
+export function receiptProblem(found: boolean, exitCode: number, sameFiles: boolean, covered: boolean): string {
+  // A run shows a step only when it is recorded, exited 0, ran on the files as they are now and checked every file the plan proves
+  //@ ensures \result === "" <==> (found && exitCode === 0 && sameFiles && covered)
+  //@ ensures \result === (!found ? "none" : exitCode !== 0 ? "failed" : !sameFiles ? "stale" : !covered ? "uncovered" : "")
   if (!found) return "none";
   if (exitCode !== 0) return "failed";
   if (!sameFiles) return "stale";
+  if (!covered) return "uncovered";
   return "";
+}
+
+/** The fingerprint of the project's files a receipt records: `worktree` for a run that exited 0, and "" for any other. */
+export function recordedWorktree(exitCode: number, worktree: string): string {
+  // A receipt records the files' fingerprint only for a run that passed, so a failed run's receipt matches no files
+  //@ ensures \result === (exitCode === 0 ? worktree : "")
+  if (exitCode === 0) return worktree;
+  return "";
+}
+
+/**
+ * Whether a gate's target covers `unit`, a file the plan proves, both as paths from the project's top with `/` between
+ * names: the target is that file, a folder holding it (`folder`, "" for the top), or a file whose path without its
+ * extension, `stem`, the unit's continues with a `.` in the same folder, as src/x.ts covers src/x.spec.lean.
+ */
+export function covers(target: string, folder: boolean, stem: string, unit: string): boolean {
+  // A target covers a file when it is the file, a folder holding it, or a file it shares its name with up to a dot in the same folder, as x.ts covers x.spec.lean
+  //@ ensures \result === (unit === target || (folder ? (target === "" || unit.slice(0, target.length + 1) === target + "/") : (stem !== "" && unit.slice(0, stem.length + 1) === stem + "." && unit.slice(stem.length + 1).indexOf("/") < 0)))
+  if (unit === target) return true;
+  if (folder) return target === "" || unit.slice(0, target.length + 1) === target + "/";
+  return stem !== "" && unit.slice(0, stem.length + 1) === stem + "." && unit.slice(stem.length + 1).indexOf("/") < 0;
 }
 
 // The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
@@ -469,19 +491,19 @@ export function spotEvidenceForSetupReady(): string {
 // pdd_spot: a run on files that changed since is stale.
 //@ ensures \result === "stale"
 export function spotReceiptStale(): string {
-  return receiptProblem(true, 0, false);
+  return receiptProblem(true, 0, false, true);
 }
 
 // pdd_spot: a run that exited 1 failed.
 //@ ensures \result === "failed"
 export function spotReceiptFailed(): string {
-  return receiptProblem(true, 1, true);
+  return receiptProblem(true, 1, true, true);
 }
 
 // pdd_spot: a passing run on the files as they are passes.
 //@ ensures \result === ""
 export function spotReceiptPasses(): string {
-  return receiptProblem(true, 0, true);
+  return receiptProblem(true, 0, true, true);
 }
 
 // pdd_spot: ship.ci is a step.
@@ -515,4 +537,64 @@ export function spotTriesTakeTheTry(): number {
 export function spotTriesResetOnResult(): number {
   const tries = triesAfter("failed", false, 0, 0, 7);
   return tries.attack;
+}
+
+// pdd_spot: a passing run that left a file the plan proves unchecked shows it uncovered.
+//@ ensures \result === "uncovered"
+export function spotReceiptUncovered(): string {
+  return receiptProblem(true, 0, true, false);
+}
+
+// pdd_spot: a failed run records no fingerprint.
+//@ ensures \result === ""
+export function spotFailedRunNoFingerprint(): string {
+  return recordedWorktree(1, "f00d");
+}
+
+// pdd_spot: a passing run records the files' fingerprint.
+//@ ensures \result === "f00d"
+export function spotPassingRunFingerprint(): string {
+  return recordedWorktree(0, "f00d");
+}
+
+// pdd_spot: a file covers itself.
+//@ ensures \result === true
+export function spotFileCoversItself(): boolean {
+  return covers("src/a.ts", false, "src/a", "src/a.ts");
+}
+
+// pdd_spot: a file covers its proof's files beside it.
+//@ ensures \result === true
+export function spotFileCoversItsSpec(): boolean {
+  return covers("src/a.ts", false, "src/a", "src/a.spec.lean");
+}
+
+// pdd_spot: a file doesn't cover another file.
+//@ ensures \result === false
+export function spotFileMissesOther(): boolean {
+  return covers("src/a.ts", false, "src/a", "src/ab.ts");
+}
+
+// pdd_spot: a file doesn't cover a file in a folder named like it.
+//@ ensures \result === false
+export function spotFileMissesFolderLikeIt(): boolean {
+  return covers("src/a.ts", false, "src/a", "src/a.d/b.ts");
+}
+
+// pdd_spot: a folder covers a file in it.
+//@ ensures \result === true
+export function spotFolderCoversFileIn(): boolean {
+  return covers("models/tla/Handshake", true, "", "models/tla/Handshake/HandshakeSpec.tla");
+}
+
+// pdd_spot: a folder doesn't cover a folder named like it.
+//@ ensures \result === false
+export function spotFolderMissesSibling(): boolean {
+  return covers("models/tla/Hand", true, "", "models/tla/Handshake/HandshakeSpec.tla");
+}
+
+// pdd_spot: the project's top covers every file.
+//@ ensures \result === true
+export function spotTopCoversAll(): boolean {
+  return covers("", true, "", "crates/a/src/lib.rs");
 }

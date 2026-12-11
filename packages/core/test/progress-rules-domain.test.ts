@@ -142,8 +142,27 @@ test("each step's evidence, and what a recorded run shows, are as evidence.ts de
     const earlier = target === "setup" ? (step === "setup.ready" ? "setup-ready" : "") : target !== "plan" ? "" : step === "plan.ready" ? "plan-ready" : step === "proved" ? "proved" : step === "ship.done" ? "shipped" : "";
     assert.equal(rules.evidenceNeeded(target, step), earlier, JSON.stringify([target, step]));
   }
-  for (const found of [false, true]) for (const exitCode of [0, 1, 2, -1, 255]) for (const sameFiles of [false, true]) {
+  // A run that covers what the plan proves reads as evidence.ts read it; one that doesn't is uncovered once it passes.
+  for (const found of [false, true]) for (const exitCode of [0, 1, 2, -1, 255]) for (const sameFiles of [false, true]) for (const covered of [true, false]) {
     const earlier = !found ? "none" : exitCode !== 0 ? "failed" : !sameFiles ? "stale" : "";
-    assert.equal(rules.receiptProblem(found, exitCode, sameFiles), earlier);
+    assert.equal(rules.receiptProblem(found, exitCode, sameFiles, covered), earlier === "" && !covered ? "uncovered" : earlier);
+  }
+});
+
+test("a receipt records the files' fingerprint only for a run that passed", () => {
+  for (const exitCode of [0, 1, 2, -1, 125, 255]) for (const worktree of ["", "f00d", "0".repeat(64)]) {
+    assert.equal(rules.recordedWorktree(exitCode, worktree), exitCode === 0 ? worktree : "", JSON.stringify([exitCode, worktree]));
+  }
+});
+
+test("a target covers a file the plan proves as the file itself, a folder holding it, or a file it shares a name with up to a dot", () => {
+  // The stem as receipts give it: the target's path without its last extension, "" for a name with none.
+  const stemOf = (path: string) => /^(.*\/)?([^/]+)\.[^./]+$/.exec(path)?.slice(1).join("") ?? "";
+  const paths = ["", "a.ts", "a.spec.lean", "a.test.ts", "ab.ts", "a", "a.d/b.ts", "src/a.ts", "src/a.spec.lean", "src/ab.ts", "src/a/b.ts", "src/a.d/b.ts", "src", "src/", "srcx/a.ts", "x/src/a.ts", ".a", "src/.a.ts", "é.ts", "é.spec.lean"];
+  for (const target of paths) for (const folder of [false, true]) for (const unit of paths.filter(path => path !== "")) {
+    const inFolder = folder && (target === "" || unit.startsWith(`${target}/`));
+    const stem = folder ? "" : stemOf(target);
+    const beside = !folder && stem !== "" && unit.startsWith(`${stem}.`) && !unit.slice(stem.length + 1).includes("/");
+    assert.equal(rules.covers(target, folder, stem, unit), unit === target || inFolder || beside, JSON.stringify([target, folder, unit]));
   }
 });

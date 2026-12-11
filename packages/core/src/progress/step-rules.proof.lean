@@ -87,6 +87,14 @@ prove_correct receiptProblem by
   velvet_vcgen [receiptProblem] with (expose_names; try finish)
   all_goals (unfold Pure.receiptProblem; split_ifs <;> simp_all)
 
+prove_correct recordedWorktree by
+  velvet_vcgen [recordedWorktree] with (expose_names; try finish)
+  all_goals (unfold Pure.recordedWorktree; split_ifs <;> simp_all)
+
+prove_correct covers by
+  velvet_vcgen [covers] with (expose_names; try finish)
+  all_goals (unfold Pure.covers; split_ifs <;> simp_all)
+
 prove_correct spotProvingBeforeApproval by
   velvet_vcgen [spotProvingBeforeApproval] with (expose_names; try finish)
   all_goals decide
@@ -249,4 +257,44 @@ prove_correct spotTriesTakeTheTry by
 
 prove_correct spotTriesResetOnResult by
   velvet_vcgen [spotTriesResetOnResult] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotReceiptUncovered by
+  velvet_vcgen [spotReceiptUncovered] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotFailedRunNoFingerprint by
+  velvet_vcgen [spotFailedRunNoFingerprint] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotPassingRunFingerprint by
+  velvet_vcgen [spotPassingRunFingerprint] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotFileCoversItself by
+  velvet_vcgen [spotFileCoversItself] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotFileCoversItsSpec by
+  velvet_vcgen [spotFileCoversItsSpec] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotFileMissesOther by
+  velvet_vcgen [spotFileMissesOther] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotFileMissesFolderLikeIt by
+  velvet_vcgen [spotFileMissesFolderLikeIt] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotFolderCoversFileIn by
+  velvet_vcgen [spotFolderCoversFileIn] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotFolderMissesSibling by
+  velvet_vcgen [spotFolderMissesSibling] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotTopCoversAll by
+  velvet_vcgen [spotTopCoversAll] with (expose_names; try finish)
   all_goals decide

@@ -15,21 +15,31 @@ import {
   spotEvidenceForApproved,
   spotEvidenceForProved,
   spotEvidenceForSetupReady,
+  spotFailedRunNoFingerprint,
+  spotFileCoversItsSpec,
+  spotFileCoversItself,
+  spotFileMissesFolderLikeIt,
+  spotFileMissesOther,
+  spotFolderCoversFileIn,
+  spotFolderMissesSibling,
   spotIsStep,
   spotMilestoneNotAStep,
   spotMilestoneResult,
   spotNotAStep,
+  spotPassingRunFingerprint,
   spotPlanningAnytime,
   spotProvingBeforeApproval,
   spotQuickClaim,
   spotReceiptFailed,
   spotReceiptPasses,
   spotReceiptStale,
+  spotReceiptUncovered,
   spotResultAfterProving,
   spotReviewCap,
   spotSetupClaimTry,
   spotShipAfterProved,
   spotShipBeforeProved,
+  spotTopCoversAll,
   spotTriesResetOnApproval,
   spotTriesResetOnResult,
   spotTriesTakeTheTry,
@@ -128,6 +138,27 @@ export function refuteBlockedFinishes(): boolean {
   return spotBlockedFinishesNothing();
 }
 
+// pdd_refute: failed_run_fingerprinted
+//@ skip
+//@ ensures \result === "f00d"
+export function refuteFailedRunFingerprinted(): string {
+  return spotFailedRunNoFingerprint();
+}
+
+// pdd_refute: other_file_covered
+//@ skip
+//@ ensures \result === true
+export function refuteOtherFileCovered(): boolean {
+  return spotFileMissesOther();
+}
+
+// pdd_refute: uncovered_run_passes
+//@ skip
+//@ ensures \result === ""
+export function refuteUncoveredRunPasses(): string {
+  return spotReceiptUncovered();
+}
+
 test("spotProvingBeforeApproval", () => assert.equal(spotProvingBeforeApproval(), "proving starts only after the person approves the plan: record approved once they say to prove it"));
 test("spotApprovalFromReady", () => assert.equal(spotApprovalFromReady(), ""));
 test("spotApprovalElsewhere", () => assert.equal(spotApprovalElsewhere(), "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove"));
@@ -169,3 +200,13 @@ test("spotWaitingOnTools", () => assert.equal(spotWaitingOnTools(), "tools"));
 test("spotWaitingOnNobody", () => assert.equal(spotWaitingOnNobody(), "nobody"));
 test("spotApprovalFinishes", () => assert.equal(spotApprovalFinishes(), true));
 test("spotBlockedFinishesNothing", () => assert.equal(spotBlockedFinishesNothing(), false));
+test("spotReceiptUncovered", () => assert.equal(spotReceiptUncovered(), "uncovered"));
+test("spotFailedRunNoFingerprint", () => assert.equal(spotFailedRunNoFingerprint(), ""));
+test("spotPassingRunFingerprint", () => assert.equal(spotPassingRunFingerprint(), "f00d"));
+test("spotFileCoversItself", () => assert.equal(spotFileCoversItself(), true));
+test("spotFileCoversItsSpec", () => assert.equal(spotFileCoversItsSpec(), true));
+test("spotFileMissesOther", () => assert.equal(spotFileMissesOther(), false));
+test("spotFileMissesFolderLikeIt", () => assert.equal(spotFileMissesFolderLikeIt(), false));
+test("spotFolderCoversFileIn", () => assert.equal(spotFolderCoversFileIn(), true));
+test("spotFolderMissesSibling", () => assert.equal(spotFolderMissesSibling(), false));
+test("spotTopCoversAll", () => assert.equal(spotTopCoversAll(), true));

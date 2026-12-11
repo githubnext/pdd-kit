@@ -3,6 +3,7 @@
   Do not edit — re-run `lsc gen` to regenerate.
 -/
 import «step-rules.types»
+import LemmaScript.JSString
 
 set_option velvet.semantics.termination "total"
 
@@ -113,11 +114,21 @@ method evidenceNeeded (target : String) (step : String) returns (res : String)
   do
     return Pure.evidenceNeeded target step
 
-method receiptProblem (found : Bool) (exitCode : Int) (sameFiles : Bool) returns (res : String)
-  ensures ensures_1: (res = "" ↔ found ∧ exitCode = 0 ∧ sameFiles : Prop)
-  ensures ensures_2: (res = (if ¬(found) then "none" else if exitCode ≠ 0 then "failed" else if ¬(sameFiles) then "stale" else "") : Prop)
+method receiptProblem (found : Bool) (exitCode : Int) (sameFiles : Bool) (covered : Bool) returns (res : String)
+  ensures ensures_1: (res = "" ↔ found ∧ exitCode = 0 ∧ sameFiles ∧ covered : Prop)
+  ensures ensures_2: (res = (if ¬(found) then "none" else if exitCode ≠ 0 then "failed" else if ¬(sameFiles) then "stale" else if ¬(covered) then "uncovered" else "") : Prop)
   do
-    return Pure.receiptProblem found exitCode sameFiles
+    return Pure.receiptProblem found exitCode sameFiles covered
+
+method recordedWorktree (exitCode : Int) (worktree : String) returns (res : String)
+  ensures ensures_1: (res = (if exitCode = 0 then worktree else "") : Prop)
+  do
+    return Pure.recordedWorktree exitCode worktree
+
+method covers (target : String) (folder : Bool) (stem : String) (unit : String) returns (res : Bool)
+  ensures ensures_1: (res = (unit = target ∨ (if folder then target = "" ∨ JSString.slice unit 0 (target.length + 1) = target ++ "/" else stem ≠ "" ∧ JSString.slice unit 0 (stem.length + 1) = stem ++ "." ∧ JSString.indexOf (JSString.slice unit (stem.length + 1) (unit.length : Int)) "/" < 0)) : Prop)
+  do
+    return Pure.covers target folder stem unit
 
 method spotProvingBeforeApproval  returns (res : String)
   ensures ensures_1: (res = "proving starts only after the person approves the plan: record approved once they say to prove it" : Prop)
@@ -323,3 +334,53 @@ method spotTriesResetOnResult  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
     return Pure.spotTriesResetOnResult
+
+method spotReceiptUncovered  returns (res : String)
+  ensures ensures_1: (res = "uncovered" : Prop)
+  do
+    return Pure.spotReceiptUncovered
+
+method spotFailedRunNoFingerprint  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    return Pure.spotFailedRunNoFingerprint
+
+method spotPassingRunFingerprint  returns (res : String)
+  ensures ensures_1: (res = "f00d" : Prop)
+  do
+    return Pure.spotPassingRunFingerprint
+
+method spotFileCoversItself  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotFileCoversItself
+
+method spotFileCoversItsSpec  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotFileCoversItsSpec
+
+method spotFileMissesOther  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotFileMissesOther
+
+method spotFileMissesFolderLikeIt  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotFileMissesFolderLikeIt
+
+method spotFolderCoversFileIn  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotFolderCoversFileIn
+
+method spotFolderMissesSibling  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotFolderMissesSibling
+
+method spotTopCoversAll  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotTopCoversAll

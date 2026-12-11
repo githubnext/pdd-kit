@@ -40,7 +40,7 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     const tool = proofToolOf(backend);
     const receipt = await readReceipt(root, backend, tool);
     const command = `pdd-kit tool ${backend} ${tool}`;
-    const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, receipt?.worktree === now);
+    const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, receipt?.worktree === now, true);
     if (problem === "none") return `no run of ${command} is recorded for this project: run it, and record proved once it passes`;
     if (problem === "failed") return `the last run of ${command} failed (exit ${receipt!.exitCode}): fix what it named and run it again`;
     if (problem === "stale") return `the project's files changed since ${command} last passed: run it again, and record proved once it passes`;
@@ -63,7 +63,7 @@ async function shippedRefusal(root: string, plan: PlanProgress | undefined): Pro
 async function setUpRefusal(root: string, backend: string): Promise<string | undefined> {
   const receipt = await readReceipt(root, backend, "ready");
   // A ready check is about the tools, not the project's files, so any files it ran on count.
-  const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, true);
+  const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, true, true);
   if (problem === "none") return `no ready check of ${backend} is recorded for this project: run pdd-kit tool ${backend} ready, and record setup.ready once it passes`;
   if (problem === "failed") return `${backend}'s last ready check failed (exit ${receipt!.exitCode}): run the install steps pdd-kit tool ${backend} knowledge prints, then pdd-kit tool ${backend} ready again`;
   return undefined;
