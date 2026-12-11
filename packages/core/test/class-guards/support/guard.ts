@@ -8,9 +8,11 @@
  * A rule finds hits in the shipped sources with ts-morph, whose type checker it may use. A hit fails unless the allowlist
  * holds it or, in a pull request's or merge group's run, the main it merges onto already had it (see `baseCommit`). So a
  * change can't add a hit, and a rule waiting to merge doesn't have to list each hit main gains meanwhile. Main's own runs
- * use the allowlist alone, so such a hit fails there until its class owner lists it with a reason or fixes it. A rule
- * that holds everywhere (`everywhere`) uses the allowlist alone in every run. An allowlist entry that allows more hits
- * than remain fails too, so the allowlist can only shrink.
+ * use the allowlist alone, so such a hit fails there until its class owner lists it with a reason or fixes it. A change
+ * to the guards themselves (`guardFiles`) runs them with the allowlist alone too, as main's runs will once it merges, so a
+ * new or changed guard can't merge with hits main's runs then fail on. A rule that holds everywhere (`everywhere`) uses
+ * the allowlist alone in every run. An allowlist entry that allows more hits than remain fails too, so the allowlist can
+ * only shrink.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -184,6 +186,33 @@ function baseCommit(): string | undefined {
   return named ? git("rev-parse", "--verify", "--quiet", `${named}^{commit}`)?.trim() || undefined : undefined;
 }
 
+/** The guards' folder, from the repository's root with `/`: the folder this file's `support` folder is in. */
+const guardsFolder = relative(repositoryRoot, dirname(dirname(fileURLToPath(import.meta.url)))).split(sep).join("/");
+
+/**
+ * Whether a change to `path`, from the repository's root with `/`, changes what a guard finds: a file in the guards'
+ * folder, as a guard, its allowlist or this helper, or one of the files they import by a relative path, transitively,
+ * such as a rule list in src. Then a guard's hits at the base are not the hits of the guard that runs.
+ */
+const guardFiles: (path: string) => boolean = (() => {
+  const files = new Set<string>();
+  const visit = (file: string): void => {
+    if (files.has(file) || !existsSync(file) || !statSync(file).isFile()) return;
+    files.add(file);
+    if (!/\.[cm]?[jt]s$/.test(file)) return;
+    for (const [, imported] of readFileSync(file, "utf8").matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) visit(resolve(dirname(file), imported!));
+  };
+  const walk = (folder: string): void => {
+    for (const entry of readdirSync(folder, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(join(folder, entry.name));
+      else visit(join(folder, entry.name));
+    }
+  };
+  walk(join(repositoryRoot, guardsFolder));
+  const named = new Set([...files].map(file => relative(repositoryRoot, file).split(sep).join("/")));
+  return path => named.has(path) || path.startsWith(`${guardsFolder}/`);
+})();
+
 /** Files whose change can change any file's types: TypeScript's settings, the package manifests and lockfile, declarations. */
 const typeInput = (path: string) => /(^|\/)(tsconfig[^/]*\.json|package\.json|package-lock\.json)$/.test(path) || /\.d\.[cm]?ts$/.test(path);
 
@@ -221,8 +250,10 @@ function changes(base: string): Changes {
     }
     for (const added of untracked.split("\0")) if (added) status.set(added, "A");
     const typing = [...status.keys()].find(typeInput);
-    const unshown = typing ? undefined : unshowable(base, [...status].filter(([, change]) => change !== "A").map(([path]) => path));
+    const guarding = [...status.keys()].find(guardFiles);
+    const unshown = typing || guarding ? undefined : unshowable(base, [...status].filter(([, change]) => change !== "A").map(([path]) => path));
     found = typing ? { refusal: `${typing} changed since ${base.slice(0, 12)}, so the code there can't be read with its own types` }
+      : guarding ? { refusal: `${guarding}, a class guard's own file, changed since ${base.slice(0, 12)}, so a hit the base had there isn't one this version of the guards allowed, and main's own runs, which use the allowlist alone, would fail on it` }
       : unshown ? { refusal: `git can't show ${unshown} as it stood at ${base.slice(0, 12)}` }
       : { status };
   }
