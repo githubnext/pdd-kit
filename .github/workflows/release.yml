@@ -15,15 +15,20 @@ on:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
       - "v[0-9]+.[0-9]+.[0-9]+-*"
+  # What the archives are built from, less the tests they leave out: a later pattern wins, so the release test and its
+  # stand-in come after the patterns that leave tests out.
   pull_request:
     paths:
+      - packages/natives/**
+      - packages/setup/**
+      - "!packages/*/test/**"
+      - "!packages/natives/kernel/tests/**"
+      - "!**/*.test.ts"
       - .github/workflows/release.yml
       - scripts/release-*.mjs
       - scripts/install.*
       - tests/release-install.test.ts
       - tests/support/gh-release-shim.mjs
-      - packages/natives/**
-      - packages/setup/**
       - package-lock.json
   workflow_dispatch:
 
@@ -152,6 +157,8 @@ jobs:
         with:
           node-version: 24
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
       # the Node it got is still below package.json's engines floor.
@@ -320,6 +327,8 @@ jobs:
         with:
           node-version: 24
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -457,6 +466,8 @@ jobs:
         with:
           node-version: 24
           check-latest: true
+          # No token, so the node-versions manifest lookup spends nothing of this repository's API budget.
+          token: ''
 
       # check-latest gets the newest release node-version names, not a runner's older cached one. This stops the job if
       # the Node it got is still below package.json's engines floor.
