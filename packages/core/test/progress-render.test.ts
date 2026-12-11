@@ -124,6 +124,12 @@ test("what waits on the person stands out: the line paints that phrase alone, an
   assert.ok(panel.some(row => row.includes("<attention>Waiting for you: approve the plan</attention>")), panel.join("\n"));
 });
 
+test("on an ASCII terminal the line's every middle dot becomes a dash, a note's in the now phrase too, painted or not", () => {
+  const note = applyClaim(planAt("refunds", "prove.attack"), { target: { kind: "plan", slug: "refunds" }, step: "blocked", note: "the spec · needs a decision" }, at);
+  assert.equal(progressLine(note, {}, undefined, { ascii: true }), "PDD refunds ##########-- [!] 81% - Blocked: the spec - needs a decision");
+  assert.equal(progressLine(note, {}, undefined, { ascii: true, paint: tags }), "PDD refunds ##########-- [!] 81% - <stopped>Blocked: the spec - needs a decision</stopped>");
+});
+
 test("the terminal decides the style: plain text off a terminal, no colour with NO_COLOR or TERM=dumb, ASCII off UTF-8", () => {
   const utf8 = { TERM: "xterm-256color", LANG: "en_US.UTF-8" };
   assert.deepEqual(terminalStyle(utf8, false), {});

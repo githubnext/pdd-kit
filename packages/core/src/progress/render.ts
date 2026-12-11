@@ -157,7 +157,7 @@ export function progressLine(record: ProgressRecord, titles: BackendTitles = {},
   // A line that fits whole paints what needs the person, and only that, so the eye finds it in the footer; a line cut
   // to fit stays plain, so no colour ends inside a cut word.
   const [before, after] = shape;
-  return `${plainDots(before, style)}${paintWith(style)(nowTone(plan.step), words.now)}${plainDots(after, style)}`;
+  return `${plainDots(before, style)}${paintWith(style)(nowTone(plan.step), plainDots(words.now, style))}${plainDots(after, style)}`;
 }
 
 /** How what is happening now is painted: as attention when it waits on the person, as stopped when the run stopped. */
