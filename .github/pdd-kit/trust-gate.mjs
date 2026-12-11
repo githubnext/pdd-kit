@@ -19934,16 +19934,110 @@ const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(
 return { toolsHome };
 })();
 
+// windows-acl.ts
+const module_readers_windows_acl = (() => {
+/**
+ * Readers of what Windows prints about this user and a folder's access list: `whoami /user /fo csv /nh`, and the lines
+ * the Verus account's PowerShell prints from .NET's own read of a folder's security descriptor, each account named by
+ * its full SID, never an alias or a name, so they read alike in every language. They import nothing, since the
+ * committed Verus gate carries them.
+ */
+/** A SID as Windows writes it in full: `S-1-` and its authority and parts. */
+const sidPattern = "S-1-[0-9]+(?:-[0-9]+)+";
+/** The SID `whoami /user /fo csv /nh` prints after the user's name, one line `"<domain>\<name>","<SID>"`. */
+function readWhoamiUser(output) {
+    const records = [];
+    const unread = [];
+    for (const line of output.split(/\r?\n/).map(entry => entry.trim()).filter(Boolean)) {
+        const user = new RegExp(`^"[^"]+","(${sidPattern})"$`).exec(line);
+        if (user)
+            records.push(user[1]);
+        else
+            unread.push(`"${line}" isn't a user's name and SID`);
+    }
+    return { records, unread };
+}
+/**
+ * The PowerShell that prints what readFolderAcl reads, for the folder `$env:PDD_KIT_ACL_FOLDER`: `owner <SID>`,
+ * `protected <True|False>`, then `rule <Allow|Deny> <inherited: True|False> <SID>` for each entry. It reads the
+ * descriptor with .NET's own types, so it loads no PowerShell module.
+ */
+const folderAclScript = [
+    "$ErrorActionPreference = 'Stop'",
+    "$sid = [System.Security.Principal.SecurityIdentifier]",
+    "$acl = ([System.IO.DirectoryInfo]::new($env:PDD_KIT_ACL_FOLDER)).GetAccessControl('Owner, Access')",
+    "'owner ' + $acl.GetOwner($sid).Value",
+    "'protected ' + $acl.AreAccessRulesProtected",
+    "foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) { 'rule ' + $rule.AccessControlType + ' ' + $rule.IsInherited + ' ' + $rule.IdentityReference.Value }",
+].join("; ");
+/** A folder's owner and access list as folderAclScript prints them; any line this can't read is in `unread`. */
+function readFolderAcl(output) {
+    let owner;
+    let shut;
+    const entries = [];
+    const unread = [];
+    for (const line of output.split(/\r?\n/).map(entry => entry.trim()).filter(Boolean)) {
+        const owned = new RegExp(`^owner (${sidPattern})$`).exec(line);
+        const guarded = /^protected (True|False)$/.exec(line);
+        const rule = new RegExp(`^rule (Allow|Deny) (True|False) (${sidPattern})$`).exec(line);
+        if (owned && owner === undefined)
+            owner = owned[1];
+        else if (guarded && shut === undefined)
+            shut = guarded[1] === "True";
+        else if (rule)
+            entries.push({ allows: rule[1] === "Allow", inherited: rule[2] === "True", sid: rule[3], text: line });
+        else
+            unread.push(`"${line}" isn't a folder's owner, its protection or an entry of its access list`);
+    }
+    if (owner === undefined)
+        unread.push("it names no owner");
+    if (shut === undefined)
+        unread.push("it doesn't say whether the access list inherits");
+    return owner === undefined || shut === undefined ? { records: [], unread } : { records: [{ owner, protected: shut, entries }], unread };
+}
+/** The SIDs that may own a folder that is this user's alone: the user, and, for an elevated run, Administrators and SYSTEM. */
+const owners = (sid) => [sid, "S-1-5-32-544", "S-1-5-18"];
+/**
+ * Why the folder whose access list folderAclScript printed as `output` isn't the user `sid`'s alone, or nothing when it
+ * is: it is owned by the user (or, for an elevated run, Administrators or SYSTEM), its access list doesn't inherit from
+ * the folder above it, and every entry is an allow for the user alone, none of them inherited. A list this can't read
+ * whole is never the user's alone.
+ */
+function ownerOnlyProblem(output, sid) {
+    const { records, unread } = readFolderAcl(output);
+    if (unread.length || records.length !== 1)
+        return `its access list can't be read: ${unread.join("; ")}`;
+    const { owner, protected: shut, entries } = records[0];
+    if (!owners(sid).includes(owner))
+        return `it is owned by ${owner}, not by you (${sid})`;
+    if (!shut)
+        return "its access list inherits from the folder above it";
+    if (entries.length === 0)
+        return "its access list grants no one access";
+    for (const entry of entries) {
+        if (!entry.allows)
+            return `its access list holds an entry of another kind than an allow: ${entry.text}`;
+        if (entry.inherited)
+            return `its access list holds an inherited entry: ${entry.text}`;
+        if (entry.sid !== sid)
+            return `its access list grants ${entry.sid} access: ${entry.text}`;
+    }
+    return undefined;
+}
+return { readWhoamiUser, folderAclScript, readFolderAcl, ownerOnlyProblem };
+})();
+
 // account.ts
 const module_backends_verus_account = (() => {
-const { spawn } = node_child_process;
+const { spawn, spawnSync } = node_child_process;
 const { createHash, randomBytes } = node_crypto;
 const { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync, writeFileSync } = node_fs;
 const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
 const { homedir, tmpdir } = node_os;
-const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } = node_path;
 const { shQuote } = module_shell_words;
 const { linkBelow } = module_backends_link_walk;
+const { folderAclScript, ownerOnlyProblem, readWhoamiUser } = module_readers_windows_acl;
 const { toolsHome } = module_backends_tools_home;
 const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
 const { pathFrom } = module_workflows_lib_repository_paths;
@@ -20090,8 +20184,8 @@ const accountTargetsMark = { name: ".pdd-kit-verus-targets", text: "PDD Kit's Ve
  * Why the folder `folder`, which `found` describes, can't be on the way to the account's builds, or nothing when it
  * can: it must be a folder itself, not a link (or a junction), and, where the system has owners and modes, with `own`
  * (a folder the account builds in) this user's and private to them (mode 0700); else this user's or the system's
- * (root's), and writable by no one else (its group only when that is this user's own group) unless it is sticky, as
- * /tmp is, where no one can move another's folder.
+ * (root's), and writable by no one else, its group included, unless it is sticky, as /tmp is, where no one can move
+ * another's folder.
  */
 function folderProblem(folder, found, own) {
     const fix = "remove it, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own for the account's builds";
@@ -20110,18 +20204,69 @@ function folderProblem(folder, found, own) {
     }
     if (found.uid !== uid && found.uid !== 0)
         return `ACCOUNT TARGET: ${folder}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
-    // Group write is this user's alone when the group is their own (as a user private group is); others' write needs the sticky bit.
-    const othersWrite = (mode & 0o002) !== 0 || ((mode & 0o020) !== 0 && found.gid !== process.getgid?.());
-    if (othersWrite && (mode & 0o1000) === 0)
-        return `ACCOUNT TARGET: ${folder}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: ${fix}`;
+    // A group can hold other users, so group write is others' write too; either needs the sticky bit.
+    if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0)
+        return `ACCOUNT TARGET: ${folder}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${folder}), or ${fix}`;
+    return undefined;
+}
+/**
+ * Runs Windows' own program `name`, in SystemRoot's System32, by its absolute path, with `args`. Its environment holds
+ * Windows' own folders and `env` alone, never the rest of the caller's: no PATH and no PSModulePath, so nothing the
+ * caller names is found or loaded.
+ */
+function windowsTool(name, args, env = {}) {
+    const { SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
+    const own = Object.entries({ SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP }).filter((entry) => entry[1] !== undefined);
+    const root = SystemRoot ?? "C:\\Windows";
+    return spawnSync(win32.join(root, "System32", name), [...args], { encoding: "utf8", windowsHide: true, env: { ...Object.fromEntries(own), LC_ALL: "C", ...env } });
+}
+/** This user's SID, as `whoami /user` says it, read once; undefined when it can't be read. */
+let userSid = null;
+function currentSid() {
+    if (userSid !== null)
+        return userSid;
+    const ran = windowsTool("whoami.exe", ["/user", "/fo", "csv", "/nh"]);
+    const read = ran.status === 0 ? readWhoamiUser(ran.stdout) : undefined;
+    userSid = read !== undefined && read.unread.length === 0 && read.records.length === 1 ? read.records[0] : undefined;
+    return userSid;
+}
+/** The folders, each by its path and file index, whose access list this process has found the user's alone. */
+const ownerOnly = new Set();
+/**
+ * On Windows, why the folder `folder` isn't this user's alone, or nothing when it is: its owner and access list, read
+ * through .NET in PowerShell (folderAclScript), must pass ownerOnlyProblem. A folder this run made (`made`) is given
+ * such a list first, `icacls /inheritance:r /grant:r *<SID>:(OI)(CI)F`, so what is made in it inherits it. A tool that
+ * doesn't answer, or an answer this can't read, is a refusal. A folder found the user's alone is looked at once a run,
+ * by its path and file index.
+ */
+function windowsOwnerOnlyProblem(folder, made) {
+    const seen = `${folder}\0${lstatSync(folder, { bigint: true, throwIfNoEntry: false })?.ino ?? ""}`;
+    if (ownerOnly.has(seen))
+        return undefined;
+    const fix = "the account builds only in a folder whose access list is yours alone; remove it, so the account makes it again";
+    const sid = currentSid();
+    if (sid === undefined)
+        return `ACCOUNT TARGET: pdd-kit can't read your SID with whoami, so it can't tell that ${folder} is yours alone, and the account, which cleans and removes there, doesn't run`;
+    if (made) {
+        const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`]);
+        if (set.status !== 0)
+            return `ACCOUNT TARGET: ${folder} can't be made yours alone with icacls: ${(set.stdout + set.stderr).trim().slice(0, 300)}`;
+    }
+    const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], { PDD_KIT_ACL_FOLDER: folder });
+    if (read.status !== 0)
+        return `ACCOUNT TARGET: PowerShell can't read ${folder}'s access list, so pdd-kit can't tell it is yours alone, and the account, which cleans and removes there, doesn't run`;
+    const problem = ownerOnlyProblem(read.stdout.trim(), sid);
+    if (problem !== undefined)
+        return `ACCOUNT TARGET: ${folder} isn't yours alone: ${problem}; ${fix}`;
+    ownerOnly.add(seen);
     return undefined;
 }
 /**
  * Why the account can't build in the folder `leaf`, or the folders it made on the way when it can. Every folder from
  * the file system's root down to `leaf` is looked at before anything below it is made: one that is missing is made,
  * one level at a time, private to this user (mode 0700), and each must pass folderProblem, `own` from the folder `own`
- * down. On Windows, where Node.js reads no owner or access list, only links and junctions are refused; the account's
- * removals check for that (see forgetBinary).
+ * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused, and each folder
+ * from `own` down must have an access list that is this user's alone (see windowsOwnerOnlyProblem).
  */
 function privateChain(leaf, own) {
     const chain = [];
@@ -20144,11 +20289,26 @@ function privateChain(leaf, own) {
             }
             found = lstatSync(folder, { throwIfNoEntry: false });
         }
-        const problem = folderProblem(folder, found, folder === own || folder.startsWith(`${own}${sep}`));
+        const mine = folder === own || folder.startsWith(`${own}${sep}`);
+        const problem = folderProblem(folder, found, mine) ?? (process.platform === "win32" && mine ? windowsOwnerOnlyProblem(folder, made.has(folder)) : undefined);
         if (problem !== undefined)
             return { problem };
     }
     return { made };
+}
+/**
+ * Where `path` really is: its nearest folder that exists, where it really is (see realPath), and the rest of `path` as
+ * written below it, so the folders the account looks at and makes are the real ones, and a link the person has on the way
+ * to their home, as macOS's /var is, isn't taken for one put there.
+ */
+function physical(path) {
+    const rest = [];
+    let at = resolve(path);
+    while (lstatSync(at, { throwIfNoEntry: false }) === undefined && dirname(at) !== at) {
+        rest.unshift(basename(at));
+        at = dirname(at);
+    }
+    return join(realPath(at), ...rest);
 }
 function accountTargetPlace(crate, _metadata) {
     const project = projectRootOf(crate);
@@ -20160,7 +20320,7 @@ function accountTargetPlace(crate, _metadata) {
     // checkout, every folder on its way this user's or the system's and writable by no one else, and the account's own
     // folder in it private to this user.
     if (process.env.CARGO_TARGET_DIR) {
-        const base = resolve(crate, process.env.CARGO_TARGET_DIR);
+        const base = physical(resolve(crate, process.env.CARGO_TARGET_DIR));
         const inside = insideCheckout(base, "CARGO_TARGET_DIR");
         if (inside !== undefined)
             return inside;
@@ -20173,11 +20333,11 @@ function accountTargetPlace(crate, _metadata) {
         }
         return insideCheckout(base, "CARGO_TARGET_DIR") ?? { target };
     }
-    const state = dirname(toolsHome());
+    const state = physical(dirname(toolsHome()));
     const inside = insideCheckout(state, "pdd-kit's state folder (the folder above PDD_KIT_TOOLS_HOME)");
     if (inside !== undefined)
         return inside;
-    const home = accountTargetsHome();
+    const home = join(state, "verus", "targets");
     const target = join(home, createHash("sha256").update(realPath(project)).digest("hex"));
     let marked = false;
     for (const folder of accountFolders(target)) {
@@ -21061,15 +21221,12 @@ async function trustedExterns(packageName, flags, run, metadata, root, names, ed
  * binary's file isn't enough where Cargo checks sources by their content.
  *
  * `target` is the account's own: in pdd-kit's per-user state, private to this user (see accountTarget), or in the
- * operator's CARGO_TARGET_DIR, never under a name the checkout controls. On Windows, where that can't be read, nothing
- * is removed, and the account says why. Below it, Cargo lays out plain folders, so a
+ * operator's CARGO_TARGET_DIR, never under a name the checkout controls; on Windows, a folder whose access list is
+ * yours alone. Below it, Cargo lays out plain folders, so a
  * link on the way to a fingerprint folder isn't Cargo's. Every fingerprint folder that names the binary is walked
  * before any is removed: when one is reached through a link, nothing is removed, and the problem says where it is.
  */
 async function forgetBinary(target, packageName, binary) {
-    // Node.js reads no owner or access list on Windows, so nothing there shows the target private, and nothing is removed.
-    if (process.platform === "win32")
-        return `the binary ${binary} can't be compiled again for its expansion: on Windows pdd-kit can't tell that the account's build folder ${target} is private to you, so it removes nothing from it`;
     const fingerprints = [];
     for (const profile of await readdir(target).catch(() => [])) {
         for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {

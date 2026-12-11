@@ -1831,7 +1831,10 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
     assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: pdd-kit's state folder .* is inside the checkout /);
     process.env.PDD_KIT_TOOLS_HOME = join(dir, "earlier", "tools");
     await mkdir(join(dir, "earlier", "verus", "targets"), { recursive: true, mode: 0o700 });
-    assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    if (process.platform === "win32") {
+        // Made here, it inherits its access list from the folder above, which isn't the user's alone: refused.
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*targets isn't yours alone: its access list inherits from the folder above it/);
+    } else assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
     assert.ok(!existsSync(join(dir, "earlier", "verus", "targets", ".pdd-kit-verus-targets")), "a folder pdd-kit didn't make isn't marked as its own");
     process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
     // CARGO_TARGET_DIR, which the operator sets, as a shared build cache does, still wins, one folder per checkout inside it.
@@ -1849,7 +1852,7 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
     assert.equal(accountTarget(crates[1]!, {}), join(dir, "outside-target", "pdd-kit-account", checkout), "one outside it is taken from the crate too");
 });
 
-test("forgetting a binary removes every Cargo fingerprint folder that names it, and only those", { skip: process.platform === "win32" && "on Windows pdd-kit can't tell the account's folder is private, so it removes nothing" }, async t => {
+test("forgetting a binary removes every Cargo fingerprint folder that names it, and only those", async t => {
   const target = temporary("pdd-kit-forget-");
   t.after(() => rm(target, { recursive: true, force: true }));
   const fingerprint = async (path: string, names: string[]) => {

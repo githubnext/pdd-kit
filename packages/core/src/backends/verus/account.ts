@@ -20,15 +20,16 @@
  * `P.exe` in the current folder and then on PATH, cmd the same with PATHEXT's extensions, and PowerShell `P.ps1` too:
  * so every `P.<extension>` any of them may add, in the crate's folder or anywhere on PATH, is one such file.
  */
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 
 import { shQuote } from "../../shell-words.ts";
 import { linkBelow } from "../link-walk.ts";
+import { folderAclScript, ownerOnlyProblem, readWhoamiUser } from "../../readers/windows-acl.ts";
 import { toolsHome } from "../tools-home.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
@@ -215,8 +216,8 @@ export const accountTargetsMark = { name: ".pdd-kit-verus-targets", text: "PDD K
  * Why the folder `folder`, which `found` describes, can't be on the way to the account's builds, or nothing when it
  * can: it must be a folder itself, not a link (or a junction), and, where the system has owners and modes, with `own`
  * (a folder the account builds in) this user's and private to them (mode 0700); else this user's or the system's
- * (root's), and writable by no one else (its group only when that is this user's own group) unless it is sticky, as
- * /tmp is, where no one can move another's folder.
+ * (root's), and writable by no one else, its group included, unless it is sticky, as /tmp is, where no one can move
+ * another's folder.
  */
 function folderProblem(folder: string, found: Stats | undefined, own: boolean): string | undefined {
   const fix = "remove it, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own for the account's builds";
@@ -230,9 +231,58 @@ function folderProblem(folder: string, found: Stats | undefined, own: boolean): 
     return undefined;
   }
   if (found.uid !== uid && found.uid !== 0) return `ACCOUNT TARGET: ${folder}, on the way to the account's builds, belongs to another user (uid ${found.uid}): ${fix}`;
-  // Group write is this user's alone when the group is their own (as a user private group is); others' write needs the sticky bit.
-  const othersWrite = (mode & 0o002) !== 0 || ((mode & 0o020) !== 0 && found.gid !== process.getgid?.());
-  if (othersWrite && (mode & 0o1000) === 0) return `ACCOUNT TARGET: ${folder}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: ${fix}`;
+  // A group can hold other users, so group write is others' write too; either needs the sticky bit.
+  if ((mode & 0o022) !== 0 && (mode & 0o1000) === 0) return `ACCOUNT TARGET: ${folder}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${folder}), or ${fix}`;
+  return undefined;
+}
+
+/**
+ * Runs Windows' own program `name`, in SystemRoot's System32, by its absolute path, with `args`. Its environment holds
+ * Windows' own folders and `env` alone, never the rest of the caller's: no PATH and no PSModulePath, so nothing the
+ * caller names is found or loaded.
+ */
+function windowsTool(name: string, args: readonly string[], env: Readonly<Record<string, string>> = {}) {
+  const { SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
+  const own = Object.entries({ SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP }).filter((entry): entry is [string, string] => entry[1] !== undefined);
+  const root = SystemRoot ?? "C:\\Windows";
+  return spawnSync(win32.join(root, "System32", name), [...args], { encoding: "utf8", windowsHide: true, env: { ...Object.fromEntries(own), LC_ALL: "C", ...env } });
+}
+
+/** This user's SID, as `whoami /user` says it, read once; undefined when it can't be read. */
+let userSid: string | undefined | null = null;
+function currentSid(): string | undefined {
+  if (userSid !== null) return userSid;
+  const ran = windowsTool("whoami.exe", ["/user", "/fo", "csv", "/nh"]);
+  const read = ran.status === 0 ? readWhoamiUser(ran.stdout) : undefined;
+  userSid = read !== undefined && read.unread.length === 0 && read.records.length === 1 ? read.records[0] : undefined;
+  return userSid;
+}
+
+/** The folders, each by its path and file index, whose access list this process has found the user's alone. */
+const ownerOnly = new Set<string>();
+
+/**
+ * On Windows, why the folder `folder` isn't this user's alone, or nothing when it is: its owner and access list, read
+ * through .NET in PowerShell (folderAclScript), must pass ownerOnlyProblem. A folder this run made (`made`) is given
+ * such a list first, `icacls /inheritance:r /grant:r *<SID>:(OI)(CI)F`, so what is made in it inherits it. A tool that
+ * doesn't answer, or an answer this can't read, is a refusal. A folder found the user's alone is looked at once a run,
+ * by its path and file index.
+ */
+function windowsOwnerOnlyProblem(folder: string, made: boolean): string | undefined {
+  const seen = `${folder}\0${lstatSync(folder, { bigint: true, throwIfNoEntry: false })?.ino ?? ""}`;
+  if (ownerOnly.has(seen)) return undefined;
+  const fix = "the account builds only in a folder whose access list is yours alone; remove it, so the account makes it again";
+  const sid = currentSid();
+  if (sid === undefined) return `ACCOUNT TARGET: pdd-kit can't read your SID with whoami, so it can't tell that ${folder} is yours alone, and the account, which cleans and removes there, doesn't run`;
+  if (made) {
+    const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`]);
+    if (set.status !== 0) return `ACCOUNT TARGET: ${folder} can't be made yours alone with icacls: ${(set.stdout + set.stderr).trim().slice(0, 300)}`;
+  }
+  const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], { PDD_KIT_ACL_FOLDER: folder });
+  if (read.status !== 0) return `ACCOUNT TARGET: PowerShell can't read ${folder}'s access list, so pdd-kit can't tell it is yours alone, and the account, which cleans and removes there, doesn't run`;
+  const problem = ownerOnlyProblem(read.stdout.trim(), sid);
+  if (problem !== undefined) return `ACCOUNT TARGET: ${folder} isn't yours alone: ${problem}; ${fix}`;
+  ownerOnly.add(seen);
   return undefined;
 }
 
@@ -240,8 +290,8 @@ function folderProblem(folder: string, found: Stats | undefined, own: boolean): 
  * Why the account can't build in the folder `leaf`, or the folders it made on the way when it can. Every folder from
  * the file system's root down to `leaf` is looked at before anything below it is made: one that is missing is made,
  * one level at a time, private to this user (mode 0700), and each must pass folderProblem, `own` from the folder `own`
- * down. On Windows, where Node.js reads no owner or access list, only links and junctions are refused; the account's
- * removals check for that (see forgetBinary).
+ * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused, and each folder
+ * from `own` down must have an access list that is this user's alone (see windowsOwnerOnlyProblem).
  */
 function privateChain(leaf: string, own: string): { problem: string } | { made: Set<string> } {
   const chain: string[] = [];
@@ -261,10 +311,26 @@ function privateChain(leaf: string, own: string): { problem: string } | { made: 
       }
       found = lstatSync(folder, { throwIfNoEntry: false });
     }
-    const problem = folderProblem(folder, found, folder === own || folder.startsWith(`${own}${sep}`));
+    const mine = folder === own || folder.startsWith(`${own}${sep}`);
+    const problem = folderProblem(folder, found, mine) ?? (process.platform === "win32" && mine ? windowsOwnerOnlyProblem(folder, made.has(folder)) : undefined);
     if (problem !== undefined) return { problem };
   }
   return { made };
+}
+
+/**
+ * Where `path` really is: its nearest folder that exists, where it really is (see realPath), and the rest of `path` as
+ * written below it, so the folders the account looks at and makes are the real ones, and a link the person has on the way
+ * to their home, as macOS's /var is, isn't taken for one put there.
+ */
+function physical(path: string): string {
+  const rest: string[] = [];
+  let at = resolve(path);
+  while (lstatSync(at, { throwIfNoEntry: false }) === undefined && dirname(at) !== at) {
+    rest.unshift(basename(at));
+    at = dirname(at);
+  }
+  return join(realPath(at), ...rest);
 }
 
 function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
@@ -277,7 +343,7 @@ function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "works
   // checkout, every folder on its way this user's or the system's and writable by no one else, and the account's own
   // folder in it private to this user.
   if (process.env.CARGO_TARGET_DIR) {
-    const base = resolve(crate, process.env.CARGO_TARGET_DIR);
+    const base = physical(resolve(crate, process.env.CARGO_TARGET_DIR));
     const inside = insideCheckout(base, "CARGO_TARGET_DIR");
     if (inside !== undefined) return inside;
     const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
@@ -288,10 +354,10 @@ function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "works
     }
     return insideCheckout(base, "CARGO_TARGET_DIR") ?? { target };
   }
-  const state = dirname(toolsHome());
+  const state = physical(dirname(toolsHome()));
   const inside = insideCheckout(state, "pdd-kit's state folder (the folder above PDD_KIT_TOOLS_HOME)");
   if (inside !== undefined) return inside;
-  const home = accountTargetsHome();
+  const home = join(state, "verus", "targets");
   const target = join(home, createHash("sha256").update(realPath(project)).digest("hex"));
   let marked = false;
   for (const folder of accountFolders(target)) {
@@ -1137,14 +1203,12 @@ async function trustedExterns(packageName: string, flags: readonly string[], run
  * binary's file isn't enough where Cargo checks sources by their content.
  *
  * `target` is the account's own: in pdd-kit's per-user state, private to this user (see accountTarget), or in the
- * operator's CARGO_TARGET_DIR, never under a name the checkout controls. On Windows, where that can't be read, nothing
- * is removed, and the account says why. Below it, Cargo lays out plain folders, so a
+ * operator's CARGO_TARGET_DIR, never under a name the checkout controls; on Windows, a folder whose access list is
+ * yours alone. Below it, Cargo lays out plain folders, so a
  * link on the way to a fingerprint folder isn't Cargo's. Every fingerprint folder that names the binary is walked
  * before any is removed: when one is reached through a link, nothing is removed, and the problem says where it is.
  */
 export async function forgetBinary(target: string, packageName: string, binary: string): Promise<string | undefined> {
-  // Node.js reads no owner or access list on Windows, so nothing there shows the target private, and nothing is removed.
-  if (process.platform === "win32") return `the binary ${binary} can't be compiled again for its expansion: on Windows pdd-kit can't tell that the account's build folder ${target} is private to you, so it removes nothing from it`;
   const fingerprints: string[] = [];
   for (const profile of await readdir(target).catch(() => [] as string[])) {
     for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {

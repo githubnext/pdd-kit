@@ -344,11 +344,15 @@ test("every command the account runs, from the tool and from the committed scrip
     const seen = await calls();
     assert.ok(["cargo metadata", "cargo config get", "cargo verus verify", "verus --version", "rustc --print sysroot"].every(command => seen.some(line => line.startsWith(command))), seen.join("\n"));
     assert.deepEqual(seen.filter(line => line.startsWith("leak")), [], seen.join("\n"));
-    // The only process the account's modules start is spawnCommand's, and nothing calls spawnCommand but through
+    // The only processes the account's modules start are windowsTool's, Windows' own tools by their absolute paths with
+    // Windows' own folders alone in their environment, and spawnCommand's; nothing calls spawnCommand but through
     // accountRunner, which trustAccount and checkTrust hand it to.
     const sources = await Promise.all(["ascii", "ascii-rules", "vir-rules", "vir", "trust", "rusttext", "rust-text-rules", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
     const code = sources.join("\n");
-    assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawn("]);
+    assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawnSync(", "spawn("]);
+    const windowsTool = /^function windowsTool\([^)]*\) \{\n[\s\S]*?\n\}$/m.exec(code)?.[0] ?? "";
+    assert.match(windowsTool, /return spawnSync\(win32\.join\(root, "System32", name\), \[\.\.\.args\], \{ encoding: "utf8", windowsHide: true, env: \{ \.\.\.Object\.fromEntries\(own\), LC_ALL: "C", \.\.\.env \} \}\);/, "windowsTool's environment is Windows' own folders and what it is given");
+    assert.doesNotMatch(windowsTool, /\.\.\.process\.env/, "never the caller's whole environment");
     const runner = /^export const spawnCommand: RunCommand = \(argv, options\) => new Promise\(done => \{\n[\s\S]*?\n\}\);$/m.exec(code)?.[0] ?? "";
     assert.match(runner, /\n {2}const child = spawn\(/, "the one spawn is spawnCommand's");
     assert.deepEqual(code.match(/\bspawnCommand\b.{0,1}/g), ["spawnCommand:", "spawnCommand,", "spawnCommand,"]);
