@@ -751,6 +751,26 @@ function lemmascriptObligations(ledger: TrustLedger, lines: string[], read: { fi
   }
 }
 
+/**
+ * `file` named in the folder it really is in, spelled from `root`, when that folder is inside the project; else `file` as
+ * it is. lsc reads a file in its tsconfig.json's project only by the path that project lists it at, so a file named
+ * through a link to a folder inside the project is read as created, and the trust gate's account and mutate's check
+ * step are the same however its folder is named. The file's own name stays the one it was given, a link or not, so a
+ * file that isn't a test stays one; a folder whose real path is outside the project keeps its name, so no link leads the
+ * check out of the project.
+ */
+function inRealFolder(root: string, file: string): string {
+  const real = (path: string) => {
+    try {
+      return realPathAsStored(path);
+    } catch {
+      return resolve(path);
+    }
+  };
+  const inside = relative(real(root), real(dirname(file)));
+  return leavesFolder(inside) ? file : join(root, inside, basename(file));
+}
+
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promise<{ text: string; ok: boolean }> {
   const run = options.run ?? spawnRun;
@@ -775,17 +795,8 @@ export async function lemmascriptTrust(options: LemmascriptTrustOptions): Promis
     if (first === undefined) named.set(identity(file), file);
     else if (first !== file) twice.push([first, file]);
   }
-  // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in,
-  // spelled from `root`, when that is inside the project: lsc reads a file in its tsconfig.json's project only by the path
-  // that project lists it at, so a file named through a link to a folder inside the project is read as created, and its
-  // account is the same however its folder is named. Its own name stays the one it was given, a link or not, so a file
-  // that isn't a test stays one. A folder whose real path is outside the project keeps its given name: no link leads the
-  // check out of the project.
-  const realRoot = identity(root);
-  for (const [at, file] of named) {
-    const inside = relative(realRoot, identity(dirname(file)));
-    if (!leavesFolder(inside)) named.set(at, join(root, inside, basename(file)));
-  }
+  // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in.
+  for (const [at, file] of named) named.set(at, inRealFolder(root, file));
   const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
   /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
   const checked = (path: string) => named.get(identity(path));
@@ -1262,7 +1273,8 @@ export async function refuteSpots(options: { files: readonly string[]; root: str
   const ledger = new TrustLedger();
   let verified = false;
   const problem = (line: string) => { lines.push(ledger.refusal(line)); };
-  const files = [...new Set(options.files.map(file => resolve(root, file)))];
+  // Each file named in the folder it really is in, as lsc reads it (inRealFolder).
+  const files = [...new Set(options.files.map(file => inRealFolder(root, resolve(root, file))))];
   for (const file of files) ledger.source(show(file));
   // The pinned lsc pdd-kit installed, run by this Node.js, as the trust gate runs it: never an lsc on PATH. It and the
   // TypeScript compiler it carries come from the tools home the check's own shell uses: `env`'s PDD_KIT_TOOLS_HOME, or

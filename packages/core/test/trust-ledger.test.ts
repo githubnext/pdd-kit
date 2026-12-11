@@ -142,6 +142,17 @@ test("an unread entry prints without the control characters a terminal acts on a
   assert.deepEqual(twin, lines.slice(0, 2), "records() prints an entry as readWhole() does");
 });
 
+test("an account compared with a trust list ends matching it only where the ledger holds, and differing from it where it doesn't", () => {
+  const ledger = new TrustLedger();
+  ledger.source("increment --lib");
+  ledger.obligation("increment --lib", "verified", "increment --lib", "increment --lib");
+  assert.deepEqual(ledger.verdict("trusted.txt"), { lines: ["UNPROVED   increment --lib  verified increment --lib: the tools' output holds no evidence for it", "trust account: DIFFERS from trusted.txt"], justified: false });
+  ledger.evidence("verified", "increment --lib", "Verus's run of increment --lib");
+  assert.deepEqual(ledger.verdict("trusted.txt"), { lines: ["trust account: matches trusted.txt"], justified: true });
+  ledger.refusal("NOT LISTED external_body app::io::write_output  src/io.rs:3");
+  assert.deepEqual(ledger.verdict("trusted.txt"), { lines: ["trust account: DIFFERS from trusted.txt"], justified: false });
+});
+
 test("only a ledger the door made can be judged: an object shaped like one has no private facts", () => {
   const forged = Object.create(TrustLedger.prototype) as TrustLedger;
   assert.throws(() => forged.verdict(), TypeError);
