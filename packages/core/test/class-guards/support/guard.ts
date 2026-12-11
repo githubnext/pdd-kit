@@ -8,8 +8,9 @@
  * A rule finds hits in the shipped sources with ts-morph, whose type checker it may use. A hit fails unless the allowlist
  * holds it or, in a pull request's or merge group's run, the main it merges onto already had it (see `baseCommit`). So a
  * change can't add a hit, and a rule waiting to merge doesn't have to list each hit main gains meanwhile. Main's own runs
- * use the allowlist alone, so such a hit fails there until its class owner lists it with a reason or fixes it. An
- * allowlist entry that allows more hits than remain fails too, so the allowlist can only shrink.
+ * use the allowlist alone, so such a hit fails there until its class owner lists it with a reason or fixes it. A rule
+ * that holds everywhere (`everywhere`) uses the allowlist alone in every run. An allowlist entry that allows more hits
+ * than remain fails too, so the allowlist can only shrink.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -25,9 +26,11 @@ export type Hit = { file: string; symbol: string; line: number; text: string; de
 
 /**
  * A class rule: its id (such as `PL-1`), why the class matters, how to fix a hit, and how to find hits. `find` reads only
- * the project it's given, which may be the code as it stood at the run's base commit.
+ * the project it's given, which may be the code as it stood at the run's base commit. With `everywhere`, every run is
+ * decided by the allowlist alone, as main's own runs are: a hit the base commit already had fails a branch's or a pull
+ * request's run too, so no change merges while the class has a hit anywhere that the list doesn't hold.
  */
-export type GuardRule = { id: string; why: string; fix: string; find: (project: Project) => Hit[] };
+export type GuardRule = { id: string; why: string; fix: string; find: (project: Project) => Hit[]; everywhere?: boolean };
 
 /** An allowlist entry: `count` hits of `rule` that `symbol` in `file` may keep for now, and why. */
 export type AllowEntry = { rule: string; file: string; symbol: string; count: number; reason: string };
@@ -518,7 +521,8 @@ export function guardRule(rule: GuardRule, allowlist: URL, read: (() => Project)
     let { problems, allowed, fromBase } = checkAllowlist(rule.id, hits, allowlist);
     let compared = "";
     // The base commit is read only when the allowlist alone would fail a hit, so a passing run costs nothing more.
-    if (problems.some(problem => problem.startsWith("NEW"))) {
+    if (rule.everywhere) compared = `${rule.id} holds everywhere, so the allowlist alone decides in every run: a hit the base commit already had fails too.`;
+    else if (problems.some(problem => problem.startsWith("NEW"))) {
       const base = baseCommit();
       const since = base === undefined ? undefined : changes(base);
       if (base && since && "status" in since) {

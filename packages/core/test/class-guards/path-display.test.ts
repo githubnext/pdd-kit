@@ -462,19 +462,27 @@ function rawTails(node: Node, depth: number, seen: Set<Node>, hits: Hit[], shown
     for (const reference of name.findReferencesAsNodes()) if (reference !== name && reference.getSourceFile() === node.getSourceFile()) rawTails(reference, depth + 1, seen, hits, shown);
     return;
   }
-  // `const errorTail = (ran: Ran) => (ran.stderr || ran.stdout).trim()…`: what each call of a function returns.
+  // `const errorTail = (ran: Ran) => (ran.stderr || ran.stdout).trim()…`: what each call of a function returns. Once
+  // the tool's output is in prose, each call returns a message with it in, which is raw wherever the call ends up
+  // unless it's printed there, as in `printedTail(stderrExcerpt(stderr, cut))`.
   if (Node.isArrowFunction(parent) && parent.getBody() === node || Node.isReturnStatement(parent)) {
     const fn = Node.isArrowFunction(parent) ? parent : parent.getFirstAncestor(at => Node.isFunctionDeclaration(at) || Node.isArrowFunction(at) || Node.isFunctionExpression(at) || Node.isMethodDeclaration(at));
     const name = fn === undefined ? undefined : functionName(fn);
-    if (shown === undefined && depth < followed && name !== undefined && Node.isIdentifier(name)) {
+    if (depth < followed && name !== undefined && Node.isIdentifier(name)) {
       let called = false;
+      let passed = false;
       for (const reference of name.findReferencesAsNodes()) {
         const call = reference.getParent();
-        if (call === undefined || !Node.isCallExpression(call) || call.getExpression() !== reference) continue;
+        if (reference === name || call === undefined || Node.isImportSpecifier(call) || Node.isExportSpecifier(call)) continue;
+        if (!Node.isCallExpression(call) || call.getExpression() !== reference) {
+          // `lines.map(quoted)`: the function passed on by name, whose calls can't be followed.
+          passed = true;
+          continue;
+        }
         called = true;
-        rawTails(call, depth + 1, seen, hits);
+        rawTails(call, depth + 1, seen, hits, shown === undefined ? undefined : call);
       }
-      if (called) return;
+      if (called && !(shown !== undefined && passed)) return;
     }
     return end();
   }
@@ -540,6 +548,7 @@ function unprintedTails(file: SourceFile): Hit[] {
 
 const tailDisplay: GuardRule = {
   id: "PI-7",
+  everywhere: true,
   why: "a message pdd-kit shows a person prints what a tool wrote through printedTail, so a tool's output can't drive the terminal",
   fix: "interpolate printedTail(text) (packages/core/src/workflows/lib/printed-path.ts): it keeps line breaks and tabs and writes every other control as \\u{…}",
   find: (project: Project) => {
@@ -674,6 +683,8 @@ test("PI-7 finds a tool's output a message prints raw, and not one printedTail o
       "  const errorTail = (ran: Run) => ran.stderr.trim().split(\"\\n\").slice(-3).join(\" \");",
       "  lines.push(`it failed: ${errorTail(run)}`);",
       "  lines.push(...run.stdout.split(\"\\n\").filter(Boolean).map(line => `  ${line}`));",
+      // One hit: what a run wrote, passed on to the terminal as it is.
+      "  process.stdout.write(run.stdout);",
       // None: through printedTail or printedText, a parser's input, a file's contents, a run's output written.
       "  lines.push(`exit ${run.code}: ${printedTail(tail(run.stdout, 100))}`);",
       "  lines.push(`it printed ${printedText(run.stdout)}`);",
@@ -682,9 +693,17 @@ test("PI-7 finds a tool's output a message prints raw, and not one printedTail o
       "  run.stdout = \"\";",
       // None: each line a map prints, and names a set holds.
       "  lines.push(...run.stdout.split(\"\\n\").map(line => `  ${printedTail(line)}`));",
+      "  process.stderr.write(printedTail(run.stderr));",
+      // One hit: a function's prose with a tool's output in it, printed at its call but passed on by name too.
+      "  const quoted = (stderr: string) => `it said ${stderr}`;",
+      "  lines.push(printedTail(quoted(run.stderr)));",
+      "  lines.push(...lines.map(quoted));",
+      // None: a function's prose with a tool's output in it, whose every call is printed.
+      "  const excerpt = (stderr: string) => stderr === \"\" ? \"\" : `: the last of it was ${stderr}`;",
+      "  lines.push(`it failed${printedTail(excerpt(run.stderr))}`);",
       "  const names = new Set([\"CDPATH\", ...run.stdout.split(\"\\n\")]);",
       "  return [refusal, block, parsed, names];",
       "}",
     ].join("\n"),
-  }, 11);
+  }, 13);
 });

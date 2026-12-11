@@ -52,6 +52,11 @@ test("printedTail keeps line breaks and tabs, writes every other C0 and C1 contr
     }
 });
 
+test("printedTail keeps a Windows line break, a carriage return right before a line feed, and writes any other carriage return as \\u{d}", () => {
+    assert.equal(printedTail("rustup installed\r\nstable\r\n"), "rustup installed\r\nstable\r\n");
+    assert.equal(printedTail("50%\r100%\r\r\n\r"), "50%\\u{d}100%\\u{d}\r\n\\u{d}");
+});
+
 test("an abort once a command has exited, while its output is still read, signals no process group: the group's id may be another's by then", { skip: process.platform === "win32" ? "process groups are POSIX's" : false }, async t => {
     const signalled: number[] = [];
     const kill = process.kill;

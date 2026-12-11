@@ -14,8 +14,8 @@ export function printedPath(path: string): string {
 }
 
 /**
- * The tail of what a program wrote, as pdd-kit-setup prints it: its line breaks and tabs as they are, and every other
- * C0 or C1 control as `\u{…}`, since a terminal acts on it, as pdd-kit's core prints a tool's output
- * (packages/core/src/workflows/lib/printed-path.ts). DEL is left as it is.
+ * The tail of what a program wrote, as pdd-kit-setup prints it: its line breaks (a line feed, or a carriage return
+ * right before one) and tabs as they are, and every other C0 or C1 control as `\u{…}`, since a terminal acts on it, as
+ * pdd-kit's core prints a tool's output (packages/core/src/workflows/lib/printed-path.ts). DEL is left as it is.
  */
-export const printedTail = (text: string): string => text.replace(/[\u0000-\u0008\u000b-\u001f\u0080-\u009f]/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
+export const printedTail = (text: string): string => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u0080-\u009f]|\r(?!\n)/g, char => `\\u{${char.charCodeAt(0).toString(16)}}`);
