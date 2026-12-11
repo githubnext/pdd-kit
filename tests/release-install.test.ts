@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { shortSocketFolder } from "../packages/core/test/support/hermetic.ts";
 
 // Installs the newest published release with this checkout's installers, the way a person does, and runs the command
 // they install. It needs a signed-in gh and the network, so it runs only where PDD_KIT_RELEASE_TEST is set: in CI.
@@ -12,6 +12,9 @@ import { fileURLToPath } from "node:url";
 // The release workflow runs it before it publishes: PDD_KIT_RELEASE_TEST_ASSETS is the folder of the archives and
 // SHA256SUMS it built, and PDD_KIT_RELEASE_TEST_TAG their tag. A gh first on PATH (tests/support/gh-release-shim.mjs)
 // serves them to the installers as `gh release download` would, and passes every other command to the real gh.
+// test.yml serves the newest published release the same way, with PDD_KIT_RELEASE_TEST_PUBLISHED=1: the folder then
+// holds that release's files for this machine, which CI fetched once for its tag and keeps, so the installers download
+// nothing through GitHub's API.
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const windows = process.platform === "win32";
 
@@ -35,11 +38,18 @@ function built(): string {
   return named;
 }
 const assets = process.env.PDD_KIT_RELEASE_TEST_ASSETS;
+/**
+ * Whether PDD_KIT_RELEASE_TEST_ASSETS holds a published release's files rather than a build not yet published. In that
+ * mode the folder and its tag must be given: the test never falls back to looking the release up, or skips.
+ */
+const published = process.env.PDD_KIT_RELEASE_TEST_PUBLISHED === "1";
+if (process.env.PDD_KIT_RELEASE_TEST && published && !assets) throw new Error("PDD_KIT_RELEASE_TEST_PUBLISHED=1 names no folder of the release's files in PDD_KIT_RELEASE_TEST_ASSETS");
 const tag = !process.env.PDD_KIT_RELEASE_TEST ? "" : assets ? built() : newest() ?? "";
 const skip = !process.env.PDD_KIT_RELEASE_TEST ? "installs a published release: set PDD_KIT_RELEASE_TEST, with gh signed in"
   : tag ? false : "githubnext/pdd-kit has no published release yet, so there is none to install";
 
-const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), "pdd-kit-release-"));
+// A short folder, as the runner's own temporary folder is: on Windows, an install's tools can refuse a path of more than 260 characters.
+const scratch = realpathSync.native(shortSocketFolder());
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** The real gh, as this process finds it. */
@@ -70,10 +80,11 @@ function ghStandIn(): Record<string, string> {
 const standIn = tag ? ghStandIn() : {};
 
 /**
- * Whether an install must show it checked the built release's build provenance with the real gh: always, but off a
- * tag when the workflow asks the stand-in to answer as a gh that can't, since nothing is attested there yet.
+ * Whether an install from PDD_KIT_RELEASE_TEST_ASSETS must show it checked the release's build provenance with the real
+ * gh: always for a published release, and for a built one but off a tag when the workflow asks the stand-in to answer as
+ * a gh that can't, since nothing is attested there yet.
  */
-const mustVerify = Boolean(assets) && !(process.env.PDD_KIT_RELEASE_TEST_UNATTESTED === "1" && process.env.GITHUB_REF_TYPE !== "tag");
+const mustVerify = Boolean(assets) && (published || !(process.env.PDD_KIT_RELEASE_TEST_UNATTESTED === "1" && process.env.GITHUB_REF_TYPE !== "tag"));
 
 let homes = 0;
 /** A home folder of its own, and the environment that makes it the person's. */
@@ -103,11 +114,11 @@ const version = tag.replace(/^v/, "");
  * (scripts/release-smoke.mjs).
  */
 function assertInstalledRuns(h: ReturnType<typeof home>, output: string) {
-  if (!assets) return;
+  if (!assets || published) return;
   const smoke = spawnSync(process.execPath, [join(repo, "scripts", "release-smoke.mjs"), join(h.folder, ".pdd-kit", "app"), version], { env: h.env, encoding: "utf8" });
   assert.equal(smoke.status, 0, `${output}\n${smoke.stdout}${smoke.stderr}`);
 }
-const which = assets ? `release ${tag}, built and not yet published,` : "the newest release";
+const which = assets && !published ? `release ${tag}, built and not yet published,` : "the newest release";
 
 /** The user's PATH as the registry holds it, `KIND|TEXT` with its %VARIABLES% unexpanded, or "" when it has none. */
 const readUserPath = () =>

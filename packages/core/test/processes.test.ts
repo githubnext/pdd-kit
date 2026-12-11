@@ -2,7 +2,6 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 
@@ -143,6 +142,18 @@ test("a command that ends by itself while its process group or job still holds w
     assert.deepEqual([alone.exit_code, quiet], [0, []]);
 });
 
+// A command's output is read only for a short grace once it has exited: what a process it started, holding its stdout
+// open, prints after that is missing, and the result says so.
+test("a command that exits while a process it started holds its stdout open exits 0 with that stream marked still open, stdout or stderr; one that closes them doesn't", { skip: process.platform === "win32" ? "process groups are POSIX's" : false }, async () => {
+    const held = await runProcess(["sh", "-c", "(sleep 5) & echo first"], { cwd: process.cwd(), signal: AbortSignal.timeout(30_000) });
+    assert.deepEqual({ exit: held.exit_code, out: held.stdout, open: held.stdout_open }, { exit: 0, out: "first\n", open: true });
+    const closed = await runProcess(["sh", "-c", "echo first"], { cwd: process.cwd(), signal: AbortSignal.timeout(30_000) });
+    assert.deepEqual({ exit: closed.exit_code, out: closed.stdout, open: closed.stdout_open, errOpen: closed.stderr_open }, { exit: 0, out: "first\n", open: undefined, errOpen: undefined });
+    // A process that holds stderr alone open leaves stderr marked, and stdout not.
+    const stderrHeld = await runProcess(["sh", "-c", "echo first; exec >&-; (sleep 5) & exit 0"], { cwd: process.cwd(), signal: AbortSignal.timeout(30_000) });
+    assert.deepEqual({ exit: stderrHeld.exit_code, out: stderrHeld.stdout, open: stderrHeld.stdout_open, errOpen: stderrHeld.stderr_open }, { exit: 0, out: "first\n", open: undefined, errOpen: true });
+});
+
 test("a command held at its start runs only once its gate opens, with its input after the gate's line; a gate that fails kills it before it runs anything", { skip: shProgram() === undefined ? "there is no sh" : false }, async () => {
     const folder = temporary("pdd-kit-gate-");
     try {
@@ -249,7 +260,7 @@ test("on Windows, a program started with no PATH of its own gets only folders th
     const kept = process.env[pathName];
     process.env[pathName] = `tools;.;${kept ?? ""}`;
     try {
-        const ran = await runProcess([process.execPath, "-e", "process.stdout.write(process.env.PATH ?? process.env.Path ?? '')"], { cwd: tmpdir(), env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }, signal: AbortSignal.timeout(60_000) });
+        const ran = await runProcess([process.execPath, "-e", "process.stdout.write(process.env.PATH ?? process.env.Path ?? '')"], { cwd: temporary("pdd-kit-windows-path-"), env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }, signal: AbortSignal.timeout(60_000) });
         const entries = ran.stdout.split(";").filter(Boolean);
         assert.ok(entries.length > 0, ran.stderr);
         for (const entry of entries) assert.match(entry, /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/, `the child's PATH ${ran.stdout}`);

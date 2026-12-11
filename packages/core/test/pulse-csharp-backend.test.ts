@@ -124,9 +124,9 @@ test("setup pins pal-csharp and its F*, builds both from the pinned commit, and 
     assert.ok(script.includes(`git -C "$d" checkout --quiet --detach ${palcsPin.version}`), "pal-csharp at its pinned commit");
     assert.match(script, /make -C "\$d" -W tools\/install-fstar\.sh tools/);
     assert.ok(script.includes('GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" -W tools/install-fstar.sh tools'), "F*'s own libraries are built with their proofs admitted, as F*'s release builds are");
-    assert.ok(script.includes(`printf '%s\\n' '{"sdk":{"version":"10.0.405","rollForward":"disable"}}' > "$d/global.json"`), "palcs's global.json pins the SDK with no roll-forward");
+    assert.ok(script.includes(`"$d" '{"sdk":{"version":"10.0.405","rollForward":"disable"}}' || exit 1`), "palcs's global.json pins the SDK with no roll-forward");
     assert.ok(script.includes('(cd "$d" && export MSBUILDDISABLENODEREUSE=1 UseSharedCompilation=false && command "$dotnet" build Pal.slnx)'), "palcs builds in its checkout, with the dotnet program and not a shell function, and leaves no MSBuild node or compiler server running, which the install would wait for");
-    assert.ok(dotnetInstall.argv[2]!.includes('index($0, "10.0.405 ") == 1') && dotnetInstall.argv[2]!.endsWith('bash "$script" --version 10.0.405 --install-dir "$sdk" --no-path'), "setup and CI install exactly the pinned SDK, never the newest of a channel");
+    assert.ok(dotnetInstall.argv[2]!.includes('index($0, "10.0.405 ") == 1') && dotnetInstall.argv[2]!.includes('system_run tar -xzf "$archive" -C "$staging"'), "setup and CI install exactly the pinned SDK, never the newest of a channel");
     assert.match(script, /^make -C "\$d" lib$/m, "pal-csharp's Pulse library is checked, with no proof admitted");
     assert.match(script, /GIT_CONFIG_GLOBAL=\/dev\/null GIT_CONFIG_NOSYSTEM=1/, "F*'s merge commit is made without the user's git configuration, so it has the pinned hash");
     assert.equal(csharp.setup.ready, palcsSmoke);
@@ -182,9 +182,10 @@ test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\"
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const { readdir } = await import("node:fs/promises");
     const files = (await readdir(folder)).filter(name => name.endsWith(".cs")).sort();
-    assert.ok(files.length >= 48);
+    assert.ok(files.length >= 67);
     for (const name of files) {
-        const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)]).then(() => 0, (error: { code: number }) => error.code);
+        const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } })
+            .then(() => 0, (error: { code: number }) => error.code);
         assert.equal(run, name.startsWith("ok_") ? 0 : 1, name);
     }
 });
@@ -192,10 +193,10 @@ test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\"
 test("the [Lemma] check refuses an interpolated string it can't read, naming the file and line, and reads a preprocessor line as no literal", { skip: skipOnWindows }, async () => {
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const file = join(folder, "bad_interpolated_hole_over_lines.cs");
-    const out: string = await execFileAsync("awk", [lemmaConditionalAwk, file]).then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1); return error.stdout; });
+    const out: string = await execFileAsync("awk", [lemmaConditionalAwk, file], { env: { ...process.env, LC_ALL: "C" } }).then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1); return error.stdout; });
     assert.ok(out.split("\n").includes(`${file}:1: an interpolated string with a hole this check cannot follow (it runs past the line, holds a comment or does not close), which this check does not read; move the expression out of the string`), out);
     const region = join(folder, "bad_region_verbatim.cs");
-    const read: string = await execFileAsync("awk", [lemmaConditionalAwk, region]).then(() => "", (error: { code: number; stdout: string }) => error.stdout);
+    const read: string = await execFileAsync("awk", [lemmaConditionalAwk, region], { env: { ...process.env, LC_ALL: "C" } }).then(() => "", (error: { code: number; stdout: string }) => error.stdout);
     assert.deepEqual(read.split("\n").filter(Boolean), [`${region}:2: a [Lemma] without [Conditional("PAL")], so a normal build keeps every call to it`]);
 });
 
@@ -210,11 +211,51 @@ test("the [Lemma] check reads a file with CRLF line ends as C# does: a raw PAL o
     assert.deepEqual(out.split("\n").filter(Boolean), [`${fails}:4: a [Lemma] without [Conditional("PAL")], so a normal build keeps every call to it`]);
 });
 
+test("the [Lemma] check fails an attribute holding a character outside ASCII, or a form feed or a vertical tab before its member, and ends the run at a member however white space before or after its first word is written, naming the file and line in any locale", { skip: skipOnWindows }, async () => {
+    const script = csharp.ci.steps[0]!.run.argv[2]!;
+    const line = /^ *(LC_ALL=C awk '[^']*' \$files <\/dev\/null)$/m.exec(script)?.[1];
+    assert.ok(line, "the gate runs awk under LC_ALL=C");
+    const folder = join(fixtures, "pulse-csharp", "lemmas");
+    const hiddenAt = "an attribute, or the gap before its member, holds a character outside ASCII, a form feed or a vertical tab, which C# may read as white space and this check does not; write it with spaces";
+    const lemmaAt = "a [Lemma] without [Conditional(\"PAL\")], so a normal build keeps every call to it";
+    const cases: [string, [number, string][]][] = [
+        ["bad_no_break_space_before_member.cs", [[1, lemmaAt]]],
+        ["bad_em_space_before_member.cs", [[1, lemmaAt]]],
+        ["bad_no_break_space_after_keyword.cs", [[1, lemmaAt]]],
+        ["bad_form_feed_before_member.cs", [[1, hiddenAt]]],
+        ["bad_vertical_tab_in_attribute.cs", [[1, hiddenAt]]],
+        ["bad_no_break_space_before_attribute.cs", [[1, hiddenAt], [1, lemmaAt]]],
+        ["bad_no_break_space_in_attribute.cs", [[1, hiddenAt]]],
+        ["bad_no_break_space_line_in_attributes.cs", [[1, lemmaAt]]],
+        ["bad_no_break_space_after_char_quote.cs", [[1, hiddenAt]]],
+        ["bad_no_break_space_after_verbatim.cs", [[1, hiddenAt]]],
+        ["bad_no_break_space_after_block_comment.cs", [[2, hiddenAt], [2, lemmaAt]]],
+        ["bad_no_break_space_after_multiline_attribute.cs", [[3, lemmaAt]]],
+    ];
+    for (const locale of ["C", "C.UTF-8"]) {
+        for (const [name, lines] of cases) {
+            const file = join(folder, name);
+            const out: string = await execFileAsync("sh", ["-c", line], { env: { ...process.env, LANG: locale, LC_ALL: locale, files: file } })
+                .then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1, name); return error.stdout; });
+            assert.deepEqual(out.split("\n").filter(Boolean), lines.map(([at, message]) => `${file}:${at}: ${message}`), `${locale} ${name}`);
+        }
+        for (const name of ["bad_line_separator_after_comment.cs", "bad_next_line_after_comment.cs", "bad_carriage_return_after_comment.cs"]) {
+            const file = join(folder, name);
+            const out: string = await execFileAsync("sh", ["-c", line], { env: { ...process.env, LANG: locale, LC_ALL: locale, files: file } })
+                .then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1, name); return error.stdout; });
+            assert.deepEqual(out.split("\n").filter(Boolean), [`${file}:1: a line holds a character C# reads as a line break (a carriage return inside the line, U+0085, U+2028 or U+2029), which this check does not; break the line with a newline`], `${locale} ${name}`);
+        }
+        for (const name of ["ok_non_ascii_in_literal_and_comment.cs", "ok_non_ascii_outside_attributes.cs", "ok_non_ascii_in_member_body.cs", "ok_non_ascii_member_type.cs", "ok_two_lines.cs"]) {
+            await execFileAsync("sh", ["-c", line], { env: { ...process.env, LANG: locale, LC_ALL: locale, files: join(folder, name) } });
+        }
+    }
+});
+
 test("CI installs pal-csharp and, for each project that references Pal.Annotations, checks every [Lemma] is erased from a normal build and verifies the files MSBuild compiles for it, failing on a C# file naming PalLang that no such project compiles", () => {
     assert.deepEqual(csharp.ci.install.map(step => step.name.split(" ")[0]), ["Install", "Install", "Check"]);
     const script = csharp.ci.steps[0]!.run.argv[2]!;
     assert.match(script, /for p in \$\(git ls-files '\*\.csproj'\); do\n {2}files="\$\(node \.github\/pdd-kit\/trust-gate\.mjs pulse-csharp-files "\$p"\)"/, "a project's files are what MSBuild compiles for it, not what a grep finds");
-    assert.match(script, /awk '[^']*Conditional[^']*' \$files <\/dev\/null/);
+    assert.match(script, /LC_ALL=C awk '[^']*Conditional[^']*' \$files <\/dev\/null/);
     assert.match(script, /--report_assumes warn --message_format json/);
     assert.match(script, /node \.github\/pdd-kit\/trust-gate\.mjs pulse-csharp --out "\$w\/out" --palcs "\$d" --project "\$p" \$files/, "the gate compares palcs's reading with the project's Release build");
     assert.match(script, /names PalLang, and no project that references Pal\.Annotations compiles it/);
@@ -325,6 +366,55 @@ test("real palcs and F*: setup's readiness check passes, the check command verif
     const report = await print("report", assumed);
     assert.match(report, /WARNING PALCS0902/);
     assert.match(report, /C# src\/Assumed\.cs:9: Assume/);
+});
+
+// An initializer is code-free only when it calls the framework's own Array.Empty<T>(), as the compiler knows it: a
+// System.Array the project declares itself shares the name, not the member.
+test("real palcs: an initializer that calls an Empty of a System.Array the project declares is code the account asks about, and the framework's Array.Empty<T>() isn't", { skip: realPalcs, timeout: 600_000 }, async () => {
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const dir = temporary("pdd-kit-palcs-empty-");
+    await writeFile(join(dir, "Fake.cs"), ["namespace System { public class Array { public static int Count; public static T[] Empty<T>() { Count++; return new T[0]; } } }", "public class Uses { private int[] _none = System.Array.Empty<int>(); }", ""].join("\n"));
+    await writeFile(join(dir, "Real.cs"), ["using System;", "public class Plain { private int[] _none = Array.Empty<int>(); }", ""].join("\n"));
+    const unclassified = async (file: string) => {
+        const read = await boundMarkers(home, [join(dir, file)], dir);
+        assert.ok(typeof read !== "string", String(read));
+        return read.filter(marker => marker.kind === "unclassified").map(marker => [marker.line, marker.message]);
+    };
+    assert.deepEqual(await unclassified("Fake.cs"), [[2, "a field initializer that runs code, which the trust account doesn't classify"]]);
+    assert.deepEqual(await unclassified("Real.cs"), []);
+});
+
+// The marker program's answer is the source of the account's obligations: an empty one says a file holds nothing to
+// verify. So it is built for each read where the read alone writes, and a program left where it was built before never runs.
+test("the program that reads palcs's compilation is built for each read in a folder of its own, so a program left where an earlier read built it never runs", { skip: process.platform === "win32" ? "the stand-in dotnet is an sh script" : false }, async t => {
+    const dir = temporary("pdd-kit-palcs-markers-");
+    const bin = join(dir, "bin");
+    await mkdir(bin);
+    const log = join(dir, "calls.log");
+    // A dotnet whose build writes a program that prints one member, and whose run prints what the program holds.
+    await writeFile(join(bin, "dotnet"), [
+        "#!/bin/sh",
+        // The pinned SDK's version, as the check of the dotnet pdd-kit builds with asks for it.
+        `if [ "$1" = --version ]; then echo ${palcsSdkPin.version}; exit 0; fi`,
+        `printf '%s\\n' "$1" >> ${JSON.stringify(log)}`,
+        'if [ "$1" = build ]; then out=""; last=""; for a; do [ "$last" = -o ] && out="$a"; last="$a"; done; mkdir -p "$out"; printf \'%s\\n\' \'{"kind":"member","file":"a.cs","line":3,"character":4,"name":"A.F()"}\' > "$out/TrustMarkers.dll"; printf \'%s\\n\' "$out" >> ' + `${JSON.stringify(log)}; exit 0; fi`,
+        'cat "$1"',
+        "",
+    ].join("\n"), { mode: 0o755 });
+    const saved = process.env.PATH;
+    process.env.PATH = `${bin}:${saved}`;
+    t.after(() => { process.env.PATH = saved; });
+    const home = join(dir, "palcs");
+    await mkdir(home);
+    const first = await boundMarkers(home, ["a.cs"], dir);
+    assert.ok(typeof first !== "string" && first.length === 1, String(first));
+    // An empty program where the first read built its own, as an earlier read or the checkout could leave one.
+    const built = (await readFile(log, "utf8")).split("\n").filter(line => line.startsWith("/")).at(-1)!;
+    await mkdir(built, { recursive: true });
+    await writeFile(join(built, "TrustMarkers.dll"), "");
+    const second = await boundMarkers(home, ["a.cs"], dir);
+    assert.deepEqual(second, first);
+    assert.equal((await readFile(log, "utf8")).split("\n").filter(line => line === "build").length, 2, "each read built its own program");
 });
 
 test("real palcs: in each of pal-csharp's own test programs palcs translates, the trust account asks to verify exactly the members, getters and setters apart, that palcs emits a function for, at the C# start palcs records, and finds no code it can't classify; pal-csharp skips one annotated struct method without a word, which the account refuses", { skip: realPalcs, timeout: 3_600_000 }, async () => {

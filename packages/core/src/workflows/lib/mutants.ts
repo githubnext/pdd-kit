@@ -16,7 +16,7 @@ import type { MutationKind } from "./verdicts.ts";
  * and each also has a spec written into the code's own file: LemmaScript's `//@` lines in TypeScript, pal-csharp's spec
  * attributes in C#, PAL's annotation macros in C, and Verus's spec in Rust.
  */
-export type MutantLanguage = "c-like" | "typescript" | "csharp" | "c" | "rust" | "lean" | "tla" | "python" | "fstar";
+export type MutantLanguage = "c-like" | "typescript" | "javascript" | "csharp" | "c" | "rust" | "lean" | "tla" | "python" | "fstar";
 
 export interface Mutant {
     /** Stable within one file's text: `<operator>@<line>:<column>`, with a suffix when one site has several edits. */
@@ -36,7 +36,7 @@ export interface Mutant {
 }
 
 const extensions: Record<string, MutantLanguage> = {
-    rs: "rust", c: "c", h: "c", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "c-like", mjs: "c-like", cjs: "c-like", go: "c-like", java: "c-like", dfy: "c-like",
+    rs: "rust", c: "c", h: "c", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "javascript", mjs: "javascript", cjs: "javascript", go: "c-like", java: "c-like", dfy: "c-like",
     lean: "lean", tla: "tla", py: "python", fst: "fstar", fsti: "fstar",
 };
 
@@ -631,6 +631,27 @@ const swap = (name: string, pattern: RegExp, table: Readonly<Record<string, read
 const spacedAngle = (text: string, index: number, original: string) =>
     (original !== "<" && original !== ">") || /\s/.test(text[index - 1] ?? "") || /\s/.test(text[index + 1] ?? "");
 
+/**
+ * A `+` or `+=` with a string literal written beside it joins strings, and `-` or `-=` there means nothing to TypeScript
+ * or to Lean's String (LemmaScript's contracts), so that mutant could only fail to build. A literal's own member, as in
+ * `"ab".length`, is no string. `quotes` are the characters that delimit a string literal in the language.
+ */
+const addsNumbers = (quotes: string) => (text: string, index: number, original: string) => {
+    if (original !== "+" && original !== "+=") return true;
+    let before = index - 1;
+    while (before >= 0 && /\s/.test(text[before]!)) before--;
+    if (before >= 0 && quotes.includes(text[before]!)) return false;
+    let after = index + original.length;
+    while (after < text.length && /\s/.test(text[after]!)) after++;
+    // C#'s interpolated and verbatim strings open with $" and @".
+    while (text[after] === "$" || text[after] === "@") after++;
+    const quote = text[after];
+    if (quote === undefined || !quotes.includes(quote)) return true;
+    let end = after + 1;
+    while (end < text.length && text[end] !== quote) end += text[end] === "\\" ? 2 : 1;
+    return text[end + 1] === "." || text[end + 1] === "[";
+};
+
 /** Decimal integer literals not part of an identifier, a float or a version-like token; each moves by one. */
 const constants: Operator = {
     name: "constant",
@@ -647,19 +668,24 @@ function operators(language: MutantLanguage): Operator[] {
     switch (language) {
         case "c-like":
         case "typescript":
+        case "javascript":
         case "csharp":
         case "c":
         case "rust":
-        case "fstar":
+        case "fstar": {
+            // Single quotes and backticks delimit strings in TypeScript and JavaScript; elsewhere a single quote is a char's,
+            // a primed name's or a digit separator.
+            const numbers = addsNumbers(language === "typescript" || language === "javascript" ? "\"'`" : "\"");
             return [
                 swap("relational", /(?<![<>=!&|+\-*/%^])(===|!==|<=|>=|==|!=|<|>)(?![<>=])/g, { "===": ["!=="], "!==": ["==="], "<=": ["<"], ">=": [">"], "<": ["<="], ">": [">="], "==": ["!="], "!=": ["=="] }, spacedAngle),
-                swap("arithmetic", /(?<![+\-*/%=<>!&|^])([+\-*%])(?![+\-*/%=>&|])/g, { "+": ["-"], "-": ["+"], "*": ["+"], "%": ["*"] }),
-                swap("increment", /(\+\+|--|\+=|-=)/g, { "++": ["--"], "--": ["++"], "+=": ["-="], "-=": ["+="] }),
+                swap("arithmetic", /(?<![+\-*/%=<>!&|^])([+\-*%])(?![+\-*/%=>&|])/g, { "+": ["-"], "-": ["+"], "*": ["+"], "%": ["*"] }, numbers),
+                swap("increment", /(\+\+|--|\+=|-=)/g, { "++": ["--"], "--": ["++"], "+=": ["-="], "-=": ["+="] }, numbers),
                 swap("logical", /(&&|\|\|)/g, { "&&": ["||"], "||": ["&&"] }),
                 swap("boolean", /\b(true|false)\b/g, { true: ["false"], false: ["true"] }),
                 swap("negation", /(?<![\w)\]!])(!)(?=[A-Za-z_(])/g, { "!": [""] }),
                 constants,
             ];
+        }
         case "lean":
             return [
                 swap("relational", /(≤|≥|≠|<=|>=|!=|==|(?<![<>=:!])=(?![=>])|(?<![<>-])<(?![=\-|])|(?<![=<>-])>(?![=]))/g, { "≤": ["<"], "≥": [">"], "≠": ["="], "<=": ["<"], ">=": [">"], "!=": ["=="], "==": ["!="], "=": ["≠"], "<": ["≤"], ">": ["≥"] }),

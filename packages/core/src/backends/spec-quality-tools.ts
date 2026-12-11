@@ -17,6 +17,7 @@ import {
 import { pathFrom, realPathAsStored } from "../workflows/lib/repository-paths.ts";
 import { equivalenceReviewSchema, type EquivalenceReview } from "../workflows/lib/verdicts.ts";
 import { containedFolder } from "./contained-writes.ts";
+import { checkOutcome, reportedLength, rerunsAlone, stoppedReason, takesNext, workerCount } from "./mutate-job-rules.ts";
 import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
@@ -179,9 +180,23 @@ async function keptFolder(folder: string): Promise<string> {
     return folder;
 }
 
-/** A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. */
+/**
+ * A fresh copy of the snapshot at `tree`, so what one check leaves there never reaches the next. On Windows a folder
+ * can't go while a handle on it is open, as one a check just ended may hold for a moment more: the whole removal is
+ * tried again up to 6 times, 100 ms, then 200 ms, … 600 ms apart, 2.1 s in all however deep the busy entry, before
+ * mutate stops. Node's own retries are per entry, and a parent's restart them under it, so they aren't used.
+ */
 async function freshTree(snapshot: string, tree: string): Promise<void> {
-    await rm(tree, { recursive: true, force: true });
+    for (let attempt = 1; ; attempt++) {
+        try {
+            await rm(tree, { recursive: true, force: true });
+            break;
+        } catch (error) {
+            const code = (error as NodeJS.ErrnoException).code;
+            if (attempt > 6 || (code !== "EBUSY" && code !== "EPERM" && code !== "ENOTEMPTY")) throw error;
+            await new Promise(resolve => setTimeout(resolve, attempt * 100));
+        }
+    }
     await cp(snapshot, tree, { recursive: true, verbatimSymlinks: true });
     await ownFolder(tree);
 }
@@ -463,10 +478,7 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
  * started is an error too: what it left running may have read the next mutant's files.
  */
 const outcomeOf = (result: ProcessResult): ReportedMutant["outcome"] =>
-    result.left_running !== undefined ? "error"
-        : result.timed_out ? "timeout"
-        : result.error !== undefined || result.exit_code === null || result.exit_code >= 128 ? "error"
-            : result.exit_code === 0 ? "survived" : result.exit_code === 125 ? "unviable" : "killed";
+    checkOutcome(result.left_running !== undefined, result.timed_out, result.error !== undefined || result.exit_code === null, result.exit_code ?? 0);
 
 const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --work <dir> --out <report.json> [--check '<command>' [--cwd <dir>]] [--input <file>]… [--root <dir>] [--max <n>] [--seed <seed>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
 
@@ -899,10 +911,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             await writeFile(temporary, `${JSON.stringify({ schema: mutationReportSchemaId, outcome })}\n`);
             await rename(temporary, join(cacheDirectory, `${key}.json`));
         };
-        const workers = Math.max(1, Math.min(jobs, tried.length - reusable.size));
+        const workers = workerCount(jobs, tried.length, reusable.size);
 
         type Result = { outcome: ReportedMutant["outcome"]; cached: boolean };
-        const clean = (result: Result) => settled(result.outcome);
         /**
          * One mutant's check on a fresh copy of the snapshot, the mutated file written anew so it is never a link; undefined
          * when `stop` ended it: a mutant after an iteration run's first survivor, or one running when its budget ran out.
@@ -955,7 +966,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         };
         const timer = deadline === undefined ? undefined : setTimeout(() => timeUp.abort(), Math.max(0, deadline - Date.now()));
         const worker = async (index: number) => {
-            for (let position = next++; position < tried.length && position < stopAt && !timeUp.signal.aborted; position = next++) {
+            // After the caller cancels, no worker takes another mutant, so none copies a tree or writes a mutant for a run that already failed.
+            for (let position = next++; takesNext(position, tried.length, stopAt !== Number.POSITIVE_INFINITY, stopAt, timeUp.signal.aborted, signal.aborted); position = next++) {
                 const reused = reusable.get(position);
                 if (reused !== undefined) {
                     await record(position, { outcome: reused, cached: true });
@@ -973,12 +985,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         };
         /** What the report lists: the mutants in the order tried, up to the first that didn't run and, when iterating, the first survivor. */
         const reportedPositions = () => {
-            const positions: number[] = [];
-            for (let position = 0; position < tried.length && results.has(position); position++) {
-                positions.push(position);
-                if (iterating && results.get(position)!.outcome === "survived") break;
-            }
-            return positions;
+            const has = tried.map((_, position) => results.has(position));
+            const outcomes = tried.map((_, position) => results.get(position)?.outcome ?? "error");
+            return Array.from({ length: reportedLength(outcomes, has, iterating) }, (_, position) => position);
         };
         let rerun = 0;
         try {
@@ -988,7 +997,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             if (workers > 1) {
                 for (const position of reportedPositions()) {
                     if (position > stopAt) break;
-                    if (clean(results.get(position)!)) continue;
+                    if (!rerunsAlone(workers, results.get(position)!.outcome)) continue;
+                    // After the caller cancels, no rerun copies a tree or writes a mutant for a run that already failed.
+                    signal.throwIfAborted();
                     const result = timeUp.signal.aborted ? undefined : await runMutant(1, position, timeUp.signal);
                     if (result === undefined) {
                         results.delete(position);
@@ -998,6 +1009,9 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                     await record(position, result);
                 }
             }
+            // The caller's cancel fails the run whenever it came before this point, even while no check ran to reject it,
+            // so a cancelled run writes no report. A cancel that comes after it leaves the report to be written.
+            signal.throwIfAborted();
         } finally {
             clearTimeout(timer);
         }
@@ -1014,7 +1028,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const killed = reported.filter(mutant => mutant.outcome === "killed").length + timedOut.length;
         // Partial when a mutant the run chose has no outcome: an iteration run that stopped at a survivor, its --sample or its --budget.
         const partial = reported.length < order.length;
-        const stopped = !partial ? undefined : survivors.length ? "survivor" : timeUp.signal.aborted ? "budget" : "sample";
+        const reason = stoppedReason(reported.length, order.length, survivors.length, timeUp.signal.aborted);
+        const stopped = reason === "none" ? undefined : reason;
         const report: MutationReport = {
             schema: mutationReportSchemaId, kind, root, files: relativeFiles.map(path => ({ path, sha256: sha256(texts.get(path)!) })), inputs,
             check, seed, available: all.length, generated: reported.length, killed, timed_out: timedOut.length, unviable: unviable.length,
@@ -1093,7 +1108,7 @@ const differentialHelp = (backend: string): ToolHelp => {
         summary: differentialSummary,
         usage: `pdd-kit tool ${backend} differential <harness> --out <report.json> [options]`,
         details: [
-            "Reads manifest.json from <harness>. Pairwise harnesses run generate (PDD_CASES inputs for PDD_SEED), feed edge_cases and generated JSON lines to run_original and run_model (or run_extracted), and compare every output. Replay harnesses run replay over PDD_CASES traces and read a final JSON summary line. An optional coverage command reports real-code line coverage (0 to 100).",
+            "Reads manifest.json from <harness>. Pairwise harnesses run generate (PDD_CASES inputs for PDD_SEED), feed edge_cases and generated JSON lines to run_original and run_model (or run_extracted), and compare every output. Replay harnesses run replay over PDD_CASES traces and read a final JSON summary line, which counts as a replay only when its replayed equals cases plus edge_cases. An optional coverage command reports real-code line coverage (0 to 100).",
         ],
         arguments: [
             { term: "<harness>", description: "Path to the unit's crosscheck directory (containing manifest.json) or directly to its manifest.json." },
@@ -1195,15 +1210,19 @@ const differential: BackendTool = {
             const replayed = await run(manifest.replay!, "", "replay");
             const last = lines(replayed.stdout).at(-1);
             try {
-                const summary = JSON.parse(last ?? "") as { cases?: unknown; edge_cases?: unknown; disagreements?: unknown; examples?: unknown };
+                const summary = JSON.parse(last ?? "") as { cases?: unknown; edge_cases?: unknown; disagreements?: unknown; replayed?: unknown; examples?: unknown };
                 const whole = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0;
                 caseCount = whole(summary.cases) ? summary.cases : 0;
                 edgeCount = whole(summary.edge_cases) ? summary.edge_cases : 0;
                 disagreements = whole(summary.disagreements) ? summary.disagreements : 0;
                 if (!whole(summary.cases) || !whole(summary.disagreements) || (summary.edge_cases !== undefined && !whole(summary.edge_cases))) errors.push("replay's last line names no whole, non-negative cases, edge_cases and disagreements");
+                // A replay is evidence only over the traces TLC judged, so the summary must say it judged every one.
+                else if (!whole(summary.replayed) || summary.replayed !== caseCount + edgeCount) {
+                    errors.push(`replay's last line says TLC judged ${whole(summary.replayed) ? summary.replayed : "no number of"} traces, not all ${caseCount + edgeCount} (cases plus edge_cases): name them as "replayed"`);
+                }
                 if (Array.isArray(summary.examples)) for (const example of summary.examples.slice(0, 5)) examples.push({ input: JSON.stringify(example), original: "", model: "" });
             } catch {
-                errors.push("replay's last line isn't the JSON summary {\"cases\",\"edge_cases\",\"disagreements\"}");
+                errors.push("replay's last line isn't the JSON summary {\"cases\",\"edge_cases\",\"disagreements\",\"replayed\"}");
             }
         }
         let coverage: number | null = null;
