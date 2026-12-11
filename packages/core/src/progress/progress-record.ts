@@ -1,5 +1,8 @@
+import { closeSync, constants, fstatSync, openSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
+
+import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { containedFolder, type ContainedWrites } from "../backends/contained-writes.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
@@ -182,26 +185,50 @@ export function declarePlans(record: ProgressRecord, slugs: readonly string[]): 
 export class RecordBusy extends Error {}
 
 const sleep = (ms: number) => new Promise(done => setTimeout(done, ms));
-const staleLockMs = 30_000;
 
-/** Runs `work` holding the record's lock, so two records never lose each other's step. */
+/**
+ * Opens the record's lock file `lock` to lock it: never through a link at its name, never waiting on a pipe, and only
+ * while what is open is the regular file the name holds, looked at without following one (Windows has no refusing
+ * open). Throws otherwise.
+ */
+async function openLock(lock: string): Promise<number> {
+  // Opened to be locked alone, nothing read or written: flock, and LockFileEx on Windows, take a read-only file.
+  const fd = openSync(lock, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    const named = await lstat(lock, { bigint: true });
+    if (!opened.isFile() || !named.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) throw new Error(`${lock} isn't a regular file of its own`);
+    return fd;
+  } catch (error) {
+    closeSync(fd);
+    throw error;
+  }
+}
+
+/**
+ * Runs `work` holding the record's lock, so two records never lose each other's step. The lock is the system's own on
+ * the file progress.lock (flock, or LockFileEx on Windows, through the native module): the system lets it go when its
+ * holder closes the file or ends, so a lock is never taken from a pdd-kit still working, however long its evidence
+ * takes, and one a stopped pdd-kit held never holds a record up. The file is made once through the project's folder
+ * handle and never removed, so no pdd-kit removes another's lock, and what it holds says nothing.
+ */
 async function holdingLock<T>(files: ContainedWrites, root: string, work: () => Promise<T>): Promise<T> {
   const lock = lockFile(root);
+  await files.writeNew(lock, "");
+  if (await files.kind(lock) !== "file") throw new Error(`${lock} isn't a regular file, so the record can't be locked`);
+  const native = await loadNativeBinding();
   const deadline = Date.now() + 10_000;
   for (;;) {
-    if (await files.writeNew(lock, `${process.pid} ${Date.now()}\n`)) break;
-    const taken = Number((await files.read(lock))?.text.split(" ")[1]);
-    if (Number.isFinite(taken) && Date.now() - taken > staleLockMs) {
-      await files.remove(lock);
-      continue;
+    const fd = await openLock(lock);
+    let held = false;
+    try {
+      held = native.installLockTry(fd);
+      if (held) return await work();
+    } finally {
+      closeSync(fd);
     }
-    if (Date.now() > deadline) throw new RecordBusy(`another pdd-kit has held ${lock} for 10 seconds, so nothing was recorded: try again, or remove the file if no pdd-kit is running`);
+    if (Date.now() > deadline) throw new RecordBusy(`another pdd-kit has held ${lock} for 10 seconds, so nothing was recorded: try again once it has finished`);
     await sleep(50);
-  }
-  try {
-    return await work();
-  } finally {
-    await files.remove(lock);
   }
 }
 

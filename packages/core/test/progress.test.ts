@@ -2,7 +2,8 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync } from "node:fs";
+import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 import { chmod, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -10,7 +11,7 @@ import { test, type TestContext } from "node:test";
 import { registry } from "../src/backends/registry.ts";
 import { checkedTargets, runTool } from "../src/backends/tool-cli.ts";
 import type { ToolHelp } from "../src/backends/tool-help.ts";
-import { keepsProgress, parseRecord, progressFile, writeState, readProgress, RecordUnreadable, type ProgressRecord } from "../src/progress/progress-record.ts";
+import { changeProgress, declarePlans, keepsProgress, parseRecord, progressFile, RecordBusy, writeState, readProgress, RecordUnreadable, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { issueReceipt, readReceipt, worktreeState } from "../src/progress/receipts.ts";
 import { readIndexEntries } from "../src/readers/git-index.ts";
 import { progressDisplay, progressPanel } from "../src/progress/view.ts";
@@ -169,6 +170,27 @@ test("records made at once each land, under the record's lock", native, async t 
   const results = await Promise.all(slugs.map(slug => progress(root, "record", slug, "plan.intent")));
   assert.deepEqual(results.map(result => result.code), slugs.map(() => 0), results.map(result => result.err).join(""));
   assert.deepEqual((await readProgress(root)).plans.map(plan => plan.slug).sort(), slugs);
+});
+
+test("the record's lock is the system's lock on its file: a lock file a stopped pdd-kit left never holds a record up, and a lock another holds is never taken, however old its file looks", native, async t => {
+  const root = await project(t);
+  await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
+  const lock = join(root, ".pdd-kit", "state", "progress.lock");
+  await writeFile(lock, "");
+  const first = await progress(root, "record", "a", "plan.intent");
+  assert.equal(first.code, 0, first.err);
+  // Another holds the system's lock on the file, whose text says it was taken long ago: the record waits, then says so.
+  await writeFile(lock, `1 ${Date.now() - 600_000}\n`);
+  const native = await loadNativeBinding();
+  const held = openSync(lock, "r");
+  t.after(() => { try { closeSync(held); } catch {} });
+  assert.equal(native.installLockTry(held), true);
+  await assert.rejects(changeProgress(root, async record => declarePlans(record, ["taken"])), RecordBusy);
+  assert.ok(existsSync(lock), "the lock file is never removed");
+  closeSync(held);
+  const after = await progress(root, "record", "b", "plan.intent");
+  assert.equal(after.code, 0, after.err);
+  assert.deepEqual((await readProgress(root)).plans.map(plan => plan.slug).sort(), ["a", "b"]);
 });
 
 test("proved needs the plan's backend to have passed its trust account on the files as they are now", native, async t => {
