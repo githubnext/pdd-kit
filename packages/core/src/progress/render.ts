@@ -58,6 +58,9 @@ function fit(text: string, width: number | undefined): string {
   return `${[...text].slice(0, width - 1).join("")}…`;
 }
 
+/** What starts every status line: the turnstile, logic's "proves", and PDD, so the line reads as PDD Kit's among an agent's statuses. */
+export const linePrefix = "⊢ PDD";
+
 /** Who the progress waits on now: the active entry's step decides. */
 export function progressWaitingOn(record: ProgressRecord): WaitingOn {
   const active = record.active;
@@ -73,14 +76,14 @@ export function progressWaitingOn(record: ProgressRecord): WaitingOn {
 /** The progress as one status line, cut to `width` characters when given. */
 export function progressLine(record: ProgressRecord, titles: BackendTitles = {}, width?: number): string {
   const active = record.active;
-  if (active?.kind === "quick" && record.quick !== undefined) return fit(`PDD · quick check · ${record.quick.note ?? "checking"}`, width);
+  if (active?.kind === "quick" && record.quick !== undefined) return fit(`${linePrefix} · quick check · ${record.quick.note ?? "checking"}`, width);
   if (active?.kind === "setup") {
     const setup = record.setup.find(entry => entry.backend === active.backend);
-    if (setup !== undefined) return fit(`PDD · ${setupWords(setup, titles)}`, width);
+    if (setup !== undefined) return fit(`${linePrefix} · ${setupWords(setup, titles)}`, width);
   }
   const plan = focusPlan(record);
-  if (plan === undefined) return fit("PDD · No verification in progress", width);
-  const head = `PDD ${plan.slug}${ofPlans(record, plan)} ${progressBar(plan.step)}`;
+  if (plan === undefined) return fit(`${linePrefix} · No verification in progress`, width);
+  const head = `${linePrefix} ${plan.slug}${ofPlans(record, plan)} ${progressBar(plan.step)}`;
   if (plan.step === undefined) return fit(`${head} · Not started`, width);
   const words = planWords(plan, plan.step);
   return fit(`${head} · ${words.now}${words.next === undefined ? "" : ` · Next: ${words.next}`}`, width);

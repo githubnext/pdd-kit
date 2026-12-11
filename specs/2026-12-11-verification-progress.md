@@ -233,7 +233,7 @@ MCP (pdd-kit mcp, Codex only): tool "progress_status" with _meta["openai/ui"].en
 }
 ```
 
-`history` is append-only; the current step is its last entry. Inline work (`pdd-kit-manual`'s small-request path) is recorded under the synthetic slug `inline` and renders as `PDD · quick check · <what>`. Recording `Quick.done` clears it from the line.
+`history` is append-only; the current step is its last entry. Inline work (`pdd-kit-manual`'s small-request path) is recorded under the synthetic slug `inline` and renders as `⊢ PDD · quick check · <what>`. Recording `Quick.done` clears it from the line.
 
 ### 5.4 Algorithms and State Management
 
@@ -250,9 +250,9 @@ record_step(project, claim)
 **Rendering, plain words** (`pdd-voice`): no "stage", "round", "adversary" or "SPOT":
 
 ```text
-line:       PDD refunds (1 of 3) ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan
-waiting:    PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)
-blocked:    PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · Blocked: the spec needs a decision
+line:       ⊢ PDD refunds (1 of 3) ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan
+waiting:    ⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)
+blocked:    ⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · Blocked: the spec needs a decision
 checklist:  refunds, plan 1 of 3
              ✓ Verus set up
              ✓ What it should do
@@ -265,7 +265,7 @@ checklist:  refunds, plan 1 of 3
              ○ Build and CI
 ```
 
-Nothing takes rows above the prompt by default: the footer line carries a twelve-cell bar and the active plan's percentage. Each of the eight milestones counts the same, the one the plan is on counts half until its last step, and tries don't move it, so `plan.review` reads 31% on try 1 and on try 5. `✗` beside the bar marks a blocked or failed run. Several plans show the active plan's percentage only, after `(1 of 3)`. The checklist, at most 10 lines, opens on demand with `/pdd-status` as an overlay boxed under a title with the plan and its percentage (`PDD Kit · refunds · 31%`), with "Esc to close" in its bottom edge. The line is cut to `--width`, or to `COLUMNS` in a status-line command.
+Nothing takes rows above the prompt by default: the footer line carries a twelve-cell bar and the active plan's percentage. Each of the eight milestones counts the same, the one the plan is on counts half until its last step, and tries don't move it, so `plan.review` reads 31% on try 1 and on try 5. `✗` beside the bar marks a blocked or failed run. Several plans show the active plan's percentage only, after `(1 of 3)`. The checklist, at most 10 lines, opens on demand with `/pdd-status` as an overlay boxed under a title with the plan and its percentage (`⊢ PDD Kit · refunds · 31%`), with "Esc to close" in its bottom edge. The line is cut to `--width`, or to `COLUMNS` in a status-line command.
 
 **Refresh per agent:**
 

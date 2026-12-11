@@ -50,7 +50,7 @@ async function inScratchHome(path: string[], body: () => Promise<void>): Promise
   }
 }
 
-describe("PDD Kit for Pi", () => {
+describe("⊢ PDD Kit for Pi", () => {
   test("ast_grep finds a function by its shape in the session's project", { skip: needsNativeAddon }, async () => {
     const project = join(scratch, "project");
     await mkdir(join(project, "src"), { recursive: true });
@@ -101,11 +101,11 @@ describe("PDD Kit for Pi", () => {
     await inScratchHome(["/usr/bin"], async () => {
       await extension.fire("session_start", { cwd: project, hasUI: true, ui });
     });
-    assert.equal(status.get("pdd-kit"), "PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them");
+    assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them");
     assert.deepEqual(widgets, [], "nothing takes rows above the prompt");
     await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("plan.check"));
     await extension.fire("tool_execution_end", {});
-    assert.equal(status.get("pdd-kit"), "PDD refunds ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them");
+    assert.equal(status.get("pdd-kit"), "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them");
     await extension.fire("session_shutdown", {});
     assert.equal(status.get("pdd-kit"), undefined);
   });

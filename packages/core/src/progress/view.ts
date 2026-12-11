@@ -3,7 +3,7 @@ import { unwatchFile, watchFile } from "node:fs";
 import { registry } from "../backends/registry.ts";
 import type { ProofBackend } from "../backends/types.ts";
 import { progressFile, progressRoot, readProgress, RecordUnreadable } from "./progress-record.ts";
-import { focusPlan, progressChecklist, progressLine, progressPercent, progressTitle, type BackendTitles } from "./render.ts";
+import { focusPlan, linePrefix, progressChecklist, progressLine, progressPercent, progressTitle, type BackendTitles } from "./render.ts";
 
 /** The short name people know each backend by: its title up to the first comma, such as Verus. */
 export const backendTitles = (backends: readonly ProofBackend[] = registry): BackendTitles =>
@@ -35,7 +35,7 @@ export async function progressViewAt(root: string, width?: number): Promise<Prog
     };
   } catch (error) {
     if (!(error instanceof RecordUnreadable)) throw error;
-    return { root, line: "PDD · The progress record can't be read: run pdd-kit tool progress show for why", checklist: [] };
+    return { root, line: `${linePrefix} · The progress record can't be read: run pdd-kit tool progress show for why`, checklist: [] };
   }
 }
 
