@@ -51,7 +51,7 @@ Ask in plain words: "Verify my codebase." PDD Kit reads your code, tests and his
 
 ### Prove the code
 
-PDD Kit proves [supported languages](#supported-languages) [in place](docs/reference/glossary.md#in-place) when the language's [proof tool](docs/reference/glossary.md#proof-tool) accepts the code. For protocols and state machines, it checks a [model](docs/reference/glossary.md#model) and ties it to your code with tests. Everything else stays a [trusted](#ship-it-and-report-honestly) boundary: tests check it, and the report says no proof covers it.
+PDD Kit proves code in [supported languages](#supported-languages) directly [in place](docs/reference/glossary.md#in-place) when the language's [proof tool](docs/reference/glossary.md#proof-tool) accepts it. For protocols and state machines, it checks a [model](docs/reference/glossary.md#model) and ties it to your code with tests. Everything else stays a [trusted](#ship-it-and-report-honestly) boundary: tests check it, and the report says no proof covers it.
 
 <p align="center">
   <picture>
