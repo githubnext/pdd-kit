@@ -8817,7 +8817,7 @@ const { readNulList } = module_readers_git_list;
 const { symbolClass } = module_readers_nm;
 const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palAst, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
 const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, outputPlaces, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
-const { printedPath } = module_workflows_lib_printed_path;
+const { printedPath, printedText } = module_workflows_lib_printed_path;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 const palIrFile = "pal.ir";
 const targetFact = /^assume Palow_(?:little_endian : Pulse\.Lib\.C\.Palow\.Target\.little_endian == (?:true|false)|ptr_64 : Pulse\.Lib\.C\.Palow\.Target\.ptr_64 == (?:true|false)|max_align : FStar\.SizeT\.v Pulse\.Lib\.C\.Palow\.Target\.max_align == \d+)$/;
@@ -9233,18 +9233,20 @@ async function palObligations(ledger, lines, run) {
             if (definition.body === undefined)
                 continue;
             const { name } = definition;
+            // clang's name for it, as a line shows it: the AST is the tool's text, so each control in it is written as \u{…}.
+            const printedName = printedText(name);
             // Where the definition starts, by the line markers of the text clang parsed.
             const place = definition.start.file === "<stdin>" ? places[definition.start.line - 1] : undefined;
             const path = place === undefined || place.file.startsWith("<") ? undefined : resolve(outputCwd, place.file);
             const at = path === undefined ? undefined : realOf(path);
             if (place === undefined || path === undefined || at === undefined) {
-                unread(`${name} starts at ${place === undefined ? `no line the preprocessor's markers place (${definition.start.file}:${definition.start.line})` : `${place.file}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
+                unread(`${printedName} starts at ${place === undefined ? `no line the preprocessor's markers place (${printedPath(definition.start.file)}:${definition.start.line})` : `${printedPath(place.file)}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
                 complete = false;
                 continue;
             }
             const where = `${show(path)}:${place.line}`;
             if (at !== real) {
-                const line = `SKIP       ${where}  ${name}: a header's definition, which PAL proves only where the code it translates calls it`;
+                const line = `SKIP       ${where}  ${printedName}: a header's definition, which PAL proves only where the code it translates calls it`;
                 if (repositoryPath(run.root, at) !== undefined && basename(at) !== "pal.h" && !shown.has(line))
                     lines.push(line);
                 shown.add(line);
@@ -9259,28 +9261,28 @@ async function palObligations(ledger, lines, run) {
                 chain.push(earlier);
             }
             if (chain.at(-1).previous !== undefined) {
-                unread(`${name} at ${where}: its earlier declaration ${chain.at(-1).previous} isn't a function declaration of the AST`);
+                unread(`${printedName} at ${where}: its earlier declaration ${printedText(chain.at(-1).previous)} isn't a function declaration of the AST`);
                 complete = false;
                 continue;
             }
             const anchor = palAnchors.find(([prefix]) => name.startsWith(prefix));
             if (anchor !== undefined && definition.body.empty && definition.type === "void (void)" && !built.has(name)
                 && annotations(definition).some(read => read?.name === anchor[1] && read.more && read.args === 2)) {
-                lines.push(`SKIP       ${where}  ${name}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
+                lines.push(`SKIP       ${where}  ${printedName}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
                 continue;
             }
             if (chain.every(declaration => annotations(declaration).some(read => read?.name === "pal-ignore" && !read.more && read.args === 0))) {
-                lines.push(`SKIP       ${where}  ${name}: _pal_ignore on every declaration of it, so PAL leaves it out`);
+                lines.push(`SKIP       ${where}  ${printedName}: _pal_ignore on every declaration of it, so PAL leaves it out`);
                 continue;
             }
             // A function is TU-local when any declaration of it says static, which the later ones inherit.
             const prefix = chain.some(declaration => declaration.static) ? run.prefixes?.get(file) : "";
             if (prefix === undefined) {
-                lines.push(ledger.incomplete(`AST        ${where}  ${name}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
+                lines.push(ledger.incomplete(`AST        ${where}  ${printedName}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
                 complete = false;
                 continue;
             }
-            const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${name}`);
+            const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${printedName}`);
             if (unknown !== undefined)
                 lines.push(unknown);
             asked++;
@@ -9421,7 +9423,7 @@ async function palTrust(options) {
         const out = resolve(root, run.out);
         const diagnostics = (await readFile(join(out, "diagnostics.json"), "utf8").catch(() => undefined))?.trim();
         if (diagnostics !== "{}")
-            fail(`PAL        ${show(out)}/diagnostics.json is ${diagnostics === undefined ? "missing" : `not {}: ${diagnostics.slice(0, 300)}`}`);
+            fail(`PAL        ${show(out)}/diagnostics.json is ${diagnostics === undefined ? "missing" : `not {}: ${printedText(diagnostics.slice(0, 300))}`}`);
         const names = (await readdir(out).catch(() => [])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti")).sort();
         const map = await origins(out, root);
         if (typeof map === "string") {
@@ -9469,13 +9471,13 @@ async function palTrust(options) {
                 errored.add(module);
             }
             for (const message of read_) {
-                const at = `${basename(message.file ?? name)}:${message.line}`;
+                const at = `${printedPath(basename(message.file ?? name))}:${message.line}`;
                 if (message.level === "Error") {
-                    fail(`F*         ERROR ${message.number} ${at}: ${message.text.slice(0, 300)}`);
+                    fail(`F*         ERROR ${message.number} ${at}: ${printedText(message.text.slice(0, 300))}`);
                     errored.add(basename(message.file ?? name).replace(/\.fsti?$/, ""));
                 }
                 else if (message.number === tacticAdmit)
-                    fail(`ESCAPE     F* reports 296, a goal a tactic admitted, ${at}: ${message.text.slice(0, 300)}`);
+                    fail(`ESCAPE     F* reports 296, a goal a tactic admitted, ${at}: ${printedText(message.text.slice(0, 300))}`);
                 else if (message.number === escapeReport) {
                     // F* checks a module's dependencies with it when their checked files aren't there yet, so a target fact can be another generated module's.
                     const about = basename(message.file ?? "").replace(/\.fsti?$/, "");
@@ -9483,7 +9485,7 @@ async function palTrust(options) {
                     const line = names.includes(`${about}.fst`) ? (await readFile(join(out, `${about}.fst`), "utf8")).replace(/\r\n/g, "\n").split("\n")[message.line - 1] : undefined;
                     if (reported?.[1] === about && line !== undefined && targetFact.test(line))
                         continue;
-                    fail(`ESCAPE     F* reports 335, ${at}: ${message.text.slice(0, 300)}`);
+                    fail(`ESCAPE     F* reports 335, ${at}: ${printedText(message.text.slice(0, 300))}`);
                 }
             }
         }
@@ -11190,14 +11192,14 @@ async function palcsTrust(options) {
                 fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
             }
             for (const issue of issues) {
-                const at = `${basename(issue.file ?? name)}:${issue.line}`;
+                const at = `${printedPath(basename(issue.file ?? name))}:${issue.line}`;
                 if (issue.level === "Error") {
                     clean = false;
-                    fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${issue.text.slice(0, 300)}`);
+                    fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${printedText(issue.text.slice(0, 300))}`);
                 }
                 else if (issue.number === escapeReport || issue.number === tacticAdmit) {
                     clean = false;
-                    fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${issue.text.slice(0, 300)}`);
+                    fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${printedText(issue.text.slice(0, 300))}`);
                 }
             }
             if (clean)

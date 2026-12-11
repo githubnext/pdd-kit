@@ -696,9 +696,9 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
       // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
       if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) { clean = false; fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); }
       for (const issue of issues) {
-        const at = `${basename(issue.file ?? name)}:${issue.line}`;
-        if (issue.level === "Error") { clean = false; fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${issue.text.slice(0, 300)}`); }
-        else if (issue.number === escapeReport || issue.number === tacticAdmit) { clean = false; fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${issue.text.slice(0, 300)}`); }
+        const at = `${printedPath(basename(issue.file ?? name))}:${issue.line}`;
+        if (issue.level === "Error") { clean = false; fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${printedText(issue.text.slice(0, 300))}`); }
+        else if (issue.number === escapeReport || issue.number === tacticAdmit) { clean = false; fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${printedText(issue.text.slice(0, 300))}`); }
       }
       if (clean) for (const record of read) if (record.kind === "verified" && !record.iface && `${record.module}.fst` === name) verified.add(record.module);
     }

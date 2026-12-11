@@ -1255,12 +1255,29 @@ test("pulse-csharp: the trust account quotes a palcs diagnostic with each C0 or 
   await palcsOut(root, [
     { severity: "warning", code: "PALCS0900", message: "`Id` is `[Admit]`ed\u001b[2J\u009b31m", file: named, range: { start: { line: 4 } } },
     { severity: "error", code: "PALCS0622\u0007", message: "general LINQ\u001b[2J", file: named, range: { start: { line: 4 } } },
-  ], {});
+  ], { "Func_Inc_Id.fst": "module Func_Inc_Id\n" });
+  // F*'s messages are its own output too: an error whose text holds ESC, U+009B and a newline before a line of its own.
+  await writeFile(join(root, "out", "Func_Inc_Id.fst.messages"), message(19, "Error", "bad\u001b[2J\u009b31m\nfake-line", "out/In\u001b[2Jc.fst", 3));
   const file = join(root, "Inc.cs");
   const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
   const result = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers: [], build });
   assert.match(result.text, /^ASSUMPTION PALCS0900 "In\\u001b\[2Jc\\u009b\.cs":5 {2}`Id` is `\[Admit\]`ed\\u\{1b\}\[2J\\u\{9b\}31m {2}\(an \[Admit\]/m);
   assert.match(result.text, /^PALCS {6}PALCS0622\\u\{7\} "In\\u001b\[2Jc\\u009b\.cs":5 {2}general LINQ\\u\{1b\}\[2J$/m);
+  assert.match(result.text, /^F\* {9}ERROR 19 "In\\u001b\[2Jc\.fst":3: bad\\u\{1b\}\[2J\\u\{9b\}31m\\u\{a\}fake-line$/m);
+  assert.doesNotMatch(result.text, /^fake-line/m, "a newline in F*'s text never starts a line of the account");
+  for (const line of result.text.split("\n")) assert.doesNotMatch(line, /[\u0000-\u001f\u0080-\u009f]/, line);
+});
+
+test("pulse-c: the trust account quotes what F* and PAL said with each C0 or C1 control written as \\u{…}, so none of it starts a line or drives the terminal", { skip: !hasClang }, async t => {
+  const root = await project(t, { "inc.c": "#include \"pal.h\"\n\nint32_t id(int32_t x)\n{\n  return x;\n}\n", "pal.h": testPalHeader });
+  await palOut(root, [
+    { file: "Func_id.fst", text: proved("id"), fsti: iface("id", "True"), messages: [targetMessages("Func_id"), message(19, "Error", "bad\u001b[2J\u009b31m\nfake-line", "out/In\u001b[2Jc.fst", 3)].join("\n"), decl: "id", from: "inc.c", line: 3, end: [6, 1] },
+  ], { diagnostics: "not json \u001b[2J\u009b31m" });
+  const result = await palTrust({ runs: [{ files: [join(root, "inc.c")], specs: [], out: join(root, "out") }], root });
+  assert.equal(result.ok, false);
+  assert.match(result.text, /^PAL {8}out\/diagnostics\.json is not \{\}: not json \\u\{1b\}\[2J\\u\{9b\}31m$/m);
+  assert.match(result.text, /^F\* {9}ERROR 19 "In\\u001b\[2Jc\.fst":3: bad\\u\{1b\}\[2J\\u\{9b\}31m\\u\{a\}fake-line$/m);
+  assert.doesNotMatch(result.text, /^fake-line/m, "a newline in F*'s text never starts a line of the account");
   for (const line of result.text.split("\n")) assert.doesNotMatch(line, /[\u0000-\u001f\u0080-\u009f]/, line);
 });
 
