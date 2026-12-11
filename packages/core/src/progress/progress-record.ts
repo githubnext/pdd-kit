@@ -1,5 +1,5 @@
 import { lstat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 
 import { containedFolder, type ContainedWrites } from "../backends/contained-writes.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
@@ -205,10 +205,23 @@ async function holdingLock<T>(files: ContainedWrites, root: string, work: () => 
   }
 }
 
-/** Makes the state folder ignore itself in git, so nothing in it is ever committed. */
+/**
+ * Makes the state folder ignore itself in git, so nothing in it is ever committed: its .gitignore is `*` alone. One that
+ * isn't there is made; one that holds anything else, which could ignore less, is written over with `*`. A .gitignore
+ * that is a link, or anything but a regular file, throws, and nothing is recorded.
+ */
 async function ensureIgnored(files: ContainedWrites, root: string): Promise<void> {
-  await files.writeNew(ignoreFile(root), "*\n");
+  if (await files.writeNew(ignoreFile(root), "*\n")) return;
+  const found = await files.read(ignoreFile(root));
+  if (found === undefined) throw new Error(`${ignoreFile(root)} can't be read, so the state folder may not ignore itself in git`);
+  if (found.text !== "*\n") await files.replace(ignoreFile(root), Buffer.from("*\n"));
 }
+
+/**
+ * A name in the state folder: lowercase names, each starting with a letter or digit, joined by the system's separator,
+ * as join makes one, so never `..`, an absolute path or another separator.
+ */
+const stateName = new RegExp(`^[a-z0-9][a-z0-9._-]*(?:${sep === "\\" ? "\\\\" : "/"}[a-z0-9][a-z0-9._-]*)*$`);
 
 /**
  * Changes the project's record under its lock: `change` gets the current record and returns the new one, or a reason
@@ -247,11 +260,17 @@ export async function keepsProgress(root: string): Promise<boolean> {
   }
 }
 
-/** Writes `text` to `name` in the project's state folder, when the project keeps progress there. */
+/**
+ * Writes `text` to `name` in the project's state folder, when the project keeps progress there, and makes the folder
+ * ignore itself in git first. `name` must be a name in the state folder, `/` between its parts (see stateName): any
+ * other, as one with `..`, an absolute path or a backslash, throws, and nothing is written.
+ */
 export async function writeState(root: string, name: string, text: string): Promise<boolean> {
+  if (!stateName.test(name)) throw new Error(`${JSON.stringify(name)} isn't a name in the state folder, so nothing was written`);
   const files = await containedFolder(root);
   try {
     if (await files.kind(stateFolder(root)) !== "folder") return false;
+    await ensureIgnored(files, root);
     await files.replace(join(stateFolder(root), name), Buffer.from(text));
     return true;
   } finally {

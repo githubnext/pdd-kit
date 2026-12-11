@@ -9,7 +9,7 @@ import { test, type TestContext } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { keepsProgress, parseRecord, progressFile, readProgress, RecordUnreadable, type ProgressRecord } from "../src/progress/progress-record.ts";
+import { keepsProgress, parseRecord, progressFile, writeState, readProgress, RecordUnreadable, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { issueReceipt, readReceipt, worktreeState } from "../src/progress/receipts.ts";
 import { readIndexEntries } from "../src/readers/git-index.ts";
 import { progressDisplay, progressPanel } from "../src/progress/view.ts";
@@ -448,6 +448,24 @@ test("a record, a receipt or a plan file reached through a link is never read: e
   const linked = await progress(root, "record", "refunds", "plan.ready");
   assert.equal(linked.code, 1);
   assert.match(linked.err, /plan\.md (can't be read|to approve)/);
+});
+
+test("the state folder takes a write only at a name of its own, and ignores everything in it in git whatever its .gitignore held", native, async t => {
+  const root = await project(t, true);
+  await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
+  await assert.rejects(writeState(root, join("..", "..", "pwned.txt"), "hijacked\n"), /isn't a name in the state folder/);
+  await assert.rejects(writeState(root, join(root, "pwned.txt"), "hijacked\n"), /isn't a name in the state folder/);
+  assert.ok(!existsSync(join(root, "pwned.txt")), "nothing is written outside the state folder");
+  // A write there makes the folder ignore itself, as a record does.
+  assert.equal(await writeState(root, join("receipts", "verus-trust.json"), "{}\n"), true);
+  assert.equal(await readFile(join(root, ".pdd-kit", "state", ".gitignore"), "utf8"), "*\n");
+  // A .gitignore that ignores less, or nothing, is made to ignore everything again.
+  for (const held of ["", "!*\n", "progress.json\n"]) {
+    await writeFile(join(root, ".pdd-kit", "state", ".gitignore"), held);
+    await progress(root, "record", "refunds", "plan.spec");
+    assert.equal(await readFile(join(root, ".pdd-kit", "state", ".gitignore"), "utf8"), "*\n", JSON.stringify(held));
+    assert.equal(execFileSync("git", ["-C", root, "status", "--porcelain", "--", ".pdd-kit"], { encoding: "utf8" }), "", `${JSON.stringify(held)}: nothing in the state folder shows in git`);
+  }
 });
 
 test("git's index reads entry by entry, and an entry of another shape is unread", () => {
