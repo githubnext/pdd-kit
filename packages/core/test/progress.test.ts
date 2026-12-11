@@ -176,6 +176,15 @@ test("show --format json carries the line, the checklist, who the run waits on a
   assert.equal(shown.checklist[0], "refunds · 44% done");
 });
 
+test("show's checklist ends by saying it is what pdd-kit recorded on this machine, and that CI's trust gate decides", native, async t => {
+  const root = await project(t);
+  await seed(root, planAt("refunds", "plan.intent-review"));
+  const lines = (await progress(root, "show", "--format", "checklist", "--width", "60")).out.split("\n");
+  assert.deepEqual(lines.slice(-4), ["", "Recorded by pdd-kit on this machine. CI's trust gate decides", "what's proved.", ""]);
+  assert.equal((await progress(root, "show")).out.split("\n").length, 2, "the status line stays one line");
+  assert.equal(JSON.parse((await progress(root, "show", "--format", "json")).out).checklist.at(-1), "  ○ Build and CI check the proof             to do", "JSON carries the checklist alone");
+});
+
 test("progress and ready can't be shadowed: no backend is named for a pdd-kit tool command, and none has a ready tool", () => {
   for (const backend of registry) {
     assert.ok(!["backend", "plan", "env", "progress"].includes(backend.id), backend.id);

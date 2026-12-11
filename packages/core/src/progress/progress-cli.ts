@@ -62,6 +62,7 @@ export const progressShowHelp: ToolHelp = {
   usage: "pdd-kit tool progress show [--format line|checklist|json] [--width <n>]",
   details: [
     "It only reads: it never changes the record. A project with no record prints PDD · No verification in progress.",
+    "The record is what pdd-kit noted on this machine as the skills ran, not a proof: the checklist ends by saying so. CI's trust gate decides what's proved.",
     "In a terminal, each status is coloured as well as marked and named; set NO_COLOR to turn colour off. A dumb terminal (TERM=dumb) or one whose locale isn't UTF-8 gets ASCII marks: [x] done, [>] now, [ ] to do, [!] stopped. Output that isn't a terminal is plain text.",
   ],
   options: [
@@ -213,7 +214,7 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
     const columns = width ?? (tty ? process.stdout.columns || undefined : undefined);
     const shown: Record<Format, () => string> = {
       line: () => progressLine(progress, titles, columns, style),
-      checklist: () => progressChecklist(progress, titles, { width: columns, style }).join("\n"),
+      checklist: () => progressChecklist(progress, titles, { width: columns, style, footnote: true }).join("\n"),
       json: () => JSON.stringify({ line: progressLine(progress, titles, width), checklist: progressChecklist(progress, titles), percent: focusPlan(progress) === undefined ? null : progressPercent(focusPlan(progress)!.step), waitingOn: progressWaitingOn(progress), record: progress }, null, 2),
     };
     const printed = shown[format as Format]();

@@ -371,10 +371,16 @@ export function layoutRows(rows: readonly ChecklistRow[], style: RenderStyle = {
   });
 }
 
+/** What a printed checklist ends with: the record is pdd-kit's note of the run on this machine, not a proof of it. */
+const recordFootnote = "Recorded by pdd-kit on this machine. CI's trust gate decides what's proved.";
+
 /** The progress as text: the plan's title, what is happening now and next, then each stage with its steps below it. */
-export function progressChecklist(record: ProgressRecord, titles: BackendTitles = {}, options: { width?: number; style?: RenderStyle } = {}): string[] {
+export function progressChecklist(record: ProgressRecord, titles: BackendTitles = {}, options: { width?: number; style?: RenderStyle; footnote?: boolean } = {}): string[] {
   const groups = progressGroups(record, titles);
   if (groups.length === 0) return [];
   const { now, next } = progressNowNext(record, titles);
-  return layoutRows(checklistRows({ heading: checklistHeading(record), now, next, groups }, options.style), options.style, options.width);
+  const rows = layoutRows(checklistRows({ heading: checklistHeading(record), now, next, groups }, options.style), options.style, options.width);
+  if (!options.footnote) return rows;
+  const style = options.style ?? {};
+  return [...rows, "", ...wrap(recordFootnote, options.width ?? Number.POSITIVE_INFINITY, style).map(line => paintWith(style)("muted", line))];
 }
