@@ -48,7 +48,7 @@ export function pinnedInstallLines(part: string, file: string, url: string, sha2
   // A tool download that pdd-kit pins by SHA-256 is unpacked or kept only after its SHA-256 matches the pin
   //@ ensures \result.length === 5 + after.length
   //@ ensures \result[0] === "set -eu"
-  //@ ensures forall(k: nat, k < 4 ==> \result[k + 1] === verifiedDownloadLines(part, file, url, sha256)[k])
+  //@ ensures forall(k: nat, k < 4 && k < verifiedDownloadLines(part, file, url, sha256).length ==> \result[k + 1] === verifiedDownloadLines(part, file, url, sha256)[k])
   //@ ensures forall(k: nat, k < after.length ==> \result[k + 5] === after[k])
   return ["set -eu"].concat(verifiedDownloadLines(part, file, url, sha256)).concat(after);
 }

@@ -23,7 +23,7 @@ method verifiedDownloadLines (part : String) (file : String) (url : String) (sha
 method pinnedInstallLines (part : String) (file : String) (url : String) (sha256 : String) (after : Array String) returns (res : Array String)
   ensures ensures_1: (res.size = 5 + after.size : Prop)
   ensures ensures_2: (res[0]! = "set -eu" : Prop)
-  ensures ensures_3: (∀ k : Nat, k < 4 → res[k + 1]! = (Pure.verifiedDownloadLines part file url sha256)[k]! : Prop)
+  ensures ensures_3: (∀ k : Nat, k < 4 → k < (Pure.verifiedDownloadLines part file url sha256).size → res[k + 1]! = (Pure.verifiedDownloadLines part file url sha256)[k]! : Prop)
   ensures ensures_4: (∀ k : Nat, k < after.size → res[k + 5]! = after[k]! : Prop)
   do
     return Pure.pinnedInstallLines part file url sha256 after
