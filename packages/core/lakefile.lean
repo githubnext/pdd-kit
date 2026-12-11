@@ -56,6 +56,11 @@ lean_lib CLexRules where
   srcDir := "src/workflows/lib"
   roots := #[`«c-lex-rules.types», `«c-lex-rules.def», `«c-lex-rules.proof», `«c-lex-rules.test.def»]
 
+-- src/readers/clang-ast-rules.ts and its tests
+lean_lib ClangAstRules where
+  srcDir := "src/readers"
+  roots := #[`«clang-ast-rules.types», `«clang-ast-rules.def», `«clang-ast-rules.spec», `«clang-ast-rules.proof», `«clang-ast-rules.test.def»]
+
 -- src/cli-route.ts and its tests
 lean_lib CliRoute where
   srcDir := "src"
@@ -96,6 +101,11 @@ lean_lib DriftRules where
 lean_lib ExpandRules where
   srcDir := "src/backends/verus"
   roots := #[`«expand-rules.types», `«expand-rules.def», `«expand-rules.spec», `«expand-rules.proof», `«expand-rules.test.types», `«expand-rules.test.def»]
+
+-- src/backends/fstar-kit/fstar-lexer-rules.ts and its tests
+lean_lib FStarLexerRules where
+  srcDir := "src/backends/fstar-kit"
+  roots := #[`«fstar-lexer-rules.types», `«fstar-lexer-rules.def», `«fstar-lexer-rules.proof», `«fstar-lexer-rules.test.def»]
 
 -- src/backends/fstar-kit/fstar-scan-rules.ts and its tests
 lean_lib FStarScanRules where
@@ -142,6 +152,11 @@ lean_lib JsoncRules where
   srcDir := "src/backends/lemmascript"
   roots := #[`«jsonc-rules.types», `«jsonc-rules.def», `«jsonc-rules.spec», `«jsonc-rules.proof», `«jsonc-rules.test.def»]
 
+-- src/launch-args-rules.ts and its tests
+lean_lib LaunchArgsRules where
+  srcDir := "src"
+  roots := #[`«launch-args-rules.types», `«launch-args-rules.def», `«launch-args-rules.proof», `«launch-args-rules.test.def»]
+
 -- src/backends/lean-kit/marker-rules.ts and its tests
 lean_lib LeanMarkerRules where
   srcDir := "src/backends/lean-kit"
@@ -171,6 +186,11 @@ lean_lib MutantRules where
 lean_lib MutateJobRules where
   srcDir := "src/backends"
   roots := #[`«mutate-job-rules.types», `«mutate-job-rules.def», `«mutate-job-rules.proof», `«mutate-job-rules.test.types», `«mutate-job-rules.test.def», `«mutate-job-rules.test.proof»]
+
+-- src/backends/new-file-rules.ts and its tests
+lean_lib NewFileRules where
+  srcDir := "src/backends"
+  roots := #[`«new-file-rules.types», `«new-file-rules.def», `«new-file-rules.proof», `«new-file-rules.test.types», `«new-file-rules.test.def», `«new-file-rules.test.proof»]
 
 -- src/readers/nm-line.ts and its tests
 lean_lib NmLine where
@@ -307,6 +327,11 @@ lean_lib ScoreRules where
   srcDir := "src/workflows/lib"
   roots := #[`«score-rules.types», `«score-rules.def», `«score-rules.proof», `«score-rules.test.types», `«score-rules.test.def», `«score-rules.test.proof»]
 
+-- src/secret-rules.ts and its tests
+lean_lib SecretRules where
+  srcDir := "src"
+  roots := #[`«secret-rules.types», `«secret-rules.def», `«secret-rules.spec», `«secret-rules.proof», `«secret-rules.test.types», `«secret-rules.test.def», `«secret-rules.test.proof»]
+
 -- src/session-rules.ts and its tests
 lean_lib SessionRules where
   srcDir := "src"
@@ -364,6 +389,16 @@ lean_lib ToolchainRules where
 lean_lib TreeDigestRules where
   srcDir := "src"
   roots := #[`«tree-digest-rules.types», `«tree-digest-rules.def», `«tree-digest-rules.spec», `«tree-digest-rules.proof», `«tree-digest-rules.test.def»]
+
+-- src/backends/verus/trust-list-rules.ts and its tests
+lean_lib TrustListRules where
+  srcDir := "src/backends/verus"
+  roots := #[`«trust-list-rules.types», `«trust-list-rules.def», `«trust-list-rules.proof», `«trust-list-rules.test.def»]
+
+-- src/backends/trust-kit/trust-mask-rules.ts and its tests
+lean_lib TrustMaskRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«trust-mask-rules.types», `«trust-mask-rules.def», `«trust-mask-rules.spec», `«trust-mask-rules.proof», `«trust-mask-rules.test.def»]
 
 -- src/backends/lemmascript/ts-marker-rules.ts and its tests
 lean_lib TsMarkerRules where
