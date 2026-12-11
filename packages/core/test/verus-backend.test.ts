@@ -1797,7 +1797,7 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
     // A folder on the way that others can write in could be swapped: the state folder itself is held to it too.
     if (process.platform !== "win32") {
         await chmod(join(dir, "state"), 0o777);
-        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state has mode 777, which lets others write in it/);
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*state, on the way to the account's builds, has mode 777, which lets others write in it/);
         await chmod(join(dir, "state"), 0o700);
     }
     // Another checkout of the project has a folder of its own.
@@ -1825,6 +1825,15 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
         }
     }
     assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    // A state folder inside the checkout is refused, and a folder of targets that was there before stays unmarked, so
+    // uninstall keeps it.
+    process.env.PDD_KIT_TOOLS_HOME = join(project, "state", "tools");
+    assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: pdd-kit's state folder .* is inside the checkout /);
+    process.env.PDD_KIT_TOOLS_HOME = join(dir, "earlier", "tools");
+    await mkdir(join(dir, "earlier", "verus", "targets"), { recursive: true, mode: 0o700 });
+    assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
+    assert.ok(!existsSync(join(dir, "earlier", "verus", "targets", ".pdd-kit-verus-targets")), "a folder pdd-kit didn't make isn't marked as its own");
+    process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
     // CARGO_TARGET_DIR, which the operator sets, as a shared build cache does, still wins, one folder per checkout inside it.
     const shared = join(dir, "shared-target");
     process.env.CARGO_TARGET_DIR = shared;
@@ -1840,7 +1849,7 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
     assert.equal(accountTarget(crates[1]!, {}), join(dir, "outside-target", "pdd-kit-account", checkout), "one outside it is taken from the crate too");
 });
 
-test("forgetting a binary removes every Cargo fingerprint folder that names it, and only those", async t => {
+test("forgetting a binary removes every Cargo fingerprint folder that names it, and only those", { skip: process.platform === "win32" && "on Windows pdd-kit can't tell the account's folder is private, so it removes nothing" }, async t => {
   const target = temporary("pdd-kit-forget-");
   t.after(() => rm(target, { recursive: true, force: true }));
   const fingerprint = async (path: string, names: string[]) => {
