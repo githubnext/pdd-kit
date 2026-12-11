@@ -303,7 +303,7 @@ export function anyLine(lines: string[], start: number, stop: number, test: Line
 /**
  * What scaffold does to a manifest, from what it holds: whether `[dependencies]` sets vstd, whether
  * `[package.metadata.verus]` sets verify to true or to anything, whether `[lints]` takes the workspace's lints, and
- * whether there is a `[lints.rust]`, it mentions pdd_refute, or it sets unexpected_cfgs.
+ * whether there is a `[lints.rust]`, it already names the cfg refuted tests use, or it sets unexpected_cfgs.
  */
 export function manifestPlan(hasVstd: boolean, verifyTrue: boolean, verifySet: boolean, workspaceLints: boolean, hasRustLints: boolean, mentionsRefute: boolean, setsUnexpectedCfgs: boolean): ManifestPlan {
   // The scaffold rule adds vstd, verify = true and the cfg lint only where each is missing, and only notes a verify or lint setting that is there already
