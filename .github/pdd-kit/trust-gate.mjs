@@ -25095,11 +25095,12 @@ return { windowsFolder };
 
 // windows-acl.ts
 const module_readers_windows_acl = (() => {
+const { printedText } = module_workflows_lib_printed_path;
 /**
  * Readers of what Windows prints about this user and folders' access lists: `whoami /user /fo csv /nh`, and the lines
  * the Verus account's PowerShell prints from .NET's own read of each folder's security descriptor, each account named
- * by its full SID and each right by its number, never an alias or a name, so they read alike in every language. They import nothing, since the
- * committed Verus gate carries them.
+ * by its full SID and each right by its number, never an alias or a name, so they read alike in every language. They
+ * import only printed-path.ts, which imports nothing, since the committed Verus gate carries them.
  */
 /** A SID as Windows writes it in full: `S-1-` and its authority and parts. */
 const sidPattern = "S-1-[0-9]+(?:-[0-9]+)+";
@@ -25112,7 +25113,7 @@ function readWhoamiUser(output) {
         if (user)
             records.push(user[1]);
         else
-            unread.push(`"${line}" isn't a user's name and SID`);
+            unread.push(`"${printedText(line)}" isn't a user's name and SID`);
     }
     return { records, unread };
 }
@@ -25161,7 +25162,7 @@ function readFolderAcls(output, count) {
             if (Number(folder[1]) === records.length)
                 at = { entries: [] };
             else
-                unread.push(`"${line}" isn't the next folder, ${records.length}`);
+                unread.push(`"${printedText(line)}" isn't the next folder, ${records.length}`);
         }
         else if (at !== undefined && owned && at.owner === undefined)
             at.owner = owned[1];
@@ -25172,7 +25173,7 @@ function readFolderAcls(output, count) {
             at.entries.push({ allows: rule[1] === "Allow", inherited: rule[2] === "True", sid: rule[3], rights: Number(rule[4]), inheritOnly: (Number(rule[5]) & 2) !== 0, toFolders: (Number(rule[6]) & 1) !== 0, text: line });
         }
         else
-            unread.push(`"${line}" isn't a folder's owner, its protection or an entry of its access list`);
+            unread.push(`"${printedText(line)}" isn't a folder's owner, its protection or an entry of its access list`);
     }
     close();
     if (records.length !== count)
@@ -25589,7 +25590,7 @@ function currentSid(outside) {
         return userSid;
     const ran = windowsTool("whoami.exe", ["/user", "/fo", "csv", "/nh"], outside);
     if (ran.status !== 0)
-        return { problem: ran.stderr.trim().slice(0, 300) || `whoami exited ${ran.status}` };
+        return { problem: printedTail(ran.stderr.trim().slice(0, 300)) || `whoami exited ${ran.status}` };
     const read = readWhoamiUser(ran.stdout);
     if (read.unread.length !== 0 || read.records.length !== 1)
         return { problem: read.unread.join("; ") || "it printed no SID" };
@@ -25615,12 +25616,12 @@ function windowsAclProblem(folders, own, made, outside, parents = new Set()) {
     for (const folder of folders.filter(folder => made.has(folder) && own(folder))) {
         const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], outside);
         if (set.status !== 0)
-            return cannotTell(`icacls couldn't make ${printedPath(folder)} yours alone (${(set.stdout + set.stderr).trim().slice(0, 300)})`, folder);
+            return cannotTell(`icacls couldn't make ${printedPath(folder)} yours alone (${printedTail((set.stdout + set.stderr).trim().slice(0, 300))})`, folder);
     }
     const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], outside, { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
     const { records, unread } = readFolderAcls(read.status === 0 ? read.stdout : "", folders.length);
     if (read.status !== 0 || unread.length) {
-        return cannotTell(`the access lists of the folders on the way to ${printedPath(folders.at(-1))} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)})`, folders.at(-1));
+        return cannotTell(`the access lists of the folders on the way to ${printedPath(folders.at(-1))} can't be read (${read.status === 0 ? unread.join("; ") : printedTail(read.stderr.trim().slice(0, 300))})`, folders.at(-1));
     }
     for (const [index, folder] of folders.entries()) {
         const mine = own(folder);
