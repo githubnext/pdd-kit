@@ -262,6 +262,7 @@ export function lookup(lines: string[], header: string, key: string): Found {
   //@ type lo nat
   //@ type i nat
   //@ type j nat
+  //@ type hi nat
   //@ type m nat
   //@ ensures \result.found === valueIn(lines, header, key).found
   //@ ensures \result.value === valueIn(lines, header, key).value
@@ -276,20 +277,27 @@ export function lookup(lines: string[], header: string, key: string): Found {
   }
   if (lo < 1) return { found: false, value: "" };
   let j = lo;
-  while (j < lines.length && headerOf(lines[j]!) === "") {
+  let hi = lines.length;
+  let open = true;
+  while (j < lines.length) {
     //@ invariant lo <= j && j <= lines.length
-    //@ invariant sectionEnd(lines, j) === sectionEnd(lines, lo)
+    //@ invariant open ==> hi === lines.length && sectionEnd(lines, j) === sectionEnd(lines, lo)
+    //@ invariant !open ==> hi === sectionEnd(lines, lo)
     //@ decreases lines.length - j
+    if (open && headerOf(lines[j]!) !== "") {
+      hi = j;
+      open = false;
+    }
     j = j + 1;
   }
   let found = false;
   let value = "";
   let m = lo;
-  while (m < j && m < lines.length) {
-    //@ invariant lo <= m && m <= j && j <= lines.length
+  while (m < hi && m < lines.length) {
+    //@ invariant lo <= m && m <= hi && hi <= lines.length
     //@ invariant found === lastValue(lines, key, lo, m).found
     //@ invariant value === lastValue(lines, key, lo, m).value
-    //@ decreases j - m
+    //@ decreases hi - m
     if (keyOf(lines[m]!) === key) {
       found = true;
       value = valueOf(lines[m]!);
@@ -328,6 +336,15 @@ export function archiveOf(lines: string[], name: string, target: string): Archiv
   return { status: "listed", url: url, sha256: sha256 };
 }
 
+/** The name of the component the toolchain needs `k`th, as needName names it, the renamed ones found with lookup. */
+export function componentName(lines: string[], k: number): string {
+  // Note: needName run: rustfmt and clippy by the names the manifest renames them to, found in passes over its lines.
+  //@ ensures \result === needName(lines, k)
+  if (k === 4) return renamed(lines, "rustfmt");
+  if (k === 5) return renamed(lines, "clippy");
+  return needName(lines, k);
+}
+
 /**
  * Each component archive the toolchain for `triple` needs, from a manifest of `lines` whose SHA-256 is `found`, the
  * code pinning `pinned`: none from a manifest whose SHA-256 isn't the pin, and from the pinned one each in order until
@@ -337,6 +354,7 @@ export function toolchainArchives(lines: string[], found: string, pinned: string
   // The toolchain rule reads a channel manifest only when its SHA-256 is the pinned one, and then takes each of the six components the toolchain needs, each with the SHA-256 the manifest gives it, or names the first it doesn't list
   //@ type k nat
   //@ ensures \result.status === "hash" || \result.status === "listed" || \result.status === "unavailable" || \result.status === "unlisted"
+  //@ ensures \result.failed >= 0
   //@ ensures (\result.status === "hash") <==> found !== pinned
   //@ ensures found !== pinned ==> \result.names.length === 0 && \result.urls.length === 0 && \result.hashes.length === 0
   //@ ensures found === pinned ==> ((\result.status === "listed") <==> forall(j: nat, j < 6 ==> listedIn(lines, sectionOf(needName(lines, j), needTarget(triple, j)))))
@@ -347,8 +365,6 @@ export function toolchainArchives(lines: string[], found: string, pinned: string
   //@ ensures \result.status === "unlisted" ==> \result.failed < 6 && availableIn(lines, sectionOf(needName(lines, \result.failed), needTarget(triple, \result.failed)))
   //@ ensures (\result.status === "unavailable" || \result.status === "unlisted") ==> \result.failedName === needName(lines, \result.failed)
   if (found !== pinned) return { status: "hash", failed: 0, failedName: "", names: [], urls: [], hashes: [] };
-  const rustfmt = renamed(lines, "rustfmt");
-  const clippy = renamed(lines, "clippy");
   const names: string[] = [];
   const urls: string[] = [];
   const hashes: string[] = [];
@@ -359,6 +375,7 @@ export function toolchainArchives(lines: string[], found: string, pinned: string
   while (k < 6 && status === "listed") {
     //@ invariant k <= 6
     //@ invariant status === "listed" || status === "unavailable" || status === "unlisted"
+    //@ invariant failed >= 0
     //@ invariant status !== "listed" ==> failed < k
     //@ invariant status === "listed" ==> names.length === k && urls.length === k && hashes.length === k
     //@ invariant status === "listed" ==> forall(j: nat, j < k ==> names[j] === needName(lines, j) && urls[j] === urlIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))) && hashes[j] === hashIn(lines, sectionOf(needName(lines, j), needTarget(triple, j))))
@@ -368,7 +385,7 @@ export function toolchainArchives(lines: string[], found: string, pinned: string
     //@ invariant status === "unlisted" ==> availableIn(lines, sectionOf(needName(lines, failed), needTarget(triple, failed)))
     //@ invariant status !== "listed" ==> failedName === needName(lines, failed)
     //@ decreases 6 - k
-    const name = k === 4 ? rustfmt : k === 5 ? clippy : needName(lines, k);
+    const name = componentName(lines, k);
     const archive = archiveOf(lines, name, needTarget(triple, k));
     if (archive.status === "listed") {
       names.push(name);

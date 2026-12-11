@@ -330,7 +330,7 @@ lean_lib VerusResultRules where
 -- src/backends/verus/toolset-rules.ts and its tests
 lean_lib VerusToolsetRules where
   srcDir := "src/backends/verus"
-  roots := #[`«toolset-rules.types», `«toolset-rules.def», `«toolset-rules.test.def»]
+  roots := #[`«toolset-rules.types», `«toolset-rules.def», `«toolset-rules.spec», `«toolset-rules.proof», `«toolset-rules.test.def»]
 
 -- src/backends/verus/vir-rules.ts and its tests
 lean_lib VirRules where
