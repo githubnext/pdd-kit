@@ -10,7 +10,7 @@ Start your coding agent in your project folder, for example `cd my-project` foll
 Verify my codebase.
 ```
 
-PDD Kit reads your code, tests and history, proposes what to prove, and asks only what they do not settle.
+PDD Kit reads your code, tests and history, proposes what to prove, and asks you when it needs more context.
 
 ### Targeted and advanced prompts
 
@@ -31,7 +31,7 @@ The agent loads the `pdd-kit-manual` skill, which picks one of two paths and tel
 
 On the plan path, you see these steps in your agent:
 
-1. **Questions.** The agent reads your code, tests and history. In the chat, it asks only what they do not settle, with choices.
+1. **Questions.** The agent reads your code, tests and history. In the chat, it asks you when it needs more context, with choices.
 1. **The spec.** It writes the [spec](../reference/glossary.md#spec) and [SPOTs](../reference/glossary.md#spot) in your project, most often on your own code and tests. Two [reviewers](../reference/glossary.md#reviewers-and-adversaries) check them.
 1. **The plan.** It writes the [plan](../reference/glossary.md#plan) in `.pdd-kit/plans/SLUG/` in your project. `SLUG` is the folder name that the agent chooses and reports. Read `plan.md`, and tell the agent what to change. When the plan is `ready to prove`, reply `Prove the plan.` to approve it.
 1. **The proof.** The first time a [proof backend](../reference/glossary.md#proof-backend) is needed, PDD Kit installs its [proof tool](../reference/glossary.md#proof-tool) in `~/.pdd-kit/tools`, which needs network access. Then it proves the code, and two adversaries try to break the proof.

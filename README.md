@@ -35,7 +35,7 @@ Ask PDD Kit to "Verify my codebase." PDD Kit reads your code, tests and history,
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-plan-dark.webp" />
-    <img src=".github/assets/feature-plan-light.webp" alt="A conversation. lavaman131 asks: Verify my codebase. pdd-plan replies: Found in src/cache.rs, insert should never grow the cache past its capacity. The code and tests don't say which entry goes when the cache is full, and offers two choices, The oldest, which is selected, and The least recently used. Below: plan, spec and tests, 2 reviewers passed, and an Approve button. Caption: You approve the spec first. PDD Kit reads your code, tests and history, and asks only what they don't settle." width="600" />
+    <img src=".github/assets/feature-plan-light.webp" alt="A conversation. lavaman131 asks: Verify my codebase. pdd-plan replies: Found in src/cache.rs, insert should never grow the cache past its capacity. The code and tests don't say which entry goes when the cache is full, and offers two choices, The oldest, which is selected, and The least recently used. Below: plan, spec and tests, 2 reviewers passed, and an Approve button. Caption: You approve the spec first. PDD Kit reads your code, tests and history, and asks you when it needs more context." width="600" />
   </picture>
 </p>
 
@@ -161,7 +161,7 @@ Start your coding agent in your project folder, then ask:
 Verify my codebase.
 ```
 
-Your agent loads PDD Kit, reads your code and tests, and asks only what they do not settle. For one small pure function it works inline. For larger code it writes a [plan](docs/reference/glossary.md#plan) in `.pdd-kit/plans/` for you to approve, installs the needed proof tool on first use, and proves the code.
+Your agent loads PDD Kit, reads your code and tests, and asks you when it needs more context. For one small pure function it works inline. For larger code it writes a [plan](docs/reference/glossary.md#plan) in `.pdd-kit/plans/` for you to approve, installs the needed proof tool on first use, and proves the code.
 
 For walkthroughs, more example prompts and CLI commands, see [Demos](docs/getting-started/demos.md).
 
