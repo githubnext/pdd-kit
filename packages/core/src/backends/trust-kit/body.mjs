@@ -6938,7 +6938,12 @@ function lscPackage(version, given) {
         home: true, pkg: true, packageBelow: true, manifestRead: true, nameIsText: true, name: "lemmascript", versionIsText: true, version, command: 1,
         entry: true, entryBelow: true, entryFile: true, morph: true, morphBelow: true, lock: 0, lockSha256: lscLock.sha256,
     };
-    const refusal = () => lscRefusal(facts.home, facts.pkg, facts.packageBelow, facts.manifestRead, facts.nameIsText, facts.name, facts.versionIsText, facts.version, version, facts.command, facts.entry, facts.entryBelow, facts.entryFile, facts.morph, facts.morphBelow, facts.lock, facts.lockSha256, lscLock.sha256);
+    const refusal = () => {
+        // lscRefusal reads the command and the lockfile's kind as whole numbers: lscCommandFrom's answer, and 0, 1 or 2.
+        if (!Number.isSafeInteger(facts.command) || !Number.isSafeInteger(facts.lock))
+            throw new Error(`lscPackage read the command as ${facts.command} and the lockfile as ${facts.lock}, not whole numbers`);
+        return lscRefusal(facts.home, facts.pkg, facts.packageBelow, facts.manifestRead, facts.nameIsText, facts.name, facts.versionIsText, facts.version, version, facts.command, facts.entry, facts.entryBelow, facts.entryFile, facts.morph, facts.morphBelow, facts.lock, facts.lockSha256, lscLock.sha256);
+    };
     /** Whether every fact up to the `step`-th holds. */
     const holds = (step) => {
         const found = refusal();
