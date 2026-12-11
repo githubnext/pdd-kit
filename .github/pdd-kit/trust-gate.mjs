@@ -11643,15 +11643,16 @@ const pinnedDotnetLines = [
     "fi",
 ];
 /**
- * Shell lines, after `d` names a pal-csharp checkout, that define `palcs`: palcs.dll run by the tools folder's dotnet when
- * that folder has the pinned SDK (`pinned_sdk`), so the framework-dependent program runs on the .NET runtime that folder
- * holds, whatever DOTNET_ROOT or an architecture's DOTNET_ROOT_<arch> names; else palcs's own launcher, on the
- * machine's runtime, as before.
+ * Shell lines, after `d` names a pal-csharp checkout, that define `palcs`: palcs.dll run by the tools folder's dotnet,
+ * with DOTNET_ROOT on that folder (`pinnedEnv`), so the framework-dependent program runs on the .NET runtime that folder
+ * holds, whatever DOTNET_ROOT or an architecture's DOTNET_ROOT_<arch> names. Where that folder doesn't have the pinned
+ * SDK (`pinned_sdk`), palcs runs nothing: it says so and returns 127, as a program that can't run. Its own launcher
+ * would run on whatever .NET the machine has, or none.
  */
 const palcsLines = [
     ...pinnedSdkLines,
     'if pinned_sdk; then palcs_dotnet="$sdk/dotnet"; else palcs_dotnet=""; fi',
-    'palcs() { if [ -n "$palcs_dotnet" ]; then "$palcs_dotnet" "$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" "$@"; else "$d/src/Pal.Tool/bin/Debug/net10.0/palcs" "$@"; fi; }',
+    sh `palcs() { if [ -n "$palcs_dotnet" ]; then ${sh.raw(pinnedEnv)} "$palcs_dotnet" "$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" "$@"; else printf '%s %s%s\\n' ${`palcs runs only on .NET SDK ${palcsSdkPin.version} in`} "$sdk" ${", and that folder doesn't have it: run pdd-setup, which installs it there"} >&2; return 127; fi; }`.text,
 ];
 /**
  * Every NuGet package restoring pal-csharp's palcs at `palcsPin` brings in, with the SHA-256 of its .nupkg from
@@ -11741,8 +11742,9 @@ const pins = [
 const sdkArchive = (platform) => palcsSdkPin.archives[platform];
 /**
  * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, from Microsoft's archive of it for the machine, when
- * that exact SDK isn't installed: the archive is checked against its pinned SHA-256 before it's unpacked. It's the first
- * of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs's build and
+ * the tools folder doesn't have it, whatever SDKs a dotnet on PATH has, since palcs runs only on that folder's (see
+ * palcsLines): the archive is checked against its pinned SHA-256 before it's unpacked. It's the first
+ * of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs, palcs's build and
  * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 const dotnetInstall = {
@@ -11752,7 +11754,6 @@ const dotnetInstall = {
             ...absolutePathLines,
             ...pinnedSdkLines,
             "pinned_sdk && exit 0",
-            `sdks="$(command dotnet --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk && exit 0`,
             // Microsoft's archive of the pinned SDK for this machine, in a file of this run's own, unpacked into the pinned
             // folder only when it has the pinned SHA-256.
             sh `case "$system" in (Linux-x86_64) url=${sdkArchive("linux-x64").url} pinned=${sdkArchive("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${sdkArchive("linux-arm64").url} pinned=${sdkArchive("linux-arm64").sha256} ;; (Darwin-x86_64) url=${sdkArchive("darwin-x64").url} pinned=${sdkArchive("darwin-x64").sha256} ;; (Darwin-arm64) url=${sdkArchive("darwin-arm64").url} pinned=${sdkArchive("darwin-arm64").sha256} ;; (*) printf '%s (%s)\\n' ${`.NET SDK ${palcsSdkPin.version} has no archive pdd-kit pins for this machine`} "$system" >&2; exit 1 ;; esac`.text,

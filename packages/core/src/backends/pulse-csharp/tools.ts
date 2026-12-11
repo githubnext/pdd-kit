@@ -50,7 +50,7 @@ const report: BackendTool = {
     const lines: string[] = [];
     try {
       const palcs = await runPalcs(home, files, out, cwd, signal);
-      requireStarted("palcs", palcsPaths(home).palcs, palcs.startError, fix);
+      requireStarted("palcs", palcsPaths(home).palcsDll, palcs.startError, fix);
       lines.push(`$ ${palcs.command}`, `exit ${palcs.exitCode ?? "none"}`, ...palcs.problems.map(problem => `PROBLEM ${problem}`));
       lines.push(palcs.diagnostics.length ? "palcs diagnostics:" : "palcs reports no diagnostic.", ...palcs.diagnostics.map(diagnostic => `  ${diagnostic.severity.toUpperCase()} ${palcsLine(diagnostic, cwd)}`));
       for (const file of files) lines.push(...csharpMarkers(await readFile(file, "utf8").catch(() => "")).map(marker => `C# ${file.replace(`${cwd}/`, "")}:${marker.line}: ${marker.marker}: ${marker.text}`));

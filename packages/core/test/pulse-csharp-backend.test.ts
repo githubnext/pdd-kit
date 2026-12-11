@@ -12,7 +12,7 @@ import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
 import { runPalcs } from "../src/backends/pulse-csharp/palcs.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke, sdkInstalledMark } from "../src/backends/pulse-csharp/setup.ts";
 import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
 import { boundMarkers, palcsBin } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
@@ -36,7 +36,12 @@ const incCs = "using PalLang;\n\npublic static class Counter\n{\n    [Requires(\
 const module = (name: string, body = "") => ({ module: name, fst: `module ${name}\n${body}\n`, lines: [6] });
 const unit = (name: string, file: string): Unit => ({ name, language: "C#", source: file, files: [file] });
 
-/** A fake pal-csharp for one test: palcs and pal-csharp's F* as the fakes, a checkout PDD_KIT_PALCS_HOME names, and the working directory a fresh project. Everything is restored after the test. */
+/**
+ * A fake pal-csharp for one test: palcs and pal-csharp's F* as the fakes, a checkout PDD_KIT_PALCS_HOME names, and the
+ * working directory a fresh project. palcs is its palcs.dll, run by the pinned SDK's dotnet in the tools folder, which runs
+ * the fake; its own launcher is there as a build leaves it, and fails if anything runs it. Everything is restored after
+ * the test.
+ */
 async function fakes(t: TestContext): Promise<{ root: string; project: string; home: string }> {
     const root = temporary("pdd-kit-pulse-csharp-");
     const home = join(root, "pal-csharp");
@@ -44,10 +49,16 @@ async function fakes(t: TestContext): Promise<{ root: string; project: string; h
     const wrapper = (script: string) => `#!/bin/sh\nexec "${process.execPath}" "${join(fixtures, script)}" "$@"\n`;
     for (const dir of [join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0"), join(home, "tools", "fstar", "bin"), join(home, "pulse", "_cache"), join(home, ".git"), project]) await mkdir(dir, { recursive: true });
     await writeFile(join(home, ".git", "HEAD"), `${palcsPin.version}\n`);
-    await writeFile(join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"), wrapper("pulse-csharp/fake-palcs.mjs"));
+    await writeFile(join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs.dll"), wrapper("pulse-csharp/fake-palcs.mjs"));
+    await writeFile(join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"), "#!/bin/sh\necho \"palcs's own launcher ran\" >&2\nexit 99\n");
     await writeFile(join(home, "tools", "fstar", "bin", "fstar.exe"), wrapper("pulse-c/fake-fstar.mjs"));
     await chmod(join(home, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs"), 0o755);
     await chmod(join(home, "tools", "fstar", "bin", "fstar.exe"), 0o755);
+    const sdk = join(toolsHome(), palcsSdkPin.tool, palcsSdkPin.version);
+    await mkdir(sdk, { recursive: true });
+    await writeFile(join(sdk, "dotnet"), `#!/bin/sh\ncase "$1" in --list-sdks) echo "${palcsSdkPin.version} [${sdk}/sdk]";; *) dll="$1"; shift; exec sh "$dll" "$@";; esac\n`);
+    await chmod(join(sdk, "dotnet"), 0o755);
+    await writeFile(join(sdk, sdkInstalledMark), "");
     const saved = process.env.PDD_KIT_PALCS_HOME;
     process.env.PDD_KIT_PALCS_HOME = home;
     const cwd = process.cwd();
@@ -57,6 +68,7 @@ async function fakes(t: TestContext): Promise<{ root: string; project: string; h
         if (saved === undefined) delete process.env.PDD_KIT_PALCS_HOME;
         else process.env.PDD_KIT_PALCS_HOME = saved;
         await rm(root, { recursive: true, force: true });
+        await rm(sdk, { recursive: true, force: true });
     });
     return { root, project, home };
 }
@@ -400,12 +412,11 @@ test("pdd-kit tool pulse-csharp report prints palcs's diagnostics, F*'s messages
     assert.match(out.join(""), /Name the C# files to build/);
 });
 
-const realPalcs = process.env.PDD_KIT_REAL_PALCS === "1" ? false : `set PDD_KIT_REAL_PALCS=1, with PDD_KIT_PALCS_HOME naming a pal-csharp checkout built at the pinned commit (make tools, dotnet build Pal.slnx, make lib) and a dotnet with .NET SDK ${palcsSdkPin.version} first on PATH, such as the one pdd-setup installs in ~/.pdd-kit/tools/${palcsSdkPin.tool}/${palcsSdkPin.version} (the tests' own tools folder is a fresh one), to run tests against real palcs and F*`;
+const realPalcs = process.env.PDD_KIT_REAL_PALCS === "1" ? false : `set PDD_KIT_REAL_PALCS=1, with PDD_KIT_PALCS_HOME naming a pal-csharp checkout built at the pinned commit (make tools, dotnet build Pal.slnx, make lib) and .NET SDK ${palcsSdkPin.version} where pdd-setup installs it, in ~/.pdd-kit/tools/${palcsSdkPin.tool}/${palcsSdkPin.version} or under PDD_KIT_TOOLS_HOME, which palcs runs on (the tests' own tools folder is a fresh one), to run tests against real palcs and F*`;
 
 /**
  * A real-tool test runs palcs and .NET as setup installed them, from the person's tools folder (personalHomes), where
- * setup puts the pinned SDK when the machine's .NET lacks it, never from the empty folder support/setup.ts gives each
- * test file. On a machine with no system .NET, such as macOS's runners, palcs finds no .NET without it.
+ * setup installs the pinned SDK palcs runs on, never from the empty folder support/setup.ts gives each test file.
  */
 function useInstalledTools(t: TestContext) {
     const saved = process.env.PDD_KIT_TOOLS_HOME;

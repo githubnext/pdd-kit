@@ -143,7 +143,7 @@ export function installRemedy(tool: Pick<PinnedTool, "tool" | "version" | "hosts
 }
 
 /** Whether the agent session runs offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing. */
-function sessionOffline(env: NodeJS.ProcessEnv): boolean {
+export function sessionOffline(env: NodeJS.ProcessEnv): boolean {
   const value = (env.ATOMIC_OFFLINE ?? env.PI_OFFLINE)?.trim().toLowerCase();
   return value !== undefined && !["", "0", "false", "no", "off"].includes(value);
 }
