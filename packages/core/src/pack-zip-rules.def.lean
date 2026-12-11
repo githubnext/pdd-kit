@@ -100,10 +100,7 @@ method directoryRecord (size : Int) (compressed : Int) (offset : Int) returns (r
   ensures ensures_1: (res.fileSize = (if size ≥ 4294967295 then 4294967295 else size) : Prop)
   ensures ensures_2: (res.compressedSize = (if size ≥ 4294967295 ∨ compressed ≥ 4294967295 then 4294967295 else compressed) : Prop)
   ensures ensures_3: (res.offset = (if offset ≥ 4294967295 then 4294967295 else offset) : Prop)
-  ensures ensures_4: ((res.values).size = (if size ≥ 4294967295 then 1 else 0) + (if size ≥ 4294967295 ∨ compressed ≥ 4294967295 then 1 else 0) + (if offset ≥ 4294967295 then 1 else 0) : Prop)
-  ensures ensures_5: (size ≥ 4294967295 → res.values[0]! = size ∧ res.values[1]! = compressed : Prop)
-  ensures ensures_6: (size < 4294967295 → compressed ≥ 4294967295 → res.values[0]! = compressed : Prop)
-  ensures ensures_7: (offset ≥ 4294967295 → res.values[(res.values).size - 1]! = offset : Prop)
+  ensures ensures_4: (res.values = (if size ≥ 4294967295 then #[size, compressed] else if compressed ≥ 4294967295 then #[compressed] else #[]) ++ (if offset ≥ 4294967295 then #[offset] else #[]) : Prop)
   do
     return Pure.directoryRecord size compressed offset
 
@@ -338,7 +335,7 @@ method spotRecordSmall  returns (res : DirectoryRecord)
   ensures ensures_1: (res.fileSize = 10 : Prop)
   ensures ensures_2: (res.compressedSize = 7 : Prop)
   ensures ensures_3: (res.offset = 20 : Prop)
-  ensures ensures_4: ((res.values).size = 0 : Prop)
+  ensures ensures_4: (res.values = #[] : Prop)
   do
     return Pure.spotRecordSmall
 
@@ -346,9 +343,7 @@ method spotRecordBigFile  returns (res : DirectoryRecord)
   ensures ensures_1: (res.fileSize = 4294967295 : Prop)
   ensures ensures_2: (res.compressedSize = 4294967295 : Prop)
   ensures ensures_3: (res.offset = 20 : Prop)
-  ensures ensures_4: ((res.values).size = 2 : Prop)
-  ensures ensures_5: (res.values[0]! = 5000000000 : Prop)
-  ensures ensures_6: (res.values[1]! = 300 : Prop)
+  ensures ensures_4: (res.values = #[5000000000, 300] : Prop)
   do
     return Pure.spotRecordBigFile
 
@@ -356,8 +351,7 @@ method spotRecordBigOffset  returns (res : DirectoryRecord)
   ensures ensures_1: (res.fileSize = 10 : Prop)
   ensures ensures_2: (res.compressedSize = 7 : Prop)
   ensures ensures_3: (res.offset = 4294967295 : Prop)
-  ensures ensures_4: ((res.values).size = 1 : Prop)
-  ensures ensures_5: (res.values[0]! = 6000000000 : Prop)
+  ensures ensures_4: (res.values = #[6000000000] : Prop)
   do
     return Pure.spotRecordBigOffset
 

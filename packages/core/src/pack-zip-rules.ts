@@ -205,10 +205,7 @@ export function directoryRecord(size: number, compressed: number, offset: number
   //@ ensures \result.fileSize === (size >= 4294967295 ? 4294967295 : size)
   //@ ensures \result.compressedSize === (size >= 4294967295 || compressed >= 4294967295 ? 4294967295 : compressed)
   //@ ensures \result.offset === (offset >= 4294967295 ? 4294967295 : offset)
-  //@ ensures \result.values.length === (size >= 4294967295 ? 1 : 0) + (size >= 4294967295 || compressed >= 4294967295 ? 1 : 0) + (offset >= 4294967295 ? 1 : 0)
-  //@ ensures size >= 4294967295 ==> \result.values[0] === size && \result.values[1] === compressed
-  //@ ensures size < 4294967295 && compressed >= 4294967295 ==> \result.values[0] === compressed
-  //@ ensures offset >= 4294967295 ==> \result.values[\result.values.length - 1] === offset
+  //@ ensures \result.values === (size >= 4294967295 ? [size, compressed] : compressed >= 4294967295 ? [compressed] : []).concat(offset >= 4294967295 ? [offset] : [])
   const bigSize = size >= 4294967295;
   const bigCompressed = bigSize || compressed >= 4294967295;
   const bigOffset = offset >= 4294967295;
@@ -229,7 +226,10 @@ export function directoryRecord(size: number, compressed: number, offset: number
  */
 export function readBack(size: number, compressed: number, offset: number): EntrySizes {
   // The unpacker's ZIP64 rule reads back the size, compressed size and offset of every directory record pack-zip writes as they were
-  //@ ensures \result.ok && \result.fileSize === size && \result.compressedSize === compressed && \result.offset === offset
+  //@ ensures \result.ok
+  //@ ensures \result.fileSize === size
+  //@ ensures \result.compressedSize === compressed
+  //@ ensures \result.offset === offset
   const record = directoryRecord(size, compressed, offset);
   return zip64Sizes(record.fileSize, record.compressedSize, record.offset, record.values);
 }
@@ -503,19 +503,28 @@ export function spotNoZip64Below(): boolean {
 }
 
 // pdd_spot: a small entry's record holds its own values and no ZIP64 field.
-//@ ensures \result.fileSize === 10 && \result.compressedSize === 7 && \result.offset === 20 && \result.values.length === 0
+//@ ensures \result.fileSize === 10
+//@ ensures \result.compressedSize === 7
+//@ ensures \result.offset === 20
+//@ ensures \result.values === []
 export function spotRecordSmall(): DirectoryRecord {
   return directoryRecord(10, 7, 20);
 }
 
 // pdd_spot: a file of 5 GB puts both sizes in the ZIP64 field, the size first.
-//@ ensures \result.fileSize === 4294967295 && \result.compressedSize === 4294967295 && \result.offset === 20 && \result.values.length === 2 && \result.values[0] === 5000000000 && \result.values[1] === 300
+//@ ensures \result.fileSize === 4294967295
+//@ ensures \result.compressedSize === 4294967295
+//@ ensures \result.offset === 20
+//@ ensures \result.values === [5000000000, 300]
 export function spotRecordBigFile(): DirectoryRecord {
   return directoryRecord(5000000000, 300, 20);
 }
 
 // pdd_spot: an entry past 4 GiB puts its offset alone in the ZIP64 field.
-//@ ensures \result.fileSize === 10 && \result.compressedSize === 7 && \result.offset === 4294967295 && \result.values.length === 1 && \result.values[0] === 6000000000
+//@ ensures \result.fileSize === 10
+//@ ensures \result.compressedSize === 7
+//@ ensures \result.offset === 4294967295
+//@ ensures \result.values === [6000000000]
 export function spotRecordBigOffset(): DirectoryRecord {
   return directoryRecord(10, 7, 6000000000);
 }
