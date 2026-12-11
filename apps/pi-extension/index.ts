@@ -64,7 +64,7 @@ export default function pddKit(pi: ExtensionAPI): void {
     if (ctx.hasUI) await progress.start(ctx.cwd, ctx.ui);
   });
 
-  pi.registerCommand("pdd", {
+  pi.registerCommand("pdd-status", {
     description: "Show where this project's verification stands, step by step",
     handler: async (_args, ctx) => {
       if (!ctx.hasUI) return;

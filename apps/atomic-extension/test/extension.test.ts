@@ -110,7 +110,7 @@ describe("PDD Kit for Atomic", () => {
     assert.equal(status.get("pdd-kit"), undefined);
   });
 
-  test("/pdd opens the whole checklist over the chat, with its cue to close, and Esc closes it", async () => {
+  test("/pdd-status opens the whole checklist over the chat, with its cue to close, and Esc closes it", async () => {
     const project = join(scratch, "progress-project-panel");
     await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
     await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-11T10:00:00.000Z" }] }] }));
@@ -128,7 +128,7 @@ describe("PDD Kit for Atomic", () => {
         return result;
       },
     };
-    const opened = loadExtension().commands.get("pdd").handler("", { cwd: project, hasUI: true, ui });
+    const opened = loadExtension().commands.get("pdd-status").handler("", { cwd: project, hasUI: true, ui });
     await ready;
     assert.equal(options.overlay, true);
     const lines: string[] = panel.render(80);

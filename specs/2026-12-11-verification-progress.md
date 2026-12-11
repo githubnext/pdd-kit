@@ -265,13 +265,13 @@ checklist:  refunds, plan 1 of 3
              ○ Build and CI
 ```
 
-Nothing takes rows above the prompt by default: the footer line carries a twelve-cell bar and the active plan's percentage. Each of the eight milestones counts the same, the one the plan is on counts half until its last step, and tries don't move it, so `plan.review` reads 31% on try 1 and on try 5. `✗` beside the bar marks a blocked or failed run. Several plans show the active plan's percentage only, after `(1 of 3)`. The checklist, at most 10 lines, opens on demand with `/pdd` as an overlay boxed under a title with the plan and its percentage (`PDD Kit · refunds · 31%`), with "Esc to close" in its bottom edge. The line is cut to `--width`, or to `COLUMNS` in a status-line command.
+Nothing takes rows above the prompt by default: the footer line carries a twelve-cell bar and the active plan's percentage. Each of the eight milestones counts the same, the one the plan is on counts half until its last step, and tries don't move it, so `plan.review` reads 31% on try 1 and on try 5. `✗` beside the bar marks a blocked or failed run. Several plans show the active plan's percentage only, after `(1 of 3)`. The checklist, at most 10 lines, opens on demand with `/pdd-status` as an overlay boxed under a title with the plan and its percentage (`PDD Kit · refunds · 31%`), with "Esc to close" in its bottom edge. The line is cut to `--width`, or to `COLUMNS` in a status-line command.
 
 **Refresh per agent:**
 
 | Agent | Mechanism | Refresh |
 | --- | --- | --- |
-| Atomic, Pi | `setStatus` in the footer, with the eight-mark stepper; `/pdd` opens the checklist as an overlay (`ctx.ui.custom`, `overlay: true`) that says "Esc to close" | `watch_progress` + `tool_execution_end` + `session_start` (statuses reset on reload) |
+| Atomic, Pi | `setStatus` in the footer, with the eight-mark stepper; `/pdd-status` opens the checklist as an overlay (`ctx.ui.custom`, `overlay: true`) that says "Esc to close" | `watch_progress` + `tool_execution_end` + `session_start` (statuses reset on reload) |
 | OpenCode 2.x / 1.x | `ui.slot({ append: "prompt.footer.status" })` / `api.slots.register` | reactive signal fed by `watch_progress` |
 | Amp | `amp.experimental?.createStatusItem().update({ text })` | `tool.result`, `session.start` |
 | Claude Code, Copilot CLI | user `statusLine` → `pdd-kit tool progress show --format line` | per assistant message; `refreshInterval: 5` |
