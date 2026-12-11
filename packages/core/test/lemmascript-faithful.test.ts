@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { Project, ts } from "ts-morph";
 
-import { assumptionMessages, faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
+import { assumptionMessages, faithfulProgram, faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
 import { clauseEvidenceProblems, clauseProblems, conjunctCount, faithfulAssumptions, faithfulProblems, type FaithfulSubset } from "../src/backends/lemmascript/faithful.mjs";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
-import { clauseCases, entryCases, families, handWritten, regressionRows } from "./support/faithful-cases.ts";
+import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
+import { lscProgram, withSharedLscPrograms } from "../src/backends/lemmascript/mutations.ts";
+import { clauseCases, entryCases, families, handWritten, lines, regressionRows } from "./support/faithful-cases.ts";
+import { pinnedTools, temporary } from "./support/hermetic.ts";
 
 // ts-morph is this checkout's devDependency, the version the pinned lsc carries, so these read TypeScript as lsc's own
 // compiler does. pdd-kit itself loads only the ts-morph of the lsc on PATH.
@@ -31,6 +36,27 @@ const problems = (source: string, subset: FaithfulSubset = faithfulSubset, file 
     const program = project.getProgram().compilerObject;
     return faithfulProblems(ts, program, program.getSourceFile(file), subset, pin);
 };
+
+// lsc writes a value declared optional as an Option whatever the project's strictNullChecks says, so the subset reads
+// types with strictNullChecks on: in a project without it, an optional number is still no string slice's bound. That
+// holds inside withSharedLscPrograms too, after the project's own program, read without the option, is loaded there.
+test("in a project without strictNullChecks, a string's slice at an optional number or a Map's get is still refused", async () => {
+    const folder = temporary("pdd-kit-faithful-loose-");
+    writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: false, strictNullChecks: false, target: "ESNext", module: "NodeNext", moduleResolution: "NodeNext" }, include: ["*.ts"] }));
+    const unit = join(folder, "unit.ts");
+    writeFileSync(unit, lines("export function f(s: string, a: number | undefined, m: Map<string, number>): string {", "  return s.slice(a, 2) + s.slice(m.get(\"k\"));", "}"));
+    const refused = () => {
+        const program = faithfulProgram({ ts, Project }, unit);
+        const found = faithfulProblems(ts, program, program.getSourceFile(unit), faithfulSubset, faithfulSubset.lsc);
+        return found.filter(problem => problem.construct === "property").map(problem => [problem.line, /slices a string at `([^`]*)`/.exec(problem.detail)?.[1]]);
+    };
+    const expected = [[2, "a"], [2, "m.get(\"k\")"]];
+    assert.deepEqual(refused(), expected);
+    await withSharedLscPrograms(async () => {
+        lscProgram({ ts, Project }, unit);
+        assert.deepEqual(refused(), expected, "with the project's own program loaded first");
+    });
+});
 
 test("faithful-subset.json was checked against the pinned lsc, every entry at its commit", () => {
     assert.deepEqual(faithfulSubset.lsc, { version: lscPin.version, commit: lscPin.commit });
@@ -105,6 +131,20 @@ test("an admission that rests on //@ requires or a callee's //@ ensures is an as
     assert.deepEqual(problems(oneLine), []);
     assert.deepEqual(assumptions(oneLine), ["4 requires 1 <= i && i <= xs.length", "4 requires 1 <= i && i <= xs.length"]);
     assert.deepEqual(assumptionMessages(found(oneLine)).map(line => line.line), [4]);
+    // A loop's //@ invariant is an annotation too: an admission that rests only on one names it, and a guard that shows the
+    // same bound leaves none.
+    const viaInvariant = [
+        "export function f(s: string): number {", "  //@ type depth nat", "  //@ type at nat", "  let depth = 1;", "  let at = 0;",
+        "  while (at < s.length) {", "    //@ invariant depth >= 1", "    //@ decreases s.length - at", "    if (s.slice(at, at + 1) === \"(\") depth = depth + 1;",
+        "    else depth = depth - 1;", "    at = at + 1;", "  }", "  return depth;", "}", "",
+    ].join("\n");
+    assert.deepEqual(problems(viaInvariant), []);
+    // The assignment and the subtraction it holds each rest on it, and report prints one line for them.
+    assert.deepEqual(assumptions(viaInvariant), ["10 invariant depth >= 1", "10 invariant depth >= 1"]);
+    assert.deepEqual(assumptionMessages(found(viaInvariant)).map(line => line.line), [10]);
+    const invariantAndGuard = viaInvariant.replace("    else depth = depth - 1;", "    else if (depth > 0) depth = depth - 1;");
+    assert.deepEqual(problems(invariantAndGuard), []);
+    assert.deepEqual(assumptions(invariantAndGuard), []);
     const guardOnly = "export function f(xs: number[], i: number): number {\n  if (0 <= i && i < xs.length) return xs[i]!;\n  return 0;\n}\n";
     assert.deepEqual(problems(guardOnly), []);
     assert.deepEqual(assumptions(guardOnly), []);
@@ -134,65 +174,67 @@ test("every differential family is inside the subset, and runs enough calls for 
     assert.ok(handWritten.every(name => name in families));
 });
 
+/** The folder of the LemmaScript units the subset doesn't admit yet, one file each: its README.md says what a file holds. */
+const pendingFolder = fileURLToPath(new URL("faithful-pending/", import.meta.url));
+
+/** What a unit's file under faithful-pending/ says: its refused nodes and the open rows they wait on, and its refused clause reads. */
+type PendingUnit = { count?: number; rows?: readonly string[]; clauses?: number };
+
 /**
- * The LemmaScript units of this repository the subset doesn't admit yet: each with how many of its nodes it refuses,
- * and the open subset rows those refusals wait on. supports() refuses with the subset once this is empty; until then the
- * list only shrinks: a unit with more problems than it lists, or one it doesn't list, fails, and so does a count higher
- * than the unit has now.
- *
- * A unit already here only goes down, with one exception: when a change removes a refusal of a whole function (LF-C5's
- * rename of a name bound twice, say), the check reads a body it skipped before, and the unit's count may rise by the
- * refusals that body shows, each covered by an open row its entry names. A new unit enters with the checker's exact
- * count only when an open subset row (LF-C1 to LF-C9, each a construct family the subset will admit with evidence)
- * covers every refusal, and the pull request names those rows.
- *
- * A unit's count and rows are one line, so two changes to the same unit's entry conflict in git, and a change of a
- * count, a rise above all, is a change of the line that names its rows: none merges unseen.
- *
- * The rows: LF-C1 slices at computed bounds, LF-C2 element reads whose bound the check can't read, LF-C3 natural-number
- * names, LF-C4 break and continue (admitted now, so no unit waits on it), LF-C5 names bound twice, LF-C6 bigints, LF-C7
- * filter, map and library calls (filter, map and Math.trunc admitted now, so no unit waits on it), LF-C8 one-off
- * rewrites. (Every refusal pendingClauses counts waits on LF-C9, clause reads.)
+ * Every unit's file under faithful-pending/, by the unit it names, and what's wrong with any file, which the test of the
+ * folder reports. A file's unit is packages/ and its path below the folder, without `.json`.
  */
-const pending: Record<string, { count: number; rows: readonly string[] }> = {
-    "packages/core/src/backends/install-lock-rules.ts": { count: 1, rows: ["LF-C3"] },
-    "packages/core/src/backends/lean-kit/marker-rules.ts": { count: 10, rows: ["LF-C1"] },
-    "packages/core/src/backends/lean-kit/toolchain-rules.ts": { count: 21, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/backends/lemmascript/drift-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/lemmascript/import-rules.ts": { count: 3, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/lemmascript/ts-marker-rules.ts": { count: 31, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/option-rules.test.ts": { count: 9, rows: ["LF-C2"] },
-    "packages/core/src/backends/option-rules.ts": { count: 3, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/path-folders.ts": { count: 1, rows: ["LF-C1"] },
-    "packages/core/src/backends/tla/tla-backend-rules.ts": { count: 4, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/backends/tla/tlc-config-rules.ts": { count: 7, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/trust-kit/gate-file-rules.ts": { count: 1, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/trust-kit/site-rules.ts": { count: 4, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/unit-rules.ts": { count: 11, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/ascii-rules.ts": { count: 7, rows: ["LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/attribute-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/backends/verus/derive-rules.ts": { count: 18, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/expand-rules.ts": { count: 20, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5", "LF-C8"] },
-    "packages/core/src/backends/verus/rust-text-rules.test.ts": { count: 3, rows: ["LF-C2"] },
-    "packages/core/src/backends/verus/rust-text-rules.ts": { count: 17, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/scaffold-rules.ts": { count: 14, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/backends/verus/verus-result-rules.ts": { count: 1, rows: ["LF-C3"] },
-    "packages/core/src/backends/verus/vir-rules.ts": { count: 3, rows: ["LF-C3"] },
-    "packages/core/src/plans/commit-link-rules.ts": { count: 10, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/plans/contract-name-rules.ts": { count: 14, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/plans/outline-rules.ts": { count: 33, rows: ["LF-C1", "LF-C3"] },
-    "packages/core/src/plans/plan-verdict-rules.test.ts": { count: 4, rows: ["LF-C2"] },
-    "packages/core/src/plans/promise-rules.test.ts": { count: 9, rows: ["LF-C2"] },
-    "packages/core/src/plans/promise-rules.ts": { count: 6, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/plans/scenario-rules.ts": { count: 3, rows: ["LF-C1"] },
-    "packages/core/src/readers/nm-line.ts": { count: 1, rows: ["LF-C3"] },
-    "packages/core/src/release-rules.ts": { count: 5, rows: ["LF-C1", "LF-C2"] },
-    "packages/core/src/workflows/lib/c-lex-rules.ts": { count: 13, rows: ["LF-C1", "LF-C2", "LF-C3"] },
-    "packages/core/src/workflows/lib/mask-rules.ts": { count: 22, rows: ["LF-C1", "LF-C2", "LF-C3", "LF-C5"] },
-    "packages/core/src/workflows/lib/mutant-rules.test.ts": { count: 14, rows: ["LF-C2"] },
-    "packages/core/src/workflows/lib/mutant-rules.ts": { count: 5, rows: ["LF-C2"] },
-    "packages/core/src/workflows/lib/rust-lex-rules.ts": { count: 5, rows: ["LF-C1", "LF-C3"] },
-};
+function readPending(): { units: Map<string, PendingUnit>; problems: string[] } {
+    const units = new Map<string, PendingUnit>();
+    const problems: string[] = [];
+    const named = new Map<string, string>();
+    const walk = (folder: string) => {
+        for (const entry of readdirSync(folder, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+            const path = join(folder, entry.name);
+            const where = relative(pendingFolder, path).split("\\").join("/");
+            if (entry.isDirectory()) walk(path);
+            else if (!entry.isFile() || !where.endsWith(".ts.json")) {
+                if (where !== "README.md") problems.push(`${where} is no unit's file: each is a unit's path below packages/, plus .json`);
+            } else {
+                const unit = `packages/${where.slice(0, -".json".length)}`;
+                const same = named.get(unit.toLowerCase());
+                if (same !== undefined) problems.push(`${where} and ${same} are files of one unit`);
+                named.set(unit.toLowerCase(), where);
+                let read: unknown;
+                try {
+                    read = JSON.parse(readFileSync(path, "utf8"));
+                } catch (error) {
+                    problems.push(`${where} isn't JSON: ${(error as Error).message}`);
+                    continue;
+                }
+                const counted = (value: unknown) => value === undefined || (typeof value === "number" && Number.isSafeInteger(value) && value > 0);
+                const file = read as PendingUnit;
+                if (typeof read !== "object" || read === null || Array.isArray(read) || Object.keys(read).some(key => !["count", "rows", "clauses"].includes(key))
+                    || !counted(file.count) || !counted(file.clauses) || (file.count === undefined) !== (file.rows === undefined)
+                    || (file.rows !== undefined && (!Array.isArray(file.rows) || !file.rows.every(row => typeof row === "string")))
+                    || (file.count === undefined && file.clauses === undefined)) {
+                    problems.push(`${where} isn't one object of a positive count with its rows, a positive clauses, or both: ${JSON.stringify(read)}`);
+                    continue;
+                }
+                units.set(unit, file);
+            }
+        }
+    };
+    walk(pendingFolder);
+    return { units, problems };
+}
+
+const pendingUnits = readPending();
+
+/** Each pending unit with how many of its nodes the subset refuses, and the open subset rows those refusals wait on. */
+const pending: Record<string, { count: number; rows: readonly string[] }> = Object.fromEntries(
+    [...pendingUnits.units].filter(([, file]) => file.count !== undefined).map(([unit, file]) => [unit, { count: file.count!, rows: file.rows! }]));
+
+test("faithful-pending holds one well-formed file for each unit it names, and each names a LemmaScript unit of this repository", () => {
+    assert.deepEqual(pendingUnits.problems, []);
+    const units = new Set(unitFiles().map(file => relative(repository, file).split("\\").join("/")));
+    assert.deepEqual([...pendingUnits.units.keys()].filter(unit => !units.has(unit)), [], "files of paths that are no LemmaScript unit");
+});
 
 test("every pending unit names the open subset rows its refusals wait on", () => {
     for (const [unit, { rows }] of Object.entries(pending)) {
@@ -231,23 +273,36 @@ test("every LemmaScript unit of this repository is inside the faithful subset, o
 });
 
 /** The units whose `//@` clauses the subset doesn't admit yet, each with how many reads it refuses; the list only shrinks. */
-const pendingClauses: Record<string, number> = {
-    "packages/core/src/backends/lean-kit/toolchain-rules.ts": 1,
-    "packages/core/src/backends/tla/tla-backend-rules.ts": 2,
-    "packages/core/src/backends/trust-kit/gate-file-rules.ts": 1,
-    "packages/core/src/backends/trust-kit/site-rules.ts": 2,
-    "packages/core/src/backends/verus/derive-rules.ts": 2,
-    "packages/core/src/backends/verus/verus-result-rules.ts": 1,
-};
+const pendingClauses: Record<string, number> = Object.fromEntries(
+    [...pendingUnits.units].filter(([, file]) => file.clauses !== undefined).map(([unit, file]) => [unit, file.clauses!]));
 
-test("every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite", { skip: process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to read the clauses with the pinned lsc" }, () => {
+test("every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite", { skip: process.env.PDD_KIT_REAL_LEMMASCRIPT === "1" ? false : "set PDD_KIT_REAL_LEMMASCRIPT=1 to read the clauses with the pinned lsc" }, async () => {
+    // The pinned lsc where pdd-kit's tools folder keeps it, as CI's lemmascript clause check installs it.
+    const { entry } = lscPackage(lscPin.version, join(pinnedTools, "lemmascript", lscPin.version));
+    const run = promisify(execFile);
+    const all = unitFiles().sort();
+    const relativeOf = (file: string) => relative(repository, file).split("\\").join("/");
+    // A listed unit that is gone would wait on nothing: every entry is a unit.
+    for (const unit of Object.keys(pendingClauses)) assert.ok(all.map(relativeOf).includes(unit), `pendingClauses lists ${unit}, which is no LemmaScript unit`);
+    // CI shares the units across runners: PDD_KIT_CLAUSE_SHARD=k/n reads every n-th unit from the k-th, in path order.
+    const shard = /^(\d+)\/(\d+)$/.exec(process.env.PDD_KIT_CLAUSE_SHARD ?? "1/1");
+    assert.ok(shard && Number(shard[1]) >= 1 && Number(shard[1]) <= Number(shard[2]), `PDD_KIT_CLAUSE_SHARD is ${process.env.PDD_KIT_CLAUSE_SHARD}, not k/n with 1 <= k <= n`);
+    const files = all.filter((_, index) => index % Number(shard[2]) === Number(shard[1]) - 1);
+    const mine = new Set(files.map(relativeOf));
     const refused: Record<string, number> = {};
-    for (const file of unitFiles()) {
-        const info: unknown = JSON.parse(execFileSync("lsc", ["info", "--typed", "--bodies", file], { cwd: dirname(file), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 300_000, maxBuffer: 1 << 28 }));
-        const found = clauseProblems(info, faithfulSubset, faithfulSubset.lsc);
-        if (found.length) refused[relative(repository, file).split("\\").join("/")] = found.length;
-    }
-    assert.deepEqual(refused, pendingClauses);
+    // Each `lsc info` loads the whole tsconfig project, about 3.5 s, and lsc gives no way to reuse that load across files
+    // (midspiral/LemmaScript#485), so the files share the cores: the calls only read the tree.
+    let next = 0;
+    const worker = async () => {
+        for (let at = next++; at < files.length; at = next++) {
+            const file = files[at]!;
+            const { stdout } = await run(process.execPath, [entry, "info", "--typed", "--bodies", file], { cwd: dirname(file), encoding: "utf8", timeout: 300_000, maxBuffer: 1 << 28 });
+            const found = clauseProblems(JSON.parse(stdout), faithfulSubset, faithfulSubset.lsc);
+            if (found.length) refused[relativeOf(file)] = found.length;
+        }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, availableParallelism() - 1) }, worker));
+    assert.deepEqual(refused, Object.fromEntries(Object.entries(pendingClauses).filter(([unit]) => mine.has(unit))));
 });
 
 test("lsc's typed IR splits a clause into the conjuncts of its && chain, through parentheses and never inside quotes, as lsc 0.6.19 does", () => {
@@ -300,6 +355,26 @@ test("an optional chain's index step in a clause is an element read of the value
     // A field's or a call's step reads no element.
     assert.deepEqual(clauseProblems(clause(chain({ kind: "field", name: "length", ty: int })), faithfulSubset, faithfulSubset.lsc), []);
     assert.deepEqual(clauseProblems(clause(chain({ kind: "call", args: [zero], ty: int, callKind: "method" })), faithfulSubset, faithfulSubset.lsc), []);
+});
+
+test("a biconditional's facts are about the names it reads: a quantifier that binds one of them again hides them, and one that doesn't keeps them", () => {
+    // lsc names a quantifier's name that shadows another p', so this IR binds p again by hand.
+    const bool = { kind: "bool" };
+    const nat = { kind: "nat" };
+    const str = { kind: "string" };
+    const v = (name: string, ty: object) => ({ kind: "var", name, ty });
+    const xs = v("xs", { kind: "array", elem: str });
+    const plusOne = (e: object) => ({ kind: "binop", op: "+", left: e, right: { kind: "num", value: 1, ty: nat }, ty: nat });
+    const iff = { kind: "binop", op: "<==>", left: v("b", bool), right: { kind: "binop", op: "<", left: plusOne(v("p", nat)), right: { kind: "field", obj: xs, field: "length", ty: nat, isDiscriminant: false }, ty: bool }, ty: bool };
+    const read = { kind: "binop", op: "===", left: { kind: "index", obj: xs, idx: plusOne(v("p", nat)), ty: str }, right: v("y", str), ty: bool };
+    const under = (binder: string) => ({ kind: "forall", var: binder, varTy: nat, body: { kind: "binop", op: "==>", left: { kind: "binop", op: "<", left: v(binder, nat), right: { kind: "num", value: 3, ty: nat }, ty: bool }, right: { kind: "binop", op: "==>", left: v("b", bool), right: read, ty: bool }, ty: bool }, ty: bool });
+    const ensures = (clauses: object[]) => ({ functions: [{ name: "f", requires: [], ensures: clauses, body: [] }] });
+    // (b <==> p + 1 < xs.length) && forall(q, q < 3 ==> (b ==> xs[p + 1] === y)): the parameter p's fact holds inside.
+    assert.deepEqual(clauseProblems(ensures([iff, under("q")]), faithfulSubset, faithfulSubset.lsc), []);
+    // ... and forall(p, ...) reads a new p, which the biconditional says nothing of.
+    assert.deepEqual(clauseProblems(ensures([iff, under("p")]), faithfulSubset, faithfulSubset.lsc).map(problem => [problem.construct, problem.read]), [["clause-element-read", "xs[p + 1]"]]);
+    // Without the biconditional, the read is refused either way.
+    assert.deepEqual(clauseProblems(ensures([under("q")]), faithfulSubset, faithfulSubset.lsc).map(problem => [problem.construct, problem.read]), [["clause-element-read", "xs[p + 1]"]]);
 });
 
 test("a typed IR with no function list, or a function with no clause lists or body, or a loop with no invariant list or an assert with no clause, or a clause that isn't an expression, is refused, not read as no clauses", () => {

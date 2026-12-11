@@ -38,10 +38,17 @@ import { fileURLToPath } from "node:url";
 import { clauseEvidenceProblems, clauseProblems, faithfulAssumptions, faithfulProblems, type FaithfulAssumption, type FaithfulSubset } from "./faithful.mjs";
 import { lscHome } from "./lsc-package.ts";
 import { lscPin, runLsc, type lscExtract } from "./lsc.ts";
-import { lscMorph, lscProgram } from "./mutations.ts";
+import { lscMorph, lscProgram, type Morph } from "./mutations.ts";
 
 /** faithful-subset.json, read once. */
 export const faithfulSubset: FaithfulSubset = JSON.parse(readFileSync(fileURLToPath(new URL("faithful-subset.json", import.meta.url)), "utf8")) as FaithfulSubset;
+
+/**
+ * lsc's program for `path` (`lscProgram`) as the faithful subset reads its types: with strictNullChecks on, whatever the
+ * project's tsconfig says. lsc writes a value as an Option by how it is declared, a `?`, a `| undefined` type or a Map's
+ * get, and without strictNullChecks the type checker reads each of those as a plain number, string or boolean.
+ */
+export const faithfulProgram = (morph: Morph, path: string) => lscProgram(morph, path, [], { strictNullChecks: true });
 
 /**
  * The nodes of `file` outside the faithful subset, each with its line and why; one problem with no line when the check
@@ -54,7 +61,7 @@ export function faithfulProblemsIn(file: string, folder = lscHome()): { line?: n
   const path = resolve(file);
   if (!existsSync(path)) return [{ detail: "can't be checked against the faithful subset" }];
   try {
-    const program = lscProgram(morph, path);
+    const program = faithfulProgram(morph, path);
     const source = program.getSourceFile(path);
     if (source === undefined) return [{ detail: "can't be checked against the faithful subset" }];
     return faithfulProblems(morph.ts, program, source, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }).map(problem => ({ ...problem.line === undefined ? {} : { line: problem.line }, detail: `${problem.detail} (faithful subset: ${problem.construct})` }));
@@ -65,23 +72,35 @@ export function faithfulProblemsIn(file: string, folder = lscHome()): { line?: n
 
 /**
  * The reads in `file`'s `//@` clauses outside the faithful subset, each with its line (the clause's, when it can be found
- * in the function, else the function's) and why; one problem with no line when lsc can't give its typed IR. `file` is a
- * path from `root`, where lsc runs, and `extracted` what lsc extract read from it, which the caller has already run.
+ * in the function, else the function's) and why; one problem with no line, marked `unread`, when the file or lsc's typed
+ * IR of it can't be read, so nothing was checked. `file` is a path from `root`, where lsc runs. `extracted` is what lsc
+ * extract read from it, which the caller has already run, and every function and clause in it must be in the typed IR
+ * too; without it, only the typed IR is read, as CI's clause check reads it. A file with no `//@` line has no clause to
+ * read, and lsc isn't run for it.
  */
-export async function faithfulClauseProblemsIn(file: string, root: string, extracted: Awaited<ReturnType<typeof lscExtract>>, signal: AbortSignal): Promise<{ line?: number; detail: string }[]> {
+export async function faithfulClauseProblemsIn(file: string, root: string, extracted: Awaited<ReturnType<typeof lscExtract>> | undefined, signal: AbortSignal): Promise<{ line?: number; detail: string; unread?: true }[]> {
+  let source: string;
+  try {
+    source = readFileSync(resolve(root, file), "utf8");
+  } catch (error) {
+    return [{ detail: `can't have its //@ clauses checked against the faithful subset: it can't be read: ${error instanceof Error ? error.message : String(error)}`, unread: true }];
+  }
+  if (!source.includes("//@")) return [];
   const run = await runLsc(["info", "--typed", "--bodies", file], root, signal);
-  if (!run.ok) return [{ detail: `can't have its //@ clauses checked against the faithful subset: lsc info failed: ${run.why}` }];
+  if (!run.ok) return [{ detail: `can't have its //@ clauses checked against the faithful subset: lsc info failed: ${run.why}`, unread: true }];
   let info: unknown;
   try {
     info = JSON.parse(run.stdout);
   } catch {
-    return [{ detail: "can't have its //@ clauses checked against the faithful subset: lsc info printed no JSON" }];
+    return [{ detail: "can't have its //@ clauses checked against the faithful subset: lsc info printed no JSON", unread: true }];
   }
-  // Every function and clause lsc extract reads must be in its typed IR too, or a clause would go unchecked.
-  if ("problem" in extracted) return [{ detail: `can't have its //@ clauses checked against the faithful subset: ${extracted.problem}` }];
-  const missing = clauseEvidenceProblems(info, extracted.report.functions);
-  if (missing.length) return missing.map(problem => ({ detail: problem.detail }));
-  const text = readFileSync(resolve(root, file), "utf8").split(/\r?\n/);
+  if (extracted !== undefined) {
+    // Every function and clause lsc extract reads must be in its typed IR too, or a clause would go unchecked.
+    if ("problem" in extracted) return [{ detail: `can't have its //@ clauses checked against the faithful subset: ${extracted.problem}`, unread: true }];
+    const missing = clauseEvidenceProblems(info, extracted.report.functions);
+    if (missing.length) return missing.map(problem => ({ detail: problem.detail }));
+  }
+  const text = source.split(/\r?\n/);
   return clauseProblems(info, faithfulSubset, { version: lscPin.version, commit: lscPin.commit }).map(problem => {
     const line = problem.function === undefined ? undefined : clauseLine(text, problem.function, problem.clause!, problem.read);
     return { ...line === undefined ? {} : { line }, detail: `${problem.function === undefined ? "" : `\`${problem.function}\`'s ${problem.clause} `}${problem.detail} (faithful subset: ${problem.construct})` };
