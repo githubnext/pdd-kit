@@ -43,6 +43,9 @@ def spotDiamondTopLast  : Bool :=
   let ready := readyModules #["A", "B", "C", "D"] #[1, 2, 3, 3] #[0, 0, 1, 2] #[true, true, true] #[]
   ready.contains 3 ∧ ¬(ready.contains 0) ∧ ¬(ready.contains 1) ∧ ¬(ready.contains 2)
 
+def spotDiamondTopOfferedOnce  : Int :=
+  (readyModules #["A", "B", "C", "D"] #[1, 2, 3, 3] #[0, 0, 1, 2] #[true, true, true] #[]).size
+
 def spotSelfLoopNeverReady  : Int :=
   (readyModules #["A"] #[0] #[0] #[] #[]).size
 

@@ -54,6 +54,12 @@ export function spotDiamondTopLast(): boolean {
   return ready.includes(3) && !ready.includes(0) && !ready.includes(1) && !ready.includes(2);
 }
 
+// pdd_spot: the top is offered once, not twice, when it is the only module ready.
+//@ ensures \result === 1
+export function spotDiamondTopOfferedOnce(): number {
+  return readyModules(["A", "B", "C", "D"], [1, 2, 3, 3], [0, 0, 1, 2], [true, true, true], []).length;
+}
+
 // pdd_spot: a module that needs itself is never ready, so the check stops with it left.
 //@ ensures \result === 0
 export function spotSelfLoopNeverReady(): number {
@@ -119,6 +125,13 @@ export function refuteTopReadyWithOneMiddle(): boolean {
   return readyModules(["A", "B", "C", "D"], [1, 2, 3, 3], [0, 0, 1, 2], [true, true], []).includes(3);
 }
 
+// pdd_refute: ready_module_offered_twice
+//@ skip
+//@ ensures \result === 2
+export function refuteReadyModuleOfferedTwice(): number {
+  return readyModules(["A", "B", "C", "D"], [1, 2, 3, 3], [0, 0, 1, 2], [true, true, true], []).length;
+}
+
 // pdd_refute: checked_module_offered_again
 //@ skip
 //@ ensures \result === true
@@ -168,6 +181,7 @@ test("spotDiamondMiddlesTogether", () => assert.equal(spotDiamondMiddlesTogether
 test("spotDiamondRunningSkipped", () => assert.equal(spotDiamondRunningSkipped(), true));
 test("spotDiamondTopWaitsOnBoth", () => assert.equal(spotDiamondTopWaitsOnBoth(), true));
 test("spotDiamondTopLast", () => assert.equal(spotDiamondTopLast(), true));
+test("spotDiamondTopOfferedOnce", () => assert.equal(spotDiamondTopOfferedOnce(), 1));
 test("spotSelfLoopNeverReady", () => assert.equal(spotSelfLoopNeverReady(), 0));
 test("spotCycleOfThreeWaits", () => assert.equal(spotCycleOfThreeWaits(), true));
 test("spotCycleOfThreeStops", () => assert.equal(spotCycleOfThreeStops(), 0));

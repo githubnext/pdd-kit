@@ -41,6 +41,11 @@ method spotDiamondTopLast  returns (res : Bool)
   do
     return Pure.spotDiamondTopLast
 
+method spotDiamondTopOfferedOnce  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    return Pure.spotDiamondTopOfferedOnce
+
 method spotSelfLoopNeverReady  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do

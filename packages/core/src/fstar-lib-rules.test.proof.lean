@@ -54,6 +54,24 @@ prove_correct spotDiamondTopLast by
   have n2 := not_ready_of_done #["A", "B", "C", "D"] #[1, 2, 3, 3] #[0, 0, 1, 2] #[true, true, true] #[] 2 (by spot_decide)
   simp_all [Pure.spotDiamondTopLast]
 
+prove_correct spotDiamondTopOfferedOnce by
+  velvet_vcgen [spotDiamondTopOfferedOnce]
+  have h3 := ready_mem #["A", "B", "C", "D"] #[1, 2, 3, 3] #[0, 0, 1, 2] #[true, true, true] #[] 3 (by spot_decide) (by spot_decide) (by spot_decide) (by spot_decide)
+  have hle := ready_size_le #["A", "B", "C", "D"] #[1, 2, 3, 3] #[0, 0, 1, 2] #[true, true, true] #[] 3 3 (by omega) (fun x hx => by
+    obtain ⟨h0, h4, hd, -, -⟩ := ready_props _ _ _ _ _ x hx
+    simp only [List.size_toArray, List.length_cons, List.length_nil] at h4
+    rw [marked_eq] at hd
+    -- Modules 0, 1 and 2 are checked, so the one ready module left is 3.
+    have h3' : 3 ≤ x := by
+      by_contra hlt
+      apply hd
+      have hn : x.toNat = 0 ∨ x.toNat = 1 ∨ x.toNat = 2 := by omega
+      rcases hn with hn | hn | hn <;> simp [hn] <;> omega
+    omega)
+  have hpos := size_pos_of_contains _ _ h3
+  show ((readyModules #["A", "B", "C", "D"] #[1, 2, 3, 3] #[0, 0, 1, 2] #[true, true, true] #[]).size : Int) = 1
+  omega
+
 prove_correct spotSelfLoopNeverReady by
   velvet_vcgen [spotSelfLoopNeverReady]
   have h := ready_empty #["A"] #[0] #[0] #[] #[] (by spot_decide)

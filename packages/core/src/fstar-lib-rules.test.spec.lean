@@ -56,6 +56,43 @@ theorem ready_empty (modules : Array String) (f t : Array Int) (d r : Array Bool
   · rw [hm] at hc; exact hr hc
   · rw [hm] at hk; exact hnk (hn k hf ht hk)
 
+/-- An ascending list's element at place j is at least its first element plus j. -/
+theorem ascending_at (a : Array Int) (hasc : ∀ j : Nat, j + 1 < a.size → a[j]! < a[j + 1]!) (lo : Int)
+    (h0 : 0 < a.size → lo ≤ a[0]!) : ∀ j : Nat, j < a.size → lo + j ≤ a[j]! := by
+  intro j
+  induction j with
+  | zero => intro hj; simpa using h0 hj
+  | succ n ih =>
+    intro hj
+    have := ih (by omega)
+    have := hasc n hj
+    push_cast; omega
+
+/-- An element of an array, read at its place, is one the array contains. -/
+theorem contains_at (a : Array Int) (j : Nat) (hj : j < a.size) : a.contains a[j]! = true := by
+  rw [getElem!_pos a j hj]; exact Array.contains_iff_mem.mpr (Array.getElem_mem hj)
+
+/-- A ready list holds each module once: when every module it may hold lies from `lo` to `hi`, it holds at most
+`hi - lo + 1` of them. -/
+theorem ready_size_le (modules : Array String) (f t : Array Int) (d r : Array Bool) (lo hi : Int) (hlh : lo ≤ hi)
+    (hb : ∀ x : Int, (readyModules modules f t d r).contains x = true → lo ≤ x ∧ x ≤ hi) :
+    ((readyModules modules f t d r).size : Int) ≤ hi - lo + 1 := by
+  by_cases hz : (readyModules modules f t d r).size = 0
+  · rw [hz]; omega
+  · have hpos : 0 < (readyModules modules f t d r).size := Nat.pos_of_ne_zero hz
+    have hasc := (readyModules_spec modules f t d r).2.2.1
+    have hat := ascending_at _ hasc lo (fun h => (hb _ (contains_at _ 0 h)).1)
+      ((readyModules modules f t d r).size - 1) (by omega)
+    have hlast := (hb _ (contains_at _ _ (show (readyModules modules f t d r).size - 1 < _ by omega))).2
+    have hc : (((readyModules modules f t d r).size - 1 : Nat) : Int) = ((readyModules modules f t d r).size : Int) - 1 := by
+      omega
+    omega
+
+/-- A list that contains a value isn't empty. -/
+theorem size_pos_of_contains (a : Array Int) (x : Int) (h : a.contains x = true) : 0 < a.size := by
+  obtain ⟨j, hj, _⟩ := Array.mem_iff_getElem.mp (Array.contains_iff_mem.mp h)
+  omega
+
 /-- A file F* gave no rule for is among the missing ones. -/
 theorem missing_mem (sources ruled : Array String) (k : Nat) (hk : k < sources.size)
     (hr : ¬ ruled.contains sources[k]! = true) : (missingSources sources ruled).contains sources[k]! = true :=
