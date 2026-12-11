@@ -1,10 +1,11 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -16,7 +17,7 @@ import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { databaseLimit } from "../src/backends/pulse-c/build.ts";
 import { preprocessedTokens } from "../src/backends/pulse-c/preprocessed.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
-import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
+import { palcsIrFile, palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
 import { gateBackends, trustGateBody, trustGateScript, writeTrustGate, type GateBackend } from "../src/backends/trust-kit/file.ts";
@@ -26,7 +27,7 @@ import { temporary } from "./support/hermetic.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { asLsc, extern, fakeLscTools, fakeRead, fakeRun, fn, pinnedLake, provedAudit, record, states, type FakeRefute } from "./support/lemmascript-gate.ts";
 import { needsLinks } from "./support/links.ts";
-import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader } from "./support/pal-output.ts";
+import { external, iface, message, palcsOut, palHeader, palOut, proved, targetFacts, targetMessages, testPalHeader, type PalModule } from "./support/pal-output.ts";
 import { programFile, writeStandIn } from "./support/stand-in.ts";
 
 const execFileAsync = promisify(execFile);
@@ -329,14 +330,49 @@ test("pulse-c: a body PAL took as an outside function's is _pal_admit however sp
     /^ESCAPE {5}generated Func_dec\.fst:\d+: admit: admit\(\);/m,
     /^ESCAPE {5}generated Cheat_helpers\.fst:13: assume: assume Bad : False/m,
     /^ESCAPE {5}F\* reports 335, Cheat_helpers\.fst:12: Admitting a top-level assumption Cheat_helpers\.Bad/m,
-    /^justified {2}module Cheat_helpers, raw Pulse an _include_pulse brings in {2}inc\.c:9 {2}\/\/ TRUSTED: a helper$/m,
-    /^MISSING {4}module Func_fake, raw Pulse an _include_pulse brings in {2}inc\.c:2 /m,
+    /^justified {2}module Cheat_helpers, raw Pulse an _include_pulse brings in, which the proof takes as written {2}inc\.c:9 {2}\/\/ TRUSTED: a helper$/m,
+    /^MISSING {4}module Func_fake, raw Pulse an _include_pulse brings in, which the proof takes as written {2}inc\.c:2 /m,
     /^justified {2}_inline_pulse in id, raw Pulse the proof takes as written {2}inc\.c:10 {2}\/\/ TRUSTED: the postcondition is F\*'s True$/m,
   ]) assert.match(result.text, expected);
   assert.doesNotMatch(result.text, /^\w+ .*Palow_/m, "PAL's own target facts are never a finding");
 
   await rm(join(root, "out", "pal.ir"));
   assert.match((await palTrust({ runs: [{ files: [join(root, "inc.c")], specs: [], out: join(root, "out") }], root })).text, /^PAL {8}out\/pal\.ir is missing/m, "without PAL's IR, an _inline_pulse can't be read, so the gate fails");
+});
+
+test("pulse-c: a module is PAL's own kind only as PAL writes it: one named for the declaration source_range_info.json places it at, or ArrayFill, which it places nowhere; any other is raw Pulse needing its TRUSTED comment, so an _include_pulse named ArrayFill, or a module placed nowhere, leaves the account unjustified", async t => {
+  const root = await project(t, {
+    "pal.h": testPalHeader,
+    "a.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t pay(int32_t x) _ensures(return == 0) { (void)x; return 0; }\n",
+  });
+  const out = join(root, "out");
+  const pay = { file: "Func_pay.fst", text: proved("pay"), fsti: iface("pay", "True"), messages: targetMessages("Func_pay"), decl: "pay", from: "a.c", line: 3, end: [3, 70] as [number, number] };
+  const helpers = (module: string) => ({ text: `${palHeader(module)}${targetFacts}let helper (x: int) : int = x\n`, messages: targetMessages(module) });
+  /** The account of a run whose PAL wrote `pay`'s module and `listed`, which source_range_info.json places, and `unlisted`, which it places nowhere. */
+  const gate = async (listed: PalModule[], unlisted: Record<string, { text: string; messages: string }>) => {
+    await rm(out, { recursive: true, force: true });
+    await palOut(root, [pay, ...listed]);
+    for (const [file, module] of Object.entries(unlisted)) {
+      await writeFile(join(out, file), module.text);
+      await writeFile(join(out, `${file}.messages`), module.messages);
+    }
+    return palTrust({ runs: [{ files: [join(root, "a.c")], specs: [], out }], root });
+  };
+  const only = await gate([], {});
+  assert.equal(only.ok, true, only.text);
+  // PAL writes its own ArrayFill with no declaration behind it, so source_range_info.json places it nowhere.
+  const own = await gate([], { "ArrayFill.fst": helpers("ArrayFill") });
+  assert.equal(own.ok, true, own.text);
+  // An _include_pulse names its module, ArrayFill too, and PAL places it at the block it came from.
+  const named = await gate([{ file: "ArrayFill.fst", ...helpers("ArrayFill"), decl: "ArrayFill", from: "a.c", line: 3 }], {});
+  assert.ok(named.text.split("\n").some(line => line.startsWith("MISSING    module ArrayFill, raw Pulse an _include_pulse brings in, which the proof takes as written  a.c:3  ")), named.text);
+  assert.equal(lastLine(named.text), "trust account: 1 problem(s): read the lines above", named.text);
+  assert.equal(named.ok, false);
+  // A module of no kind PAL writes that it places nowhere: no comment can sit on it.
+  const nowhere = await gate([], { "Helpers.fst": helpers("Helpers") });
+  assert.ok(nowhere.text.split("\n").some(line => line.startsWith("MISSING    module Helpers, raw Pulse the proof takes as written, which isn't one of PAL's own modules and which PAL places in no source this gate read  ")), nowhere.text);
+  assert.equal(lastLine(nowhere.text), "trust account: 1 problem(s): read the lines above", nowhere.text);
+  assert.equal(nowhere.ok, false);
 });
 
 test("pulse-c: a TRUSTED comment in a shared header is a stray only when the whole project runs, since one unit's run sees only the outside functions it calls", async t => {
@@ -1263,6 +1299,67 @@ test("pulse-csharp: [Admit] and Pal.Assume fail whatever comment they have; each
   assert.match(unbound.text, /^C# {9}Inc\.cs:9 {2}the compiler can't compile it as palcs does/m);
 });
 
+test("pulse-csharp: the trust account quotes a palcs diagnostic with each C0 or C1 control in its id and text written as \\u{…}, and its file through printedPath", async t => {
+  const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Id(int x) => x;\n}\n" });
+  // diagnostics.json is palcs's own output: its ids, texts and file names are the tool's text, not pdd-kit's.
+  const named = "In\u001b[2Jc\u009b.cs";
+  await palcsOut(root, [
+    { severity: "warning", code: "PALCS0900", message: "`Id` is `[Admit]`ed\u001b[2J\u009b31m", file: named, range: { start: { line: 4 } } },
+    { severity: "error", code: "PALCS0622\u0007", message: "general LINQ\u001b[2J", file: named, range: { start: { line: 4 } } },
+  ], { "Func_Inc_Id.fst": "module Func_Inc_Id\n" });
+  // F*'s messages are its own output too: an error whose text holds ESC, U+009B and a newline before a line of its own.
+  await writeFile(join(root, "out", "Func_Inc_Id.fst.messages"), message(19, "Error", "bad\u001b[2J\u009b31m\nfake-line", "out/In\u001b[2Jc.fst", 3));
+  const file = join(root, "Inc.cs");
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
+  const result = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers: [], build });
+  assert.match(result.text, /^ASSUMPTION PALCS0900 "In\\u001b\[2Jc\\u009b\.cs":5 {2}`Id` is `\[Admit\]`ed\\u\{1b\}\[2J\\u\{9b\}31m {2}\(an \[Admit\]/m);
+  assert.match(result.text, /^PALCS {6}PALCS0622\\u\{7\} "In\\u001b\[2Jc\\u009b\.cs":5 {2}general LINQ\\u\{1b\}\[2J$/m);
+  assert.match(result.text, /^F\* {9}ERROR 19 "In\\u001b\[2Jc\.fst":3: bad\\u\{1b\}\[2J\\u\{9b\}31m\\u\{a\}fake-line$/m);
+  assert.doesNotMatch(result.text, /^fake-line/m, "a newline in F*'s text never starts a line of the account");
+  for (const line of result.text.split("\n")) assert.doesNotMatch(line, /[\u0000-\u001f\u0080-\u009f]/, line);
+});
+
+// A file name holding ESC is a POSIX name: Windows refuses one.
+const posixNames = process.platform === "win32" ? "a name with a control character is a POSIX name" : false;
+
+test("pulse-csharp: the trust account names a module palcs wrote under a name holding ESC through printedPath, wherever it names it", { skip: posixNames }, async t => {
+  const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Id(int x) => x;\n}\n" });
+  await palcsOut(root, [], {});
+  // A module palcs wrote under a name holding ESC, whose messages weren't kept: the name is palcs's text too.
+  await writeFile(join(root, "out", "Func_\u001b[2Jx.fst"), "module Func_x\nlet bad () : Lemma False = admit ()\n");
+  const file = join(root, "Inc.cs");
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
+  const result = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers: [], build });
+  assert.match(result.text, /^F\* {9}"Func_\\u001b\[2Jx\.fst": F\* wasn't run on it, or its messages weren't kept in "Func_\\u001b\[2Jx\.fst\.messages"$/m);
+  assert.match(result.text, /^ESCAPE {5}generated "Func_\\u001b\[2Jx\.fst":2: admit: /m);
+  for (const line of result.text.split("\n")) assert.doesNotMatch(line, /[\u0000-\u001f\u0080-\u009f]/, line);
+});
+
+test("pulse-c: the trust account quotes what F* and PAL said with each C0 or C1 control written as \\u{…}, so none of it starts a line or drives the terminal", { skip: !hasClang }, async t => {
+  const root = await project(t, { "inc.c": "#include \"pal.h\"\n\nint32_t id(int32_t x)\n{\n  return x;\n}\n", "pal.h": testPalHeader });
+  await palOut(root, [
+    { file: "Func_id.fst", text: proved("id"), fsti: iface("id", "True"), messages: [targetMessages("Func_id"), message(19, "Error", "bad\u001b[2J\u009b31m\nfake-line", "out/In\u001b[2Jc.fst", 3)].join("\n"), decl: "id", from: "inc.c", line: 3, end: [6, 1] },
+  ], { diagnostics: "not json \u001b[2J\u009b31m" });
+  const result = await palTrust({ runs: [{ files: [join(root, "inc.c")], specs: [], out: join(root, "out") }], root });
+  assert.equal(result.ok, false);
+  assert.match(result.text, /^PAL {8}out\/diagnostics\.json is not \{\}: not json \\u\{1b\}\[2J\\u\{9b\}31m$/m);
+  assert.match(result.text, /^F\* {9}ERROR 19 "In\\u001b\[2Jc\.fst":3: bad\\u\{1b\}\[2J\\u\{9b\}31m\\u\{a\}fake-line$/m);
+  assert.doesNotMatch(result.text, /^fake-line/m, "a newline in F*'s text never starts a line of the account");
+  for (const line of result.text.split("\n")) assert.doesNotMatch(line, /[\u0000-\u001f\u0080-\u009f]/, line);
+});
+
+test("pulse-c: the trust account names a module PAL wrote under a name holding ESC through printedPath", { skip: !hasClang || posixNames }, async t => {
+  const root = await project(t, { "inc.c": "#include \"pal.h\"\n\nint32_t id(int32_t x)\n{\n  return x;\n}\n", "pal.h": testPalHeader });
+  await palOut(root, [
+    { file: "Func_id.fst", text: proved("id"), fsti: iface("id", "True"), messages: targetMessages("Func_id"), decl: "id", from: "inc.c", line: 3, end: [6, 1] },
+  ]);
+  // A module PAL wrote under a name holding ESC, whose messages weren't kept: the name is PAL's text too.
+  await writeFile(join(root, "out", "Func_\u001b[2Jx.fst"), "module Func_x\nlet bad () : Lemma False = admit ()\n");
+  const result = await palTrust({ runs: [{ files: [join(root, "inc.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^F\* {9}"Func_\\u001b\[2Jx\.fst": F\* wasn't run on it, or its messages weren't kept in "Func_\\u001b\[2Jx\.fst\.messages"$/m);
+  for (const line of result.text.split("\n")) assert.doesNotMatch(line, /[\u0000-\u001f\u0080-\u009f]/, line);
+});
+
 test("pulse-csharp: what palcs proved is what the Release build compiles: each drift the C# compiler finds fails, [Wrapping] fails where that build checks overflow, and CI fails on a file the build compiles that palcs never read", async t => {
   const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    [Wrapping]\n    public static int Mix(int a) => a * 31;\n}\n" });
   await palcsOut(root, [], { "Func_Inc_Mix.fst": "module Func_Inc_Mix\n" });
@@ -1373,6 +1470,246 @@ test("pulse-csharp: a property's getter and setter are each a member to verify, 
   assert.equal(destructor.ok, false);
 });
 
+// The evidence-ablation suite: on C# the account justifies, each piece of evidence palcs and F* leave is taken away in
+// turn, and their output gets in turn an error, an escape, an error count, and a line or an entry nothing reads. Every
+// variant must leave the account unjustified, for the reason it names: a verdict that still holds rests on something
+// other than the evidence it names.
+test("pulse-csharp, evidence ablation: each piece of evidence palcs and F* leave, taken away in turn, and an error, an escape, an error count or a line nothing reads, added to their output in turn, leaves the account unjustified, naming why, where it was justified whole", async t => {
+  const text = [
+    "using PalLang;",
+    "",
+    "public sealed class Box",
+    "{",
+    "    private int n;",
+    "",
+    "    [Ensures(\"Result == x + 1\")]",
+    "    public static int Up(int x) => x + 1;",
+    "",
+    "    public int N { get => n; set => n = value; }",
+    "",
+    "    // TRUSTED: a precondition in raw Pulse, which pal-csharp takes as written",
+    "    [Requires(\"Pal.InlinePulse(\\\"True\\\")\")]",
+    "    public static int Id(int x) => x;",
+    "",
+    "    [Spec]",
+    "    public static int Twice(int x) => 2 * x;",
+    "}",
+  ].join("\n");
+  const root = await project(t, { "Box.cs": text, "Spec.cs": "using PalLang;\n\npublic static class Specs\n{\n    [Spec]\n    public static int One() => 1;\n}\n" });
+  const file = join(root, "Box.cs");
+  const specs = join(root, "Spec.cs");
+  const markers = [
+    { kind: "member" as const, file, line: 8, character: 22, name: "Box.Up(int)", message: null },
+    { kind: "member" as const, file, line: 10, character: 15, name: "Box.N.get", role: "get", message: null },
+    { kind: "member" as const, file, line: 10, character: 15, name: "Box.N.set", role: "set", message: null, function: "Box_set_N" },
+    { kind: "member" as const, file, line: 14, character: 22, name: "Box.Id(int)", message: null },
+    { kind: "member" as const, file, line: 17, character: 22, name: "Box.Twice(int)", message: "ghost: a [Spec], [Lemma] or [Model]" },
+    { kind: "member" as const, file: specs, line: 6, character: 22, name: "Specs.One()", message: "ghost: a [Spec], [Lemma] or [Model]" },
+  ];
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file, specs], usings: "", sdk: "10.0.405" };
+  // Each function palcs emits for a member, where palcs records its C# start (0-based), and how the account names the member.
+  const functions = [
+    { name: "Box_Up", line: 7, character: 22, member: /^UNPROVEN {3}Box\.cs:8 Box\.Up\(int\) {2}verified /m },
+    { name: "Box_N", line: 9, character: 15, member: /^UNPROVEN {3}Box\.cs:10 Box\.N\.get {2}verified /m },
+    { name: "Box_set_N", line: 9, character: 15, member: /^UNPROVEN {3}Box\.cs:10 Box\.N\.set {2}verified /m },
+    { name: "Box_Id", line: 13, character: 22, member: /^UNPROVEN {3}Box\.cs:14 Box\.Id\(int\) {2}verified /m },
+  ];
+  const constructs = functions.map(entry => ({ module: `Func_${entry.name}`, file: `Func_${entry.name}.fst`, construct: `func_${entry.name}`, source: { file, range: { start: { line: entry.line, character: entry.character }, end: { line: entry.line, character: entry.character + 1 } } } }));
+  const ir = "method Box_Id(Int x) : Int\n  requires IrInlinePulse { Loc = Box.cs(13,16), Type = Bool, Text = True }\n";
+  /** What palcs and F* leave in out/, the whole of it: each file's text by its name. */
+  const whole: Record<string, string> = {
+    "diagnostics.json": "[]",
+    [palcsIrFile]: ir,
+    "source_range_info.json": JSON.stringify(constructs),
+    ...Object.fromEntries(functions.flatMap(entry => [
+      [`Func_${entry.name}.fst`, `module Func_${entry.name}\n`],
+      [`Func_${entry.name}.fst.messages`, `Verified module: Func_${entry.name}\nAll verification conditions discharged successfully\n`],
+    ])),
+  };
+  const out = join(root, "out");
+  await mkdir(out);
+  for (const [name, content] of Object.entries(whole)) await writeFile(join(out, name), content);
+  const account = () => palcsTrust({ files: [file, specs], out, root, palcs: "unused", markers, build });
+  const justified = await account();
+  assert.equal(justified.text.split("\n").at(-1), "trust account: justified", justified.text);
+  assert.equal(justified.ok, true);
+
+  /**
+   * One variant: what it does to one file of out/, its new text or none to take the file away, the lines it must cause,
+   * and how many problems the account must count, each line's and no other.
+   */
+  type Ablation = { name: string; file: string; change: (text: string) => string | undefined; shows: RegExp[]; problems: number; windows?: true };
+  const stray = /^STRAY {6}Box\.cs:12 {2}"\/\/ TRUSTED: a precondition in raw Pulse, which pal-csharp takes as written" sits on nothing/m;
+  const escape = (number: number, text: string) => JSON.stringify({ msg: [text], level: "Warning", range: null, number, ctx: [] });
+  const ablations: Ablation[] = [
+    { name: "diagnostics.json taken away", windows: true, file: "diagnostics.json", change: () => undefined, shows: [/^PALCS {6}out\/diagnostics\.json is missing$/m], problems: 1 },
+    { name: "an error added to diagnostics.json", file: "diagnostics.json", change: () => JSON.stringify([{ severity: "error", code: "PALCS0622", message: "general LINQ", file: "Box.cs", range: { start: { line: 7 } } }]), shows: [/^PALCS {6}PALCS0622 Box\.cs:8 {2}general LINQ$/m], problems: 1 },
+    { name: "source_range_info.json taken away", file: "source_range_info.json", change: () => undefined, shows: [/^PALCS {6}out\/source_range_info\.json is missing: /m, ...functions.map(entry => entry.member)], problems: 5 },
+    { name: "an entry nothing reads added to source_range_info.json", windows: true, file: "source_range_info.json", change: () => JSON.stringify([...constructs, { module: "Func_Box_Up" }]), shows: [/^UNREAD {5}source_range_info\.json: source_range_info\.json's entry 4 isn't a construct and its C# span: /m], problems: 1 },
+    // Without the IR the InlinePulse isn't seen either, so its TRUSTED comment sits on nothing.
+    { name: "palcs.ir taken away", file: palcsIrFile, change: () => undefined, shows: [/^PALCS {6}out\/palcs\.ir is missing: /m, stray], problems: 2 },
+    { name: "the InlinePulse taken out of palcs.ir", file: palcsIrFile, change: () => "method Box_Id(Int x) : Int\n", shows: [stray], problems: 1 },
+    ...functions.flatMap(({ name, member }): Ablation[] => {
+      const module = `Func_${name}`;
+      const messages = `${module}.fst.messages`;
+      const at = new RegExp(`^F\\* {9}ERROR 19 ${module}\\.fst:3: assertion failed$`, "m");
+      return [
+        { name: `${module}'s construct taken out of source_range_info.json`, file: "source_range_info.json", change: () => JSON.stringify(constructs.filter(construct => construct.module !== module)), shows: [member], problems: 1 },
+        { name: `${module}.fst taken away`, file: `${module}.fst`, change: () => undefined, shows: [member], problems: 1 },
+        { name: `its line Verified module: ${module} taken out of ${messages}`, ...name === "Box_set_N" ? { windows: true as const } : {}, file: messages, change: text => text.replace(`Verified module: ${module}\n`, ""), shows: [member], problems: 1 },
+        // Each of these makes F*'s run of the module unclean, so its member is unproved too.
+        { name: `${messages} taken away`, file: messages, change: () => undefined, shows: [new RegExp(`^F\\* {9}${module}\\.fst: F\\* wasn't run on it, or its messages weren't kept in ${module}\\.fst\\.messages$`, "m"), member], problems: 2 },
+        { name: `a line nothing reads added to ${messages}`, file: messages, change: text => `${text}a line nothing reads\n`, shows: [new RegExp(`^UNREAD {5}${module}\\.fst\\.messages: a line nothing reads$`, "m"), member], problems: 2 },
+        { name: `an error added to ${messages}`, ...name === "Box_Up" ? { windows: true as const } : {}, file: messages, change: text => `${message(19, "Error", "assertion failed", `out/${module}.fst`, 3)}\n${text}`, shows: [at, member], problems: 2 },
+        { name: `F*'s count of 1 error added to ${messages}`, file: messages, change: text => `${text}1 error was reported (see above)\n`, shows: [new RegExp(`^F\\* {9}${module}\\.fst: F\\* says it reported 1 error\\(s\\), and none of them is in its messages$`, "m"), member], problems: 2 },
+        { name: `an escape F* reports (335) added to ${messages}`, file: messages, change: text => `${escape(335, "Assumed: x")}\n${text}`, shows: [new RegExp(`^ESCAPE {5}F\\* reports 335, ${module}\\.fst:0: Assumed: x$`, "m"), member], problems: 2 },
+        { name: `a tactic's admit F* reports (296) added to ${messages}`, file: messages, change: text => `${escape(296, "Tactic admitted a goal")}\n${text}`, shows: [new RegExp(`^ESCAPE {5}F\\* reports 296, ${module}\\.fst:0: Tactic admitted a goal$`, "m"), member], problems: 2 },
+        { name: `an admit written into ${module}.fst`, file: `${module}.fst`, change: text => `${text}let cheat () : Lemma False = admit ()\n`, shows: [new RegExp(`^ESCAPE {5}generated ${module}\\.fst:2: admit: `, "m"), member], problems: 2 },
+      ];
+    }),
+  ];
+  // What the project's folder holds: each folder, and each file by a digest of its bytes, by its path in the folder.
+  const holds = async () => Object.fromEntries(await Promise.all((await readdir(root, { recursive: true, withFileTypes: true })).map(async found => {
+    const path = join(found.parentPath, found.name);
+    return [relative(root, path), found.isDirectory() ? "folder" : createHash("sha256").update(await readFile(path)).digest("hex")] as const;
+  })));
+  /** What the project held with the account justified, which every variant starts from and leaves as it found it. */
+  const start = await holds();
+  /** Each variant the account still justified, or whose lines or count of problems weren't the ones it causes. */
+  const held: string[] = [];
+  // Each account here only reads files, and all 46 take about a tenth of a second on Linux. What they check doesn't
+  // depend on the system, so on Windows, as for Verus's ablations, one of each outcome runs: a read that's incomplete,
+  // an entry nothing reads, a refusal, and a member left unproved.
+  for (const ablation of process.platform === "win32" ? ablations.filter(entry => entry.windows) : ablations) {
+    const path = join(out, ablation.file);
+    const changed = ablation.change(whole[ablation.file]!);
+    if (changed === undefined) await rm(path);
+    else await writeFile(path, changed);
+    const result = await account();
+    const counted = result.text.split("\n").at(-1) === `trust account: ${ablation.problems} problem(s): read the lines above`;
+    if (result.ok || !counted || !ablation.shows.every(line => line.test(result.text))) held.push(`${ablation.name}:\n${result.text}`);
+    // The variant takes back what it changed, so none sees another's: the project holds what it held at the start.
+    // The variant takes back what it changed, so none sees another's: the project holds what it held at the start.
+    await writeFile(path, whole[ablation.file]!);
+    assert.deepEqual(await holds(), start, `${ablation.name}: the project holds what it held at the start`);
+  }
+  assert.deepEqual(held, []);
+});
+
+test("pulse-c, evidence ablation: each piece of evidence PAL and F* leave, taken away in turn, and an error, an escape, an error count, a line nothing reads, a line PAL doesn't write or a module of raw Pulse, added to their output in turn, leaves the account unjustified, naming why, where it was justified whole", async t => {
+  const root = await project(t, {
+    "lib/pal.h": testPalHeader,
+    "lib/pal_specs.h": "#include \"pal.h\"\n#include <stdint.h>\n\n// TRUSTED: the platform's doubling is audited\nint32_t ext_double(int32_t x)\n    _requires(x < 100)\n    _ensures(return == x * 2);\n",
+    "lib/unit.c": "#include \"pal.h\"\n#include <stdint.h>\nint32_t ext_double(int32_t x);\nint32_t g;\nint32_t quad(int32_t x)\n{\n    return ext_double(ext_double(x));\n}\n\nint32_t inc(int32_t x)\n{\n    return x + 1;\n}\n",
+  });
+  const doubling = "(Int32.v ret_ext_double) == (Int32.v var_x) * 2";
+  const literal = "assume val acquire_literal_1 : unit -> stt_ghost unit emp_inames emp\n";
+  const globalFacts = "assume val addr_var_g : ptr\nassume val addr_var_g_not_null : squash (not (is_null addr_var_g))\nassume val acquire_var_g : unit -> stt_ghost unit emp_inames emp\n  (fun _ -> emp)\n";
+  await palOut(root, [
+    { file: "Func_quad.fst", text: proved("quad"), fsti: iface("quad", "True"), messages: targetMessages("Func_quad"), decl: "quad", from: "lib/unit.c", line: 5, end: [8, 0] },
+    { file: "Func_inc.fst", text: proved("inc", "  (var_x `Int32.add` 1l)").replace(targetFacts, `${targetFacts}${literal}`), fsti: iface("inc", "True"), messages: targetMessages("Func_inc"), decl: "inc", from: "lib/unit.c", line: 10, end: [13, 0] },
+    { file: "Func_ext_double.fst", text: external("ext_double", doubling), fsti: iface("ext_double", doubling, true), messages: targetMessages("Func_ext_double"), decl: "ext_double", from: "lib/unit.c", line: 3, end: [3, 27] },
+    { file: "Global_g.fst", text: `${palHeader("Global_g")}${globalFacts}`, decl: "g", from: "lib/unit.c", line: 4 },
+  ]);
+  await palOut(root, [{ file: "Func_ext_double.fst", text: external("ext_double", doubling), fsti: iface("ext_double", doubling, true), decl: "ext_double", from: "lib/pal_specs.h", line: 5, end: [5, 27] }], { out: "spec" });
+  const out = join(root, "out");
+  /** What PAL and F* leave in out/ and spec/, the whole of it: each file's text by its path in the project. */
+  const whole: Record<string, string> = {};
+  for (const folder of ["out", "spec"]) for (const name of await readdir(join(root, folder))) whole[`${folder}/${name}`] = await readFile(join(root, folder, name), "utf8");
+  const account = () => palTrust({ runs: [{ files: [join(root, "lib/unit.c")], specs: [{ file: join(root, "lib/pal_specs.h"), out: join(root, "spec") }], out }], root });
+  const justified = await account();
+  assert.equal(lastLine(justified.text), "trust account: justified", justified.text);
+  assert.equal(justified.ok, true);
+
+  /**
+   * One variant: what it does to one file of out/ or spec/, its new text or none to take the file away, and the files it
+   * adds beside them, which PAL's output doesn't hold; the lines it must cause, and how many problems the account must
+   * count, each line's and no other.
+   */
+  type Ablation = { name: string; file?: string; change?: (text: string) => string | undefined; adds?: Record<string, string>; shows: RegExp[]; problems: number; windows?: true };
+  /** A module of hand-written Pulse that F* verified, beside PAL's target facts and their 335s, as an _include_pulse block of that name makes. */
+  const rawPulse = (module: string) => ({ [`out/${module}.fst`]: `${palHeader(module)}${targetFacts}let helper (x: int) : int = x\n`, [`out/${module}.fst.messages`]: targetMessages(module) });
+  const unproved = (name: string, line: number) => new RegExp(`^UNPROVEN {3}lib/unit\\.c:${line} ${name} {2}pal-function ${name} at lib/unit\\.c:${line} in run 1: the tools' output holds no evidence for it$`, "m");
+  const escape = (module: string, line: number, marker: string, text: string) => new RegExp(`^ESCAPE {5}generated ${module}\\.fst:${line}: ${marker}: ${text}.* {2}\\(an assume or admit is never trusted`, "m");
+  const skipped = /^SKIPPED {4}lib\/unit\.c in run 1: no obligation was enumerated from it, and nothing says it holds none$/m;
+  const unstated = /^MISSING {4}the outside function ext_double, whose contract PAL assumes {2}lib\/unit\.c:3 {2}\(PAL reads its contract at this declaration, which doesn't state it/m;
+  const stray = /^STRAY {6}lib\/pal_specs\.h:4 {2}"\/\/ TRUSTED: the platform's doubling is audited" sits on nothing the tool takes on trust$/m;
+  const ablations: Ablation[] = [
+    { name: "diagnostics.json taken away", file: "out/diagnostics.json", change: () => undefined, shows: [/^PAL {8}out\/diagnostics\.json is missing$/m], problems: 1 },
+    { name: "an error added to diagnostics.json", file: "out/diagnostics.json", change: () => JSON.stringify({ "lib/unit.c": [{ severity: "error", message: "unsupported construct", range: { start: { line: 6, character: 4 } } }] }), shows: [/^PAL {8}out\/diagnostics\.json is not \{\}: /m], problems: 1 },
+    { name: "pal.ir taken away", file: "out/pal.ir", change: () => undefined, shows: [/^PAL {8}out\/pal\.ir is missing: /m], problems: 1 },
+    { name: "an _inline_pulse added to pal.ir", file: "out/pal.ir", change: () => "_let(int32_t quad(int32_t x)) _inline_pulse(\"assert (pure False)\")\n", shows: [/^MISSING {4}_inline_pulse in quad, raw Pulse the proof takes as written {2}lib\/unit\.c:5 {2}\(no "\/\/ TRUSTED: <why>"/m], problems: 1 },
+    { name: "pal.argv taken away", windows: true, file: "out/pal.argv", change: () => undefined, shows: [/^PAL {8}PAL's command line can't be read \(out\/pal\.argv is missing\)/m, skipped], problems: 2 },
+    { name: "source_range_info.json taken away", file: "out/source_range_info.json", change: () => undefined, shows: [/^PAL {8}PAL wrote no source_range_info\.json$/m, skipped], problems: 2 },
+    // The spec header's run places the outside function's contract only where it states the same contract.
+    { name: "the spec header's interface taken away", file: "spec/Func_ext_double.fsti", change: () => undefined, shows: [unstated, stray], problems: 2 },
+    { name: "another contract in the spec header's interface", file: "spec/Func_ext_double.fsti", change: text => text.replace("* 2)", "* 3)"), shows: [unstated, stray], problems: 2 },
+    { name: "the spec header's source_range_info.json taken away", file: "spec/source_range_info.json", change: () => undefined, shows: [unstated, stray], problems: 2 },
+    // A module PAL doesn't write as its own kind is raw Pulse, which needs its TRUSTED comment where PAL places it: one
+    // an _include_pulse names ArrayFill, which PAL places at its block, and one of no kind PAL writes, placed nowhere.
+    { name: "an _include_pulse named ArrayFill, which source_range_info.json places at its block", file: "out/source_range_info.json", adds: rawPulse("ArrayFill"),
+      change: text => JSON.stringify({ sourceFiles: (JSON.parse(text) as { sourceFiles: { uri: string; modules: object[] }[] }).sourceFiles.map(file => file.uri.endsWith("/unit.c") ? { ...file, modules: [...file.modules, { fstFile: "ArrayFill.fst", declName: "ArrayFill", sourceRange: { start: { line: 8, character: 0 }, end: { line: 8, character: 0 } }, mappings: [] }] } : file) }),
+      shows: [/^MISSING {4}module ArrayFill, raw Pulse an _include_pulse brings in, which the proof takes as written {2}lib\/unit\.c:9 /m], problems: 1 },
+    { name: "a module of no kind PAL writes, which source_range_info.json places nowhere", adds: rawPulse("Helpers"), shows: [/^MISSING {4}module Helpers, raw Pulse the proof takes as written, which isn't one of PAL's own modules and which PAL places in no source this gate read {2}/m], problems: 1 },
+    // What PAL writes, read by the PAL output rules: an outside function's body, a target fact, a literal's step and a
+    // global's fact, each changed until PAL wouldn't write it, or moved where PAL doesn't.
+    { name: "the external body's comment changed", windows: true, file: "out/Func_ext_double.fst", change: text => text.replace("(* external: the contract is assumed *)", "(* assumed *)"), shows: [escape("Func_ext_double", 20, "assume", "assume \\(pure False\\);"), stray], problems: 2 },
+    { name: "a target fact with more after it", file: "out/Func_quad.fst", change: text => text.replace("max_align == 16\n", "max_align == 16 /\\ False\n"), shows: [/^ESCAPE {5}F\* reports 335, Func_quad\.fst:11: Admitting a top-level assumption Func_quad\.Palow_max_align$/m, escape("Func_quad", 11, "assume", "assume Palow_max_align : "), unproved("quad", 5)], problems: 3 },
+    { name: "the literal's step with another type", file: "out/Func_inc.fst", change: text => text.replace(literal, "assume val acquire_literal_1 : unit -> stt_ghost unit emp_inames (pure False)\n"), shows: [escape("Func_inc", 13, "assume", "assume val acquire_literal_1 : "), unproved("inc", 10)], problems: 2 },
+    { name: "a global's fact in a function's module", file: "out/Func_inc.fst", change: text => text.replace(literal, `${literal}assume val addr_var_g_not_null : squash (not (is_null addr_var_g))\n`), shows: [escape("Func_inc", 14, "assume", "assume val addr_var_g_not_null : "), unproved("inc", 10)], problems: 2 },
+    ...[{ name: "quad", line: 5, end: 20 }, { name: "inc", line: 10, end: 21 }].flatMap(({ name, line, end }): Ablation[] => {
+      const module = `Func_${name}`;
+      const fst = `out/${module}.fst`;
+      const messages = `${fst}.messages`;
+      const fstar = (text: string) => new RegExp(`^F\\* {9}${text}$`, "m");
+      return [
+        // Without its entry, the module is no function's: its assumes are no longer PAL's, and it is raw Pulse to trust.
+        { name: `${module}'s entry taken out of source_range_info.json`, file: "out/source_range_info.json", change: text => JSON.stringify({ sourceFiles: (JSON.parse(text) as { sourceFiles: { uri: string; modules: { fstFile: string }[] }[] }).sourceFiles.map(file => ({ ...file, modules: file.modules.filter(entry => entry.fstFile !== `${module}.fst`) })) }),
+          shows: [new RegExp(`^MISSING {4}module ${module}, raw Pulse the proof takes as written, which isn't one of PAL's own modules and which PAL places in no source this gate read {2}`, "m"), unproved(name, line), ...name === "inc" ? [escape(module, 13, "assume", "assume val acquire_literal_1 : ")] : []], problems: name === "inc" ? 3 : 2 },
+        { name: `${module}.fst taken away`, file: fst, change: () => undefined, shows: [unproved(name, line)], problems: 1 },
+        { name: `${module}'s body taken out`, ...name === "inc" ? { windows: true as const } : {}, file: fst, change: text => text.slice(0, text.lastIndexOf("{")), shows: [unproved(name, line)], problems: 1 },
+        { name: `an admit written into ${module}.fst`, file: fst, change: text => `${text}let cheat () : Lemma False = admit ()\n`, shows: [escape(module, end, "admit", "let cheat \\(\\) : Lemma False = admit \\(\\)"), unproved(name, line)], problems: 2 },
+        { name: `an assume PAL doesn't write added to ${module}.fst`, file: fst, change: text => `${text}assume val cheat : squash False\n`, shows: [escape(module, end, "assume", "assume val cheat : squash False"), unproved(name, line)], problems: 2 },
+        { name: `${module}.fst.messages taken away`, file: messages, change: () => undefined, shows: [fstar(`${module}\\.fst: F\\* wasn't run on it, or its messages weren't kept in ${module}\\.fst\\.messages`), unproved(name, line)], problems: 2 },
+        { name: `its line Verified module: ${module} taken out of its messages`, file: messages, change: text => text.replace(`Verified module: ${module}\n`, ""), shows: [unproved(name, line)], problems: 1 },
+        { name: `an error added to ${module}'s messages`, file: messages, change: text => `${message(19, "Error", "assertion failed", fst, 3)}\n${text}`, shows: [fstar(`ERROR 19 ${module}\\.fst:3: assertion failed`), unproved(name, line)], problems: 2 },
+        { name: `F*'s count of 1 error added to ${module}'s messages`, file: messages, change: text => `${text}\n1 error was reported (see above)`, shows: [fstar(`${module}\\.fst: F\\* says it reported 1 error\\(s\\), and none of them is in its messages`), unproved(name, line)], problems: 2 },
+        // Each of these makes F*'s run of the module unclean, so its function is unproved too.
+        { name: `an escape F* reports (335) added to ${module}'s messages`, file: messages, change: text => `${message(335, "Warning", "Assumed: x", fst, 3)}\n${text}`, shows: [new RegExp(`^ESCAPE {5}F\\* reports 335, ${module}\\.fst:3: Assumed: x$`, "m"), unproved(name, line)], problems: 2 },
+        { name: `a tactic's admit F* reports (296) added to ${module}'s messages`, file: messages, change: text => `${message(296, "Warning", "Tactic admitted a goal", fst, 3)}\n${text}`, shows: [new RegExp(`^ESCAPE {5}F\\* reports 296, a goal a tactic admitted, ${module}\\.fst:3: Tactic admitted a goal$`, "m"), unproved(name, line)], problems: 2 },
+        { name: `a line nothing reads added to ${module}'s messages`, ...name === "quad" ? { windows: true as const } : {}, file: messages, change: text => `${text}\na line nothing reads`, shows: [fstar(`${module}\\.fst: a line F\\* printed that pdd-kit can't read: a line nothing reads`), unproved(name, line)], problems: 2 },
+      ];
+    }),
+  ];
+  // What the project's folder holds: each folder, and each file by a digest of its bytes, by its path in the folder.
+  const holds = async () => Object.fromEntries(await Promise.all((await readdir(root, { recursive: true, withFileTypes: true })).map(async found => {
+    const path = join(found.parentPath, found.name);
+    return [relative(root, path), found.isDirectory() ? "folder" : createHash("sha256").update(await readFile(path)).digest("hex")] as const;
+  })));
+  /** What the project held with the account justified, which every variant starts from and leaves as it found it. */
+  const start = await holds();
+  /** Each variant the account still justified, or whose lines or count of problems weren't the ones it causes. */
+  const held: string[] = [];
+  // Each account here runs the build's compiler, nm and clang's AST on the C, about a second a variant on Linux. On
+  // Windows, as for Verus's and pulse-csharp's ablations, one variant of each outcome runs: an obligation never
+  // enumerated, a refusal through the PAL output rules, a line nothing reads, and a function left unproved.
+  for (const ablation of process.platform === "win32" ? ablations.filter(entry => entry.windows) : ablations) {
+    const path = ablation.file === undefined ? undefined : join(root, ablation.file);
+    const changed = ablation.file === undefined ? undefined : ablation.change!(whole[ablation.file]!);
+    if (path !== undefined && changed === undefined) await rm(path);
+    else if (path !== undefined) await writeFile(path, changed!);
+    for (const [file, text] of Object.entries(ablation.adds ?? {})) await writeFile(join(root, file), text);
+    const result = await account();
+    const counted = lastLine(result.text) === `trust account: ${ablation.problems} problem(s): read the lines above`;
+    if (result.ok || !counted || !ablation.shows.every(line => line.test(result.text))) held.push(`${ablation.name}:\n${result.text}`);
+    // The variant takes back what it changed and added, so none sees another's: the project holds what it held at the start.
+    if (path !== undefined) await writeFile(path, whole[ablation.file!]!);
+    for (const file of Object.keys(ablation.adds ?? {})) await rm(join(root, file));
+    assert.deepEqual(await holds(), start, `${ablation.name}: the project holds what it held at the start`);
+  }
+  assert.deepEqual(held, []);
+});
+
 test("pulse-csharp: a file the Release build compiles through a link to one palcs read is refused, since the compiler helper matches the build's files to palcs's as written", async t => {
   const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Same(int a) => a;\n}\n" });
   await palcsOut(root, [], { "Func_Inc_Same.fst": "module Func_Inc_Same\n" });
@@ -1411,15 +1748,15 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   const gate = (files: string[], audit = answers.audit) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", run: fakeRun({ ...answers, audit }), typescript: typescript! });
   const passed = await gate(["src/price.ts", "src/bump.ts"]);
   assert.equal(passed.ok, true, passed.text);
-  assert.match(passed.text, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec\) {2}src\/price\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
+  assert.match(passed.text, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
   assert.match(passed.text, /^proven {5}bump {2}imported from src\/bump\.ts, which this gate checks too$/m);
 
   const alone = await gate(["src/price.ts"]);
-  assert.match(alone.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:2 /m, "an imported contract is an axiom here, proved only when its file is checked too");
+  assert.match(alone.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, whose contract is the axiom bump_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:2 /m, "an imported contract is an axiom here, proved only when its file is checked too");
   await writeFile(join(root, "src/price.ts"), (await readFile(join(root, "src/price.ts"), "utf8")).replace("import { bump }", "// TRUSTED: bump only adds one\nimport { bump }"));
   assert.match((await gate(["src/price.ts"])).text, /^justified {2}imported bump, .* {2}src\/price\.ts:3 {2}\/\/ TRUSTED: bump only adds one$/m);
   const opaque = await lemmascriptTrust({ files: [join(root, "src/price.ts")], root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: fakeRun({ ...answers, extract: { ...answers.extract, "price.ts": { functions: [fn("total")], externs: [extern("roundUp"), extern("next", [])] } } }) });
-  assert.match(opaque.text, /^MISSING {4}next .*|^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, assumed deterministic and pure, with no contract\)/m, "an opaque with no contract still assumes the function is deterministic and pure");
+  assert.match(opaque.text, /^MISSING {4}next .*|^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, with no contract; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\)/m, "an opaque with no contract still assumes the function is deterministic and pure");
   await writeFile(join(root, "src/price.ts"), (await readFile(join(root, "src/price.ts"), "utf8")).replace("// TRUSTED: bump only adds one\n", ""));
 
   const unproved = await gate(["src/price.ts", "src/bump.ts"], { ...answers.audit, bump: [record("bump.spec_triple", "«bump.def»", "def", { value: "triple of bump" }), record("bump.spec", "«bump.proof»", "theorem", { type: "True" })] });
@@ -1438,6 +1775,37 @@ test("LemmaScript: every function has the theorem prove_correct states, an //@ e
   await writeFile(join(root, "src/price.ts"), (await readFile(join(root, "src/price.ts"), "utf8")).replace("// TRUSTED: the package's rounding returns a non-negative number\n", ""));
   const untrusted = await gate(["src/price.ts", "src/bump.ts"]);
   assert.match(untrusted.text, /^MISSING {4}\/\/@ extern roundUp .* {2}src\/price\.ts:6 {2}\(no "\/\/ TRUSTED: <why>"/m);
+});
+
+test("LemmaScript: the gate runs every soundness check resolution runs, so a unit with module-scope state or an accessor doesn't count, though its proof builds", async t => {
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    "src/clamp.ts": "//@ ensures \\result >= lo\nexport function clamp(x: number, lo: number): number {\n  return x < lo ? lo : x;\n}\n",
+    "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
+    // lsc makes total a def that never changes, so add's Lean proves what node, which adds, falsifies.
+    "src/state.ts": "let total = 0;\n\n//@ ensures \\result === 0\nexport function add(x: number): number {\n  total = total + x;\n  return total - total;\n}\n",
+    "src/state.def.lean": "", "src/state.proof.lean": "",
+    // lsc drops the getter, and its Lean reads o.v as plain data.
+    "src/getter.ts": "//@ ensures \\result === 1\nexport function one(): number {\n  const o = { get v() { return 2; } };\n  return o.v - 1;\n}\n",
+    "src/getter.def.lean": "", "src/getter.proof.lean": "",
+  });
+  const gate = (files: string[]) => lemmascriptTrust({
+    files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean",
+    run: fakeRun({
+      extract: { "clamp.ts": { functions: [fn("clamp")], externs: [] }, "state.ts": { functions: [fn("add")], externs: [] }, "getter.ts": { functions: [fn("one")], externs: [] } },
+      audit: { clamp: provedAudit("clamp", "clamp"), state: provedAudit("state", "add"), getter: provedAudit("getter", "one") },
+    }),
+  });
+  const clean = await gate(["src/clamp.ts"]);
+  assert.equal(clean.ok, true, clean.text);
+  assert.doesNotMatch(clean.text, /^UNSOUND/m);
+  const unsound = await gate(["src/clamp.ts", "src/state.ts", "src/getter.ts"]);
+  assert.equal(unsound.ok, false, unsound.text);
+  assert.match(unsound.text, /^proven {5}add {2}src\/state\.ts /m, "its proof builds");
+  assert.match(unsound.text, /^UNSOUND {4}src\/state\.ts:4 {2}module state: `add` mentions `total`, a module-scope `let` declared on line 1/m);
+  assert.match(unsound.text, /^UNSOUND {4}src\/getter\.ts:3 {2}accessor: defines the accessor `get v`/m);
+  assert.doesNotMatch(unsound.text, /^UNSOUND {4}src\/clamp\.ts/m);
+  assert.match(unsound.text, /\ntrust account: 2 problem\(s\)/);
 });
 
 test("LemmaScript: the copy a //@ verify check reads goes in a new file of its own beside the file, never through a link a project put at a name it could guess", async t => {
@@ -1540,6 +1908,238 @@ test("LemmaScript: the account is a ledger's, each function lsc extracts and eac
   assert.match(unbuilt.text, /^UNPROVEN {3}src\/bump\.ts {2}proof bump in src\/bump\.ts: /m);
 });
 
+// The evidence-ablation suite for LemmaScript's account. On a unit the account justifies (a file, its test with a SPOT
+// and a refuted SPOT), one run of a tool is changed at a time: its exit status, a line nothing reads added to what it
+// prints, or, for Lean's audit, each line it prints taken away; or one construct the soundness checks refuse is added
+// to the unit. Every variant must leave the account unjustified, print the lines that name why, and count exactly the
+// problems it causes: a verdict that still holds rests on something other than the evidence it names.
+const lemmascriptUnit = {
+  "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
+  "src/clamp.ts": "//@ ensures \\result >= lo\nexport function clamp(x: number, lo: number, hi: number): number {\n  return x < lo ? lo : x;\n}\n",
+  "src/clamp.def.lean": "", "src/clamp.proof.lean": "",
+  "src/clamp.test.ts": [
+    "import { clamp } from \"./clamp\";", "//@ lean-module clampspots", "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+  ].join("\n"),
+  "src/clampspots.spec.lean": "import «clampspots.types»\n",
+  "src/clampspots.def.lean": "",
+  "src/clampspots.proof.lean": "import «clampspots.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n",
+};
+const lemmascriptAnswers = { extract: { "clamp.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { clampspots: provedAudit("clampspots", "inside"), clamp: provedAudit("clamp", "clamp") }, files: ["src/clamp.ts", "src/clamp.test.ts"] };
+type RunResult = Awaited<ReturnType<Run>>;
+/**
+ * One variant: a change to every run of one tool that `run` names (by `lemmascriptRunKey`), to one source file and what
+ * lsc and Lean report of it (`answers`), or to the account's options; the lines it must cause, and how many problems the
+ * account must count, each line's and no other.
+ */
+type LemmascriptAblation = { name: string; run?: string; change?: (result: RunResult, env: NodeJS.ProcessEnv | undefined) => RunResult; source?: { file: string; change: (text: string) => string }; answers?: Partial<Parameters<typeof fakeRun>[0]>; options?: Partial<Parameters<typeof lemmascriptTrust>[0]>; shows: RegExp[]; problems: number; windows?: true };
+/** Which tool run `argv` is, by what it runs on, the same every account: a refuted SPOT check's scratch copy is `<copy>`. */
+const lemmascriptRunKey = (argv: readonly string[]): string => {
+  const [tool, command] = argv;
+  const name = (path: string) => basename(path).replace(/^pdd-kit-refute-\d+-[0-9a-f]+/, "<copy>");
+  if (tool === "lsc") return `lsc ${command} ${name(argv.at(-1)!)}`;
+  if (tool === pinnedLake() && command === "lean") return `lake lean ${name(argv[2]!)}`;
+  if (tool === pinnedLake() && command === "env") return basename(argv[4]!) === "PddKitAudit.lean" ? `audit ${argv[5]}` : `lake env lean --run ${basename(argv[4]!)}`;
+  if (tool === pinnedLake()) return `lake ${command}`;
+  return `${basename(tool!).replace(/\.exe$/i, "")} ${command}`;
+};
+
+/** Runs each of `ablations` on the unit, in one project, and checks it leaves the project as it found it. */
+async function lemmascriptAblations(t: TestContext, ablations: readonly LemmascriptAblation[]): Promise<void> {
+  // At its real path, as the system names it: the stand-in lake names a file by Node's realpathSync, which on Windows
+  // keeps an 8.3 short name in the temporary folder that the account's own real path writes out in full.
+  const root = realpathSync.native(await project(t, lemmascriptUnit));
+  const account = (run: Run, options: Partial<Parameters<typeof lemmascriptTrust>[0]> = {}) => lemmascriptTrust({ files: lemmascriptAnswers.files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript, run, ...options });
+  const whole: string[] = [];
+  const justified = await account(async (argv, cwd, env) => {
+    whole.push(lemmascriptRunKey(asLsc(argv)));
+    return fakeRun(lemmascriptAnswers)(argv, cwd, env);
+  });
+  assert.equal(justified.text.split("\n").at(-1), "trust account: justified", justified.text);
+  // What the project's folder holds: each folder, and each file by a digest of its bytes, by its path in the folder.
+  const holds = async () => Object.fromEntries(await Promise.all((await readdir(root, { recursive: true, withFileTypes: true })).map(async found => {
+    const path = join(found.parentPath, found.name);
+    return [relative(root, path), found.isDirectory() ? "folder" : createHash("sha256").update(await readFile(path)).digest("hex")] as const;
+  })));
+  /** What the project held with the account justified, which every variant starts from and leaves as it found it. */
+  const start = await holds();
+  /** Each variant the account still justified, or whose lines or count of problems weren't the ones it causes. */
+  const held: string[] = [];
+  for (const ablation of process.platform === "win32" ? ablations.filter(entry => entry.windows) : ablations) {
+    if (ablation.run !== undefined) assert.ok(whole.includes(ablation.run), `${ablation.name}: the account runs ${ablation.run}; it ran ${whole.join(", ")}`);
+    const path = ablation.source === undefined ? undefined : join(root, ablation.source.file);
+    const text = path === undefined ? undefined : await readFile(path, "utf8");
+    if (path !== undefined) await writeFile(path, ablation.source!.change(text!));
+    let applied = 0;
+    const result = await account(async (argv, cwd, env) => {
+      const answer = await fakeRun({ ...lemmascriptAnswers, ...ablation.answers })(argv, cwd, env);
+      if (ablation.run === undefined || lemmascriptRunKey(asLsc(argv)) !== ablation.run) return answer;
+      applied++;
+      return ablation.change!(answer, env);
+    }, ablation.options);
+    const counted = result.text.split("\n").at(-1) === `trust account: ${ablation.problems} problem(s): read the lines above`;
+    if (ablation.run !== undefined && applied === 0) held.push(`${ablation.name}: the run never came`);
+    else if (result.ok || !counted || !ablation.shows.every(line => line.test(result.text))) held.push(`${ablation.name}:\n${result.text}`);
+    // The variant takes back what it changed, so none sees another's: the project holds what it held at the start.
+    if (path !== undefined) await writeFile(path, text!);
+    assert.deepEqual(await holds(), start, `${ablation.name}: the project holds what it held at the start`);
+  }
+  assert.deepEqual(held, []);
+}
+
+const exits = (result: RunResult): RunResult => ({ ...result, code: 1, stderr: `${result.stderr}error: stopped\n` });
+const unreadLine = (result: RunResult): RunResult => ({ ...result, stdout: `${result.stdout}\na line nothing reads\n` });
+/** A message line Lean printed, cut short before its end, so it isn't JSON. */
+const garbled = (result: RunResult): RunResult => ({ ...result, stdout: `{"severity":"error","data":"a message cut short\n${result.stdout}` });
+const cutShort = `line 1 isn't JSON: \\{"severity":"error","data":"a message cut short$`;
+/** What a run printed, its line `at` (from 0, among the lines that aren't blank) taken away. */
+const without = (at: number) => (result: RunResult): RunResult => {
+  const lines = result.stdout.split("\n").filter(line => line.trim());
+  return { ...result, stdout: [...lines.slice(0, at), ...lines.slice(at + 1)].join("\n") };
+};
+
+test("LemmaScript, evidence ablation, before Lean: lsc's reports of each file, each soundness check's run of lsc, git's list of files, and each construct the soundness checks refuse, changed or added in turn, leave the account unjustified, naming why", async t => {
+  const nonce = (env: NodeJS.ProcessEnv | undefined) => env!.PDD_KIT_LSC_GEN_NONCE!;
+  /** A third file beside the two lsc gen writes, as the capture would see it: clamp.extra.lean, in their folder. */
+  const beside = (result: RunResult, env: NodeJS.ProcessEnv | undefined) => join(dirname((JSON.parse(result.stdout.split("\n")[0]!.slice(nonce(env).length + 1)) as { path: string }).path), "clamp.extra.lean");
+  const unsound = (file: string, detail: string) => new RegExp(`^UNSOUND {4}${file.replaceAll(".", "\\.")} {2}${detail}`, "m");
+  const refuses = (detail: string) => unsound("src/clamp.ts", `lsc gen: lsc gen --backend=lean refuses it: ${detail}`);
+  const ablations: LemmascriptAblation[] = [
+    // A file lsc can't extract is no source the account checked; its test's import of it is then an assumption.
+    ...[["clamp.ts", 3], ["clamp.test.ts", 2]].flatMap(([file, problems]): LemmascriptAblation[] => {
+      const shown = `src/${file}`.replaceAll(".", "\\.");
+      const skipped = new RegExp(`^SKIPPED {4}${shown}: no obligation was enumerated from it`, "m");
+      const imported = file === "clamp.ts" ? [/^MISSING {4}imported clamp, which no file this gate checks proves .* {2}src\/clamp\.test\.ts:1 /m] : [];
+      return [
+        { name: `lsc extract of ${file} exiting 1`, ...file === "clamp.ts" ? { windows: true as const } : {}, run: `lsc extract ${file}`, change: exits, shows: [new RegExp(`^PROBLEM {4}lsc extract ${shown} failed, so nothing it assumes or proves can be read: it exited 1: error: stopped$`, "m"), skipped, ...imported], problems: problems as number },
+        { name: `a line nothing reads added to lsc extract's report of ${file}`, run: `lsc extract ${file}`, change: unreadLine, shows: [new RegExp(`^PROBLEM {4}lsc extract ${shown} failed, so nothing it assumes or proves can be read: it printed no JSON$`, "m"), skipped, ...imported], problems: problems as number },
+        { name: `lsc gen of ${file}, as the soundness checks run it, exiting 1`, run: `lsc gen ${file}`, change: exits, shows: [unsound(`src/${file}`, "lsc gen: lsc gen --backend=lean refuses it: it exited 1")], problems: 1 },
+      ];
+    }),
+    { name: "a write lsc gen tried, which the capture denied", run: "lsc gen clamp.ts", change: (result, env) => ({ ...result, stdout: `${nonce(env)} {"denied":"writeFileSync"}\n${result.stdout}` }), shows: [refuses("the pinned lsc \\S+ tried to change the file system or start a program with writeFileSync")], problems: 1 },
+    { name: "a file lsc gen would write besides its two", run: "lsc gen clamp.ts", change: (result, env) => ({ ...result, stdout: `${nonce(env)} ${JSON.stringify({ path: beside(result, env), bytes: "" })}\n${result.stdout}\nGenerated: ${beside(result, env)}` }), shows: [refuses("lsc gen wrote \\S*clamp\\.extra\\.lean, which aren't the source's \\.types\\.lean or \\.def\\.lean")], problems: 1 },
+    { name: "a file lsc gen says it generated with nothing captured", run: "lsc gen clamp.ts", change: (result, env) => ({ ...result, stdout: `${result.stdout}\nGenerated: ${beside(result, env)}` }), shows: [refuses("lsc gen said it wrote \\S*clamp\\.extra\\.lean, which pdd-kit didn't capture")], problems: 1 },
+    { name: "a captured line of lsc gen's that isn't JSON", run: "lsc gen clamp.ts", change: (result, env) => ({ ...result, stdout: `${nonce(env)} not json\n${result.stdout}` }), shows: [refuses("lsc gen's run printed lines pdd-kit's capture can't read: \"not json\" isn't a file lsc wrote or a change the capture refused")], problems: 1 },
+    { name: "git ls-files exiting 1", run: "git ls-files", change: exits, shows: [/^PROBLEM {4}git ls-files failed, so which files import a refuted SPOT can't be read: error: stopped$/m], problems: 1 },
+    { name: "a default that isn't a literal, as lsc extract reports it", answers: { extract: { ...lemmascriptAnswers.extract, "clamp.test.ts": { ...lemmascriptAnswers.extract["clamp.test.ts"], functions: [{ ...fn("inside"), tsParams: [{ kind: "simple", binds: ["n"], defaults: { n: "Math.max(0, 1)" } }] }] } } }, shows: [unsound("src/clamp.test.ts:1", "default: inside's parameter n defaults to `Math\\.max\\(0, 1\\)`")], problems: 1 },
+    { name: "module-scope state added to clamp.ts", windows: true, source: { file: "src/clamp.ts", change: text => `${text}\nlet total = 0;\n\n//@ ensures \\result === 0\nexport function add(x: number): number {\n  total = total + x;\n  return total - total;\n}\n` }, shows: [unsound("src/clamp.ts:9", "module state: `add` mentions `total`, a module-scope `let` declared on line 6")], problems: 1 },
+    { name: "an accessor added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\n//@ ensures \\result === 1\nexport function one(): number {\n  const o = { get v() { return 2; } };\n  return o.v - 1;\n}\n` }, shows: [unsound("src/clamp.ts:8", "accessor: defines the accessor `get v`")], problems: 1 },
+    { name: "a closure over a local it changes added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\nexport function counted(): number {\n  let n = 0;\n  const bump = () => { n = n + 1; };\n  bump();\n  return n;\n}\n` }, shows: [unsound("src/clamp.ts:8", "closure: a closure captures `n`, a `let` variable declared on line 7")], problems: 1 },
+    // A function lsc extracts and Lean proves, which changes the array its caller handed it.
+    { name: "a change to a parameter's array added to clamp.ts", source: { file: "src/clamp.ts", change: text => `${text}\nexport function grow(a: number[]): number {\n  a.push(1);\n  return a.length;\n}\n` }, answers: { extract: { ...lemmascriptAnswers.extract, "clamp.ts": { functions: [fn("clamp"), { ...fn("grow"), line: 6 }], externs: [] } }, audit: { ...lemmascriptAnswers.audit, clamp: [...provedAudit("clamp", "clamp"), ...provedAudit("clamp", "grow")] } }, shows: [unsound("src/clamp.ts:7", "change: ")], problems: 1 },
+    { name: "the soundness checks failing to run", options: { soundness: async () => { throw new Error("stopped"); } }, shows: [unsound("src/clamp.ts", "soundness: the checks couldn't run: stopped$")], problems: 1 },
+  ];
+  await lemmascriptAblations(t, ablations);
+});
+
+test("LemmaScript, evidence ablation, Lean: lake build, each line of Lean's audit of each file, and each run that checks the refuted SPOT, changed or taken away in turn, leave the account unjustified, naming why", async t => {
+  const unproved = (file: string, kind: string, name = "") => new RegExp(`^UNPROVEN {3}${file.replaceAll(".", "\\.")} {2}${kind} ${name ? `${name} in ` : ""}${file.replaceAll(".", "\\.")}: the tools' output holds no evidence for it$`, "m");
+  const everyUnproved = [unproved("src/clamp.ts", "proof", "clamp"), unproved("src/clamp.ts", "audit"), unproved("src/clamp.test.ts", "proof", "inside"), unproved("src/clamp.test.ts", "audit"), unproved("src/clamp.test.ts", "refuted", "refuted")];
+  const unbuilt = (why: string) => ["src/clamp.ts", "src/clamp.test.ts"].map(file => new RegExp(`^PROBLEM {4}Lean's audit of ${file.replaceAll(".", "\\.")} didn't run: lake build of its Lake package's modules ${why}`, "m"));
+  const refuted = unproved("src/clamp.test.ts", "refuted", "refuted");
+  const unchecked = (why: string) => new RegExp(`^PROBLEM {4}the refuted SPOTs of src/clamp\\.test\\.ts can't be checked: ${why}`, "m");
+  const ablations: LemmascriptAblation[] = [
+    { name: "lake build exiting 1", run: "lake build", change: exits, shows: [...unbuilt("exited 1: error: stopped"), ...everyUnproved], problems: 7 },
+    { name: "a declaration using sorry in lake build's output", run: "lake build", change: result => ({ ...result, stdout: `${result.stdout}\nwarning: clamp.proof.lean:3:8: declaration uses 'sorry'` }), shows: [...unbuilt("reports a declaration that uses sorry"), ...everyUnproved], problems: 7 },
+    // Each file's audit prints its modules, then each constant and which theorem states which triple, then its count.
+    ...[{ file: "src/clamp.ts", name: "clamp", modules: ["«clamp.def»", "«clamp.proof»"], junk: 7 }, { file: "src/clamp.test.ts", name: "inside", modules: ["«clampspots.def»", "«clampspots.spec»", "«clampspots.proof»"], junk: 8 }].flatMap(({ file, name, modules, junk }): LemmascriptAblation[] => {
+      const run = `audit ${modules[0]}`;
+      const audit = (problem: string) => new RegExp(`^PROBLEM {4}Lean's audit of ${file.replaceAll(".", "\\.")}${problem}`, "m");
+      const [proof, audited] = [unproved(file, "proof", name), unproved(file, "audit")];
+      const counted = audit(": the audit printed 1 constants but counted 2$");
+      const lines: { name: string; shows: RegExp[]; problems: number; windows?: true }[] = [
+        ...modules.map(module => ({ name: `its module ${module}`, shows: [audit(`: ${module} isn't one of this project's built modules, so the audit didn't read it$`), audited], problems: 2 })),
+        { name: `${name}.spec_triple`, shows: [counted, proof, audited], problems: 3 },
+        { name: `${name}.spec`, shows: [counted, audit(`: the audit says ${name}\\.spec states ${name}\\.spec_triple, but didn't print ${name}\\.spec$`), proof, audited], problems: 4 },
+        { name: `that ${name}.spec states ${name}.spec_triple`, ...file === "src/clamp.ts" ? { windows: true as const } : {}, shows: [proof], problems: 1 },
+        { name: "its count", shows: [audit(": the audit didn't finish: its closing count is missing$"), audited], problems: 2 },
+      ];
+      return [
+        { name: `Lean's audit of ${file} exiting 1`, run, change: exits, shows: [audit(" exited 1: error: stopped$"), audited], problems: 2 },
+        { name: `a line nothing reads added to Lean's audit of ${file}`, run, change: unreadLine, shows: [audit(`: line ${junk} isn't JSON: a line nothing reads$`), audited], problems: 2 },
+        ...lines.map((line, at): LemmascriptAblation => ({ ...line, name: `${line.name} taken out of Lean's audit of ${file}`, run, change: without(at) })),
+      ];
+    }),
+    { name: "lsc gen of the refuted SPOT's copy exiting 1", run: "lsc gen <copy>.ts", change: exits, shows: [unchecked("lsc gen exited 1: error: stopped$"), refuted], problems: 2 },
+    ...["types", "spec", "def"].map((part): LemmascriptAblation => ({ name: `lake lean of the copy's ${part} module exiting 1`, run: `lake lean <copy>.${part}.lean`, change: exits, shows: [unchecked(`the scratch copy's ${part} doesn't build: lake lean exited 1: error: stopped$`), refuted], problems: 2 })),
+    { name: "a message cut short in Lean's build of the copy's types module", run: "lake lean <copy>.types.lean", change: garbled, shows: [unchecked(`the scratch copy's types doesn't build: a message Lean printed doesn't have the shape of one: ${cutShort}`), refuted], problems: 2 },
+    { name: "Lean's reading of the proof command by command exiting 1", run: "lake env lean --run PddKitCommands.lean", change: exits, shows: [unchecked("Lean's reading of src/clampspots\\.proof\\.lean, command by command, exited 1: error: stopped$"), refuted], problems: 2 },
+    { name: "a line nothing reads added to Lean's reading of the proof", windows: true, run: "lake env lean --run PddKitCommands.lean", change: unreadLine, shows: [/^UNREAD {5}Lean's reading of src\/clampspots\.proof\.lean: a line nothing reads$/m, unchecked("Lean's reading of src/clampspots\\.proof\\.lean, command by command, isn't whole: it printed the UNREAD lines above$"), refuted], problems: 3 },
+    { name: "Lean's check of the refuted SPOT exiting 0", run: "lake lean <copy>.check.lean", change: result => ({ ...result, code: 0 }), shows: [unchecked("lake lean exited 0 with 1 error\\(s\\): "), refuted], problems: 2 },
+    { name: "a message cut short in Lean's check of the refuted SPOT", run: "lake lean <copy>.check.lean", change: garbled, shows: [unchecked(`a message Lean printed about the check doesn't have the shape of one: ${cutShort}`), refuted], problems: 2 },
+  ];
+  await lemmascriptAblations(t, ablations);
+});
+
+// mutate's check step for LemmaScript (refuteSpots) judges a unit's refuted SPOTs from its test file alone: refuted when
+// Lean proves none of them, verified when it proves one, and unattributed when one can't be checked. A mutant counts as
+// killed when they're verified and as survived when they're refuted, so a verdict that a change to Lean's runs leaves
+// standing kills a mutant, or lets one through, on nothing. On the unit whose refuted SPOT Lean doesn't prove, and on the
+// same unit where Lean proves it, each run of the check, and what it needs, is changed in turn: every variant must make
+// the step unattributed, print the line that names why, and count exactly the problems it causes.
+test("LemmaScript, evidence ablation, mutate's check step: each run that checks the refuted SPOT, and each thing it needs, changed in turn, leaves the SPOT neither refuted nor verified, naming why", async t => {
+  const root = realpathSync.native(await project(t, lemmascriptUnit));
+  const noTools = temporary("pdd-kit-refute-no-tools-");
+  const unchecked = (why: string) => new RegExp(`^PROBLEM {4}the refuted SPOTs of src/clamp\\.test\\.ts can't be checked: ${why}`, "m");
+  const refutedUnproved = /^UNPROVEN {3}src\/clamp\.test\.ts {2}refuted refuted in src\/clamp\.test\.ts: /m;
+  /** One variant: a change to every run `run` names, or the fake Lean's own answer, or the project or the step's environment. */
+  type Variant = { name: string; run?: string; change?: (result: RunResult) => RunResult; refute?: FakeRefute; file?: { path: string; change: (text: string) => string | undefined }; env?: NodeJS.ProcessEnv; shows: RegExp[]; problems: number; refutedOnly?: true; windows?: true };
+  const variants: Variant[] = [
+    { name: "lsc gen of the copy exiting 1", windows: true, run: "lsc gen <copy>.ts", change: exits, shows: [unchecked("lsc gen exited 1: error: stopped$")], problems: 2 },
+    ...["types", "spec", "def"].map((part): Variant => ({ name: `lake lean of the copy's ${part} module exiting 1`, run: `lake lean <copy>.${part}.lean`, change: exits, shows: [unchecked(`the scratch copy's ${part} doesn't build: lake lean exited 1: error: stopped$`)], problems: 2 })),
+    { name: "a message cut short in the copy's types build", run: "lake lean <copy>.types.lean", change: garbled, shows: [unchecked(`the scratch copy's types doesn't build: a message Lean printed doesn't have the shape of one: ${cutShort}`)], problems: 2 },
+    { name: "Lean's reading of the proof exiting 1", run: "lake env lean --run PddKitCommands.lean", change: exits, shows: [unchecked("Lean's reading of src/clampspots\\.proof\\.lean, command by command, exited 1: error: stopped$")], problems: 2 },
+    { name: "a line nothing reads in Lean's reading of the proof", run: "lake env lean --run PddKitCommands.lean", change: unreadLine, shows: [/^UNREAD {5}Lean's reading of src\/clampspots\.proof\.lean: a line nothing reads$/m, unchecked("Lean's reading of src/clampspots\\.proof\\.lean, command by command, isn't whole: it printed the UNREAD lines above$")], problems: 3 },
+    { name: "the check's exit status turned around", run: "lake lean <copy>.check.lean", change: result => ({ ...result, code: result.code === 0 ? 1 : 0 }), shows: [unchecked("lake lean exited [01] with [01] error\\(s\\): ")], problems: 2 },
+    { name: "a message cut short in the check", windows: true, run: "lake lean <copy>.check.lean", change: garbled, shows: [unchecked(`a message Lean printed about the check doesn't have the shape of one: ${cutShort}`)], problems: 2 },
+    { name: "an error outside the blocks", refute: { stray: true }, shows: [unchecked("Lean reports an error outside them, in the test's own Lean the check runs again, at line ")], problems: 2 },
+    { name: "an error in another file", refute: { elsewhere: true }, shows: [unchecked("Lean reports an error in \\S*clamp\\.test\\.spec\\.lean, not the check: ")], problems: 2 },
+    { name: "the control proved with sorry", refute: { control: "sorry" }, shows: [unchecked("the check's control, the SPOT inside, doesn't prove there, so a refuted SPOT that doesn't prove there says nothing$")], problems: 2 },
+    { name: "the control's axioms never printed", refute: { control: "unprinted" }, shows: [unchecked("the check's control, the SPOT inside, doesn't prove there")], problems: 2 },
+    { name: "the refuted SPOT's error a column away from its marker", refutedOnly: true, refute: { blocks: { refuted: "misplaced" } }, shows: [/^PROBLEM {4}refuted {2}src\/clamp\.test\.ts:13 {2}with its \/\/@ skip off, Lean didn't reach its claim: /m], problems: 2 },
+    { name: "the Lake package's lakefile taken away", file: { path: "lakefile.lean", change: () => undefined }, shows: [/^PROBLEM {4}src\/clamp\.test\.ts has no Lake package \(no lakefile beside its package\.json\), so its refuted SPOTs can't be checked$/m], problems: 2 },
+    { name: "the Lake package naming another Lean toolchain", file: { path: "lean-toolchain", change: () => "leanprover/lean4:v4.30.0\n" }, shows: [unchecked("\\S*lean-toolchain names leanprover/lean4:v4\\.30\\.0, not leanprover/lean4:v\\S+, the toolchain PDD Kit pins and checks")], problems: 2 },
+    { name: "no pinned lsc in the tools folder", env: { ...process.env, PDD_KIT_TOOLS_HOME: noTools }, shows: [unchecked("the pinned lsc can't run: ")], problems: 2 },
+  ];
+  const step = (refute: FakeRefute, variant: Partial<Variant> = {}) => refuteSpots({
+    files: lemmascriptAnswers.files.map(file => join(root, file)), root, typescript: checkoutTypeScript, ...variant.env === undefined ? {} : { env: variant.env },
+    run: async (argv, cwd, env) => {
+      const answer = await fakeRun({ ...lemmascriptAnswers, refute: { ...refute, ...variant.refute, blocks: { ...refute.blocks, ...variant.refute?.blocks } } })(argv, cwd, env);
+      return variant.run !== undefined && lemmascriptRunKey(asLsc(argv)) === variant.run ? variant.change!(answer) : answer;
+    },
+  });
+  // What the project's folder holds: each folder, and each file by a digest of its bytes, by its path in the folder.
+  const holds = async () => Object.fromEntries(await Promise.all((await readdir(root, { recursive: true, withFileTypes: true })).map(async found => {
+    const path = join(found.parentPath, found.name);
+    return [relative(root, path), found.isDirectory() ? "folder" : createHash("sha256").update(await readFile(path)).digest("hex")] as const;
+  })));
+  const start = await holds();
+  /** Each variant that left the SPOT refuted or verified, or whose lines or count of problems weren't the ones it causes. */
+  const held: string[] = [];
+  for (const [baseline, refute] of [["refuted", {}], ["verified", { blocks: { refuted: "proves" } }]] as const) {
+    const whole = await step(refute);
+    assert.equal(whole.outcome, baseline, whole.lines.join("\n"));
+    for (const variant of variants.filter(entry => (baseline === "refuted" || !entry.refutedOnly) && (process.platform !== "win32" || entry.windows))) {
+      const path = variant.file === undefined ? undefined : join(root, variant.file.path);
+      const text = path === undefined ? undefined : await readFile(path, "utf8");
+      if (path !== undefined) {
+        const changed = variant.file!.change(text!);
+        if (changed === undefined) await rm(path);
+        else await writeFile(path, changed);
+      }
+      const result = await step(refute, variant);
+      const lines = result.lines.join("\n");
+      const counted = result.lines.at(-1) === `trust account: ${variant.problems} problem(s): read the lines above`;
+      if (result.outcome !== "unattributed" || !counted || ![...variant.shows, refutedUnproved].every(line => line.test(lines))) held.push(`${baseline}, ${variant.name}: ${result.outcome}\n${lines}`);
+      // The variant takes back what it changed, so none sees another's: the project holds what it held at the start.
+      if (path !== undefined) await writeFile(path, text!);
+      assert.deepEqual(await holds(), start, `${baseline}, ${variant.name}: the project holds what it held at the start`);
+    }
+  }
+  assert.deepEqual(held, []);
+});
+
 test("LemmaScript: an extern a test's Lean declares for a function its core imports is read through every import the test reaches, proved only when they all name one checked definition whose contract is the axiom, and carried only by an import in a checked file", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
@@ -1625,7 +2225,7 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
 
   const unchecked = await gate(["src/rules.ts", "src/rules.test.ts"]);
   assert.equal(unchecked.ok, false, unchecked.text);
-  assert.match(unchecked.text, /^MISSING {4}imported inside through src\/rules\.ts, which no file this gate checks proves \(lsc's opaque inside, assumed deterministic and pure, whose contract is the axiom inside_spec\) {2}src\/rules\.ts:1 /m, "the core's import is where the assumption is carried");
+  assert.match(unchecked.text, /^MISSING {4}imported inside through src\/rules\.ts, which no file this gate checks proves \(lsc's opaque inside, whose contract is the axiom inside_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/rules\.ts:1 /m, "the core's import is where the assumption is carried");
 
   // The axiom lsc writes must be the contract the checked definition proves.
   const otherAxiom = await gate(["src/rules.ts", "src/rules.test.ts", "src/folder.ts"], { ...answers.extract, "rules.test.ts": { functions: [fn("twice")], externs: [extern("check"), extern("inside", ["false"])] } });
@@ -1654,16 +2254,20 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
     assert.match(behind.text, /^MISSING {4}imported inside, which no file this gate checks proves/m, stem);
   }
 
-  // The core's import carries the one assumption both files' Lean make of ext, with its one TRUSTED comment.
+  // The core's import carries the one assumption both files' Lean make of ext, with its one TRUSTED comment. Each
+  // function is on the line it starts on, as lsc reports it, so the soundness checks read its body: core's call into
+  // ext.ts, a file the gate doesn't check, is UNSOUND whatever the comment says, since the change check can't read what
+  // ext may change. (This case once gave core line 1, so no check read its body, and it passed for that reason alone.)
   const shared = await lemmascriptTrust({
     files: ["src/core.ts", "src/core.test.ts"].map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript,
     run: fakeRun({
-      extract: { "core.ts": { functions: [proving("core")], externs: [extern("ext")] }, "core.test.ts": { functions: [fn("once")], externs: [extern("core"), extern("ext")] } },
+      extract: { "core.ts": { functions: [{ ...proving("core"), line: 5 }], externs: [extern("ext")] }, "core.test.ts": { functions: [{ ...fn("once"), line: 4 }], externs: [extern("core"), extern("ext")] } },
       audit: { core: [...provedAudit("core", "core", ["propext", "ext_spec"]), axiom("core", "ext")], "core.test": [...provedAudit("core.test", "once", ["propext", "core_spec", "ext_spec"]), axiom("core.test", "core"), axiom("core.test", "ext")] },
     }),
   });
-  assert.equal(shared.ok, true, shared.text);
+  assert.equal(shared.ok, false, shared.text);
   assert.equal(shared.text.split("\n").filter(line => /^justified {2}imported ext\b/.test(line)).length, 1, shared.text);
+  assert.match(shared.text, /^UNSOUND {4}src\/core\.ts:6 {2}change: `core` calls `ext\(x\)`, .*add src\/ext\.ts to the files the unit and its trust gate check/m);
 
   // `lib.ext` called through a parameter named lib, as well as through the import: the import's TRUSTED comment
   // carries only calls bound by that import, so the assumption has no anchor.
@@ -1733,6 +2337,92 @@ test("LemmaScript: an extern a test's Lean declares for a function its core impo
   });
   assert.equal(unconfigured.ok, false, unconfigured.text);
   assert.match(unconfigured.text, /^MISSING {4}imported inner, which this gate checks in inner\.ts, but lsc reads the two in no one project/m);
+});
+
+test("LemmaScript: a call into a file the gate doesn't check is UNSOUND whatever comment its import has, naming the file to check; a contract there never hides that the function keeps state; and checking the file proves the import", async t => {
+  const core = "import { ext } from \"./ext\";\n\n//@ ensures \\result >= 0\nexport function core(x: number): number {\n  return ext(x);\n}\n";
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "", "tsconfig.json": sharedTsconfig,
+    // ext is pure and carries a contract, but the change check reads only the files the unit checks, so it can't tell
+    // what ext may change: a call to it is refused until its file is checked too.
+    "src/ext.ts": "//@ ensures \\result >= 0\nexport function ext(x: number): number {\n  return x < 0 ? 0 : x;\n}\n",
+    "src/ext.def.lean": "", "src/ext.proof.lean": "",
+    "src/core.ts": `// TRUSTED: ext gives back a number at least 0, as its own tests show\n${core}`,
+    "src/core.def.lean": "", "src/core.proof.lean": "", "src/core.types.lean": "",
+    // next counts its calls and carries a contract too: lsc's Lean takes it as a pure function, so next() - next() proves 0,
+    // which node falsifies, and no comment makes that true.
+    "src/counter.ts": "let n = 0;\n\n//@ ensures \\result >= 1\nexport function next(): number {\n  n = n + 1;\n  return n;\n}\n",
+    "src/ctr.ts": "// TRUSTED: next is taken as deterministic and pure\nimport { next } from \"./counter\";\n\n//@ ensures \\result === 0\nexport function diff(): number {\n  return next() - next();\n}\n",
+    "src/ctr.def.lean": "", "src/ctr.proof.lean": "", "src/ctr.types.lean": "",
+  });
+  const x = { params: [{ name: "x", tsType: "number", type: { kind: "int" } }], tsParams: [{ kind: "simple", binds: ["x"] }] };
+  // Each function on the line it starts on, as lsc reports it, so the change check reads its body.
+  const answers = {
+    extract: {
+      "core.ts": { functions: [{ ...fn("core"), line: 5 }], externs: [{ ...extern("ext", ["\\result >= 0"]), params: x.params }] },
+      "ext.ts": { functions: [{ ...fn("ext"), line: 2, ...x, ensures: ["\\result >= 0"] }], externs: [] },
+      "ctr.ts": { functions: [{ ...fn("diff"), line: 5 }], externs: [extern("next", ["\\result >= 1"])] },
+    },
+    audit: {
+      core: [...provedAudit("core", "core", ["propext", "ext_spec"]), record("ext_spec", "«core.types»", "axiom", { axioms: ["ext_spec"] })],
+      ext: provedAudit("ext", "ext"),
+      ctr: [...provedAudit("ctr", "diff", ["propext", "next_spec"]), record("next_spec", "«ctr.types»", "axiom", { axioms: ["next_spec"] })],
+    },
+  };
+  const gate = (files: string[]) => lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript, run: fakeRun(answers) });
+  const unchecked = await gate(["src/core.ts"]);
+  assert.equal(unchecked.ok, false, unchecked.text);
+  assert.match(unchecked.text, /^UNSOUND {4}src\/core\.ts:6 {2}change: `core` calls `ext\(x\)`, which pdd-kit can't read: .*`ext\(x\)` calls a function of src\/ext\.ts, a file outside the unit's: add src\/ext\.ts to the files the unit and its trust gate check, so pdd-kit reads its body$/m);
+  assert.doesNotMatch(unchecked.text, /^UNSOUND .*module state/m, "ext's unproved contract is the import's to carry, not a finding of its own");
+  const stateful = await gate(["src/ctr.ts"]);
+  assert.equal(stateful.ok, false, stateful.text);
+  assert.match(stateful.text, /^UNSOUND {4}src\/ctr\.ts:\d+ {2}module state: `diff` mentions `next`, imported on line 2 from `\.\/counter`, whose `next` in src\/counter\.ts isn't a function of its arguments alone/m, "its contract doesn't hide that next keeps state");
+  // ext's file checked too: the unit reads ext's body, and the gate proves the import, so no comment is needed.
+  await writeFile(join(root, "src/core.ts"), core);
+  const checked = await gate(["src/core.ts", "src/ext.ts"]);
+  assert.equal(checked.ok, true, checked.text);
+  assert.match(checked.text, /^proven {5}ext {2}imported from src\/ext\.ts, which this gate checks too$/m);
+});
+
+test("LemmaScript: an //@ extern stands in only for a package's function: over a function of the repository outside the files the gate checks, it is UNSOUND when the function keeps state, when it changes what it is handed, and when its file can't be read, and the account says lsc assumes each extern pure", async t => {
+  const pure = "lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state";
+  const root = await project(t, {
+    "package.json": "{}\n", "lakefile.lean": "",
+    // next counts its calls: lsc's opaque for the extern gives the same result each time, so next() - next() proves 0,
+    // which node falsifies, and no TRUSTED comment on the extern makes that true.
+    "src/counter.ts": "let n = 0;\n\nexport function next(): number {\n  n = n + 1;\n  return n;\n}\n",
+    "src/ctr.ts": "import { next } from \"./counter\";\n\n// TRUSTED: next gives back at least 1\n//@ extern next\n//@ ensures \\result >= 1\ndeclare function nextContract(): number;\n\n//@ ensures \\result === 0\nexport function diff(): number {\n  return next() - next();\n}\n",
+    "src/ctr.def.lean": "", "src/ctr.proof.lean": "", "src/ctr.types.lean": "",
+    // push1 keeps no state, but pushes into the array it is handed, which lsc's Lean leaves as it was: grew proves 0
+    // while node returns 1.
+    "src/mut.ts": "export function push1(a: number[]): number {\n  a.push(1);\n  return 0;\n}\n",
+    "src/grow.ts": "import { push1 } from \"./mut\";\n\n// TRUSTED: push1 gives back 0\n//@ extern push1\n//@ ensures \\result === 0\ndeclare function push1Contract(a: number[]): number;\n\n//@ ensures \\result === 0\nexport function grew(a: number[]): number {\n  const n = a.length;\n  push1(a);\n  return a.length - n;\n}\n",
+    "src/grow.def.lean": "", "src/grow.proof.lean": "", "src/grow.types.lean": "",
+    // half's file doesn't parse, so whether half keeps state can't be read.
+    "src/broken.ts": "export function half(x: number): number {\n  return x / 2;\n",
+    "src/halve.ts": "import { half } from \"./broken\";\n\n// TRUSTED: half gives back half of x\n//@ extern half\n//@ ensures \\result === x / 2\ndeclare function halfContract(x: number): number;\n\n//@ ensures \\result === x / 2\nexport function halve(x: number): number {\n  return half(x);\n}\n",
+    "src/halve.def.lean": "", "src/halve.proof.lean": "", "src/halve.types.lean": "",
+  });
+  const answers = {
+    extract: {
+      "ctr.ts": { functions: [{ ...fn("diff"), line: 9 }], externs: [extern("next", ["\\result >= 1"])] },
+      "grow.ts": { functions: [{ ...fn("grew"), line: 9 }], externs: [extern("push1", ["\\result === 0"])] },
+      "halve.ts": { functions: [{ ...fn("halve"), line: 9 }], externs: [extern("half", ["\\result === x / 2"])] },
+    },
+    audit: Object.fromEntries([["ctr", "diff", "next"], ["grow", "grew", "push1"], ["halve", "halve", "half"]].map(([file, name, used]) => [file, [...provedAudit(file!, name!, ["propext", `${used}_spec`]), record(`${used}_spec`, `«${file}.types»`, "axiom", { axioms: [`${used}_spec`] })]])),
+  };
+  const gate = (file: string) => lemmascriptTrust({ files: [join(root, file)], root, auditProgram: "PddKitAudit.lean", typescript: checkoutTypeScript, run: fakeRun(answers) });
+  const stateful = await gate("src/ctr.ts");
+  assert.equal(stateful.ok, false, stateful.text);
+  assert.match(stateful.text, /^UNSOUND {4}src\/ctr\.ts:9 {2}module state: `diff` mentions `next`, imported on line 1 from `\.\/counter`, which an `\/\/@ extern` line names, whose `next` in src\/counter\.ts isn't a function of its arguments alone/m);
+  assert.ok(stateful.text.includes(`justified  //@ extern next (lsc's opaque next, whose contract is the axiom next_spec; ${pure})  src/ctr.ts:6`), stateful.text);
+  const grows = await gate("src/grow.ts");
+  assert.equal(grows.ok, false, grows.text);
+  assert.match(grows.text, /^UNSOUND {4}src\/grow\.ts:11 {2}change: `grew` calls `push1\(a\)`, .*which its `\/\/@ extern` line doesn't vouch for: .*add src\/mut\.ts to the files the unit and its trust gate check/m);
+  assert.doesNotMatch(grows.text, /^UNSOUND .*module state/m, "push1 keeps no state of its own");
+  const unread = await gate("src/halve.ts");
+  assert.equal(unread.ok, false, unread.text);
+  assert.match(unread.text, /^UNSOUND {4}src\/halve\.ts:9 {2}module state: `halve` mentions `half`, imported on line 1 from `\.\/broken`, which an `\/\/@ extern` line names, whose src\/broken\.ts the TypeScript grammar can't read whole/m);
 });
 
 test("LemmaScript: an import of a checked file's function is proved only when lsc's two reports show the definition and the call take the same Lean types, argument by argument, and give the same result", async t => {
@@ -1846,7 +2536,7 @@ test("LemmaScript: an import of a checked file's function is proved only when ls
     run: fakeRun({ audit, extract: { "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", ["\\result >= x"]), params: [arg("n", int)] }] }, "bump.ts": { functions: [], externs: [{ ...extern("bump", ["\\result >= x"]), params: [arg("n", int)] }] } } }),
   });
   assert.equal(assumed.ok, false, assumed.text);
-  assert.match(assumed.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:1 /m);
+  assert.match(assumed.text, /^MISSING {4}imported bump, which no file this gate checks proves \(lsc's opaque bump, whose contract is the axiom bump_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:1 /m);
   assert.doesNotMatch(assumed.text, /^proven {5}bump {2}imported/m);
 });
 
@@ -1883,7 +2573,7 @@ test("LemmaScript: an imported function's contract that names a helper is proved
   const named = await gate(ownHelper, { functions: [defined("helper"), defined("total")], externs: [bumpHere] });
   assert.equal(named.ok, false, named.text);
   assert.doesNotMatch(named.text, /^proven {5}bump {2}imported/m);
-  assert.match(named.text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract names `helper`, which lsc resolves in this file's Lean against this file's own functions, types and imports, and this file doesn't import it from where src\/bump\.ts takes it, so the contract may say something else here than what was proved there \(lsc's opaque bump, assumed deterministic and pure, whose contract is the axiom bump_spec\) {2}src\/price\.ts:1 /m);
+  assert.match(named.text, /^MISSING {4}imported bump, which this gate checks in src\/bump\.ts, but its contract names `helper`, which lsc resolves in this file's Lean against this file's own functions, types and imports, and this file doesn't import it from where src\/bump\.ts takes it, so the contract may say something else here than what was proved there \(lsc's opaque bump, whose contract is the axiom bump_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/price\.ts:1 /m);
   const said = await gate(`// TRUSTED: price.ts's helper is not bump.ts's, and the axiom is taken as it reads here\n${ownHelper}`, { functions: [defined("helper"), defined("total")], externs: [bumpHere] });
   assert.equal(said.ok, true, said.text);
   assert.match(said.text, /^justified {2}imported bump, .* {2}src\/price\.ts:2 {2}\/\/ TRUSTED: price\.ts's helper is not bump\.ts's/m);
@@ -1999,6 +2689,53 @@ test("LemmaScript: a file named through a link in the project has its //@ verify
   assert.match(twice.text, /^PROBLEM {4}src\/a\.ts is named twice, as .* and .*: name each file once, since each name is read as a module of its own$/m, twice.text);
 });
 
+test("LemmaScript: a //@ verify file whose folder is reached through a link in the project gets no copy, which the link would put where it leads", { skip: needsLinks }, async t => {
+  const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "" });
+  const outside = temporary("pdd-kit-trust-gate-outside-");
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, "a.ts"), "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n");
+  for (const lean of ["a.def.lean", "a.spec.lean", "a.proof.lean"]) await writeFile(join(outside, lean), "");
+  await symlink(outside, join(root, "src"), process.platform === "win32" ? "junction" : "dir");
+  const fake = fakeRun({ extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { a: provedAudit("a", "checked") } });
+  const copies: string[][] = [];
+  const run: Run = async (argv, cwd, env) => {
+    const [tool, , file] = asLsc(argv);
+    if (tool === "lsc" && /(^|[\\/])\.pdd-kit-noverify-[0-9a-f]{16}\.ts$/.test(file ?? "")) copies.push(await readdir(outside));
+    return fake(argv, cwd, env);
+  };
+  const result = await lemmascriptTrust({ files: [join(root, "src", "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
+  assert.equal(result.ok, false, result.text);
+  assert.match(result.text, /^PROBLEM {4}src\/a\.ts has \/\/@ verify, and its copy without it can't be written beside it \(src\/\.pdd-kit-noverify-[0-9a-f]{16}\.ts is reached through the symbolic link src\), so what it leaves out can't be read$/m, result.text);
+  assert.deepEqual(copies, [], "lsc is asked about no copy, which would be in the folder the link leads to");
+  assert.deepEqual((await readdir(outside)).sort(), ["a.def.lean", "a.proof.lean", "a.spec.lean", "a.ts"]);
+});
+
+test("LemmaScript: a refuted SPOT's test file whose folder is reached through a link in the project gets no scratch files, which the link would put where it leads", { skip: needsTypeScript || needsLinks }, async t => {
+  const spots = [
+    "import { clamp } from \"./clamp\";", "//@ lean-module clampspots", "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+  ].join("\n");
+  const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "" });
+  const outside = temporary("pdd-kit-trust-gate-outside-");
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  const placed = {
+    "clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n", "clamp.def.lean": "", "clamp.proof.lean": "",
+    "clamp.test.ts": spots, "clamp.test.def.lean": "", "clampspots.spec.lean": "import «clampspots.types»\n",
+    "clampspots.proof.lean": "import «clampspots.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n",
+  };
+  for (const [name, text] of Object.entries(placed)) await writeFile(join(outside, name), text);
+  await symlink(outside, join(root, "src"), process.platform === "win32" ? "junction" : "dir");
+  const files = ["src/clamp.ts", "src/clamp.test.ts"];
+  const answers = { extract: { "clamp.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { "clamp.test": provedAudit("clamp.test", "inside"), clamp: provedAudit("clamp", "clamp") }, files };
+  const runs: string[][] = [];
+  const result = await lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: (argv, cwd, env) => { runs.push(asLsc(argv)); return fakeRun(answers)(argv, cwd, env); } });
+  assert.equal(result.ok, false, result.text);
+  assert.match(result.text, /^PROBLEM {4}the refuted SPOTs of src\/clamp\.test\.ts can't be checked: its scratch files can't be written beside it: src\/pdd-kit-refute-\d+-[0-9a-f]{12}\.ts is reached through the symbolic link src$/m, result.text);
+  assert.deepEqual(runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen"), [], "lsc writes nothing there either");
+  assert.deepEqual((await readdir(outside)).sort(), Object.keys(placed).sort(), "nothing is written in the folder the link leads to");
+});
+
 test("LemmaScript: a file named through a link to a folder inside the project is read where it really is, so its account is the one it has as created", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "",
@@ -2010,8 +2747,10 @@ test("LemmaScript: a file named through a link to a folder inside the project is
   const account = async (file: string) => {
     const read: string[] = [];
     const run: Run = async (argv, cwd, env) => {
-      const [tool, , path] = asLsc(argv);
-      if (tool === "lsc" && path !== undefined) read.push(relative(root, dirname(path)));
+      // The file each lsc run reads is its last argument: extract and gen, and the soundness checks' info --typed.
+      const [tool, ...rest] = asLsc(argv);
+      const path = rest.at(-1);
+      if (tool === "lsc" && path?.endsWith(".ts")) read.push(relative(root, dirname(path)));
       return fake(argv, cwd, env);
     };
     return { ...await lemmascriptTrust({ files: [file], root, auditProgram: "PddKitAudit.lean", run }), read };
@@ -2230,10 +2969,12 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   assert.ok(audited.includes("«clampspots.def»") && audited.includes("«clampspots.proof»") && !audited.some(module => module.startsWith("«clamp.test.")), `the audit reads the test's modules by the name its //@ lean-module gives them: ${audited.join(" ")}`);
   assert.match(passed.text, new RegExp(`^refuted {4}${where("refuted", 13)}Lean doesn't prove it with its //@ skip off, as it must$`, "m"));
   assert.match(passed.text, new RegExp(`^refuted {4}${where("refutedToo", 20)}Lean doesn't prove it with its //@ skip off, as it must$`, "m"));
-  assert.equal(runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen").length, 1, "one lsc gen for the file's two refuted SPOTs");
+  // The soundness checks run lsc gen on each file too; the refuted SPOTs' run is on the scratch copy.
+  const refuteGen = (argv: string[]) => argv[0] === "lsc" && argv[1] === "gen" && /pdd-kit-refute/.test(argv[3] ?? "");
+  assert.equal(runs.filter(refuteGen).length, 1, "one lsc gen for the file's two refuted SPOTs");
   assert.equal(runs.filter(argv => argv[1] === "lean" && argv[2]!.endsWith(".check.lean")).length, 1, "one Lean run checks them both");
   assert.deepEqual(runs.filter(argv => argv[1] === "lean" && !argv[2]!.endsWith(".check.lean")).map(argv => argv[2]!.split(".").slice(-2, -1)[0]), ["types", "spec", "def"], "the scratch modules build one at a time, in order");
-  const scratch = runs.find(argv => argv[0] === "lsc" && argv[1] === "gen")![3]!;
+  const scratch = runs.find(refuteGen)![3]!;
   assert.match(scratch, /src[\\/]pdd-kit-refute-\d+-[0-9a-f]{12}\.ts$/, "the scratch copy is named apart from the test file, beside it");
   const copy = fakeRead.get(scratch)!.split("\n");
   assert.deepEqual([copy[1], copy[10], copy[17]], ["//  lean-module clampspots", "//  skip", "//  skip"], "the copy has the refuted SPOTs' //@ skip off, and lsc's //@ lean-module, which names the files it writes");
@@ -2334,7 +3075,7 @@ test("LemmaScript: each refuted SPOT is proved with its //@ skip off, in a scrat
   await whole({ blocks: { refuted: "proves", refutedToo: "proves" }, exit: 1 }, /lake lean exited 1 with 0 error\(s\)/);
   await whole({ extraGenerated: "src/clamp.def.lean" }, /lsc gen wrote src\/clamp\.def\.lean, not only the scratch copy's own files$/);
   await writeFile(join(root, "src/clamp.test.ts"), spots.replace("\"//@ lean-module\"", "\"//@ lean-module clamp\""));
-  const gens = () => runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen").length;
+  const gens = () => runs.filter(refuteGen).length;
   const before = gens();
   await whole({}, /line 24 holds `\/\/@ lean-module <name>` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states$/);
   assert.equal(gens(), before, "lsc gen never runs on a copy whose string would name the files it writes");
@@ -2428,7 +3169,8 @@ test("LemmaScript: files' Lean runs go side by side, but one lsc gen at a time, 
     const scratch: string[][] = [];
     const run: Run = async (argv, cwd, env) => {
       const [program, command] = asLsc(argv);
-      if (program !== "lsc" || command !== "gen") return await fake(argv, cwd, env);
+      // The refuted SPOTs' own lsc gen; the soundness checks' runs under the capture (generateLeanWith), on the file itself.
+      if (program !== "lsc" || command !== "gen" || env?.PDD_KIT_LSC_GEN_NONCE !== undefined) return await fake(argv, cwd, env);
       running++;
       most = Math.max(most, running);
       // lsc reads every TypeScript file of the project: no other refute check's scratch copy may be there while it does.
@@ -2551,12 +3293,12 @@ test("trust-gate's body is what TypeScript's compiler emits from the code `pdd-k
 test("trust-gate's body holds F*'s license in full, since it carries the scan that adapts F*'s lexer, so a project that commits only the gate holds the license too", async () => {
   const license = (await readFile(new URL("../fstar-kit/LICENSE-FStar.txt", trustGateBody), "utf8")).replace(/\r\n/g, "\n").trimEnd();
   const body = await readFile(trustGateBody, "utf8");
-  assert.ok(body.includes("// backends/fstar-kit/fstar-scan-rules.ts\n"), "the gate carries the scan");
+  assert.ok(body.includes("// backends/fstar-kit/fstar-lexer.ts\n"), "the gate carries the scan's lexer");
   const comment = `/* src/backends/fstar-kit/LICENSE-FStar.txt, the license the code above from src/backends/fstar-kit comes under:\n\n${license}\n*/\n`;
   assert.ok(body.includes(comment));
   for (const backend of ["pulse-c", "pulse-csharp", "lemmascript"] as const) {
     const script = await trustGateScript(new Set([backend]));
-    assert.ok(script.includes("// backends/fstar-kit/fstar-scan-rules.ts\n") && script.includes(comment), `the gate written for ${backend} holds the scan and F*'s license`);
+    assert.ok(script.includes("// backends/fstar-kit/fstar-lexer.ts\n") && script.includes(comment), `the gate written for ${backend} holds the scan's lexer and F*'s license`);
   }
 });
 
@@ -2570,7 +3312,7 @@ test("the bundler gives each module a scope of its own after the modules it impo
   assert.ok(bundle.indexOf("// lib/helper.ts") < bundle.indexOf("// entry.ts"), "a module comes after what it imports");
   assert.match(bundle, /const \{ helper: help, shared \} = module_lib_helper;/);
   assert.match(bundle, /return \{ shared, helper \};/);
-  assert.match(bundle, /\nconst trustGateModule = module_entry;\n$/);
+  assert.match(bundle, /\nconst trustGateModule = module_entry;\nexport \{ trustGateModule \};\n$/);
   assert.throws(() => bundleEmitted(new Map([["entry.js", "import ts from \"typescript\";\n"]]), "entry.js"), /entry\.js imports something trust-gate\.mjs can't carry: import ts from "typescript";/);
   assert.throws(() => bundleEmitted(new Map([["entry.js", "import { a } from \"./missing.js\";\n"]]), "entry.js"), /missing\.js wasn't emitted/);
 });
@@ -2681,7 +3423,7 @@ test("pdd-kit tool <backend> trust-gate adds its backend to the one trust gate (
   assert.match((await writeGate(dir, "pulse-csharp")).out, /^Rewrote .*trust-gate\.mjs for pulse-c, pulse-csharp\./);
   assert.equal((await writeGate(dir, "pulse-c", "--check")).code, 0, "and still serves pulse-c");
   assert.equal((await writeGate(dir, "lemmascript", "--check")).code, 1);
-  assert.match((await writeGate(dir, "lemmascript")).out, /^Rewrote .*trust-gate\.mjs and .*PddKitAudit\.lean for lemmascript, pulse-c, pulse-csharp\./);
+  assert.match((await writeGate(dir, "lemmascript")).out, /^Rewrote .*trust-gate\.mjs, .*PddKitAudit\.lean and .*lemmascript-lock\.json for lemmascript, pulse-c, pulse-csharp\./);
   assert.equal(await readFile(join(dir, ".github", "pdd-kit", "PddKitAudit.lean"), "utf8"), await readFile(new URL("../src/backends/lean-kit/PddKitAudit.lean", import.meta.url), "utf8"));
   assert.match((await writeGate(dir, "pulse-c")).out, /is the current trust gate for lemmascript, pulse-c, pulse-csharp\./);
   await writeFile(join(dir, ".github", "pdd-kit", "trust-gate.mjs"), (await gateOf(dir)).replace("trust account: justified", "trust account: agrees"));
@@ -2861,26 +3603,49 @@ test("the committed gate's --help prints how to call it for each backend it serv
 });
 
 test("writing the trust gate for the backends in any order serves exactly those backends, carries each body only when one of them needs it and Lean's audit program only with LemmaScript, and --check passes exactly for a backend it serves", async t => {
-  const sequences = (left: readonly GateBackend[]): GateBackend[][] => [[], ...left.flatMap(first => sequences(left.filter(other => other !== first)).map(rest => [first, ...rest]))];
-  const all = sequences(gateBackends).filter(sequence => sequence.length);
-  assert.equal(all.length, 64, "every order of every non-empty set of the four backends");
-  const parsed = new Set<string>();
-  for (const sequence of all) {
-    const folder = join(await project(t, {}), ".github", "pdd-kit");
-    for (const backend of sequence) assert.equal((await writeTrustGate(folder, backend)).exitCode, 0, sequence.join(" "));
-    const served = gateBackends.filter(backend => sequence.includes(backend));
-    const gate = await readFile(join(folder, "trust-gate.mjs"), "utf8");
-    assert.match(gate, new RegExp(`^// pdd-kit trust gate for: ${served.join(", ")}$`, "m"), `${sequence.join(" ")}: the union, never fewer`);
-    assert.equal(/^const kitGate = /m.test(gate), served.some(backend => backend !== "verus"), `${sequence.join(" ")}: the shared body`);
-    assert.equal(/^const verusGate = /m.test(gate), served.includes("verus"), `${sequence.join(" ")}: Verus's body`);
-    assert.equal(existsSync(join(folder, "PddKitAudit.lean")), served.includes("lemmascript"), `${sequence.join(" ")}: the audit program`);
-    for (const backend of gateBackends) assert.equal((await writeTrustGate(folder, backend, true)).exitCode, served.includes(backend) ? 0 : 1, `${sequence.join(" ")}: --check for ${backend}`);
-    if (!parsed.has(served.join())) {
-      parsed.add(served.join());
-      await execFileAsync(process.execPath, ["--check", join(folder, "trust-gate.mjs")]);
+  // What writing a backend's gate leaves in the folder depends only on the folder's files and the backend. So writing each
+  // backend a gate doesn't serve yet into a copy of the folder of each set of backends reached, and finding the same files
+  // for a set however it was reached, shows that every order of every set leaves that set's files, which are then checked
+  // once per set.
+  const filesOf = async (folder: string) => Object.fromEntries(await Promise.all((await readdir(folder)).sort().map(async name => [name, await readFile(join(folder, name), "utf8")])));
+  const folders = new Map<string, string>();
+  const files = new Map<string, Record<string, string>>();
+  const sets: GateBackend[][] = [[]];
+  let writes = 0;
+  for (let at = 0; at < sets.length; at++) {
+    const served = sets[at]!;
+    for (const backend of gateBackends.filter(other => !served.includes(other))) {
+      const folder = join(await project(t, {}), ".github", "pdd-kit");
+      if (served.length) await cp(folders.get(served.join())!, folder, { recursive: true });
+      assert.equal((await writeTrustGate(folder, backend)).exitCode, 0, `${served.join(" ")} then ${backend}`);
+      writes++;
+      const union = gateBackends.filter(other => other === backend || served.includes(other));
+      const written = await filesOf(folder);
+      const known = files.get(union.join());
+      if (known) {
+        // The names first, then the first file whose text differs, so a failure names it instead of printing every file.
+        const step = `${served.join(" ")} then ${backend}: the files another order left for ${union.join(", ")}`;
+        assert.deepEqual(Object.keys(written), Object.keys(known), step);
+        assert.equal(Object.keys(known).find(name => written[name] !== known[name]), undefined, `${step}: the file named differs`);
+      } else {
+        folders.set(union.join(), folder);
+        files.set(union.join(), written);
+        sets.push(union);
+      }
     }
   }
-  assert.equal(parsed.size, 15, "each of the 15 sets parses");
+  assert.equal(writes, 32, "each backend written into the folder of each set that doesn't serve it, the empty one included");
+  assert.equal(sets.length - 1, 15, "every non-empty set of the four backends");
+  for (const served of sets.slice(1)) {
+    const folder = folders.get(served.join())!;
+    const gate = files.get(served.join())!["trust-gate.mjs"]!;
+    assert.match(gate, new RegExp(`^// pdd-kit trust gate for: ${served.join(", ")}$`, "m"), `${served.join(" ")}: the union, never fewer`);
+    assert.equal(/^const kitGate = /m.test(gate), served.some(backend => backend !== "verus"), `${served.join(" ")}: the shared body`);
+    assert.equal(/^const verusGate = /m.test(gate), served.includes("verus"), `${served.join(" ")}: Verus's body`);
+    assert.equal("PddKitAudit.lean" in files.get(served.join())!, served.includes("lemmascript"), `${served.join(" ")}: the audit program`);
+    for (const backend of gateBackends) assert.equal((await writeTrustGate(folder, backend, true)).exitCode, served.includes(backend) ? 0 : 1, `${served.join(" ")}: --check for ${backend}`);
+    await execFileAsync(process.execPath, ["--check", join(folder, "trust-gate.mjs")]);
+  }
 });
 
 test("pdd-kit tool <backend> trust-gate without --dir writes and checks .github/pdd-kit in the repository's top folder, from any folder inside it", async t => {
@@ -3000,7 +3765,7 @@ test("a native module built from older sources stops the trust gate's writing, n
 test("the trust gate is written through a file of its own beside it, renamed into place, so nothing is left half written and no other file is opened", async t => {
   const dir = await project(t, { ".git/HEAD": "ref: refs/heads/main\n" });
   assert.equal((await writeGate(dir, "lemmascript")).code, 0);
-  assert.deepEqual((await readdir(join(dir, ".github", "pdd-kit"))).sort(), ["PddKitAudit.lean", "trust-gate.mjs"], "no temporary file is left");
+  assert.deepEqual((await readdir(join(dir, ".github", "pdd-kit"))).sort(), ["PddKitAudit.lean", "lemmascript-lock.json", "trust-gate.mjs"], "no temporary file is left");
   assert.equal((await writeGate(dir, "lemmascript", "--check")).code, 0);
 });
 

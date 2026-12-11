@@ -43,11 +43,15 @@ Everything lives in the user's projects, with no folder of its own.
   `Pal.Invariant` that names a `[Spec]`, or a lemma call, still has to compile in the stock build though the call is
   erased, so wrap those lines in `#if PAL`. Mark every lemma `[Conditional("PAL")]` yourself, whether or not the
   installed pal-csharp's `[Lemma]` declaration carries it (read it in PalLang's source to see): the check and CI fail on
-  a `[Lemma]` without it, and on attributes, or the gap before their member, written with a character outside ASCII, a
+  a `[Lemma]` without it (only `Conditional` itself counts, unqualified or as `System.Diagnostics.Conditional`, not
+  through a `using` alias), and on attributes, or the gap before their member, written with a character outside ASCII, a
   form feed or a vertical tab outside a string or comment, so write them with spaces and tabs, and on a line holding a
-  character C# reads as a line break, U+0085, U+2028, U+2029 or a carriage return inside it. `il` shows the stock
-  build keeps no call into `PalLang` outside `[Spec]` and `[Lemma]` bodies. No project defines `PAL` for its own build:
-  only palcs does.
+  character C# reads as a line break, U+0085, U+2028, U+2029 or a carriage return inside it. They also fail on an
+  attribute after code on its line, such as `{ [Lemma]`, on a name spelled with a Unicode escape, and on a `using` alias
+  of `LemmaAttribute`, so start each member's attributes on a line of their own and write `[Lemma]` without an alias.
+  The trust gate fails on a `[Lemma]` without it too, as the compiler binds the attribute in the Release build, and on
+  any `[Lemma]` on a local function or a lambda. `il` shows the stock build keeps no call into `PalLang` outside
+  `[Spec]` and `[Lemma]` bodies. No project defines `PAL` for its own build: only palcs does.
 - **The plan's words above each promise.** The `//` comment above each `[Ensures]` that states one of the plan's
   invariants is that invariant's sentence, word for word, as the plan titles its fold. One invariant over several
   clauses carries it above the first; a clause that states none by itself carries none, and a fact the build needs
@@ -119,6 +123,10 @@ Two .NET SDKs can be in play. pdd-kit's own .NET projects (palcs's build, the pr
 compilation with, and the `il` tool's stock build) run only the SDK pdd-kit pins: each writes a `global.json` that pins it
 with no roll-forward. pdd-setup installs that SDK in its own folder in pdd-kit's tools folder, and these projects take
 its `dotnet` from there, else from PATH; when neither runs the pinned SDK, they stop and name how to install it.
+palcs itself runs only on that folder's `dotnet`, never on the machine's .NET or through its own launcher. When the
+folder doesn't have the SDK, pdd-kit installs it there first; when that install fails, it stops and names the SDK, its
+version and the error. That `dotnet` keeps its first-run setup and NuGet's packages in a folder inside the SDK's own, not
+in HOME, so a fresh or sandboxed HOME doesn't break it.
 The project's own build, and the gate's `dotnet msbuild` evaluation of it, use the SDK the project's own `global.json`
 selects, the one its real build uses, so what the gate compares is what ships. The `compared` line of the trust account
 names that SDK. For the project's own build, `dotnet` comes from PATH's absolute folders only.

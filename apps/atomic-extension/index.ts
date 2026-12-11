@@ -3,8 +3,18 @@ import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@bastani/atomic";
-import { Text } from "@bastani/atomic-tui";
-import { astGrepSummary, astGrepTool, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
+import { Key, matchesKey, Text, truncateToWidth, visibleWidth } from "@bastani/atomic-tui";
+import { astGrepSummary, astGrepTool, progressDisplay, progressPanel, runAstGrep, sessionEnvironment, type AstGrepToolDetails } from "@githubnext/pdd-kit-core";
+
+/**
+ * The theme colour of each tone in the /pdd-status panel: green for done, the accent for the step under way, red for a
+ * stop, and muted (not dim, which is too faint to read) for what is still to do. A mark and a word always say the same.
+ */
+const toneColours = { done: "success", now: "accent", "to-do": "muted", stopped: "error", attention: "warning", muted: "muted" } as const;
+
+/** A tone in the agent's theme: bold for what leads, and bold in the warning colour for what waits on the person. */
+const themePaint = (theme: { fg(color: (typeof toneColours)[keyof typeof toneColours], text: string): string; bold(text: string): string }) =>
+  (tone: keyof typeof toneColours | "strong", text: string) => tone === "strong" ? theme.bold(text) : tone === "attention" ? theme.bold(theme.fg("warning", text)) : theme.fg(toneColours[tone], text);
 
 /** The PDD Kit skills: vendored into the published package, or the repository's own copy in a checkout. */
 function skillsRoot(): string | undefined {
@@ -53,9 +63,35 @@ export default function pddKit(atomic: ExtensionAPI): void {
 
   atomic.on("resources_discover", () => ({ skillPaths: pddKitSkillPaths() }));
 
+  const progress = progressDisplay(process.stdout);
+
   atomic.on("session_start", async (_event, ctx) => {
     const environment = await sessionEnvironment({ cwd: ctx.cwd });
     prependPath(environment.pathPrepend);
     Object.assign(process.env, environment.env);
+    if (ctx.hasUI) await progress.start(ctx.cwd, { setStatus: (key, text) => ctx.ui.setStatus(key, text), ...ctx.ui.theme === undefined ? {} : { paint: themePaint(ctx.ui.theme) } });
+  });
+
+  atomic.registerCommand("pdd-status", {
+    description: "Show where this project's verification stands, step by step",
+    handler: async (_args, ctx) => {
+      if (!ctx.hasUI) return;
+      await ctx.ui.custom<void>((tui, theme, _keybindings, done) => progressPanel(ctx.cwd, {
+        requestRender: () => tui.requestRender(),
+        close: () => done(),
+        isClose: data => matchesKey(data, Key.escape) || data === "q",
+        measure: visibleWidth,
+        fit: (text, width) => truncateToWidth(text, width),
+        paint: themePaint(theme),
+      }), { overlay: true });
+    },
+  });
+
+  atomic.on("tool_execution_end", async () => {
+    await progress.refresh();
+  });
+
+  atomic.on("session_shutdown", () => {
+    progress.stop();
   });
 }

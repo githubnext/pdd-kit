@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { Check } from "typebox/value";
 
-import { mutantLanguage, mutantOrder, runMutants, applyMutant, type Mutant, type MutantLanguage } from "../workflows/lib/mutants.ts";
+import { mutantLanguage, mutantOrder, runMutants, applyMutant, type MutantLanguage } from "../workflows/lib/mutants.ts";
 import { shQuote } from "../shell-words.ts";
 import { runProcess, tail, type ProcessResult } from "../workflows/lib/processes.ts";
 import {
@@ -22,6 +22,7 @@ import { programOnPath } from "./path-program.ts";
 import { posixSh, shArgv } from "./sh.ts";
 import { UsageError, type ToolHelp } from "./tool-help.ts";
 import type { ArtifactRelation, BackendGate, BackendTool, CheckStep, ToolContext, ToolPin } from "./types.ts";
+import { printedPath, printedTail } from "../workflows/lib/printed-path.ts";
 
 /**
  * The three tools every backend shares for judging a spec's quality: `mutate`, which runs a check on each small mutant
@@ -133,7 +134,7 @@ async function physicalPath(path: string): Promise<string> {
 
 /** Throws unless `folder`, which mutate made in --work and is about to write into, is a folder itself and not a link to one. */
 async function ownFolder(folder: string): Promise<void> {
-    if (!(await lstat(folder)).isDirectory()) throw new Error(`${basename(folder)}, which mutate made in --work, isn't a folder of its own, so mutate writes nothing into it: ${folder}.`);
+    if (!(await lstat(folder)).isDirectory()) throw new Error(`${printedPath(basename(folder))}, which mutate made in --work, isn't a folder of its own, so mutate writes nothing into it: ${printedPath(folder)}.`);
 }
 
 /** `folder` in --work made anew, empty and the user's own: one left there by an earlier run is removed, but never through a link or as a file. */
@@ -165,7 +166,7 @@ async function ownPddKit(folder: string): Promise<void> {
  * as two, so it is refused.
  */
 const withFirstOnPath = (env: NodeJS.ProcessEnv, folder: string): NodeJS.ProcessEnv => {
-    if (folder.includes(delimiter)) throw new Error(`${folder} holds ${delimiter}, PATH's separator, so it can't go on PATH: choose a --work whose path has none.`);
+    if (folder.includes(delimiter)) throw new Error(`${printedPath(folder)} holds ${delimiter}, PATH's separator, so it can't go on PATH: choose a --work whose path has none.`);
     if (process.platform !== "win32") return { ...env, PATH: env.PATH ? `${folder}${delimiter}${env.PATH}` : folder };
     const spellings = Object.keys(env).filter(key => key.toUpperCase() === "PATH");
     const path = spellings.map(key => env[key]).find(value => value !== undefined && value !== "");
@@ -206,7 +207,7 @@ async function freshTree(snapshot: string, tree: string): Promise<void> {
 }
 
 /** Why mutate refuses a backend's own check whose folder, `cwd`, isn't one of the copy it checks. */
-const outsideCopy = (cwd: string) => `the backend's own check runs in ${cwd}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
+const outsideCopy = (cwd: string) => `the backend's own check runs in ${printedPath(cwd)}, which isn't a folder inside the project's copy, so it would check files mutate never changed: pass --check with a command of your own.`;
 
 /** What mutate makes in --work, each removed and made again: the project must never be among them. */
 const madeInWork = /^(snapshot|tree-\d+(-\d+)?|tmp-\d+(-\d+)?|cargo-\d+(-\d+)?(-[0-9a-f]{12})?|git|git-\d+(-\d+)?|bin|cache|in-use-\d+-\d+)$/;
@@ -231,10 +232,10 @@ const inside = (directory: string, path: string) => {
 };
 
 /** Why mutate refuses a backend's own check when the copy holds a link, `link`, that leads out of it. */
-const linkOutOfCopy = (link: string) => `${link} is a link out of the project's copy, so the backend's own check could read files there that mutate never changed: make it a folder or a link inside the project, or pass --check with a command of your own.`;
+const linkOutOfCopy = (link: string) => `${printedPath(link)} is a link out of the project's copy, so the backend's own check could read files there that mutate never changed: make it a folder or a link inside the project, or pass --check with a command of your own.`;
 
 /** Why mutate refuses a backend's own check when the copy holds a link, `link`, whose end it can't read, as a loop's. */
-const linkUnfollowed = (link: string) => `${link} is a link mutate can't follow to its end in the project's copy, so the backend's own check could read files mutate never changed: remove it, or pass --check with a command of your own.`;
+const linkUnfollowed = (link: string) => `${printedPath(link)} is a link mutate can't follow to its end in the project's copy, so the backend's own check could read files mutate never changed: remove it, or pass --check with a command of your own.`;
 
 /**
  * Where the link at `path` leads, every link on the way followed, as the system's own lookup says; null when that says
@@ -284,7 +285,7 @@ async function projectGit(root: string, directory: string, git: string, env: Nod
     const run = (args: string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}) => runProcess([git, ...args], { cwd: root, env, signal, ...options });
     const ran = async (what: string, args: string[], options: { input?: string; env?: NodeJS.ProcessEnv } = {}) => {
         const result = await run(args, options);
-        if (result.exit_code !== 0 || result.stdout_truncated) throw new Error(`git can't ${what} for mutate's copies of ${root}: ${tail(`${result.stdout}${result.stderr}`, 2_000)}`);
+        if (result.exit_code !== 0 || result.stdout_truncated) throw new Error(`git can't ${what} for mutate's copies of ${printedPath(root)}: ${printedTail(tail(`${result.stdout}${result.stderr}`, 2_000))}`);
         return result.stdout;
     };
     if ((await run(["rev-parse", "--is-inside-work-tree"])).stdout.trim() !== "true") return undefined;
@@ -292,12 +293,12 @@ async function projectGit(root: string, directory: string, git: string, env: Nod
     const format = (await ran("read the project's object format", ["rev-parse", "--show-object-format"])).trim();
     // Exit 1 is no such setting.
     const settings = await run(["config", "-z", "--get-regexp", "^core\\.(autocrlf|eol|safecrlf|ignorecase|precomposeunicode|symlinks|filemode)$"]);
-    if (settings.exit_code !== 0 && settings.exit_code !== 1) throw new Error(`git can't read the project's config for mutate's copies of ${root}: ${tail(settings.stderr, 2_000)}`);
+    if (settings.exit_code !== 0 && settings.exit_code !== 1) throw new Error(`git can't read the project's config for mutate's copies of ${printedPath(root)}: ${printedTail(tail(settings.stderr, 2_000))}`);
     const branch = (await run(["symbolic-ref", "-q", "HEAD"])).stdout.trim();
     const commit = (await run(["rev-parse", "-q", "--verify", "HEAD"])).stdout.trim();
     // Its file monitor, a command the project's config may name, never runs for mutate's read of the index.
     const entries = await ran("read the project's index", ["-c", "core.fsmonitor=false", "ls-files", "-s", "-z"]);
-    if (!objects || !format || (!branch && !commit)) throw new Error(`git can't read the project's repository at ${root} for mutate's copies.`);
+    if (!objects || !format || (!branch && !commit)) throw new Error(`git can't read the project's repository at ${printedPath(root)} for mutate's copies.`);
     await rm(directory, { recursive: true, force: true });
     for (const folder of ["objects/info", "refs/heads", "refs/tags", "hooks"]) await mkdir(join(directory, folder), { recursive: true });
     const config = join(directory, "config");
@@ -341,7 +342,7 @@ const kindArgument = (value: string | undefined): MutationKind | undefined =>
 /** A whole number of at least 1, or undefined when it isn't one. */
 const wholeNumber = (value: string | undefined) => {
     const parsed = Number(value);
-    return value !== undefined && Number.isInteger(parsed) && parsed >= 1 ? parsed : undefined;
+    return value !== undefined && Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
 };
 
 /** Every file of `directory` by its path and its text's SHA-256, and every link by its target, in path order: the same tree has the same digest. */
@@ -484,7 +485,16 @@ const gib = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GiB`;
 const outcomeOf = (result: ProcessResult): ReportedMutant["outcome"] =>
     checkOutcome(result.left_running !== undefined, result.timed_out, result.error !== undefined || result.exit_code === null, result.exit_code ?? 0);
 
-const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --work <dir> --out <report.json> [--check '<command>' [--cwd <dir>]] [--input <file>]… [--root <dir>] [--max <n>] [--seed <seed>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
+/** `k/n` as part k of n, with 1 <= k <= n, or undefined when it isn't that. */
+const shardOf = (text: string): { index: number; of: number } | undefined => {
+    const match = /^([1-9]\d*)\/([1-9]\d*)$/.exec(text);
+    if (match === null) return undefined;
+    const index = Number(match[1]);
+    const of = Number(match[2]);
+    return Number.isSafeInteger(of) && index <= of ? { index, of } : undefined;
+};
+
+const usage = `Usage: pdd-kit tool <backend> mutate --kind {spec|model|code} --work <dir> --out <report.json> [--check '<command>' [--cwd <dir>]] [--input <file>]… [--root <dir>] [--max <n>] [--seed <seed>] [--shard <k>/<n>] [--timeout <seconds>] [--jobs <n>] [--sample <n> | --budget <seconds>] <file>…`;
 
 const mutateSummary = "Runs mutation testing on spec, model, or code files in isolated copies and writes JSON.";
 
@@ -528,6 +538,7 @@ const mutateHelp = (backend: string): ToolHelp => {
             { term: "--cwd <dir>", description: "With --check: the working directory inside --root where it runs. Default: ." },
             { term: "--max <count>", description: "Maximum number of mutants to run in seed order (whole number >= 1). Default: 3x the kind's threshold (30 for spec, 60 for model or code)." },
             { term: "--seed <seed>", description: "Seed controlling mutant selection order. Default: pdd-kit." },
+            { term: "--shard <k>/<n>", description: "Runs only part k of n of the run's mutants: those at places k, k + n, k + 2n… in seed order, counting from 1, so n machines can share one run, each with the same --seed and --max. Give spec-quality the n reports together: it reads them as the one run. Not with --sample or --budget." },
             { term: "--timeout <seconds>", description: "Per-mutant wall-clock timeout in seconds (> 0, at most 2147483), used as given. Default: 10x the unmutated check's duration, at least 60; the unmutated check may reuse a build cache a mutant can't, so give one for a slow rebuild." },
             { term: "--jobs <count>", description: "Parallel mutant workers (whole number >= 1). Default: sized from idle CPU cores and free memory. Use 1 when the check writes a fixed external path." },
             { term: "--sample <count>", description: "Fast-iteration limit: test at most <count> mutants, reuse --work cache, and stop at the first survivor." },
@@ -562,7 +573,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
     writesProject: true,
     async run(args, signal, context?: ToolContext) {
         const begun = Date.now();
-        const options = ["--kind", "--check", "--work", "--out", "--root", "--cwd", "--max", "--seed", "--timeout", "--input", "--jobs", "--sample", "--budget"];
+        const options = ["--kind", "--check", "--work", "--out", "--root", "--cwd", "--max", "--seed", "--shard", "--timeout", "--input", "--jobs", "--sample", "--budget"];
         const valueless = args.find((argument, index) => options.includes(argument) && (args[index + 1] === undefined || options.includes(args[index + 1]!)));
         if (valueless !== undefined) throw new UsageError(`${valueless} needs a value.\n${usage}`);
         const kind = kindArgument(optionValue(args, "--kind"));
@@ -583,14 +594,18 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             if (value !== undefined && wholeNumber(value) === undefined) throw new UsageError(`${name} is a whole number of at least 1, not ${value}.\n${usage}`);
         }
         for (const [name, value] of [["--budget", budgetArgument], ["--timeout", optionValue(args, "--timeout")]] as const) secondsArgument(name, value, usage);
+        const shardArgument = optionValue(args, "--shard");
+        const shard = shardArgument === undefined ? undefined : shardOf(shardArgument);
+        if (shardArgument !== undefined && shard === undefined) throw new UsageError(`--shard is k/n, part k of n with 1 <= k <= n, such as 2/4, not ${shardArgument}.\n${usage}`);
+        if (shard !== undefined && (sampleArgument !== undefined || budgetArgument !== undefined)) throw new UsageError(`--shard runs a full part of a run, which --sample and --budget would cut short: use one or the other.\n${usage}`);
         // The project and --work as the file system has them, every link on the way followed, before mutate writes or
         // removes anything: through a link, a copy could be the project itself, or --work a folder inside it.
         const named = resolve(optionValue(args, "--root") ?? process.cwd());
         const root = await realpath(named).catch(() => undefined);
-        if (root === undefined || !(await lstat(root)).isDirectory()) throw new UsageError(`--root ${named} isn't a folder.\n${usage}`);
+        if (root === undefined || !(await lstat(root)).isDirectory()) throw new UsageError(`--root ${printedPath(named)} isn't a folder.\n${usage}`);
         const scratch = await physicalPath(resolve(work));
-        if (inside(root, scratch)) throw new UsageError(`--work ${scratch} is inside the project ${root}: put it outside, since mutate copies the project into it.\n${usage}`);
-        if (inside(scratch, root) && madeInWork.test(relative(scratch, root).split(sep)[0] ?? "")) throw new UsageError(`The project ${root} is where mutate makes its copies in --work ${scratch}: choose another --work.\n${usage}`);
+        if (inside(root, scratch)) throw new UsageError(`--work ${printedPath(scratch)} is inside the project ${printedPath(root)}: put it outside, since mutate copies the project into it.\n${usage}`);
+        if (inside(scratch, root) && madeInWork.test(relative(scratch, root).split(sep)[0] ?? "")) throw new UsageError(`The project ${printedPath(root)} is where mutate makes its copies in --work ${printedPath(scratch)}: choose another --work.\n${usage}`);
         const seed = optionValue(args, "--seed") ?? "pdd-kit";
         const max = wholeNumber(maxArgument) ?? specQualityThresholds.mutants[kind] * 3;
         const limit = seconds(optionValue(args, "--timeout"));
@@ -618,10 +633,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // write a mutant to. Then each file once, however many names it was given by: the first name of each real file.
         const placed = await Promise.all(files.map(async file => ({ file, path: await inProject(file) })));
         const outside = placed.filter(({ path }) => path === undefined).map(({ file }) => relative(named, resolve(named, file)).split(sep).join("/"));
-        if (outside.length) throw new UsageError(`${outside.join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${named}: name files inside it, or set --root.`);
+        if (outside.length) throw new UsageError(`${outside.map(printedPath).join(", ")} ${outside.length === 1 ? "is" : "are"} outside the project ${printedPath(named)}: name files inside it, or set --root.`);
         const names = placed.map(({ path }) => path!);
         for (const file of names) {
-            if (mutantLanguage(file) === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${file}'s language.`);
+            if (mutantLanguage(file) === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${printedPath(file)}'s language.`);
             const unsafe = await unsafeTarget(root, file);
             if (unsafe !== undefined) throw new UsageError(`${unsafe}.`);
         }
@@ -651,7 +666,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const path = within ? placedInput : "";
             const input = within ? join(root, path) : resolve(named, name);
             const text = await readFile(input).catch(() => undefined);
-            if (text === undefined) throw new Error(`--input ${input} can't be read.`);
+            if (text === undefined) throw new Error(`--input ${printedPath(input)} can't be read.`);
             const real = await realPathOf(input);
             const at = recorded.get(real);
             if (at === undefined) {
@@ -711,7 +726,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         // git's variables that name a repository, which would take the backend's own check's git past its copy's: those
         // its git lists, and the ones git documents when there is no git to ask.
         const variables = git === undefined ? undefined : await runProcess([git, "rev-parse", "--local-env-vars"], { cwd: root, signal });
-        if (variables !== undefined && (variables.exit_code !== 0 || variables.stdout_truncated || !variables.stdout.trim())) throw new Error(`git can't list its repository variables for mutate's copies: ${tail(`${variables.stdout}${variables.stderr}`, 2_000)}`);
+        if (variables !== undefined && (variables.exit_code !== 0 || variables.stdout_truncated || !variables.stdout.trim())) throw new Error(`git can't list its repository variables for mutate's copies: ${printedTail(tail(`${variables.stdout}${variables.stderr}`, 2_000))}`);
         const dropped = new Set(["CDPATH", ...gitRepositoryVariables, ...variables?.stdout.split("\n").map(name => name.trim()).filter(Boolean) ?? []].map(name => name.toUpperCase()));
         /** `env` for the backend's own check: no CDPATH, which could take a script's cd to another checkout, and none of git's variables that name a repository, whatever their case (Windows reads names in any). */
         const ownEnv = (env: NodeJS.ProcessEnv = process.env) => Object.fromEntries(Object.entries(env).filter(([name]) => !dropped.has(name.toUpperCase())));
@@ -807,15 +822,15 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const runFiles: { file: string; text: string; language: MutantLanguage }[] = [];
         for (const file of relativeFiles) {
             const language = mutantLanguage(file);
-            if (language === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${file}'s language.`);
+            if (language === undefined) throw new UsageError(`pdd-kit has no mutation operators for ${printedPath(file)}'s language.`);
             const text = await readFile(join(root, file), "utf8").catch(() => undefined);
-            if (text === undefined) throw new Error(`${file} can't be read in ${root}.`);
+            if (text === undefined) throw new Error(`${printedPath(file)} can't be read in ${printedPath(root)}.`);
             texts.set(file, text);
             runFiles.push({ file, text, language });
         }
         const all = runMutants(runFiles, kind);
         // The run's mutants, as indices into `all`, in the order it tries them: the seed's order, whose first --max are the ones a run of that size checks.
-        const order = mutantOrder(all, seed).slice(0, max);
+        const order = mutantOrder(all, seed).slice(0, max).filter((_, place) => shard === undefined || place % shard.of === shard.index - 1);
         const iterating = sample !== undefined || budget !== undefined;
         const tried = sample === undefined ? order : order.slice(0, sample);
         const deadline = budget === undefined ? undefined : begun + budget;
@@ -877,7 +892,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             const measure = await measured(async onSpawn => heldCheck(1, command, { signal, env: await workerEnv(1, "", command), onSpawn }));
             const { result } = measure;
             if (result.exit_code !== 0) {
-                throw new Error([`the check fails on the unmutated files (exit ${result.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${command?.line ?? given!}`, tail(`${result.stdout}${result.stderr}`, 4_000)].join("\n"));
+                throw new Error([`the check fails on the unmutated files (exit ${result.exit_code ?? "by signal"}), so no mutant can be judged. Fix the check first.`, `$ ${command?.line ?? given!}`, printedTail(tail(`${result.stdout}${result.stderr}`, 4_000))].join("\n"));
             }
             baselineMs = Math.max(baselineMs, measure.ms);
             loads.push(measure.load);
@@ -957,7 +972,8 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         };
         const results = new Map<number, Result>();
         let next = 0;
-        let stopAt = Number.POSITIVE_INFINITY;
+        // An iteration run's first survivor's position; tried.length, past every mutant, while none has survived.
+        let stopAt = tried.length;
         const timeUp = new AbortController();
         const running = new Map<number, AbortController>();
         const record = async (position: number, result: Result) => {
@@ -971,7 +987,10 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const timer = deadline === undefined ? undefined : setTimeout(() => timeUp.abort(), Math.max(0, deadline - Date.now()));
         const worker = async (index: number) => {
             // After the caller cancels, no worker takes another mutant, so none copies a tree or writes a mutant for a run that already failed.
-            for (let position = next++; takesNext(position, tried.length, stopAt !== Number.POSITIVE_INFINITY, stopAt, timeUp.signal.aborted, signal.aborted); position = next++) {
+            for (;;) {
+                const position = next;
+                next++;
+                if (!takesNext(position, tried.length, stopAt < tried.length, stopAt, timeUp.signal.aborted, signal.aborted)) break;
                 const reused = reusable.get(position);
                 if (reused !== undefined) {
                     await record(position, { outcome: reused, cached: true });
@@ -987,11 +1006,11 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
                 }
             }
         };
-        /** What the report lists: the mutants in the order tried, up to the first that didn't run and, when iterating, the first survivor. */
-        const reportedPositions = () => {
+        /** How many the report lists: the mutants in the order tried, up to the first that didn't run and, when iterating, the first survivor. */
+        const reportedCount = () => {
             const has = tried.map((_, position) => results.has(position));
             const outcomes = tried.map((_, position) => results.get(position)?.outcome ?? "error");
-            return Array.from({ length: reportedLength(outcomes, has, iterating) }, (_, position) => position);
+            return reportedLength(outcomes, has, iterating);
         };
         let rerun = 0;
         try {
@@ -999,7 +1018,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
             // Beside other checks a mutant can time out, or end abnormally for want of memory, where alone it wouldn't: each that
             // did runs again alone, within the budget; one the budget leaves no time for has no outcome, so the run is partial.
             if (workers > 1) {
-                for (const position of reportedPositions()) {
+                for (let position = 0, count = reportedCount(); position < count; position++) {
                     if (position > stopAt) break;
                     if (!rerunsAlone(workers, results.get(position)!.outcome)) continue;
                     // After the caller cancels, no rerun copies a tree or writes a mutant for a run that already failed.
@@ -1019,7 +1038,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         } finally {
             clearTimeout(timer);
         }
-        const positions = reportedPositions().sort((left, right) => tried[left]! - tried[right]!);
+        const positions = Array.from({ length: reportedCount() }, (_, position) => position).sort((left, right) => tried[left]! - tried[right]!);
         const reported: ReportedMutant[] = positions.map(position => {
             const mutant = all[tried[position]!]!;
             return { id: `${mutant.file}:${mutant.id}`, file: mutant.file, operator: mutant.operator, line: mutant.line, before: mutant.before, after: mutant.after, outcome: results.get(position)!.outcome };
@@ -1037,7 +1056,7 @@ const mutate = (pins: readonly ToolPin[]): BackendTool => ({
         const report: MutationReport = {
             schema: mutationReportSchemaId, kind, root, files: relativeFiles.map(path => ({ path, sha256: sha256(texts.get(path)!) })), inputs,
             check, seed, available: all.length, generated: reported.length, killed, timed_out: timedOut.length, unviable: unviable.length,
-            partial, planned: order.length, ...stopped === undefined ? {} : { stopped }, cached, jobs: workers,
+            partial, planned: order.length, ...stopped === undefined ? {} : { stopped }, ...shard === undefined ? {} : { shard }, cached, jobs: workers,
             mutants: reported, started, finished: new Date().toISOString(),
         };
         await mkdir(dirname(resolve(out)), { recursive: true });
@@ -1153,12 +1172,12 @@ const differential: BackendTool = {
         const root = resolve(optionValue(args, "--root") ?? process.cwd());
         const manifestPath = resolve(root, target.endsWith(".json") ? target : join(target, "manifest.json"));
         const manifestText = await readFile(manifestPath, "utf8").catch(() => undefined);
-        if (manifestText === undefined) throw new Error(`${manifestPath} can't be read.`);
+        if (manifestText === undefined) throw new Error(`${printedPath(manifestPath)} can't be read.`);
         let manifest: Manifest;
         try {
             manifest = JSON.parse(manifestText) as Manifest;
         } catch (error) {
-            throw new Error(`${manifestPath} isn't JSON: ${(error as Error).message}`);
+            throw new Error(`${printedPath(manifestPath)} isn't JSON: ${(error as Error).message}`);
         }
         const dir = dirname(manifestPath);
         // What the run reads, hashed as it starts, so the gate can tell when the code, the model or the harness changed.
@@ -1176,7 +1195,7 @@ const differential: BackendTool = {
         const model = manifest.run_model ?? manifest.run_extracted;
         const pairwise = isArgv(manifest.generate) && isArgv(manifest.run_original) && isArgv(model);
         if (!pairwise && !isArgv(manifest.replay)) {
-            throw new Error(`${manifestPath} follows neither differential protocol: name \`generate\`, \`run_original\` and \`run_model\` (or \`run_extracted\`) for a pairwise harness, or \`replay\` for a trace-replay one, each an argv array.`);
+            throw new Error(`${printedPath(manifestPath)} follows neither differential protocol: name \`generate\`, \`run_original\` and \`run_model\` (or \`run_extracted\`) for a pairwise harness, or \`replay\` for a trace-replay one, each an argv array.`);
         }
         const cases = Number(optionValue(args, "--cases") ?? (pairwise ? specQualityThresholds.differentialCases : specQualityThresholds.replayCases));
         const env = { ...process.env, PDD_SEED: seed, PDD_CASES: String(cases) };
@@ -1190,7 +1209,7 @@ const differential: BackendTool = {
         const run = async (argv: readonly string[], input: string, name: string) => {
             const result = await runProcess(argv, { cwd: dir, timeoutMs: limit, signal, env, input });
             if (result.timed_out) errors.push(`${name} timed out after ${(limit ?? 0) / 1000} s`);
-            else if (result.exit_code !== 0) errors.push(`${name} exited ${result.exit_code ?? "by signal"}: ${tail(result.stderr.trim() || result.stdout.trim(), 300)}`);
+            else if (result.exit_code !== 0) errors.push(`${name} exited ${result.exit_code ?? "by signal"}: ${printedTail(tail(result.stderr.trim() || result.stdout.trim(), 300))}`);
             return result;
         };
         if (pairwise) {
@@ -1350,13 +1369,13 @@ const gate = (relation: ArtifactRelation["kind"]): BackendGate => ({
         let claims: { id: string; reason: string }[] = [];
         if (claimsPath !== undefined) {
             const value = await readFile(resolve(root, claimsPath), "utf8").then(text => JSON.parse(text) as unknown, () => undefined);
-            if (!Array.isArray(value) || !value.every(entry => typeof entry?.id === "string" && typeof entry?.reason === "string")) return refuse(`${claimsPath} isn't a JSON list of {"id", "reason"}.`);
+            if (!Array.isArray(value) || !value.every(entry => typeof entry?.id === "string" && typeof entry?.reason === "string")) return refuse(`${printedPath(claimsPath)} isn't a JSON list of {"id", "reason"}.`);
             claims = value as { id: string; reason: string }[];
         }
         const reviews: EquivalenceReview[] = [];
         for (const path of optionValues(args, "--review")) {
             const value = await readFile(resolve(root, path), "utf8").then(text => JSON.parse(text) as unknown, () => undefined);
-            if (!Check(equivalenceReviewSchema, value)) return refuse(`${path} isn't an equivalence review: {"decisions": [{"key", "decision", "input", "reason", "evidence"}]}.`);
+            if (!Check(equivalenceReviewSchema, value)) return refuse(`${printedPath(path)} isn't an equivalence review: {"decisions": [{"key", "decision", "input", "reason", "evidence"}]}.`);
             reviews.push(value);
         }
         const coverageNote = optionValue(args, "--coverage-note") ?? "";

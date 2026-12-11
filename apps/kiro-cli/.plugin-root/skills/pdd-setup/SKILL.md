@@ -20,7 +20,11 @@ spec written before that is a guess someone has to undo; and it wires no CI work
 
 Do setup inline and without asking: a request that needs formal verification already authorizes
 installing what the backend needs. Never use `sudo` or a system package manager; when something needs
-one, report the exact command for the user to run as a blocker. Preserve the host's working toolchain,
+one, report the exact command for the user to run as a blocker. Some install commands that
+`knowledge` prints use one themselves, and say so before they do: on macOS, the `pulse-csharp`
+install that builds F\* from source first installs the Homebrew packages that the build needs and
+that are missing. When there is no Homebrew, it stops and prints the commands to run. Report those
+commands as a blocker. Preserve the host's working toolchain,
 existing behavior and unrelated changes. Don't commit, publish, launch, deploy or touch production
 unless asked. Setup is complete only when the backend's real check command exits 0 on real code;
 tests, `--version` and a successful binding build don't count.
@@ -34,6 +38,11 @@ layout, and what its CI installs and runs. Load those skills, run the ready chec
 run the install commands in order and the ready check again. Use the versions pdd-kit installs, never
 ones from a guide or memory.
 
+Record setup for the person (`pdd-kit-manual`, Show the person where the run is): before the installs,
+`pdd-kit tool progress record --setup <backend> setup.install`; while you connect the code in steps 2 and 3,
+`setup.connect`. Run the ready check as `pdd-kit tool <backend> ready`, which records its result, and once it
+passes, record `setup.ready`.
+
 | Backend | Checks | Where the proof lives | How the host uses the verified code |
 | --- | --- | --- | --- |
 | `verus` | Rust, in place | On the functions in the crate, the crate's spec module, a `// TRUSTED:` comment above each assumption, and SPOTs in the crate's own tests | The host builds its own crate; plain `cargo build` erases the ghost code ([references/verus.md](references/verus.md)) |
@@ -45,7 +54,12 @@ ones from a guide or memory.
 ### Load PDD Kit's environment
 
 `pdd-kit tool env` prints the shell lines that put the Verus pdd-kit installed first on `PATH`, name its Z3 in
-`VERUS_Z3_PATH`, and put the `pdd-kit` command on `PATH`. When your agent's PDD Kit integration loads them as a
+`VERUS_Z3_PATH`, put the `lsc` pdd-kit installed for LemmaScript on `PATH`, and put the `pdd-kit` command on `PATH`.
+The `lsc` they put there is PDD Kit's, which runs the lsc in pdd-kit's tools folder. They put it there only when that
+install is the pinned one and the tools folder is outside the project, named by an absolute `PDD_KIT_TOOLS_HOME` if that is
+set. When it isn't, they say why on standard error. Installing it again with the lines that
+`pdd-kit tool lemmascript knowledge` prints puts a broken install right. When `lsc` stops with "PDD Kit runs no lsc here",
+load the lines again. When your agent's PDD Kit integration loads them as a
 session starts, every shell already has them. Otherwise, load them in the shell before a backend command, the
 ready check included.
 

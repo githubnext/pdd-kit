@@ -55,7 +55,7 @@ export function lineEndingsAside(text: string): string {
 
 /** Whether `file` is in the folder and holds what the command writes, line endings aside. */
 //@ pure
-function holdsWritten(file: CommittedFile): boolean {
+export function holdsWritten(file: CommittedFile): boolean {
   return file.found && crlfAsLf(file.text, 0) === file.written;
 }
 
@@ -75,6 +75,7 @@ export function gateStanding(gateFound: boolean, serves: boolean, retired: boole
   //@ ensures \result.state === "missing" && gateFound ==> ((files.length === 0 && \result.missing === 0) || (\result.missing < files.length && !files[\result.missing].found && forall(j: nat, j < \result.missing ==> holdsWritten(files[j]))))
   //@ ensures \result.state !== "missing" || gateFound || \result.missing === 0
   //@ ensures \result.state === "missing" || \result.missing === 0
+  //@ ensures \result.missing >= 0
   //@ type k nat
   if (!gateFound) return { state: "missing", missing: 0 };
   if (!serves) return { state: "unserved", missing: 0 };
@@ -155,7 +156,7 @@ function clearBefore(t: string, n: number, p: number): boolean {
     if (!isTrimmed(charOf(t, a - 1))) break;
     a = a - 1;
   }
-  return a === n || charOf(t, a - 1) === ",";
+  return a <= n || charOf(t, a - 1) === ",";
 }
 
 /** Whether only characters trim takes off, on the same line, sit between index `q` and the next comma or the line's end. */
@@ -238,7 +239,7 @@ function isLineBreak(c: string): boolean {
 
 /** Where the first `i` characters of `t` end once trim takes characters off their end: `t.slice(0, i).trimEnd()` ends there. */
 //@ pure
-function trimmedEndOf(t: string, i: number): number {
+export function trimmedEndOf(t: string, i: number): number {
   //@ type i nat
   //@ decreases i
   if (i === 0) return 0;
@@ -248,7 +249,7 @@ function trimmedEndOf(t: string, i: number): number {
 
 /** Where the line of `t` that ends at index `i` starts: just after the last LF before `i`, or at 0. */
 //@ pure
-function lineStartOf(t: string, i: number): number {
+export function lineStartOf(t: string, i: number): number {
   //@ type i nat
   //@ decreases i
   if (i === 0) return 0;

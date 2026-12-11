@@ -18,6 +18,12 @@ import { csharpProjectFiles, releaseBuild } from "../src/backends/pulse-csharp/t
 const skipOnWindows = process.platform === "win32" ? "the stand-in dotnet is a shell script" : false;
 
 /**
+ * palcsInstall's lines with macOS's Homebrew step (macos_build_tools) left out: a test of the rest stands in for make,
+ * and runs on a Mac too, whose PATH there names no brew.
+ */
+const palcsInstallLines = () => palcsInstall.argv[2]!.split("\n").map(line => (line.includes("macos_build_tools ;;") ? ":" : line));
+
+/**
  * A folder holding a stand-in `dotnet` whose `--version` prints FAKE_SDK, or fails with FAKE_SDK unset, and writes the
  * global.json it found in its folder to `<folder>/seen`; and a folder of its own to run from.
  */
@@ -54,7 +60,8 @@ test("dotnetSdk takes PATH's dotnet only when it runs exactly the pinned SDK und
 
 test("dotnetSdk refuses another SDK, or a dotnet that can't run the pinned one, and says how to install it", { skip: skipOnWindows }, async t => {
   const { bin } = await standIn(t);
-  await assert.rejects(dotnetSdk({ ...process.env, PATH: `${bin}/../bin`, FAKE_SDK: "10.0.300" }), /\.NET SDK 10\.0\.405 exactly.*runs SDK 10\.0\.300.*pdd-setup does: it unpacks Microsoft's archive of that SDK/);
+  // The hint names the folder as the shell word pdd-setup installs into, never quoted again.
+  await assert.rejects(dotnetSdk({ ...process.env, PATH: `${bin}/../bin`, FAKE_SDK: "10.0.300" }), /\.NET SDK 10\.0\.405 exactly.*runs SDK 10\.0\.300.*pdd-setup does: it unpacks Microsoft's archive of that SDK, .* into "\$\{PDD_KIT_TOOLS_HOME:-\$HOME\/\.pdd-kit\/tools\}\/dotnet-sdk\/10\.0\.405", the folder/);
   await assert.rejects(dotnetSdk({ ...process.env, PATH: `${bin}/./`, FAKE_SDK: "" }), /\.NET SDK 10\.0\.405 exactly.*can't run it: A compatible \.NET SDK was not found\./);
 });
 
@@ -105,7 +112,7 @@ test("palcs's build runs PATH's absolute dotnet in the checkout itself, whatever
   }
   // palcsInstall's own lines, with what needs the network or opam stood in for: git and make do nothing, and opam's
   // environment puts the checkout first on PATH, as a relative folder.
-  const script = palcsInstall.argv[2]!.split("\n").map(line =>
+  const script = palcsInstallLines().map(line =>
     /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^\[ "\$\{z3_sum|^git_own/.test(line) ? ":"
       : line.startsWith('eval "$(opam env') ? `PATH="${checkout}:$PATH"`
         : line.replace('"$dotnet" build Pal.slnx', '"$dotnet" --version > "$OLDPWD/../ran-in"; pwd >> "$OLDPWD/../ran-in"')).join("\n");
@@ -167,7 +174,7 @@ async function sdkStandIn(program: string, listed: string, log: string) {
   await mkdir(join(program, ".."), { recursive: true });
   await writeFile(program, [
     "#!/bin/sh",
-    `printf '%s|%s|%s|%s|%s\\n' "$*" "$(pwd)" "\${DOTNET_ROOT:-}" "\${DOTNET_CLI_TELEMETRY_OPTOUT:-}" "\${DOTNET_SKIP_FIRST_TIME_EXPERIENCE:-}" >> "${log}"`,
+    `printf '%s|%s|%s|%s|%s|%s|%s\\n' "$*" "$(pwd)" "\${DOTNET_ROOT:-}" "\${DOTNET_CLI_TELEMETRY_OPTOUT:-}" "\${DOTNET_SKIP_FIRST_TIME_EXPERIENCE:-}" "\${DOTNET_CLI_HOME:-}" "\${DOTNET_NOLOGO:-}" >> "${log}"`,
     `[ "$1" = --list-sdks ] && { echo "${listed} [${join(program, "..", "sdk")}]"; exit 0; }`,
     `[ "$1" = --version ] && { echo "${listed}"; exit 0; }`,
     "exit 0",
@@ -180,7 +187,6 @@ test("pdd-setup installs the pinned SDK into its own folder in pdd-kit's tools f
   const script = dotnetInstall.argv[2]!;
   assert.match(script, /^sdk="\$tools\/dotnet-sdk\/10\.0\.405"$/m);
   assert.match(script, /^system_run tar -xzf "\$archive" -C "\$staging" \|\| /m);
-  assert.ok(script.indexOf("pinned_sdk && exit 0") < script.indexOf("command dotnet --list-sdks"), "the pinned folder is asked first");
 });
 
 /** A .tar.gz at `archive` of the files in `folder`, as Microsoft's archive of the SDK holds the SDK. */
@@ -227,6 +233,25 @@ test("setup unpacks Microsoft's archive of the SDK only when its SHA-256 is the 
   const pinned = spawnSync(argv[0]!, argv.slice(1), { cwd: root, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: tools }, encoding: "utf8" });
   assert.equal(pinned.status, 0, pinned.stderr);
   assert.ok(existsSync(join(tools, "dotnet-sdk", "10.0.405", "unpacked")));
+});
+
+test("setup installs the pinned SDK into the tools folder even where the system's dotnet has it, since palcs runs only on the tools folder's", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-dotnet-system-sdk-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const log = join(root, "log");
+  const bin = await systemDotnet(root, log);
+  const content = join(root, "content");
+  await mkdir(content);
+  await writeFile(join(content, "unpacked"), "");
+  const served = join(root, "served.tar.gz");
+  tarGz(content, served);
+  await serveFromCurl(bin, served);
+  const tools = join(root, "tools");
+  const argv = await installServing(served);
+  const ran = spawnSync(argv[0]!, argv.slice(1), { cwd: root, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: tools }, encoding: "utf8" });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.ok(existsSync(join(tools, "dotnet-sdk", "10.0.405", "unpacked")), "the archive was unpacked into the tools folder");
+  assert.equal(existsSync(log) ? (await readFile(log, "utf8")).trim() : "", "", "the system's dotnet wasn't asked");
 });
 
 test("an unpacking that fails leaves nothing in the pinned folder and the next setup unpacks the archive whole; a folder an earlier install left unfinished is installed again", { skip: skipOnWindows }, async t => {
@@ -287,7 +312,7 @@ test("make tools gets Z3 only as pdd-kit pins it: a Z3 file whose SHA-256 isn't 
   await writeFile(join(bin, "make"), `#!/bin/sh\ncd "${root}" && rm -f fetched\nif curl -fsSL --retry 5 --retry-delay 2 --retry-all-errors "$FETCH" -o fetched; then echo "got $(cat fetched)" >> "${log}"; else echo refused >> "${log}"; fi\n[ ! -e fetched ] || echo kept >> "${log}"\n`);
   for (const program of ["curl", "make"]) await chmod(join(bin, program), 0o755);
   // palcsInstall's lines up to make tools, with git and opam's environment stood in for.
-  const lines = palcsInstall.argv[2]!.split("\n");
+  const lines = palcsInstallLines();
   const upToMake = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 1)
     .map(line => /^git |^\[ -d "\$d\/\.git" \]|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   const pinned = palcsFStar.z3Downloads[0]!;
@@ -340,7 +365,7 @@ test("with a system dotnet that lacks the pinned SDK, setup installs it into the
   const project = join(root, "project");
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
-  const script = palcsInstall.argv[2]!.split("\n").map(line =>
+  const script = palcsInstallLines().map(line =>
     /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^\[ "\$\{z3_sum|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   await writeFile(log, "");
   const { spawnSync } = await import("node:child_process");
@@ -348,13 +373,14 @@ test("with a system dotnet that lacks the pinned SDK, setup installs it into the
   assert.equal(built.status, 0, built.stderr);
   const runs = (await readFile(log, "utf8")).trim().split("\n");
   const home = join(tools, "dotnet-sdk", "10.0.405");
-  assert.deepEqual(runs.filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|${home}|1|1`], runs.join("\n"));
+  // Its CLI keeps its own state (first-run setup, NuGet's packages) in a folder inside that one, whatever HOME is.
+  assert.deepEqual(runs.filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|${home}|1|1|${home}/cli-home|1`], runs.join("\n"));
   assert.ok(!runs.some(line => line.startsWith("build ") && !line.includes(home)), "the system's dotnet builds nothing");
 
   // pdd-kit's own projects take the same dotnet, with the same environment.
   assert.equal(dotnetSdkHome(env), home);
   assert.equal(await dotnetSdk(env), pinned);
-  assert.deepEqual(dotnetEnv(pinned, env), { DOTNET_ROOT: home, DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" });
+  assert.deepEqual(dotnetEnv(pinned, env), { DOTNET_ROOT: home, DOTNET_CLI_HOME: join(home, "cli-home"), DOTNET_NOLOGO: "1", DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" });
   assert.deepEqual(dotnetEnv(join(bin, "dotnet"), env), {}, "a dotnet from PATH runs with the environment as it is");
   assert.ok((await readFile(log, "utf8")).includes(`--version|`), "dotnetSdk checked the pinned folder's dotnet under pdd-kit's global.json");
 });
@@ -371,13 +397,13 @@ test("a tools folder whose dotnet lacks the pinned SDK is passed over for PATH's
   const project = join(root, "project");
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
-  const script = palcsInstall.argv[2]!.split("\n").map(line =>
+  const script = palcsInstallLines().map(line =>
     /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^\[ "\$\{z3_sum|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   await writeFile(log, "");
   const { spawnSync } = await import("node:child_process");
   const built = spawnSync(posixSh, ["-c", script], { cwd: project, env, encoding: "utf8" });
   assert.equal(built.status, 0, built.stderr);
-  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n").filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|||`]);
+  assert.deepEqual((await readFile(log, "utf8")).trim().split("\n").filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|||||`]);
 });
 
 /** What `script`'s `sdk` comes to under `env`, run from `cwd`. */
@@ -446,7 +472,7 @@ test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK o
   const project = join(root, "project");
   const checkout = join(project, ".pdd-kit", "vendor", "pal-csharp");
   await mkdir(join(checkout, ".git"), { recursive: true });
-  const build = palcsInstall.argv[2]!.split("\n").map(line =>
+  const build = palcsInstallLines().map(line =>
     /^git |^\[ -d "\$d\/\.git" \]|make -C "\$d"|^fstar_built \|\||^\[ "\$\{z3_sum|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line).join("\n");
   for (const [what, body] of [
     ["exits 1 after listing it", `echo "10.0.405 [${home}/sdk]"; exit 1`],
@@ -463,14 +489,14 @@ test("a tools folder's dotnet whose --list-sdks fails, or lists the pinned SDK o
     await writeFile(log, "");
     const built = spawnSync(posixSh, ["-c", build], { cwd: project, env, encoding: "utf8" });
     assert.equal(built.status, 0, `${what}: ${built.stderr}`);
-    assert.deepEqual((await readFile(log, "utf8")).trim().split("\n").filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|||`], `${what}: palcs builds with PATH's dotnet`);
+    assert.deepEqual((await readFile(log, "utf8")).trim().split("\n").filter(line => line.startsWith("build ")), [`build Pal.slnx|${checkout}|||||`], `${what}: palcs builds with PATH's dotnet`);
     await assert.rejects(dotnetSdk(env), new RegExp(`${join(root, "bin", "dotnet").replaceAll("/", "\\/")}, under a global\\.json that pins it, runs SDK 10\\.0\\.404`), what);
   }
 });
 
 /**
- * A pal-csharp checkout whose palcs launcher, and the palcs.dll the tools folder's dotnet runs, each log how they ran and
- * write an empty diagnostics.json into the folder after -o.
+ * A pal-csharp checkout whose palcs launcher, and the palcs.dll the tools folder's dotnet runs, each log how they ran
+ * (the dotnet with the DOTNET_ROOT it got) and write an empty diagnostics.json into the folder after -o.
  */
 async function palcsStandIns(root: string) {
   const checkout = join(root, "checkout");
@@ -486,7 +512,7 @@ async function palcsStandIns(root: string) {
   await writeFile(join(home, "dotnet"), [
     "#!/bin/sh",
     `[ "$1" = --list-sdks ] && { echo "10.0.405 [${home}/sdk]"; exit 0; }`,
-    `echo "muxer $*" >> "${log}"`,
+    `echo "muxer $* root=\${DOTNET_ROOT:-} cli=\${DOTNET_CLI_HOME:-} nologo=\${DOTNET_NOLOGO:-}" >> "${log}"`,
     "shift",
     writeOut,
     "",
@@ -496,25 +522,50 @@ async function palcsStandIns(root: string) {
   return { checkout, log, home };
 }
 
-test("palcs runs as palcs.dll under the tools folder's dotnet when that folder has the pinned SDK, in setup's smoke, check, prove, CI and the report tool; else as its own launcher", { skip: skipOnWindows }, async t => {
+/**
+ * palcs as `palcsLines` defines it, run on A.cs in `root` under `env`, with a stand-in dotnet first on `env`'s PATH that
+ * has the pinned SDK and logs any run, as a system's own .NET would: its exit status, what it printed on stderr, and the
+ * log of what ran.
+ */
+async function shellPalcs(root: string, checkout: string, log: string, env: NodeJS.ProcessEnv) {
+  const { palcsLines } = await import("../src/backends/pulse-csharp/setup.ts");
+  await writeFile(log, "");
+  const ran = spawnSync(posixSh, ["-c", [`d="${checkout}"`, ...palcsLines, `palcs -o "${join(root, "out")}" A.cs`].join("\n")], { cwd: root, env, encoding: "utf8" });
+  return { status: ran.status, stderr: ran.stderr, log: (await readFile(log, "utf8")).trim() };
+}
+
+/** A folder holding a stand-in for the system's dotnet, which lists the pinned SDK and logs each run to `log`. */
+async function systemDotnet(root: string, log: string) {
+  const bin = join(root, "system-bin");
+  await mkdir(bin, { recursive: true });
+  await writeFile(join(bin, "dotnet"), `#!/bin/sh\necho "system dotnet $*" >> "${log}"\n[ "$1" = --list-sdks ] && echo "10.0.405 [${bin}/sdk]"\nexit 0\n`);
+  await chmod(join(bin, "dotnet"), 0o755);
+  return bin;
+}
+
+test("palcs runs only as palcs.dll under the tools folder's dotnet, with DOTNET_ROOT on that folder and its CLI's home inside it, in setup's smoke, check, prove, CI and the report tool; without the pinned SDK there it refuses, and runs neither its own launcher nor the system's dotnet", { skip: skipOnWindows }, async t => {
   const root = await realpath(temporary("pdd-kit-palcs-runtime-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { checkout, log, home } = await palcsStandIns(root);
   const dll = join(checkout, "src", "Pal.Tool", "bin", "Debug", "net10.0", "palcs.dll");
   const { palcsLines } = await import("../src/backends/pulse-csharp/setup.ts");
   const { pulseCsharp } = await import("../src/backends/pulse-csharp/index.ts");
-  const shellPalcs = async (env: NodeJS.ProcessEnv) => {
-    await writeFile(log, "");
-    const ran = spawnSync(posixSh, ["-c", [`d="${checkout}"`, ...palcsLines, `palcs -o "${join(root, "out")}" A.cs`].join("\n")], { cwd: root, env, encoding: "utf8" });
-    assert.equal(ran.status, 0, ran.stderr);
-    return (await readFile(log, "utf8")).trim();
-  };
-  const env = { PATH: "/usr/bin:/bin", HOME: root, PDD_KIT_TOOLS_HOME: join(root, "tools") };
-  assert.equal(await shellPalcs(env), `muxer ${dll} -o ${join(root, "out")} A.cs`);
-  assert.equal(await shellPalcs({ ...env, PDD_KIT_TOOLS_HOME: join(root, "no-tools") }), `launcher -o ${join(root, "out")} A.cs`);
-  // A tools folder an install left unfinished, with no mark, isn't taken, whatever its dotnet lists.
+  const env = { PATH: `${await systemDotnet(root, log)}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: join(root, "tools") };
+  const pinned = await shellPalcs(root, checkout, log, env);
+  assert.equal(pinned.status, 0, pinned.stderr);
+  assert.equal(pinned.log, `muxer ${dll} -o ${join(root, "out")} A.cs root=${home} cli=${home}/cli-home nologo=1`);
+  // No SDK in the tools folder, or one an install left unfinished, with no mark, whatever its dotnet lists: palcs
+  // refuses with 127, as a program that can't run, naming the SDK and the folder it runs only from.
+  const refusal = (folder: string) => new RegExp(`^palcs runs only on \\.NET SDK 10\\.0\\.405 in ${folder.replaceAll("/", "\\/")}, and that folder doesn't have it: run pdd-setup, which installs it there$`, "m");
+  const none = await shellPalcs(root, checkout, log, { ...env, PDD_KIT_TOOLS_HOME: join(root, "no-tools") });
+  assert.equal(none.status, 127, none.stderr);
+  assert.match(none.stderr, refusal(join(root, "no-tools", "dotnet-sdk", "10.0.405")));
+  assert.equal(none.log, "", "nothing ran");
   await rm(join(home, sdkInstalledMark));
-  assert.equal(await shellPalcs(env), `launcher -o ${join(root, "out")} A.cs`);
+  const unfinished = await shellPalcs(root, checkout, log, env);
+  assert.equal(unfinished.status, 127, unfinished.stderr);
+  assert.match(unfinished.stderr, refusal(home));
+  assert.equal(unfinished.log, "", "nothing ran");
   // Every script that runs palcs defines it this way, after the checkout is named.
   const check = pulseCsharp.commands.check({ name: "U", language: "csharp", source: "A.cs::f", files: ["A.cs"] }).argv[2]!;
   const ci = pulseCsharp.ci!.steps.find(step => step.run.argv[2]?.includes("pulse-csharp-files"))!.run.argv[2]!;
@@ -523,22 +574,21 @@ test("palcs runs as palcs.dll under the tools folder's dotnet when that folder h
     assert.ok(script.indexOf('d="') < script.indexOf(palcsLines[0]!), "after d names the checkout");
     assert.doesNotMatch(script, /net10\.0\/palcs" -o/, "no script runs the launcher directly");
   }
-  // The report tool's runPalcs takes the same way.
+  // The report tool's runPalcs takes the same way. This session is offline, so where the tools folder has no finished
+  // SDK it installs nothing and stops, naming the SDK.
   const { runPalcs } = await import("../src/backends/pulse-csharp/palcs.ts");
-  const saved = process.env.PDD_KIT_TOOLS_HOME;
-  process.env.PDD_KIT_TOOLS_HOME = join(root, "tools");
-  try {
-    await writeFile(log, "");
-    const unfinished = await runPalcs(checkout, ["A.cs"], join(root, "out2"), root, new AbortController().signal);
-    assert.equal((await readFile(log, "utf8")).trim(), `launcher -o ${join(root, "out2")} A.cs`, unfinished.command);
-    await writeFile(join(home, sdkInstalledMark), "");
-    await writeFile(log, "");
-    const ran = await runPalcs(checkout, ["A.cs"], join(root, "out2"), root, new AbortController().signal);
-    assert.equal(ran.command.split(" ")[0], join(home, "dotnet"), ran.command);
-    assert.equal((await readFile(log, "utf8")).trim(), `muxer ${dll} -o ${join(root, "out2")} A.cs`);
-  } finally {
-    if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME; else process.env.PDD_KIT_TOOLS_HOME = saved;
-  }
+  setVariables(t, { PATH: env.PATH, PDD_KIT_TOOLS_HOME: env.PDD_KIT_TOOLS_HOME });
+  await writeFile(log, "");
+  await assert.rejects(runPalcs(checkout, ["A.cs"], join(root, "out2"), root, new AbortController().signal), {
+    name: "ToolInstallStop", tool: "dotnet-sdk", version: "10.0.405",
+    message: `palcs runs only on .NET SDK 10.0.405 in ${home}, which doesn't have it, and this session is offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing: install it with pdd-setup, or run online.`,
+  });
+  assert.equal((await readFile(log, "utf8")).trim(), "", "nothing ran");
+  await writeFile(join(home, sdkInstalledMark), "");
+  await writeFile(log, "");
+  const ran = await runPalcs(checkout, ["A.cs"], join(root, "out2"), root, new AbortController().signal);
+  assert.equal(ran.command.split(" ")[0], join(home, "dotnet"), ran.command);
+  assert.equal((await readFile(log, "utf8")).trim(), `muxer ${dll} -o ${join(root, "out2")} A.cs root=${home} cli=${home}/cli-home nologo=1`);
 });
 
 test("dotnet --list-sdks is read whole: each SDK's version, and each line that isn't one", async () => {
@@ -548,29 +598,89 @@ test("dotnet --list-sdks is read whole: each SDK's version, and each line that i
   assert.deepEqual(readDotnetSdks(""), { records: [], unread: [] });
 });
 
-test("a tools folder whose --list-sdks holds a line that isn't an SDK runs palcs as its own launcher, in the shell and in runPalcs alike", { skip: skipOnWindows }, async t => {
+test("a tools folder whose --list-sdks holds a line that isn't an SDK doesn't run palcs, in the shell and in runPalcs alike", { skip: skipOnWindows }, async t => {
   const root = await realpath(temporary("pdd-kit-palcs-mixed-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { checkout, log, home } = await palcsStandIns(root);
   // The listing holds the pinned SDK and one line the reader can't read.
   const muxer = (await readFile(join(home, "dotnet"), "utf8")).replace(`echo "10.0.405 [${home}/sdk]";`, `echo "10.0.405 [${home}/sdk]"; echo "A newer SDK is available.";`);
   await writeFile(join(home, "dotnet"), muxer);
-  const { palcsLines } = await import("../src/backends/pulse-csharp/setup.ts");
-  const env = { PATH: "/usr/bin:/bin", HOME: root, PDD_KIT_TOOLS_HOME: join(root, "tools") };
-  await writeFile(log, "");
-  const ran = spawnSync(posixSh, ["-c", [`d="${checkout}"`, ...palcsLines, `palcs -o "${join(root, "out")}" A.cs`].join("\n")], { cwd: root, env, encoding: "utf8" });
-  assert.equal(ran.status, 0, ran.stderr);
-  assert.equal((await readFile(log, "utf8")).trim(), `launcher -o ${join(root, "out")} A.cs`, "the shell");
+  const env = { PATH: `${await systemDotnet(root, log)}:/usr/bin:/bin`, HOME: root, PDD_KIT_TOOLS_HOME: join(root, "tools") };
+  const shell = await shellPalcs(root, checkout, log, env);
+  assert.equal(shell.status, 127, shell.stderr);
+  assert.match(shell.stderr, /^palcs runs only on \.NET SDK 10\.0\.405 in /m);
+  assert.equal(shell.log, "", "the shell runs nothing");
   const { runPalcs } = await import("../src/backends/pulse-csharp/palcs.ts");
-  const saved = process.env.PDD_KIT_TOOLS_HOME;
-  process.env.PDD_KIT_TOOLS_HOME = join(root, "tools");
-  try {
-    await writeFile(log, "");
-    await runPalcs(checkout, ["A.cs"], join(root, "out2"), root, new AbortController().signal);
-    assert.equal((await readFile(log, "utf8")).trim(), `launcher -o ${join(root, "out2")} A.cs`, "runPalcs");
-  } finally {
-    if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME; else process.env.PDD_KIT_TOOLS_HOME = saved;
-  }
+  setVariables(t, { PATH: env.PATH, PDD_KIT_TOOLS_HOME: env.PDD_KIT_TOOLS_HOME });
+  await writeFile(log, "");
+  await assert.rejects(runPalcs(checkout, ["A.cs"], join(root, "out2"), root, new AbortController().signal), { name: "ToolInstallStop", tool: "dotnet-sdk", version: "10.0.405" });
+  assert.equal((await readFile(log, "utf8")).trim(), "", "runPalcs runs nothing");
+});
+
+test("where the tools folder has no pinned SDK, runPalcs installs it there as setup does, and when that fails it stops, naming the SDK, its version and the failure, having run neither palcs's launcher nor the system's dotnet", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-palcs-install-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { checkout, log, home } = await palcsStandIns(root);
+  // An empty folder where the SDK goes, a system dotnet that has the SDK, and a curl that can't reach Microsoft's servers.
+  await rm(home, { recursive: true });
+  await mkdir(home);
+  const bin = await systemDotnet(root, log);
+  await writeFile(join(bin, "curl"), `#!/bin/sh\necho "curl $*" >> "${log}"\necho "curl: (6) Could not resolve host: builds.dotnet.microsoft.com" >&2\nexit 6\n`);
+  await chmod(join(bin, "curl"), 0o755);
+  setVariables(t, { PATH: `${bin}:/usr/bin:/bin`, PDD_KIT_TOOLS_HOME: join(root, "tools"), ATOMIC_OFFLINE: undefined, PI_OFFLINE: undefined });
+  await writeFile(log, "");
+  const { runPalcs } = await import("../src/backends/pulse-csharp/palcs.ts");
+  await assert.rejects(runPalcs(checkout, ["A.cs"], join(root, "out"), root, new AbortController().signal), (error: Error & { tool?: string; version?: string }) => {
+    assert.equal(error.name, "ToolInstallStop");
+    assert.equal(error.tool, "dotnet-sdk");
+    assert.equal(error.version, "10.0.405");
+    assert.match(error.message, new RegExp(`^palcs runs only on \\.NET SDK 10\\.0\\.405 in ${home.replaceAll("/", "\\/")}, which doesn't have it, and installing it there failed: `));
+    assert.match(error.message, /curl: \(6\) Could not resolve host: builds\.dotnet\.microsoft\.com/);
+    assert.match(error.message, /Its install downloads from builds\.dotnet\.microsoft\.com: when a network or sandbox blocks them, allow them/);
+    return true;
+  });
+  const ran = (await readFile(log, "utf8")).trim().split("\n");
+  assert.equal(ran.length, 1, ran.join("\n"));
+  assert.match(ran[0]!, /^curl -fsSL https:\/\/builds\.dotnet\.microsoft\.com\/dotnet\/Sdk\/10\.0\.405\/dotnet-sdk-10\.0\.405-(linux|osx)-(x64|arm64)\.tar\.gz -o /, "setup's own install ran, and only its download");
+  assert.equal(existsSync(join(home, sdkInstalledMark)), false);
+});
+
+test("every run of the pinned SDK's dotnet gets TMPDIR as that folder's real path, since .NET opens it refusing a link, as NuGet's restore does on macOS", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-palcs-tmpdir-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { checkout, log, home } = await palcsStandIns(root);
+  const real = join(root, "tmp-real");
+  const link = join(root, "tmp-link");
+  await mkdir(real);
+  await symlink(real, link);
+  await writeFile(join(home, "dotnet"), `#!/bin/sh\n[ "$1" = --list-sdks ] && { echo "10.0.405 [${home}/sdk]"; exit 0; }\necho "tmp=$TMPDIR" >> "${log}"\n`);
+  const tools = join(root, "tools");
+  assert.equal(dotnetEnv(join(home, "dotnet"), { PDD_KIT_TOOLS_HOME: tools, TMPDIR: link }).TMPDIR, real, "pdd-kit's own runs");
+  assert.equal(dotnetEnv(join(root, "bin", "dotnet"), { PDD_KIT_TOOLS_HOME: tools, TMPDIR: link }).TMPDIR, undefined, "a dotnet from PATH runs with the environment as it is");
+  const shell = await shellPalcs(root, checkout, log, { PATH: "/usr/bin:/bin", HOME: root, PDD_KIT_TOOLS_HOME: tools, TMPDIR: link });
+  assert.equal(shell.status, 0, shell.stderr);
+  assert.equal(shell.log, `tmp=${real}`, "palcs() in setup's smoke, check, prove and CI");
+});
+
+test("runPalcs installs the SDK into the tools folder it then looks in: a relative PDD_KIT_TOOLS_HOME is read from where pdd-kit runs, never from the folder palcs runs in", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-palcs-relative-tools-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { checkout, log } = await palcsStandIns(root);
+  const project = join(root, "project");
+  const bin = join(root, "bin");
+  for (const folder of [project, bin]) await mkdir(folder);
+  // A curl that says which tools folder the install was given, and can't download.
+  await writeFile(join(bin, "curl"), `#!/bin/sh\necho "tools=$PDD_KIT_TOOLS_HOME" >> "${log}"\nexit 6\n`);
+  await chmod(join(bin, "curl"), 0o755);
+  const cwd = process.cwd();
+  process.chdir(root);
+  t.after(() => process.chdir(cwd));
+  setVariables(t, { PATH: `${bin}:/usr/bin:/bin`, PDD_KIT_TOOLS_HOME: "no-tools", ATOMIC_OFFLINE: undefined, PI_OFFLINE: undefined });
+  await writeFile(log, "");
+  const { runPalcs } = await import("../src/backends/pulse-csharp/palcs.ts");
+  const folder = join(root, "no-tools", "dotnet-sdk", "10.0.405");
+  await assert.rejects(runPalcs(checkout, ["A.cs"], join(root, "out"), project, new AbortController().signal), { name: "ToolInstallStop", message: new RegExp(`^palcs runs only on \\.NET SDK 10\\.0\\.405 in ${folder.replaceAll("/", "\\/")}, which doesn't have it, and installing it there failed: `) });
+  assert.equal((await readFile(log, "utf8")).trim(), `tools=${join(root, "no-tools")}`, "the install was given the same tools folder, absolute");
 });
 
 /**
@@ -706,7 +816,7 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   assert.equal(existsSync(join(root, "planted-cat-ran")), false, "the cat in the folder it runs in never ran");
   await rm(join(project, "cat"));
   // palcsInstall's lines up to F*'s build and its check, with pal-csharp's address and pin the local repository's.
-  const lines = palcsInstall.argv[2]!.split("\n");
+  const lines = palcsInstallLines();
   const script = lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 2).join("\n")
     .replaceAll("https://github.com/FStarLang/pal-csharp", origin).replaceAll(palcsPin.version, pin);
   const ran = spawnSync(posixSh, ["-c", script], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", FSTAR_SRC: join(root, "elsewhere"), CDPATH: "." } });
@@ -724,7 +834,7 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
   await symlink(outsideJson, join(project, palcsCheckout, "global.json"));
   await writeFile(join(bin, "dotnet"), `#!/bin/sh\necho "dotnet $*" >> "${log}"\n`);
   await chmod(join(bin, "dotnet"), 0o755);
-  const whole = Object.values(palcsFStar.z3Builds).reduce((script, build) => script.replaceAll(build.z3, z3Digest), palcsInstall.argv[2]!)
+  const whole = Object.values(palcsFStar.z3Builds).reduce((script, build) => script.replaceAll(build.z3, z3Digest), palcsInstallLines().join("\n"))
     .replaceAll("https://github.com/FStarLang/pal-csharp", origin).replaceAll(palcsPin.version, pin);
   const install = () => spawnSync(posixSh, ["-c", whole], { cwd: project, encoding: "utf8", env: { PATH: `${bin}:/usr/bin:/bin`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", PDD_KIT_TOOLS_HOME: join(root, "tools") } });
   const built = install();
@@ -870,4 +980,103 @@ test("with pal-csharp's F* at the pin already in the checkout's folder, as CI re
     await rm(join(fstar, "bin", "fstar.exe"));
     await mkdir(join(fstar, "bin", "fstar.exe"));
   });
+});
+
+// F*'s source build reads `.SHELLSTATUS` (karamel's visitors.mk), which macOS's own make 3.81 never sets, so with it the
+// build stops at "'ocamlfind query' failed, please install OCaml". On macOS, setup builds F* with Homebrew's GNU make
+// and GNU tools first on PATH, as F*'s own macOS build installs them, and installs only the formulae Homebrew lacks.
+test("on macOS, pal-csharp's F* builds with Homebrew's GNU make and tools first on PATH, installing the formulae that are missing", { skip: skipOnWindows }, async t => {
+  const root = await realpath(temporary("pdd-kit-palcs-gnu-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bin = join(root, "bin");
+  const log = join(root, "log");
+  await mkdir(join(root, "project"), { recursive: true });
+  await mkdir(bin);
+  // macOS's own make is first on PATH; each formula's GNU programs are under the prefix brew prints for it.
+  await writeFile(join(bin, "make"), `#!/bin/sh\necho "macOS make $*" >> "${log}"\n`);
+  for (const formula of ["make", "coreutils", "gnu-sed"]) {
+    await mkdir(join(root, "cellar", formula, "libexec", "gnubin"), { recursive: true });
+    await writeFile(join(root, "cellar", formula, "libexec", "gnubin", formula === "make" ? "make" : formula === "gnu-sed" ? "sed" : "date"), `#!/bin/sh\necho "GNU ${formula} $*" >> "${log}"\n`);
+  }
+  for (const formula of ["gnu-getopt", "bash"]) await mkdir(join(root, "cellar", formula, "bin"), { recursive: true });
+  // Homebrew has bash, coreutils and make, and lacks gnu-getopt and gnu-sed. It pours what has a ready-built package
+  // (none in unbottled/) and fails on the rest, which --build-from-source builds.
+  const have = join(root, "have"), unbottled = join(root, "unbottled");
+  await mkdir(have);
+  await mkdir(unbottled);
+  for (const formula of ["bash", "coreutils", "make"]) await writeFile(join(have, formula), "");
+  await writeFile(join(bin, "brew"), [
+    "#!/bin/sh",
+    `case "$1" in`,
+    `  list) [ -e "${have}/$3" ] ;;`,
+    `  install) shift; echo "brew install $* HOMEBREW_NO_AUTO_UPDATE=$HOMEBREW_NO_AUTO_UPDATE" >> "${log}"; source=; if [ "$1" = --build-from-source ]; then source=1; shift; fi; status=0; for formula in "$@"; do if [ -n "$source" ] || [ ! -e "${unbottled}/$formula" ]; then : > "${have}/$formula"; else status=1; fi; done; exit $status ;;`,
+    `  --prefix) echo "${root}/cellar/$2" ;;`,
+    "esac",
+    "",
+  ].join("\n"));
+  for (const program of ["make", "brew"]) await chmod(join(bin, program), 0o755);
+  for (const formula of ["make", "coreutils", "gnu-sed"]) for (const file of await readdir(join(root, "cellar", formula, "libexec", "gnubin"))) await chmod(join(root, "cellar", formula, "libexec", "gnubin", file), 0o755);
+  // palcsInstall's lines up to make tools on a Mac, with git and opam's environment stood in for.
+  const lines = palcsInstall.argv[2]!.split("\n");
+  const upToMake = (system: string) => lines.slice(0, lines.findIndex(line => line.includes('make -C "$d" -W tools/install-fstar.sh tools')) + 1)
+    .map(line => (line === systemLine ? `system=${system}` : /^git |^\[ -d "\$d\/\.git" \]|^git_own|^eval "\$\(opam env/.test(line) ? ":" : line)).join("\n");
+  const run = (script: string, path = `${bin}:/usr/bin:/bin`) => {
+    const ran = spawnSync(posixSh, ["-c", `${script}\necho "sed: $(command -v sed)" >> "${log}"`], { cwd: join(root, "project"), env: { PATH: path, HOME: root }, encoding: "utf8" });
+    return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr, log: existsSync(log) ? readFile(log, "utf8") : Promise.resolve("") };
+  };
+
+  const mac = run(upToMake("Darwin-arm64"));
+  assert.equal(mac.status, 0, mac.stderr);
+  assert.deepEqual((await mac.log).trim().split("\n"), [
+    "brew install gnu-getopt gnu-sed HOMEBREW_NO_AUTO_UPDATE=1",
+    "GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools",
+    `sed: ${root}/cellar/gnu-sed/libexec/gnubin/sed`,
+  ]);
+  assert.match(mac.stdout, /^F\*'s build on macOS needs GNU make 4\.2 or later \(macOS's own make 3\.81 stops it\) and GNU's bash, getopt, coreutils and sed, so setup installs the Homebrew formulae of those that are missing: gnu-getopt gnu-sed$/m, "it says which formulae it installs, and why, first");
+
+  // With every formula there, it installs nothing and says nothing of Homebrew, and F* still builds with GNU make.
+  await rm(log, { force: true });
+  const ready = run(upToMake("Darwin-arm64"));
+  assert.equal(ready.status, 0, ready.stderr);
+  assert.deepEqual((await ready.log).trim().split("\n").slice(0, 1), ["GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
+  assert.doesNotMatch(ready.stdout, /Homebrew/);
+
+  // Where Homebrew has no ready-built package of a formula, as on Intel macOS 26, it builds that one from source.
+  await rm(log, { force: true });
+  for (const formula of ["gnu-getopt", "gnu-sed"]) await rm(join(have, formula));
+  await writeFile(join(unbottled, "gnu-getopt"), "");
+  const intel = run(upToMake("Darwin-x86_64"));
+  assert.equal(intel.status, 0, intel.stderr);
+  assert.deepEqual((await intel.log).trim().split("\n").slice(0, 3), [
+    "brew install gnu-getopt gnu-sed HOMEBREW_NO_AUTO_UPDATE=1",
+    "brew install --build-from-source gnu-getopt HOMEBREW_NO_AUTO_UPDATE=1",
+    "GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools",
+  ]);
+  assert.match(intel.stdout, /^Homebrew has no ready-built package of gnu-getopt for this Mac, so setup builds them from source, which takes some minutes$/m);
+
+  // A prefix brew can't name, or one that isn't an absolute folder that's there, stops the install before F*'s build.
+  const brewScript = await readFile(join(bin, "brew"), "utf8");
+  for (const [prefix, named] of [[`[ "$2" = gnu-getopt ] && exit 1; echo "${root}/cellar/$2"`, ""], [`[ "$2" = gnu-getopt ] && exit 0; echo "${root}/cellar/$2"`, ""], [`echo "cellar/$2"`, "cellar/make"], [`echo /`, "/"]] as const) {
+    await rm(log, { force: true });
+    await writeFile(join(bin, "brew"), brewScript.replace(`echo "${root}/cellar/$2"`, prefix));
+    const broken = run(upToMake("Darwin-arm64"));
+    assert.equal(broken.status, 1, broken.stderr);
+    assert.match(broken.stderr, new RegExp(`no folder (bin|libexec/gnubin) under the prefix brew names for it \\('${named.replaceAll("/", "\\/")}'\\), so pal-csharp was not installed`));
+    assert.ok(!(await broken.log).includes("make -C"), "F*'s build never ran");
+  }
+  await writeFile(join(bin, "brew"), brewScript);
+
+  // On Linux nothing of Homebrew's is asked for, and F* builds with PATH's make.
+  await rm(log, { force: true });
+  const linux = run(upToMake("Linux-x86_64"));
+  assert.equal(linux.status, 0, linux.stderr);
+  assert.deepEqual((await linux.log).trim().split("\n").slice(0, 1), ["macOS make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
+
+  // A Mac with no brew stops before F*'s build, and says what it needs.
+  await rm(log, { force: true });
+  await rm(join(bin, "brew"));
+  const noBrew = run(upToMake("Darwin-x86_64"));
+  assert.equal(noBrew.status, 1);
+  assert.match(noBrew.stderr, /F\*'s build on macOS needs GNU make 4\.2 or later \(macOS's own make 3\.81 stops it\) and GNU's bash, getopt, coreutils and sed, from Homebrew, and there is no brew on PATH, so pal-csharp was not installed\. Install Homebrew \(brew\.sh\), run: brew install bash gnu-getopt coreutils gnu-sed make, then run setup again\./);
+  assert.ok(!(await noBrew.log).includes("make -C"), "F*'s build never ran");
 });

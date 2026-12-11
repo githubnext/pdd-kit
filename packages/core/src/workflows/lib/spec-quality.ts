@@ -8,6 +8,7 @@ import { Check, Errors } from "typebox/value";
 import { leavesFolder } from "../../leaves-folder.ts";
 import { mutantLanguage, mutantOrder, mutantsOf, runMutants, type MutantLanguage } from "./mutants.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
+import { printedPath } from "./printed-path.ts";
 import { pathFrom, shownPath } from "./repository-paths.ts";
 import { claimsTooMany, countProblem, fullRunProblem, gateStatus, mutantsWanted, requiredRuns as requiredRunsOf, scoredMutants, settledStatus, standing, stopReason } from "./score-rules.ts";
 import { isCited, mutationKinds, type EquivalenceReview, type Evidence, type MutationKind } from "./verdicts.ts";
@@ -119,6 +120,8 @@ export const mutationReportSchema = Type.Object({
     planned: count,
     /** Why a partial run stopped: at its first survivor, at the end of its --sample, or when its --budget ran out. */
     stopped: Type.Optional(Type.Union([Type.Literal("survivor"), Type.Literal("sample"), Type.Literal("budget")])),
+    /** The part of a run this one is, when mutate ran with --shard k/n: the mutants at places k, k + n… of the run's seed order. */
+    shard: Type.Optional(Type.Object({ index: Type.Integer({ minimum: 1 }), of: Type.Integer({ minimum: 1 }) })),
     /** Outcomes an iteration run reused from an earlier run of the byte-identical mutant, project, inputs, check and toolchain. */
     cached: count,
     /** How many mutants ran side by side. */
@@ -135,6 +138,58 @@ export const stoppedBecause: Record<NonNullable<MutationReport["stopped"]>, stri
     sample: stopReason("sample"),
     budget: stopReason("budget"),
 };
+
+/**
+ * How many of the parts 1 to `of` aren't in `indices`, and the first few of them, found from the given parts alone, so
+ * a report that claims a huge part count costs no more than the parts it names.
+ */
+function missingParts(indices: readonly number[], of: number): { count: number; first: number[] } {
+    const present = [...new Set(indices.filter(index => index >= 1 && index <= of))].sort((a, b) => a - b);
+    const first: number[] = [];
+    let next = 1;
+    for (const index of [...present, of + 1]) {
+        for (let gap = next; gap < index && first.length < 10; gap++) first.push(gap);
+        next = index + 1;
+    }
+    return { count: of - present.length, first };
+}
+
+/**
+ * What makes a set of `mutate --shard` reports of one kind less than whole runs, one sentence each; empty when every run
+ * they split is complete. Reports are parts of one run when they agree on how many parts there are, the seed, the files
+ * and what the check reads; each such run needs every part from 1 to its count exactly once, each part the size an equal
+ * split of their total gives it, as one --max over the whole run makes. A missing part could hold the only survivors.
+ */
+export function shardedRunProblems(reports: readonly { report: MutationReport; path: string }[]): string[] {
+    const runs = new Map<string, { report: MutationReport; path: string }[]>();
+    for (const each of reports) {
+        const { shard } = each.report;
+        if (shard === undefined) continue;
+        const run = JSON.stringify([shard.of, each.report.seed, each.report.available, each.report.check, each.report.files, each.report.inputs]);
+        runs.set(run, [...runs.get(run) ?? [], each]);
+    }
+    const problems: string[] = [];
+    for (const parts of runs.values()) {
+        const of = parts[0]!.report.shard!.of;
+        const named = parts.map(part => `${printedPath(part.path)} (${part.report.shard!.index}/${of})`).join(", ");
+        const indices = parts.map(part => part.report.shard!.index);
+        const outside = indices.filter(index => index < 1 || index > of);
+        const twice = indices.filter((index, at) => indices.indexOf(index) !== at);
+        const missing = missingParts(indices, of);
+        if (outside.length || twice.length || missing.count) {
+            problems.push(`the reports ${named} are parts of one run split ${of} ways (mutate --shard k/${of}), but ${[
+                missing.count ? `part${missing.count === 1 ? "" : "s"} ${missing.first.join(", ")}${missing.count > missing.first.length ? ` and ${missing.count - missing.first.length} more` : ""} ${missing.count === 1 ? "is" : "are"} missing` : "",
+                twice.length ? `part${twice.length === 1 ? "" : "s"} ${[...new Set(twice)].join(", ")} ${twice.length === 1 ? "is" : "are"} given twice` : "",
+                outside.length ? `part${outside.length === 1 ? "" : "s"} ${outside.join(", ")} ${outside.length === 1 ? "isn't" : "aren't"} between 1 and ${of}` : "",
+            ].filter(Boolean).join(", and ")}: give every part, from 1 to ${of}, once`);
+            continue;
+        }
+        const total = parts.reduce((sum, part) => sum + part.report.planned, 0);
+        const uneven = parts.filter(part => part.report.planned !== Math.floor((total + of - part.report.shard!.index) / of));
+        if (uneven.length) problems.push(`the reports ${named} split runs of different sizes: ${uneven.map(part => `${printedPath(part.path)} chose ${part.report.planned} mutant${part.report.planned === 1 ? "" : "s"}`).join(", ")}, not the even share of ${total}; run every part with the same --max`);
+    }
+    return problems;
+}
 
 /**
  * Why a mutation report isn't a full run the gate can judge, and what to do; undefined when it is one. A full run checked
@@ -336,7 +391,7 @@ const sha256 = (text: string | Buffer) => createHash("sha256").update(text).dige
 const inProject = (cwd: string, path: string) => shownPath(cwd, resolve(cwd, path));
 
 const firstErrors = (schema: TSchema, value: unknown) =>
-    [...Errors(schema, value)].slice(0, 3).map(error => `${error.instancePath || "/"} ${error.message}`).join("; ");
+    [...Errors(schema, value)].slice(0, 3).map(error => `${printedPath(error.instancePath || "/")} ${error.message}`).join("; ");
 
 /** Reads a report of either tool: the kind it is, or why it is neither. A report missing a field, or with a count out of range, is neither. */
 export async function readReport(path: string): Promise<{ mutation: MutationReport } | { differential: DifferentialReport } | { problem: string }> {
@@ -344,22 +399,22 @@ export async function readReport(path: string): Promise<{ mutation: MutationRepo
     try {
         value = JSON.parse(await readFile(path, "utf8"));
     } catch (error) {
-        return { problem: `${path} can't be read: ${(error as Error).message}` };
+        return { problem: `${printedPath(path)} can't be read: ${printedPath((error as Error).message)}` };
     }
     const stamp = typeof value === "object" && value !== null ? (value as { schema?: unknown }).schema : undefined;
-    if (stamp === earlierMutationReport) return { problem: `${path} is a mutation report from an earlier pdd-kit, which counted a mutant the backend's tool refused to read as killed; run mutate again` };
+    if (stamp === earlierMutationReport) return { problem: `${printedPath(path)} is a mutation report from an earlier pdd-kit, which counted a mutant the backend's tool refused to read as killed; run mutate again` };
     if (stamp === mutationReportSchemaId) {
-        if (!Check(mutationReportSchema, value)) return { problem: `${path} isn't a whole mutation report: ${firstErrors(mutationReportSchema, value)}` };
+        if (!Check(mutationReportSchema, value)) return { problem: `${printedPath(path)} isn't a whole mutation report: ${firstErrors(mutationReportSchema, value)}` };
         const files = new Set(value.files.map(file => file.path));
         const strays = [...new Set(value.mutants.filter(mutant => !files.has(mutant.file)).map(mutant => mutant.file))];
-        if (strays.length) return { problem: `${path} lists mutants of ${strays.join(", ")}, which it doesn't hash` };
+        if (strays.length) return { problem: `${printedPath(path)} lists mutants of ${strays.map(printedPath).join(", ")}, which it doesn't hash` };
         return { mutation: value };
     }
     if (stamp === differentialReportSchemaId) {
-        if (!Check(differentialReportSchema, value)) return { problem: `${path} isn't a whole differential report: ${firstErrors(differentialReportSchema, value)}` };
+        if (!Check(differentialReportSchema, value)) return { problem: `${printedPath(path)} isn't a whole differential report: ${firstErrors(differentialReportSchema, value)}` };
         return { differential: value };
     }
-    return { problem: `${path} isn't a report pdd-kit's mutate or differential tool wrote` };
+    return { problem: `${printedPath(path)} isn't a report pdd-kit's mutate or differential tool wrote` };
 }
 
 /**
@@ -395,7 +450,7 @@ async function stale(contained: ContainedFiles, cwd: string, files: readonly { p
             const planned = outside && allowed.planned.has(path);
             const held = outside && !planned && file.held && allowed.scratch !== undefined && !leavesFolder(relative(allowed.scratch, path));
             if (!inside && !planned && !held) {
-                changed.push(`it names ${file.path}, which isn't a path inside the project as the repository writes it, a file the plan names, or a check's input in the scratch folder (--scratch)`);
+                changed.push(`it names ${printedPath(file.path)}, which isn't a path inside the project as the repository writes it, a file the plan names, or a check's input in the scratch folder (--scratch)`);
                 continue;
             }
             if (!once.has(path)) {
@@ -404,9 +459,9 @@ async function stale(contained: ContainedFiles, cwd: string, files: readonly { p
                 once.set(path, folder.then(async bound => await bound.read(path)).catch((error: Error) => error));
             }
             const found = await once.get(path)!;
-            if (found instanceof Error) changed.push(`${file.path} can't be read: ${found.message}`);
-            else if (found === undefined) changed.push(`${file.path} is gone`);
-            else if (sha256(found.text) !== file.sha256) changed.push(`${file.path} changed since the run`);
+            if (found instanceof Error) changed.push(`${printedPath(file.path)} can't be read: ${found.message}`);
+            else if (found === undefined) changed.push(`${printedPath(file.path)} is gone`);
+            else if (sha256(found.text) !== file.sha256) changed.push(`${printedPath(file.path)} changed since the run`);
             else {
                 read.set(file.path, found.text);
                 identities.set(file.path, found.file);
@@ -464,13 +519,22 @@ function mutationObligations(ledger: TrustLedger, source: (file: string) => stri
         files.push({ file, text, language });
     }
     const all = runMutants(files, report.kind);
-    if (report.planned > all.length || (report.planned === 0 && all.length > 0)) {
-        lines.push(ledger.refusal(`${path} says its run chose ${report.planned} mutants, but its files give ${all.length}: a run chooses every site, or --max of them, and never none`));
+    const { shard } = report;
+    if (shard !== undefined && shard.index > shard.of) {
+        lines.push(ledger.refusal(`${path} says it is part ${shard.index} of ${shard.of} of a split run, and a run split ${shard.of} ways has no part ${shard.index}`));
+        return { lines, built: false };
+    }
+    // A part of a split run holds the places k, k + n… of the run's seed order, so its files give it at most this many,
+    // and only a part after the first can hold none: the first part holds the run's first mutant.
+    const capacity = shard === undefined ? all.length : Math.floor((all.length + shard.of - shard.index) / shard.of);
+    if (report.planned > capacity || (report.planned === 0 && all.length > 0 && (shard === undefined || shard.index === 1))) {
+        lines.push(ledger.refusal(`${path} says its run chose ${report.planned} mutants, but its files give ${shard === undefined ? all.length : `${capacity} to part ${shard.index} of ${shard.of}`}: a run chooses every site, or --max of them, and never none`));
         return { lines, built: false };
     }
     for (const { file } of files) ledger.source(source(file));
     const hashes = new Map(report.files.map(file => [file.path, file.sha256]));
-    const chosen = mutantOrder(all, report.seed).slice(0, report.planned).map(index => all[index]!);
+    const order = mutantOrder(all, report.seed);
+    const chosen = (shard === undefined ? order : order.filter((_, place) => place % shard.of === shard.index - 1)).slice(0, report.planned).map(index => all[index]!);
     for (const mutant of chosen) {
         const unknown = ledger.obligation(source(mutant.file), "mutant", ledgerKey(path, `${mutant.file}:${mutant.id}#${hashes.get(mutant.file)!.slice(0, 12)}`), `${mutant.file}:${mutant.line}`);
         if (unknown !== undefined) lines.push(unknown);
@@ -511,7 +575,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
         const named = (path: string) => pathFrom(input.cwd, resolve(input.cwd, path));
         const misnamed = files.filter(file => named(file.path) !== file.path);
         if (misnamed.length) {
-            refuse(`${unit}: the ${what} names ${misnamed.map(file => `${file.path} for ${named(file.path)}`).join(", ")}: a report names each file as pdd-kit's tools write it, so no file counts twice; run it again.`);
+            refuse(`${unit}: the ${what} names ${misnamed.map(file => `${printedPath(file.path)} for ${printedPath(named(file.path))}`).join(", ")}: a report names each file as pdd-kit's tools write it, so no file counts twice; run it again.`);
             return false;
         }
         const own = new Map<string, { sha256: string; report: string }>();
@@ -593,6 +657,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                 refuse(`${unit.name}: no ${kind} mutation run (pdd-kit tool <backend> mutate --kind ${kind}).`);
                 continue;
             }
+            for (const problem of shardedRunProblems(ofKind)) refuse(`${unit.name}: ${kind} mutation: ${problem}.`);
             /**
              * Each distinct mutant by key: survived if any run saw it survive, with the claim made for it; unviable while no
              * run has judged it, since one run's check may read what another's couldn't.
@@ -608,7 +673,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                 const { changed, read, identities: found } = await stale(input.contained, input.cwd, [...report.files.map(({ path, sha256 }) => ({ path, sha256, held: false })), ...report.inputs.map(({ path, sha256 }) => ({ path, sha256, held: true }))], allowed);
                 // A report counts only whole: none of a stale report's files is read again, by any name.
                 if (changed.length) {
-                    refuse(`${unit.name}: the ${kind} mutation report ${path} is stale: ${changed.join("; ")}.`);
+                    refuse(`${unit.name}: the ${kind} mutation report ${printedPath(path)} is stale: ${changed.join("; ")}.`);
                     continue;
                 }
                 // Its files, as the gate read them, must be the revision every earlier report saw, under the one name the gate gives each.
@@ -622,21 +687,21 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                 // After a proof, a code or model run's check is the prove command, which reads the spec and the proofs.
                 const proving = kind === "code" || (kind === "model" && input.phase === "prove");
                 const unnamed = (kind === "spec" ? input.spotFiles ?? [] : proving ? [...input.specFiles, ...input.proofFiles ?? []] : []).filter(file => !named.has(inProject(input.cwd, file)));
-                if (proving && !input.specFiles.length) refuse(`${unit.name}: the ${kind} mutation run ${path} is judged with no spec file named, so the gate can't tell when the spec its check reads changes; name the spec files (--spec).`);
-                else if (kind !== "code" && !report.inputs.length) refuse(`${unit.name}: the ${kind} mutation run ${path} names no --input, so the gate can't tell when what its check reads changes.`);
-                else if (unnamed.length) refuse(`${unit.name}: the ${kind} mutation run ${path} doesn't name ${unnamed.join(", ")} with --input, though its check reads ${unnamed.length === 1 ? "it" : "them"}.`);
+                if (proving && !input.specFiles.length) refuse(`${unit.name}: the ${kind} mutation run ${printedPath(path)} is judged with no spec file named, so the gate can't tell when the spec its check reads changes; name the spec files (--spec).`);
+                else if (kind !== "code" && !report.inputs.length) refuse(`${unit.name}: the ${kind} mutation run ${printedPath(path)} names no --input, so the gate can't tell when what its check reads changes.`);
+                else if (unnamed.length) refuse(`${unit.name}: the ${kind} mutation run ${printedPath(path)} doesn't name ${unnamed.join(", ")} with --input, though its check reads ${unnamed.length === 1 ? "it" : "them"}.`);
                 if (kind === "model") modelInputs.push({ path, read: named });
                 const paths = report.files.map(file => file.path);
                 const specFiles = new Set(input.specFiles.map(file => inProject(input.cwd, file)));
                 const notSpec = paths.filter(file => !specFiles.has(inProject(input.cwd, file)));
                 const spec = paths.filter(file => specFiles.has(inProject(input.cwd, file)));
-                if (input.specFiles.length && kind === "spec" && notSpec.length) refuse(`${unit.name}: the spec mutation run mutated ${notSpec.join(", ")}, which isn't a spec file of the plan.`);
-                if (kind === "model" && spec.length) refuse(`${unit.name}: the model mutation run mutated the spec file ${spec.join(", ")}; a model run mutates the model.`);
+                if (input.specFiles.length && kind === "spec" && notSpec.length) refuse(`${unit.name}: the spec mutation run mutated ${notSpec.map(printedPath).join(", ")}, which isn't a spec file of the plan.`);
+                if (kind === "model" && spec.length) refuse(`${unit.name}: the model mutation run mutated the spec file ${spec.map(printedPath).join(", ")}; a model run mutates the model.`);
                 const notSurvived = report.mutants.filter(mutant => mutant.outcome === "killed" || mutant.outcome === "timeout").length;
                 const timedOut = report.mutants.filter(mutant => mutant.outcome === "timeout").length;
                 const unviable = report.mutants.filter(mutant => mutant.outcome === "unviable").length;
                 if (report.mutants.length !== report.generated || notSurvived !== report.killed || timedOut !== report.timed_out || unviable !== report.unviable) {
-                    refuse(`${unit.name}: ${path} doesn't add up: it lists ${report.mutants.length} mutants, ${notSurvived} killed, ${timedOut} timed out and ${unviable} unviable, against ${report.generated} generated, ${report.killed} killed, ${report.timed_out} timed out and ${report.unviable} unviable.`);
+                    refuse(`${unit.name}: ${printedPath(path)} doesn't add up: it lists ${report.mutants.length} mutants, ${notSurvived} killed, ${timedOut} timed out and ${unviable} unviable, against ${report.generated} generated, ${report.killed} killed, ${report.timed_out} timed out and ${report.unviable} unviable.`);
                 }
                 const hashes = new Map(report.files.map(file => [file.path, file.sha256]));
                 for (const file of report.files) files.set(file.path, file.sha256);
@@ -664,13 +729,13 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                 const text = texts.get(path)!;
                 const sites = sitesOf(path, kind, text);
                 if (sites === undefined) {
-                    refuse(`${unit.name}: ${path} has no mutation operators in pdd-kit for its language.`);
+                    refuse(`${unit.name}: ${printedPath(path)} has no mutation operators in pdd-kit for its language.`);
                     continue;
                 }
                 available += sites.size;
                 if (sha256(text) !== hash) continue;
                 const unknown = [...mutants.values()].filter(entry => entry.mutant.file === path && !sites.has(entry.mutant.id)).map(entry => entry.mutant.id);
-                if (unknown.length) refuse(`${unit.name}: the ${kind} mutation reports list ${unknown.slice(0, 3).join(", ")}${unknown.length > 3 ? ` and ${unknown.length - 3} more` : ""}, which pdd-kit's mutate doesn't make of ${path}.`);
+                if (unknown.length) refuse(`${unit.name}: the ${kind} mutation reports list ${unknown.slice(0, 3).join(", ")}${unknown.length > 3 ? ` and ${unknown.length - 3} more` : ""}, which pdd-kit's mutate doesn't make of ${printedPath(path)}.`);
             }
             const entries = [...mutants.entries()];
             const judged = entries.filter(([, entry]) => !entry.unviable);
@@ -733,7 +798,7 @@ export async function judgeSpecQuality(input: JudgeInput): Promise<SpecQualityJu
                 const harness = [report.manifest, ...report.files].map(file => inProject(input.cwd, file.path));
                 for (const model of modelInputs) {
                     const unnamed = harness.filter(file => !model.read.has(file));
-                    if (unnamed.length) refuse(`${unit.name}: the model mutation run ${model.path} doesn't name ${unnamed.join(", ")} with --input, though its check, the differential harness, reads ${unnamed.length === 1 ? "it" : "them"}.`);
+                    if (unnamed.length) refuse(`${unit.name}: the model mutation run ${printedPath(model.path)} doesn't name ${unnamed.join(", ")} with --input, though its check, the differential harness, reads ${unnamed.length === 1 ? "it" : "them"}.`);
                 }
             }
         }

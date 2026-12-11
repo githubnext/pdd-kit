@@ -7,7 +7,7 @@ import { unitSource } from "../layout.ts";
 import { isBuiltCheckout, pinnedCheckout, requireBuild, toolsHome, type PinnedTool } from "../install.ts";
 import { filesOnDisk } from "../planned.ts";
 import type { Command, ProjectLayout, ProofBackend, Support, Unit } from "../types.ts";
-import { csharpFiles, palcsHome, palcsLine, runPalcs } from "./palcs.ts";
+import { csharpFiles, palcsDotnet, palcsHome, palcsLine, runPalcs } from "./palcs.ts";
 import { dotnetInstall, ocamlInstall, palcsFStar, palcsInstall, palcsLines, palcsPaths, palcsPin, palcsCheckout, palcsSdkPin, palcsSmoke, pins } from "./setup.ts";
 import { lemmaConditionalAwk } from "./markers.ts";
 import { pulseCsharpTerms } from "./terms.ts";
@@ -17,10 +17,11 @@ import { specQualityTools } from "../spec-quality-tools.ts";
 import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
 import { csharpProjectFiles, palcsIrFile } from "./trust.ts";
-import { dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
+import { dotnetProgram, dotnetSdk, dotnetSdkHome, projectSdk } from "./dotnet.ts";
 import { pulseCsharpSources } from "./sources.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { leavesFolder, realPathWithin } from "../../leaves-folder.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 export const pulseCsharpLayout = {
     root: "<project>",
@@ -121,24 +122,24 @@ async function projectSources(unit: Unit, project: string, signal: AbortSignal):
         if (projects.length || real === root) break;
         folder = dirname(folder);
     }
-    if (!projects.length) throw new Error(`no .csproj in the project holds ${files[0]}, so palcs has no C# file to translate it with: its project's files.`);
+    if (!projects.length) throw new Error(`no .csproj in the project holds ${printedPath(files[0]!)}, so palcs has no C# file to translate it with: its project's files.`);
     const dotnet = dotnetProgram();
     await dotnetSdk();
     const mutated = await Promise.all(files.map(file => realpath(resolve(project, file)).catch(() => resolve(project, file))));
     const matches: { csproj: string; compiled: string[] }[] = [];
     for (const csproj of projects) {
         const inside = await realPathWithin(root, csproj);
-        if (inside === undefined) throw new Error(`${pathFrom(root, csproj)} leads out of the project, so its compilation isn't the project's.`);
+        if (inside === undefined) throw new Error(`${printedPath(pathFrom(root, csproj))} leads out of the project, so its compilation isn't the project's.`);
         const path = join(root, inside);
         const listed = await csharpProjectFiles(path, dirname(path));
         if (typeof listed === "string") throw new Error(listed);
         const compiled = await Promise.all(listed.map(file => realpath(file)));
-        if (compiled.some(file => !within(file))) throw new Error(`${relative(root, csproj)} compiles a file outside the project, which mutate never copies.`);
+        if (compiled.some(file => !within(file))) throw new Error(`${printedPath(relative(root, csproj))} compiles a file outside the project, which mutate never copies.`);
         if (compiled.length && mutated.every(file => compiled.includes(file))) matches.push({ csproj: path, compiled });
     }
-    if (matches.length > 1) throw new Error(`more than one .csproj beside ${relative(root, projects[0]!)} compiles ${files.join(", ")} with pal-csharp's annotations, so which compilation palcs translates is unclear.`);
+    if (matches.length > 1) throw new Error(`more than one .csproj beside ${printedPath(relative(root, projects[0]!))} compiles ${files.map(printedPath).join(", ")} with pal-csharp's annotations, so which compilation palcs translates is unclear.`);
     const match = matches[0];
-    if (match === undefined) throw new Error(`no .csproj above ${files[0]} that references pal-csharp's annotations compiles ${files.join(", ")}, so palcs has no C# file to translate it with.`);
+    if (match === undefined) throw new Error(`no .csproj above ${printedPath(files[0]!)} that references pal-csharp's annotations compiles ${files.map(printedPath).join(", ")}, so palcs has no C# file to translate it with.`);
     const version = await projectSdk(dotnet, dirname(match.csproj));
     const name = relative(root, match.csproj).split(sep).join("/");
     // The project's whole compilation, as the CI step translates it: its SPOTs, the files holding pdd_spot, included.
@@ -152,7 +153,8 @@ async function projectSources(unit: Unit, project: string, signal: AbortSignal):
 export const palcsTool: PinnedTool = {
     tool: "pal-csharp",
     version: palcsPin.version,
-    installed: async dir => isBuiltCheckout(dir, palcsPin.version, palcsPaths(dir).palcs),
+    // palcs runs as palcs.dll under the pinned SDK's dotnet (see palcsDotnet), so that is what a build must leave.
+    installed: async dir => isBuiltCheckout(dir, palcsPin.version, palcsPaths(dir).palcsDll, false),
     install: () => {
         // pal-csharp's F* checks with its Z3: where that Z3 has no build, it stops before it downloads anything.
         requireBuild({ tool: "pal-csharp", version: palcsPin.version }, `pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds));
@@ -161,7 +163,9 @@ export const palcsTool: PinnedTool = {
     // The commands run in the install's own folder: the tools folder they install the pinned SDK in is the one pdd-kit
     // reads, made absolute from where pdd-kit runs.
     env: dir => ({ PDD_KIT_PALCS_HOME: dir, PDD_KIT_TOOLS_HOME: resolve(toolsHome()) }),
-    hosts: ["github.com", "dot.net", "builds.dotnet.microsoft.com", "api.nuget.org", "opam.ocaml.org"],
+    // On macOS, Homebrew's formulae API and its bottles (ghcr.io, which redirects to pkg-containers.githubusercontent.com)
+    // too: F*'s build installs GNU make and tools there (macosBuildFormulae), and opam the libraries' system packages.
+    hosts: ["github.com", "dot.net", "builds.dotnet.microsoft.com", "api.nuget.org", "opam.ocaml.org", "formulae.brew.sh", "ghcr.io", "pkg-containers.githubusercontent.com"],
     relocatable: false,
 };
 
@@ -184,7 +188,7 @@ async function supports(unit: Unit, signal: AbortSignal, project?: string): Prom
     const inPlace: Support = { ok: true, relation: { kind: "in-place", erasure: { argv: ["dotnet", "build", "-c", "Release"], cwd: relative(cwd, dirname(all[0]!)) || "." } } };
     const { existing: files } = await filesOnDisk(all, cwd);
     if (!files.length) return inPlace;
-    const palcsHome_ = await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcs, signal);
+    const palcsHome_ = await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcsDll, signal, false);
     const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-palcs-supports-"));
     try {
         const translation = await runPalcs(palcsHome_, files, join(scratch, "out"), cwd, signal);
@@ -203,7 +207,8 @@ export const pulseCsharp = {
     title: "Pulse through pal-csharp, verifying the C# in place",
     languages: ["csharp"],
     supports,
-    ensureTool: async (cwd, signal) => { await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcs, signal); },
+    // The check and prove commands run palcs only on the tools folder's SDK, so it is installed there too.
+    ensureTool: async (cwd, signal) => { await pinnedCheckout(palcsHome(cwd), "PDD_KIT_PALCS_HOME", palcsTool, home => palcsPaths(home).palcsDll, signal, false); await palcsDotnet(cwd, signal); },
     setup: { pins, layout: pulseCsharpLayout, install: [dotnetInstall, ocamlInstall, palcsInstall], ready: palcsSmoke },
     translators: [{
         id: "palcs",
@@ -213,7 +218,7 @@ export const pulseCsharp = {
         direction: "to-formal",
         preference: "preferred",
         languages: ["csharp"],
-        run: (unit, out) => ({ argv: [palcsPaths(palcsCheckout).palcs, "-o", out, ...unit.files.filter(file => file.endsWith(".cs"))] }),
+        run: (unit, out) => ({ argv: [join(dotnetSdkHome(), "dotnet"), palcsPaths(palcsCheckout).palcsDll, "-o", out, ...unit.files.filter(file => file.endsWith(".cs"))] }),
         notes: "One Pulse module per translated member. palcs exits 0 with warnings only, and [Admit] (PALCS0900) and Pal.Assume (PALCS0902) are warnings (src/Pal.Compiler/Diagnostics/Catalog.cs:147,149 at b569258c; src/Pal.Tool/Program.cs:148 exits 1 only on an error), so read diagnostics.json, not the exit code.",
     }],
     commands: { check: unit => palcsAndFStar(unit, false), prove: unit => palcsAndFStar(unit, true), checksTogether: true, sources: projectSources },

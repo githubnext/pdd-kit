@@ -21,12 +21,12 @@ export function endsAtom(c: string): boolean {
   return c === "(" || c === ")" || c === "\"" || " \t\n\u000b\u000c\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".indexOf(c) >= 0;
 }
 
-/** Whether `c` is a control character, U+0000 to U+001F or U+007F, which Verus never writes outside a string. */
+/** Whether `c` is a control character, U+0000 to U+001F or U+007F to U+009F, which Verus never writes outside a string. */
 //@ pure
 export function isControl(c: string): boolean {
   // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
   //@ ensures \result === isControl(c)
-  return "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f".indexOf(c) >= 0;
+  return "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f\u0080\u0081\u0082\u0083\u0084\u0085\u0086\u0087\u0088\u0089\u008a\u008b\u008c\u008d\u008e\u008f\u0090\u0091\u0092\u0093\u0094\u0095\u0096\u0097\u0098\u0099\u009a\u009b\u009c\u009d\u009e\u009f".indexOf(c) >= 0;
 }
 
 /** Whether `c` is printable ASCII, U+0020 to U+007E: the only characters Verus writes inside a string unescaped. */
@@ -120,10 +120,10 @@ export interface VirStringScan {
 
 /** The scan of the string whose quote is at `open`. */
 export function scanVirString(text: string, open: number): VirStringScan {
-  // Reading a string stops at the first quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's end, and says which of the three it stopped at.
   //@ type open nat
   //@ type at nat
   //@ requires open < text.length && text.slice(open, open + 1) === "\""
+  // Reading a string stops at the first quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's end, and says which of the three it stopped at.
   //@ ensures \result.close === stringStop(text, open + 1, false)
   //@ ensures \result.closed <==> (\result.close < text.length && text.slice(\result.close, \result.close + 1) === "\"")
   //@ ensures \result.printable <==> (\result.close === text.length || isPrintable(text.slice(\result.close, \result.close + 1)))
@@ -227,9 +227,9 @@ export function escapesFrom(raw: string, at: number, current: string, texts: str
 
 /** The escapes of `raw` read, as `VirEscapes` says. */
 export function readVirEscapes(raw: string): VirEscapes {
-  // A string with no backslash reads back as exactly its text.
   //@ type at nat
   //@ type close nat
+  // A string with no backslash reads back as exactly its text.
   //@ ensures \result.ok ==> \result.texts.length === \result.codes.length + 1
   //@ ensures \result.ok ==> forall(k: nat, k < \result.codes.length ==> 0 <= \result.codes[k] && \result.codes[k] <= 1114111 && !(55296 <= \result.codes[k] && \result.codes[k] <= 57343))
   //@ ensures raw.indexOf("\\") < 0 ==> \result.ok && \result.texts.length === 1 && \result.texts[0] === raw && \result.codes.length === 0
@@ -770,6 +770,12 @@ export function spotTabAfterAtom(): VirFormScan {
 //@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 1
 export function spotControlInAtom(): VirFormScan {
   return readVirForm("a\u0000b", 0);
+}
+
+// pdd_spot: an atom that holds a C1 control, here U+009B, which a terminal reads as the start of a sequence, is refused at that character.
+//@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 1
+export function spotC1ControlInAtom(): VirFormScan {
+  return readVirForm("a\u009bb", 0);
 }
 
 // pdd_spot: a quote a backslash escapes doesn't close the string, and a space is a character it holds as itself.

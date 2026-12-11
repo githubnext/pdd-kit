@@ -119,7 +119,7 @@ The trust gate checks three things:
 - The proof has no hidden shortcut that skips a proof, such as `assume` or `admit`.
 - Your release build compiles the same code that the proof tool checked.
 
-In C, a comment counts only when gcc and clang lex it as a line comment in ISO and GNU C17 and C23. Raw strings, trigraphs, multi-character constants, and C23 digit separators cannot forge or hide a `// TRUSTED:` comment inside a literal. Other compilers or dialects are not covered. gcc and clang versions disagree on whether `$`, a character past ASCII, or a universal character name such as `\u00e9` belongs to an identifier or a number. When one comes directly before a raw string's `R"` or a C23 number, or inside a C23 number, no comment after it counts, so the sites below it read `MISSING`.
+In C, a comment counts only when gcc and clang lex it as a line comment in ISO and GNU C17 and C23. Raw strings, trigraphs, multi-character constants, and C23 digit separators cannot forge or hide a `// TRUSTED:` comment inside a literal. Other compilers or dialects are not covered. Versions of gcc and clang disagree on whether `$`, non-ASCII characters, or universal character names (`\u00e9`) belong to identifiers or numbers. When one comes directly before a raw string's `R"`, or before or inside a C23 number, no comment after it counts. Those sites then read `MISSING`.
 
 To run the gate, and to add it to CI, use these commands:
 
@@ -256,9 +256,11 @@ To run each gate on your machine, use these commands:
 
 - Each function that `lsc` reads needs a proven `.spec` theorem.
 - `//@ skip` fails, except on whole refuted-SPOT functions in test files that nothing imports. An incomplete `//@ verify` fails.
-- Each refuted SPOT must fail to prove with its `//@ skip` off. The gate tries grind, `simp` with the callees' contracts, and each SPOT's own proof script, and fails with `NOT REFUTED` when one proves it. `mutate` runs the same check after the check passes for each mutant, after its clause check: each unit file's `//@` clauses, read with the pinned `lsc` as CI's clause check reads them, must stay inside the faithful subset.
+- Each refuted SPOT must fail to prove with its `//@ skip` off. The gate tries grind, `simp` with the callees' contracts, and each SPOT's own proof script, and fails with `NOT REFUTED` when one proves it. For each passing mutant, `mutate` runs its clause check before this check. It reads each unit file's `//@` clauses with the pinned `lsc`, as CI does, and requires them to stay in the faithful subset.
 - `sorryAx`, `native_decide`, `@[extern]`, `@[implemented_by]`, and axioms that are not externs fail.
-- Each `//@ extern`, and each unchecked import, needs a `// TRUSTED:` comment.
+- Each construct a soundness check refuses fails with an `UNSOUND` line. These are the checks that decide whether the backend takes a unit, so a unit changed since then meets them again.
+- A call to an unchecked repository file fails with an `UNSOUND` line that names that file, whatever comment or `//@ extern` it carries. Add that file to the files the gate checks.
+- Each `//@ extern`, and each unchecked import, needs a `// TRUSTED:` comment. `lsc` takes every extern as pure: the same arguments give the same result, and a call changes neither its arguments nor any other state. The account repeats this on each extern's line. Never extern a function that keeps state, has an effect, or changes its arguments.
 
 **Pulse for C:**
 
@@ -281,7 +283,7 @@ To run each gate on your machine, use these commands:
 - PDD Kit builds its own .NET projects only with the .NET SDK it pins. Those projects are `palcs`, the gate's program that reads `palcs`'s compilation, and the `il` tool's stock build. `pdd-setup` installs that SDK under PDD Kit's tools folder (`~/.pdd-kit/tools/dotnet-sdk/<version>`, or `PDD_KIT_TOOLS_HOME`), and these steps take it from there before `PATH`. Without it, they stop and say how to install it.
 - The gate evaluates your project with the SDK your project's own `global.json` selects, the one your build uses. The trust account names that SDK.
 - `pdd-setup` unpacks Microsoft's archive of the .NET SDK for your machine only when the archive has the SHA-256 PDD Kit pins for it.
-- While pal-csharp's F\* build runs, each Z3 file it downloads must have the SHA-256 PDD Kit pins for it, and any other Z3 file isn't downloaded. `palcs` is built only when the installed Z3 has its pinned SHA-256. On any mismatch, `pdd-setup` stops and names both checksums.
+- During pal-csharp's F\* build, each downloaded Z3 file must match its pinned SHA-256; no other Z3 file downloads. `palcs` builds only when the installed Z3 matches its pinned SHA-256. On any mismatch, `pdd-setup` stops and names both checksums.
 
 </details>
 

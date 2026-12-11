@@ -5,9 +5,9 @@
  * can say: the translation, its refusals and what it read from the TypeScript.
  */
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { Type, type Static } from "typebox";
 import { Check, Errors } from "typebox/value";
 
@@ -15,11 +15,16 @@ import { processFailure, runProcess, shellQuote } from "../../workflows/lib/proc
 import { installRemedy, pinnedToolHome, ToolInstallStop, type PinnedTool } from "../install.ts";
 import { absolutePathFolders } from "../path-program.ts";
 import { systemProgramLine } from "../system.ts";
-import { driftedNames, markedTexts, reasonOf } from "./drift-rules.ts";
-import { lscHome, lscHomeSource, lscPackage, lscPackageScript } from "./lsc-package.ts";
+import { trustGateFolder } from "../trust-kit/folder.ts";
+import { driftedNames } from "./drift-rules.ts";
+import { generateLeanWith, lscGenDenied, lscReason, lscWarnings, type Generated } from "./lsc-gen.ts";
+import { lscHome, lscHomeSource, lscPackage, lscPackageCheck, lscPackageScript } from "./lsc-package.ts";
+import { lscLockFile, lscLockName, lscLockScript } from "./lsc-lock.ts";
 import { lscPin, lscTsMorph } from "./pins.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 export { lscPin, lscTsMorph };
+export { lscGenDenied, lscWarnings, type Generated };
 
 /**
  * `lsc`'s environment: no Dafny run log under .lemmascript/, which pdd-kit never reads, no LEMMASCRIPT, and a PATH of `launcher` first, a
@@ -51,23 +56,15 @@ export type LscRun = {
   warnings: string[];
 };
 
-/** `lsc`'s own message for a failed run: the `ERROR:` lines it printed, which are what a refused construct says. */
-function lscReason(stderr: string, stdout: string, fallback: string): string {
-  return reasonOf(markedTexts(`${stderr}\n${stdout}`.split("\n"), "ERROR:"), fallback);
-}
-
-/** The text of each `WARNING:` line in what `lsc` printed. lsc prints its soundness warnings, such as `===` on non-primitive operands, to standard error and still exits 0. */
-export function lscWarnings(stderr: string, stdout: string): string[] {
-  return markedTexts(`${stderr}\n${stdout}`.split("\n"), "WARNING:");
-}
-
 /**
  * Runs `lsc <args>` in `cwd`, bounded by `timeoutMs` only when given: a translation or a check has no wall-clock limit.
  * The `lsc` is the pinned package's entry in pdd-kit's own install of it (`lscHome`, read by `lscPackage`), run with this
  * Node.js: the package the soundness checks read, whatever `lsc` PATH holds. One that isn't installed there is a failed
- * run that says so, never a throw, so a caller can report it.
+ * run that says so, never a throw, so a caller can report it. With `options.node`, Node.js's own options for the run,
+ * it takes no Node.js settings from the environment (NODE_OPTIONS and every other NODE_ variable), so nothing runs
+ * before them, loosens them, or writes as Node.js starts or ends; `options.env` adds to its environment.
  */
-export async function runLsc(args: readonly string[], cwd: string, signal: AbortSignal, timeoutMs?: number): Promise<LscRun> {
+export async function runLsc(args: readonly string[], cwd: string, signal: AbortSignal, timeoutMs?: number, options: { node?: readonly string[]; env?: Readonly<Record<string, string>> } = {}): Promise<LscRun> {
   const command = ["lsc", ...args];
   // claimcheck starts `lsc extract` by name (midspiral/lemmascript-claimcheck#1). On Windows that lookup takes only an
   // lsc.com or lsc.exe, never the launcher below, so it would find whatever later folder on PATH holds one: it doesn't
@@ -86,9 +83,10 @@ export async function runLsc(args: readonly string[], cwd: string, signal: Abort
   const launcher = resolve(made);
   let result: Awaited<ReturnType<typeof runProcess>>;
   try {
-    if (launcher.includes(delimiter)) return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: `could not start: the temporary folder ${dirname(launcher)} holds PATH's separator, so no launcher of the pinned lsc can go on PATH`, warnings: [] };
+    if (launcher.includes(delimiter)) return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: `could not start: the temporary folder ${printedPath(dirname(launcher))} holds PATH's separator, so no launcher of the pinned lsc can go on PATH`, warnings: [] };
     await writeFile(join(made, "lsc"), `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(entry)} "$@"\n`, { mode: 0o755 });
-    result = await runProcess([process.execPath, entry, ...args], { cwd, timeoutMs, signal, env: lscEnv(launcher) });
+    const env = options.node === undefined ? lscEnv(launcher) : Object.fromEntries(Object.entries(lscEnv(launcher)).filter(([name]) => !/^NODE_/i.test(name)));
+    result = await runProcess([process.execPath, ...options.node ?? [], entry, ...args], { cwd, timeoutMs, signal, env: { ...env, ...options.env } });
   } finally {
     await rm(made, { recursive: true, force: true });
   }
@@ -104,7 +102,7 @@ export async function runLsc(args: readonly string[], cwd: string, signal: Abort
 }
 
 /** npm's arguments that install the pinned lemmascript package into the folder it runs in. */
-const npmInstallArgs = ["install", "--prefix", ".", "--no-save", "--no-audit", "--no-fund", `lemmascript@${lscPin.version}`];
+const npmInstallArgs = ["ci", "--no-audit", "--no-fund"];
 
 /**
  * The command pdd-kit's own install of the pinned lsc runs on `platform`: `npm`, except on Windows. There npm is a .cmd
@@ -115,7 +113,7 @@ const npmInstallArgs = ["install", "--prefix", ".", "--no-save", "--no-audit", "
 export function lscInstallCommand(platform: NodeJS.Platform = process.platform, execPath = process.execPath): { argv: string[] } {
   if (platform !== "win32") return { argv: ["npm", ...npmInstallArgs] };
   const npm = join(dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
-  if (!existsSync(npm)) throw new ToolInstallStop(lscTool.tool, lscTool.version, `${lscTool.tool} ${lscTool.version} isn't installed, and pdd-kit can't install it: on Windows it runs npm's own ${npm}, beside the Node.js that runs it, and that file isn't there. ${installRemedy(lscTool, platform)}`);
+  if (!existsSync(npm)) throw new ToolInstallStop(lscTool.tool, lscTool.version, `${lscTool.tool} ${lscTool.version} isn't installed, and pdd-kit can't install it: on Windows it runs npm's own ${printedPath(npm)}, beside the Node.js that runs it, and that file isn't there. ${installRemedy(lscTool, platform)}`);
   return { argv: [execPath, npm, ...npmInstallArgs] };
 }
 
@@ -123,8 +121,8 @@ export function lscInstallCommand(platform: NodeJS.Platform = process.platform, 
 export const lscTool: PinnedTool = {
   tool: "lemmascript",
   version: lscPin.version,
-  // Installed only as `lscPackage` takes it, the package every run of lsc and every check read, so a folder it refuses is
-  // installed again rather than taken.
+  // Installed only as `lscPackage` takes it, the package every run of lsc and every check read, the pinned lockfile
+  // included, so a folder it refuses is installed again rather than taken.
   installed: async dir => {
     try {
       lscPackage(lscPin.version, dir);
@@ -133,22 +131,96 @@ export const lscTool: PinnedTool = {
       return false;
     }
   },
-  install: () => [lscInstallCommand()],
+  // The lockfile and its package.json first, checked against the pin, then `npm ci` installs exactly the tree it names.
+  install: () => [{ argv: [process.execPath, "-e", lscLockScript, "--", lscLockFile, "."] }, lscInstallCommand()],
   hosts: ["registry.npmjs.org"],
   relocatable: true,
 };
 
+/**
+ * A script for `node -e <script> -- <folder>` that makes a new folder beside `folder`, under a name no other folder has
+ * (`mkdtemp`, readable by its owner alone, as install.ts makes a tool's folders), and prints its path.
+ */
+const lscStageScript = [
+  'const { mkdirSync, mkdtempSync } = require("node:fs");',
+  "const home = process.argv[1];",
+  'mkdirSync(require("node:path").dirname(home), { recursive: true, mode: 0o700 });',
+  'process.stdout.write(mkdtempSync(home + ".new-"));',
+].join("\n");
 
-export const lscInstallLines: readonly string[] = [
-  systemProgramLine,
-  // The folder as Node.js finds it, as lscHome does (lscHomeSource): absolute, so cd looks nothing up in CDPATH, and
-  // with no `.` or `..` left, so mkdir and cd, which follow a link before a `..` differently, reach the one folder.
-  `lsc_home="$(node -e ${shellQuote(`process.stdout.write(${lscHomeSource})`)})"`,
-  'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(system_run cygpath -u -- "$lsc_home")" ;; esac',
-  'mkdir -p -- "$lsc_home"',
-  'cd -- "$lsc_home"',
-  ["npm", ...npmInstallArgs].join(" "),
-];
+/**
+ * A script for `node -e <script> -- <new> <folder>` that renames the folder `new` to exactly `folder`, as install.ts's
+ * moveInto does: when a folder is there, it is renamed aside first. A rename never moves a folder into one that holds
+ * anything (an empty one it replaces, as a rename does), so when another install puts its folder at `folder` meanwhile,
+ * the rename fails and leaves that one alone. When the new folder can't be put in place, the old one is renamed back, so
+ * the old install stays. When something else is there by then, the old one is removed only if every reader takes that
+ * one, as the runner's own check (`lscPackageCheck`) says; otherwise it is kept, and said. Nothing is moved unless that
+ * check takes the new folder first: `npm ci` can exit 0 and install nothing, as a dry run does. Once the new folder is in place the install has succeeded: an old folder that
+ * can't be removed is said, and left.
+ */
+const lscPublishScript = [
+  'const { spawnSync } = require("node:child_process");',
+  'const { randomBytes } = require("node:crypto");',
+  'const { renameSync, rmSync } = require("node:fs");',
+  "const [stage, home] = process.argv.slice(1);",
+  // The runner's own check (`lscPackageCheck`) of the package in `folder`.
+  `const pinned = folder => spawnSync(process.execPath, ["-e", ${JSON.stringify(lscPackageCheck('require("node:path").resolve(process.argv[1])'))}, "--", folder], { stdio: "ignore" }).status === 0;`,
+  // npm ci exiting 0 isn't enough (a dry run does): the new folder must be an install the runner takes.
+  'if (!pinned(stage)) { process.stderr.write("npm ci finished, but " + stage + " isn\'t an install of lemmascript ' + lscPin.version + ' the runner takes, so the old install is left as it is.\\n"); process.exit(1); }',
+  "try { renameSync(stage, home); } catch {",
+  '  const stale = home + ".stale-" + randomBytes(6).toString("hex");',
+  "  let aside = false;",
+  "  try { renameSync(home, stale); aside = true; } catch {}",
+  "  try { renameSync(stage, home); } catch (error) {",
+  "    if (aside) {",
+  "      try { renameSync(stale, home); } catch {",
+  "        if (pinned(home)) rmSync(stale, { recursive: true, force: true });",
+  '        else process.stderr.write("Another folder is at " + home + " now, and isn\'t an install of the pin, so the old install is kept, renamed to " + stale + ".\\n");',
+  "      }",
+  "    }",
+  "    throw error;",
+  "  }",
+  "  try { rmSync(stale, { recursive: true, force: true }); } catch (error) {",
+  '    process.stderr.write("The new install is in place, but the old one, renamed to " + stale + ", couldn\'t be removed: " + error.message + ". Remove it when nothing uses it.\\n");',
+  "  }",
+  "}",
+].join("\n");
+
+/**
+ * Shell lines that install the pinned lemmascript package where pdd-kit installs it for itself (`lscTool`), from the
+ * lockfile at `lock`, a path from the folder they run in. They install in a new folder beside the tools folder's, which
+ * they make themselves under a name no other folder has: check the lockfile against the pin, write it and its
+ * package.json there, and run `npm ci`. Only when that succeeds do they rename the folder to exactly the tools folder's,
+ * so an install that stops part way never leaves the pinned lockfile beside another tree, which every reader of the
+ * package would take. They remove no folder they didn't make, but the old install they replace.
+ */
+function lscInstallLinesFrom(lock: string): readonly string[] {
+  return [
+    systemProgramLine,
+    // The folder as Node.js finds it, as lscHome does (lscHomeSource): absolute, so cd looks nothing up in CDPATH, and
+    // with no `.` or `..` left, so Node.js and cd, which follow a link before a `..` differently, reach the one folder.
+    `lsc_home="$(node -e ${shellQuote(`process.stdout.write(${lscHomeSource})`)})"`,
+    // The lockfile as Node.js spells its path, which it reads after the cd.
+    `lsc_lock="$(node -e ${shellQuote('process.stdout.write(require("node:path").resolve(process.argv[1]))')} -- ${shellQuote(lock)})"`,
+    // The new folder, made before anything removes it; the shell names it as Node.js does, but on Windows' POSIX layers.
+    `lsc_new="$(node -e ${shellQuote(lscStageScript)} -- "$lsc_home")"`,
+    'lsc_stage="$lsc_new"',
+    'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_stage="$(system_run cygpath -u -- "$lsc_new")" ;; esac',
+    'trap \'rm -rf -- "$lsc_stage"\' EXIT',
+    'cd -- "$lsc_stage"',
+    // Checked against the pin and written there with its package.json, so `npm ci` installs exactly the tree it names.
+    `node -e ${shellQuote(lscLockScript)} -- "$lsc_lock" .`,
+    ["npm", ...npmInstallArgs].join(" "),
+    'cd -- "$lsc_stage/.."',
+    `node -e ${shellQuote(lscPublishScript)} -- "$lsc_new" "$lsc_home"`,
+  ];
+}
+
+/** The install lines CI runs, from the copy of the lockfile the trust gate writes beside it, which a project commits. */
+export const lscInstallLines: readonly string[] = lscInstallLinesFrom(`${trustGateFolder}/${lscLockName}`);
+
+/** The install lines setup runs on this machine, from the lockfile this pdd-kit ships, so a project needs no trust gate first. */
+export const lscSetupInstallLines: readonly string[] = lscInstallLinesFrom(lscLockFile);
 
 /**
  * Shell lines, after `absolutePathLines`, that make `lsc` in the lines after them a shell function running the pinned
@@ -205,51 +277,14 @@ export async function lscExtract(file: string, cwd: string, signal: AbortSignal)
   return { report: parsed, warnings: run.warnings };
 }
 
-export type Generated = {
-  /** `lsc gen --backend=lean` failed: its message, which is what a refused construct says. */
-  refused?: string;
-  /** The files `gen` wrote, by absolute path, as it wrote them. */
-  files: Map<string, string>;
-  /** What each of those files held before, by absolute path; absent for a file `gen` created. */
-  before: Map<string, string>;
-  /** The `WARNING:` lines `gen` printed. */
-  warnings: string[];
-};
 
-/** The `*.lean` files beside `file` and what each holds, by absolute path. */
-async function leanBeside(file: string): Promise<Map<string, string>> {
-  const dir = dirname(file);
-  const found = new Map<string, string>();
-  for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-    if (entry.isFile() && entry.name.endsWith(".lean")) found.set(join(dir, entry.name), await readFile(join(dir, entry.name), "utf8"));
-  }
-  return found;
-}
 
 /**
- * Runs `lsc gen --backend=lean` on the TypeScript file `file`, reads what it generated (the `Generated:` lines name
- * each file) and puts the tree back as it was: a file `gen` created is removed and one it rewrote gets its old content
- * back, so a probe or a drift check never changes the project. `lsc` writes beside the source, in place, and takes its
- * imports from there, which a scratch copy would lose.
+ * Runs the pinned `lsc gen --backend=lean` on the TypeScript file `file` from `cwd`, in place, and keeps what it
+ * generated without letting it write (lsc-gen.ts, `generateLeanWith`), through {@link runLsc}.
  */
 export async function generateLean(file: string, cwd: string, signal: AbortSignal): Promise<Generated> {
-  const before = await leanBeside(file);
-  const run = await runLsc(["gen", "--backend=lean", file], cwd, signal);
-  const named = [...run.stdout.matchAll(/^Generated: (.+)$/gm)].map(match => resolve(cwd, match[1]!.trim()));
-  const files = new Map<string, string>();
-  try {
-    for (const path of named) {
-      if (!isAbsolute(path)) continue;
-      files.set(path, await readFile(path, "utf8").catch(() => ""));
-    }
-  } finally {
-    for (const path of named) {
-      const original = before.get(path);
-      if (original === undefined) await rm(path, { force: true });
-      else await writeFile(path, original);
-    }
-  }
-  return { ...run.ok ? {} : { refused: run.why }, files, before, warnings: run.warnings };
+  return generateLeanWith((args, options) => runLsc(args, cwd, signal, undefined, options), file, cwd);
 }
 
 /** The generated files whose content differs from what the project holds, or that the project lacks: `lsc gen` reproduces the committed files byte for byte unless someone edited them. */

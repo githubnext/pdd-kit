@@ -41,10 +41,11 @@
  *   no error and no escape, at the line the definition starts on, in that run, by the name PAL gives it
  *   (`palObligations` reads the definitions from clang's AST of the file); and a module of that kind PAL places in no
  *   file of its run and no header its preprocessor opened;
- * - a module that isn't one of PAL's own kinds (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`, `Let_`, `Funcptr_`,
- *   `ArrayFill`, `TranslationErrors`), so `_include_pulse` text, however it got into the translation, without its TRUSTED
- *   comment at the place PAL's output gives it; and each `_inline_pulse` PAL's IR shows in a declaration without its
- *   own TRUSTED comment at, or above, that declaration;
+ * - a module that isn't one of PAL's own kinds as PAL writes them (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`,
+ *   `Let_` or `Funcptr_` and the name of the declaration its source_range_info.json places it at, or `ArrayFill` or
+ *   `TranslationErrors`, which it places nowhere), so `_include_pulse` text, however it got into the translation, even
+ *   in a module named ArrayFill, without its TRUSTED comment at the place PAL's output gives it; and each `_inline_pulse`
+ *   PAL's IR shows in a declaration without its own TRUSTED comment at, or above, that declaration;
  * - and a TRUSTED comment that sits on none of them.
  *
  * The account is a ledger's (src/trust/ledger.ts): each C file of a run is a source, each function it defines an
@@ -62,7 +63,8 @@ import { pathFrom, realPathAsStored, repositoryPath, shownPath, type RealPath, t
 import { leavesFolder } from "../../leaves-folder.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } from "../fstar-kit/report.ts";
-import { blankFStar } from "../fstar-kit/fstar-scan-rules.ts";
+import { blankFStar } from "../fstar-kit/fstar-lexer.ts";
+import { definesBody, isTargetFact, palWrote } from "./pal-output-rules.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { readClangAst, type AstFunction } from "../../readers/clang-ast.ts";
@@ -77,6 +79,7 @@ import {
   assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert,
   outputPlaces, withLiteralKeys, withPalAssert, withoutPalAnnotations, type CDeclaration, type CToken,
 } from "./preprocessed.ts";
+import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 
 /**
  * One PAL run: the C files it translated, the folder it wrote, and the spec headers it preincluded, each with the folder
@@ -87,7 +90,6 @@ export type PalRun = { files: readonly string[]; specs: readonly { file: string;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 export const palIrFile = "pal.ir";
 
-const targetFact = /^assume Palow_(?:little_endian : Pulse\.Lib\.C\.Palow\.Target\.little_endian == (?:true|false)|ptr_64 : Pulse\.Lib\.C\.Palow\.Target\.ptr_64 == (?:true|false)|max_align : FStar\.SizeT\.v Pulse\.Lib\.C\.Palow\.Target\.max_align == \d+)$/;
 const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The module kinds PAL itself writes, each named for the C declaration it came from (emit_palow.rs at the pinned commit). */
@@ -123,23 +125,6 @@ async function origins(out: string, root: string): Promise<Map<string, ModuleOri
   }
 }
 
-/**
- * Whether a line of generated F* is one of PAL's own facts (`pal`), an outside function's assumed contract (`external`
- * for a body PAL had none of, `pure` for a `_pure` declaration), or neither, by what PAL writes there and in which module.
- */
-function palWrote(lines: readonly string[], index: number, module: string, origin: ModuleOrigin | undefined): "external" | "pure" | "pal" | undefined {
-  const line = lines[index]!;
-  if (targetFact.test(line)) return "pal";
-  if (origin === undefined) return undefined;
-  const name = escapeRegex(origin.declName);
-  if (module === `Global_${origin.declName}` && new RegExp(`^assume val (?:addr_var_${name}|addr_var_${name}_not_null|var_${name}|acquire_var_${name}|elem_off_var_${name}|acquire_elem_var_${name}) :`).test(line)) return "pal";
-  if (module !== `Func_${origin.declName}`) return undefined;
-  if (/^assume val acquire_literal_\d+ : unit -> stt_ghost unit emp_inames emp$/.test(line)) return "pal";
-  if (new RegExp(`^assume val func_${name} `).test(line)) return "pure";
-  if (line === "  assume (pure False);" && lines[index - 1] === "  (* external: the contract is assumed *)" && lines[index - 2] === "{" && lines[index + 1] === "  unreachable ()" && lines[index + 2] === "}") return "external";
-  return undefined;
-}
-
 /** A function module's contract as PAL writes it: its signature with any `divergent` set apart, or a `_pure` one's type. */
 type Contract = { text: string; divergent: boolean };
 
@@ -150,30 +135,6 @@ function contractOf(name: string, fst: string, fsti: string | undefined): Contra
   if (at >= 0) return { text: lines.slice(at).join("\n").trim(), divergent: lines[at - 1] === "divergent" };
   const pure = new RegExp(`^(?:assume val|let(?: rec)?) func_${escapeRegex(name)} ([^]*?)(?: =\\n|\\n\\n|$)`, "m").exec(fst);
   return pure ? { text: pure[1]!.trim(), divergent: false } : undefined;
-}
-
-/**
- * Whether PAL's generated `text` defines `func_<name>` with a body (emit_palow.rs at the pinned commit): a Pulse `fn`, its
- * signature's lines indented under it and then its body's `{`, or a `let` with its value, each starting a line. The
- * text is read as F*'s lexer reads it (`blankFStar`), so a comment or a string spelling a definition is none.
- */
-function definesBody(text: string, name: string): boolean {
-  const lines = blankFStar(text).split("\n");
-  const head = new RegExp(`^(fn|let)(?: rec)? func_${escapeRegex(name)}(?: |$)`);
-  for (const [at, line] of lines.entries()) {
-    const found = head.exec(line);
-    if (found === null) continue;
-    if (found[1] === "let") {
-      // A let's declaration runs to the blank line after it, and its value follows the ` =` its head ends with.
-      const end = lines.indexOf("", at);
-      if (lines.slice(at, end < 0 ? undefined : end).some(later => later.endsWith(" ="))) return true;
-      continue;
-    }
-    let next = at + 1;
-    while (next < lines.length && /^\s+\S/.test(lines[next]!)) next++;
-    if (lines[next] === "{") return true;
-  }
-  return false;
 }
 
 /** One declaration of PAL's IR: the name it declares (none for an `_include_pulse` or what has no call shape) and how many `_inline_pulse` it holds. */
@@ -517,18 +478,20 @@ async function palObligations(ledger: TrustLedger, lines: string[], run: Obligat
     for (const definition of declarations) {
       if (definition.body === undefined) continue;
       const { name } = definition;
+      // clang's name for it, as a line shows it: the AST is the tool's text, so each control in it is written as \u{…}.
+      const printedName = printedText(name);
       // Where the definition starts, by the line markers of the text clang parsed.
       const place = definition.start.file === "<stdin>" ? places[definition.start.line - 1] : undefined;
       const path = place === undefined || place.file.startsWith("<") ? undefined : resolve(outputCwd, place.file);
       const at = path === undefined ? undefined : realOf(path);
       if (place === undefined || path === undefined || at === undefined) {
-        unread(`${name} starts at ${place === undefined ? `no line the preprocessor's markers place (${definition.start.file}:${definition.start.line})` : `${place.file}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
+        unread(`${printedName} starts at ${place === undefined ? `no line the preprocessor's markers place (${printedPath(definition.start.file)}:${definition.start.line})` : `${printedPath(place.file)}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
         complete = false;
         continue;
       }
       const where = `${show(path)}:${place.line}`;
       if (at !== real) {
-        const line = `SKIP       ${where}  ${name}: a header's definition, which PAL proves only where the code it translates calls it`;
+        const line = `SKIP       ${where}  ${printedName}: a header's definition, which PAL proves only where the code it translates calls it`;
         if (repositoryPath(run.root, at) !== undefined && basename(at) !== "pal.h" && !shown.has(line)) lines.push(line);
         shown.add(line);
         continue;
@@ -541,28 +504,28 @@ async function palObligations(ledger: TrustLedger, lines: string[], run: Obligat
         chain.push(earlier);
       }
       if (chain.at(-1)!.previous !== undefined) {
-        unread(`${name} at ${where}: its earlier declaration ${chain.at(-1)!.previous} isn't a function declaration of the AST`);
+        unread(`${printedName} at ${where}: its earlier declaration ${printedText(chain.at(-1)!.previous!)} isn't a function declaration of the AST`);
         complete = false;
         continue;
       }
       const anchor = palAnchors.find(([prefix]) => name.startsWith(prefix));
       if (anchor !== undefined && definition.body.empty && definition.type === "void (void)" && !built.has(name)
         && annotations(definition).some(read => read?.name === anchor[1] && read.more && read.args === 2)) {
-        lines.push(`SKIP       ${where}  ${name}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
+        lines.push(`SKIP       ${where}  ${printedName}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
         continue;
       }
       if (chain.every(declaration => annotations(declaration).some(read => read?.name === "pal-ignore" && !read.more && read.args === 0))) {
-        lines.push(`SKIP       ${where}  ${name}: _pal_ignore on every declaration of it, so PAL leaves it out`);
+        lines.push(`SKIP       ${where}  ${printedName}: _pal_ignore on every declaration of it, so PAL leaves it out`);
         continue;
       }
       // A function is TU-local when any declaration of it says static, which the later ones inherit.
       const prefix = chain.some(declaration => declaration.static) ? run.prefixes?.get(file) : "";
       if (prefix === undefined) {
-        lines.push(ledger.incomplete(`AST        ${where}  ${name}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
+        lines.push(ledger.incomplete(`AST        ${where}  ${printedName}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
         complete = false;
         continue;
       }
-      const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${name}`);
+      const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${printedName}`);
       if (unknown !== undefined) lines.push(unknown);
       asked++;
     }
@@ -697,7 +660,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
 
     const out = resolve(root, run.out);
     const diagnostics = (await readFile(join(out, "diagnostics.json"), "utf8").catch(() => undefined))?.trim();
-    if (diagnostics !== "{}") fail(`PAL        ${show(out)}/diagnostics.json is ${diagnostics === undefined ? "missing" : `not {}: ${diagnostics.slice(0, 300)}`}`);
+    if (diagnostics !== "{}") fail(`PAL        ${show(out)}/diagnostics.json is ${diagnostics === undefined ? "missing" : `not {}: ${printedText(diagnostics.slice(0, 300))}`}`);
     const names = (await readdir(out).catch(() => [] as string[])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti")).sort();
     const map = await origins(out, root);
     if (typeof map === "string") { fail(`PAL        ${map}`); continue; }
@@ -722,23 +685,29 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
     for (const name of names) {
       const module = name.replace(/\.fsti?$/, "");
       const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
-      if (messages === undefined) { fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`); errored.add(module); continue; }
+      if (messages === undefined) { fail(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`); errored.add(module); continue; }
       const { messages: read_, errorsReported, verified: modules, discharged, unreadable } = readFStarMessages(messages);
       if (name.endsWith(".fst") && discharged && modules.includes(module)) verified.add(module);
-      for (const line of unreadable) fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+      // A line nothing reads may be anything F* said, so the module's run is no longer clean.
+      for (const line of unreadable) { fail(`F*         ${printedPath(name)}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`); errored.add(module); }
       // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
-      if (errorsReported > 0 && !read_.some(message => message.level === "Error")) { fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); errored.add(module); }
+      if (errorsReported > 0 && !read_.some(message => message.level === "Error")) { fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); errored.add(module); }
       for (const message of read_) {
-        const at = `${basename(message.file ?? name)}:${message.line}`;
-        if (message.level === "Error") { fail(`F*         ERROR ${message.number} ${at}: ${message.text.slice(0, 300)}`); errored.add(basename(message.file ?? name).replace(/\.fsti?$/, "")); }
-        else if (message.number === tacticAdmit) fail(`ESCAPE     F* reports 296, a goal a tactic admitted, ${at}: ${message.text.slice(0, 300)}`);
+        const at = `${printedPath(basename(message.file ?? name))}:${message.line}`;
+        if (message.level === "Error") { fail(`F*         ERROR ${message.number} ${at}: ${printedText(message.text.slice(0, 300))}`); errored.add(basename(message.file ?? name).replace(/\.fsti?$/, "")); }
+        // An escape makes both runs unclean: the module it is in, and the module whose run took it as checked.
+        else if (message.number === tacticAdmit) {
+          fail(`ESCAPE     F* reports 296, a goal a tactic admitted, ${at}: ${printedText(message.text.slice(0, 300))}`);
+          errored.add(module).add(basename(message.file ?? name).replace(/\.fsti?$/, ""));
+        }
         else if (message.number === escapeReport) {
           // F* checks a module's dependencies with it when their checked files aren't there yet, so a target fact can be another generated module's.
           const about = basename(message.file ?? "").replace(/\.fsti?$/, "");
           const reported = /^Admitting a top-level assumption (\S+)\.Palow_(?:little_endian|ptr_64|max_align)$/.exec(message.text.trim());
           const line = names.includes(`${about}.fst`) ? (await readFile(join(out, `${about}.fst`), "utf8")).replace(/\r\n/g, "\n").split("\n")[message.line - 1] : undefined;
-          if (reported?.[1] === about && line !== undefined && targetFact.test(line)) continue;
-          fail(`ESCAPE     F* reports 335, ${at}: ${message.text.slice(0, 300)}`);
+          if (reported?.[1] === about && line !== undefined && isTargetFact(line)) continue;
+          fail(`ESCAPE     F* reports 335, ${at}: ${printedText(message.text.slice(0, 300))}`);
+          errored.add(module).add(basename(message.file ?? name).replace(/\.fsti?$/, ""));
         }
       }
     }
@@ -753,28 +722,34 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       for (const [file, body] of [[name, text], ...fsti === undefined ? [] : [[`${module}.fsti`, fsti]]] as const) {
         const generated = body.split("\n");
         const lineFeedsOnly = !/[\r\u2028\u2029]/.test(body);
-        if (!lineFeedsOnly) fail(`ESCAPE     generated ${file}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
+        if (!lineFeedsOnly) fail(`ESCAPE     generated ${printedPath(file)}: a line end other than a line feed (a carriage return alone, or U+2028 or U+2029), which F* reads as a new line, so no line counts as one PAL wrote`);
         for (const marker of scanFStarSource(body)) {
           const declaration = /^ */.exec(generated[marker.line - 1]!)![0].length;
-          const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration ? palWrote(generated, marker.line - 1, module, origin) : undefined;
+          // The marker's line, as palWrote's index; a line that isn't one is never PAL's.
+          const index = marker.line - 1;
+          const wrote = lineFeedsOnly && marker.marker === "assume" && marker.columns.length === 1 && marker.columns[0] === declaration && Number.isSafeInteger(index) && index >= 0
+            ? palWrote(generated, index, module, origin?.declName ?? "", origin !== undefined) : "";
           if (wrote === "pal") continue;
-          if ((wrote === "external" || wrote === "pure") && file === name) { assumed = wrote; continue; }
+          if ((wrote === "external" || wrote === "pure") && file === name) { assumed = wrote === "external" ? "external" : "pure"; continue; }
           escapes++;
-          fail(`ESCAPE     generated ${file}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+          fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
         }
       }
-      const standard = palFiles.has(name) || palModule.exec(name)?.[1] === origin?.declName;
+      // PAL's own kinds, as it writes them: a module named for the declaration source_range_info.json places it at, or
+      // ArrayFill or TranslationErrors, which it writes for no declaration and places nowhere. An _include_pulse names its
+      // module, so one named ArrayFill is placed at its block; and a module placed nowhere has no declaration to be named for.
+      const standard = origin === undefined ? palFiles.has(name) : palModule.exec(name)?.[1] === origin.declName;
       if (!standard) {
         const source = await place(origin);
         sites.push(source === undefined
-          ? { label: `module ${module}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, anchors: [] }
-          : { label: `module ${module}, raw Pulse an _include_pulse brings in`, source, anchors: [origin!.start.line] });
+          ? { label: `module ${printedText(module)}, raw Pulse the proof takes as written, which isn't one of PAL's own modules and which PAL places in no source this gate read`, anchors: [] }
+          : { label: `module ${printedText(module)}, raw Pulse an _include_pulse brings in, which the proof takes as written`, source, anchors: [origin!.start.line] });
         continue;
       }
       if (origin === undefined || module !== `Func_${origin.declName}`) continue;
       functions.push({
         run: index, module, origin, kind: assumed ?? "defined", contract: contractOf(origin.declName, text, fsti), clean: !escapes && !errored.has(module),
-        proved: assumed === undefined && definesBody(text, origin.declName) && verified.has(module),
+        proved: assumed === undefined && definesBody(blankFStar(text).split("\n"), origin.declName) && verified.has(module),
       });
     }
 
@@ -787,8 +762,8 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       const source = await place(origin);
       for (let count = 0; count < declaration.inline; count++) {
         sites.push(source === undefined || origin === undefined
-          ? { label: `_inline_pulse in ${declaration.name ?? declaration.text.split("\n")[0]!.slice(0, 60)}, which PAL places in no source this gate read`, anchors: [] }
-          : { label: `_inline_pulse in ${declaration.name}, raw Pulse the proof takes as written`, source, anchors: [origin.start.line], through: origin.end.line });
+          ? { label: `_inline_pulse in ${printedText(declaration.name ?? declaration.text.split("\n")[0]!.slice(0, 60))}, which PAL places in no source this gate read`, anchors: [] }
+          : { label: `_inline_pulse in ${printedText(declaration.name!)}, raw Pulse the proof takes as written`, source, anchors: [origin.start.line], through: origin.end.line });
       }
     }
 
@@ -816,7 +791,7 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
           same = false;
         }
         if (!same) {
-          fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${file}, so what PAL read can't be told: name the file without \`..\``);
+          fail(`PAL        ${show(file)}  PAL is given ${input}, whose \`..\` doesn't reach the same file as ${printedPath(file)}, so what PAL read can't be told: name the file without \`..\``);
           continue;
         }
       }

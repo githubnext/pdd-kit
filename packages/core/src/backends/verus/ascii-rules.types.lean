@@ -67,7 +67,7 @@ def occursFrom (text : Array String) (word : Array String) (p : Nat) (j : Nat) :
 termination_by word.size - j
 
 def wholeAt (text : Array String) (partChars : Array String) (word : Array String) (p : Nat) : Bool :=
-  word.size > 0 ∧ occursFrom text word p 0 ∧ (p = 0 ∨ ¬(partChars.contains text[p - 1]!)) ∧ (p + word.size ≥ text.size ∨ ¬(partChars.contains (text.extract (p + word.size) (p + word.size + 1))[0]!))
+  word.size > 0 ∧ p + word.size ≤ text.size ∧ occursFrom text word p 0 ∧ (p = 0 ∨ ¬(partChars.contains text[p - 1]!)) ∧ (p + word.size ≥ text.size ∨ ¬(partChars.contains (text.extract (p + word.size) (p + word.size + 1))[0]!))
 
 def replacedFrom (text : Array String) (partChars : Array String) (word : Array String) (name : Array String) (p : Nat) (skip : Nat) : Array String :=
   if p ≥ text.size then
@@ -77,7 +77,7 @@ def replacedFrom (text : Array String) (partChars : Array String) (word : Array 
       replacedFrom text partChars word name (p + 1) (skip - 1)
     else
       if wholeAt text partChars word p then
-        name ++ replacedFrom text partChars word name (p + 1) (word.size - 1)
+        name ++ replacedFrom text partChars word name (p + 1) (if word.size > 0 then word.size - 1 else 0)
       else
         #[text[p]!] ++ replacedFrom text partChars word name (p + 1) 0
 termination_by text.size - p
@@ -102,7 +102,7 @@ def standInFrom (text : Array String) (masked : Array Bool) (startChars : Array 
         let e := partEnd text masked partChars (i + 1)
         let k := entryFrom names (text.extract i e) 0
         let piece := if k < names.size ∧ k < standIns.size then (standIns.extract k (k + 1))[0]! else text.extract i e
-        piece ++ standInFrom text masked startChars partChars names standIns (i + 1) (e - i - 1)
+        piece ++ standInFrom text masked startChars partChars names standIns (i + 1) (if e > i then e - i - 1 else 0)
 termination_by text.size - i
 
 end Pure

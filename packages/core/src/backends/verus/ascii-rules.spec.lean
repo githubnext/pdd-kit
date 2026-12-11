@@ -88,10 +88,16 @@ theorem replacedFrom_skip (text part word name : Array String) (p s : Nat) (h : 
     Pure.replacedFrom text part word name p s = Pure.replacedFrom text part word name (p + 1) (s - 1) := by
   rw [Pure.replacedFrom, ite_eq_right (by omega), ite_eq_left hs]
 
+/-- The skip a rule passes on, guarded so it is never below 0 in JavaScript either, is the natural-number difference. -/
+theorem skip_guarded (a b : Nat) : (if a > b then a - b - 1 else 0) = a - b - 1 := by
+  split <;> omega
+
 theorem replacedFrom_whole (text part word name : Array String) (p : Nat) (h : p < text.size)
     (hw : Pure.wholeAt text part word p = true) :
     Pure.replacedFrom text part word name p 0 = name ++ Pure.replacedFrom text part word name (p + 1) (word.size - 1) := by
   rw [Pure.replacedFrom, ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_left hw]
+  have : (if word.size > 0 then word.size - 1 else 0) = word.size - 1 := by split <;> omega
+  rw [this]
 
 theorem replacedFrom_plain (text part word name : Array String) (p : Nat) (h : p < text.size)
     (hw : ¬Pure.wholeAt text part word p = true) :
@@ -143,7 +149,7 @@ theorem standInFrom_start (text : Array String) (masked : Array Bool) (st part :
         else text.extract i (Pure.partEnd text masked part (i + 1))) ++
       Pure.standInFrom text masked st part names standIns (i + 1) (Pure.partEnd text masked part (i + 1) - i - 1) := by
   rw [Pure.standInFrom, ite_eq_right (by omega), ite_eq_right (by omega), ite_eq_right (by simpa using hs)]
-  simp only [extract_get0]
+  simp only [extract_get0, skip_guarded]
 
 theorem standInFrom_shift (text : Array String) (masked : Array Bool) (st part : Array String)
     (names standIns : Array (Array String)) (i s : Nat) :
@@ -264,7 +270,7 @@ theorem whole_iff (T pc W : Array String) (p : Nat) :
   rw [List.drop_drop, nextOk_drop, ← occurs_take]
   simp only [extract_get0, decide_eq_true_eq, ge_iff_le, Bool.and_eq_false_iff, decide_eq_false_iff_not, Decidable.not_not]
   constructor
-  · rintro ⟨h1, h2, h3, h4⟩
+  · rintro ⟨h1, _, h2, h3, h4⟩
     refine ⟨h1, ?_, h2, ?_⟩
     · rcases h3 with h | h
       · left; exact h
@@ -273,7 +279,7 @@ theorem whole_iff (T pc W : Array String) (p : Nat) :
       · left; omega
       · right; exact h
   · rintro ⟨h1, h3, h2, h4⟩
-    refine ⟨h1, h2, ?_, ?_⟩
+    refine ⟨h1, occursFrom_le T W p 0 h2 h1, h2, ?_, ?_⟩
     · rcases h3 with h | h
       · left; exact h
       · right; simpa using h

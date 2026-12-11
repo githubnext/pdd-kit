@@ -29,8 +29,8 @@
  *   interface's method, a function from another file, `Object.assign`, `Reflect.set` or `.call` may change any object
  *   it reaches; and a standard-library method handed a function that isn't written in place or declared in the unit.
  *
- * Its scope is the backend's resolution (`supports()`) and `pdd-kit tool lemmascript report`, like the other soundness
- * checks beside it; the trust gate doesn't run any of them yet.
+ * It runs wherever the soundness checks beside it run (soundness.ts): the backend's resolution (`supports()`), `pdd-kit
+ * tool lemmascript report`, and the trust gate, which fails a unit it refuses.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { existsSync, readFileSync } from "node:fs";
@@ -41,9 +41,10 @@ import { externContracts } from "./closures.mjs";
 import { lscHome, lscPackage } from "./lsc-package.ts";
 import { mutationProblems, type ExtractedFunction, type MutationProblem } from "./mutations.mjs";
 import { lscPin } from "./pins.ts";
+import { shownPath } from "../../workflows/lib/repository-paths.ts";
 
 /** The slice of ts-morph this file touches: the project lsc reads a file into, and the TypeScript compiler it carries. */
-type Morph = {
+export type Morph = {
   ts: { ScriptTarget: { ESNext: number }; findConfigFile(from: string, exists: (path: string) => boolean): string | undefined; sys: { fileExists(path: string): boolean } };
   Project: new (options: object) => {
     addSourceFileAtPath(path: string): unknown;
@@ -75,8 +76,9 @@ export function lscMorph(folder: string): Morph | string {
 }
 
 /** Why one problem is refused, beginning with its function. */
-function detail(problem: MutationProblem): string {
+function detail(problem: MutationProblem, root: string): string {
   const where = `\`${problem.function}\``;
+  const besideOf = (other: string) => shownPath(root, other);
   const copy = "lsc's Lean changes a copy, so every other name for the same array or object (the caller's, another parameter, an alias) keeps the old value there, and a proof can hold what the TypeScript falsifies";
   const fix = "Change only an array or object the function makes itself (`const out: number[] = []`), straight through its name, before anything else can reach it";
   switch (problem.rule) {
@@ -91,7 +93,7 @@ function detail(problem: MutationProblem): string {
     case "while-walked":
       return `${where} changes ${problem.name} with \`${problem.detail}\` while \`for (… of ${problem.by?.text})\` on line ${problem.by?.line} walks it: the loop sees the change in TypeScript and walks a copy in lsc's Lean. Collect the changes in a new array and apply them after the loop`;
     case "unread-callee":
-      return `${where} calls \`${problem.detail}\`, which pdd-kit can't read: a function value, an interface's method, a function lsc doesn't translate in the unit's files (one imported from outside them, or in a namespace), or a standard-library function that may change what it reaches. lsc's Lean treats the call as changing nothing, so a proof can hold what the TypeScript falsifies. Call only functions declared in the unit's files, \`Math.*\`, and string, number, array, map and set methods`;
+      return `${where} calls \`${problem.detail}\`, which pdd-kit can't read: a function value, an interface's method, a function lsc doesn't translate in the unit's files (one imported from outside them, or in a namespace), or a standard-library function that may change what it reaches. lsc's Lean treats the call as changing nothing, so a proof can hold what the TypeScript falsifies. Call only functions declared in the unit's files, \`Math.*\`, and string, number, array, map and set methods${problem.from === undefined ? "" : `. \`${problem.detail}\` calls a function of ${besideOf(problem.from)}, a file outside the unit's${problem.extern ? ", which its `//@ extern` line doesn't vouch for: an extern covers only a package's function, whose code pdd-kit can't read" : ""}: add ${besideOf(problem.from)} to the files the unit and its trust gate check, so pdd-kit reads its body`}`;
     case "unread-callback":
       return `${where} hands \`${problem.by?.text}\` to \`${problem.detail}\`, a value that may be a function pdd-kit can't read (a function value, \`any\`, a generic, or a cast, which can make any value pass for another): the call may run it, and lsc's Lean treats the call as changing nothing. Write the function in place, name one declared in the unit's files, or hand it plain data with no cast`;
   }
@@ -105,9 +107,9 @@ function detail(problem: MutationProblem): string {
  * doesn't extract, in `file` or another of the unit's files, isn't read, even on the line of one it does, and a call to
  * it is refused. `externs` are the names `lsc extract` reports as `file`'s externs; a call to one is taken on trust only
  * when an `//@ extern` line of `file` names it too, since lsc reports an imported function it makes opaque the same
- * way. The program is the one lsc reads `file` in.
+ * way. The program is the one lsc reads `file` in. A file the reasons name is shown from `root`, the repository's top.
  */
-export function changeProblems(file: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>, folder = lscHome()): { line?: number; detail: string }[] {
+export function changeProblems(file: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>, folder = lscHome(), root = dirname(resolve(file))): { line?: number; detail: string }[] {
   const morph = lscMorph(folder);
   if (typeof morph === "string") return [{ detail: `can't be read for changes lsc's Lean doesn't follow, since the TypeScript compiler of the pinned lsc can't be loaded: ${morph}` }];
   const path = resolve(file);
@@ -115,7 +117,7 @@ export function changeProblems(file: string, unit: ReadonlyMap<string, readonly 
   if (!existsSync(path)) return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
   if (!files.has(path)) files.set(path, undefined);
   try {
-    return problemsIn(morph, path, files, externs);
+    return problemsIn(morph, path, files, externs, root);
   } catch (error) {
     return [{ detail: `can't be read for changes lsc's Lean doesn't follow: ${error instanceof Error ? error.message : String(error)}` }];
   }
@@ -142,13 +144,13 @@ export function withSharedLscPrograms<T>(work: () => Promise<T>): Promise<T> {
  * lsc's own program for `path`, as its runFile loads it (tools/src/source-projects.ts): the nearest tsconfig.json with
  * the files it names, and the file with what it imports only when that project leaves it out; or strict ESNext with the
  * ESNext library, then the file and what it imports. `also`'s files and what they import join it, when a check needs
- * the unit's other files beside it. Inside `withSharedLscPrograms`, a tsconfig.json's project that holds them all is
- * loaded once.
+ * the unit's other files beside it. `options` are compiler options set over the project's own. Inside
+ * `withSharedLscPrograms`, a tsconfig.json's project that holds them all is loaded once, when no options are set.
  */
-export function lscProgram(morph: Morph, path: string, also: readonly string[] = []): LscProgram {
+export function lscProgram(morph: Morph, path: string, also: readonly string[] = [], options: Record<string, unknown> = {}): LscProgram {
   const tsConfigFilePath = morph.ts.findConfigFile(dirname(path), other => morph.ts.sys.fileExists(other));
   const scope = tsConfigFilePath === undefined ? undefined : sharedProjects.getStore();
-  if (scope !== undefined && tsConfigFilePath !== undefined) {
+  if (scope !== undefined && tsConfigFilePath !== undefined && Object.keys(options).length === 0) {
     const shared = scope.get(morph) ?? new Map<string, Project>();
     scope.set(morph, shared);
     const loaded = shared.get(tsConfigFilePath) ?? new morph.Project({ tsConfigFilePath });
@@ -156,8 +158,8 @@ export function lscProgram(morph: Morph, path: string, also: readonly string[] =
     if ([path, ...also].every(file => loaded.getSourceFile(file) !== undefined)) return loaded.getProgram().compilerObject;
   }
   const project = tsConfigFilePath === undefined
-    ? new morph.Project({ compilerOptions: { strict: true, target: morph.ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } })
-    : new morph.Project({ tsConfigFilePath });
+    ? new morph.Project({ compilerOptions: { strict: true, target: morph.ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"], ...options } })
+    : new morph.Project({ tsConfigFilePath, compilerOptions: options });
   // A file the configured project leaves out comes in with what it imports, as SourceProjects adds it.
   const left = [path, ...also].filter(file => tsConfigFilePath === undefined || project.getSourceFile(file) === undefined);
   for (const file of left) project.addSourceFileAtPath(file);
@@ -165,7 +167,7 @@ export function lscProgram(morph: Morph, path: string, also: readonly string[] =
   return project.getProgram().compilerObject;
 }
 
-function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>): { line?: number; detail: string }[] {
+function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>, root: string): { line?: number; detail: string }[] {
   const program = lscProgram(morph, path);
   const source = program.getSourceFile(path);
   if (source === undefined) return [{ detail: "can't be read for changes lsc's Lean doesn't follow" }];
@@ -180,5 +182,5 @@ function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, readon
   const declared = externContracts(readFileSync(path, "utf8"));
   return mutationProblems(morph.ts, program, source, names, extracted, new Set([...externs].filter(name => declared.has(name))))
     .sort((a, b) => a.line - b.line)
-    .map(problem => ({ line: problem.line, detail: detail(problem) }));
+    .map(problem => ({ line: problem.line, detail: detail(problem, root) }));
 }

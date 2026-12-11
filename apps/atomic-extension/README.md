@@ -8,6 +8,10 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Atomic. You a
 - **`ast_grep`**: code search by syntax tree, in 62 languages. Atomic uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The package adds it as a tool that Atomic calls directly. Its line in the chat shows the pattern and the number of matches.
 - **`pldb`**: an [MCP server](../../docs/reference/glossary.md#mcp-server), a helper program that gives Atomic tools, that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too. The package declares it for every session.
 - **The `pdd-kit` command in Atomic's shell**, with PDD Kit's proof tools such as Verus, first on its `PATH`.
+- **Verification progress on screen**: a status line in Atomic's footer, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`.
+  - **Progress bar**: fills across eight equal milestones; the active step counts as half, and `✗` means blocked or failed. On narrow screens it drops the next step, then the bar, before it cuts words. When the run waits on you, such as for your approval, that phrase shows in your theme's warning color and bold.
+  - **Checklist overlay (`/pdd-status`)**: shows the active and next steps, then each stage (`Set up`, `Plan`, `Prove`, `Ship`). Each step shows a mark and status word (`done`, `now`, `to do`, `stopped`), so color is never the only cue. Press Esc or q to close it.
+  - **Local record**: both views read `.pdd-kit/state/progress.json`, updated by skills and ignored by git. Progress stays local to your machine, and CI's trust gate decides what is proven. Run `pdd-kit tool progress show --format checklist` to print it in a shell.
 
 <details>
 <summary>What each skill does</summary>
@@ -16,7 +20,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Atomic. You a
 | --- | --- |
 | `pdd-kit-manual` | Reads your request and picks the path: a plan, or quick work on one small function. |
 | `pdd-plan` | Writes the [spec](../../docs/reference/glossary.md#spec), and two [reviewers](../../docs/reference/glossary.md#reviewers-and-adversaries) check it. |
-| `pdd-prove` | Proves the code, and two [adversaries](../../docs/reference/glossary.md#reviewers-and-adversaries) try to break the proof. |
+| `pdd-prove` | Proves the code, and two [adversaries](../../docs/reference/glossary.md#reviewers-and-adversaries) test for what the proof can't show. |
 | `pdd-ship` | Adds the proof to your build and CI. |
 | `pdd-setup` | Installs a [proof backend](../../docs/reference/glossary.md#proof-backend). |
 | `verus`, `lemmascript-typescript`, `pulse-c`, `pulse-csharp`, `tla` | The rules of each proof backend: Rust, TypeScript, C, C#, and protocols and state machines. |
@@ -28,7 +32,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Atomic. You a
 
 ## Requirements
 
-- [Atomic](https://github.com/bastani-inc/atomic) 0.12.1 or later. To check, run `atomic --version`.
+- [Atomic](https://github.com/bastani-inc/atomic) 0.12.4 or later. To check, run `atomic --version`.
 - Node.js 24.20 or later. To check, run `node --version`.
 
 ## Install
@@ -119,7 +123,7 @@ For your request, PDD Kit does these steps:
 2. It writes a [plan](../../docs/reference/glossary.md#plan) in `.pdd-kit/plans/SLUG/`: the [spec](../../docs/reference/glossary.md#spec), and [SPOTs](../../docs/reference/glossary.md#spot), small examples that the spec must allow or reject. `SLUG` is the plan folder's name, which the agent chooses and reports. Two reviewers check the plan.
 3. You read the plan. To approve it, say "Prove the plan" in the chat. The agent keeps the `Status:` line at the top of `decisions.md` in the plan folder, so do not edit it.
 4. It installs the [proof tool](../../docs/reference/glossary.md#proof-tool) that it needs, and proves the code.
-5. Two adversaries try to break the proof.
+5. Two adversaries test for what the proof can't show, such as a spec that doesn't match what you meant.
 6. It adds the proof check to your build and CI. The report says how they now check the proof.
 
 For one small, pure function, it skips the plan.

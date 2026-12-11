@@ -7,8 +7,10 @@ import { test } from "node:test";
 
 import { disagreementCount, disagreementsFrom, replayPasses, traceVerdict } from "../src/backends/tla/replay-rules.ts";
 import { exitCodeOf, plannedVerdicts, runVerdict, savedRunProblem, settingsProblem, summaryLine, tlaEvent, tlcResult, verdictOf, wellFormedEvent, wholeSetting } from "../../../models/tla/McpRoots/crosscheck/verdict.mjs";
+import { disagreementsOf, runVerdict as setupRunVerdict, tlcResult as setupTlcResult } from "../../../models/tla/SetupProtocol/crosscheck/verdict.mjs";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { temporary } from "./support/hermetic.ts";
+import { seeded } from "./support/seeded.ts";
 
 // The proofs of replay-rules.ts read strings as Unicode characters, and Node reads them as UTF-16 code units. The rules
 // only compare whole strings for equality and count array elements, never a length or a position in a string, so the
@@ -32,8 +34,7 @@ test("each verdict keeps its contract in Node on any outcome, invariant and trac
 });
 
 test("the replay's count and pass keep their contracts in Node on verdict lists of any strings", () => {
-  let state = 7;
-  const next = (n: number) => (state = (state * 1103515245 + 12345) % 2147483648) % n;
+  const next = seeded(7);
   for (let n = 0; n < 2000; n++) {
     const verdicts = Array.from({ length: next(7) }, () => words[next(words.length)]!);
     const where = JSON.stringify(verdicts);
@@ -74,11 +75,13 @@ test("the McpRoots harness reads each outcome TLC printed for a trace spec as tr
   }
 });
 
-test("the McpRoots harness judges a trace only from a run of pdd-kit tool tla tlc that exited 0 by itself, by the outcome on its first line, and fails when any trace ended in an error", () => {
+test("the McpRoots harness judges a trace only from a run of pdd-kit tool tla tlc that exited 0 or 1 by itself, by the outcome on its first line, and fails when any trace ended in an error", () => {
   const agrees = readFileSync(join(fixtures, "agrees.txt"), "utf8");
   assert.deepEqual(runVerdict({ stdout: agrees, stderr: "a warning", code: 0, signal: null }), { verdict: "agrees", detail: "" }, "standard error is diagnostics, never the outcome");
-  assert.equal(runVerdict({ stdout: agrees, stderr: "", code: 1, signal: null }).verdict, "error", "a command that failed judged nothing, whatever it printed");
-  assert.match(runVerdict({ stdout: "", stderr: "Java wasn't found", code: 1, signal: null }).detail, /exited 1: Java wasn't found/);
+  // tla tlc exits 1 for a counterexample, so a run that exited 0 or 1 is judged by the outcome on its first line.
+  assert.deepEqual(runVerdict({ stdout: agrees, stderr: "", code: 1, signal: null }), { verdict: "agrees", detail: "" }, "a counterexample exits 1");
+  assert.match(runVerdict({ stdout: "", stderr: "Java wasn't found", code: 1, signal: null }).detail, /^pdd-kit tool tla tlc printed no outcome first: Java wasn't found/);
+  for (const code of [2, 125, 127]) assert.match(runVerdict({ stdout: agrees, stderr: "", code, signal: null }).detail, new RegExp(`^pdd-kit tool tla tlc exited ${code}: `), `exit ${code} judged nothing`);
   assert.equal(runVerdict({ stdout: agrees, stderr: "", code: null, signal: "SIGTERM" }).verdict, "error", "a stopped command judged nothing");
   assert.equal(runVerdict({ stdout: `Installing tla2tools.jar\n${agrees}`, stderr: "", code: 0, signal: null }).verdict, "error", "the outcome must be the first line");
   assert.equal(runVerdict({ stdout: "", stderr: "COUNTEREXAMPLE: invariant TraceUnfinished is violated, by this trace:", code: 0, signal: null }).verdict, "error", "an outcome on standard error isn't the command's");
@@ -227,4 +230,28 @@ test("pdd-kit tool tla differential credits a replay summary only when it says T
     const { errors } = await run(summary);
     assert.ok(errors.some(error => /replayed/.test(error)), `${JSON.stringify(summary)} was credited: ${JSON.stringify(errors)}`);
   }
+});
+
+test("the SetupProtocol harness judges each trace TLC ran as traceVerdict decides it, so another invariant's counterexample is an error", () => {
+  for (const [name, kind, violated, verdict] of cases) {
+    const stdout = readFileSync(join(fixtures, `${name}.txt`), "utf8");
+    assert.deepEqual(setupTlcResult(stdout), { kind, violated }, name);
+    assert.equal(setupRunVerdict({ stdout, stderr: "", code: 0, signal: null }).verdict, verdict, name);
+  }
+});
+
+test("the SetupProtocol harness judges a run that exited 0 or 1 by the outcome on its first line, nothing from any other exit, a signal or another first line, and counts every planned trace that didn't agree", () => {
+  const agrees = readFileSync(join(fixtures, "agrees.txt"), "utf8");
+  const disagrees = readFileSync(join(fixtures, "disagrees.txt"), "utf8");
+  for (const code of [0, 1]) {
+    assert.equal(setupRunVerdict({ stdout: agrees, stderr: "", code, signal: null }).verdict, "agrees", `exit ${code}`);
+    assert.equal(setupRunVerdict({ stdout: disagrees, stderr: "", code, signal: null }).verdict, "disagrees", `exit ${code}`);
+  }
+  for (const code of [2, 125, null]) assert.equal(setupRunVerdict({ stdout: agrees, stderr: "", code, signal: null }).verdict, "error", `exit ${code}`);
+  assert.match(setupRunVerdict({ stdout: "", stderr: "Java wasn't found", code: 125, signal: null }).detail, /exited 125: Java wasn't found/);
+  assert.match(setupRunVerdict({ stdout: "Installing tla2tools.jar", stderr: "", code: 1, signal: null }).detail, /printed no outcome first: Installing tla2tools.jar/);
+  assert.equal(setupRunVerdict({ stdout: agrees, stderr: "", code: null, signal: "SIGTERM" }).verdict, "error");
+  assert.equal(setupRunVerdict({ stdout: `Installing tla2tools.jar\n${agrees}`, stderr: "", code: 0, signal: null }).verdict, "error");
+  assert.deepEqual(setupRunVerdict({ stdout: agrees, stderr: "a warning", code: 0, signal: null }), { verdict: "agrees", detail: "" });
+  assert.equal(disagreementsOf(["a", "b", "c", "d"], new Map([["a", "agrees"], ["b", "disagrees"], ["c", "error"]])), 3, "one disagreed, one ended in an error and one never ran");
 });

@@ -71,6 +71,20 @@
   },
   {
     "rule": "SL-1",
+    "file": "packages/core/src/backends/lemmascript/checkout.ts",
+    "symbol": "lemmascriptCheckoutLines",
+    "count": 33,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
+    "file": "packages/core/src/backends/lemmascript/checkout.ts",
+    "symbol": "lemmascriptCheckoutLines.stop",
+    "count": 1,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
     "file": "packages/core/src/backends/lemmascript/index.ts",
     "symbol": "<module>",
     "count": 8,
@@ -85,23 +99,16 @@
   },
   {
     "rule": "SL-1",
-    "file": "packages/core/src/backends/lemmascript/index.ts",
-    "symbol": "lemmascriptCheckoutLines",
-    "count": 33,
-    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
-  },
-  {
-    "rule": "SL-1",
-    "file": "packages/core/src/backends/lemmascript/index.ts",
-    "symbol": "lemmascriptCheckoutLines.stop",
+    "file": "packages/core/src/backends/lemmascript/lsc.ts",
+    "symbol": "<module>",
     "count": 1,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {
     "rule": "SL-1",
     "file": "packages/core/src/backends/lemmascript/lsc.ts",
-    "symbol": "<module>",
-    "count": 2,
+    "symbol": "lscInstallLinesFrom",
+    "count": 5,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {
@@ -129,7 +136,7 @@
     "rule": "SL-1",
     "file": "packages/core/src/backends/pulse-c/index.ts",
     "symbol": "<module>",
-    "count": 11,
+    "count": 9,
     "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
   },
   {
@@ -211,6 +218,13 @@
   },
   {
     "rule": "SL-1",
+    "file": "packages/core/src/backends/pulse-c/llvm-install.ts",
+    "symbol": "<module>",
+    "count": 2,
+    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+  },
+  {
+    "rule": "SL-1",
     "file": "packages/core/src/backends/pulse-c/toolchain.ts",
     "symbol": "fstarInstallCommand",
     "count": 4,
@@ -281,10 +295,10 @@
   },
   {
     "rule": "SL-1",
-    "file": "packages/core/src/backends/tla/pins.ts",
-    "symbol": "verifiedDownload",
+    "file": "packages/core/src/backends/pinned-download-rules.ts",
+    "symbol": "verifiedDownloadLines",
     "count": 4,
-    "reason": "builds a shell line by hand; it moves to the sh template in a migration batch"
+    "reason": "the proved pinned-download rule, moved from tla/pins.ts's verifiedDownload: lsc reads no sh template, so it joins words its callers have quoted with shellQuote, the proved shQuote"
   },
   {
     "rule": "SL-1",
@@ -372,7 +386,7 @@
   },
   {
     "rule": "SL-3",
-    "file": "packages/core/src/backends/pulse-c/index.ts",
+    "file": "packages/core/src/backends/pulse-c/llvm-install.ts",
     "symbol": "<module>",
     "count": 1,
     "reason": "apt-config shell prints its settings as assignments quoted for eval, which is its documented use; no value of pdd-kit's reaches it"

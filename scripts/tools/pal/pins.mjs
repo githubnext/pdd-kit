@@ -6,9 +6,9 @@ import { pathToFileURL } from "node:url";
 
 const [root] = process.argv.slice(2);
 const load = path => import(pathToFileURL(join(root, "packages/core/src/backends", path)).href);
-const { palPin, palLlvmDarwinX64 } = await load("pulse-c/pal.ts");
+const { palPin, palLlvmDarwinX64, palWindowsSources } = await load("pulse-c/pal.ts");
 const { palLlvmMajor, palLlvmAptKey } = await load("pulse-c/llvm.ts");
-const { llvmInstall } = await load("pulse-c/index.ts");
+const { llvmInstall } = await load("pulse-c/llvm-install.ts");
 const { fstarPin } = await load("pulse-c/toolchain.ts");
 const { verusRust } = await load("verus/release.ts");
 const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`;
@@ -26,10 +26,12 @@ const lines = {
   MICROMAMBA_URL: palLlvmDarwinX64.micromamba.url,
   MICROMAMBA_SHA256: palLlvmDarwinX64.micromamba.sha256,
   LLVM_CONDA: palLlvmDarwinX64.packages.map(({ url, sha256 }) => `${url} ${sha256}`).join("\n"),
-  // The source of each LGPL library darwin-x64's package bundles, which the release carries: one "file url sha256" a line,
-  // and the same as JSON for the licenses the package names it in.
-  LLVM_CONDA_SOURCES: palLlvmDarwinX64.sources.map(({ file, url, sha256 }) => `${file} ${url} ${sha256}`).join("\n"),
+  // The source of each LGPL library a PAL package bundles, which the release carries: every file, one "file url sha256"
+  // a line, with the mirror it is fetched from when its server doesn't answer after it, and as JSON for the licenses each
+  // platform's package names them in.
+  PAL_SOURCES: [...palLlvmDarwinX64.sources, ...palWindowsSources].map(source => `${source.file} ${source.url} ${source.sha256}${"mirror" in source ? ` ${source.mirror}` : ""}`).join("\n"),
   LLVM_CONDA_SOURCES_JSON: JSON.stringify(palLlvmDarwinX64.sources),
+  PAL_WINDOWS_SOURCES_JSON: JSON.stringify(palWindowsSources),
   RUST_VERSION: verusRust.version,
   FSTAR_VERSION: fstarPin.version,
 };

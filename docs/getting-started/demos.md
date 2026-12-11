@@ -1,6 +1,6 @@
 # Demos and examples
 
-This guide is for developers who have installed PDD Kit and want example prompts, a step-by-step walkthrough of a proof run, and the `pdd-kit` CLI commands. If you have not installed PDD Kit yet, see [Install PDD Kit](installation.md).
+This guide is for developers who have installed PDD Kit. It gives example prompts, a proof-run walkthrough, and the `pdd-kit` CLI commands. If you have not installed PDD Kit yet, see [Install PDD Kit](installation.md).
 
 ## Example prompts
 
@@ -34,7 +34,7 @@ On the plan path, you see these steps in your agent:
 1. **Questions.** The agent reads your code, tests and history. In the chat, it asks you when it needs more context, with choices.
 1. **The spec.** It writes the [spec](../reference/glossary.md#spec) and [SPOTs](../reference/glossary.md#spot) in your project, most often on your own code and tests. Two [reviewers](../reference/glossary.md#reviewers-and-adversaries) check them.
 1. **The plan.** It writes the [plan](../reference/glossary.md#plan) in `.pdd-kit/plans/SLUG/` in your project. `SLUG` is the folder name that the agent chooses and reports. Read `plan.md`, and tell the agent what to change. When the plan is `ready to prove`, reply `Prove the plan.` to approve it.
-1. **The proof.** The first time a [proof backend](../reference/glossary.md#proof-backend) is needed, PDD Kit installs its [proof tool](../reference/glossary.md#proof-tool) in `~/.pdd-kit/tools`, which needs network access. Then it proves the code, and two adversaries try to break the proof.
+1. **The proof.** The first time a [proof backend](../reference/glossary.md#proof-backend) is needed, PDD Kit installs its [proof tool](../reference/glossary.md#proof-tool) in `~/.pdd-kit/tools`, which needs network access. Then it proves the code, and two adversaries test for what the proof can't show, such as a spec that doesn't match what you meant.
 1. **CI.** `pdd-ship` edits your build and CI files to run the proof, with no separate question. It pushes nothing unless you ask. To skip this step, ask for a proof only.
 1. **The report.** The agent's last reply starts with the outcome: pass; blocked, with the blocker; or fail, with what is still open. Then it lists what is proven, tested and trusted, with each command it ran and the exit code. Only a pass is a proof.
 
@@ -67,5 +67,5 @@ Replace `LIST` with comma-separated agent names, such as `claude,codex`, and `CO
 
 - To read a generated plan, see [Read a PDD Kit plan](../../packages/core/docs/readable-plan.md).
 - To see how PDD Kit picks a backend and pins each proof tool, see [Proof backends and tool pins](../../packages/core/docs/proof-backends.md).
-- To look up terms from a plan or report, see the [Glossary](../reference/glossary.md).
+- To find terms from a plan or report, see the [Glossary](../reference/glossary.md).
 - If something fails, see [Troubleshooting](troubleshooting.md).

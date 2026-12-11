@@ -14,6 +14,7 @@ import { requireBuilt, requireStarted } from "../programs.ts";
 import { diagnosticLine, palErrors, palHome, palPaths, palPin, runPal, survey } from "./pal.ts";
 import { sha256Tree } from "../../../scripts/sha256-tree.mjs";
 import { fstarChecksums, fstarPin, fstarWindows } from "./toolchain.ts";
+import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
 
 const cArguments = (args: readonly string[], cwd: string) => args.filter(argument => !argument.startsWith("--")).map(file => resolve(cwd, file));
 
@@ -106,7 +107,7 @@ const report: BackendTool = {
         // F*'s output is read as F* prints it with no locale of the user's, as every tool output pdd-kit reads is.
         const run = await runProcess(["sh", "-c", 'exec "$@" 2>&1', "sh", ...argv], { cwd: out, signal, env: { ...process.env, LC_ALL: "C" } });
         lines.push(`$ ${argv.map(shellQuote).join(" ")}`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...describeFStarOutput(run.stdout));
-        if (run.exit_code !== 0) lines.push(`--- last output ---`, tail(run.stdout, 1_500));
+        if (run.exit_code !== 0) lines.push(`--- last output ---`, printedTail(tail(run.stdout, 1_500)));
         lines.push(...scanFStarSource(await readFile(join(out, name), "utf8")).map(marker => `generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}`));
       }
       const environment = fstarEnvironmentNotes(process.env);
@@ -154,7 +155,7 @@ const toolchain: BackendTool = {
     const exe = await realpath(onPath);
     const install = dirname(dirname(exe));
     const version = await runProcess([exe, "--version"], { cwd: process.cwd(), timeoutMs: 30_000, signal });
-    const lines = [`fstar.exe ${exe}`, ...version.stdout.split("\n").filter(Boolean).slice(0, 3).map(line => `  ${line}`), `pinned: F* ${fstarPin.version} (commit=${fstarPin.commit}), Z3 ${fstarPin.z3}`];
+    const lines = [`fstar.exe ${exe}`, ...version.stdout.split("\n").filter(Boolean).slice(0, 3).map(line => `  ${printedTail(line)}`), `pinned: F* ${fstarPin.version} (commit=${fstarPin.commit}), Z3 ${fstarPin.z3}`];
     const compare = async (name: string, read: () => Promise<string>, pinned: string) => {
       try {
         const hash = await read();
@@ -170,7 +171,7 @@ const toolchain: BackendTool = {
     await compare("lib/krml", () => sha256Tree(join(install, "lib", "krml")), pinned.krmllib);
     await compare(`lib/fstar/z3-${fstarPin.z3}/bin/${z3Program}`, () => sha256(join(install, "lib", "fstar", `z3-${fstarPin.z3}`, "bin", z3Program)), pinned.z3);
     const z3 = await realpath(join(install, "lib", "fstar", `z3-${fstarPin.z3}`, "bin", z3Program)).catch(() => undefined);
-    if (z3 !== undefined && !z3.startsWith(`${install}${sep}`)) lines.push(`NOTE the bundled Z3 resolves to ${z3}, outside the install at ${install}`);
+    if (z3 !== undefined && !z3.startsWith(`${install}${sep}`)) lines.push(`NOTE the bundled Z3 resolves to ${printedPath(z3)}, outside the install at ${printedPath(install)}`);
     lines.push("A Z3 that answers unsat to every query verifies a false claim. pdd-kit's canary: a `fn` with `ensures pure False` must be rejected.");
     return lines.join("\n");
   },

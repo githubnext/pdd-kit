@@ -20,14 +20,20 @@
  * `P.exe` in the current folder and then on PATH, cmd the same with PATHEXT's extensions, and PowerShell `P.ps1` too:
  * so every `P.<extension>` any of them may add, in the crate's folder or anywhere on PATH, is one such file.
  */
-import { spawn } from "node:child_process";
+import { AsyncLocalStorage } from "node:async_hooks";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, statSync, writeFileSync, type Stats } from "node:fs";
 import { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
 
 import { shQuote } from "../../shell-words.ts";
+import { linkBelow } from "../link-walk.ts";
+import { ancestorProblem, folderAclScript, inheritanceProblem, ownerOnlyProblem, readFolderAcls, readWhoamiUser } from "../../readers/windows-acl.ts";
+import { macAclProblem, readMacAcl, type MacAclScope } from "../../readers/macos-acl.ts";
+import { toolsHome } from "../tools-home.ts";
+import { windowsFolder } from "../windows-folder.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
 import { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } from "./system.ts";
@@ -37,12 +43,16 @@ import { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, fi
 import { itemHeads } from "./expand-rules.ts";
 import { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking, type ResolvedPlaces, type Source } from "./justify.ts";
 import { closingBracket, lineOf } from "./rust-text-rules.ts";
+import { closingCount, driftOf, isErrorLine, runCut } from "./account-run-rules.ts";
+import { folderVerdict } from "./account-folder-rules.ts";
 import { attributes, maskRust, wordEndingAt } from "./rusttext.ts";
 import { readPrinterStops, readVerusDocuments, readVerusRun, type VerusDocument, type VerusRun } from "../../readers/verus-run.ts";
+import { crateOf, isVstdPath } from "./trust-list-rules.ts";
 import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "./trust.ts";
 import { TrustLedger } from "../../trust/ledger.ts";
-import { printedPath } from "../../workflows/lib/printed-path.ts";
-import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
+import { insideFolder } from "../../mcp/protocol-rules.ts";
+import { printedPath, printedTail } from "../../workflows/lib/printed-path.ts";
+import { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError, type ImplName, type RustName, type VirFunction, type VirLog, type VirNode, type VirPathText } from "./vir.ts";
 
 /** What running a command gives back: its exit code (null when a signal ended it), its output, and whether it ran out of time. */
 /**
@@ -80,7 +90,7 @@ type CargoMetadata = {
 async function cargoMetadata(crate: string, run: RunCommand, graph: boolean): Promise<{ error: string } | { error?: undefined; metadata: CargoMetadata }> {
   const result = await run(["cargo", "metadata", ...graph ? [] : ["--no-deps"], "--format-version", "1"], { cwd: crate, timeoutMs: quickTimeoutMs });
   if (result.exit_code !== 0) {
-    const said = lastChars(`${result.stderr}${result.error === undefined || result.stderr.includes(result.error) ? "" : result.error}`.trim(), 600);
+    const said = printedTail(lastChars(`${result.stderr}${result.error === undefined || result.stderr.includes(result.error) ? "" : result.error}`.trim(), 600));
     // A cargo that didn't start says nothing on stderr: the reason is the error starting it, and the fix is Rust's install.
     // One that started and was stopped by a signal has no exit code either, and no error starting it.
     if (result.error !== undefined) return { error: `cargo couldn't start in ${printedPath(crate)} (${said}): install Rust with rustup (the pdd-setup skill installs the toolchain Verus pins), then run this again` };
@@ -173,80 +183,440 @@ function lineIndex(text: string) {
 
 /**
  * The target directory the account's own builds of the crate at `crate` use: one per checkout of its project, inside
- * `CARGO_TARGET_DIR`, which the operator sets, or else inside the `target` folder of the crate's workspace, as
- * `cargo metadata` reports the workspace in `metadata`, or of the crate itself. A Rust project keeps that folder out of
- * version control, and the account's source scans, build copies and trust checks treat any folder named `target` as
- * build output, never as the project's source. A `build.target-dir` the checkout configures is not used: the checkout
- * chose it, and a folder of another name would be read as source. The account builds and cleans in a `target` folder
- * only while it really is inside the checkout, links followed; outside it, only where the operator names. Cargo knows a
- * path package by its place in its workspace, not by its folder, so two checkouts of one project that share a target
- * directory, as a shared build cache is, share the crate's build: a build of one checkout leaves the other's
- * crate fresh, even between its `cargo clean -p` and its verification, and Verus doesn't run on it. The crates of one
- * workspace in a checkout share it, so the first run there builds vstd once. It throws when no such folder is inside
- * the checkout; trustAccount says why first (see accountTargetProblem).
+ * `CARGO_TARGET_DIR`, which the operator sets, or else in pdd-kit's own per-user state, beside the tools home:
+ * `~/.pdd-kit/verus/targets/<the SHA-256 of the checkout's real path>` (see accountTargetsHome). It is never under a name
+ * the checkout controls, so removing a fingerprint there (see forgetBinary) removes only pdd-kit's own build output. A
+ * `build.target-dir` the checkout configures is not used: the checkout chose it. Cargo knows a path package by its
+ * place in its workspace, not by its folder, so two checkouts of one project that share a target directory, as a
+ * shared build cache is, share the crate's build: a build of one checkout leaves the other's crate fresh, even between
+ * its `cargo clean -p` and its verification, and Verus doesn't run on it. The crates of one checkout share it, so the
+ * first run there builds vstd once. It throws when that folder can't be used; trustAccount says why first (see
+ * accountTargetProblem).
  */
 export const accountTarget = (crate: string, metadata: Pick<CargoMetadata, "workspace_root">) => {
-  const placed = accountTargetPlace(crate, metadata);
+  const placed = placedTarget(crate, metadata);
   if ("problem" in placed) throw new Error(placed.problem);
   return placed.target;
 };
 
 /** Why the account has no folder to build the crate at `crate` in, or nothing when it has one (see accountTarget). */
 export const accountTargetProblem = (crate: string, metadata: Pick<CargoMetadata, "workspace_root">) => {
-  const placed = accountTargetPlace(crate, metadata);
+  const placed = placedTarget(crate, metadata);
   return "problem" in placed ? placed.problem : undefined;
 };
 
 /** The folders, beside one another, in which the account builds and cleans for one checkout: see accountTarget. */
 export const accountFolders = (checkout: string) => [checkout, `${checkout}-plain`, `${checkout}-ascii`];
 
-function accountTargetPlace(crate: string, metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
-  const project = projectRootOf(crate);
-  const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
-  // A relative CARGO_TARGET_DIR is taken from the crate, as cargo run there takes it, so the account's builds of the
-  // crate and of its copies, which run in other folders, share one folder.
-  if (process.env.CARGO_TARGET_DIR) return { target: join(resolve(crate, process.env.CARGO_TARGET_DIR), "pdd-kit-account", checkout) };
-  const root = realPath(project);
-  const candidates = [...new Set([...metadata.workspace_root === undefined ? [] : [join(metadata.workspace_root, "target")], join(resolve(crate), "target")])];
-  // Each folder the account builds and cleans in, where it really is: inside the checkout, below a folder named
-  // `target`, which the source scans, the build copies and resolveFile read as build output.
-  const usable = (folder: string) => accountFolders(checkout).every(name => buildOutputOf(join(folder, "pdd-kit-account", name), root));
-  const inside = candidates.find(usable);
-  if (inside !== undefined) return { target: join(inside, "pdd-kit-account", checkout) };
-  const first = join(candidates[0]!, "pdd-kit-account");
-  return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${printedPath(first)}/${checkout} and those beside it, aren't all inside the checkout ${printedPath(project)} below a folder named target where they really are, with links followed (${printedPath(physicalPath(join(first, checkout)) ?? "a link there leads nowhere")}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
+/**
+ * The folder of the account's private targets, in pdd-kit's own per-user state beside the tools home:
+ * `~/.pdd-kit/verus/targets`, or `<PDD_KIT_TOOLS_HOME>/../verus/targets`.
+ */
+export const accountTargetsHome = (env: NodeJS.ProcessEnv = process.env) => join(dirname(toolsHome(env)), "verus", "targets");
+
+/**
+ * The file pdd-kit writes in the folder of the account's targets it made, and its text, so `pdd-kit uninstall --purge`
+ * removes that folder only when pdd-kit made it (setup's uninstall.ts reads the same mark).
+ */
+export const accountTargetsMark = { name: ".pdd-kit-verus-targets", text: "PDD Kit's Verus trust account builds here.\n" };
+
+/**
+ * Why the folder `folder`, which `found` describes, can't be on the way to the account's builds, or nothing when it
+ * can: it must be a folder itself, not a link (or a junction), and, where the system has owners and modes, with `own`
+ * (a folder the account builds in) this user's and private to them (mode 0700); else this user's or the system's
+ * (root's), and writable by no one else, its group included, unless it is sticky, as /tmp is, where no one can move
+ * another's folder. account-folder-rules.ts's folderVerdict decides; this reads the folder and words the refusal.
+ */
+function folderProblem(folder: string, found: Stats | undefined, own: boolean): string | undefined {
+  const fix = "remove it, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own for the account's builds";
+  const uid = process.getuid?.();
+  const mode = found === undefined ? 0 : found.mode & 0o7777;
+  const folderUid = found?.uid ?? 0;
+  const userUid = uid ?? 0;
+  // stat and getuid give whole numbers; anything else is refused rather than read.
+  if (!Number.isSafeInteger(folderUid) || !Number.isSafeInteger(userUid) || !Number.isSafeInteger(mode)) return `ACCOUNT TARGET: ${printedPath(folder)}'s owner or mode isn't a whole number: ${fix}`;
+  // A group can hold other users, so group write is others' write too; either needs the sticky bit. On Linux a POSIX
+  // access list shows its mask as the mode's group bits, and the mask bounds every named user's and group's entry, so
+  // this refuses any of them that may write too (and the 700, any that may reach one of the account's own).
+  switch (folderVerdict(found !== undefined, found?.isSymbolicLink() ?? false, found?.isDirectory() ?? false, folderUid, uid !== undefined, userUid, mode, own)) {
+    case 1: return `ACCOUNT TARGET: ${printedPath(folder)} isn't a folder of its own (a link, or not a folder): ${fix}`;
+    case 2: return `ACCOUNT TARGET: ${printedPath(folder)} belongs to another user (uid ${found!.uid}): ${fix}`;
+    case 3: return `ACCOUNT TARGET: ${printedPath(folder)} has mode ${(mode & 0o777).toString(8)}, not 700, so others can reach it: ${fix}`;
+    case 4: return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, belongs to another user (uid ${found!.uid}): ${fix}`;
+    case 5: return `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, has mode ${(mode & 0o777).toString(8)}, which lets others write in it: make it writable by you alone (chmod go-w ${printedPath(folder)}), or ${fix}`;
+  }
+  if (uid === undefined) return undefined;
+  // The account's builds make files and folders in one of its own, so on macOS what they would inherit counts too.
+  return process.platform === "darwin" ? macAccessListProblem(folder, fix, own ? "all" : "itself") : undefined;
+}
+
+/** How long one of the system's own tools the account asks about a folder may run before it is taken for one that hangs. */
+export const systemToolTimeoutMs = 10_000;
+
+/**
+ * Runs the system's own program `program` with `args` and the environment `env` alone, stopped once it has run
+ * `timeoutMs`: a tool that doesn't answer by then is a failure that says so, never a wait without end.
+ */
+export function boundedRun(program: string, args: readonly string[], env: Readonly<Record<string, string>>, timeoutMs: number): { status: number | null; stdout: string; stderr: string } {
+  const ran = spawnSync(program, [...args], { encoding: "utf8", windowsHide: true, env, timeout: timeoutMs, killSignal: "SIGKILL" });
+  if ((ran.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") return { status: null, stdout: "", stderr: `${printedPath(program)} didn't answer within ${timeoutMs / 1000} seconds, so it was stopped` };
+  return { status: ran.status, stdout: ran.stdout ?? "", stderr: ran.stderr || ran.error?.message || "" };
+}
+
+/** The refusal when a tool can't say whether the account's build folder `folder` is the user's alone, and why. */
+const cannotTell = (why: string, folder: string) => `ACCOUNT TARGET: ${why}, so pdd-kit can't tell that the build folder ${printedPath(folder)} is yours alone, and the account, which cleans and removes there, doesn't run`;
+
+/**
+ * On macOS, whose mode bits don't show a folder's access list, why the folder `folder`'s list lets someone other than
+ * its owner change it, or what `scope` says is made inside (see macAclProblem), or nothing when it doesn't: read with
+ * `/bin/ls -led`, and a list that can't be read whole is a refusal.
+ */
+function macAccessListProblem(folder: string, fix: string, scope: MacAclScope): string | undefined {
+  const ran = boundedRun("/bin/ls", ["-led", folder], { LC_ALL: "C" }, systemToolTimeoutMs);
+  if (ran.status !== 0) return cannotTell(`/bin/ls can't list the access list of ${printedPath(folder)} (${printedTail(ran.stderr.trim().slice(0, 300))})`, folder);
+  const read = readMacAcl(ran.stdout);
+  if (read.unread.length || read.records.length !== 1) return cannotTell(`the access list of ${printedPath(folder)} can't be read (${read.unread.join("; ")})`, folder);
+  const problem = macAclProblem(read.records[0]!, scope);
+  return problem === undefined ? undefined : `ACCOUNT TARGET: ${printedPath(folder)}, on the way to the account's builds, can be changed by others: ${problem}; remove that entry (chmod -a), or ${fix}`;
+}
+
+/** Whether the Windows path `path` is the folder `folder` or inside it, by Windows' own comparison of paths. */
+const insideOnWindows = (path: string, folder: string) => {
+  const rest = win32.relative(folder, path);
+  return insideFolder(rest, win32.isAbsolute(rest));
+};
+
+/**
+ * The folder Windows loaded this process's ntdll.dll from, which is its own System32, as Node.js's report lists the
+ * process's loaded libraries: the system's own answer, which no environment variable sets. Undefined where the report
+ * names no ntdll.dll.
+ */
+let systemLoaded: string | undefined | null = null;
+function loadedSystemFolder(): string | undefined {
+  if (systemLoaded !== null) return systemLoaded;
+  const report = process.report?.getReport() as { sharedObjects?: unknown } | undefined;
+  const libraries = Array.isArray(report?.sharedObjects) ? report.sharedObjects.filter((entry): entry is string => typeof entry === "string") : [];
+  const ntdll = libraries.find(path => win32.basename(path).toLowerCase() === "ntdll.dll" && win32.isAbsolute(path));
+  systemLoaded = ntdll === undefined ? undefined : win32.dirname(ntdll);
+  return systemLoaded;
+}
+
+/** Whether two Windows paths name one folder, by Windows' own comparison of paths, without case. */
+const sameOnWindows = (one: string, other: string) => win32.normalize(one).toLowerCase() === win32.normalize(other).toLowerCase();
+
+/**
+ * Windows' own program `name`, in `System32` as `windowsFolder` finds it in `env`, or why it isn't run: SystemRoot isn't
+ * an absolute folder on a drive; that folder, or where it really is (`real`), isn't the one Windows loaded this
+ * process's own libraries from (`loaded`, see loadedSystemFolder), so a SystemRoot naming another folder, or a link on
+ * its way, never picks the program; or the folder or the program is inside one of `outside`, the checkout and the
+ * account's own folders, whose contents the checkout or the account's builds choose.
+ */
+export function windowsToolPath(name: string, env: NodeJS.ProcessEnv, outside: readonly string[], real: (path: string) => string, loaded: string | undefined): { program: string } | { problem: string } {
+  const folder = windowsFolder(env);
+  if (folder === undefined) return { problem: `SystemRoot isn't an absolute folder on a drive (X:\\…), so Windows' own ${name} wasn't run` };
+  if (loaded === undefined) return { problem: `Node.js's report names no ntdll.dll Windows loaded, so pdd-kit can't tell that ${printedPath(folder)} is Windows' own folder, and Windows' own ${name} wasn't run` };
+  for (const path of [folder, real(folder)]) {
+    if (!sameOnWindows(path, loaded)) return { problem: `SystemRoot's System32 is ${printedPath(path)}, but Windows loaded its own libraries from ${printedPath(loaded)}, so Windows' own ${name} wasn't run` };
+  }
+  const program = win32.join(folder, name);
+  for (const path of [folder, real(folder), program, real(program)]) {
+    const within = outside.find(place => insideOnWindows(path, place));
+    if (within !== undefined) return { problem: `Windows' own ${name} would be ${printedPath(path)}, inside ${printedPath(within)}, which the checkout or the account's builds fill, so it wasn't run` };
+  }
+  return { program };
 }
 
 /**
- * Whether `path` really is build output of the checkout at `root` (a real path): with its links followed, it is inside
- * `root`, below a folder named `target` there. A link on the way that can't be followed is never.
+ * Runs Windows' own program `name` (see windowsToolPath) with `args`. Its environment holds Windows' own folders and
+ * `env` alone, never the rest of the caller's: no PATH and no PSModulePath, so nothing the caller names is found or
+ * loaded.
  */
-function buildOutputOf(path: string, root: string): boolean {
-  const physical = physicalPath(path);
-  return physical !== undefined && physical !== root && under(physical, [root]) && relative(root, physical).split(sep).includes("target");
+function windowsTool(name: string, args: readonly string[], outside: readonly string[], env: Readonly<Record<string, string>> = {}): { status: number | null; stdout: string; stderr: string } {
+  const found = windowsToolPath(name, process.env, outside, realPath, loadedSystemFolder());
+  if ("problem" in found) return { status: null, stdout: "", stderr: found.problem };
+  const { SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
+  const own = Object.entries({ SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP }).filter((entry): entry is [string, string] => entry[1] !== undefined);
+  return boundedRun(found.program, args, { ...Object.fromEntries(own), LC_ALL: "C", ...env }, systemToolTimeoutMs);
+}
+
+/** This user's SID, as `whoami /user` says it, read once it is read; else why it can't be. */
+let userSid: string | null = null;
+function currentSid(outside: readonly string[]): string | { problem: string } {
+  if (userSid !== null) return userSid;
+  const ran = windowsTool("whoami.exe", ["/user", "/fo", "csv", "/nh"], outside);
+  if (ran.status !== 0) return { problem: printedTail(ran.stderr.trim().slice(0, 300)) || `whoami exited ${ran.status}` };
+  const read = readWhoamiUser(ran.stdout);
+  if (read.unread.length !== 0 || read.records.length !== 1) return { problem: read.unread.join("; ") || "it printed no SID" };
+  userSid = read.records[0]!;
+  return userSid;
 }
 
 /**
- * Where `path` really is: its nearest part that exists (a link among them, even one that leads nowhere), with its links
- * followed (see realPathAsStored), and the rest of `path` as written below it; undefined when a link there can't be
- * followed.
+ * On Windows, why the account can't build below the folders `folders`, or nothing when it can: each folder's owner and
+ * access list, read afresh through .NET in PowerShell (folderAclScript), one PowerShell for them all, must pass
+ * ownerOnlyProblem for the account's own (`own`) and ancestorProblem for each on the way to them, so no other user can
+ * move, remove or replace a folder on the way; and each of `parents`, a folder the account is to make one in, must pass
+ * inheritanceProblem, so the folder made there is safe from the moment it is made. Each of the account's own folders this run made (`made`) is given an
+ * access list that is the user's alone first, `icacls /inheritance:r /grant:r *<SID>:(OI)(CI)F`, so what is made in it
+ * inherits it. A tool that doesn't answer, or a line this can't read, is a refusal.
  */
-function physicalPath(path: string): string | undefined {
+function windowsAclProblem(folders: readonly string[], own: (folder: string) => boolean, made: ReadonlySet<string>, outside: readonly string[], parents: ReadonlySet<string> = new Set()): string | undefined {
+  if (folders.length === 0) return undefined;
+  const fix = "the account builds only in a folder whose access list is yours alone, below folders no other user can change; remove the folder, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own";
+  const sid = currentSid(outside);
+  if (typeof sid !== "string") return cannotTell(`pdd-kit can't read your SID with whoami (${sid.problem})`, folders.at(-1)!);
+  for (const folder of folders.filter(folder => made.has(folder) && own(folder))) {
+    const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`], outside);
+    if (set.status !== 0) return cannotTell(`icacls couldn't make ${printedPath(folder)} yours alone (${printedTail((set.stdout + set.stderr).trim().slice(0, 300))})`, folder);
+  }
+  const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], outside, { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
+  const { records, unread } = readFolderAcls(read.status === 0 ? read.stdout : "", folders.length);
+  if (read.status !== 0 || unread.length) {
+    return cannotTell(`the access lists of the folders on the way to ${printedPath(folders.at(-1)!)} can't be read (${read.status === 0 ? unread.join("; ") : printedTail(read.stderr.trim().slice(0, 300))})`, folders.at(-1)!);
+  }
+  for (const [index, folder] of folders.entries()) {
+    const mine = own(folder);
+    const problem = mine ? ownerOnlyProblem(records[index]!, sid) : ancestorProblem(records[index]!, sid) ?? (parents.has(folder) ? inheritanceProblem(records[index]!, sid) : undefined);
+    if (problem !== undefined) return `ACCOUNT TARGET: ${printedPath(folder)} ${mine ? "isn't yours alone" : "is on the way to the account's builds, and other users can change it"}: ${problem}; ${fix}`;
+  }
+  return undefined;
+}
+
+/**
+ * Why the account can't build in the folders `leaves`, or the folders it made on the way when it can. Every folder from
+ * the file system's root down to each leaf is looked at before anything below it is made: one that is missing is made,
+ * one level at a time, private to this user (mode 0700), and each must pass folderProblem, `own` from the folder `own`
+ * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused; every folder
+ * already there is looked at, its access list included, before anything is made, and one the account is to make a
+ * folder in must give a folder made there nothing another user could replace it with, read again before a folder is
+ * made in one the first look didn't read so; each folder that isn't as the first look found it (not there then, made by
+ * this run, even where one was there before, or put in its place) is made private when it is one of the account's own
+ * and read before anything is made in it; and then every folder on the way is read again, at once (see
+ * windowsAclProblem).
+ */
+function privateChain(leaves: readonly string[], own: string, checkout: string): { problem: string } | { made: Set<string> } {
+  const chain: string[] = [];
+  for (const leaf of leaves) {
+    const path: string[] = [];
+    for (let at = resolve(leaf); ; at = dirname(at)) {
+      path.unshift(at);
+      if (dirname(at) === at) break;
+    }
+    for (const folder of path) if (!chain.includes(folder)) chain.push(folder);
+  }
+  const mine = (folder: string) => folder === own || folder.startsWith(`${own}${sep}`);
+  const windows = process.platform === "win32";
+  // Where Windows' own tools may never be: the checkout and the account's own folders.
+  const outside = [...new Set([checkout, realPath(checkout), own])];
+  // On Windows, every folder already there is looked at, its access list included, before anything is made; each is
+  // kept by what it is (its device and number), so one put in its place since is told from it.
+  const there = new Map<string, string>();
+  const identity = (folder: string) => {
+    const found = lstatSync(folder, { bigint: true, throwIfNoEntry: false });
+    return found === undefined ? undefined : `${found.dev}:${found.ino}`;
+  };
+  // The folders whose access lists show that what a folder made in them inherits is safe.
+  const parents = new Set<string>();
+  if (windows) {
+    for (const folder of chain) {
+      const found = lstatSync(folder, { throwIfNoEntry: false });
+      if (found === undefined) continue;
+      const problem = folderProblem(folder, found, mine(folder));
+      if (problem !== undefined) return { problem };
+      there.set(folder, identity(folder) ?? "");
+    }
+    // A folder the account is to make one in passes only when what a folder made there inherits is safe.
+    for (const folder of chain) if (!there.has(folder)) parents.add(dirname(folder));
+    const problem = windowsAclProblem([...there.keys()], mine, new Set(), outside, parents);
+    if (problem !== undefined) return { problem };
+  }
+  const made = new Set<string>();
+  // Whether a folder on the way wasn't as the first look found it: not there then, made by this run, or put in its place.
+  let unexpected = false;
+  for (const folder of chain) {
+    let found = lstatSync(folder, { throwIfNoEntry: false });
+    if (found === undefined) {
+      // On Windows, a folder to be made in one whose inheritance the first look didn't read (one that was there then,
+      // and is gone now) waits until that is read.
+      if (windows && !parents.has(dirname(folder))) {
+        const problem = windowsAclProblem([dirname(folder)], mine, new Set(), outside, new Set([dirname(folder)]));
+        if (problem !== undefined) return { problem };
+        parents.add(dirname(folder));
+      }
+      // On macOS, what a folder made here would inherit from the folder above counts before it is made.
+      const inherits = process.platform === "darwin" ? macAccessListProblem(dirname(folder), "set CARGO_TARGET_DIR to a folder of your own for the account's builds", "folders") : undefined;
+      if (inherits !== undefined) return { problem: inherits };
+      try {
+        mkdirSync(folder, { mode: 0o700 });
+        made.add(folder);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") return { problem: `ACCOUNT TARGET: ${printedPath(folder)} can't be made: ${(error as Error).message}` };
+      }
+      found = lstatSync(folder, { throwIfNoEntry: false });
+    }
+    // On Windows, a folder that wasn't there at the first look, made by this run or by another since, is made private
+    // (one of the account's own) and read, what a folder made in it inherits included, before anything is made in it
+    // or changed through it.
+    const changed = windows && (!there.has(folder) || made.has(folder) || identity(folder) !== there.get(folder));
+    unexpected ||= changed;
+    const problem = folderProblem(folder, found, mine(folder)) ?? (changed ? windowsAclProblem([folder], mine, made, outside, new Set([folder])) : undefined);
+    if (problem !== undefined) return { problem };
+  }
+  // Then, when a folder wasn't as the first look found it, the whole chain is read again, so a folder that appeared or
+  // was put in its place since, made by this run or not, is read too, and the account goes on only with every folder on
+  // the way read at once.
+  if (unexpected) {
+    const problem = windowsAclProblem(chain, mine, new Set(), outside);
+    if (problem !== undefined) return { problem };
+  }
+  return { made };
+}
+
+/**
+ * Where `path` really is: its nearest folder that exists, where it really is (see realPath), and the rest of `path` as
+ * written below it, so the folders the account looks at and makes are the real ones, and a link the person has on the way
+ * to their home, as macOS's /var is, isn't taken for one put there.
+ */
+function physical(path: string): string {
   const rest: string[] = [];
   let at = resolve(path);
-  for (; dirname(at) !== at; at = dirname(at)) {
+  while (lstatSync(at, { throwIfNoEntry: false }) === undefined && dirname(at) !== at) {
+    rest.unshift(basename(at));
+    at = dirname(at);
+  }
+  return join(realPath(at), ...rest);
+}
+
+/**
+ * The tag Cargo writes in a target folder it makes, which `cargo clean` requires before it removes anything there
+ * (https://bford.info/cachedir/): the account makes its folders itself, private, so it writes the tag in each.
+ */
+const cacheDirTag = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n# For information about cache directory tags see https://bford.info/cachedir/\n";
+
+/**
+ * Writes Cargo's cache directory tag, as a new file only, in each of the account's folders `folders` that has none;
+ * why one can't be written, or one there isn't Cargo's, or nothing. A tag already there is read, never written over: it
+ * must be a regular file that starts with the tag's signature, as Cargo checks before it cleans, or the account stops
+ * and says to remove it, since cargo clean would refuse the folder and leave stale builds the account would read.
+ */
+function tagged(folders: readonly string[]): string | undefined {
+  const signature = cacheDirTag.slice(0, cacheDirTag.indexOf("\n"));
+  for (const folder of folders) {
+    const tag = join(folder, "CACHEDIR.TAG");
     try {
-      lstatSync(at);
-      break;
+      writeFileSync(tag, cacheDirTag, { flag: "wx", mode: 0o600 });
+      continue;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return `ACCOUNT TARGET: Cargo's cache directory tag can't be written in ${printedPath(folder)}, so cargo clean wouldn't clean there: ${(error as Error).message}`;
+    }
+    // The tag there, read only from the regular file its name holds itself: opened without following a link or waiting
+    // on a pipe or device, then that same file by its name, looked at without following one (Windows has no O_NOFOLLOW),
+    // and no more of it than the signature.
+    let start = "";
+    try {
+      const descriptor = openSync(tag, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+      try {
+        const opened = fstatSync(descriptor, { bigint: true });
+        const named = lstatSync(tag, { bigint: true, throwIfNoEntry: false });
+        if (opened.isFile() && named?.isFile() === true && named.dev === opened.dev && named.ino === opened.ino) {
+          const bytes = Buffer.alloc(signature.length);
+          start = bytes.subarray(0, readSync(descriptor, bytes, 0, bytes.length, 0)).toString("latin1");
+        }
+      } finally {
+        closeSync(descriptor);
+      }
     } catch {
-      rest.unshift(basename(at));
+      start = "";
+    }
+    if (start !== signature) return `ACCOUNT TARGET: ${printedPath(tag)} isn't Cargo's cache directory tag (a regular file that starts with "${signature}"), so cargo clean wouldn't clean ${printedPath(folder)}: remove it, so the account writes it again`;
+  }
+  return undefined;
+}
+
+/**
+ * The targets one trust account has placed, each by its crate and the settings that place it, for that account alone:
+ * its first look checks the whole way to the folder (see privateChain), which no other user can change once it passed,
+ * so the rest of the same account builds and cleans there without asking the system again, as on Windows each look
+ * starts PowerShell. Each trustAccount starts with none; outside one, every call looks again.
+ */
+const placements = new AsyncLocalStorage<Map<string, string>>();
+
+/** Where each target the account placed was checked from: the account's own folder above it and the checkout. */
+const placedFrom = new Map<string, { own: string; checkout: string }>();
+
+/**
+ * The account's folder `folder`, one of a placed target's folders (see accountFolders), after the whole way to it is
+ * checked again, as its first look did (see privateChain), with Cargo's tag in it: each cleanup and removal there looks
+ * again first, since the account's own builds run the checkout's build scripts, which run as the user. Throws with the
+ * reason when it no longer passes, or when it isn't a folder the account placed, and nothing is cleaned.
+ */
+function checkedAgain(folder: string): string {
+  const target = [...placedFrom.keys()].find(placed => accountFolders(placed).includes(folder));
+  if (target === undefined) throw new Error(`ACCOUNT TARGET: ${printedPath(folder)} isn't a folder the account placed, so nothing is cleaned there`);
+  const { own, checkout } = placedFrom.get(target)!;
+  const placed = privateChain(accountFolders(target), own, checkout);
+  if ("problem" in placed) throw new Error(placed.problem);
+  const untagged = tagged(accountFolders(target));
+  if (untagged !== undefined) throw new Error(untagged);
+  return folder;
+}
+
+/** Where the account builds the crate at `crate` (see accountTargetPlace), looked up once a trust account. */
+function placedTarget(crate: string, metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
+  const placed = placements.getStore();
+  const key = JSON.stringify([resolve(crate), process.env.CARGO_TARGET_DIR ?? null, toolsHome()]);
+  const known = placed?.get(key);
+  if (known !== undefined) return { target: known };
+  const found = accountTargetPlace(crate, metadata);
+  if ("target" in found) placed?.set(key, found.target);
+  return found;
+}
+
+function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
+  const project = projectRootOf(crate);
+  const insideCheckout = (folder: string, what: string) => under(folder, [project, realPath(project)]) || under(realPath(folder), [realPath(project)])
+    ? { problem: `ACCOUNT TARGET: ${what}, ${printedPath(folder)}, is inside the checkout ${printedPath(project)}, whose names the checkout controls: name a folder of your own outside it` }
+    : undefined;
+  // A relative CARGO_TARGET_DIR is taken from the crate, as cargo run there takes it, so the account's builds of the
+  // crate and of its copies, which run in other folders, share one folder. It is held to the same rule: outside the
+  // checkout, every folder on its way this user's or the system's and writable by no one else, and the account's own
+  // folder in it private to this user.
+  if (process.env.CARGO_TARGET_DIR) {
+    const base = physical(resolve(crate, process.env.CARGO_TARGET_DIR));
+    const inside = insideCheckout(base, "CARGO_TARGET_DIR");
+    if (inside !== undefined) return inside;
+    const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
+    const target = join(base, "pdd-kit-account", checkout);
+    const placed = privateChain(accountFolders(target), dirname(target), project);
+    if ("problem" in placed) return placed;
+    const untagged = tagged(accountFolders(target));
+    if (untagged !== undefined) return { problem: untagged };
+    const outside = insideCheckout(base, "CARGO_TARGET_DIR");
+    if (outside !== undefined) return outside;
+    placedFrom.set(target, { own: dirname(target), checkout: project });
+    return { target };
+  }
+  const state = physical(dirname(toolsHome()));
+  const inside = insideCheckout(state, "pdd-kit's state folder (the folder above PDD_KIT_TOOLS_HOME)");
+  if (inside !== undefined) return inside;
+  const home = join(state, "verus", "targets");
+  const target = join(home, createHash("sha256").update(realPath(project)).digest("hex"));
+  const placed = privateChain(accountFolders(target), home, project);
+  if ("problem" in placed) return placed;
+  const untagged = tagged(accountFolders(target));
+  if (untagged !== undefined) return { problem: untagged };
+  placedFrom.set(target, { own: home, checkout: project });
+  const marked = placed.made.has(home);
+  // Only a folder of the account's targets that this run made is marked as pdd-kit's, so uninstall removes only that;
+  // one that was there before stays unmarked, and uninstall keeps it.
+  if (marked) {
+    try {
+      writeFileSync(join(home, accountTargetsMark.name), accountTargetsMark.text, { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      return { problem: `ACCOUNT TARGET: ${printedPath(home)} can't be marked as pdd-kit's: ${(error as Error).message}` };
     }
   }
-  try {
-    return join(realPathAsStored(at), ...rest);
-  } catch {
-    return undefined;
-  }
+  return { target };
 }
 
 /** The name a Cargo target's crate has in paths, `web_frontend` for the target `web-frontend`. */
@@ -263,7 +633,7 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
   // holds, and one cut short leaves the crate fresh, so Verus wouldn't run and the account would fail for nothing.
   const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-vir-"));
   try {
-    await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: crate });
+    await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: crate });
     // Only the crates of the target's package, the root, get `--output-json`: each writes its JSON document on standard
     // output, whatever a crate of another package prints of its own.
     const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--output-json", "--log", "vir", "--log", "impl-names", "--log-dir", logs];
@@ -277,10 +647,10 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
     const printerStops = result.exit_code === 101 && result.stderr_truncated !== true ? readPrinterStops(result.stderr) : [];
     const outcome = { exit: result.exit_code, output, stdout: result.stdout, truncated: result.stdout_truncated === true, subject: `${packageName} ${flags.join(" ")}`, printerStops };
     const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
-    if (text === undefined) return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
+    if (text === undefined) return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", printedTail(lastChars(output, 1_500))], unreadable: "no log" };
     try {
       const log = readVirLog(text);
-      const own = log.functions.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName);
+      const own = log.functions.filter(entry => !isVstdPath(entry.owningModule) && crateOf(entry.owningModule) === crateName);
       lines.push(`--- ${own.length} function(s) Verus checked or trusts in ${crateName} (a function marked #[verifier::external], or outside verus!, is not in the log; a verified crate it depends on is audited on its own)`);
       for (const fn of own) lines.push(`${printedPath(fn.span.file)}:${fn.span.line} ${fn.mode} ${friendlyName(fn.path)}`);
       const names = await readFile(join(logs, "crate.impl_names"), "utf8").then(names => readImplNames(names, log)).catch((error: unknown) => error instanceof VirLogError ? error : undefined);
@@ -288,7 +658,7 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
       const items = trustItems(log, { crate: crateName, ...names instanceof Map ? { implNames: names } : {} });
       lines.push(`--- ${items.length} trusted or assumed item(s)`, ...items.length ? describeTrustItems(items) : ["none"]);
       // The crate's own functions and datatypes, each with the file it is in, which tells a binary's from its library's of one name.
-      const verified = new Set([...own.map(fn => `${fn.path} ${fn.span.file}`), ...log.datatypes.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName).map(entry => `${entry.path} ${entry.span.file}`)]);
+      const verified = new Set([...own.map(fn => `${fn.path} ${fn.span.file}`), ...log.datatypes.filter(entry => !isVstdPath(entry.owningModule) && crateOf(entry.owningModule) === crateName).map(entry => `${entry.path} ${entry.span.file}`)]);
       const resolutions = await checkResolutions(text, log, own, crate, project, crateName, packageName, flags, run, target, verusArgs, metadata);
       lines.push(...resolutions.lines);
       // The crate's own functions whose bodies Verus checked: no spec function, no assume_specification, no external_body,
@@ -299,7 +669,7 @@ async function targetAccount(crate: string, packageName: string, crateName: stri
       return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName), problems: resolutions.problems };
     } catch (error) {
       const why = error instanceof VirLogError ? error.message : String(error);
-      return { ...outcome, lines: [...lines, `The VIR log can't be read: ${why}. Its format is the pinned Verus release's (${verusVersion}); read crate.vir by hand with \`--log vir\`.`, lastChars(result.stderr, 600)], unreadable: why };
+      return { ...outcome, lines: [...lines, `The VIR log can't be read: ${why}. Its format is the pinned Verus release's (${verusVersion}); read crate.vir by hand with \`--log vir\`.`, printedTail(lastChars(result.stderr, 600))], unreadable: why };
     }
   } finally {
     await rm(logs, { recursive: true, force: true });
@@ -336,7 +706,7 @@ async function checkResolutions(text: string, log: VirLog, functions: readonly V
   const noCheating = async (where: string, shownAs: string) => {
     const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-no-cheating-"));
     try {
-      await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: where });
+      await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: where });
       const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--no-verify", "--no-cheating", "--log", "vir", "--log-dir", logs];
       const result = await run(command, { cwd: where });
       const output = `${result.stdout}${result.stderr}`;
@@ -379,7 +749,7 @@ async function checkResolutions(text: string, log: VirLog, functions: readonly V
       }
     }
   }
-  if (unchecked !== undefined) problems.push(`UNCHECKED RESOLUTION ${label}: the log shows ${count} assume(has_resolved(…)) that read as Verus's own resolution inference, and Verus with --no-cheating, which finds any written in the crate, didn't check them: ${unchecked}; so whether the crate wrote one is unknown: ${lastChars(pass.output.trim(), 600)}`);
+  if (unchecked !== undefined) problems.push(`UNCHECKED RESOLUTION ${label}: the log shows ${count} assume(has_resolved(…)) that read as Verus's own resolution inference, and Verus with --no-cheating, which finds any written in the crate, didn't check them: ${unchecked}; so whether the crate wrote one is unknown: ${printedTail(lastChars(pass.output.trim(), 600))}`);
   else if (pass.reported > shown) problems.push(`WRITTEN RESOLUTION ${label}: Verus with --no-cheating, checked before its resolution inference adds assumes of its own, reports ${pass.reported} assume or admit written in the crate, and its log shows ${shown} as the crate's, so the crate wrote ${pass.reported - shown} of the assume(has_resolved(…)) the log reads as Verus's own (in ${inferred.map(fn => friendlyName(fn.path)).join(", ")}), as a macro can: each is an unproven assumption`);
   return { lines, problems };
 }
@@ -391,15 +761,23 @@ async function checkResolutions(text: string, log: VirLog, functions: readonly V
  * stopped by a signal or a deadline, had its output cut by the runner, or exited otherwise, is cut short.
  */
 export function cutShort(result: CommandResult): string | undefined {
-  if (result.error !== undefined) return `it couldn't be run: ${result.error}`;
-  if (result.timed_out || result.exit_code === null) return `it was stopped${result.timed_out ? " at its deadline" : " by a signal"} before it ran to its end`;
+  // The output's lines, split where `^` and `$` split it with the m flag; account-run-rules.ts reads each line, and decides.
+  const lines = `${result.stdout}${result.stderr}`.split(/[\n\r\u2028\u2029]/);
+  const closings = lines.map(closingCount).filter(count => count >= 0);
+  const errorLines = lines.filter(isErrorLine).length;
   // The runner keeps only so much output: a count of refusals read from part of it says nothing.
-  if (result.stdout_truncated || result.stderr_truncated) return "the runner cut its output short, so the errors it printed can't all be counted";
-  if (result.exit_code === 0) return undefined;
-  const output = `${result.stdout}${result.stderr}`;
-  const closings = [...output.matchAll(/^error: could not compile `[^`]+` \([^)]*\) due to (\d+) previous errors?(?:; \d+ warnings? emitted)?$/gm)].map(match => Number(match[1]));
-  const errors = (output.match(/^error(?:\[[A-Z0-9]+\])?: /gm) ?? []).length - closings.length;
-  return closings.length === 1 && closings[0] === errors ? undefined : `it exited ${result.exit_code} without the compiler's count of the errors it printed, so it may not have run to its end`;
+  const truncated = result.stdout_truncated === true || result.stderr_truncated === true;
+  const exitCode = result.exit_code ?? -1;
+  // An exit status is a whole number; one that isn't, which no process gives, is read as no exit 0.
+  if (!Number.isSafeInteger(exitCode)) return cutShort({ ...result, exit_code: -1 });
+  switch (runCut(result.error === undefined, result.timed_out, result.exit_code === null, truncated, exitCode, closings, errorLines)) {
+    case 0: return undefined;
+    case 1: return `it couldn't be run: ${result.error}`;
+    case 2: return "it was stopped at its deadline before it ran to its end";
+    case 3: return "it was stopped by a signal before it ran to its end";
+    case 4: return "the runner cut its output short, so the errors it printed can't all be counted";
+    default: return `it exited ${result.exit_code} without the compiler's count of the errors it printed, so it may not have run to its end`;
+  }
 }
 
 /**
@@ -453,10 +831,9 @@ export function logDrift(original: string, retry: string): string[] {
     if (!(error instanceof VirLogError)) throw error;
     return [`a log can't be read: ${error.message}`];
   }
-  const drift: string[] = [];
-  if (before.length !== after.length) drift.push(`it holds ${after.length} forms, and the crate's ${before.length}`);
-  for (let at = 0; at < Math.min(before.length, after.length) && drift.length < 4; at++) if (before[at]!.digest !== after[at]!.digest) drift.push(`${before[at]!.name} differs`);
-  return drift;
+  // account-run-rules.ts compares the digests: -1 when the numbers of forms differ, then each place whose digest differs.
+  return driftOf(before.map(form => form.digest), after.map(form => form.digest))
+    .map(at => at === -1 ? `it holds ${after.length} forms, and the crate's ${before.length}` : `${before[at]!.name} differs`);
 }
 
 /**
@@ -774,7 +1151,7 @@ async function plainExpansion(where: string, packageName: string, flags: readonl
   const target = `${accountTarget(crate, metadata)}-plain`;
   const verus = await verusToolchain(run, where);
   const env = { RUSTC_BOOTSTRAP: "1", ..."toolchain" in verus ? { RUSTUP_TOOLCHAIN: verus.toolchain } : {} };
-  await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: where, env });
+  await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(target)], { cwd: where, env });
   return run(["cargo", "rustc", "-q", "-p", packageName, ...flags, "--target-dir", target, "--", ...print], { cwd: where, env });
 }
 
@@ -782,7 +1159,7 @@ async function plainExpansion(where: string, packageName: string, flags: readonl
 async function verusToolchain(run: RunCommand, cwd: string): Promise<{ toolchain: string } | { error: string }> {
   const version = await run(["verus", "--version"], { cwd, timeoutMs: quickTimeoutMs });
   const toolchain = /^\s*Toolchain:\s*(\S+)/m.exec(`${version.stdout}${version.stderr}`)?.[1];
-  return toolchain === undefined ? { error: `\`verus --version\` names no toolchain: ${lastChars(`${version.stdout}${version.stderr}`.trim(), 300)}` } : { toolchain };
+  return toolchain === undefined ? { error: `\`verus --version\` names no toolchain: ${printedTail(lastChars(`${version.stdout}${version.stderr}`.trim(), 300))}` } : { toolchain };
 }
 
 /**
@@ -820,7 +1197,7 @@ async function compareExpansions(crate: string, packageName: string, flags: read
   const failed = (why: string) => ({ lines: [`$ cargo rustc -p ${packageName} ${flags.join(" ")} -- -Zunpretty=expanded   (failed)`], problems: [`UNEXPANDED ${packageName} ${flags.join(" ")}: so whether the verifier compiles what the build does is unknown; ${why}`] });
   const shipped = await expand(crate);
   if (shipped.exit_code === 0 && !expansionPrinted(shipped.stdout)) return failed("the plain build printed no expansion, so there is nothing to compare: cargo may have found the crate fresh");
-  if (shipped.exit_code !== 0) return failed(`the crate as it ships doesn't expand, so it doesn't build (an attribute the build alone applies that doesn't exist fails here too): ${lastChars(shipped.stderr.trim(), 600)}`);
+  if (shipped.exit_code !== 0) return failed(`the crate as it ships doesn't expand, so it doesn't build (an attribute the build alone applies that doesn't exist fails here too): ${printedTail(lastChars(shipped.stderr.trim(), 600))}`);
   const build = buildOnly.length ? buildFolders(crate, metadata) : undefined;
   const copy = build === undefined ? undefined : await copyBuild(build);
   try {
@@ -833,13 +1210,14 @@ async function compareExpansions(crate: string, packageName: string, flags: read
       }
       plain = await expand(copy.at(crate));
       if (plain.exit_code === 0 && !expansionPrinted(plain.stdout)) return failed("the plain build of a copy without the build-only attributes printed no expansion, so there is nothing to compare");
-      if (plain.exit_code !== 0) return failed(`the expansion of a copy without the build-only attributes failed: ${lastChars(plain.stderr.trim(), 600)}`);
+      if (plain.exit_code !== 0) return failed(`the expansion of a copy without the build-only attributes failed: ${printedTail(lastChars(plain.stderr.trim(), 600))}`);
     }
-    if (!besideLibrary) await run(["cargo", "clean", "-p", packageName, "--target-dir", accountTarget(crate, metadata)], { cwd: crate });
+    if (!besideLibrary) await run(["cargo", "clean", "-p", packageName, "--target-dir", checkedAgain(accountTarget(crate, metadata))], { cwd: crate });
     else {
       // The library is built as it is verified, and only the binary is compiled again.
       await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, "--lib"], { cwd: crate });
-      await forgetBinary(accountTarget(crate, metadata), packageName, flags[1]!);
+      const forgot = await forgetBinary(checkedAgain(accountTarget(crate, metadata)), packageName, flags[1]!);
+      if (forgot !== undefined) return failed(forgot);
     }
     const verifier = await run(["cargo", "verus", "verify", "--target-dir", accountTarget(crate, metadata), "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", "-Zunpretty=expanded"], { cwd: crate });
     const removed = buildOnly.map(found => `#[${found.attribute}] on ${found.item}`).join(", ");
@@ -847,7 +1225,7 @@ async function compareExpansions(crate: string, packageName: string, flags: read
     const erased = erasedPass(verifier.stdout);
     const first = firstPass(verifier.stdout);
     if (erased === undefined || first === undefined) {
-      const problem = `UNEXPANDED ${packageName} ${flags.join(" ")}: so whether the verifier compiles what the build does is unknown; Verus printed no ${erased === undefined ? "expansion with the ghost code erased" : "first pass before it"}: ${lastChars(`${verifier.stdout.slice(-300)}${verifier.stderr}`.trim(), 600)}`;
+      const problem = `UNEXPANDED ${packageName} ${flags.join(" ")}: so whether the verifier compiles what the build does is unknown; Verus printed no ${erased === undefined ? "expansion with the ghost code erased" : "first pass before it"}: ${printedTail(lastChars(`${verifier.stdout.slice(-300)}${verifier.stderr}`.trim(), 600))}`;
       return { lines: [`$ ${command}   (failed)`], problems: [problem] };
     }
     const plainItems = expandedItems(plain.stdout);
@@ -969,7 +1347,7 @@ async function resolvingInBuild(crate: string, packageName: string, flags: reado
       }
     }
     const shown = `$ ${command.slice(0, 4 + flags.length).join(" ")}, on a copy whose crate root also asks, in a plain build, what is at the path of each ghost item a verifier-only use imports`;
-    if (result.exit_code === null || (result.exit_code !== 0 && elsewhere)) return { ...all, lines: [`${shown}: it failed elsewhere, so every such path counts as one the build finds something else at: ${lastChars(result.stderr.trim(), 600)}`] };
+    if (result.exit_code === null || (result.exit_code !== 0 && elsewhere)) return { ...all, lines: [`${shown}: it failed elsewhere, so every such path counts as one the build finds something else at: ${printedTail(lastChars(result.stderr.trim(), 600))}`] };
     const absent = (index: number) => said[index]!.missing && !said[index]!.found;
     // `::<crate>` names a crate: the crate's own paths may lead to another crate of its name.
     const twin = !absent(0);
@@ -994,7 +1372,7 @@ async function newCrateVstd(run: RunCommand): Promise<{ version: string } | { er
     const made = await run(["cargo", "verus", "new", "--lib", "probe"], { cwd: scratch, timeoutMs: quickTimeoutMs });
     const manifest = made.exit_code === 0 ? await readFile(join(scratch, "probe", "Cargo.toml"), "utf8").catch(() => "") : "";
     const version = /^\s*vstd\s*=\s*"=([^"]+)"\s*$/m.exec(manifest)?.[1];
-    return version === undefined ? { error: `\`cargo verus new --lib\` wrote no vstd dependency from crates.io (exit ${made.exit_code ?? "none"}): ${lastChars(`${manifest}${made.stderr}`.trim(), 300)}` } : { version };
+    return version === undefined ? { error: `\`cargo verus new --lib\` wrote no vstd dependency from crates.io (exit ${made.exit_code ?? "none"}): ${printedTail(lastChars(`${manifest}${made.stderr}`.trim(), 300))}` } : { version };
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -1072,17 +1450,30 @@ async function trustedExterns(packageName: string, flags: readonly string[], run
  * out, is removed. `cargo clean -p` would also clean the package's library, which Verus, taking its arguments per
  * package, would then compile only to print its expansion, leaving the binary nothing to link; and a newer time on the
  * binary's file isn't enough where Cargo checks sources by their content.
+ *
+ * `target` is the account's own: in pdd-kit's per-user state, private to this user (see accountTarget), or in the
+ * operator's CARGO_TARGET_DIR, never under a name the checkout controls; on Windows, a folder whose access list is
+ * yours alone. Below it, Cargo lays out plain folders, so a
+ * link on the way to a fingerprint folder isn't Cargo's. Every fingerprint folder that names the binary is walked
+ * before any is removed: when one is reached through a link, nothing is removed, and the problem says where it is.
  */
-async function forgetBinary(target: string, packageName: string, binary: string): Promise<void> {
+export async function forgetBinary(target: string, packageName: string, binary: string): Promise<string | undefined> {
+  const fingerprints: string[] = [];
   for (const profile of await readdir(target).catch(() => [] as string[])) {
     for (const units of [join(target, profile, "build", packageName), join(target, profile, "debug", "build", packageName)]) {
       for (const unit of await readdir(units).catch(() => [] as string[])) {
         const dir = join(units, unit, "fingerprint");
-        if ((await readdir(dir).catch(() => [] as string[])).includes(`bin-${binary}`)) await rm(dir, { recursive: true, force: true });
+        if (!(await readdir(dir).catch(() => [] as string[])).includes(`bin-${binary}`)) continue;
+        const link = linkBelow(target, dir);
+        if (link !== undefined) return `the binary ${binary} can't be compiled again for its expansion: its Cargo fingerprint, ${printedPath(dir)}, is reached through the symbolic link ${printedPath(link)}, so nothing was removed`;
+        fingerprints.push(dir);
       }
     }
   }
+  for (const dir of fingerprints) await rm(dir, { recursive: true, force: true });
+  return undefined;
 }
+
 
 /**
  * A trait impl the build compiles: the names its trait may have (the last segment written, and each name a `use … as`
@@ -1168,9 +1559,6 @@ const traitKey = (trait: string) => {
   const path = trait.includes("<") ? trait.slice(0, trait.indexOf("<")) : trait;
   return `${path.split("::").at(-1)}${trait.slice(path.length)}`;
 };
-
-/** Rust's tokens, whitespace and its spans aside: what two expansions of the same tokens print alike. */
-const tokens = (text: string) => text.replace(/\s+/g, " ").replace(/ (?=[^A-Za-z0-9_])|(?<=[^A-Za-z0-9_]) /g, "").trim();
 
 /** The full path a type written in the module `module` (`app::handlers`) names, as far as its words tell. */
 function typePath(written: string, module: string, crateName: string): RustName {
@@ -1327,7 +1715,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
       copied.set(copy.at(source.path), { source, text, marks: marks.reverse() });
     }
     const expanded = await plainExpansion(copy.at(crate), packageName, flags, run, metadata, crate);
-    if (expanded.exit_code !== 0) return { error: lastChars(expanded.stderr.trim(), 600) };
+    if (expanded.exit_code !== 0) return { error: printedTail(lastChars(expanded.stderr.trim(), 600)) };
     if (!expansionPrinted(expanded.stdout)) return { error: "the plain build printed no expansion, so no impl it compiles can be read" };
     const seen = new Map<number, number>();
     const marks: { at: number; index: number }[] = [];
@@ -1420,7 +1808,7 @@ async function compiledImpls(crate: string, packageName: string, crateName: stri
       const recordedHeads = record === undefined ? [] : derivedHeads(recorded.stdout);
       const key = (output: string, head: ImplHead, read: (text: string) => string) => `${head.modules.join("::")}\0${implTraitWritten(head.head)}\0${implSelfWritten(head.head)}\0${read(output.slice(head.at, head.end))}`;
       const same = record !== undefined && compared.length === recordedHeads.length && compared.every((head, index) => key(text, head, part => recordFreeTokens(part)) === key(recorded.stdout, recordedHeads[index]!, part => recordFreeTokens(part)));
-      const why = recorded.exit_code !== 0 ? `rustc stopped: ${lastChars(recorded.stderr.trim(), 600)}`
+      const why = recorded.exit_code !== 0 ? `rustc stopped: ${printedTail(lastChars(recorded.stderr.trim(), 600))}`
         : record === undefined ? "rustc printed no record of its expansions that reads as one"
         : !same ? "the expansion rustc recorded doesn't hold the derived impls the account compared, one for one and token for token"
         : references.writers === undefined ? `rustc's record of its own derives in a file with nothing imported can't be read: ${references.unread}`
@@ -1516,7 +1904,7 @@ async function referenceDerives(types: readonly { definition: string; derives: r
       await writeFile(join(scratch, "reference.rs"), file);
       const expand = (print: readonly string[]) => run(["rustc", "--edition", edition, "--crate-type", "lib", "--crate-name", "pdd_kit_reference", ...print, join(scratch, "reference.rs")], { cwd: crate, timeoutMs: quickTimeoutMs, env });
       const expanded = await expand(["-Zunpretty=expanded"]);
-      if (!expansionPrinted(expanded.stdout)) return { error: `rustc printed no expansion of the reference derives: ${lastChars(expanded.stderr.trim(), 600)}` };
+      if (!expansionPrinted(expanded.stdout)) return { error: `rustc printed no expansion of the reference derives: ${printedTail(lastChars(expanded.stderr.trim(), 600))}` };
       const unknown = new Set([...expanded.stderr.matchAll(/cannot find derive macro `([A-Za-z_][A-Za-z0-9_]*)`/g)].map(match => match[1]!));
       if (unknown.size && attempt === 0) {
         refused = unknown;
@@ -1533,7 +1921,7 @@ async function referenceDerives(types: readonly { definition: string; derives: r
       // The same file again, with rustc's record of its expansions: the derive each impl's `automatically_derived` comes from.
       const recorded = await expand(expansionRecord);
       const record = readHygiene(recorded.stdout);
-      if (record === undefined) return { impls, unread: `rustc printed no record of them: ${lastChars(recorded.stderr.trim(), 600)}` };
+      if (record === undefined) return { impls, unread: `rustc printed no record of them: ${printedTail(lastChars(recorded.stderr.trim(), 600))}` };
       const writers = types.map(() => new Map<string, ReferenceWriter>());
       for (const impl of implsIn(recorded.stdout)) {
         const index = /^pdd_kit_reference_(\d+)$/.exec(impl.modules[0] ?? "")?.[1];
@@ -1601,7 +1989,7 @@ function writtenByBuiltin(record: HygieneRecord | undefined, copyCrate: string, 
   return (site, name, writer, producer) => {
     if (!sourceLines.has(site.source)) sourceLines.set(site.source, lineIndex(site.source.text));
     const lines = sourceLines.get(site.source)!;
-    const where = (entry: DeriveEntry) => `#[derive(${entry.path})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
+    const where = (entry: DeriveEntry) => `#[derive(${printedPath(entry.path)})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
     const named = deriveEntriesOf(site, name).filter(entry => entry.name === writer.name);
     // Another attribute macro around a derive of that name could hand rustc's built-in derive tokens placed where the
     // code wrote the derive, and so pass for it.
@@ -1651,7 +2039,7 @@ export async function langTraits(run: RunCommand, cwd: string): Promise<Set<Rust
   if (!rustcTraits.has(toolchain)) rustcTraits.set(toolchain, (async () => {
     const printed = await run(["rustc", "--print", "sysroot"], { cwd, timeoutMs: quickTimeoutMs, env: { RUSTUP_TOOLCHAIN: toolchain } });
     const sysroot = printed.stdout.trim();
-    if (printed.exit_code !== 0 || !isAbsolute(sysroot)) return { error: `\`rustc --print sysroot\` for ${toolchain} exits ${printed.exit_code ?? "with no code"} and prints ${JSON.stringify(sysroot)}, not a folder: ${lastChars(printed.stderr.trim(), 300)}` };
+    if (printed.exit_code !== 0 || !isAbsolute(sysroot)) return { error: `\`rustc --print sysroot\` for ${toolchain} exits ${printed.exit_code ?? "with no code"} and prints ${JSON.stringify(sysroot)}, not a folder: ${printedTail(lastChars(printed.stderr.trim(), 300))}` };
     const library = join(sysroot, "lib", "rustlib", "src", "rust", "library");
     const crates = await Promise.all(["core", "alloc", "std"].map(async crate => ({ crate, files: await rustSources(join(library, crate, "src")) })));
     const empty = crates.filter(entry => !entry.files.length).map(entry => entry.crate);
@@ -1785,7 +2173,7 @@ export type RefuteFunction = { name: string; file: string; line: number; column:
  * wrote no log that can be read; `logRefused` when the run is the one without a VIR log, after the pinned Verus wrote
  * neither results nor a log with it.
  */
-export type RefuteRun = { read: VerusRun; truncated: boolean; exitCode: number | null; functions: readonly RefuteFunction[] | undefined; logRefused?: boolean };
+export type RefuteRun = { read: Omit<VerusRun, "unread"> & { complete: boolean }; truncated: boolean; exitCode: number | null; functions: readonly RefuteFunction[] | undefined; logRefused?: boolean };
 
 /**
  * The test target a run is of: the package's id as cargo metadata gives it (undefined when it gives none), the cargo
@@ -1816,7 +2204,7 @@ export function judgeRefute(run: RefuteRun, at: RefuteTarget, items: readonly Re
   const { read, exitCode } = run;
   if (exitCode === null || exitCode >= 126) return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
   if (run.truncated) return { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" };
-  if (read.unread.length) return { verdict: "unattributed", why: `its output holds ${read.unread.length} record(s) that can't be read, each shown as UNREAD` };
+  if (!read.complete) return { verdict: "unattributed", why: "its output holds records that can't be read, each shown as UNREAD" };
   const { crate } = at;
   if (at.shared) return { verdict: "unattributed", why: `the run also builds another target of the package whose crate is ${crate}, and Verus's results name a crate, so this target's can't be told apart` };
   const documents = read.records.documents.filter(document => document.functions.some(name => name.startsWith(`${crate}::`)));
@@ -1880,11 +2268,12 @@ const verdictOrder: RefuteVerdict["verdict"][] = ["rejected", "absent", "interru
  * outcomes count by verdictOrder whatever their order. `targetDir`, when given, is where cargo builds, cleaned of the
  * package before each run; else cargo builds where its environment says.
  */
-export async function refuteRuns(crate: string, entry: CargoPackage, items: readonly RefutedPlace[], run: RunCommand, workspace: string, targetDir?: string): Promise<{ lines: string[]; problems: string[]; outcome: "refuted" | Exclude<RefuteVerdict["verdict"], "rejected" | "absent"> }> {
+export async function refuteRuns(ledger: TrustLedger, crate: string, entry: CargoPackage, items: readonly RefutedPlace[], run: RunCommand, workspace: string, show: (path: string) => string, targetDir?: string): Promise<{ lines: string[]; problems: string[]; outcome: "refuted" | Exclude<RefuteVerdict["verdict"], "rejected" | "absent"> }> {
   const lines: string[] = [];
   const problems: string[] = [];
   let outcome: Exclude<RefuteVerdict["verdict"], "absent"> = "rejected";
   const targets = refuteTargets(entry);
+  lines.push(...refutedObligations(ledger, items, show));
   for (const name of [...new Set(items.map(item => item.name))].sort()) {
     const unusable = refuteNameProblem(name);
     if (unusable !== undefined) {
@@ -1899,6 +2288,7 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
       if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome)) outcome = "unattributed";
       continue;
     }
+    const key = refuteKey(show(named[0]!.file), name);
     const reported: string[] = [];
     /** The runs whose output wasn't read whole (a record that can't be read, or cut short): with one, no outcome of the test's runs is taken as whole. */
     const partialRuns: string[] = [];
@@ -1908,9 +2298,11 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
       const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
       // In the C locale, as the reader reads what the tools print.
       const verify = async (verusArgs: readonly string[], functions?: () => Promise<RefuteFunction[] | undefined>): Promise<RefuteRun> => {
-        if (targetDir !== undefined) await run(["cargo", "clean", "-p", entry.name, ...dir], { cwd: crate });
+        if (targetDir !== undefined) await run(["cargo", "clean", "-p", entry.name, "--target-dir", checkedAgain(targetDir)], { cwd: crate });
         const result = await run(["cargo", "verus", "verify", ...dir, "--fwd-verus-args-to", "roots", "-p", entry.name, ...flags, "--message-format=json", "--", "--cfg", `pdd_refute="${name}"`, "--output-json", ...verusArgs], { cwd: crate, env: { LC_ALL: "C" } });
-        return { read: readVerusRun(result.stdout), truncated: result.stdout_truncated === true, exitCode: result.exit_code, functions: await functions?.() };
+        // Each record of its output the reader can't read is the ledger's, a line of its own, never dropped or folded.
+        const read = ledger.readWhole(readVerusRun(result.stdout), `${flags.join(" ")} run of ${name}`, lines);
+        return { read, truncated: result.stdout_truncated === true, exitCode: result.exit_code, functions: await functions?.() };
       };
       /** The run with a VIR log of its own, which tells which function is the test. */
       const logged = async (): Promise<RefuteRun> => {
@@ -1923,12 +2315,11 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
           await rm(logs, { recursive: true, force: true });
         }
       };
-      // Each record a run's output holds that the reader can't read is a line of its own, never dropped or folded, and
-      // so is an output the runner cut short; either way the run wasn't read whole.
+      // A run whose output held a record the reader can't read (an UNREAD line, from the ledger), or that the runner cut
+      // short (an INCOMPLETE line), wasn't read whole.
       const unread = (run: RefuteRun) => {
-        for (const entry of run.read.unread) problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
-        if (run.truncated) problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: the runner cut its output short, so it wasn't read whole`);
-        if (run.read.unread.length || run.truncated) partialRuns.push(flags.join(" "));
+        if (run.truncated) lines.push(ledger.incomplete(`INCOMPLETE ${flags.join(" ")} run of ${name}: the runner cut its output short, so it wasn't read whole`));
+        if (!run.read.complete || run.truncated) partialRuns.push(flags.join(" "));
       };
       let ran = await logged();
       unread(ran);
@@ -1950,15 +2341,41 @@ export async function refuteRuns(crate: string, entry: CargoPackage, items: read
     }
     // A rejection in one target doesn't make up for a run whose output couldn't be read whole: the test isn't refuted,
     // as its UNREAD and INCOMPLETE lines already fail the account.
+    // Only Verus's rejection of a test whose runs were read whole is its evidence; without it, its obligation counts.
     if (found === "rejected" && partialRuns.length) {
-      problems.push(`NOT REFUTED ${name}: Verus rejects it inside the test, but the output of its ${partialRuns.join(", ")} run couldn't be read whole (an UNREAD or INCOMPLETE line above), so its runs weren't read whole`);
+      lines.push(`NOT REFUTED ${name}: Verus rejects it inside the test, but the output of its ${partialRuns.join(", ")} run couldn't be read whole (an UNREAD or INCOMPLETE line above), so its runs weren't read whole`);
       found = "unattributed";
-    } else if (found === "rejected") lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
-    else problems.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it inside the test in no test target (${reported.join("; ") || "the package has none"}), so the contract allows the answer this test was written to rule out, or its failure can't be told to be the test's`);
+    } else if (found === "rejected") {
+      ledger.evidence("refuted", key, `Verus rejects it inside the test`);
+      lines.push(`refuted    ${name}  (Verus rejects it, as it must)`);
+    } else lines.push(`NOT REFUTED ${name}: with --cfg pdd_refute="${name}" Verus rejects it inside the test in no test target (${reported.join("; ") || "the package has none"}), so the contract allows the answer this test was written to rule out, or its failure can't be told to be the test's`);
     const came = found === undefined || found === "absent" ? "unattributed" : found;
     if (verdictOrder.indexOf(came) > verdictOrder.indexOf(outcome)) outcome = came;
   }
   return { lines, problems, outcome: outcome === "rejected" ? "refuted" : outcome };
+}
+
+/** A refuted test's key: its file, as the account shows it, and its name, which only it has in the crate (refuteRuns refuses two). */
+const refuteKey = (file: string, name: string) => `${file}::${name}`;
+
+/**
+ * The obligations of a crate's refuted tests (`items`): each test the checks can run, its name a Rust identifier that
+ * only it has, is an obligation of its file, as the account shows it (`show`), keyed by refuteKey, which only Verus's
+ * rejection inside the test, in runs read whole, is evidence of (refuteRuns). Each file that holds a refuted test is a
+ * source of the account; one whose tests are all refused by name counts as no obligation came from it. Gives back the
+ * lines to print.
+ */
+function refutedObligations(ledger: TrustLedger, items: readonly RefutedPlace[], show: (path: string) => string): string[] {
+  const lines: string[] = [];
+  for (const file of [...new Set(items.map(item => item.file))].sort()) ledger.source(show(file));
+  for (const name of [...new Set(items.map(item => item.name))].sort()) {
+    const named = items.filter(item => item.name === name);
+    if (refuteNameProblem(name) !== undefined || named.length > 1) continue;
+    const from = show(named[0]!.file);
+    const unknown = ledger.obligation(from, "refuted", refuteKey(from, name), `${from}:${named[0]!.start.line}`);
+    if (unknown !== undefined) lines.push(unknown);
+  }
+  return lines;
 }
 
 /**
@@ -1976,7 +2393,7 @@ export const refuteNameProblem = (name: string): string | undefined => /^[A-Za-z
  * anywhere; and each refuted one (`#[cfg(pdd_refute = "<name>")]`, off by default) enabled alone, which Verus must
  * reject in some test target: a refuted test that verifies means the contract allows an answer it was meant to rule out.
  */
-async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackage, sources: readonly Source[], run: RunCommand, verusVersion: string, metadata: CargoMetadata): Promise<{ lines: string[]; problems: string[]; items: TrustItem[]; complete: boolean; verified: CheckedFunction[] }> {
+async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackage, sources: readonly Source[], run: RunCommand, verusVersion: string, metadata: CargoMetadata, show: (path: string) => string): Promise<{ lines: string[]; problems: string[]; items: TrustItem[]; complete: boolean; verified: CheckedFunction[] }> {
   const packageName = entry.name;
   const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
   const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${printedPath(source.path)} ${line}`));
@@ -2015,10 +2432,10 @@ async function proofTests(ledger: TrustLedger, crate: string, entry: CargoPackag
         if (file !== undefined) verified.push({ ...fn, file });
       }
     }
-    if (account.exit !== 0 || account.errors !== 0) problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
+    if (account.exit !== 0 || account.errors !== 0) problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${printedTail(lastChars(account.output.trim(), 800))}`);
   }
   if (gated.length) {
-    const refuted = await refuteRuns(crate, entry, gated, run, metadata.workspace_root ?? crate, accountTarget(crate, metadata));
+    const refuted = await refuteRuns(ledger, crate, entry, gated, run, metadata.workspace_root ?? crate, show, accountTarget(crate, metadata));
     lines.push(...refuted.lines);
     problems.push(...refuted.problems);
   }
@@ -2601,7 +3018,7 @@ export async function buildConfigProblems(crate: string, run: RunCommand, enviro
   const inside = (file: string) => under(file, environment.untrusted);
   const ask = async (format: string[]) => run(["cargo", "config", "get", "-Zunstable-options", ...format], { cwd: crate, timeoutMs: quickTimeoutMs, env: { RUSTC_BOOTSTRAP: "1" } });
   const [json, shown] = [await ask(["--format", "json"]), await ask(["--show-origin"])];
-  if (json.exit_code !== 0) return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${printedPath(crate)}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stderr.trim(), 400)}`] };
+  if (json.exit_code !== 0) return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${printedPath(crate)}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${printedTail(lastChars(json.stderr.trim(), 400))}`] };
   // Where each key was set: the file `--show-origin` names on its line; for an array, which cargo merges from every file
   // that sets it, the file of each element.
   const origins = new Map<string, string>();
@@ -2616,7 +3033,7 @@ export async function buildConfigProblems(crate: string, run: RunCommand, enviro
   try {
     parsed = JSON.parse(json.stdout);
   } catch {
-    return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${printedPath(crate)} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stdout.trim(), 200)}`] };
+    return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${printedPath(crate)} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${printedTail(lastChars(json.stdout.trim(), 200))}`] };
   }
   const keys: [string[], unknown][] = [];
   const flatten = (value: unknown, path: string[]) => {
@@ -2810,6 +3227,8 @@ export type TrustAccount = { lines: string[]; matches: boolean; refused?: true }
  * when every log was read and every check passed. Every command runs through accountRunner, with `spawner`.
  */
 export async function trustAccount(opened: string, expectFile: string | undefined, spawner: RunCommand, release: VerusRelease, files?: readonly string[]): Promise<TrustAccount> {
+  // The account runs with targets of its own to place once (see placements).
+  if (placements.getStore() === undefined) return await placements.run(new Map(), () => trustAccount(opened, expectFile, spawner, release, files));
   const verusVersion = release.version;
   // The crate as cargo and rustc name it, with its links followed, so a place either reports is one of the sources read here.
   const crate = realPath(opened);
@@ -2891,7 +3310,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
       // crate say nothing of the rest.
       if ((account.documents ?? []).some(each => !each.entire)) problems.push(`PARTIAL    ${label}: Verus verified only part of a crate (a --verify-* flag), so its results say nothing of the rest`);
       if (verifiedWhole(account, flags, entry)) ledger.evidence("verified", label, `Verus's run of ${label}`);
-      if (account.exit !== 0 || (account.errors ?? 0) > 0) problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
+      if (account.exit !== 0 || (account.errors ?? 0) > 0) problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${printedTail(lastChars(account.output.trim(), 600))}`);
       if (account.items === undefined) complete = false;
       else own.push(...account.items);
       if (flags[0] === "--lib") for (const item of account.verified ?? []) libraryItems.add(item);
@@ -2903,7 +3322,7 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         glue.push(`unverified glue  ${entry.name} ${flags.join(" ")}  the crate ${crateNameOf(target.name)} holds no code Verus verifies (no function or type of its own in Verus's log), so what it compiles is trusted as a whole, and its build isn't compared with what the verifier compiles`);
         const shipped = await plainExpansion(crate, entry.name, flags, run, found.metadata);
         if (shipped.exit_code === 0 && !expansionPrinted(shipped.stdout)) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the plain build printed no expansion, so its linking attributes can't be counted`);
-        else if (shipped.exit_code !== 0) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${lastChars(shipped.stderr.trim(), 600)}`);
+        else if (shipped.exit_code !== 0) problems.push(`UNEXPANDED ${entry.name} ${flags.join(" ")}: the crate as it ships doesn't expand, so it doesn't build: ${printedTail(lastChars(shipped.stderr.trim(), 600))}`);
         else {
           // Each linking attribute it builds is matched with its own TRUSTED site, never a total: a TRUSTED attribute on
           // an item the build leaves out, or in another target's files, must not stand for another one.
@@ -3060,12 +3479,13 @@ export async function trustAccount(opened: string, expectFile: string | undefine
         for (const match of source.code.matchAll(/#\s*\[\s*verifier\s*(?:::|\()\s*external_trait_specification\b/g)) problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${printedPath(relative(dir, source.path).split(sep).join("/"))}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${printedPath(relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/"))}, the one place for it)`);
       }
     }
-    const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata);
+    // Each file by its path from the crate, with `/` between names on every system, as the account shows it.
+    const show = (path: string) => pathFrom(crate, path);
+    const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata, show);
     lines.push(...tests.lines);
     // Without a trust list, each SPOT the package's sources mark is an obligation, and a test target's verified run that
     // holds it its evidence.
     if (expectFile === undefined) {
-      const show = (path: string) => pathFrom(crate, path);
       const spots = spotObligations(ledger, packageSources, show);
       lines.push(...spots.lines);
       for (const fn of tests.verified) {
@@ -3251,7 +3671,7 @@ async function installedVerus(cwd: string, run: RunCommand): Promise<{ version: 
   const result = await run(["verus", "--version"], { cwd, timeoutMs: quickTimeoutMs });
   const version = /^\s*Version:\s*(\S+)/m.exec(result.stdout)?.[1];
   if (result.exit_code === 0 && version !== undefined) return { version };
-  return { problem: result.exit_code === null && !result.timed_out ? "there is no verus on PATH" : `\`verus --version\` printed no version (exit ${result.exit_code ?? "none"}): ${lastChars(`${result.stdout}${result.stderr}`.trim(), 300)}` };
+  return { problem: result.exit_code === null && !result.timed_out ? "there is no verus on PATH" : `\`verus --version\` printed no version (exit ${result.exit_code ?? "none"}): ${printedTail(lastChars(`${result.stdout}${result.stderr}`.trim(), 300))}` };
 }
 
 /**

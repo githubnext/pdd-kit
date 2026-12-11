@@ -60,8 +60,9 @@ The following table lists the check commands and related tools:
 | Replay traces from the project root | `pdd-kit tool tla differential models/tla/<Module>/crosscheck --out <report.json> [--seed <s>]` |
 | Run Apalache's symbolic checks (installs Apalache on first use) | `pdd-kit tool tla apalache <apalache-mc arguments…>` |
 
-The single-run `pdd-kit tool tla tlc` wrapper can exit `0` even when TLC exits nonzero. Read the verdict
-and the printed `exit` line. Use the unit's prove command as a gate.
+The single-run `pdd-kit tool tla tlc` wrapper exits `0` only on `PASS`, and `1` on a counterexample, an error or an
+`UNCHECKED` run (`125` when TLC couldn't read the spec or configuration). Read the verdict and the printed `exit` line
+too. The unit's prove command is the gate CI runs.
 
 Put `java` on `PATH` before running TLC. The backend installs and checks the checksum of the TLA+ tools jar, not Java.
 The same jar contains TLC and the SANY parser.
@@ -147,10 +148,12 @@ checks the TLA+ tools out at that release and prints where SANY, TLC and their t
 `pdd-kit tool tla source apalache` does the same for Apalache. Whether the installed TLC takes a configuration keyword
 (`POSTCONDITION`, `ALIAS`) is what a probe with that keyword says.
 
-Apalache checks the same specs symbolically, with an SMT solver, and needs type annotations. Its `check` is bounded by
-`--length`, so a NoError covers only runs that long and is unchecked beyond them, unless the invariant is inductive:
-`check --init=IndInv --inv=IndInv --length=1` and `check --inv=IndInv --length=0` both pass. Use it where TLC's state
-space is too big for constants that reach the bug, or to show an invariant inductive.
+Apalache checks the same specs symbolically, with an SMT solver, and needs type annotations. `pdd-kit tool tla apalache`
+prints `apalache-mc`'s exit status and output without drawing a verdict, so Apalache's output is your own reading, never
+a `pdd-kit` verdict. Its `check` is bounded by `--length`, so `NoError` covers only runs up to that length and leaves
+longer runs unchecked. An inductive invariant needs both `check --init=IndInv --inv=IndInv --length=1` and
+`check --inv=IndInv --length=0` to pass. Use Apalache to explore bounds past TLC's state space or test an inductive
+invariant. `prove` and CI run only TLC, so every proven property needs TLC's `PASS` in a configuration `prove` runs.
 
 ### Search structurally with `ast_grep`
 

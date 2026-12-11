@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import { programOnPath } from "../path-program.ts";
 import type { ToolPin, Unit } from "../types.ts";
+import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 
 /** PAL at the commit the backend pins; it has no releases, only nightly tags. */
 export const palPin = { tool: "pal", version: "5bff9b42a0fce69d8b991746b64f40ce8830725f", source: "https://github.com/FStarLang/pal" } as const satisfies ToolPin;
@@ -45,11 +46,12 @@ async function readDiagnostics(out: string): Promise<{ diagnostics: PalDiagnosti
             line: (entry.range?.start?.line ?? -1) + 1,
             column: (entry.range?.start?.character ?? -1) + 1,
             severity: entry.severity ?? 1,
-            message: entry.message ?? "",
+            // PAL's text, which the survey and the runner quote, so each control in it is written as \u{…}.
+            message: printedText(entry.message ?? ""),
         })));
         return { diagnostics, problems: [] };
     } catch (error) {
-        return { diagnostics: [], problems: [`PAL's diagnostics.json isn't JSON in LSP's shape: ${error instanceof Error ? error.message : String(error)}`] };
+        return { diagnostics: [], problems: [`PAL's diagnostics.json isn't JSON in LSP's shape: ${printedText(error instanceof Error ? error.message : String(error))}`] };
     }
 }
 
@@ -111,7 +113,7 @@ export async function includeFolders(files: readonly string[], signal: AbortSign
 
 /** A diagnostic as one line to quote: where it is and what PAL said. */
 export const diagnosticLine = (diagnostic: PalDiagnostic, cwd: string) =>
-    `${diagnostic.file.startsWith(`${cwd}/`) ? diagnostic.file.slice(cwd.length + 1) : diagnostic.file}:${diagnostic.line}:${diagnostic.column}: ${diagnostic.message}`;
+    `${printedPath(diagnostic.file.startsWith(`${cwd}/`) ? diagnostic.file.slice(cwd.length + 1) : diagnostic.file)}:${diagnostic.line}:${diagnostic.column}: ${diagnostic.message}`;
 
 /** PAL's errors, the follow-on "(internal, …)" lines dropped when a first-hand error says the same thing first. */
 export const palErrors = (run: PalRun) => {
@@ -171,11 +173,13 @@ export async function survey(files: readonly string[], cwd: string, signal: Abor
  * set release carries unchanged as `file`, so a person can rebuild that library and put it in place of the bundled one.
  * libiconv's is GNU's release the package was built from, and conda-forge's recipe with its patch at the feedstock commit
  * the package records (info/recipe/meta.yaml, extra.sha). The build stops on a bundled LGPL or GPL package with no source here.
+ * A source with a `mirror` is fetched from it when `url` doesn't answer, as GNU's server sometimes doesn't, and must
+ * have the pinned SHA-256 from either.
  */
 export const palLlvmDarwinX64 = {
     micromamba: { version: "2.10.0-0", url: "https://github.com/mamba-org/micromamba-releases/releases/download/2.10.0-0/micromamba-osx-64", sha256: "8421462a1ef1df9f7acd114f9e2a24c1332ce4f4e29f44465b4acb44e2755172" },
     sources: [
-        { package: "libiconv", file: "libiconv-1.18.tar.gz", url: "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz", sha256: "3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8" },
+        { package: "libiconv", file: "libiconv-1.18.tar.gz", url: "https://ftp.gnu.org/pub/gnu/libiconv/libiconv-1.18.tar.gz", mirror: "https://mirrors.kernel.org/gnu/libiconv/libiconv-1.18.tar.gz", sha256: "3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8" },
         { package: "libiconv", file: "libiconv-feedstock-c7fdcb1b68d6579a08d0c5dc5f34cbbf38780538.tar.gz", url: "https://github.com/conda-forge/libiconv-feedstock/archive/c7fdcb1b68d6579a08d0c5dc5f34cbbf38780538.tar.gz", sha256: "2b622d73b331f3129445323170d2d0c9b8a4779ad0325916b19fde143f65cd22" },
     ],
     packages: [
@@ -225,3 +229,13 @@ export const palLlvmDarwinX64 = {
         { url: "https://conda.anaconda.org/conda-forge/osx-64/zstd-1.6.0-h7710f1d_0.conda", sha256: "d56bf285212f994bd5a5dada92a97a417b4f8c5effdf0e4039c54ad6d57b6b06", license: "BSD-3-Clause" },
     ],
 } as const;
+
+/**
+ * The exact source of each MSYS2 package under the LGPL that the tool set's PAL build for Windows bundles a DLL of, which
+ * the release carries unchanged as `file`: MSYS2's own source package (the upstream release, MSYS2's patches and its
+ * PKGBUILD) for exactly `version`. MSYS2 keeps no pinned install, so the build stops when it installed another version
+ * of such a package, or bundles a DLL of an LGPL or GPL package with no source here.
+ */
+export const palWindowsSources = [
+    { package: "mingw-w64-ucrt-x86_64-libiconv", version: "1.19.1-1", file: "mingw-w64-libiconv-1.19.1-1.src.tar.zst", url: "https://repo.msys2.org/mingw/sources/mingw-w64-libiconv-1.19.1-1.src.tar.zst", sha256: "ed46bb1b524ad9bd9d843091bf7b18ab23e5cd21fef6de743c8c943bdc11dabe" },
+] as const;

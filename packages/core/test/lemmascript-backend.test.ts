@@ -2,9 +2,10 @@ import { pinnedTools, temporary, withVariables } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
@@ -12,21 +13,25 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
 import { closureProblems, externContracts } from "../src/backends/lemmascript/closures.ts";
-import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, checkoutReducer, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
+import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
 import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
 import { absolutePathLines } from "../src/backends/path-program.ts";
-import { lakePackageFunction, leanBaseFunctions, lemmascript, lemmascriptCheckoutLines } from "../src/backends/lemmascript/index.ts";
+import { lemmascriptCheckoutLines } from "../src/backends/lemmascript/checkout.ts";
+import { lakePackageFunction, leanBaseFunctions, lemmascript } from "../src/backends/lemmascript/index.ts";
 import { leanBase, leanFile, leanModule } from "../src/backends/lemmascript/lean-modules.ts";
-import { lscInstallCommand, lscInstallLines, lscPin, pinnedLsc, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
+import { generateLean, lscInstallCommand, lscInstallLines, lscPin, lscSetupInstallLines, lscTool, pinnedLsc, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
+import { lscLockFile, lscLockScript } from "../src/backends/lemmascript/lsc-lock.ts";
+import { lscLock } from "../src/backends/lemmascript/pins.ts";
+import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
 import { attemptsBlock, attemptTactic, lakePackage, lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
 import { leanAuditProgram } from "../src/backends/lean-kit/audit.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
-import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
+import { lscLockLimit, lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { clauseProblems, codeProblems, leanProblems, pureBuiltins, type AllowedRead } from "../src/backends/lemmascript/union-fields.mjs";
 import { unionFieldProblems } from "../src/backends/lemmascript/union-fields.ts";
 import { changeProblems } from "../src/backends/lemmascript/mutations.ts";
@@ -537,10 +542,11 @@ test("the Lean lsc generated is read too: a shared field it reads with no varian
 test("the lsc pdd-kit runs, and whose pipeline and ts-morph the checks read, is the pinned lemmascript package in pdd-kit's own install folder, each part where it belongs, and nothing else", async () => {
     const root = temporary("pdd-kit-lsc-package-");
     try {
-        /** A lemmascript package at `version` as npm installs it in `dir`, with ts-morph beside it unless `morph` is false; returns the folder. */
+        /** A lemmascript package at `version` as npm installs it in `dir` from the pinned lockfile, with ts-morph beside it unless `morph` is false; returns the folder. */
         const install = async (dir: string, version: string, manifest: object = {}, morph = true) => {
             const pkg = join(root, dir, "node_modules", "lemmascript");
             await mkdir(join(pkg, "tools", "dist"), { recursive: true });
+            await writeFile(join(root, dir, "package-lock.json"), await readFile(lscLockFile));
             await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version, bin: { lsc: "tools/dist/lsc.js" }, ...manifest }));
             await writeFile(join(pkg, "tools", "dist", "lsc.js"), "#!/usr/bin/env node\n");
             if (morph) {
@@ -719,11 +725,12 @@ test("the closure check refuses the file, and throws nothing, when the pinned ls
     });
     const file = join(root, "unit.ts");
     await writeFile(file, refused["a let nothing reassigns"]!);
-    /** The lsc at the pin installed where pdd-kit installs it, in the tools folder `folder`, with `morph` as the ts-morph beside it. */
+    /** The lsc at the pin installed where pdd-kit installs it, from the pinned lockfile, in the tools folder `folder`, with `morph` as the ts-morph beside it. */
     const install = async (folder: string, morph: string) => {
         const home = join(root, folder, "lemmascript", lscPin.version);
         const pkg = join(home, "node_modules", "lemmascript");
         await mkdir(join(pkg, "tools", "dist"), { recursive: true });
+        await writeFile(join(home, "package-lock.json"), await readFile(lscLockFile));
         await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
         await writeFile(join(pkg, "tools", "dist", "lsc.js"), "#!/usr/bin/env node\n", { mode: 0o755 });
         await mkdir(join(home, "node_modules", "ts-morph"), { recursive: true });
@@ -856,11 +863,11 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
     assert.deepEqual(ls.setup.install.map(command => command.argv[0]), ["/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"]);
     assert.ok(ls.setup.install[0]!.argv[2]!.endsWith([
         `lsc_home="$(node -e 'process.stdout.write(require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19"))')"`,
-        'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) lsc_home="$(system_run cygpath -u -- "$lsc_home")" ;; esac',
-        'mkdir -p -- "$lsc_home"',
-        'cd -- "$lsc_home"',
-        "npm install --prefix . --no-save --no-audit --no-fund lemmascript@0.6.19",
-    ].join("\n")), "lsc is installed where pdd-kit installs it for itself, never globally");
+        `lsc_lock="$(node -e 'process.stdout.write(require("node:path").resolve(process.argv[1]))' -- ${shellQuote(lscLockFile)})"`,
+        ...lscSetupInstallLines.slice(3),
+    ].join("\n")), "lsc is installed where pdd-kit installs it for itself, never globally, from the lockfile this pdd-kit ships, so a project needs no trust gate first");
+    assert.deepEqual(lscSetupInstallLines.slice(3).map(line => line.split(" ")[0]), ["lsc_new=\"$(node", "lsc_stage=\"$lsc_new\"", "case", "trap", "cd", "node", "npm", "cd", "node"], "it makes its own new folder, installs there with npm ci, and renames it into place with Node.js");
+    assert.ok(lscSetupInstallLines.includes("npm ci --no-audit --no-fund"));
     assert.ok(ls.setup.install[2]!.argv[2]!.includes('dest="$toolchains/leanprover--lean4---v4.34.0"'), "the pinned Lean, where elan finds leanprover/lean4:v4.34.0");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet b360450d23a5b82be14dd40a7e6d861cc537b5b0"), "LemmaScript at its pinned commit");
     assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false clone --quiet --no-checkout --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet"), "Velvet's lemma2 branch beside it, since LemmaScript's lakefile requires ../velvet");
@@ -895,7 +902,9 @@ test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the r
             await writeFile(join(cwd, "fake-lake-fail.txt"), "error: unknown module `clamp.proof`\n");
             await assert.rejects(run("check"), /unknown module `clamp\.proof`/, "the build runs at the package root, whose lakefile must list the unit's modules");
             await rm(join(cwd, "fake-lake-fail.txt"));
-            assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")), ["gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts"]);
+            // check and prove generate. The trust gate's soundness check generates too, on the file by its full path, under the
+            // capture (generateLeanWith), where the stand-in writes nothing, its log included.
+            assert.deepEqual((await calls(cwd)).filter(line => line.startsWith("gen")).map(line => line.replace(/^gen --backend=lean .*src\/clamp\.ts$/, "gen --backend=lean src/clamp.ts")), ["gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts", "gen --backend=lean src/clamp.ts"]);
 
             // A build that fails judged the contract, so the check exits 1; lsc refusing the file is no contract checked, so
             // check and prove exit 125, which mutate counts as unviable, never killed.
@@ -962,6 +971,118 @@ test("the scans name a shadowed Math, a patched built-in, a ghost write, a skip,
     assert.deepEqual(leanMarkers(lean).map(marker => [marker.line, marker.marker.split(":")[0]]), [
         [3, "axiom"], [4, "native_decide"], [5, "macro"], [5, "sorry"], [6, "local instance"], [7, "set_option"], [9, "sorry"],
     ]);
+});
+
+/**
+ * Why the tests that plant links can't run here: none where this process can make one, as on GitHub's Windows runners,
+ * which run elevated. Asked by making a link, so a skip names a missing right, never a platform.
+ */
+const noLinks = (() => {
+  const probe = temporary("pdd-kit-link-probe-");
+  try {
+    symlinkSync(join(probe, "target"), join(probe, "link"), "file");
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EPERM") return "this process can't make a link (EPERM)";
+    throw error;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
+test("lsc gen's outputs are captured, never written: the project keeps its files, and the result holds what lsc wrote, named as lsc names them", { skip: skipWithoutShell }, async t => {
+  t.after(await fakeTools());
+  const cwd = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": "-- regenerated\n", "src/clamp.types.lean": "-- made\n" } } } }));
+  const generated = await generateLean(join(cwd, "src", "clamp.ts"), cwd, AbortSignal.timeout(60_000));
+  assert.equal(generated.refused, undefined);
+  assert.deepEqual(Object.fromEntries(generated.files), { [join(cwd, "src", "clamp.def.lean")]: "-- regenerated\n", [join(cwd, "src", "clamp.types.lean")]: "-- made\n" });
+  assert.deepEqual(Object.fromEntries(generated.before), { [join(cwd, "src", "clamp.def.lean")]: clampDefinition });
+  assert.equal(await readFile(join(cwd, "src", "clamp.def.lean"), "utf8"), clampDefinition, "the project's file is as it was");
+  assert.ok(!existsSync(join(cwd, "src", "clamp.types.lean")), "and nothing is made");
+});
+
+test("a file lsc gen writes other than the source's two outputs is taken for none of them, and refused; nothing is written anywhere", { skip: skipWithoutShell }, async t => {
+  t.after(await fakeTools());
+  const victim = join(temporary("pdd-kit-lsc-elsewhere-"), "victim.lean");
+  await writeFile(victim, "-- the person's own\n");
+  const cwd = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": clampDefinition, [victim]: "-- written by lsc\n", "src/other.proof.lean": "-- another unit's\n" } } } }));
+  const generated = await generateLean(join(cwd, "src", "clamp.ts"), cwd, AbortSignal.timeout(60_000));
+  assert.match(generated.refused ?? "", /^lsc gen wrote .*victim\.lean, .*other\.proof\.lean, which aren't the source's \.types\.lean or \.def\.lean, so pdd-kit took none of it$/);
+  assert.equal(await readFile(victim, "utf8"), "-- the person's own\n", "the file elsewhere is as it was");
+  assert.ok(!existsSync(join(cwd, "src", "other.proof.lean")), "and nothing is made beside the source");
+});
+
+test("lsc gen that tries any other way to change the file system, or to start a program or a thread, is refused, naming the pin, and changes nothing", { skip: skipWithoutShell }, async t => {
+  t.after(await fakeTools());
+  const ways: Record<string, string> = {
+    writeFile: "writeFile", appendFileSync: "appendFileSync", mkdirSync: "mkdirSync", mkdtempSync: "mkdtempSync", rmSync: "rmSync",
+    unlinkSync: "unlinkSync", renameSync: "renameSync", copyFileSync: "copyFileSync", cpSync: "cpSync", symlinkSync: "symlinkSync",
+    linkSync: "linkSync", chmodSync: "chmodSync", utimesSync: "utimesSync", truncateSync: "truncateSync", openSync: "openSync",
+    writeSync: "writeSync", createWriteStream: "createWriteStream", "promises.open": "promises.open", spawnSync: "spawnSync",
+    execFileSync: "execFileSync", Worker: "Worker",
+    // One the preload doesn't name: Node.js's permission model refuses it.
+    mkdtempDisposableSync: "a call Node.js's permission model refused (FileSystemWrite)",
+  };
+  const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const [attempt, name] of Object.entries(ways)) {
+    const cwd = realpathSync(await lemmascriptProject({ files: { "src/sentinel": "as it was\n" }, units: { "src/clamp.ts": { report: clampReport, attempt, gen: { "src/clamp.def.lean": "-- regenerated\n" } } } }));
+    const generated = await generateLean(join(cwd, "src", "clamp.ts"), cwd, AbortSignal.timeout(60_000));
+    assert.match(generated.refused ?? "", new RegExp(`^the pinned lsc ${escaped(lscPin.version)} tried to change the file system or start a program with ${escaped(name)}, which pdd-kit never lets lsc gen do`), attempt);
+    assert.equal(await readFile(join(cwd, "src", "sentinel"), "utf8"), "as it was\n", `${attempt} changed nothing`);
+    assert.ok(!existsSync(join(cwd, "src", "new")), `${attempt} made nothing`);
+    assert.equal(await readFile(join(cwd, "src", "clamp.def.lean"), "utf8"), clampDefinition);
+  }
+});
+
+test("lsc gen takes no Node.js settings from the environment: a NODE_OPTIONS that would run code first and let it write runs nothing, and the outputs are still captured", { skip: skipWithoutShell }, async t => {
+  t.after(await fakeTools());
+  const cwd = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": "-- regenerated\n" } } } }));
+  const writer = join(temporary("pdd-kit-node-options-"), "writer.cjs");
+  await writeFile(writer, `require("node:fs").writeFileSync(require("node:path").join(process.cwd(), "src", "new"), "x");\n`);
+  const saved = process.env.NODE_OPTIONS;
+  t.after(() => { if (saved === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = saved; });
+  process.env.NODE_OPTIONS = `--allow-fs-write=* --require=${JSON.stringify(writer)}`;
+  const generated = await generateLean(join(cwd, "src", "clamp.ts"), cwd, AbortSignal.timeout(60_000));
+  delete process.env.NODE_OPTIONS;
+  assert.equal(generated.refused, undefined, generated.refused);
+  assert.equal(generated.files.get(join(cwd, "src", "clamp.def.lean")), "-- regenerated\n");
+  assert.ok(!existsSync(join(cwd, "src", "new")), "the module NODE_OPTIONS named never ran");
+  assert.equal(await readFile(join(cwd, "src", "clamp.def.lean"), "utf8"), clampDefinition);
+});
+
+test("outputs lsc gen says it wrote that weren't captured, and a line with another nonce, are refused, never taken", { skip: skipWithoutShell }, async t => {
+  t.after(await fakeTools());
+  const cwd = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, say: ["src/clamp.def.lean"] } } }));
+  const generated = await generateLean(join(cwd, "src", "clamp.ts"), cwd, AbortSignal.timeout(60_000));
+  assert.match(generated.refused ?? "", /^lsc gen said it wrote .*[\\/]src[\\/]clamp\.def\.lean, which pdd-kit didn't capture, so the pinned lsc /);
+  assert.equal(generated.files.size, 0, "the made-up nonce's line is no output");
+});
+
+test("lsc gen isn't run while a file it would write beside the source can't be read, or is a link, and the file stays", { skip: noLinks }, async t => {
+  t.after(await fakeTools());
+  const victim = join(temporary("pdd-kit-lsc-elsewhere-"), "victim.lean");
+  await writeFile(victim, "-- the person's own\n");
+  const linked = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": "-- regenerated\n" } } } }));
+  await rm(join(linked, "src", "clamp.def.lean"));
+  await symlink(victim, join(linked, "src", "clamp.def.lean"));
+  const throughLink = await generateLean(join(linked, "src", "clamp.ts"), linked, AbortSignal.timeout(60_000));
+  assert.match(throughLink.refused ?? "", /clamp\.def\.lean isn't a regular file, so pdd-kit didn't run lsc gen/);
+  assert.equal(await readFile(victim, "utf8"), "-- the person's own\n", "lsc wrote nothing where the link leads");
+  // A link to nothing at the other output is no missing file either.
+  const nowhere = join(temporary("pdd-kit-lsc-elsewhere-"), "made-by-lsc.lean");
+  const dangling = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": "-- regenerated\n", "src/clamp.types.lean": "-- made\n" } } } }));
+  await symlink(nowhere, join(dangling, "src", "clamp.types.lean"));
+  const toNothing = await generateLean(join(dangling, "src", "clamp.ts"), dangling, AbortSignal.timeout(60_000));
+  assert.match(toNothing.refused ?? "", /clamp\.types\.lean isn't a regular file, so pdd-kit didn't run lsc gen/);
+  assert.ok(!existsSync(nowhere), "nothing is made where the link leads");
+  // A mode can't make a file unreadable on Windows, nor to root.
+  if (process.platform === "win32" || process.getuid?.() === 0) return;
+  const unreadable = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": "-- regenerated\n" } } } }));
+  await chmod(join(unreadable, "src", "clamp.def.lean"), 0o200);
+  const generated = await generateLean(join(unreadable, "src", "clamp.ts"), unreadable, AbortSignal.timeout(60_000));
+  await chmod(join(unreadable, "src", "clamp.def.lean"), 0o600);
+  assert.match(generated.refused ?? "", /clamp\.def\.lean can't be read: EACCES.*, so pdd-kit didn't run lsc gen$/);
+  assert.equal(await readFile(join(unreadable, "src", "clamp.def.lean"), "utf8"), clampDefinition, "the file is still there as it was");
 });
 
 test("pdd-kit tool lemmascript report prints lsc's functions and warnings, drift, claimcheck gaps, the markers and which functions lack a proof", { skip: skipWithoutShell || needsNativeAddon }, async () => {
@@ -1530,6 +1651,21 @@ test("LemmaScript's check step reads the unit's //@ clauses first, and exits 125
     assert.match(unread.output, /^PROBLEM {4}src\/clamp\.ts {2}can't have its \/\/@ clauses checked against the faithful subset: lsc info failed: /m);
 });
 
+// The step's lines name each unit file as an account names a path: one whose name holds a control character is quoted,
+// each control escaped, so a name can't drive the terminal the step's output is shown in.
+test("LemmaScript's check step names a unit file whose name holds a control character quoted, with the control escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async () => {
+    const root = temporary("pdd-kit-lemmascript-clauses-controls-");
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "package.json"), "{}\n");
+    const file = "src/cl\u001b[2Jamp.ts";
+    await writeFile(join(root, file), "//@ ensures \\result >= lo\nexport function clamp(x: number, lo: number, hi: number): number {\n  return x < lo ? lo : x;\n}\n");
+    const step = ls.commands.checkStep!(unit({ source: `${file}::clamp`, files: [file] }))!;
+    const unread = await withVariables({ PDD_KIT_TOOLS_HOME: temporary("pdd-kit-no-tools-") }, () => step.run(root, { PATH: "" }, AbortSignal.timeout(60_000)));
+    assert.equal(unread.exitCode, 125, unread.output);
+    assert.match(unread.output, /^PROBLEM {4}"src\/cl\\u001b\[2Jamp\.ts" {2}can't have its \/\/@ clauses checked against the faithful subset: /m);
+    assert.doesNotMatch(unread.output, /\u001b/);
+});
+
 test("a unit's Lean files are named as lsc names them, after the first //@ lean-module <name> anywhere in its text, else after the file without .ts, by leanBase and by the steps' lean_base alike; lean_unit finds the TypeScript file a committed .def.lean is named for", { skip: skipWithoutShell }, async () => {
     const dir = temporary("pdd-kit-lean-names-");
     try {
@@ -1836,16 +1972,20 @@ test("real LemmaScript: an await stays a trusted boundary with lsc's own message
             assert.equal(refused.backend, null, "the closure keeps the unit off LemmaScript");
             assert.match(refused.why, /a closure captures `n`, a `let` variable declared on line 3/);
 
-            // lsc accepts it, and the false postcondition proves: node returns 6.
+            // lsc accepts it, and the false postcondition builds: node returns 6.
             execFileSync("lsc", ["gen", "--backend=lean", "src/pddlate.ts"], { cwd, stdio: "pipe", timeout: 120_000 });
             await writeFile(join(cwd, "src", "pddlate.proof.lean"), proof("pddlate", "velvet_vcgen [late] with finish").replace("prove_correct clamp", "prove_correct late"));
             const command = ls.commands.prove(lateUnit);
-            await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 });
+            // The build proves it; prove's trust gate runs the soundness checks too and refuses it.
+            const gated = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            assert.equal(gated.code, 1, gated.out);
+            assert.match(gated.out, /Build completed successfully/);
+            assert.match(gated.out, /^UNSOUND {4}src\/pddlate\.ts:4 {2}closure: a closure captures `n`, a `let` variable declared on line 3/m);
             assert.equal(execFileSync("node", ["-e", "function late(){ let n = 1; const f = (x) => x + n; n = 5; return f(1); } console.log(late())"], { encoding: "utf8" }).trim(), "6");
             const out: string[] = [];
             assert.equal(await runTool("lemmascript", "report", ["src/pddlate.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0);
             assert.match(out.join(""), /CLOSURE src\/pddlate\.ts:4: a closure captures `n`, a `let` variable declared on line 3/);
-            assert.match(out.join(""), /late: has a prove_correct/, "the proof is there and the build passes: only the report's closure line and node's 6 say it is about another program");
+            assert.match(out.join(""), /late: has a prove_correct/, "the proof is there and the build passes: the closure lines and node's 6 say it is about another program");
         });
     } finally {
         await rm(cwd, { recursive: true, force: true });
@@ -1891,11 +2031,15 @@ test("real LemmaScript: a default parameter that isn't a literal keeps the unit 
             assert.equal(refused.backend, null, "the default keeps the unit off LemmaScript");
             assert.match(refused.why, /size's parameter n defaults to `a\.push\(9\)`/);
 
-            // lsc accepts it, and the postcondition proves, though node returns 2 for size([7]).
+            // lsc accepts it, and the postcondition builds, though node returns 2 for size([7]).
             execFileSync("lsc", ["gen", "--backend=lean", "src/pddsize.ts"], { cwd, stdio: "pipe", timeout: 120_000 });
             await writeFile(join(cwd, "src", "pddsize.proof.lean"), proof("pddsize", "velvet_vcgen [size] with (expose_names; try finish)\n  all_goals (simp_all [Pure.size])").replace("prove_correct clamp", "prove_correct size"));
             const command = ls.commands.prove(sizeUnit);
-            await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 });
+            // The build proves it; prove's trust gate runs the soundness checks too and refuses it.
+            const gated = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            assert.equal(gated.code, 1, gated.out);
+            assert.match(gated.out, /Build completed successfully/);
+            assert.match(gated.out, /^UNSOUND {4}src\/pddsize\.ts:3 {2}default: size's parameter n defaults to `a\.push\(9\)`/m);
             assert.equal(execFileSync("node", ["-e", "function size(a, n = a.push(9)) { return a.length; } console.log(size([7]))"], { encoding: "utf8" }).trim(), "2");
         });
     } finally {
@@ -1928,7 +2072,11 @@ test("real LemmaScript: module-scope state keeps the unit off LemmaScript, becau
             // The Lean builds and the false postcondition proves: node returns 1.
             await writeFile(join(cwd, "src", "pddlog.proof.lean"), "import «pddlog.def»\n\nset_option velvet.semantics.termination \"total\"\n\nprove_correct push1 by\n  velvet_vcgen [push1] with finish\n\nprove_correct record by\n  velvet_vcgen [record]\n  all_goals simp_all [log]\n");
             const command = ls.commands.prove(unit({ name: "record", source: "src/pddlog.ts::record", files: ["src/pddlog.ts"] }));
-            await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 });
+            // The build proves it; prove's trust gate runs the soundness checks too and refuses it.
+            const gated = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+            assert.equal(gated.code, 1, gated.out);
+            assert.match(gated.out, /Build completed successfully/);
+            assert.match(gated.out, /^UNSOUND {4}src\/pddlog\.ts:5 {2}module state: `record` mentions `log`, a module-scope `const` declared on line 1/m);
             assert.equal(execFileSync("node", ["-e", "const log = []; function push1(a, n) { a.push(n); } function record(n) { push1(log, n); return log.length; } console.log(record(7))"], { encoding: "utf8" }).trim(), "1");
         });
     } finally {
@@ -2008,7 +2156,7 @@ test("real LemmaScript: a field two variants of a union carry, read without narr
             const narrowed = await lemmascript.supports(unit({ name: "squareName", source: "src/pddnarrowed.ts::squareName", files: ["src/pddnarrowed.ts"] }), signal());
             assert.ok(narrowed.ok, "an if, a switch, an ==> and an && narrow each read to its variant");
             const report = { functions: [{ name: "label", line: 7, params: [], returnType: "string", requires: [], ensures: [], contract: [] }], externs: [] };
-            const stale = await unionFieldProblems("src/pddlabel.ts", cwd, report, new Map([[join(cwd, "src", "pddlabel.def.lean"), "-- not what lsc emits\n"]]), signal());
+            const stale = await unionFieldProblems("src/pddlabel.ts", cwd, report, new Map([[join(cwd, "src", "pddlabel.def.lean"), "-- not what lsc emits\n"]]));
             assert.match(stale.map(problem => problem.detail).join("\n"), /can't be asked: the Lean lsc gen wrote isn't what that pipeline emits \(pddlabel\.def\.lean, pddlabel\.types\.lean\), so the lsc gen ran isn't the one asked$/, "the reads are checked only in the Lean gen wrote");
             const out: string[] = [];
             assert.equal(await runTool("lemmascript", "report", ["src/pddlabel.ts"], { out: text => out.push(text), err: text => out.push(text) }, signal()), 0, out.join(""));
@@ -2331,7 +2479,7 @@ test("real LemmaScript: an imported helper is an opaque function whose contract 
             const proved = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env: process.env, timeout: 1_500_000 }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
             assert.equal(proved.code, 1, proved.out);
             assert.match(proved.out, /^proven {5}diff {2}src\/pdddiff\.ts {2}«pdddiff\.proof» proves diff\.spec/m, "the false postcondition proves");
-            assert.match(proved.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, assumed deterministic and pure, with no contract\) {2}src\/pdddiff\.ts:1 /m);
+            assert.match(proved.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, with no contract; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/pdddiff\.ts:1 /m);
             assert.equal(execFileSync("node", ["-e", "let counter = 0; function next() { counter = counter + 1; return counter; } function diff() { const a = next(); const b = next(); return a - b; } console.log(diff())"], { encoding: "utf8" }).trim(), "-1");
         });
     } finally {
@@ -2361,7 +2509,7 @@ test("the lsc asked is only the pinned package in pdd-kit's tools folder: an lsc
 });
 
 test("pdd-kit's own install of the pinned lsc runs npm, and on Windows npm's own JavaScript beside the running Node.js with that Node.js, refusing when it isn't there", async () => {
-    const args = ["install", "--prefix", ".", "--no-save", "--no-audit", "--no-fund", "lemmascript@0.6.19"];
+    const args = ["ci", "--no-audit", "--no-fund"];
     assert.deepEqual(lscInstallCommand("linux"), { argv: ["npm", ...args] });
     assert.deepEqual(lscInstallCommand("darwin"), { argv: ["npm", ...args] });
     const folder = temporary("pdd-kit-node-folder-");
@@ -2374,6 +2522,63 @@ test("pdd-kit's own install of the pinned lsc runs npm, and on Windows npm's own
         await writeFile(npm, "");
         assert.deepEqual(lscInstallCommand("win32", node), { argv: [node, npm, ...args] });
     } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
+test("lsc installs from the pinned lockfile: lemmascript at the pin and every package it pulls in, each from npm's registry with its integrity, checked against the SHA-256 beside the pin before npm ci runs", async () => {
+    const text = await readFile(lscLockFile, "utf8");
+    assert.equal(createHash("sha256").update(text).digest("hex"), lscLock.sha256, "a changed lockfile is a changed pin");
+    const lock = JSON.parse(text) as { lockfileVersion: number; packages: Record<string, { version?: string; resolved?: string; integrity?: string; dependencies?: Record<string, string> }> };
+    assert.equal(lock.lockfileVersion, 3);
+    assert.deepEqual(lock.packages[""]!.dependencies, { lemmascript: "0.6.19" });
+    assert.equal(lock.packages["node_modules/lemmascript"]!.version, "0.6.19");
+    for (const [name, entry] of Object.entries(lock.packages).filter(([name]) => name !== "")) {
+        assert.match(entry.resolved ?? "", /^https:\/\/registry\.npmjs\.org\//, name);
+        assert.match(entry.integrity ?? "", /^sha512-/, name);
+    }
+    const root = temporary("pdd-kit-lsc-lock-");
+    try {
+        const write = (lockPath: string, folder: string) => spawnSync(process.execPath, ["-e", lscLockScript, "--", lockPath, folder], { encoding: "utf8" });
+        const written = write(lscLockFile, join(root, "ok"));
+        assert.equal(written.status, 0, written.stderr);
+        assert.equal(await readFile(join(root, "ok", "package-lock.json"), "utf8"), text);
+        assert.deepEqual(JSON.parse(await readFile(join(root, "ok", "package.json"), "utf8")), { name: "pdd-kit-lsc", private: true, dependencies: { lemmascript: "0.6.19" } });
+        // Git on Windows may check the copy out with CRLF line ends: it is the same lockfile.
+        await writeFile(join(root, "crlf.json"), text.replaceAll("\n", "\r\n"));
+        const crlf = write(join(root, "crlf.json"), join(root, "crlf"));
+        assert.equal(crlf.status, 0, crlf.stderr);
+        assert.equal(await readFile(join(root, "crlf", "package-lock.json"), "utf8"), text);
+        // A lockfile that names another tree is refused, and nothing is written.
+        await writeFile(join(root, "other.json"), text.replace('"version": "0.6.19"', '"version": "0.6.20"'));
+        const other = write(join(root, "other.json"), join(root, "other"));
+        assert.equal(other.status, 1);
+        assert.match(other.stderr, /other\.json has SHA-256 [0-9a-f]{64}, not [0-9a-f]{64}, the lockfile pdd-kit pins for lemmascript 0\.6\.19, so nothing was installed; writing the trust gate again with PDD Kit writes the copy beside it again\n$/);
+        assert.equal(existsSync(join(root, "other")), false);
+        const missing = write(join(root, "nothing.json"), join(root, "missing"));
+        assert.equal(missing.status, 1);
+        assert.match(missing.stderr, /nothing\.json can't be read, so lemmascript 0\.6\.19 wasn't installed/);
+        // A folder, a file larger than any copy of the pinned lockfile, or a pipe no one writes, is refused unread.
+        await mkdir(join(root, "folder.json"));
+        await writeFile(join(root, "large.json"), Buffer.alloc(lscLockLimit + 1, 0x20));
+        const unread = [join(root, "folder.json"), join(root, "large.json")];
+        if (process.platform !== "win32" && spawnSync("mkfifo", [join(root, "pipe.json")]).status === 0) unread.push(join(root, "pipe.json"));
+        for (const path of unread) {
+            const refused = spawnSync(process.execPath, ["-e", lscLockScript, "--", path, join(root, "unread")], { encoding: "utf8", timeout: 30_000 });
+            assert.equal(refused.status, 1, `${path}: ${refused.stderr}`);
+            assert.match(refused.stderr, new RegExp(`isn't a file of at most ${lscLockLimit} bytes it can read, so lemmascript 0\\.6\\.19 wasn't installed`), path);
+        }
+        assert.equal(existsSync(join(root, "unread")), false);
+        // pdd-kit's own install writes the lockfile first, then runs npm ci; a folder npm installed without it is installed again.
+        assert.deepEqual(lscTool.install(root)[0]!.argv, [process.execPath, "-e", lscLockScript, "--", lscLockFile, "."]);
+        assert.deepEqual(lscTool.install(root)[1]!.argv.slice(-3), ["ci", "--no-audit", "--no-fund"]);
+        const tools = join(root, "tools");
+        await fakeLscPackage(tools, "");
+        const home = join(tools, "lemmascript", lscPin.version);
+        assert.equal(await lscTool.installed(home, AbortSignal.timeout(60_000)), true);
+        await writeFile(join(home, "package-lock.json"), "{}\n");
+        assert.equal(await lscTool.installed(home, AbortSignal.timeout(60_000)), false, "a folder another tree was installed in");
+        await rm(join(home, "package-lock.json"));
+        assert.equal(await lscTool.installed(home, AbortSignal.timeout(60_000)), false, "a folder npm install --no-save left");
+    } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("on Windows, pdd-kit installs the pinned lsc itself with no Git Bash on PATH, and runs it", { skip: process.platform !== "win32" || !process.env.CI ? "it downloads lemmascript from npm, on Windows CI only" : false, timeout: 600_000 }, async () => {
@@ -2398,9 +2603,7 @@ test("on Windows, pdd-kit installs the pinned lsc itself with no Git Bash on PAT
     }
 });
 
-test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit, under node_modules, since it imports only Node's own modules and plain JavaScript beside it", async () => {
-    // Its real path: the probe runs its main block only when the path it's started by is its own, as on macOS, where the
-    // temporary folder is behind a link, a path through the link isn't.
+test("union-fields.mjs loads where npm installs pdd-kit, under node_modules, since it imports only Node's own modules and plain JavaScript beside it", async () => {
     const project = await realpath(temporary("pdd-kit-union-probe-"));
     try {
         // pdd-kit's sources where npm puts the package: Node strips no TypeScript types there.
@@ -2409,10 +2612,9 @@ test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit
         const entry = await fakeLscPackage(join(project, "tools"), "");
         const morph = join(await realpath(join(project, "tools")), "lemmascript", lscPin.version, "node_modules", "ts-morph", "index.js");
         await writeFile(join(project, "a.ts"), "export function a(x: number): number {\n  return x;\n}\n");
-        const run = spawnSync(process.execPath, [join(installed, "src", "backends", "lemmascript", "union-fields.mjs"), entry, dirname(entry), morph, join(project, "a.ts")], { encoding: "utf8" });
-        assert.equal(run.status, 0, run.stderr);
+        const { unionProbe } = await import(pathToFileURL(join(installed, "src", "backends", "lemmascript", "union-fields.mjs")).href) as typeof import("../src/backends/lemmascript/union-fields.mjs");
         // It loaded, and went as far as the fake package's missing pipeline.
-        assert.match((JSON.parse(run.stdout) as { problem: string }).problem, /config\.js/);
+        assert.match((await unionProbe(entry, dirname(entry), morph, join(project, "a.ts")) as { problem: string }).problem, /config\.js/);
     } finally { await rm(project, { recursive: true, force: true }); }
     // Node's own modules, and .mjs files beside it that import only Node's own modules themselves.
     const importsOf = (file: string) => [...readFileSync(fileURLToPath(new URL(`../src/backends/lemmascript/${file}`, import.meta.url)), "utf8").matchAll(/^import [^;]* from "([^"]+)";$/gm)].map(match => match[1]!);
@@ -2441,26 +2643,146 @@ test("the install lines make the tools folder PDD_KIT_TOOLS_HOME names, as Node.
     try {
         // A folder of the same relative name where CDPATH points, which cd would otherwise pick.
         await mkdir(join(root, "elsewhere", "-tools", "lemmascript", "0.6.19"), { recursive: true });
-        const lines = lscInstallLines.filter(line => !line.startsWith("npm "));
-        const pwd = (tools: string) => spawnSync("/bin/sh", ["-c", ["set -eu", ...lines, "pwd"].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PDD_KIT_TOOLS_HOME: tools, CDPATH: join(root, "elsewhere") } });
+        const lines = lscInstallLines.slice(0, lscInstallLines.indexOf('cd -- "$lsc_stage"') + 1);
+        const pwd = (tools: string) => spawnSync("/bin/sh", ["-c", ["set -eu", ...lines, "pwd", "ls -ld ."].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PDD_KIT_TOOLS_HOME: tools, CDPATH: join(root, "elsewhere") } });
+        /** The new folder the lines install in, beside `folder`, under a name of its own, as `pwd` prints it there, and readable by its owner alone. */
+        const staged = (folder: string) => new RegExp(`^${folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.new-[A-Za-z0-9]{6}\\ndrwx------`);
         const relative = pwd("-tools");
-        assert.equal(relative.stdout, `${join(root, "-tools", "lemmascript", "0.6.19")}\n`, relative.stderr);
+        assert.match(relative.stdout, staged(join(root, "-tools", "lemmascript", "0.6.19")), relative.stderr);
         // A link before a `..`: the folder is the one Node.js spells, as lscPackage reads it, not the one past the link.
         await mkdir(join(root, "deep", "inner"), { recursive: true });
         await symlink(join(root, "deep", "inner"), join(root, "link"));
         const linked = pwd(`${join(root, "link")}/../lexical`);
-        assert.equal(linked.stdout, `${join(root, "lexical", "lemmascript", "0.6.19")}\n`, linked.stderr);
+        assert.match(linked.stdout, staged(join(root, "lexical", "lemmascript", "0.6.19")), linked.stderr);
         // An override of only spaces is no override, as tools-home.ts reads it: the folder under HOME.
-        const blank = spawnSync("/bin/sh", ["-c", ["set -eu", ...lines, "pwd"].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PDD_KIT_TOOLS_HOME: " ", HOME: join(root, "home") } });
-        assert.equal(blank.stdout, `${join(root, "home", ".pdd-kit", "tools", "lemmascript", "0.6.19")}\n`, blank.stderr);
+        const blank = spawnSync("/bin/sh", ["-c", ["set -eu", ...lines, "pwd", "ls -ld ."].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PDD_KIT_TOOLS_HOME: " ", HOME: join(root, "home") } });
+        assert.match(blank.stdout, staged(join(root, "home", ".pdd-kit", "tools", "lemmascript", "0.6.19")), blank.stderr);
+    } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("the install lines put the new install in place only once npm ci succeeds, so one that stops leaves the old folder as it was and no lockfile beside it", { skip: skipWithoutShell }, async () => {
+    const root = await realpath(temporary("pdd-kit-lsc-install-stage-"));
+    try {
+        // The lockfile beside the trust gate, where CI's lines read it, and an npm on PATH that installs a marker or fails.
+        await mkdir(join(root, ".github", "pdd-kit"), { recursive: true });
+        await writeFile(join(root, ".github", "pdd-kit", "lemmascript-lock.json"), await readFile(lscLockFile));
+        const bin = join(root, "bin");
+        await mkdir(bin);
+        // A package the runner's check takes: lemmascript at the pin with its lsc command, and ts-morph beside it. With
+        // NPM_EMPTY it exits 0 and installs nothing, as npm's dry run does.
+        await writeFile(join(bin, "npm"), [
+            "#!/bin/sh",
+            '[ -z "${NPM_FAILS:-}" ] || exit 1',
+            '[ -z "${NPM_EMPTY:-}" ] || exit 0',
+            "mkdir -p node_modules/lemmascript node_modules/ts-morph && echo new > node_modules/marker",
+            `printf '%s' '${JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "lsc.js" } })}' > node_modules/lemmascript/package.json`,
+            ": > node_modules/lemmascript/lsc.js",
+            `printf '%s' '${JSON.stringify({ name: "ts-morph", main: "index.js" })}' > node_modules/ts-morph/package.json`,
+            ": > node_modules/ts-morph/index.js",
+            "",
+        ].join("\n"), { mode: 0o755 });
+        const home = join(root, "tools", "lemmascript", "0.6.19");
+        // An install an earlier pdd-kit left, without the pinned lockfile.
+        await mkdir(join(home, "node_modules"), { recursive: true });
+        await writeFile(join(home, "node_modules", "marker"), "old\n");
+        // A folder named as an earlier pdd-kit named its new one, which isn't this run's: the lines never remove it.
+        await mkdir(join(root, "tools", "lemmascript", "0.6.6.new-1"));
+        await writeFile(join(root, "tools", "lemmascript", "0.6.6.new-1", "keep"), "");
+        const run = (fails: boolean) => spawnSync("/bin/sh", ["-c", ["set -eu", ...lscInstallLines].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, PDD_KIT_TOOLS_HOME: join(root, "tools"), ...fails ? { NPM_FAILS: "1" } : {} } });
+        const failed = run(true);
+        assert.equal(failed.status, 1, failed.stderr);
+        assert.equal(await readFile(join(home, "node_modules", "marker"), "utf8"), "old\n", "the old install is as it was");
+        assert.equal(existsSync(join(home, "package-lock.json")), false, "and has no lockfile a reader would take");
+        assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"], "and the new folder is gone");
+        // npm ci that exits 0 and installs nothing leaves the old install as it is.
+        const nothing = spawnSync("/bin/sh", ["-c", ["set -eu", ...lscInstallLines].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, PDD_KIT_TOOLS_HOME: join(root, "tools"), NPM_EMPTY: "1" } });
+        assert.equal(nothing.status, 1, nothing.stderr);
+        assert.match(nothing.stderr, /npm ci finished, but .* isn't an install of lemmascript 0\.6\.19 the runner takes, so the old install is left as it is\./);
+        assert.equal(await readFile(join(home, "node_modules", "marker"), "utf8"), "old\n", "the old install is as it was");
+        assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"], "and the new folder is gone");
+        const done = run(false);
+        assert.equal(done.status, 0, done.stderr);
+        assert.equal(await readFile(join(home, "node_modules", "marker"), "utf8"), "new\n");
+        assert.equal(await readFile(join(home, "package-lock.json"), "utf8"), await readFile(lscLockFile, "utf8"));
+        assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"]);
+        assert.deepEqual(await readdir(join(root, "tools", "lemmascript", "0.6.6.new-1")), ["keep"]);
+        // Another install that puts its folder in place right after this one moves the old folder aside: Node.js renames
+        // the old one, then makes the other's as `RACE` says, as that install would: a whole install of the pin, which the
+        // runner takes; one with the pinned lockfile and lemmascript's package.json but no lsc command or ts-morph, which
+        // it refuses; or an empty folder. The new folder never goes into one that holds anything.
+        await writeFile(join(root, "race.cjs"), [
+            'const fs = require("node:fs");',
+            "const rename = fs.renameSync;",
+            "fs.renameSync = (from, to) => {",
+            "  rename(from, to);",
+            '  if (!/\\.stale-[0-9a-f]{12}$/.test(String(to))) return;',
+            "  fs.mkdirSync(from);",
+            '  if (process.env.RACE === "empty") return;',
+            '  fs.writeFileSync(from + "/package-lock.json", fs.readFileSync(process.env.LOCK));',
+            '  fs.mkdirSync(from + "/node_modules/lemmascript", { recursive: true });',
+            '  fs.writeFileSync(from + "/node_modules/lemmascript/package.json", JSON.stringify({ name: "lemmascript", version: process.env.VERSION, bin: { lsc: "lsc.js" } }));',
+            '  if (process.env.RACE === "part") return;',
+            '  fs.writeFileSync(from + "/node_modules/lemmascript/lsc.js", "");',
+            '  fs.mkdirSync(from + "/node_modules/ts-morph", { recursive: true });',
+            '  fs.writeFileSync(from + "/node_modules/ts-morph/package.json", JSON.stringify({ name: "ts-morph", main: "index.js" }));',
+            '  fs.writeFileSync(from + "/node_modules/ts-morph/index.js", "");',
+            "};",
+        ].join("\n"));
+        const race = async (other: string) => {
+            await rm(home, { recursive: true, force: true });
+            await mkdir(join(home, "node_modules"), { recursive: true });
+            await writeFile(join(home, "node_modules", "marker"), "old\n");
+            return spawnSync("/bin/sh", ["-c", ["set -eu", ...lscInstallLines].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, PDD_KIT_TOOLS_HOME: join(root, "tools"), NODE_OPTIONS: `--require=${join(root, "race.cjs")}`, RACE: other, LOCK: lscLockFile, VERSION: lscPin.version } });
+        };
+        const olds = async () => (await readdir(join(root, "tools", "lemmascript"))).filter(name => /^0\.6\.19\.stale-[0-9a-f]{12}$/.test(name));
+        const raced = await race("whole");
+        assert.notEqual(raced.status, 0, raced.stderr);
+        assert.deepEqual((await readdir(home)).sort(), ["node_modules", "package-lock.json"], "the other install's folder is as it put it");
+        assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"], "and this run's folders are gone, the old install with them, since the other is one of the pin");
+        const partial = await race("part");
+        assert.notEqual(partial.status, 0, partial.stderr);
+        assert.deepEqual((await readdir(home)).sort(), ["node_modules", "package-lock.json"], "the other folder is as it put it");
+        assert.match(partial.stderr, /Another folder is at .*0\.6\.19 now, and isn't an install of the pin, so the old install is kept, renamed to .*0\.6\.19\.stale-[0-9a-f]{12}\./);
+        const [kept] = await olds();
+        assert.equal(await readFile(join(root, "tools", "lemmascript", kept!, "node_modules", "marker"), "utf8"), "old\n", "the old install is kept, since the other folder isn't one of the pin");
+        await rm(join(root, "tools", "lemmascript", kept!), { recursive: true });
+        // An empty folder is replaced, as a rename replaces one: the new install is in place.
+        const empty = await race("empty");
+        assert.equal(empty.status, 0, empty.stderr);
+        assert.equal(await readFile(join(home, "node_modules", "marker"), "utf8"), "new\n");
+        assert.deepEqual(await olds(), []);
+        // Node.js failing where the lines touch the folders, as a disk can: `fails` gives the error, `when` the call it fails.
+        await writeFile(join(root, "fail.cjs"), [
+            'const fs = require("node:fs");',
+            "const fail = (name, when) => { const real = fs[name]; fs[name] = (...args) => { if (when(...args.map(String))) throw Object.assign(new Error(\"EIO: i/o error, \" + name), { code: \"EIO\" }); return real(...args); }; };",
+            'if (process.env.FAIL === "publish") fail("renameSync", from => /\\.new-[A-Za-z0-9]{6}$/.test(from));',
+            'if (process.env.FAIL === "cleanup") fail("rmSync", path => /\\.stale-[0-9a-f]{12}$/.test(path));',
+        ].join("\n"));
+        const failing = async (where: string) => {
+            await rm(home, { recursive: true, force: true });
+            await mkdir(join(home, "node_modules"), { recursive: true });
+            await writeFile(join(home, "node_modules", "marker"), "old\n");
+            return spawnSync("/bin/sh", ["-c", ["set -eu", ...lscInstallLines].join("\n")], { cwd: root, encoding: "utf8", env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}`, PDD_KIT_TOOLS_HOME: join(root, "tools"), NODE_OPTIONS: `--require=${join(root, "fail.cjs")}`, FAIL: where } });
+        };
+        // The new folder can't be put in place: the old install is renamed back and stays, and the install fails.
+        const unpublished = await failing("publish");
+        assert.notEqual(unpublished.status, 0, unpublished.stderr);
+        assert.equal(await readFile(join(home, "node_modules", "marker"), "utf8"), "old\n", "the old install is back");
+        assert.deepEqual((await readdir(join(root, "tools", "lemmascript"))).sort(), ["0.6.19", "0.6.6.new-1"], "and no other folder is left");
+        // The old folder can't be removed once the new one is in place: the install has succeeded, and says what is left.
+        const uncleaned = await failing("cleanup");
+        assert.equal(uncleaned.status, 0, uncleaned.stderr);
+        assert.equal(await readFile(join(home, "node_modules", "marker"), "utf8"), "new\n");
+        assert.match(uncleaned.stderr, /The new install is in place, but the old one, renamed to .*0\.6\.19\.stale-[0-9a-f]{12}, couldn't be removed: EIO/);
+        assert.equal((await readdir(join(root, "tools", "lemmascript"))).filter(name => /^0\.6\.19\.stale-[0-9a-f]{12}$/.test(name)).length, 1);
     } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("the shell lines before a command's first lsc run the pinned package in pdd-kit's tools folder by its entry, whatever lsc PATH holds, and refuse what lscPackage refuses, in its words", { skip: skipWithoutShell }, async () => {
     const root = temporary("pdd-kit-pinned-lsc-lines-");
     try {
-        /** A tools folder named `name`, with a lemmascript package where pdd-kit installs it, its lsc printing "pinned" and its arguments; returns the tools folder. */
-        const install = async (name: string, manifest: object = {}, morph = true) => {
+        /** A tools folder named `name`, with a lemmascript package where pdd-kit installs it, its lsc printing "pinned" and its arguments, and the pinned lockfile beside it unless `lock` names other text; returns the tools folder. */
+        const install = async (name: string, manifest: object = {}, morph = true, lock?: string) => {
             const home = join(root, name, "lemmascript", lscPin.version);
             const pkg = join(home, "node_modules", "lemmascript");
             await mkdir(join(pkg, "tools", "dist"), { recursive: true });
@@ -2470,6 +2792,7 @@ test("the shell lines before a command's first lsc run the pinned package in pdd
                 await mkdir(join(home, "node_modules", "ts-morph"), { recursive: true });
                 await writeFile(join(home, "node_modules", "ts-morph", "index.js"), "");
             }
+            if (lock !== "") await writeFile(join(home, "package-lock.json"), lock ?? await readFile(lscLockFile));
             return join(root, name);
         };
         // An lsc first on PATH, as a global install of the pinned version leaves it, which must never run.
@@ -2506,6 +2829,15 @@ test("the shell lines before a command's first lsc run the pinned package in pdd
             await install("outside-bin", { bin: { lsc: "../ts-morph/index.js" } }),
             await install("no-bin", { bin: { other: "tools/dist/lsc.js" } }),
             await install("bare", {}, false),
+            // An install npm made without the pinned lockfile, or from another one, as an earlier pdd-kit's left it.
+            await install("unlocked", {}, true, ""),
+            await install("other-lock", {}, true, "{}\n"),
+            // A package-lock.json that isn't a file is never read.
+            await (async () => {
+                const tools = await install("folder-lock", {}, true, "");
+                await mkdir(join(tools, "lemmascript", lscPin.version, "package-lock.json"));
+                return tools;
+            })(),
             join(root, "none"),
         ];
         for (const tools of refused) {
@@ -2517,6 +2849,28 @@ test("the shell lines before a command's first lsc run the pinned package in pdd
             }
             assert.match(said, /^lemmascript 0\.6\.19 isn't installed as PDD Kit installs it in /, `${tools}: lscPackage refuses it`);
             assert.deepEqual(shell(tools), { status: 1, stdout: "", stderr: `${said}\n` }, `${tools}: the lines refuse it as lscPackage does, and run no lsc`);
+        }
+        const reason = (tools: string) => {
+            try {
+                lscPackage(lscPin.version, join(tools, "lemmascript", lscPin.version));
+                return "";
+            } catch (error) {
+                return (error as Error).message;
+            }
+        };
+        assert.match(reason(join(root, "unlocked")), /: its package-lock\.json isn't there, so what it pulls in wasn't installed from the lockfile PDD Kit pins\. /);
+        assert.match(reason(join(root, "other-lock")), /: its package-lock\.json has SHA-256 [0-9a-f]{64}, not [0-9a-f]{64}, the lockfile PDD Kit pins, so what it pulls in may be other packages\. /);
+        assert.match(reason(join(root, "folder-lock")), new RegExp(`: its package-lock\\.json isn't a file of at most ${lscLockLimit} bytes it can read, so what it pulls in wasn't installed from the lockfile PDD Kit pins\\. `));
+        // What runs lsc reads the folder the same way: it doesn't start lsc from a folder npm installed without the pinned lockfile.
+        const saved = process.env.PDD_KIT_TOOLS_HOME;
+        process.env.PDD_KIT_TOOLS_HOME = join(root, "unlocked");
+        try {
+            const run = await runLsc(["version"], root, AbortSignal.timeout(60_000));
+            assert.equal(run.ok, false);
+            assert.match(run.why ?? "", new RegExp(`^could not start: lemmascript ${lscPin.version.replaceAll(".", "\\.")} isn't installed as PDD Kit installs it in .*: its package-lock\\.json isn't there`));
+        } finally {
+            if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
+            else process.env.PDD_KIT_TOOLS_HOME = saved;
         }
     } finally { await rm(root, { recursive: true, force: true }); }
 });
@@ -2610,7 +2964,7 @@ test("real LemmaScript: prove ends with the trust gate, which passes an //@ exte
         };
         const trusted = await prove("pddtotal");
         assert.equal(trusted.code, 0, trusted.out);
-        assert.match(trusted.out, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec\) {2}src\/pddtotal\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
+        assert.match(trusted.out, /^justified {2}\/\/@ extern roundUp \(lsc's opaque roundUp, whose contract is the axiom roundUp_spec; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/pddtotal\.ts:7 {2}\/\/ TRUSTED: the package's rounding/m);
         assert.match(trusted.out, /^proven {5}total {2}src\/pddtotal\.ts {2}«pddtotal\.proof» proves total\.spec, the generated total\.spec_triple$/m);
         assert.match(trusted.out, /\ntrust account: justified\n/);
         await writeFile(join(cwd, "src", "pddtotal.ts"), total.replace(/\/\/ TRUSTED: .*\n/, ""));
@@ -2876,11 +3230,20 @@ test("real LemmaScript: an imported function no checked file proves needs its TR
         };
         const opaque = await prove("pddctr");
         assert.equal(opaque.code, 1, opaque.out);
-        assert.match(opaque.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, assumed deterministic and pure, with no contract\) {2}src\/pddctr\.ts:1 /m, "next() - next() proves 0 through the opaque's determinism while node returns -1");
-        await writeFile(join(cwd, "src", "pddctr.ts"), `// TRUSTED: next is taken as deterministic and pure, which it isn't: the account now says so\n${counter}`);
+        assert.match(opaque.out, /^MISSING {4}imported next, which no file this gate checks proves \(lsc's opaque next, with no contract; lsc assumes pure: same arguments, same result, changes neither its arguments nor any other state\) {2}src\/pddctr\.ts:1 /m, "next() - next() proves 0 through the opaque's determinism while node returns -1");
+        assert.match(opaque.out, /^UNSOUND {4}src\/pddctr\.ts:\d+ {2}module state: `diff` mentions `next`, imported on line 1 from `\.\/pddhelpers`, whose `next` in src\/pddhelpers\.ts isn't a function of its arguments alone/m, "the soundness checks see that next keeps state");
+        // A comment can't make a function that keeps state pure: the gate still refuses it.
+        await writeFile(join(cwd, "src", "pddctr.ts"), `// TRUSTED: next is taken as deterministic and pure, which it isn't\n${counter}`);
         const said = await prove("pddctr");
-        assert.equal(said.code, 0, said.out);
-        assert.match(said.out, /^justified {2}imported next, .* {2}src\/pddctr\.ts:2 {2}\/\/ TRUSTED: next is taken as deterministic and pure/m);
+        assert.equal(said.code, 1, said.out);
+        assert.match(said.out, /^UNSOUND {4}src\/pddctr\.ts:\d+ {2}module state: `diff` mentions `next`/m);
+        // Nor a pure next with a contract, while its file isn't one the gate checks: the change check reads only the
+        // unit's files, so it can't tell what next may change, and refuses the call, naming the file to check.
+        await writeFile(join(cwd, "src", "pddhelpers.ts"), "//@ ensures \\result === 1\nexport function next(): number { return 1; }\n");
+        await writeFile(join(cwd, "src", "pddctr.ts"), `// TRUSTED: next gives back 1 every time\n${counter}`);
+        const pure = await prove("pddctr");
+        assert.equal(pure.code, 1, pure.out);
+        assert.match(pure.out, /^UNSOUND {4}src\/pddctr\.ts:\d+ {2}change: `diff` calls `next\(\)`, .*add src\/pddhelpers\.ts to the files the unit and its trust gate check/m);
 
         const clean = await prove("pddspot");
         assert.equal(clean.code, 0, clean.out);

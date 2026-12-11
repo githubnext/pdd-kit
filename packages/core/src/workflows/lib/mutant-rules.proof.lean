@@ -372,7 +372,7 @@ prove_correct operatorFirsts by
       exact ⟨p, by omega, hpe, fun j hj heq => hfresh _ (by omega) heq⟩
   -- A smaller key of the same operator becomes the best.
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1
-    exact if_cond_1.1
+    exact if_cond_1.1.1
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1
     obtain ⟨_, hlt⟩ := if_cond_1
     intro q hq1 hq2 he
@@ -391,7 +391,8 @@ prove_correct operatorFirsts by
       have hnot : ¬ (keys[q]! < keys[best]!) := by
         intro hlt
         apply if_cond_1
-        simp [he, hlt]
+        simp only [Bool.and_eq_true, decide_eq_true_eq]
+        exact ⟨⟨he, by omega⟩, hlt⟩
       rcases lt_or_eq_of_le (not_lt.mp hnot) with h | h
       · left; exact h
       · right; exact ⟨h, by omega⟩
@@ -408,7 +409,8 @@ prove_correct operatorFirsts by
       exact ⟨k, hk, hke.trans he'⟩
   -- The search through firsts finds operator i's entry exactly when one of the firsts read so far has it.
   · intro _
-    exact ⟨k, by omega, if_cond⟩
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond
+    exact ⟨k, by omega, if_cond.2⟩
   · intro hs
     obtain ⟨m, hm, hme⟩ := invariant_9 hs
     exact ⟨m, by omega, hme⟩
@@ -416,7 +418,11 @@ prove_correct operatorFirsts by
     by_cases hmk : m < k
     · exact invariant_10 hs m hmk
     · obtain rfl : m = k := by omega
-      exact if_cond
+      intro heq
+      apply if_cond
+      simp only [Bool.and_eq_true, decide_eq_true_eq]
+      have hr := invariant_2 m (by omega)
+      exact ⟨⟨hr.1, hr.2⟩, heq⟩
 
 prove_correct sortedByKey by
   velvet_vcgen [sortedByKey] with expose_names
@@ -448,6 +454,7 @@ prove_correct sortedByKey by
           keys[byKey[b - 1]!.toNat]! = keys[byKey[b]!.toNat]! ∧ byKey[b - 1]! < byKey[b]! := by
         first
           | exact adj_of_not if_cond_2
+          | exact adj_of_not if_cond_3
           | (exfalso; simp [hok] at if_cond_1; omega)
       by_cases ha : a = b - 1
       · rw [ha]; exact hadj
@@ -469,6 +476,7 @@ prove_correct sortedByKey by
           keys[byKey[b - 1]!.toNat]! = keys[byKey[b]!.toNat]! ∧ byKey[b - 1]! < byKey[b]! := by
         first
           | exact adj_of_not if_cond_2
+          | exact adj_of_not if_cond_3
           | (exfalso; simp [hok] at if_cond_1; omega)
       by_cases ha : a = b - 1
       · rw [ha]; exact hadj
@@ -532,10 +540,9 @@ prove_correct restByInsertion by
     have hat := invariant_7
     have hexit : «at» < rest.size → keys[i]! < keys[(rest[«at»]!).toNat]! := by
       intro h
-      by_contra hc
-      apply h_done_with
-      simp only [Bool.and_eq_true, decide_eq_true_eq]
-      exact ⟨h, not_lt.mp hc⟩
+      cases hm : more
+      · exact (invariant_11 (by simp [hm])).2
+      · exfalso; apply h_done_with; simp [hm, h]
     have hge : ∀ q, «at» ≤ q → q < rest.size → keys[i]! < keys[(rest[q]!).toNat]! := by
       intro q hq1 hq2
       rcases Nat.eq_or_lt_of_le hq1 with h | h
@@ -568,17 +575,31 @@ prove_correct restByInsertion by
         exact hge (b - 1) (by omega) (by omega)
       · rw [inserted_gt _ _ _ hat (by omega) (by omega), inserted_gt _ _ _ hat (by omega) (by omega)]
         exact invariant_6 (a - 1) (b - 1) (by omega) (by omega)
-  -- The search for i's place moves past entries whose key is no larger.
+  -- The search for i's place moves past an entry whose key is no larger, and stops at the first that is larger.
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop_1
+    simp only [h_loop_1.1, ↓reduceIte]
     omega
   · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop_1
     omega
-  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop_1
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1
     intro p hp
     by_cases hpa : p < «at»
     · exact invariant_8 p hpa
     · obtain rfl : p = «at» := by omega
-      exact h_loop_1.2
+      exact if_cond_1.2
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop_1
+    intro h
+    exact absurd h_loop_1.1 h
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop_1
+    simp [h_loop_1.1]
+  · simp only [Bool.and_eq_true, decide_eq_true_eq] at h_loop_1
+    intro _
+    have h10 := invariant_10 «at» h_loop_1.2
+    refine ⟨h_loop_1.2, ?_⟩
+    by_contra hc
+    apply if_cond_1
+    simp only [Bool.and_eq_true, decide_eq_true_eq]
+    exact ⟨h10, not_lt.mp hc⟩
   · rw [invariant_2]
     push_cast
     rfl

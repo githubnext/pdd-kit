@@ -1,10 +1,12 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
+import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
+import { installRemedy, sessionOffline, setupCommand, ToolInstallStop, toolsHome } from "../install.ts";
 import type { Unit } from "../types.ts";
-import { pinnedDotnetProgram } from "./dotnet.ts";
-import { palcsCheckout, palcsPaths } from "./setup.ts";
+import { dotnetEnv, dotnetSdkHome, pinnedDotnetProgram } from "./dotnet.ts";
+import { dotnetInstall, palcsCheckout, palcsPaths, palcsSdkPin } from "./setup.ts";
 
 /** The pal-csharp checkout to use: PDD_KIT_PALCS_HOME when set, else the one pdd-setup makes in the project. */
 export const palcsHome = (cwd: string, env: NodeJS.ProcessEnv = process.env) => resolve(cwd, env.PDD_KIT_PALCS_HOME || palcsCheckout);
@@ -13,7 +15,36 @@ export const palcsHome = (cwd: string, env: NodeJS.ProcessEnv = process.env) => 
 export interface PalcsDiagnostic { severity: string; code: string; message: string; file: string; line: number }
 
 /** What one palcs run produced in `out`: the F* files it wrote, every interface before its implementation. */
-export interface PalcsRun { command: string; exitCode: number | null; startError?: string; problems: string[]; diagnostics: PalcsDiagnostic[]; modules: string[]; out: string; output: string }
+export interface PalcsRun { command: string; program: string; exitCode: number | null; startError?: string; problems: string[]; diagnostics: PalcsDiagnostic[]; modules: string[]; out: string; output: string }
+
+/** The pinned SDK as palcs installs it: by setup's own install (`dotnetInstall`), from Microsoft's servers. */
+const sdkTool = { tool: palcsSdkPin.tool, version: palcsSdkPin.version, hosts: ["builds.dotnet.microsoft.com"] };
+
+/**
+ * The dotnet palcs runs on, the only one: the tools folder's, when it has the pinned SDK (see `pinnedDotnetProgram`),
+ * asked in `cwd`. Where it doesn't, the SDK is installed there first by setup's own install (`dotnetInstall`), holding
+ * the SDK's install lock as pdd-setup does; where that can't run or fails, this stops with ToolInstallStop, naming the
+ * SDK, its version and the failure. palcs's own launcher, which runs on whatever .NET the machine has, is never taken
+ * instead, and neither is a dotnet on PATH.
+ */
+export async function palcsDotnet(cwd: string, signal: AbortSignal): Promise<string> {
+    const pinned = await pinnedDotnetProgram(cwd);
+    if (pinned !== undefined) return pinned;
+    const missing = `palcs runs only on .NET SDK ${sdkTool.version} in ${dotnetSdkHome()}, which doesn't have it`;
+    if (sessionOffline(process.env)) {
+        throw new ToolInstallStop(sdkTool.tool, sdkTool.version, `${missing}, and this session is offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing: install it with pdd-setup, or run online.`);
+    }
+    // pdd-setup's command, through install-lock.mjs, run by the Node.js running pdd-kit, whose warnings about loading
+    // TypeScript would only stand between a failure and what the install said. It installs into the tools folder this
+    // process reads, made absolute from where pdd-kit runs, not from `cwd`.
+    const [, ...locked] = setupCommand(dotnetInstall).argv;
+    const install = await runProcess([process.execPath, ...locked], { cwd, signal, env: { ...process.env, PDD_KIT_TOOLS_HOME: resolve(toolsHome()), NODE_NO_WARNINGS: "1" } });
+    signal.throwIfAborted();
+    const installed = await pinnedDotnetProgram(cwd);
+    if (installed !== undefined) return installed;
+    const failure = processFailure(install);
+    throw new ToolInstallStop(sdkTool.tool, sdkTool.version, `${missing}, and installing it there ${failure === undefined ? "finished without it" : `failed: ${failure}`}. ${installRemedy(sdkTool, process.platform)}`);
+}
 
 /**
  * Runs the pinned `palcs` over `files`, one compilation, writing one Pulse module per translated C# member into `out`,
@@ -21,10 +52,9 @@ export interface PalcsRun { command: string; exitCode: number | null; startError
  * are warnings, so a reader looks at every diagnostic, not the exit code.
  */
 export async function runPalcs(home: string, files: readonly string[], out: string, cwd: string, signal: AbortSignal): Promise<PalcsRun> {
-    // Through the tools folder's dotnet when it has the pinned SDK, so palcs runs on the runtime that folder holds; else its own launcher.
-    const via = await pinnedDotnetProgram(cwd);
-    const argv = [...via === undefined ? [palcsPaths(home).palcs] : [via, palcsPaths(home).palcsDll], "-o", out, ...files];
-    const run = await runProcess(argv, { cwd, signal, maxStdoutBytes: 1024 * 1024 });
+    const dotnet = await palcsDotnet(cwd, signal);
+    const argv = [dotnet, palcsPaths(home).palcsDll, "-o", out, ...files];
+    const run = await runProcess(argv, { cwd, signal, maxStdoutBytes: 1024 * 1024, env: { ...process.env, ...dotnetEnv(dotnet) } });
     const problems: string[] = [];
     // palcs exits 1 when it reports an error; that is read from its diagnostics, so only a crash is a problem here.
     if (run.error || (run.exit_code !== 0 && run.exit_code !== 1)) problems.push(`palcs ${processFailure(run) ?? "failed"}`);
@@ -34,20 +64,21 @@ export async function runPalcs(home: string, files: readonly string[], out: stri
     else {
         try {
             diagnostics = (JSON.parse(text) as { severity?: string; code?: string; message?: string; file?: string; range?: { start?: { line?: number } } }[]).map(entry => ({
-                severity: entry.severity ?? "error", code: entry.code ?? "", message: entry.message ?? "", file: resolve(cwd, entry.file ?? ""), line: (entry.range?.start?.line ?? -1) + 1,
+                // The code and message are palcs's text, which each refusal and report quotes, so each control in them is written as \u{…}.
+                severity: entry.severity ?? "error", code: printedText(entry.code ?? ""), message: printedText(entry.message ?? ""), file: resolve(cwd, entry.file ?? ""), line: (entry.range?.start?.line ?? -1) + 1,
             }));
         } catch (error) {
-            problems.push(`palcs's diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`);
+            problems.push(`palcs's diagnostics.json isn't a list of diagnostics: ${printedText(error instanceof Error ? error.message : String(error))}`);
         }
     }
     const written = (await readdir(out).catch(() => [] as string[])).filter(name => name.endsWith(".fst") || name.endsWith(".fsti")).sort();
     const modules = [...written.filter(name => name.endsWith(".fsti")), ...written.filter(name => name.endsWith(".fst"))];
-    return { command: argv.map(shellQuote).join(" "), exitCode: run.exit_code, ...run.error === undefined ? {} : { startError: run.error }, problems, diagnostics, modules, out, output: `${run.stdout}${run.stderr}` };
+    return { command: argv.map(shellQuote).join(" "), program: dotnet, exitCode: run.exit_code, ...run.error === undefined ? {} : { startError: run.error }, problems, diagnostics, modules, out, output: `${run.stdout}${run.stderr}` };
 }
 
 /** A diagnostic as one line to quote: its PALCS id, where it is and what palcs said. */
 export const palcsLine = (diagnostic: PalcsDiagnostic, cwd: string) =>
-    `${diagnostic.code} ${diagnostic.file.startsWith(`${cwd}/`) ? diagnostic.file.slice(cwd.length + 1) : diagnostic.file}:${diagnostic.line}: ${diagnostic.message}`;
+    `${diagnostic.code} ${printedPath(diagnostic.file.startsWith(`${cwd}/`) ? diagnostic.file.slice(cwd.length + 1) : diagnostic.file)}:${diagnostic.line}: ${diagnostic.message}`;
 
 /** The unit's C# files, absolute. */
 export const csharpFiles = (unit: Pick<Unit, "files">, cwd: string) => unit.files.filter(file => file.endsWith(".cs")).map(file => resolve(cwd, file));

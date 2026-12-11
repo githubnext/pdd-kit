@@ -151,7 +151,7 @@ method entryAt (text : String) («from» : Nat) («to» : Nat) returns (res : En
       let _t9 ← isSpace (JSString.slice text (back - 1) back)
       _branch6 := _t9
     let mut less : Bool := _branch6
-    while less
+    while less && back > «from»
       invariant invariant_6: (Pure.spacesStart text «from» «to» = Pure.spacesStart text «from» back : Prop)
       invariant invariant_7: (less = (back > «from» ∧ Pure.isSpace (JSString.slice text (back - 1) back)) : Prop)
       decreasing back
@@ -403,7 +403,7 @@ method countStartsUpTo (starts : Array Int) (offset : Int) returns (res : Int)
       decreasing high - low
     do
       let middle := (low + high) / 2
-      if starts[middle]! ≤ offset then
+      if middle < starts.size && starts[middle]! ≤ offset then
         low := middle + 1
       else
         high := middle
@@ -454,10 +454,10 @@ method aroundOf (starts : Array Int) (ends : Array Int) (differs : Array Bool) (
   do
     let _t24 ← countStartsUpTo starts start
     let count := _t24
-    if count = 0 then
+    if count ≤ 0 || count > furthest.size then
       return 0 - 1
     let best := furthest[(count - 1).toNat]!
-    if best < 0 || ends[(best - 0).toNat]! < «end» then
+    if best < 0 || best ≥ ends.size || ends[(best - 0).toNat]! < «end» then
       return 0 - 1
     return best
 
@@ -492,10 +492,11 @@ method unmarkedAt (ats : Array Int) (lengths : Array Int) (starts : Array Int) (
   requires require_4: (∀ k : Nat, k + 1 < starts.size → starts[k]! ≤ starts[k + 1]! : Prop)
   ensures ensures_1: (res.inside = (Pure.countAtOrBefore starts offset starts.size > 0 ∧ offset < starts[(Pure.countAtOrBefore starts offset starts.size - 1).toNat]! + lengths[(Pure.countAtOrBefore starts offset starts.size - 1).toNat]!) : Prop)
   ensures ensures_2: (¬(res.inside) → ∀ c : Nat, c = Pure.countAtOrBefore starts offset starts.size → res.offset = offset - Pure.lengthsBefore lengths c : Prop)
+  ensures ensures_3: (Pure.countAtOrBefore starts offset starts.size ≤ starts.size : Prop)
   do
     let _t25 ← countStartsUpTo starts offset
     let count := _t25
-    if count = 0 then
+    if count ≤ 0 || count > starts.size then
       return { inside := false, offset := offset }
     let last := count - 1
     if offset < starts[last.toNat]! + lengths[last.toNat]! then
@@ -623,7 +624,7 @@ method spotEarliestOfEqualEnds  returns (res : Int)
   do
     let _t42 ← furthestDiffering #[5, 5] #[true, true]
     let mut furthest : Array Int := _t42
-    return furthest[1]!
+    return if furthest.size > 1 then furthest[1]! else 1
 
 method spotSamePlaceNotFound  returns (res : Int)
   ensures ensures_1: (res = 0 - 1 : Prop)

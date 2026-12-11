@@ -22,8 +22,9 @@
  *   trust by that source: a plain class derives nothing (doc/translation.md R12.1), wrapping arithmetic is C#'s own
  *   (R22.14), and an unreachable point is a proof obligation (R27.48);
  * - C# the project's Release build compiles otherwise than palcs read it, as `dotnet msbuild` evaluates that build and
- *   the C# compiler reads both (see `markersProgram`), and `[Wrapping]` where that build checks overflow, since it
- *   throws where palcs takes the arithmetic to wrap;
+ *   the C# compiler reads both (see `markersProgram`), a `[Lemma]` that build keeps (no `[Conditional]`, or one on a
+ *   symbol it defines, by the compiler's binding of the attribute, so no alias, target or layout hides it), and `[Wrapping]`
+ *   where that build checks overflow, since it throws where palcs takes the arithmetic to wrap;
  * - a member pal-csharp must verify with no function in a module F* verified cleanly at the C# start palcs's provenance
  *   (`source_range_info.json`) records for it: each method, constructor, operator, property or indexer with a body in
  *   the files given, and each lambda palcs lifts, as the C# compiler reads them (`palcsObligations`), unless
@@ -45,6 +46,7 @@ import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
+import { printedPath, printedTail, printedText } from "../../workflows/lib/printed-path.ts";
 
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 export const trustedAttributes: readonly string[] = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
@@ -64,8 +66,9 @@ export const palcsBin = (home: string) => join(home, "src", "Pal.Tool", "bin", "
  * [Lemma] and reads otherwise there: other tokens, a name bound to another symbol or an expression of another type, or
  * a call ghost in one (PalLang's, a [Spec], a [Lemma], or erased by [Conditional]) and not erased in the other, the C#
  * compiler's own reading of both; a member ghost in one and not the other; a member only the build has; one only palcs's
- * compilation has that isn't ghost or a trust marker; and an error the build has. A ghost member may be absent from the
- * build: what would call it there binds to nothing or to another member, which the bindings compared find.
+ * compilation has that isn't ghost or a trust marker; a [Lemma] the build keeps, with no [Conditional] or one on a symbol
+ * it defines, and any [Lemma] on a local function or a lambda; and an error the build has. A ghost member may be absent
+ * from the build: what would call it there binds to nothing or to another member, which the bindings compared find.
  */
 const markersProgram = `using System.Text.Json;
 using Microsoft.CodeAnalysis;
@@ -324,8 +327,12 @@ foreach (var error in build.GetDiagnostics().Where(d => d.Severity == Diagnostic
 bool HasPalAttribute(ISymbol? symbol, params string[] names) => symbol is not null && symbol.GetAttributes().Any(a => a.AttributeClass?.ContainingNamespace?.ToDisplayString() == "PalLang" && names.Contains(a.AttributeClass.Name));
 bool Ghost(ISymbol? symbol) => HasPalAttribute(symbol, "SpecAttribute", "LemmaAttribute");
 var releaseSymbols = new HashSet<string>(options.PreprocessorSymbolNames);
+// The [Conditional] symbols the compiler reads on a method: an attribute named System.Diagnostics.ConditionalAttribute
+// that the compiler takes for the conditional, by its constructor taking one string (Roslyn's
+// AttributeDescription.ConditionalAttribute), whatever assembly declares it; one of that name with another constructor
+// erases nothing.
 List<string> Conditions(ISymbol? symbol) => symbol is IMethodSymbol method
-    ? (method.ReducedFrom ?? method).OriginalDefinition.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute").Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>().ToList()
+    ? (method.ReducedFrom ?? method).OriginalDefinition.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute" && a.AttributeConstructor is { Parameters.Length: 1 } constructor && constructor.Parameters[0].Type.SpecialType == SpecialType.System_String).Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>().ToList()
     : [];
 // Ghost: a [Spec] or a [Lemma], or a method whose every [Conditional] symbol the Release build leaves undefined, so it
 // never runs there; the same rule on both sides, read against the Release build's symbols.
@@ -432,6 +439,10 @@ foreach (var (palTree, buildTree) in pairs)
     var buildMembers = buildTree is null ? [] : Members(buildTree, buildModel!);
     foreach (var (key, (node, symbol)) in buildMembers)
     {
+        // A [Lemma], however its attribute is written, runs in the build unless it has a [Conditional] and every one names
+        // a symbol the build leaves undefined, in the project and in its own file: C# keeps a call when any is defined.
+        var lemmaConditions = Conditions(symbol);
+        if (HasPalAttribute(symbol, "LemmaAttribute") && (lemmaConditions.Count == 0 || lemmaConditions.Any(c => releaseSymbols.Contains(c) || Defined(buildTree!, c)))) Print("drift", node.GetLocation(), Named(node, symbol), $"it is a [Lemma] that {buildName} keeps: it has no [Conditional], or one names a symbol that build defines, so calls to it run there");
         if (!palMembers.TryGetValue(key, out var pal)) { Print("drift", node.GetLocation(), Named(node, symbol), $"{buildName} compiles it, and palcs's compilation has no such member"); continue; }
         // A member ghost in one and not the other runs where the proof took it for ghost, or the reverse.
         var (palGhost, builtGhost) = (GhostMember(pal.Symbol, buildTree), GhostMember(symbol, buildTree));
@@ -441,6 +452,14 @@ foreach (var (palTree, buildTree) in pairs)
         if (!palTokens.Select(t => t.Text).SequenceEqual(builtTokens.Select(t => t.Text))) Differs(palTokens, builtTokens, Named(pal.Node, pal.Symbol));
         else Bound(pal.Node, palModel, node, buildModel!, Named(pal.Node, pal.Symbol));
     }
+    // A local function or a lambda is no member, so the loop above never reads a [Lemma] on one: the build keeps such a
+    // lemma's calls unless the [Conditional] rule above holds for it too, which the gate doesn't check there.
+    if (buildTree is not null)
+        foreach (var function in buildTree.GetRoot().DescendantNodes().Where(n => n is LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax))
+        {
+            var bound = function is LocalFunctionStatementSyntax local ? buildModel!.GetDeclaredSymbol(local) : buildModel!.GetSymbolInfo(function).Symbol;
+            if (HasPalAttribute(bound, "LemmaAttribute")) Print("drift", function.GetLocation(), bound?.ToDisplayString() ?? function.Kind().ToString(), "it is a [Lemma] on a local function or a lambda, which the gate reads only on a member; make it a member with [Conditional(\\"PAL\\")]");
+        }
     foreach (var (key, (node, symbol)) in palMembers)
     {
         // A ghost member may be absent from the build: what would run it there names nothing, or names another member,
@@ -487,8 +506,8 @@ async function projectOf(file: string, root: string): Promise<string> {
   for (let dir = dirname(file); ; dir = dirname(dir)) {
     const projects = (await readdir(dir).catch(() => [] as string[])).filter(name => name.endsWith(".csproj"));
     if (projects.length === 1) return join(dir, projects[0]!);
-    if (projects.length > 1) throw new Error(`${dir} holds ${projects.length} projects, so which one compiles ${file} can't be told`);
-    if (dir === root || dirname(dir) === dir) throw new Error(`no project above ${file} compiles it`);
+    if (projects.length > 1) throw new Error(`${printedPath(dir)} holds ${projects.length} projects, so which one compiles ${printedPath(file)} can't be told`);
+    if (dir === root || dirname(dir) === dir) throw new Error(`no project above ${printedPath(file)} compiles it`);
   }
 }
 
@@ -508,7 +527,7 @@ export async function releaseBuild(files: readonly string[], root: string, proje
   }
   const sdk = await projectSdk(dotnet, dirname(csproj));
   const evaluated = await runIn([dotnet, "msbuild", csproj, "-t:AddImplicitDefineConstants", "-getProperty:DefineConstants", "-getProperty:CheckForOverflowUnderflow", "-getProperty:LangVersion", "-getItem:Compile", "-getItem:Using", "-p:Configuration=Release", "-nologo"], dirname(csproj));
-  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate the Release build of ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
   try {
     const value = JSON.parse(evaluated.stdout) as { Properties?: Record<string, string>; Items?: Record<string, { Identity?: string; FullPath?: string; Alias?: string; Static?: string }[]> };
     const usings = (value.Items?.Using ?? []).map(item => `global using ${item.Static === "true" ? "static " : ""}${item.Alias ? `${item.Alias} = ` : ""}global::${item.Identity};`);
@@ -537,10 +556,12 @@ export async function releaseBuild(files: readonly string[], root: string, proje
  * prints is the source of the account's obligations, and an empty answer would say a file holds nothing to verify. The
  * build reads none of the repository's .NET settings: its own global.json pins the .NET SDK pdd-kit pins, with no
  * roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file
- * above its folder is read. NuGet's configuration still applies, though the program has no package to restore.
+ * above its folder is read. NuGet's configuration still applies, though the program has no package to restore. Its
+ * .csproj names palcs's assemblies by absolute path, from `home` read in the folder pdd-kit runs in, since a relative
+ * one would be read from the program's own folder.
  */
 export async function boundMarkers(home: string, files: readonly string[], cwd: string, build?: ReleaseBuild): Promise<Marker[] | string> {
-  const bin = palcsBin(home);
+  const bin = palcsBin(resolve(home));
   const csproj = [
     "<Project Sdk=\"Microsoft.NET.Sdk\">",
     "  <PropertyGroup>",
@@ -575,7 +596,7 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
     await writeFile(join(project, "Program.cs"), markersProgram);
     await writeFile(join(project, "global.json"), globalJson);
     const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
-    if (built.code !== 0) return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
+    if (built.code !== 0) return `the program that reads palcs's compilation doesn't build against ${bin}: ${printedTail((built.stdout + built.stderr).trim().split("\n").slice(-5).join(" "))}`;
     read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
       ...dotnetEnv(dotnet),
       PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
@@ -583,14 +604,14 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
   } finally {
     await rm(project, { recursive: true, force: true });
   }
-  if (read.code !== 0) return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
+  if (read.code !== 0) return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${printedTail(read.stderr.trim().split("\n").slice(-3).join(" "))}`;
   const markers: Marker[] = [];
   for (const line of read.stdout.split("\n").filter(Boolean)) {
     try {
       const value = JSON.parse(line) as Marker;
       markers.push({ ...value, file: resolve(cwd, value.file) });
     } catch {
-      return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
+      return `the program that reads palcs's compilation printed a line that isn't JSON: ${printedTail(line.slice(0, 200))}`;
     }
   }
   return markers;
@@ -670,12 +691,12 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
       entries = JSON.parse(diagnostics);
       if (!Array.isArray(entries)) throw new Error("not a list");
     } catch (error) {
-      lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${error instanceof Error ? error.message : String(error)}`));
+      lines.push(ledger.incomplete(`PALCS      diagnostics.json isn't a list of diagnostics: ${printedText(error instanceof Error ? error.message : String(error))}`));
     }
     for (const entry of entries) {
       const at = `${show(resolve(root, entry.file ?? ""))}:${(entry.range?.start?.line ?? -1) + 1}`;
-      if (entry.code === "PALCS0900" || entry.code === "PALCS0902") fail(`ASSUMPTION ${entry.code} ${at}  ${entry.message ?? ""}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
-      else if (entry.severity === "error") fail(`PALCS      ${entry.code ?? "?"} ${at}  ${entry.message ?? ""}`);
+      if (entry.code === "PALCS0900" || entry.code === "PALCS0902") fail(`ASSUMPTION ${entry.code} ${at}  ${printedText(entry.message ?? "")}  (an [Admit] or a Pal.Assume is never trusted, whatever comment it has: prove it instead)`);
+      else if (entry.severity === "error") fail(`PALCS      ${printedText(entry.code ?? "?")} ${at}  ${printedText(entry.message ?? "")}`);
     }
   }
 
@@ -685,25 +706,25 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
   for (const name of modules) {
     const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
     let clean = messages !== undefined;
-    if (messages === undefined) lines.push(ledger.incomplete(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`));
+    if (messages === undefined) lines.push(ledger.incomplete(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`));
     else {
       const before = lines.length;
-      const read = ledger.records(readFStarOutput(messages), `${name}.messages`, lines);
+      const read = ledger.records(readFStarOutput(messages), printedPath(`${name}.messages`), lines);
       if (lines.length > before) clean = false;
       const issues = read.flatMap(record => record.kind === "issue" ? [record.issue] : []);
       const errorsReported = Math.max(0, ...read.flatMap(record => record.kind === "errors" ? [record.count] : []));
       // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
-      if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) { clean = false; fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); }
+      if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) { clean = false; fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); }
       for (const issue of issues) {
-        const at = `${basename(issue.file ?? name)}:${issue.line}`;
-        if (issue.level === "Error") { clean = false; fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${issue.text.slice(0, 300)}`); }
-        else if (issue.number === escapeReport || issue.number === tacticAdmit) { clean = false; fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${issue.text.slice(0, 300)}`); }
+        const at = `${printedPath(basename(issue.file ?? name))}:${issue.line}`;
+        if (issue.level === "Error") { clean = false; fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${printedText(issue.text.slice(0, 300))}`); }
+        else if (issue.number === escapeReport || issue.number === tacticAdmit) { clean = false; fail(`ESCAPE     F* reports ${issue.number}, ${at}: ${printedText(issue.text.slice(0, 300))}`); }
       }
       if (clean) for (const record of read) if (record.kind === "verified" && !record.iface && `${record.module}.fst` === name) verified.add(record.module);
     }
     const escapes = scanFStarSource(await readFile(join(out, name), "utf8"));
     if (escapes.length) verified.delete(name.replace(/\.fsti?$/, ""));
-    for (const marker of escapes) fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+    for (const marker of escapes) fail(`ESCAPE     generated ${printedPath(name)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
   }
   // What palcs records of the C# each construct came from, read whole; matched to the members below.
   const ranges = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);
@@ -728,7 +749,7 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
     lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them, with .NET SDK ${build.sdk} as the project's own global.json selects`);
     // As written, as the compiler helper matches the Release build's trees to palcs's: a file the build reaches by another
     // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
-    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
+    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${printedPath(pathFrom(root, file))}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
   }
   const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
   if (typeof markers === "string") lines.push(ledger.incomplete(`PROBLEM    ${markers}`));
@@ -782,7 +803,7 @@ export async function csharpProjectFiles(csproj: string, cwd: string): Promise<s
   const project = resolve(cwd, csproj);
   // From the project's own folder, as releaseBuild evaluates it: the SDK its own global.json selects.
   const evaluated = await runIn([dotnet, "msbuild", project, "-getItem:Compile", "-getItem:Reference", "-getItem:ProjectReference", "-getItem:PackageReference", "-p:DefineConstants=PAL", "-nologo"], dirname(project));
-  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate ${csproj}: ${(evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" ")}`;
+  if (evaluated.code !== 0) return `dotnet msbuild can't evaluate ${csproj}: ${printedTail((evaluated.stdout + evaluated.stderr).trim().split("\n").slice(-3).join(" "))}`;
   try {
     const items = (JSON.parse(evaluated.stdout) as { Items?: Record<string, { Identity?: string; FullPath?: string; HintPath?: string }[]> }).Items ?? {};
     const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];

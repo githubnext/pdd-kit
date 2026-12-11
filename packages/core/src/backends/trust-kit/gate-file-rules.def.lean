@@ -41,6 +41,7 @@ method gateStanding (gateFound : Bool) (serves : Bool) (retired : Bool) (files :
   ensures ensures_6: (res.state = "missing" → gateFound → files.size = 0 ∧ res.missing = 0 ∨ res.missing < files.size ∧ ¬((files[(res.missing).toNat]!).found) ∧ (∀ j : Nat, j < res.missing → Pure.holdsWritten files[j]!) : Prop)
   ensures ensures_7: (res.state ≠ "missing" ∨ gateFound ∨ res.missing = 0 : Prop)
   ensures ensures_8: (res.state = "missing" ∨ res.missing = 0 : Prop)
+  ensures ensures_9: (res.missing ≥ 0 : Prop)
   do
     if !(gateFound) then
       return { state := "missing", missing := 0 }
@@ -114,7 +115,7 @@ method clearBefore (t : String) (n : Nat) (p : Nat) returns (res : Bool)
       if !(_t1) then
         break
       a := a - 1
-    let mut _branch1 : Bool := a = n
+    let mut _branch1 : Bool := a ≤ n
     if !(_branch1) then
       let _t3 ← charOf t (a - 1)
       _branch1 := _t3 = ","

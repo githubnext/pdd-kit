@@ -16,6 +16,7 @@ This guide is for contributors who change [`packages/core`](../../packages/core/
 | [`src/session.ts`](../../packages/core/src/session.ts) | `sessionEnvironment` and `pldbServer` |
 | [`src/backends/`](../../packages/core/src/backends/) | The five proof backends (`verus`, `lemmascript`, `pulse-c`, `pulse-csharp`, `tla`), routing, pinned installs, and `pdd-kit tool` (`tool-cli.ts`). See [Proof backends](backends.md). |
 | [`src/plans/`](../../packages/core/src/plans/) | `pdd-kit tool plan check`: the plan's shape, Glossary, and scenarios against the unit's tests |
+| [`src/progress/`](../../packages/core/src/progress/) | `pdd-kit tool progress`: the progress record, the evidence each step needs, receipts of gate runs, and the status line and checklist that integrations draw. See [The progress record](#the-progress-record). |
 | [`src/workflows/lib/`](../../packages/core/src/workflows/lib/) | Mutation testing, differential probes, verdicts and the spec-quality gate |
 | [`src/tools/`](../../packages/core/src/tools/), [`src/mcp/`](../../packages/core/src/mcp/) | `ast_grep` and `pdd-kit mcp` ([ast-grep.md](ast-grep.md)) |
 | [`docs/`](../../packages/core/docs/) | The installed user guides that help text points to: `readable-plan.md`, `proof-backends.md`, `spec-quality.md`, `ast-grep.md` |
@@ -31,12 +32,18 @@ This guide is for contributors who change [`packages/core`](../../packages/core/
 <details>
 <summary>Each export</summary>
 
-- `sessionEnvironment({ cwd, env?, home? })`: a promise of `{ pathPrepend, env }`. `pathPrepend` lists the folders that an agent puts first on `PATH`, in order. `env` holds the variables that it sets.
-  - First the pinned Verus bundle, when installed where only the person writes (the tools folder, else `~/.local/verus`), then the `pdd-kit` folder. It sets `VERUS_Z3_PATH` unless set.
+- `sessionEnvironment({ cwd, env?, home? })`: a promise of `{ pathPrepend, env, notes? }`. `pathPrepend` lists the folders that an agent puts first on `PATH`, in order. `env` holds the variables that it sets. `notes` says why a pinned tool in the tools folder stays off `PATH`, one line each.
+  - First the pinned Verus bundle, when installed where only the person writes (the tools folder, else `~/.local/verus`). Then PDD Kit's `lsc` launchers (`bin/pinned-lsc`), when `pinnedLsc` accepts the pinned lsc for the session's folder. It puts that lemmascript folder's real path in `PDD_KIT_LSC_HOME`, or adds a note if refused. Then the `pdd-kit` folder. It sets `VERUS_Z3_PATH` unless set.
+  - `pinnedLsc` checks each name on the way to the lemmascript folder for a link before following it. It rejects any link in or below the tools folder, and any link inside the session's folder or its Git checkout. Only then does it read the real paths and run every other check on them. `PDD_KIT_TOOLS_HOME`, if set, must be a full path: from `/`, or on Windows with its drive (`C:\`) or share (`\\server\share`), never `\tools` or `C:tools`. The lemmascript folder must stay inside the tools folder, and the tools folder must be outside the session's folder and its checkout. `lscPackage` must take the package in the real lemmascript folder, with its entry and ts-morph inside it.
+  - A session folder or checkout that is the home folder, or holds it (a dotfiles checkout of `~`), holds every path in the home folder. For such a folder, `pinnedLsc` checks what it supplies: no link on the way, and no file tracked in the tools folder. It checks tracked files with `git ls-files`. That call runs an absolute `PATH` `git` outside the checkout, with no `GIT_` variable or file monitor.
+  - The launcher (`lsc`, `lsc.cmd`, `lsc.ps1`, each running `lsc.mjs`) runs the entry `lscPackage` checked, with the node that runs it. `lscLaunch` makes the same checks when it starts, and it refuses when the lemmascript folder is not the one in `PDD_KIT_LSC_HOME`. A refusal is one line on stderr and exit `1`; the launcher never runs another lsc. The install's own `node_modules/.bin` never goes on `PATH`.
   - It installs nothing, and never puts a project folder on `PATH`: a repository can hold a `.verus` folder with any `version.json`.
 - `pldbServer`: the `pldb` MCP server.
 - `pddKitBinDirectory`: the `pdd-kit` command's folder.
 - `astGrepTool`, `astGrepParams`, `runAstGrep`, `astGrepSummary`, `astGrepDoc` and `ToolError`: `ast_grep` for the native integrations.
+- `progressDisplay(terminal?)` and `progressKey`: keep one session's status line in step with the project's progress record. An integration calls `start(cwd, surface)` when a session starts, `refresh()` after a tool runs, and `stop()` at shutdown. `surface` is any object with `setStatus(key, text)`. Given `process.stdout` as `terminal`, the display fits the line to the terminal width and refits on resize. Before cutting words, it drops the next step and then the bar.
+- `progressPanel(cwd, host)`, `panelRows` and `panelCloseCue`: build the full checklist overlay as a box titled `PDD Kit` with the plan, percentage, and `"Esc to close"`. It opens with the active and next steps, then each stage (`progressGroups`: `Set up`, `Plan`, `Prove`, `Ship`) with completed counts. Each step shows its mark and status in words (`done`, `now`, `to do`, `stopped`), and the panel follows the record while open. `host` supplies redraw, close, Esc detection, text width, truncation, and `paint(tone, text)` for themed color, so core imports no terminal library. Color only repeats what the marks and words say.
+- `progressView`, `watchProgress`, `readProgress`, `progressRoot`, `progressLine`, `progressBar`, `progressPercent`, `progressTitle`, `progressStrip`, `progressChecklist` and `backendTitles`: expose individual progress pieces for integrations that render their own UI.
 
 </details>
 
@@ -47,13 +54,32 @@ From a checkout, run the command as `node bin/pdd-kit.mjs`. `pdd-kit help` lists
 <details>
 <summary>Each command, and the file that holds it</summary>
 
-- `pdd-kit tool [BACKEND TOOL [ARG…]]` (`src/backends/tool-cli.ts`): a backend's tools, such as `report`, `trust`, `tlc`, `mutate`, `spec-quality`, `knowledge` and `source`, plus `backend`, `plan check` and `env`. `pdd-kit tool --help` lists them.
-- `pdd-kit tool env [--shell sh|powershell]`: prints `sessionEnvironment` as shell lines. A session hook can run it, such as `pdd-kit tool env >> "$CLAUDE_ENV_FILE"`. The Claude Code and Droid integrations' `session-env` hooks do. It always exits `0`. On a problem it writes only a note on stderr.
+- `pdd-kit tool [BACKEND TOOL [ARG…]]` (`src/backends/tool-cli.ts`): runs backend tools (`report`, `trust`, `tlc`, `mutate`, `spec-quality`, `knowledge`, `source`, and `ready`), plus `backend`, `plan check`, `env`, and `progress`. Each backend's `ready` checks readiness and writes a receipt for the progress record. `pdd-kit tool --help` lists them.
+- `pdd-kit tool env [--shell sh|powershell]`: prints `sessionEnvironment` as shell lines. A session hook can run it, such as `pdd-kit tool env >> "$CLAUDE_ENV_FILE"`. The Claude Code and Droid integrations' `session-env` hooks do. It always exits `0`. On a problem it writes only a note on stderr. When the tools folder holds a lemmascript that `pinnedLsc` does not take, it prints the lines without `lsc` and the note on stderr.
 - `pdd-kit mcp` (`src/mcp/server.ts`): serves `ast_grep` over MCP.
 - `pdd-kit setup` and `pdd-kit uninstall` (`packages/setup`): add PDD Kit to this machine's agents, and remove it.
 - `pdd-kit help [COMMAND]`, `--help` and `--version` (`src/cli.ts`).
 
 </details>
+
+## The progress record
+
+`pdd-kit tool progress` keeps one record per project of where its verification stands, so every agent integration can show the person a status line and a checklist. The skills record each step; people only read it.
+
+- **Where it lives:** `.pdd-kit/state/progress.json`, in the top folder of the project's git repository. `.pdd-kit/state/` holds a `.gitignore` of `*`, so nothing in it is committed. The record describes one person's work on one machine; PDD Kit does not share it between people.
+- **Who writes it:** only `changeProgress` in `progress-record.ts`, under a lock, through the contained folder handles, replacing the file whole.
+- **Refusals:** `progress-rules.ts` decides which step may follow which, and the try caps (5 review rounds, 10 attack rounds). `evidence.ts` checks a step against the project's own files:
+
+  | Step | Evidence |
+  | --- | --- |
+  | `plan.ready` | The plan passes `plan check`, and `decisions.md` starts with `Status: ready to prove` |
+  | `approved` | The plan is at `plan.ready` |
+  | `proved` | Each of the plan's backends passed `trust` (`tlc` for `tla`) on the project's files as they are now, and the passing runs were given every file the plan's formal specs link: the file itself, a folder holding it (Verus's crate, the folder of TLC's spec), or a file named like it up to a dot beside it, as `src/a.ts` covers `src/a.spec.lean`. Separate runs count together, each set of targets' last run. A refusal names the rest: "proved needs a passing run of pdd-kit tool verus trust covering: src/lib.rs" |
+  | `ship.done` | Each gate backend's trust gate is `current` |
+  | `setup.ready` | `pdd-kit tool BACKEND ready` passed |
+
+- **How it renders:** `render.ts` draws the status line and checklist for every integration. Each step has a mark and a text status, so nothing depends on color. `pdd-kit tool progress show` colors terminal output unless `NO_COLOR` is set, prints plain text when output is not a terminal, and fits width to the terminal or `--width`. It uses ASCII marks (`[x]`, `[>]`, `[ ]`, `[!]`) for `TERM=dumb` or a non-UTF-8 locale. Like the `/pdd-status` panel, the checklist ends with a note that this record is local and CI's trust gate decides what is proven.
+- **Receipts:** After `trust`, `tlc`, or `ready` runs, `runTool` writes `.pdd-kit/state/receipts/BACKEND-TOOL.json`. It keeps each target set's last run: checked targets (files, Verus crate, or TLC folder) and exit code (for `tlc`, `0` only on `PASS`). A target binds only project files git reads, never ignored files or links. A TLC run binds its spec folder only when git reads both the spec and its configuration. Each passing receipt stores a SHA-256 of non-ignored project files outside `.pdd-kit`; a failed run omits it and matches nothing. Receipts are written only when `.pdd-kit/state/` already exists, so running a tool elsewhere changes nothing.
 
 ## Pins live in code only
 
@@ -63,8 +89,8 @@ A pin is the exact version of a proof tool that PDD Kit installs. Archive and pa
 | --- | --- | --- |
 | Verus, its Rust toolchain, rustup and the Z3 Verus bundles | `src/backends/verus/release.ts` | `verusRelease`, `verusRustPin`, `verusRustSrcPin`, `verusRustToolsPin`, `rustupPin`, `verusZ3` |
 | Lean toolchain and elan, for LemmaScript | `src/backends/lean-kit/pins.ts` | `leanToolchainPin`, `elanPin` |
-| LemmaScript | `src/backends/lemmascript/pins.ts` | `lscPin` |
-| PAL, and the LLVM it builds with | `src/backends/pulse-c/pal.ts`, `src/backends/pulse-c/llvm.ts` | `palPin`, `palLlvmMajor`, `palLlvmAptKey`, `palLlvmDarwinX64` |
+| LemmaScript | `src/backends/lemmascript/pins.ts` | `lscPin`, `lscLock` (the SHA-256 of `lsc-lock.json`) |
+| PAL, and the LLVM it builds with | `src/backends/pulse-c/pal.ts`, `src/backends/pulse-c/llvm.ts` | `palPin`, `palLlvmMajor`, `palLlvmAptKey`, `palLlvmDarwinX64`, `palWindowsSources` |
 | pal-csharp, the F\* it builds and its Z3s, its .NET SDK and opam, and the .NET it runs on | `src/backends/pulse-csharp/setup.ts` | `palcsPin`, `palcsFStar`, `palcsFStarBuild`, `palcsSdkPin`, `opamPin`, `palcsPackages`, `dotnetRuntimePin` |
 | F\*, Z3 and KaRaMeL | `src/backends/pulse-c/toolchain.ts` | `fstarPin`, `fstarChecksums`, `fstarWindows`, `fstarReleases`, `fstarDarwinLibraries`, `fstarLicenseInputs`, `karamelPin` |
 | TLA+ tools, Apalache and the Java runtime | `src/backends/tla/pins.ts` | `tlaToolsPin`, `apalachePin`, `javaRuntimePin` |
@@ -98,7 +124,17 @@ To move a proof tool to a new release, follow these steps:
    Replace `URL` with the pin's new download URL. For the Verus Rust pins, run `node packages/core/scripts/rust-pins.ts`. It checks every Rust pin against the checksums that the Rust release publishes.
 1. Read the tool's source at the new pin, and check what the backend relies on: `node bin/pdd-kit.mjs tool BACKEND source`. Replace `BACKEND` with `verus`, `lemmascript`, `pulse-c`, `pulse-csharp` or `tla`.
 1. Run `npm test`. The core's tests run offline, so also run one of the backend's checks on a small example. The check installs the new pin when it is missing, then runs it. For TLA+, run `node bin/pdd-kit.mjs tool tla tlc Spec.tla` on a small spec.
-1. Open the pull request. A pin change runs the `tools` workflow. It builds the tool from the new pin on every platform and smoke-tests it there.
+1. For LemmaScript, also write the lockfile again. PDD Kit installs `lsc` with `npm ci` from `src/backends/lemmascript/lsc-lock.json`, so every package that `lemmascript` depends on is pinned too:
+
+   ```bash
+   cd "$(mktemp -d)"
+   printf '{"name":"pdd-kit-lsc","private":true,"dependencies":{"lemmascript":"VERSION"}}\n' > package.json
+   npm install --package-lock-only --no-audit --no-fund
+   ```
+
+   Replace `VERSION` with the new `lscPin.version`. Copy the `package-lock.json` that this writes to `src/backends/lemmascript/lsc-lock.json`, and set `lscLock.sha256` to its SHA-256. Then run `node bin/pdd-kit.mjs tool lemmascript trust-gate`, which copies the lockfile to `.github/pdd-kit/lemmascript-lock.json`, where CI installs `lsc` from.
+
+1. Open the pull request. A pin change runs the `tools` workflow. It builds, on every platform, each family whose scripts read the pin, and smoke-tests it there.
 
 A skill never names the version, so no skill changes.
 

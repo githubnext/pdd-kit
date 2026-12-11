@@ -3,8 +3,8 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { basename, delimiter, dirname, join } from "node:path";
+import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { basename, delimiter, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -51,7 +51,7 @@ test("the generator keeps each compiled module in a scope of its own, imports ea
         'import * as node_path from "node:path";', "",
         "// a.ts", "const module_backends_verus_a = (() => {", "const { join } = node_path;", "/** A. */", 'const a = join("x");', "return { a };", "})();", "",
         "// b.ts", "const module_backends_verus_b = (() => {", "const { a } = module_backends_verus_a;", "const { dirname, join: joined } = node_path;", 'function b() { return dirname(joined(a, "y")); }', "return { b };", "})();", "",
-        "const verusGateModule = module_backends_verus_b;", "",
+        "const verusGateModule = module_backends_verus_b;", "export { verusGateModule };", "",
     ].join("\n");
     assert.equal(joinEmitted(emitted("\n"), ["a", "b"]), joined);
     assert.equal(joinEmitted(emitted("\r\n"), ["a", "b"]), joined, "the same from CRLF");
@@ -164,9 +164,10 @@ const vir = (name: string) => join(fixtures, "vir", name);
  * both src/lib.rs as it is, the verifier's printed twice as Verus prints its passes, so they never differ, but that a
  * binary's verifier passes also hold verifier-extra.rs when the crate has one; `cargo clean` does nothing. `verus --version` names `verusVersion`, and
  * there is no `verus` on PATH when it is null. Each call a stand-in gets is recorded, and `leak <program>` beside it when the
- * call's environment holds PDD_KIT_CALLER_ONLY, a variable only the caller sets.
+ * call's environment holds PDD_KIT_CALLER_ONLY, a variable only the caller sets. `list` gives the stand-in `cargo` other
+ * packages from its next call on, for a crate whose first package keeps its name.
  */
-async function fakeProject(t: TestContext, packages: readonly FakePackage[], verusVersion: string | null = verusRelease.version): Promise<{ crate: string; env: Record<string, string>; calls: () => Promise<string[]> }> {
+async function fakeProject(t: TestContext, packages: readonly FakePackage[], verusVersion: string | null = verusRelease.version): Promise<{ crate: string; env: Record<string, string>; calls: () => Promise<string[]>; list: (packages: readonly FakePackage[]) => Promise<void> }> {
     // The real path, as the account names the crate and the verus on PATH: on macOS the temporary folder is behind a link.
     const root = await realpath(temporary("pdd-kit-verus-gate-crate-"));
     t.after(() => rm(root, { recursive: true, force: true }));
@@ -186,6 +187,8 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
         "const args = process.argv.slice(2);",
         `appendFileSync(${JSON.stringify(calls)}, \`cargo \${args.join(' ')}\\n\${process.env.PDD_KIT_CALLER_ONLY ? 'leak cargo\\n' : ''}\`);`,
         `const packages = JSON.parse(readFileSync(${JSON.stringify(join(root, "packages.json"))}, 'utf8'));`,
+        // A build script of the crate's, which runs as the user, that lets others write in the account's target folder.
+        "if (args[0] === 'verus' && args.includes('--target-dir') && require('node:fs').existsSync(require('node:path').join(process.cwd(), 'loosen-target'))) require('node:fs').chmodSync(args[args.indexOf('--target-dir') + 1], 0o777);",
         "if (args[0] === 'metadata') console.log(JSON.stringify({ packages: packages.map(p => ({ id: 'path+file:///x#' + p.name + '@0.1.0', name: p.name, ...'metadata' in p ? { metadata: p.metadata } : {}, targets: p.targets.map(t => ({ kind: t.crateTypes ?? [t.kind], name: t.name, ...t.src ? { src_path: require('node:path').join(process.cwd(), t.src) } : {} })) })) }));",
         "else if (args[0] === 'clean') {}",
         "else if (args[0] === 'config') console.log(args.includes('json') ? '{}' : '');",
@@ -243,7 +246,11 @@ async function fakeProject(t: TestContext, packages: readonly FakePackage[], ver
     // The account's temporary folder is TMPDIR's, or on Windows TEMP's.
     const accountTemporary = join(root, "tmp");
     const env = { PATH: [bin, dirname(process.execPath), ...systemFolders()].join(delimiter), PDD_KIT_TOOLS_HOME: join(root, "tools"), RUSTUP_HOME: join(root, "rustup"), TMPDIR: accountTemporary, ...process.platform === "win32" ? { TEMP: accountTemporary, TMP: accountTemporary } : {}, VERUS_Z3_PATH: verusVersion === null ? "" : join(bin, programFile("z3")) };
-    return { crate, env, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean) };
+    const list = async (next: readonly FakePackage[]) => {
+        assert.equal(next[0]!.name, packages[0]!.name, "the crate's first package keeps the name its Cargo.toml gives it");
+        await writeFile(join(root, "packages.json"), JSON.stringify(next));
+    };
+    return { crate, env, calls: async () => (await readFile(calls, "utf8").catch(() => "")).split("\n").filter(Boolean), list };
 }
 
 /** What `pdd-kit tool <backend> <tool> …` prints and the code it exits with, with the variables in `env` set while it runs. */
@@ -294,32 +301,56 @@ test("differential, on logs Verus wrote: the committed gate prints exactly what 
     const toolCrate = join(dirname(partial), "tool-crate.vir");
     await writeFile(toolCrate, (await readFile(vir("macro-assume.vir"), "utf8")).replaceAll("increment::", "tool::"));
     const lib = (log?: string): FakePackage[] => [{ name: "increment", targets: [{ kind: "lib", name: "increment", ...log === undefined ? {} : { log } }] }];
-    const cases: { name: string; packages: FakePackage[]; list: string | undefined; matches: boolean; refused?: true; shows?: RegExp }[] = [
-        { name: "both trusted pieces listed", packages: lib(vir("lemmas-and-io.vir")), list: `# the plan's trusted pieces\n${lemmas.replace("external_body increment::io::read_input", "external_body   increment::io::read_input")}\n`, matches: true },
-        { name: "a trusted piece the list misses", packages: lib(vir("lemmas-and-io.vir")), list: "external_body increment::io::read_input\n", matches: false, shows: /NOT LISTED external_body increment::io::lemmas::read_input/ },
+    // On Windows each case's two accounts take about five seconds, their folders' access lists read through PowerShell,
+    // so all twelve come near the test's two minutes on a slow runner. What the cases check doesn't depend on the
+    // system, and other systems run them all; on Windows the six marked `windows` run, one of each outcome: a list that
+    // matches, one that differs, a log that can't be read, a list that can't be read, a binary target and a refused crate.
+    const cases: { name: string; windows?: true; packages: FakePackage[]; list: string | undefined; matches: boolean; refused?: true; shows?: RegExp }[] = [
+        { name: "both trusted pieces listed", windows: true, packages: lib(vir("lemmas-and-io.vir")), list: `# the plan's trusted pieces\n${lemmas.replace("external_body increment::io::read_input", "external_body   increment::io::read_input")}\n`, matches: true },
+        { name: "a trusted piece the list misses", windows: true, packages: lib(vir("lemmas-and-io.vir")), list: "external_body increment::io::read_input\n", matches: false, shows: /NOT LISTED external_body increment::io::lemmas::read_input/ },
         { name: "a listed piece Verus doesn't trust", packages: lib(vir("lemmas-and-io.vir")), list: `${lemmas}external_body increment::io::write_output\n`, matches: false, shows: /LISTED BUT NOT FOUND external_body increment::io::write_output/ },
         { name: "an admit a macro wrote, even when listed", packages: lib(vir("macro-assume.vir")), list: "external_body increment::io::read_input\nassume increment::increment_spec::increment\n", matches: false, shows: /NOT LISTED assume increment::increment_spec::increment .* an assumption is never a trusted piece/ },
         { name: "assume_specification, external and external_body items, all listed", packages: lib(vir("items.vir")), list: items, matches: true },
         { name: "an assume_specification the list misses", packages: lib(vir("items.vir")), list: items.replace("assume_specification core::time::impl&%0::as_secs\n", ""), matches: false, shows: /NOT LISTED assume_specification core::time::impl&%0::as_secs/ },
-        { name: "a partial log", packages: lib(partial), list: "external_body increment::io::read_input\n", matches: false, shows: /The VIR log can't be read: the log doesn't end with the arch_word_bits item[\s\S]*the trust account is incomplete/ },
-        { name: "a list that can't be read", packages: lib(vir("lemmas-and-io.vir")), list: undefined, matches: false, shows: /trusted\.txt can't be read, so nothing was compared/ },
+        { name: "a partial log", windows: true, packages: lib(partial), list: "external_body increment::io::read_input\n", matches: false, shows: /The VIR log can't be read: the log doesn't end with the arch_word_bits item[\s\S]*the trust account is incomplete/ },
+        { name: "a list that can't be read", windows: true, packages: lib(vir("lemmas-and-io.vir")), list: undefined, matches: false, shows: /trusted\.txt can't be read, so nothing was compared/ },
         // Every piece listed is no match while a target's run shows no results of Verus's own: the target is unproved.
         { name: "a target whose run writes its log and exits 0 with no results, every piece listed", packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir"), quiet: true }] }], list: lemmas, matches: false, shows: /^UNPROVEN {3}increment --lib {2}verified increment --lib: /m },
-        { name: "a binary target whose admit the list doesn't name", packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }, { kind: "bin", name: "tool", log: toolCrate }] }], list: lemmas, matches: false, shows: /-p increment --bin tool[\s\S]*NOT LISTED assume tool::increment_spec::increment/ },
+        { name: "a binary target whose admit the list doesn't name", windows: true, packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }, { kind: "bin", name: "tool", log: toolCrate }] }], list: lemmas, matches: false, shows: /-p increment --bin tool[\s\S]*NOT LISTED assume tool::increment_spec::increment/ },
         { name: "a workspace of two packages, every piece listed", packages: [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }, { name: "items", targets: [{ kind: "lib", name: "items", log: itemsCrate }] }], list: `${lemmas}${items.replaceAll("increment::", "items::")}\n`, matches: true, shows: /-p items --lib/ },
-        { name: "Verus stopping before it writes the log", packages: lib(undefined), list: lemmas, matches: false, refused: true, shows: /Verus wrote no VIR log, so nothing was read[\s\S]*could not compile `increment`[\s\S]*the trust account is incomplete/ },
+        { name: "Verus stopping before it writes the log", windows: true, packages: lib(undefined), list: lemmas, matches: false, refused: true, shows: /Verus wrote no VIR log, so nothing was read[\s\S]*could not compile `increment`[\s\S]*the trust account is incomplete/ },
     ];
-    for (const entry of cases) {
-        const { crate, env } = await fakeProject(t, entry.packages);
-        await commitGate(crate);
-        if (entry.list !== undefined) await writeFile(join(crate, "trusted.txt"), entry.list);
-        const list = join(crate, "trusted.txt");
+    // One project for every case, each giving the stand-in its packages and the project its list: the account's folders,
+    // made and checked the first time, are there for the rest (on Windows making each costs icacls and PowerShell).
+    const { crate, env, list: packages } = await fakeProject(t, cases[0]!.packages);
+    await commitGate(crate);
+    const project = dirname(dirname(crate));
+    const list = join(crate, "trusted.txt");
+    // What the project's folder holds: each folder, and each file by a digest of its bytes, by its path in the folder.
+    const holds = async () => Object.fromEntries(await Promise.all((await readdir(project, { recursive: true, withFileTypes: true })).map(async found => {
+        const path = join(found.parentPath, found.name);
+        return [relative(project, path), found.isDirectory() ? "folder" : createHash("sha256").update(await readFile(path)).digest("hex")] as const;
+    })));
+    /** What the project held after the first case, which every later case starts from and leaves as it found it. */
+    let start: Record<string, string> | undefined;
+    for (const entry of process.platform === "win32" ? cases.filter(entry => entry.windows) : cases) {
+        await packages(entry.packages);
+        if (entry.list === undefined) await rm(list, { force: true });
+        else await writeFile(list, entry.list);
         const toolOut = await toolAccount(crate, list, env, { refused: entry.refused });
         const scriptRun = await scriptAccount(crate, list, env);
         assert.equal(sameRun(scriptRun.out), sameRun(toolOut), entry.name);
         assert.equal(verdict(toolOut), entry.matches ? `trust account: matches ${list}` : `trust account: DIFFERS from ${list}`, entry.name);
         assert.equal(scriptRun.code, entry.matches ? 0 : 1, `${entry.name}: the script's exit code is its verdict`);
         if (entry.shows) assert.match(toolOut, entry.shows, entry.name);
+        // The case takes back what it wrote, its list, its packages and the stand-ins' record of its calls, so no case
+        // sees another's: the project holds what the first case left, its files and the account's own folders.
+        await rm(list, { force: true });
+        await packages(cases[0]!.packages);
+        await rm(join(project, "calls.log"), { force: true });
+        const now = await holds();
+        start ??= now;
+        assert.deepEqual(now, start, `${entry.name}: the project holds what it held after the first case`);
     }
 });
 
@@ -332,15 +363,34 @@ test("every command the account runs, from the tool and from the committed scrip
     const seen = await calls();
     assert.ok(["cargo metadata", "cargo config get", "cargo verus verify", "verus --version", "rustc --print sysroot"].every(command => seen.some(line => line.startsWith(command))), seen.join("\n"));
     assert.deepEqual(seen.filter(line => line.startsWith("leak")), [], seen.join("\n"));
-    // The only process the account's modules start is spawnCommand's, and nothing calls spawnCommand but through
-    // accountRunner, which trustAccount and checkTrust hand it to.
+    // The only processes the account's modules start are boundedRun's, the system's own tools by their absolute paths
+    // with the environment it is given (Windows' own folders for windowsTool's, LC_ALL=C alone for macOS's ls), and
+    // spawnCommand's; nothing calls spawnCommand but through accountRunner, which trustAccount and checkTrust hand it to.
     const sources = await Promise.all(["ascii", "ascii-rules", "vir-rules", "vir", "trust", "rusttext", "rust-text-rules", "derives", "justify", "expand", "account"].map(name => readFile(join(import.meta.dirname, "..", "src", "backends", "verus", `${name}.ts`), "utf8")));
     const code = sources.join("\n");
-    assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawn("]);
+    assert.deepEqual(code.match(/(?<![.\w])(?:spawn|spawnSync|exec|execSync|execFile|execFileSync|fork|runProcess)\(/g), ["spawnSync(", "spawn("]);
+    const windowsTool = /^function windowsTool\([\s\S]*?\n\}$/m.exec(code)?.[0] ?? "";
+    assert.match(windowsTool, /const found = windowsToolPath\(name, process\.env, outside, realPath, loadedSystemFolder\(\)\);/, "windowsTool starts only the program windowsToolPath finds");
+    assert.match(windowsTool, /return boundedRun\(found\.program, args, \{ \.\.\.Object\.fromEntries\(own\), LC_ALL: "C", \.\.\.env \}, systemToolTimeoutMs\);/, "windowsTool's environment is Windows' own folders and what it is given");
+    const boundedRun = /^export function boundedRun\([\s\S]*?\n\}$/m.exec(code)?.[0] ?? "";
+    assert.match(boundedRun, /const ran = spawnSync\(program, \[\.\.\.args\], \{ encoding: "utf8", windowsHide: true, env, timeout: timeoutMs, killSignal: "SIGKILL" \}\);/, "the one spawnSync, bounded in time, with the environment it is given alone");
+    assert.deepEqual(code.match(/\bboundedRun\(\S+/g), ["boundedRun(program:", "boundedRun(\"/bin/ls\",", "boundedRun(found.program,"], "boundedRun runs macOS's /bin/ls and windowsTool's program alone");
+    assert.doesNotMatch(windowsTool, /\.\.\.process\.env/, "never the caller's whole environment");
     const runner = /^export const spawnCommand: RunCommand = \(argv, options\) => new Promise\(done => \{\n[\s\S]*?\n\}\);$/m.exec(code)?.[0] ?? "";
     assert.match(runner, /\n {2}const child = spawn\(/, "the one spawn is spawnCommand's");
     assert.deepEqual(code.match(/\bspawnCommand\b.{0,1}/g), ["spawnCommand:", "spawnCommand,", "spawnCommand,"]);
     assert.deepEqual(code.match(/\bspawner\(/g), ["spawner("], "accountRunner calls what it is handed once, with its environment");
+});
+
+test("a build of the crate that lets others write in the account's target folder stops the account before it cleans there again: each cleanup checks the folder first", { skip: process.platform === "win32" ? "modes are POSIX's" : false }, async t => {
+    const { crate, env, calls } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("lemmas-and-io.vir") }] }]);
+    await writeFile(join(crate, "loosen-target"), "");
+    const run = await tool(env, "trust", ["--crate", crate]);
+    assert.match(run.out, /ACCOUNT TARGET: .* has mode 777, not 700, so others can reach it/, run.out);
+    const seen = await calls();
+    const verified = seen.findIndex(line => line.startsWith("cargo verus verify"));
+    assert.ok(verified >= 0, seen.join("\n"));
+    assert.deepEqual(seen.slice(verified).filter(line => line.startsWith("cargo clean")), [], "nothing is cleaned once the folder isn't the user's alone");
 });
 
 test("the committed script takes --expect and --crate as two words or as --name=value; with each form it compares, so an admit the list doesn't name fails it", async t => {
@@ -819,7 +869,12 @@ test("evidence ablation: each document a target's run writes, its exit status, i
     const runKey = (argv: readonly string[]) => argv.map((arg, at) => argv[at - 1] === "--log-dir" ? "<logs>" : arg).join(" ");
     /** Each variant the account still justified or matched. */
     const held: string[] = [];
-    for (const expect of [undefined, list]) {
+    // On Windows each account also reads its folders' access lists through PowerShell, which takes a second or more to
+    // start, at its first look and again before each cleanup, so all 38 accounts take over two minutes there. What the
+    // ablations check doesn't depend on the system, and other systems run them all; on Windows each run gets one
+    // ablation, a different one for each run, without a trust list: 5 accounts.
+    const windows = process.platform === "win32";
+    for (const expect of windows ? [undefined] : [undefined, list]) {
         const whole: { argv: readonly string[]; stdout: string }[] = [];
         const baseline = await withVariables(env, () => trustAccount(crate, expect, async (argv, options) => {
             const result = await spawnCommand(argv, options);
@@ -840,8 +895,9 @@ test("evidence ablation: each document a target's run writes, its exit status, i
                 return { ...result, stdout: [...lines.slice(0, block.start), ...lines.slice(block.end + 1)].join("\n") };
             } })),
         ];
-        for (const run of runs) {
-            for (const ablation of ablations(run.documents)) {
+        for (const [at, run] of runs.entries()) {
+            const each = ablations(run.documents);
+            for (const ablation of windows ? [each[at % each.length]!] : each) {
                 let applied = 0;
                 const ablated = await withVariables(env, () => trustAccount(crate, expect, async (argv, options) => {
                     const result = await spawnCommand(argv, options);
@@ -1163,6 +1219,11 @@ test("a refuted test is refuted only by a failing run whose own target's error p
     assert.match(run.out, /^NOT REFUTED verified: [^\n]*\(--lib --profile test: Verus verifies it\)/m);
     assert.match(run.out, /^NOT REFUTED named_elsewhere: [^\n]*Verus's VIR log for increment declares no function of the test/m);
     assert.doesNotMatch(run.out, /REFUTE NAME|REFUTE FORM/, "the variable names no refuted test");
+    // Each refuted test is an obligation of its file in the account's ledger, which only Verus's rejection inside it covers.
+    for (const [name, line] of [["passes_with_errors", 4], ["interrupted", 7], ["elsewhere", 10], ["other_file", 13], ["verified", 17], ["named_elsewhere", 20]] as const) {
+        assert.match(run.out, new RegExp(`^UNPROVEN {3}src/lib\\.rs:${line} {2}refuted src/lib\\.rs::${name}: the tools' output holds no evidence for it$`, "m"), name);
+    }
+    assert.doesNotMatch(run.out, /refuted src\/lib\.rs::rejected:/, "Verus's rejection inside the test covers its obligation");
     // A spelling the account doesn't read, here a cfg_attr, is refused rather than left out.
     await writeFile(join(crate, "src", "forms.rs"), "#[cfg_attr(pdd_refute = \"attributed\", allow(dead_code))]\nfn b() {}\n");
     const forms = await tool(env, "trust", ["--crate", crate]);
@@ -1223,7 +1284,8 @@ test("an account of a crate in a folder whose name holds a control character pri
     const ringing = join(dirname(crate), "ring\u0007ing");
     await cp(crate, ringing, { recursive: true });
     const run = await tool(env, "trust", ["--crate", ringing]);
-    assert.match(run.out, /^\$ cargo verus verify --target-dir "[^"]*ring\\u0007ing[^"]*" /m, run.out);
+    // The account builds in its own private folder, so the crate's folder is in where each command ran.
+    assert.match(run.out, /^\$ cargo verus verify --target-dir .* \(in "[^"]*ring\\u0007ing"\)$/m, run.out);
     assert.doesNotMatch(run.out, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 });
 
@@ -1240,4 +1302,67 @@ test("trust-gate.mjs verus --help or -h alone prints how to call it on stdout an
         assert.deepEqual(run, { code: 2, out: "", err: `trust-gate.mjs verus: ${word} asks for the usage alone: give it by itself, never in a call that checks something.\n${usage}` }, args.join(" "));
     }
     assert.deepEqual(await calls(), [], "nothing ran");
+});
+
+// The resolution check's own run, Verus with --no-cheating (checkResolutions): on a crate whose log reads one
+// assume(has_resolved(…)) as Verus's own resolution inference, and which the account justifies, that run counts only
+// when it ran to its end (cutShort) and its log is the crate's form for form (logDrift). Each variant takes one of those
+// away, and must leave the account unjustified by exactly one problem, the resolution assume left unchecked.
+test("evidence ablation, the resolution check: its --no-cheating run cut short each way, or its VIR log drifted, leaves the account unjustified by one problem, where it was justified whole", async t => {
+    const { crate, env } = await fakeProject(t, [{ name: "increment", targets: [{ kind: "lib", name: "increment", log: vir("resolution.vir") }] }]);
+    await writeFile(join(crate, "src", "io.rs"), [
+        "use vstd::prelude::*;", "", "verus! {", "", "// TRUSTED: reads standard input, which no proof models.", "#[verifier::external_body]", "pub fn read_input() -> u64 { 0 }", "",
+        "pub mod lemmas {", "    use vstd::prelude::*;", "", "", "    // TRUSTED: the lemma the input's bound rests on, stated by the reader's documentation.", "    #[verifier::external_body]", "    pub proof fn read_input() {}", "}", "", "} // verus!", "",
+    ].join("\n"));
+    await mkdir(join(crate, "spots"));
+    await writeFile(join(crate, "spots", "increment.rs"), ["use vstd::prelude::*;", "", "verus! {", "", "/// pdd_spot: three goes to four.", "fn spot_increment_three() {}", "", "} // verus!", ""].join("\n"));
+    const noCheating = (argv: readonly string[]) => argv.includes("--no-cheating");
+    const logOf = (argv: readonly string[]) => join(argv[argv.indexOf("--log-dir") + 1]!, "crate.vir");
+    // Each check is known by its arguments, but for its log's folder, a new one each run.
+    const runKey = (argv: readonly string[]) => argv.map((arg, at) => argv[at - 1] === "--log-dir" || argv[at - 1] === "--target-dir" ? "<folder>" : arg).join(" ");
+    const checks: string[] = [];
+    const baseline = await withVariables(env, () => trustAccount(crate, undefined, async (argv, options) => {
+        if (noCheating(argv)) checks.push(runKey(argv));
+        return await spawnCommand(argv, options);
+    }, verusRelease));
+    assert.equal(baseline.matches, true, baseline.lines.join("\n"));
+    assert.equal(checks.length, 2, `the account checks the resolution assume once in each run that reads it, the library's and its test build's: ${checks.join("; ")}`);
+    type Ablation = { name: string; shows: RegExp; change: (result: CommandResult, argv: readonly string[]) => Promise<CommandResult> | CommandResult };
+    const unchecked = (why: string) => new RegExp(`^UNCHECKED RESOLUTION increment --lib(?: --profile test)?: .*${why}`, "m");
+    const ablations: Ablation[] = [
+        { name: "it couldn't be run", shows: unchecked("it couldn't be run: spawn cargo ENOENT"), change: result => ({ ...result, error: "spawn cargo ENOENT" }) },
+        { name: "it was stopped at its deadline", shows: unchecked("it was stopped at its deadline before it ran to its end"), change: result => ({ ...result, timed_out: true }) },
+        { name: "a signal stopped it", shows: unchecked("it was stopped by a signal before it ran to its end"), change: result => ({ ...result, exit_code: null }) },
+        { name: "the runner cut its output short", shows: unchecked("the runner cut its output short"), change: result => ({ ...result, stderr_truncated: true }) },
+        { name: "it exited 101 with no closing count", shows: unchecked("it exited 101 without the compiler's count"), change: result => ({ ...result, exit_code: 101 }) },
+        { name: "it exited 101 with a closing count of more errors than it printed", shows: unchecked("it exited 101 without the compiler's count"), change: result => ({ ...result, exit_code: 101, stderr: `${result.stderr}error: could not compile \`increment\` (lib) due to 2 previous errors\n` }) },
+        // Four differences at most: the numbers of forms, then the first three forms, each one place off.
+        { name: "its VIR log lost a form", shows: unchecked("its log isn't the crate's, .*: it holds 9 forms, and the crate's 10; function increment::io::lemmas::read_input differs; function increment::increment_spec::increment differs; function increment::increment_spec::twice differs; so whether"), change: async (result, argv) => {
+            const text = await readFile(logOf(argv), "utf8");
+            await writeFile(logOf(argv), text.slice(text.indexOf("\n(@ \"src/../spec/increment.rs:6:1") + 1));
+            return result;
+        } },
+        { name: "a form of its VIR log changed", shows: unchecked("its log isn't the crate's, so it may have been cut short or checked other code than Verus verified: function increment::[a-z_:]+ differs; so whether"), change: async (result, argv) => {
+            await writeFile(logOf(argv), (await readFile(logOf(argv), "utf8")).replace("(IntRange U 64)", "(IntRange U 32)"));
+            return result;
+        } },
+    ];
+    // On Windows each account also reads its folders' access lists through PowerShell, which is slow there: one variant
+    // of each outcome, a run cut short and a drifted log.
+    for (const [at, check] of checks.entries()) {
+        for (const ablation of process.platform === "win32" ? [ablations[at === 0 ? 2 : 6]!] : ablations) {
+            let applied = 0;
+            const ablated = await withVariables(env, () => trustAccount(crate, undefined, async (argv, options) => {
+                const result = await spawnCommand(argv, options);
+                if (!noCheating(argv) || runKey(argv) !== check) return result;
+                applied++;
+                return await ablation.change(result, argv);
+            }, verusRelease));
+            const name = `${check}: ${ablation.name}`;
+            assert.equal(applied, 1, name);
+            assert.equal(ablated.matches, false, `${name}: ${ablated.lines.join("\n")}`);
+            assert.match(ablated.lines.join("\n"), ablation.shows, name);
+            assert.equal(ablated.lines.at(-1), "trust account: 1 problem(s): read the lines above", `${name}: ${ablated.lines.join("\n")}`);
+        }
+    }
 });

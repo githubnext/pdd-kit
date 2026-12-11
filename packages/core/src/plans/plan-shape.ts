@@ -513,7 +513,7 @@ function invariantOf(fold: FoldBlock, contents: readonly Block[], entrypoint: En
   let depth = 0;
   /** The scenario's disclosure the blocks are in, under the tests. */
   let disclosure: Invariant["disclosures"][number] | undefined;
-  for (const [index, block] of items.entries()) {
+  for (const block of items) {
     if (block.kind === "fold") {
       if (depth++ === 0) {
         if (group === "tests") invariant.disclosures.push(disclosure = { title: block.title ?? "", gherkin: [], open: block.open === true });
@@ -733,6 +733,16 @@ export function planTests(markdown: string): { scenarios: TestScenario[]; links:
   const bare = outline.invariants.filter(invariant => !invariant.groups.length && scenariosIn(invariant).length && invariant.entrypoint.names.size)
     .map(invariant => ({ at: invariant.title, names: [...invariant.entrypoint.names] }));
   return { scenarios, links: [...new Set(links)], bare };
+}
+
+/**
+ * The links of the plan's invariants' formal groups, its specs' and its models': the files its proofs are of, read as
+ * {@link planTests} reads every link, but leaving out the entrypoints' own folds and the tests.
+ */
+export function planFormalLinks(markdown: string): string[] {
+  const outline = outlineOf(captioned(planBlocks(markdown)).blocks);
+  const contents = outline.invariants.flatMap(({ groups }) => groups.flatMap(group => group.contents));
+  return [...new Set(contents.flatMap(block => block.kind === "text" ? linkTargetsOf(block.text) : []))];
 }
 
 /** A bullet's label: its bold opening words, the colon inside the bold or after it, any apostrophe. */
