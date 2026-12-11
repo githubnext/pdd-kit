@@ -4,10 +4,19 @@ This guide is for developers who have installed PDD Kit and want example prompts
 
 ## Example prompts
 
-Start your coding agent in your project folder, for example `cd my-project` followed by `claude`. Ask for what you want verified in plain words:
+Start your coding agent in your project folder, for example `cd my-project` followed by `claude`. You do not need to name a function, a property, or a formal tool. Start with one plain prompt:
 
 ```text
 Verify my codebase.
+```
+
+PDD Kit reads your code, tests and history, proposes what to prove, and asks only what they do not settle.
+
+### Targeted and advanced prompts
+
+When you want to scope a specific function, lock down behavior, or check which backend applies, ask directly:
+
+```text
 Prove that src/cache.rs::insert keeps the capacity bound.
 Plan lib/parser.c::parse, and keep its error behavior.
 Which proof backend would take src/queue.ts, and why?

@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-agents">Supported agents</a>
+  <a href="#install">Install</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-languages">Supported languages</a> · <a href="#supported-agents">Supported agents</a>
 </p>
 
 # PDD Kit
@@ -40,18 +40,18 @@ PDD Kit lets you write correct code with the agent you already use. If this soun
 
 ### Plan a spec with you
 
-Ask in plain words: "Prove that `src/cache.rs::insert` keeps the capacity bound." PDD Kit reads the code, tests and history. It asks you only what they do not settle. Then it writes the spec on your code, or in a [model](docs/reference/glossary.md#model), with SPOTs: small concrete behaviors that the spec must imply. Two independent [reviewers](docs/reference/glossary.md#reviewers-and-adversaries) check the spec before you approve the plan.
+Ask in plain words: "Verify my codebase." PDD Kit reads your code, tests and history, proposes what to prove, and asks only what they do not settle. Then it writes the [spec](docs/reference/glossary.md#spec) on your code, or in a [model](docs/reference/glossary.md#model), with [SPOTs](docs/reference/glossary.md#spot): small concrete examples the spec must imply. Two independent [reviewers](docs/reference/glossary.md#reviewers-and-adversaries) check the spec before you approve the plan.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-plan-dark.webp" />
-    <img src=".github/assets/feature-plan-light.webp" alt="A conversation. lavaman131 asks: Prove that src/cache.rs::insert keeps the capacity bound. pdd-plan replies: The code and tests don't say which entry goes when the cache is full, and offers two choices, The oldest, which is selected, and The least recently used. Below: spec, contracts and SPOTs, 2 reviewers passed, and an Approve button. Caption: You approve the spec first. PDD Kit reads the code, tests and history, and asks only what they don't settle." width="600" />
+    <img src=".github/assets/feature-plan-light.webp" alt="A conversation. lavaman131 asks: Verify my codebase. pdd-plan replies: Found in src/cache.rs, insert should never grow the cache past its capacity. The code and tests don't say which entry goes when the cache is full, and offers two choices, The oldest, which is selected, and The least recently used. Below: plan, spec and tests, 2 reviewers passed, and an Approve button. Caption: You approve the spec first. PDD Kit reads your code, tests and history, and asks only what they don't settle." width="600" />
   </picture>
 </p>
 
 ### Prove the code
 
-PDD Kit proves the code [in place](docs/reference/glossary.md#in-place) when the language's [proof tool](docs/reference/glossary.md#proof-tool) accepts it. Verus proves Rust, LemmaScript proves TypeScript, and Pulse proves C and C#. TLA+ checks a model of each protocol and state machine, and tests tie the model to your code. Other code, such as Python, stays a [trusted](#ship-it-and-report-honestly) boundary: tests check it, but no proof covers it.
+PDD Kit proves [supported languages](#supported-languages) [in place](docs/reference/glossary.md#in-place) when the language's [proof tool](docs/reference/glossary.md#proof-tool) accepts the code. For protocols and state machines, it checks a [model](docs/reference/glossary.md#model) and ties it to your code with tests. Everything else stays a [trusted](#ship-it-and-report-honestly) boundary: tests check it, and the report says no proof covers it.
 
 <p align="center">
   <picture>
@@ -174,6 +174,19 @@ Verify my codebase.
 Your agent loads PDD Kit, reads your code and tests, and asks only what they do not settle. For one small pure function it works inline. For larger code it writes a [plan](docs/reference/glossary.md#plan) in `.pdd-kit/plans/` for you to approve, installs the needed proof tool on first use, and proves the code.
 
 For walkthroughs, more example prompts and CLI commands, see [Demos](docs/getting-started/demos.md).
+
+## Supported languages
+
+PDD Kit proves these languages [in place](docs/reference/glossary.md#in-place), directly in the code you already have:
+
+| Language | Proof tool |
+| --- | --- |
+| **Rust** | Verus |
+| **TypeScript** | LemmaScript |
+| **C** | Pulse |
+| **C#** | Pulse |
+
+Other languages, such as Python or Go, are covered by a TLA+ [model](docs/reference/glossary.md#model) checked against your code for protocols and state machines, or stay a [trusted](docs/reference/glossary.md#trusted) boundary that tests check. For how PDD Kit selects a backend and pins each tool, see [Proof backends](packages/core/docs/proof-backends.md).
 
 ## Supported agents
 
