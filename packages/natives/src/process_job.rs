@@ -100,55 +100,65 @@ mod job {
 
     /// The processes the command `pid` started before `job` held it, and those they started, which Windows put in no job
     /// of the command's: a process a job holds starts its own in that job, but Node.js runs a command first in a job of
-    /// its own that lets go of what the command starts. Each is found by its parent link: one whose parent is the command
-    /// or one already found, and that started after its parent (an older one names a process that had the id before),
-    /// outside the job. Each is put in the job, so what it starts from then on is in it too; one in a job of its own that
-    /// Windows won't move is kept open instead, as returned, to be ended with the job. The list is read again until it
-    /// shows none outside, since one found may have started another before the job held it. One Windows won't list or
-    /// open isn't held, as none was before the job looked.
+    /// its own that lets go of what the command starts. Each is found by its parent link, bound to the handle it is
+    /// opened by: a process the list names as the child of the command or of one already found is opened, which keeps
+    /// its id its own, and taken only when the list read again with that handle open names the same parent, and it
+    /// started no earlier than that parent. Every process found stays open while the list is read, so no other process
+    /// can take a found one's id, and a process that names it as parent and started after it is its child. Each found
+    /// outside the job is put in it, so what it starts from then on is in it too; one in a job of its own that Windows
+    /// won't move is kept open instead, as returned, to be ended with the job. The list is read again until it shows
+    /// none outside, since one found may have started another before the job held it. One Windows won't list or open,
+    /// or whose parent can't be told, is left alone, as every one was before the job looked.
     fn adopt(job: HANDLE, pid: u32, command: HANDLE) -> Vec<HANDLE> {
         let mut outside: Vec<HANDLE> = Vec::new();
         let Some(since) = started(command) else {
             return outside;
         };
-        let mut found: HashMap<u32, u64> = HashMap::from([(pid, since)]);
+        // Each process found, by its id: when it started, and the handle that keeps its id its own (the caller holds
+        // the command's).
+        let mut found: HashMap<u32, (u64, Option<HANDLE>)> = HashMap::from([(pid, (since, None))]);
         // A process kept outside that starts others, each in a job of its own, could keep the list growing: a bounded
         // number of looks, then what is still unseen isn't held.
         for _ in 0..32 {
-            let Ok(listed) = listed() else { break };
+            let Ok(listed_first) = listed() else { break };
+            let opened: Vec<(u32, u32, HANDLE)> = listed_first
+                .into_iter()
+                .filter(|(child, parent)| found.contains_key(parent) && !found.contains_key(child))
+                .filter_map(|(child, parent)| open(child).map(|process| (child, parent, process)))
+                .collect();
+            if opened.is_empty() {
+                break;
+            }
+            // With each one open, its id names no other process: the list read now gives that process's own parent.
+            let parents: HashMap<u32, u32> = listed().map(|again| again.into_iter().collect()).unwrap_or_default();
             let mut grew = false;
-            for (child, parent) in listed {
-                let Some(&after) = found.get(&parent) else { continue };
-                if found.contains_key(&child) {
-                    continue;
-                }
-                let Some(process) = open(child) else { continue };
-                let mut inside = 0;
-                let keep = match started(process) {
-                    Some(start) if start >= after => {
-                        found.insert(child, start);
-                        // SAFETY: open handles of the process and the job.
-                        let asked = unsafe { IsProcessInJob(process, job, &mut inside) } != 0;
-                        if asked && inside == 0 {
-                            grew = true;
-                            // SAFETY: open handles of the job and the process.
-                            unsafe { AssignProcessToJobObject(job, process) == 0 }
-                        } else {
-                            false
-                        }
-                    }
-                    // Older than the process its parent's id names now, so another's child; or one Windows won't date.
-                    _ => false,
-                };
-                if keep {
-                    outside.push(process);
-                } else {
+            for (child, parent, process) in opened {
+                let after = found[&parent].0;
+                let start = started(process).filter(|&start| parents.get(&child) == Some(&parent) && start >= after);
+                let Some(start) = start else {
                     // SAFETY: the handle opened above, which nothing keeps.
                     unsafe { CloseHandle(process) };
+                    continue;
+                };
+                found.insert(child, (start, Some(process)));
+                let mut inside = 0;
+                // SAFETY: open handles of the process and the job.
+                if unsafe { IsProcessInJob(process, job, &mut inside) } != 0 && inside == 0 {
+                    grew = true;
+                    // SAFETY: open handles of the job and the process.
+                    if unsafe { AssignProcessToJobObject(job, process) } == 0 {
+                        outside.push(process);
+                    }
                 }
             }
             if !grew {
                 break;
+            }
+        }
+        for (_, held) in found.into_values() {
+            if let Some(process) = held.filter(|process| !outside.contains(process)) {
+                // SAFETY: a handle this call opened, which the job's record doesn't keep.
+                unsafe { CloseHandle(process) };
             }
         }
         outside
