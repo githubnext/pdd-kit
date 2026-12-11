@@ -16,6 +16,7 @@ import { closingBracket, lineOf, verusBlocks } from "./rust-text-rules.ts";
 import { attributes, maskRust, wordEndingAt, type RustComment } from "./rusttext.ts";
 import type { TrustItem } from "./trust.ts";
 import { friendlyName, type VirPathText } from "./vir.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /**
  * One source file, read once: its text, its code with comments and literals masked, its comments, where `verus!` is,
@@ -251,15 +252,33 @@ export function listedBuildOnlyModules(sources: readonly Source[]): Map<string, 
 }
 
 /**
+ * Whether the attribute at `start` of `source`, with text `inner`, is Verus's trigger for a quantifier, as in
+ * `forall|i: int, j: int| #![trigger es[i], es[j]] …`: an inner attribute inside `verus!`, whose text starts with the word
+ * `trigger`, right after the `|` that ends a quantifier's binders or right after another of the quantifier's triggers, as
+ * Verus chains them (`#![trigger a[i]] #![trigger b[j]]`), comments and spaces between. Verus reads its terms as the
+ * quantifier's own expressions, so it links and installs nothing. The same text anywhere else is no attribute rustc
+ * reads, and stays unread.
+ */
+function quantifierTrigger(source: Source, start: number, inner: string): boolean {
+  if (!isInnerAttribute(source.code, start) || !inVerus(source, start) || !/^\s*trigger(?![A-Za-z0-9_])/.test(plainAttribute(inner))) return false;
+  let before = start - 1;
+  while (before >= 0 && /\s/.test(source.code[before]!)) before--;
+  if (before >= 0 && source.code[before] === "|") return true;
+  const previous = before >= 0 && source.code[before] === "]" ? attributes(source.code).find(attribute => attribute.end === before + 1) : undefined;
+  return previous !== undefined && quantifierTrigger(source, previous.start, previous.inner);
+}
+
+/**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
  * `#[export_name]`, `#[link_section]`, `#[global_allocator]`, `#[panic_handler]`, `#[used]`): it can change what verified
  * code does at link or run time, so it is trust. An attribute counts wherever such a name stands in it as a whole word,
  * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, applied through `cfg_attr`, or written
  * inside its item (`#![no_mangle]` in a function's body) counts too, and so does one whose name can't be read (see
- * linkingOf). `line` is the line of its item.
+ * linkingOf). Verus's trigger for a quantifier (quantifierTrigger) is none. `line` is the line of its item.
  */
 export function linkingAttributes(source: Source): { name: string; how: "applied" | "conditional" | "unread"; line: number }[] {
   return attributes(source.code).flatMap(attribute => {
+    if (quantifierTrigger(source, attribute.start, attribute.inner)) return [];
     const found = linkingOf(attribute.inner);
     if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread") return [];
     const name = found.how === "unread" ? plainAttribute(attribute.inner).replace(/\s+/g, " ").trim() : found.name;
@@ -434,7 +453,7 @@ export function unmatchedLinking(expanded: string, sources: readonly Source[], r
       const line = itemLine(source, lineOf(source.code, place.at));
       if (!trustedBetween(source, blockTop(source, line), line).length) continue;
       const key = `${place.spelled} on ${[...file.modules, ...place.modules, place.item].join("::")}`;
-      if (file.guarded || place.guarded) guardedSites.set(key, `${source.path}:${line}`);
+      if (file.guarded || place.guarded) guardedSites.set(key, `${printedPath(source.path)}:${line}`);
       else listed.set(key, (listed.get(key) ?? 0) + 1);
     }
   }
@@ -560,7 +579,7 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
   const add = (site: Omit<Site, "top">) => {
     if (!sites.some(other => other.source === site.source && other.line === site.line && other.label === site.label && other.item === site.item)) sites.push({ ...site, top: blockTop(site.source, site.line) });
   };
-  const where = (source: Source, line: number) => `${relative(crate, source.path).split(sep).join("/")}:${line}`;
+  const where = (source: Source, line: number) => `${printedPath(relative(crate, source.path).split(sep).join("/"))}:${line}`;
   for (const item of items) {
     if (item.ignored) continue;
     // A trait impl Verus lists is placed by the impl the build compiles (account.ts), never by a name.
@@ -577,12 +596,12 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     if (item.assumption) {
       missing++;
       if (source !== undefined) for (const comment of trustedBetween(source, blockTop(source, item.line), item.line)) claimedByAssumptions.add(comment);
-      refuse(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${item.file}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
+      refuse(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${printedPath(item.file)}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
       continue;
     }
     if (source === undefined) {
       missing++;
-      refuse(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
+      refuse(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
       continue;
     }
     add({ label: `${item.id} ${friendlyName(item.path)}`, source, line: item.line, item: item.path });
@@ -617,8 +636,8 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     const source = byPath.get(script);
     if (source === undefined) {
       missing++;
-      refuse(`MISSING    build script ${relative(crate, script).split(sep).join("/")}  (it can't be read, so its TRUSTED comment can't be checked)`);
-    } else add({ label: `build script ${relative(crate, script).split(sep).join("/")}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
+      refuse(`MISSING    build script ${printedPath(relative(crate, script).split(sep).join("/"))}  (it can't be read, so its TRUSTED comment can't be checked)`);
+    } else add({ label: `build script ${printedPath(relative(crate, script).split(sep).join("/"))}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
   }
   let elsewhere = 0;
   const mine = (site: Site) => site.always === true || files === undefined || files.has(site.source.path) || [...files].some(file => file.endsWith(sep) && site.source.path.startsWith(file));
