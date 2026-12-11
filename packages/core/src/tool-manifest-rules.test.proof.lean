@@ -235,3 +235,20 @@ prove_correct spotAbsentSourceNotWrong by
     exact absurd hf (by spot_decide)
   simp only [Pure.spotAbsentSourceNotWrong, h0]
   rfl
+
+prove_correct spotSumsReadInStep by
+  velvet_vcgen [spotSumsReadInStep]
+  -- A place the result names needs a name and a SHA-256 on both sides at once, and none of these four has both.
+  have none : ∀ (wf ws hf hs : Array String), (∀ p h, p < wf.size → p < ws.size → h < hf.size → h < hs.size → False) →
+      (wrongSums wf ws hf hs).size = 0 := by
+    intro wf ws hf hs hno
+    by_contra hne
+    obtain ⟨hlo, hw, hw2, h, hh, hs', _, _⟩ := (wrongSums_spec wf ws hf hs).1 0 (by omega)
+    have e := Int.toNat_of_nonneg hlo
+    exact hno ((wrongSums wf ws hf hs)[0]!).toNat h (by omega) (by omega) hh hs'
+  have a := none #["gmp-6.3.0.tar.xz"] #["aa"] #["gmp-6.3.0.tar.xz"] #[] (fun _ _ _ _ _ h => by simp at h)
+  have b := none #[""] #["aa"] #[] #["ab"] (fun _ _ _ _ h _ => by simp at h)
+  have c := none #[] #["aa"] #[""] #["ab"] (fun _ _ h _ _ _ => by simp at h)
+  have d := none #[""] #[] #[""] #["ab"] (fun _ _ _ h _ _ => by simp at h)
+  simp only [Pure.spotSumsReadInStep, a, b, c, d]
+  rfl

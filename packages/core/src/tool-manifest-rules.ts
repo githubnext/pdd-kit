@@ -26,7 +26,7 @@ export function isToolsTag(tag: string): boolean {
   while (digits && i < tag.length) {
     //@ invariant 6 <= i && i <= tag.length
     //@ invariant digits ==> forall(k: nat, k < i && 6 <= k && k !== 10 && k !== 13 && k !== 16 ==> "0123456789".indexOf(tag.slice(k, k + 1)) >= 0)
-    //@ invariant !digits ==> i >= 1 && i - 1 < tag.length && 6 <= i - 1 && i - 1 !== 10 && i - 1 !== 13 && i - 1 !== 16 && "0123456789".indexOf(tag.slice(i - 1, i)) < 0
+    //@ invariant !digits ==> 6 <= i - 1 && i - 1 !== 10 && i - 1 !== 13 && i - 1 !== 16 && "0123456789".indexOf(tag.slice(i - 1, i)) < 0
     //@ decreases tag.length - i
     digits = i === 10 || i === 13 || i === 16 || "0123456789".indexOf(tag.slice(i, i + 1)) >= 0;
     i = i + 1;

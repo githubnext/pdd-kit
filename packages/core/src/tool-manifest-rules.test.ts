@@ -238,3 +238,18 @@ export function spotAbsentSourceNotWrong(): number {
   return wrongSums(["gmp-6.3.0.tar.xz"], ["aa"], ["jre-sources.tar.gz"], ["ab"]).length;
 }
 test("spotAbsentSourceNotWrong", () => assert.equal(spotAbsentSourceNotWrong(), 0));
+
+// pdd_spot: the names and SHA-256s are read in step: a name with no SHA-256 beside it, or a SHA-256 or pin with no name, is never a wrong SHA-256.
+//@ ensures \result === 0
+export function spotSumsReadInStep(): number {
+  return wrongSums(["gmp-6.3.0.tar.xz"], ["aa"], ["gmp-6.3.0.tar.xz"], []).length + wrongSums([""], ["aa"], [], ["ab"]).length
+    + wrongSums([], ["aa"], [""], ["ab"]).length + wrongSums([""], [], [""], ["ab"]).length;
+}
+test("spotSumsReadInStep", () => assert.equal(spotSumsReadInStep(), 0));
+
+// pdd_refute: sum_read_out_of_step
+//@ skip
+//@ ensures \result === 1
+export function refuteSumReadOutOfStep(): number {
+  return wrongSums(["gmp-6.3.0.tar.xz"], ["aa"], ["gmp-6.3.0.tar.xz"], []).length;
+}

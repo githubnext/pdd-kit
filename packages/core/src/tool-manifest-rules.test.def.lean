@@ -105,3 +105,8 @@ method spotAbsentSourceNotWrong  returns (res : Int)
   ensures ensures_1: (res = 0 : Prop)
   do
     return Pure.spotAbsentSourceNotWrong
+
+method spotSumsReadInStep  returns (res : Int)
+  ensures ensures_1: (res = 0 : Prop)
+  do
+    return Pure.spotSumsReadInStep

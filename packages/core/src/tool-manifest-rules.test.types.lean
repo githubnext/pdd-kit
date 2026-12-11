@@ -89,4 +89,7 @@ def spotPinnedSumDiffers  : Bool :=
 def spotAbsentSourceNotWrong  : Int :=
   (wrongSums #["gmp-6.3.0.tar.xz"] #["aa"] #["jre-sources.tar.gz"] #["ab"]).size
 
+def spotSumsReadInStep  : Int :=
+  (wrongSums #["gmp-6.3.0.tar.xz"] #["aa"] #["gmp-6.3.0.tar.xz"] #[]).size + (wrongSums #[""] #["aa"] #[] #["ab"]).size + (wrongSums #[] #["aa"] #[""] #["ab"]).size + (wrongSums #[""] #[] #[""] #["ab"]).size
+
 end Pure
