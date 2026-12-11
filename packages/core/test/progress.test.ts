@@ -2,7 +2,8 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -312,6 +313,79 @@ test("a link is fingerprinted as git stores it, by its target's text, and a link
   await rm(join(root, "lib.rs"));
   await symlink("/etc/hostname", join(root, "lib.rs"));
   assert.notEqual(await worktreeState(root), base, "a link where a file was is read as a link, never followed");
+});
+
+test("a link put where a file was, whose target's text is the file's content, changes the fingerprint: each entry is named with its mode", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
+  const root = await project(t, true);
+  await writeFile(join(root, "named"), "lib.rs");
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+  const base = await worktreeState(root);
+  await rm(join(root, "named"));
+  await symlink("lib.rs", join(root, "named"));
+  assert.notEqual(await worktreeState(root), base, "a link and a file holding its target's text are told apart");
+  await rm(join(root, "named"));
+  await writeFile(join(root, "named"), "lib.rs");
+  await chmod(join(root, "named"), 0o755);
+  assert.notEqual(await worktreeState(root), base, "so are a file and the same file made executable");
+});
+
+test("a changed file that can't be read leaves the files with no fingerprint, never one that hides its content", { skip: needsNativeAddon || process.platform === "win32" || process.getuid?.() === 0 }, async t => {
+  const root = await project(t, true);
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+  await writeFile(join(root, "lib.rs"), "fn f() { 1 }\n");
+  await chmod(join(root, "lib.rs"), 0o000);
+  assert.equal(await worktreeState(root), undefined);
+});
+
+test("a changed file reached through a link to a folder elsewhere is never read: the files then have no fingerprint", { skip: needsNativeAddon || process.platform === "win32" }, async t => {
+  const root = await project(t, true);
+  await mkdir(join(root, "src"));
+  await writeFile(join(root, "src", "a.rs"), "fn a() {}\n");
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+  const elsewhere = temporary("pdd-kit-progress-elsewhere-");
+  t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  await writeFile(join(elsewhere, "a.rs"), "fn elsewhere() {}\n");
+  await rm(join(root, "src"), { recursive: true });
+  await symlink(elsewhere, join(root, "src"));
+  // git lists src/a.rs as changed, comparing through the link; reading it would read the file elsewhere.
+  assert.equal(await worktreeState(root), undefined);
+});
+
+test("the fingerprint is the project's own: git's repository variables and its file monitor are never taken from the caller", native, async t => {
+  const root = await project(t, true);
+  execFileSync("git", ["-C", root, "add", "."]);
+  execFileSync("git", ["-C", root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+  const base = await worktreeState(root);
+  const other = await project(t, true);
+  await writeFile(join(other, "lib.rs"), "fn other() {}\n");
+  await writeFile(join(other, "extra.rs"), "fn extra() {}\n");
+  execFileSync("git", ["-C", other, "add", "."]);
+  execFileSync("git", ["-C", other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "other"]);
+  const saved = { dir: process.env.GIT_DIR, index: process.env.GIT_INDEX_FILE };
+  t.after(() => {
+    for (const [name, value] of [["GIT_DIR", saved.dir], ["GIT_INDEX_FILE", saved.index]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  process.env.GIT_DIR = join(other, ".git");
+  assert.equal(await worktreeState(root), base, "GIT_DIR naming another repository");
+  delete process.env.GIT_DIR;
+  process.env.GIT_INDEX_FILE = join(other, ".git", "index");
+  assert.equal(await worktreeState(root), base, "GIT_INDEX_FILE naming another index");
+  delete process.env.GIT_INDEX_FILE;
+  const marker = join(other, "fsmonitor-ran");
+  const hook = join(other, "fsmonitor.sh");
+  await writeFile(hook, `#!/bin/sh\ntouch '${marker}'\nexit 1\n`, { mode: 0o755 });
+  if (process.platform !== "win32") {
+    execFileSync("git", ["-C", root, "config", "core.fsmonitor", hook]);
+    await writeFile(join(root, "lib.rs"), "fn f() { 2 }\n");
+    await worktreeState(root);
+    assert.ok(!existsSync(marker), "the repository's file monitor never runs");
+  }
 });
 
 test("git's index reads entry by entry, and an entry of another shape is unread", () => {

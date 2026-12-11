@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, readFile, readlink, type FileHandle } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, open, readFile, readlink, type FileHandle } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
@@ -21,12 +21,17 @@ export const receiptTools: ReadonlySet<string> = new Set(["trust", "tlc", "ready
 
 const receiptName = (backend: string, tool: string) => join("receipts", `${backend}-${tool}.json`);
 
-/** What git prints for `args`, run in `root` with no locale of the user's; rejects when git fails or there is none. */
+/**
+ * What git prints for `args`, run in `root` with no locale of the user's; rejects when git fails or there is none. Git
+ * reads the repository at `root` alone: no GIT_ variable of the caller's, which could name another repository, index,
+ * object store or config, reaches it, and the repository's file monitor, a command its config may name, never runs.
+ */
 function gitOutput(root: string, args: readonly string[], signal?: AbortSignal): Promise<Buffer> {
   return new Promise((done, fail) => {
     const git = resolveProgram("git");
     if (git === undefined) return fail(new Error(notOnPath("git")));
-    const child = spawnProgram(git, ["-C", root, ...args], { signal, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, LC_ALL: "C" } });
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_/i.test(name))), LC_ALL: "C" };
+    const child = spawnProgram(git, ["-c", "core.fsmonitor=false", "-C", root, ...args], { signal, stdio: ["ignore", "pipe", "pipe"], env });
     const kept: Buffer[] = [];
     let errors = "";
     child.stdout.on("data", (chunk: Buffer) => void kept.push(chunk));
@@ -39,32 +44,44 @@ function gitOutput(root: string, args: readonly string[], signal?: AbortSignal):
 const smallFile = 1 << 20;
 const hashingAtOnce = 8;
 
+/** A blob id of `bytes` as git computes it: `blob <size>\0`, then the bytes, by the repository's hash. */
+const blobOf = (bytes: Buffer, algorithm: "sha1" | "sha256") => createHash(algorithm).update(`blob ${bytes.length}\0`).update(bytes).digest("hex");
+
 /**
- * The git blob id of what is at `path` now, computed as git computes it (`blob <size>\0` then the content, by the
- * repository's hash, SHA-1 or SHA-256), streaming the file so a large one never sits in memory. A link's id is its
- * target's text, as git stores a link; anything that isn't a file or a link, or isn't there, is named instead. A file
- * is opened once, refusing a link where it stood, and its kind, size and content are all read through that one
- * handle, so nothing put at the path after a look can be read in its place.
+ * What is at `path`, below `root`, now: its mode, as git names one, and its git blob id, computed as git computes it,
+ * streaming a file so a large one never sits in memory. A link is named `120000` and its target's text, as git stores a
+ * link, never followed; a file `100755` when it may run, else `100644`. Something that isn't there is `missing`, a
+ * folder `folder`, anything else `other`. Nothing is read through a link: a link on the way below `root` throws, and a
+ * file is opened refusing a link, then must be the one its name holds, looked at without following one (Windows has no
+ * refusing open), so nothing put at the path after a look is read in its place. Any other error throws, so the files'
+ * fingerprint is never one that hides what couldn't be read.
  */
-async function blobIdOf(path: string, algorithm: "sha1" | "sha256"): Promise<string> {
-  const hash = createHash(algorithm);
-  let handle: FileHandle;
-  try {
-    handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-  } catch (error) {
-    const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT" || code === "ENOTDIR") return "missing";
-    if (code !== "ELOOP" && code !== "EMLINK") return code === "EISDIR" ? "folder" : "other";
-    const target = await readlink(path).then(text => Buffer.from(text), () => undefined);
-    return target === undefined ? "other" : hash.update(`blob ${target.length}\0`).update(target).digest("hex");
+async function blobIdOf(root: string, path: string, algorithm: "sha1" | "sha256"): Promise<string> {
+  const full = join(root, path);
+  for (let folder = dirname(full); folder.length > root.length; folder = dirname(folder)) {
+    const found = await lstat(folder).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+      throw error;
+    });
+    if (found?.isSymbolicLink()) throw new Error(`${full} is reached through the link ${folder}, so it isn't read`);
   }
+  const named = await lstat(full, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return undefined;
+    throw error;
+  });
+  if (named === undefined) return "missing";
+  if (named.isSymbolicLink()) return `120000 ${blobOf(Buffer.from(await readlink(full)), algorithm)}`;
+  if (named.isDirectory()) return "folder";
+  if (!named.isFile()) return "other";
+  const handle: FileHandle = await open(full, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
-    const found = await handle.stat();
-    if (!found.isFile()) return found.isDirectory() ? "folder" : "other";
-    hash.update(`blob ${found.size}\0`);
-    if (found.size <= smallFile) return hash.update(await handle.readFile()).digest("hex");
+    const found = await handle.stat({ bigint: true });
+    if (!found.isFile() || found.dev !== named.dev || found.ino !== named.ino) throw new Error(`${full} changed while it was read`);
+    const mode = (found.mode & 0o111n) === 0n ? "100644" : "100755";
+    const hash = createHash(algorithm).update(`blob ${found.size}\0`);
+    if (found.size <= BigInt(smallFile)) return `${mode} ${hash.update(await handle.readFile()).digest("hex")}`;
     await pipeline(handle.createReadStream({ highWaterMark: 1 << 20, autoClose: false }), new Writable({ write(chunk: Buffer, _encoding, next) { hash.update(chunk); next(); } }));
-    return hash.digest("hex");
+    return `${mode} ${hash.digest("hex")}`;
   } finally {
     await handle.close();
   }
@@ -87,11 +104,11 @@ async function eachAtMost<T, R>(items: readonly T[], limit: number, work: (item:
 const outsideState = [".", ":(exclude).pdd-kit"];
 
 /**
- * One SHA-256 over every file of the project git doesn't ignore, by content, leaving out .pdd-kit (plans and state).
- * Each file is named by its git blob id: git's index gives it for a file git sees unchanged, and only the files git
- * lists as modified or untracked are read, streamed, so the cost follows what changed and a file whose content is the
- * same gets the same id however its timestamps moved. Undefined when the project isn't a git repository, or git's
- * listing of it can't all be read, so no receipt can match files it didn't read.
+ * One SHA-256 over every file of the project git doesn't ignore, by mode and content, leaving out .pdd-kit (plans and
+ * state). Each file is named by its mode and git blob id: git's index gives them for a file git sees unchanged, and only
+ * the files git lists as modified or untracked are read (see blobIdOf), streamed, so the cost follows what changed and a
+ * file whose content is the same gets the same id however its timestamps moved. Undefined when the project isn't a git
+ * repository, or git's listing of it, or a file it lists, can't all be read, so no receipt can match files it didn't read.
  */
 export async function worktreeState(root: string, signal?: AbortSignal): Promise<string | undefined> {
   const ids = new Map<string, string>();
@@ -100,9 +117,9 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
     const changed = readNulList(await gitOutput(root, ["ls-files", "-z", "--modified", "--others", "--exclude-standard", "--", ...outsideState], signal));
     if (index.unread.length > 0 || changed.unread.length > 0) return undefined;
     const algorithm = index.records[0]?.object.length === 64 ? "sha256" : "sha1";
-    for (const entry of index.records) ids.set(`${entry.path}\0${entry.stage}`, entry.object);
+    for (const entry of index.records) ids.set(`${entry.path}\0${entry.stage}`, `${entry.mode} ${entry.object}`);
     const paths = [...new Set(changed.records)];
-    const blobs = await eachAtMost(paths, hashingAtOnce, path => blobIdOf(join(root, path), algorithm));
+    const blobs = await eachAtMost(paths, hashingAtOnce, path => blobIdOf(root, path, algorithm));
     paths.forEach((path, at) => ids.set(`${path}\u00000`, blobs[at]!));
   } catch (error) {
     if (signal?.aborted) throw error;
