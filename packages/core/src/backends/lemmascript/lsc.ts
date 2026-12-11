@@ -23,6 +23,7 @@ import { driftedNames, markedTexts, reasonOf } from "./drift-rules.ts";
 import { lscHome, lscHomeSource, lscPackage, lscPackageCheck, lscPackageScript } from "./lsc-package.ts";
 import { lscLockFile, lscLockName, lscLockScript } from "./lsc-lock.ts";
 import { lscPin, lscTsMorph } from "./pins.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 export { lscPin, lscTsMorph };
 
@@ -93,7 +94,7 @@ export async function runLsc(args: readonly string[], cwd: string, signal: Abort
   const launcher = resolve(made);
   let result: Awaited<ReturnType<typeof runProcess>>;
   try {
-    if (launcher.includes(delimiter)) return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: `could not start: the temporary folder ${dirname(launcher)} holds PATH's separator, so no launcher of the pinned lsc can go on PATH`, warnings: [] };
+    if (launcher.includes(delimiter)) return { command: command.join(" "), ok: false, stdout: "", stderr: "", why: `could not start: the temporary folder ${printedPath(dirname(launcher))} holds PATH's separator, so no launcher of the pinned lsc can go on PATH`, warnings: [] };
     await writeFile(join(made, "lsc"), `#!/bin/sh\nexec ${shellQuote(process.execPath)} ${shellQuote(entry)} "$@"\n`, { mode: 0o755 });
     const env = options.node === undefined ? lscEnv(launcher) : Object.fromEntries(Object.entries(lscEnv(launcher)).filter(([name]) => !/^NODE_/i.test(name)));
     result = await runProcess([process.execPath, ...options.node ?? [], entry, ...args], { cwd, timeoutMs, signal, env: { ...env, ...options.env } });
@@ -123,7 +124,7 @@ const npmInstallArgs = ["ci", "--no-audit", "--no-fund"];
 export function lscInstallCommand(platform: NodeJS.Platform = process.platform, execPath = process.execPath): { argv: string[] } {
   if (platform !== "win32") return { argv: ["npm", ...npmInstallArgs] };
   const npm = join(dirname(execPath), "node_modules", "npm", "bin", "npm-cli.js");
-  if (!existsSync(npm)) throw new ToolInstallStop(lscTool.tool, lscTool.version, `${lscTool.tool} ${lscTool.version} isn't installed, and pdd-kit can't install it: on Windows it runs npm's own ${npm}, beside the Node.js that runs it, and that file isn't there. ${installRemedy(lscTool, platform)}`);
+  if (!existsSync(npm)) throw new ToolInstallStop(lscTool.tool, lscTool.version, `${lscTool.tool} ${lscTool.version} isn't installed, and pdd-kit can't install it: on Windows it runs npm's own ${printedPath(npm)}, beside the Node.js that runs it, and that file isn't there. ${installRemedy(lscTool, platform)}`);
   return { argv: [execPath, npm, ...npmInstallArgs] };
 }
 

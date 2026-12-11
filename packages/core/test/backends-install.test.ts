@@ -13,7 +13,7 @@ import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { programAt } from "../src/program-launch.ts";
 import { gatedCommand, installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
-import { lscPin, lscTool } from "../src/backends/lemmascript/lsc.ts";
+import { lscTool } from "../src/backends/lemmascript/lsc.ts";
 import { lscLockFile } from "../src/backends/lemmascript/lsc-lock.ts";
 import { eventually } from "./support/eventually.ts";
 import { temporary } from "./support/hermetic.ts";

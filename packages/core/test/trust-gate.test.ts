@@ -4,7 +4,7 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { existsSync, realpathSync, rmSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, rename, rm, symlink, truncate, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { delimiter, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -1263,6 +1263,67 @@ test("pulse-csharp: [Admit] and Pal.Assume fail whatever comment they have; each
   assert.match(unbound.text, /^C# {9}Inc\.cs:9 {2}the compiler can't compile it as palcs does/m);
 });
 
+test("pulse-csharp: the trust account quotes a palcs diagnostic with each C0 or C1 control in its id and text written as \\u{…}, and its file through printedPath", async t => {
+  const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Id(int x) => x;\n}\n" });
+  // diagnostics.json is palcs's own output: its ids, texts and file names are the tool's text, not pdd-kit's.
+  const named = "In\u001b[2Jc\u009b.cs";
+  await palcsOut(root, [
+    { severity: "warning", code: "PALCS0900", message: "`Id` is `[Admit]`ed\u001b[2J\u009b31m", file: named, range: { start: { line: 4 } } },
+    { severity: "error", code: "PALCS0622\u0007", message: "general LINQ\u001b[2J", file: named, range: { start: { line: 4 } } },
+  ], { "Func_Inc_Id.fst": "module Func_Inc_Id\n" });
+  // F*'s messages are its own output too: an error whose text holds ESC, U+009B and a newline before a line of its own.
+  await writeFile(join(root, "out", "Func_Inc_Id.fst.messages"), message(19, "Error", "bad\u001b[2J\u009b31m\nfake-line", "out/In\u001b[2Jc.fst", 3));
+  const file = join(root, "Inc.cs");
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
+  const result = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers: [], build });
+  assert.match(result.text, /^ASSUMPTION PALCS0900 "In\\u001b\[2Jc\\u009b\.cs":5 {2}`Id` is `\[Admit\]`ed\\u\{1b\}\[2J\\u\{9b\}31m {2}\(an \[Admit\]/m);
+  assert.match(result.text, /^PALCS {6}PALCS0622\\u\{7\} "In\\u001b\[2Jc\\u009b\.cs":5 {2}general LINQ\\u\{1b\}\[2J$/m);
+  assert.match(result.text, /^F\* {9}ERROR 19 "In\\u001b\[2Jc\.fst":3: bad\\u\{1b\}\[2J\\u\{9b\}31m\\u\{a\}fake-line$/m);
+  assert.doesNotMatch(result.text, /^fake-line/m, "a newline in F*'s text never starts a line of the account");
+  for (const line of result.text.split("\n")) assert.doesNotMatch(line, /[\u0000-\u001f\u0080-\u009f]/, line);
+});
+
+// A file name holding ESC is a POSIX name: Windows refuses one.
+const posixNames = process.platform === "win32" ? "a name with a control character is a POSIX name" : false;
+
+test("pulse-csharp: the trust account names a module palcs wrote under a name holding ESC through printedPath, wherever it names it", { skip: posixNames }, async t => {
+  const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    public static int Id(int x) => x;\n}\n" });
+  await palcsOut(root, [], {});
+  // A module palcs wrote under a name holding ESC, whose messages weren't kept: the name is palcs's text too.
+  await writeFile(join(root, "out", "Func_\u001b[2Jx.fst"), "module Func_x\nlet bad () : Lemma False = admit ()\n");
+  const file = join(root, "Inc.cs");
+  const build = { project: join(root, "Unit.csproj"), name: "the Release build of Unit.csproj", defines: "TRACE;RELEASE", langVersion: "14.0", checksOverflow: false, files: [file], usings: "", sdk: "10.0.405" };
+  const result = await palcsTrust({ files: [file], out: join(root, "out"), root, palcs: "unused", markers: [], build });
+  assert.match(result.text, /^F\* {9}"Func_\\u001b\[2Jx\.fst": F\* wasn't run on it, or its messages weren't kept in "Func_\\u001b\[2Jx\.fst\.messages"$/m);
+  assert.match(result.text, /^ESCAPE {5}generated "Func_\\u001b\[2Jx\.fst":2: admit: /m);
+  for (const line of result.text.split("\n")) assert.doesNotMatch(line, /[\u0000-\u001f\u0080-\u009f]/, line);
+});
+
+test("pulse-c: the trust account quotes what F* and PAL said with each C0 or C1 control written as \\u{…}, so none of it starts a line or drives the terminal", { skip: !hasClang }, async t => {
+  const root = await project(t, { "inc.c": "#include \"pal.h\"\n\nint32_t id(int32_t x)\n{\n  return x;\n}\n", "pal.h": testPalHeader });
+  await palOut(root, [
+    { file: "Func_id.fst", text: proved("id"), fsti: iface("id", "True"), messages: [targetMessages("Func_id"), message(19, "Error", "bad\u001b[2J\u009b31m\nfake-line", "out/In\u001b[2Jc.fst", 3)].join("\n"), decl: "id", from: "inc.c", line: 3, end: [6, 1] },
+  ], { diagnostics: "not json \u001b[2J\u009b31m" });
+  const result = await palTrust({ runs: [{ files: [join(root, "inc.c")], specs: [], out: join(root, "out") }], root });
+  assert.equal(result.ok, false);
+  assert.match(result.text, /^PAL {8}out\/diagnostics\.json is not \{\}: not json \\u\{1b\}\[2J\\u\{9b\}31m$/m);
+  assert.match(result.text, /^F\* {9}ERROR 19 "In\\u001b\[2Jc\.fst":3: bad\\u\{1b\}\[2J\\u\{9b\}31m\\u\{a\}fake-line$/m);
+  assert.doesNotMatch(result.text, /^fake-line/m, "a newline in F*'s text never starts a line of the account");
+  for (const line of result.text.split("\n")) assert.doesNotMatch(line, /[\u0000-\u001f\u0080-\u009f]/, line);
+});
+
+test("pulse-c: the trust account names a module PAL wrote under a name holding ESC through printedPath", { skip: !hasClang || posixNames }, async t => {
+  const root = await project(t, { "inc.c": "#include \"pal.h\"\n\nint32_t id(int32_t x)\n{\n  return x;\n}\n", "pal.h": testPalHeader });
+  await palOut(root, [
+    { file: "Func_id.fst", text: proved("id"), fsti: iface("id", "True"), messages: targetMessages("Func_id"), decl: "id", from: "inc.c", line: 3, end: [6, 1] },
+  ]);
+  // A module PAL wrote under a name holding ESC, whose messages weren't kept: the name is PAL's text too.
+  await writeFile(join(root, "out", "Func_\u001b[2Jx.fst"), "module Func_x\nlet bad () : Lemma False = admit ()\n");
+  const result = await palTrust({ runs: [{ files: [join(root, "inc.c")], specs: [], out: join(root, "out") }], root });
+  assert.match(result.text, /^F\* {9}"Func_\\u001b\[2Jx\.fst": F\* wasn't run on it, or its messages weren't kept in "Func_\\u001b\[2Jx\.fst\.messages"$/m);
+  for (const line of result.text.split("\n")) assert.doesNotMatch(line, /[\u0000-\u001f\u0080-\u009f]/, line);
+});
+
 test("pulse-csharp: what palcs proved is what the Release build compiles: each drift the C# compiler finds fails, [Wrapping] fails where that build checks overflow, and CI fails on a file the build compiles that palcs never read", async t => {
   const root = await project(t, { "Inc.cs": "using PalLang;\n\npublic static class Inc\n{\n    [Wrapping]\n    public static int Mix(int a) => a * 31;\n}\n" });
   await palcsOut(root, [], { "Func_Inc_Mix.fst": "module Func_Inc_Mix\n" });
@@ -1999,6 +2060,53 @@ test("LemmaScript: a file named through a link in the project has its //@ verify
   assert.match(twice.text, /^PROBLEM {4}src\/a\.ts is named twice, as .* and .*: name each file once, since each name is read as a module of its own$/m, twice.text);
 });
 
+test("LemmaScript: a //@ verify file whose folder is reached through a link in the project gets no copy, which the link would put where it leads", { skip: needsLinks }, async t => {
+  const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "" });
+  const outside = temporary("pdd-kit-trust-gate-outside-");
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  await writeFile(join(outside, "a.ts"), "//@ verify\n//@ ensures \\result >= x\nexport function checked(x: number): number {\n  return x + 1;\n}\n");
+  for (const lean of ["a.def.lean", "a.spec.lean", "a.proof.lean"]) await writeFile(join(outside, lean), "");
+  await symlink(outside, join(root, "src"), process.platform === "win32" ? "junction" : "dir");
+  const fake = fakeRun({ extract: { "a.ts": { functions: [fn("checked")], externs: [] }, "noverify.ts": { functions: [fn("checked")], externs: [] } }, audit: { a: provedAudit("a", "checked") } });
+  const copies: string[][] = [];
+  const run: Run = async (argv, cwd, env) => {
+    const [tool, , file] = asLsc(argv);
+    if (tool === "lsc" && /(^|[\\/])\.pdd-kit-noverify-[0-9a-f]{16}\.ts$/.test(file ?? "")) copies.push(await readdir(outside));
+    return fake(argv, cwd, env);
+  };
+  const result = await lemmascriptTrust({ files: [join(root, "src", "a.ts")], root, auditProgram: "PddKitAudit.lean", run });
+  assert.equal(result.ok, false, result.text);
+  assert.match(result.text, /^PROBLEM {4}src\/a\.ts has \/\/@ verify, and its copy without it can't be written beside it \(src\/\.pdd-kit-noverify-[0-9a-f]{16}\.ts is reached through the symbolic link src\), so what it leaves out can't be read$/m, result.text);
+  assert.deepEqual(copies, [], "lsc is asked about no copy, which would be in the folder the link leads to");
+  assert.deepEqual((await readdir(outside)).sort(), ["a.def.lean", "a.proof.lean", "a.spec.lean", "a.ts"]);
+});
+
+test("LemmaScript: a refuted SPOT's test file whose folder is reached through a link in the project gets no scratch files, which the link would put where it leads", { skip: needsTypeScript || needsLinks }, async t => {
+  const spots = [
+    "import { clamp } from \"./clamp\";", "//@ lean-module clampspots", "",
+    "// pdd_spot: inside", "//@ ensures \\result === 5", "export function inside(): number {", "  return clamp(5, 0, 10);", "}", "",
+    "// pdd_refute: inside", "//@ skip", "//@ ensures \\result === 6", "export function refuted(): number {", "  return clamp(5, 0, 10);", "}", "",
+  ].join("\n");
+  const root = await project(t, { "package.json": "{}\n", "lakefile.lean": "" });
+  const outside = temporary("pdd-kit-trust-gate-outside-");
+  t.after(() => rm(outside, { recursive: true, force: true }));
+  const placed = {
+    "clamp.ts": "export function clamp(x: number, lo: number, hi: number): number { return x; }\n", "clamp.def.lean": "", "clamp.proof.lean": "",
+    "clamp.test.ts": spots, "clamp.test.def.lean": "", "clampspots.spec.lean": "import «clampspots.types»\n",
+    "clampspots.proof.lean": "import «clampspots.def»\n\nprove_correct inside by\n  velvet_vcgen [inside]\n  simp only [Pure.inside]\n  exact clamp_spec 5 0 10\n",
+  };
+  for (const [name, text] of Object.entries(placed)) await writeFile(join(outside, name), text);
+  await symlink(outside, join(root, "src"), process.platform === "win32" ? "junction" : "dir");
+  const files = ["src/clamp.ts", "src/clamp.test.ts"];
+  const answers = { extract: { "clamp.test.ts": { functions: [fn("inside")], externs: [extern("clamp", [])] }, "clamp.ts": { functions: [fn("clamp")], externs: [] } }, audit: { "clamp.test": provedAudit("clamp.test", "inside"), clamp: provedAudit("clamp", "clamp") }, files };
+  const runs: string[][] = [];
+  const result = await lemmascriptTrust({ files: files.map(file => join(root, file)), root, auditProgram: "PddKitAudit.lean", typescript: typescript!, run: (argv, cwd, env) => { runs.push(asLsc(argv)); return fakeRun(answers)(argv, cwd, env); } });
+  assert.equal(result.ok, false, result.text);
+  assert.match(result.text, /^PROBLEM {4}the refuted SPOTs of src\/clamp\.test\.ts can't be checked: its scratch files can't be written beside it: src\/pdd-kit-refute-\d+-[0-9a-f]{12}\.ts is reached through the symbolic link src$/m, result.text);
+  assert.deepEqual(runs.filter(argv => argv[0] === "lsc" && argv[1] === "gen"), [], "lsc writes nothing there either");
+  assert.deepEqual((await readdir(outside)).sort(), Object.keys(placed).sort(), "nothing is written in the folder the link leads to");
+});
+
 test("LemmaScript: a file named through a link to a folder inside the project is read where it really is, so its account is the one it has as created", async t => {
   const root = await project(t, {
     "package.json": "{}\n", "lakefile.lean": "",
@@ -2570,7 +2678,7 @@ test("the bundler gives each module a scope of its own after the modules it impo
   assert.ok(bundle.indexOf("// lib/helper.ts") < bundle.indexOf("// entry.ts"), "a module comes after what it imports");
   assert.match(bundle, /const \{ helper: help, shared \} = module_lib_helper;/);
   assert.match(bundle, /return \{ shared, helper \};/);
-  assert.match(bundle, /\nconst trustGateModule = module_entry;\n$/);
+  assert.match(bundle, /\nconst trustGateModule = module_entry;\nexport \{ trustGateModule \};\n$/);
   assert.throws(() => bundleEmitted(new Map([["entry.js", "import ts from \"typescript\";\n"]]), "entry.js"), /entry\.js imports something trust-gate\.mjs can't carry: import ts from "typescript";/);
   assert.throws(() => bundleEmitted(new Map([["entry.js", "import { a } from \"./missing.js\";\n"]]), "entry.js"), /missing\.js wasn't emitted/);
 });
@@ -2880,8 +2988,12 @@ test("writing the trust gate for the backends in any order serves exactly those 
       const union = gateBackends.filter(other => other === backend || served.includes(other));
       const written = await filesOf(folder);
       const known = files.get(union.join());
-      if (known) assert.deepEqual(written, known, `${served.join(" ")} then ${backend}: the files another order left for ${union.join(", ")}`);
-      else {
+      if (known) {
+        // The names first, then the first file whose text differs, so a failure names it instead of printing every file.
+        const step = `${served.join(" ")} then ${backend}: the files another order left for ${union.join(", ")}`;
+        assert.deepEqual(Object.keys(written), Object.keys(known), step);
+        assert.equal(Object.keys(known).find(name => written[name] !== known[name]), undefined, `${step}: the file named differs`);
+      } else {
         folders.set(union.join(), folder);
         files.set(union.join(), written);
         sets.push(union);
