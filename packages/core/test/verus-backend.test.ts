@@ -1791,6 +1791,18 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
     await writeFile(join(`${mine}-plain`, "CACHEDIR.TAG"), "");
     assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /^ACCOUNT TARGET: .*-plain[\\/]CACHEDIR\.TAG isn't Cargo's cache directory tag .*: remove it, so the account writes it again$/);
     await rm(join(`${mine}-plain`, "CACHEDIR.TAG"));
+    // Nor is a link to a tag elsewhere, or a pipe, which a read would wait on for ever.
+    await writeFile(join(dir, "elsewhere-tag"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+    let tagLinked = true;
+    try { await symlink(join(dir, "elsewhere-tag"), join(`${mine}-plain`, "CACHEDIR.TAG"), "file"); } catch { tagLinked = false; }
+    if (tagLinked) {
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /CACHEDIR\.TAG isn't Cargo's cache directory tag/, "a link to a tag");
+        await rm(join(`${mine}-plain`, "CACHEDIR.TAG"));
+    }
+    if (process.platform !== "win32" && spawnSync("mkfifo", [join(`${mine}-plain`, "CACHEDIR.TAG")]).status === 0) {
+        assert.match(accountTargetProblem(crates[0]!, {}) ?? "", /CACHEDIR\.TAG isn't Cargo's cache directory tag/, "a pipe, read without waiting");
+        await rm(join(`${mine}-plain`, "CACHEDIR.TAG"));
+    }
     assert.equal(accountTargetProblem(crates[0]!, {}), undefined);
     assert.match(readFileSync(join(`${mine}-plain`, "CACHEDIR.TAG"), "utf8"), /^Signature: 8a477f597d28d172789f06886806bc55\n/, "and it is written again");
     assert.equal(readFileSync(join(home, ".pdd-kit-verus-targets"), "utf8"), "PDD Kit's Verus trust account builds here.\n", "the folder is marked as PDD Kit's, so uninstall removes only that");

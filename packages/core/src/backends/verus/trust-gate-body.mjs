@@ -8861,12 +8861,16 @@ function tagged(folders) {
             if (error.code !== "EEXIST")
                 return `ACCOUNT TARGET: Cargo's cache directory tag can't be written in ${printedPath(folder)}, so cargo clean wouldn't clean there: ${error.message}`;
         }
-        // The tag there, read through an open that follows no link at its name, and only while it is a regular file.
+        // The tag there, read only from the regular file its name holds itself: opened without following a link or waiting
+        // on a pipe or device, then that same file by its name, looked at without following one (Windows has no O_NOFOLLOW),
+        // and no more of it than the signature.
         let start = "";
         try {
-            const descriptor = openSync(tag, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+            const descriptor = openSync(tag, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
             try {
-                if (fstatSync(descriptor).isFile()) {
+                const opened = fstatSync(descriptor, { bigint: true });
+                const named = lstatSync(tag, { bigint: true, throwIfNoEntry: false });
+                if (opened.isFile() && named?.isFile() === true && named.dev === opened.dev && named.ino === opened.ino) {
                     const bytes = Buffer.alloc(signature.length);
                     start = bytes.subarray(0, readSync(descriptor, bytes, 0, bytes.length, 0)).toString("latin1");
                 }
