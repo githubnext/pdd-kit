@@ -13,54 +13,65 @@ export function needsSource(licenses) {
   return licenses.some(license => {
     if (typeof license !== "string" || license.trim() === "") return true;
     if (license.startsWith("documentation:")) return false;
+    let tree;
     try {
-      return copyleft(license.replace(/^spdx:/, ""));
+      tree = parse(license.replace(/^spdx:/, ""));
     } catch {
       return true;
     }
+    return copyleft(tree);
   });
 }
 
-/** Whether the expression can't be met without a GPL-family license; it throws on unbalanced parentheses and on an empty expression, alternative or part. */
-function copyleft(expression) {
-  let text = expression.trim();
-  while (text.startsWith("(") && closing(text, 0) === text.length - 1) text = text.slice(1, -1).trim();
-  if (text === "") throw new Error("an empty license expression");
-  const choices = topLevel(text, "OR");
-  if (choices.length > 1) return choices.every(copyleft);
-  const parts = topLevel(text, "AND");
-  if (parts.length > 1) return parts.some(copyleft);
-  if (/\bWITH\s+GCC-exception\b/i.test(text)) return false;
-  return /GPL/i.test(text);
-}
-
-/** The index of the parenthesis that closes the one at `open`. */
-function closing(text, open) {
-  let depth = 0;
-  for (let i = open; i < text.length; i++) {
-    if (text[i] === "(") depth++;
-    else if (text[i] === ")" && --depth === 0) return i;
-  }
-  throw new Error(`unbalanced parentheses in ${text}`);
-}
-
-/** `text` split at each `operator` outside parentheses. */
-function topLevel(text, operator) {
-  const pieces = [];
-  const at = new RegExp(`^\\s${operator}\\s`, "i");
-  let depth = 0;
-  let from = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (text[i] === "(") depth++;
-    else if (text[i] === ")" && --depth < 0) throw new Error(`unbalanced parentheses in ${text}`);
-    else if (depth === 0 && at.test(text.slice(i, i + operator.length + 2))) {
-      pieces.push(text.slice(from, i));
-      from = i + operator.length + 2;
+/**
+ * The expression as a tree of OR choices, AND parts and single licenses (AND binds tighter than OR, parentheses group),
+ * read whole before any of it decides anything, so a malformed piece fails wherever the expression puts it. It throws on
+ * an empty expression, choice or part, a dangling operator, and unbalanced parentheses.
+ */
+function parse(expression) {
+  const tokens = expression.match(/\(|\)|[^\s()]+/g) ?? [];
+  let at = 0;
+  const operator = word => tokens[at]?.toUpperCase() === word;
+  const choice = () => {
+    const parts = [part()];
+    while (operator("AND")) {
+      at++;
+      parts.push(part());
     }
-  }
-  if (depth !== 0) throw new Error(`unbalanced parentheses in ${text}`);
-  pieces.push(text.slice(from));
-  return pieces;
+    return parts.length > 1 ? { and: parts } : parts[0];
+  };
+  const either = () => {
+    const choices = [choice()];
+    while (operator("OR")) {
+      at++;
+      choices.push(choice());
+    }
+    return choices.length > 1 ? { or: choices } : choices[0];
+  };
+  const part = () => {
+    if (tokens[at] === "(") {
+      at++;
+      const inner = either();
+      if (tokens[at] !== ")") throw new Error(`unbalanced parentheses in ${expression}`);
+      at++;
+      return inner;
+    }
+    const words = [];
+    while (at < tokens.length && tokens[at] !== "(" && tokens[at] !== ")" && !operator("AND") && !operator("OR")) words.push(tokens[at++]);
+    if (words.length === 0) throw new Error(`a license missing in ${expression}`);
+    return { license: words.join(" ") };
+  };
+  const tree = either();
+  if (at !== tokens.length) throw new Error(`${tokens[at]} out of place in ${expression}`);
+  return tree;
+}
+
+/** Whether the parsed expression can't be met without a GPL-family license. */
+function copyleft(tree) {
+  if (tree.or) return tree.or.every(copyleft);
+  if (tree.and) return tree.and.some(copyleft);
+  if (/\bWITH\s+GCC-exception\b/i.test(tree.license)) return false;
+  return /GPL/i.test(tree.license);
 }
 
 /**

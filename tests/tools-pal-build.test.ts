@@ -135,6 +135,10 @@ test("a bundled library needs its source in the release when its license is the 
   assert.equal(needsSource(["spdx:"]), true);
   assert.equal(needsSource(["LGPL-2.1-only OR "]), true);
   assert.equal(needsSource(["MIT AND ()"]), true);
+  // A malformed choice fails wherever it stands, even beside a permissive one.
+  assert.equal(needsSource(["MIT OR ()"]), true);
+  assert.equal(needsSource(["() OR MIT"]), true);
+  assert.equal(needsSource(["MIT OR LGPL-2.1-only OR "]), true);
   assert.equal(needsSource([""]), true);
   assert.equal(needsSource([undefined as unknown as string]), true);
 });
