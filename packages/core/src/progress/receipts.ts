@@ -173,7 +173,8 @@ function runOf(value: unknown): ReceiptRun | undefined {
 /**
  * The receipt of `backend`'s `tool` runs in the project, or undefined when there is none it can read: it is read
  * through the project's folder handle, never through a link, and only for a backend's and a tool's name. A receipt of
- * one run, as pdd-kit wrote before it kept each set of targets' last run, reads as that run.
+ * one run, as pdd-kit wrote before it kept each set of targets' last run, reads as that run, except a TLC run's: pdd-kit
+ * then recorded TLC's runs with exit 0 whatever TLC found, so that one shows no run.
  */
 export async function readReceipt(root: string, backend: string, tool: string): Promise<Receipt | undefined> {
   try {
@@ -190,7 +191,7 @@ export async function readReceipt(root: string, backend: string, tool: string): 
     }
     const run = runOf(receipt);
     if (run === undefined) return undefined;
-    return { backend, tool, runs: [run] };
+    return { backend, tool, runs: tool === "tlc" ? [] : [run] };
   } catch {
     return undefined;
   }

@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 import { chmod, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
@@ -248,16 +248,22 @@ test("proved needs passing runs that checked each file the plan's formal specs l
   assert.equal(proved.code, 0, proved.err);
 });
 
-test("a TLC run's receipt doesn't record TLC's verdict, so it shows no plan proved", native, async t => {
+test("a plan checked with TLA+ is proved by a passing TLC run on its model's folder, and a TLC receipt from before runs recorded TLC's verdict shows nothing", native, async t => {
   const root = await project(t, true);
   await mkdir(join(root, "models", "tla", "Handshake"), { recursive: true });
   await writeFile(join(root, "models", "tla", "Handshake", "HandshakeSpec.tla"), "---- MODULE HandshakeSpec ----\n====\n");
   await planLinking(root, "refunds", ["models/tla/Handshake/HandshakeSpec.tla"]);
   await seed(root, planAt("refunds", "prove.repair", { backends: ["tla"] }));
+  const receipt = join(root, ".pdd-kit", "state", "receipts", "tla-tlc.json");
+  // A receipt as pdd-kit wrote one before a TLC run's exit code was its verdict: exit 0 whatever TLC found.
+  await mkdir(dirname(receipt), { recursive: true });
+  await writeFile(receipt, JSON.stringify({ backend: "tla", tool: "tlc", exitCode: 0, worktree: await worktreeState(root), targets: [{ path: "models/tla/Handshake", folder: true }], at }));
+  assert.match((await progress(root, "record", "refunds", "proved")).err, /no run of pdd-kit tool tla tlc is recorded/);
+  assert.ok(await issueReceipt(root, "tla", "tlc", 1, [{ path: "models/tla/Handshake", folder: true }]));
+  assert.match((await progress(root, "record", "refunds", "proved")).err, /the last run of pdd-kit tool tla tlc failed \(exit 1\)/);
   assert.ok(await issueReceipt(root, "tla", "tlc", 0, [{ path: "models/tla/Handshake", folder: true }]));
-  const refused = await progress(root, "record", "refunds", "proved");
-  assert.equal(refused.code, 1, refused.out);
-  assert.match(refused.err, /TLC runs aren't recorded with their result yet/);
+  const proved = await progress(root, "record", "refunds", "proved");
+  assert.equal(proved.code, 0, proved.err);
 });
 
 test("proved takes the passing runs of each set of targets together, and a later run of the same targets replaces the earlier", native, async t => {

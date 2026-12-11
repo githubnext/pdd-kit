@@ -55,9 +55,6 @@ async function provedFiles(root: string, slug: string, signal?: AbortSignal): Pr
 async function provedRefusal(root: string, plan: PlanProgress | undefined, signal?: AbortSignal): Promise<string | undefined> {
   const backends = plan?.backends ?? [];
   if (plan === undefined || backends.length === 0) return `pdd-kit doesn't know which backend proves this plan: record plan.backend --backend BACKEND first`;
-  // runTool records a TLC run with exit 0 whatever TLC found, so its receipt shows nothing about TLC's verdict: until it
-  // records that verdict, a tlc receipt covers nothing and a plan checked with TLA+ isn't shown proved.
-  if (backends.includes("tla")) return `TLC runs aren't recorded with their result yet, so pdd-kit can't tell that pdd-kit tool tla tlc passed: a plan checked with TLA+ can't be recorded proved until they are`;
   // The files as they are now, recomputed for this claim: a run shows them proved only when it ran on these.
   const now = await worktreeState(root, signal);
   if (now === undefined) return `pdd-kit can't read the project's files through git, so it can't tell that a proof ran on them as they are: proved needs the project in a git repository`;
