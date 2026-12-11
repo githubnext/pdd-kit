@@ -282,6 +282,15 @@ const sumOf = (a, b) => `sum:${[a, b].sort().join("+")}`;
 /** The terms a term adds: the two of a sum, or the term itself. */
 const partsOf = term => term.startsWith("sum:") ? term.slice(4).split("+") : [term];
 
+/** The term for `c * x`, a literal `c` of at least 2 times a name or a length: `mul:c*x`. */
+const productOf = (factor, term) => `mul:${factor}*${term}`;
+
+/** A product term's literal and the term it multiplies, or nothing for any other term. */
+const productParts = term => term.startsWith("mul:") ? { factor: Number(term.slice(4, term.indexOf("*"))), base: term.slice(term.indexOf("*") + 1) } : undefined;
+
+/** The names and lengths a term reads: a sum's parts, each product's term in place of the product. */
+const atomsOf = term => partsOf(term).map(part => productParts(part)?.base ?? part);
+
 /** `node` as `term + constant`, or nothing when it isn't one. */
 function linear(ts, node) {
   node = unwrap(ts, node);
@@ -290,6 +299,19 @@ function linear(ts, node) {
   if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(unwrap(ts, node.operand))) return literalValue(unwrap(ts, node.operand)) === undefined ? undefined : { term: "0", constant: -literalValue(unwrap(ts, node.operand)) };
   if (ts.isIdentifier(node)) return { term: `v:${node.text}`, constant: 0 };
   if (ts.isPropertyAccessExpression(node) && node.name.text === "length" && pathOf(ts, node.expression) !== undefined) return { term: `len:${pathOf(ts, node.expression)}`, constant: 0 };
+  // `c * x` and `x * c`, a non-negative integer literal times a name or a length plus a constant: a product term, which
+  // factsAt bounds from what it knows of x. A product of two names, or by a negative or named factor, is none.
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskToken) {
+    const [literal, other] = ts.isNumericLiteral(unwrap(ts, node.left)) ? [unwrap(ts, node.left), node.right] : [unwrap(ts, node.right), node.left];
+    if (!ts.isNumericLiteral(literal)) return undefined;
+    // The factor as lsc reads its spelling (literalValue): 010 is 10 there and 8 in Node, so it scales nothing.
+    const factor = literalValue(literal);
+    const inner = linear(ts, other);
+    if (factor === undefined || !Number.isSafeInteger(factor) || factor < 0 || !inner || inner.term.startsWith("sum:") || inner.term.startsWith("mul:")) return undefined;
+    if (!Number.isSafeInteger(factor * inner.constant)) return undefined;
+    if (factor === 0) return { term: "0", constant: 0 };
+    return { term: factor === 1 || inner.term === "0" ? inner.term : productOf(factor, inner.term), constant: factor * inner.constant };
+  }
   if (ts.isBinaryExpression(node) && (node.operatorToken.kind === ts.SyntaxKind.PlusToken || node.operatorToken.kind === ts.SyntaxKind.MinusToken)) {
     const left = linear(ts, node.left);
     const right = linear(ts, node.right);
@@ -364,16 +386,22 @@ function conditionFacts(ts, condition, truth) {
  * statement of its body. A comment anywhere else, or text in a string or a template, is none of the function's.
  */
 function annotationLines(ts, fn, source, keyword) {
-  const found = [];
-  // As extract.ts's parseAnnotation reads one: `//@ `, then the keyword up to the first space, then the rest, trimmed.
-  const pattern = new RegExp(`^\\/\\/@ ${keyword} (.*)$`);
   const first = fn.body && ts.isBlock(fn.body) ? fn.body.statements[0] : undefined;
-  for (const node of first ? [fn, first] : [fn]) {
-    for (const range of ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? []) {
-      if (range.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
-      const match = pattern.exec(source.text.slice(range.pos, range.end).trim());
-      if (match) found.push(match[1].trim());
-    }
+  return (first ? [fn, first] : [fn]).flatMap(node => annotationsOn(ts, source, node, keyword));
+}
+
+/**
+ * The `//@ <keyword>` lines leading `node`, as extract.ts's parseAnnotation reads one: the trimmed comment starts with
+ * `//@ `, the keyword runs to the first space after it, and the rest, trimmed, is the line. So `//@invariant`,
+ * `//@  invariant` and a tab after the keyword are no annotation to lsc, and none to the check.
+ */
+function annotationsOn(ts, source, node, keyword) {
+  const found = [];
+  const pattern = new RegExp(`^\\/\\/@ ${keyword} (.*)$`);
+  for (const range of ts.getLeadingCommentRanges(source.text, node.getFullStart()) ?? []) {
+    if (range.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
+    const match = pattern.exec(source.text.slice(range.pos, range.end).trim());
+    if (match) found.push(match[1].trim());
   }
   return found;
 }
@@ -385,18 +413,28 @@ function pureMarked(ts, fn, source) {
     .some(range => range.kind === ts.SyntaxKind.SingleLineCommentTrivia && /^\/\/@\s*pure\s*$/.test(source.text.slice(range.pos, range.end).trim())));
 }
 
+/**
+ * Whether `loop` can be left other than by its condition turning false: by a `break` that leaves it, or by a labeled
+ * `break` or `continue`, which may name a loop around it. A `return` or `throw` leaves the function, so nothing after the
+ * loop runs then; a `break` of a loop or switch inside it leaves only that.
+ */
+function leavesEarly(ts, loop) {
+  let found = false;
+  const walk = (at, nested) => {
+    if (found || ts.isFunctionLike(at)) return;
+    if ((ts.isBreakStatement(at) && (at.label !== undefined || !nested)) || (ts.isContinueStatement(at) && at.label !== undefined)) found = true;
+    const inner = nested || ts.isIterationStatement(at, false) || ts.isSwitchStatement(at);
+    ts.forEachChild(at, child => walk(child, inner));
+  };
+  walk(loop.statement, false);
+  return found;
+}
+
 /** The `//@ invariant` lines of `loop`, as lsc reads them: the line comments leading the first statement of its body. */
 function loopInvariants(ts, loop, source) {
   const body = loop.statement;
   const first = ts.isBlock(body) ? body.statements[0] : body;
-  if (!first) return [];
-  const found = [];
-  for (const range of ts.getLeadingCommentRanges(source.text, first.getFullStart()) ?? []) {
-    if (range.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
-    const match = /^\/\/@\s*invariant\s+(.*?)\s*$/.exec(source.text.slice(range.pos, range.end).trim());
-    if (match) found.push(match[1]);
-  }
-  return found;
+  return first ? annotationsOn(ts, source, first, "invariant") : [];
 }
 
 /**
@@ -525,7 +563,7 @@ function factsAt(context, fn, node, query) {
     const name = change.name;
     // A change to a name changes every term read through it, a sum through either of its terms; a change in place
     // changes the length it names.
-    const atoms = [...names].flatMap(partsOf);
+    const atoms = [...names].flatMap(atomsOf);
     const touched = name.startsWith("len:") ? atoms.some(term => term === name) : atoms.some(term => rootOf(term) === name);
     if (!touched) return false;
     if (change.at.pos >= from.end && change.at.end <= node.pos && !apart(ts, change.at, node)) return true;
@@ -534,7 +572,7 @@ function factsAt(context, fn, node, query) {
   const termsOf = fact => new Set([fact.a, fact.b].filter(term => term !== "0"));
   // A term nothing in the function changes: 0, a name no assignment changes, the length of an array no name or call
   // in place changes, or a sum of those.
-  const unchanging = term => partsOf(term).every(part => part === "0" || ((part.startsWith("v:") || (part.startsWith("len:") && !part.includes("."))) && !all.some(change => change.name === rootOf(part) || change.name === part)));
+  const unchanging = term => atomsOf(term).every(part => part === "0" || ((part.startsWith("v:") || (part.startsWith("len:") && !part.includes("."))) && !all.some(change => change.name === rootOf(part) || change.name === part)));
   // How much a change to the let `name` adds to it, as the least and most: `name++`, `name = name + 2`, or
   // `name = name + (c ? 2 : 1)` with what is known inside the added value; nothing for any other value.
   const stepOf = (change, name) => {
@@ -554,7 +592,7 @@ function factsAt(context, fn, node, query) {
     for (const fact of list) if (!changedBetween(termsOf(fact), from)) facts.push(fact);
   };
   // What the function's contract and types say: its parameters never change (the assignment rule), so these hold everywhere.
-  for (const text of annotationLines(ts, fn, source, "requires")) facts.push(...annotationFacts(ts, text).filter(fact => ![...termsOf(fact)].flatMap(partsOf).some(term => all.some(change => change.name === rootOf(term) || change.name === term))).map(fact => ({ ...fact, from: { kind: "requires", text } })));
+  for (const text of annotationLines(ts, fn, source, "requires")) facts.push(...annotationFacts(ts, text).filter(fact => ![...termsOf(fact)].flatMap(atomsOf).some(term => all.some(change => change.name === rootOf(term) || change.name === term))).map(fact => ({ ...fact, from: { kind: "requires", text } })));
   for (const name of typedNat(context, fn)) facts.push({ a: "0", b: `v:${name}`, c: 0 });
   // A name a `//@ type nat` alias types is a Lean Nat too: a parameter of the function as callers give it, and a
   // binding whose every value the natural-number checks show is at least 0. A callback's parameter takes whatever
@@ -625,18 +663,46 @@ function factsAt(context, fn, node, query) {
       for (const statement of parent.statements) {
         if (statement === child) break;
         if (ts.isIfStatement(statement) && exits(ts, statement.thenStatement) && statement.elseStatement === undefined) guarded(conditionFacts(ts, statement.expression, false), statement);
+        // A loop left only by its condition: right after it the condition is false and its `//@ invariant` lines hold,
+        // each until something it names is written.
+        else if ((ts.isWhileStatement(statement) || ts.isForStatement(statement)) && !leavesEarly(ts, statement)) {
+          const condition = statement.expression ?? statement.condition;
+          if (condition !== undefined) guarded(conditionFacts(ts, condition, false), statement);
+          for (const text of loopInvariants(ts, statement, source)) guarded(annotationFacts(ts, text).map(fact => ({ ...fact, from: { kind: "invariant", text } })), statement);
+        }
       }
     }
   }
   // `len:p` is a length only where p is a string or an array: a field of a record named `length` is a number like any
   // other, which may be negative. A fact about one that isn't, or about a sum that adds one, is dropped, and a length is
   // never negative.
-  const isLength = term => partsOf(term).every(part => !part.startsWith("len:") || sequencePath(context, fn, part.slice(4)));
+  const isLength = term => atomsOf(term).every(part => !part.startsWith("len:") || sequencePath(context, fn, part.slice(4)));
   // A fact an annotation gives is left out while the check asks what a node rests on, and otherwise noted as used.
   const kept = facts.filter(fact => isLength(fact.a) && isLength(fact.b) && !(fact.from && context.excluded?.has(sourceKey(fact.from))));
   for (const fact of kept) if (fact.from) context.seen?.set(sourceKey(fact.from), fact.from);
-  const terms = () => [...new Set([...kept.flatMap(fact => [fact.a, fact.b]), ...query].flatMap(term => [term, ...partsOf(term)]))];
+  const terms = () => [...new Set([...kept.flatMap(fact => [fact.a, fact.b]), ...query].flatMap(term => [term, ...partsOf(term), ...atomsOf(term)]))];
   for (const term of terms()) if (term.startsWith("len:") && isLength(term)) kept.push({ a: "0", b: term, c: 0 });
+  // A product `c * x`, x shown to be at least some L >= 0: at least c * L, at least x itself, at most c * U where x is
+  // at most a constant U, and against another product by the same literal, `c * y`, as c times x against y. Integers
+  // keep these in Lean and in JavaScript alike.
+  const products = terms().filter(term => term.startsWith("mul:") && isLength(term));
+  if (products.length) {
+    const known = close(kept, terms());
+    for (const product of products) {
+      const { factor, base } = productParts(product);
+      const low = -known("0", base);
+      if (!(low >= 0)) continue;
+      kept.push({ a: "0", b: product, c: -factor * low }, { a: base, b: product, c: 0 });
+      const high = known(base, "0");
+      if (Number.isFinite(high)) kept.push({ a: product, b: "0", c: factor * high });
+      for (const other of products) {
+        const parts = productParts(other);
+        if (other === product || parts.factor !== factor || !(-known("0", parts.base) >= 0)) continue;
+        const apart = known(base, parts.base);
+        if (Number.isFinite(apart)) kept.push({ a: product, b: other, c: factor * apart });
+      }
+    }
+  }
   // A sum `x + y` is at most and at least what x and y are added, and against another term that adds x (or is x), it
   // differs as y does from what that term adds.
   const sums = terms().filter(term => term.startsWith("sum:") && isLength(term));
@@ -1287,6 +1353,9 @@ const rules = {
     const callee = node.expression;
     // Math.trunc is the math-trunc entry's to admit or refuse.
     if (mathCall(context, node) === "trunc") return false;
+
+    // Math.floor is the math-floor entry's to admit or refuse.
+    if (mathCall(context, node) === "floor") return false;
     if (ts.isPropertyAccessExpression(callee)) return { walk: [callee] };
     if (!ts.isIdentifier(callee)) return "calls something other than a named function";
     const declaration = context.declarationOf(callee);
@@ -1357,6 +1426,17 @@ const rules = {
     // The subset's numbers are safe integers and it has no `/`, so the argument is whole, and lsc's Lean writes the call as the argument itself.
     return { walk: [node.arguments[0]] };
   },
+  "math-floor": (node, context) => {
+    const { ts } = context;
+    if (mathCall(context, node) !== "floor") return false;
+    const quotient = node.arguments.length === 1 ? unwrap(ts, node.arguments[0]) : undefined;
+    if (!quotient || !ts.isBinaryExpression(quotient) || quotient.operatorToken.kind !== ts.SyntaxKind.SlashToken) return "calls `Math.floor` other than on one division, `n / k`";
+    if (!context.is.number(node)) return "calls `Math.floor` where a declaration types its result as other than a number";
+    if (!positiveLiteral(ts, quotient.right)) return "divides by something other than an integer literal above 0: lsc's Lean divides by 0 as 0, where JavaScript gives Infinity or NaN, and Lean's integer division rounds otherwise than Math.floor by a negative number";
+    if (!natValued(context, quotient.left)) return "divides a number that nothing shows lsc's Lean holds as a natural number, so nothing shows it is at least 0";
+    // lsc 0.6.19 writes Math.floor(n / k) by a positive literal as Lean's n / k, which floors as Math.floor does for n >= 0.
+    return { walk: [quotient.left] };
+  },
 };
 
 /** The method, `filter` or `map`, that `call` calls on an array; undefined for any other call. */
@@ -1390,6 +1470,14 @@ function mathCall(context, node) {
 const globalAmbient = (ts, declaration) => {
   const file = declaration.getSourceFile();
   return file.isDeclarationFile && !ts.isExternalModule(file) && ts.findAncestor(declaration.parent, ts.isModuleDeclaration) === undefined;
+};
+
+/** Whether `node` is an integer literal above 0 and at most 2^53 - 1. */
+const positiveLiteral = (ts, node) => {
+  const literal = unwrap(ts, node);
+  // Read as lsc reads the literal's spelling (literalValue), so a legacy octal one is no such literal.
+  const value = ts.isNumericLiteral(literal) ? literalValue(literal) : undefined;
+  return value !== undefined && Number.isSafeInteger(value) && value > 0;
 };
 
 /** Whether a comment leading `node` is the directive `//@ <keyword>`, as lsc reads a declaration's leading directives. */
@@ -1492,8 +1580,9 @@ function aliasNames(context, fn) {
  * natural-number name, field or result is checked where it is given (the declaration, assignment and arithmetic rules
  * here; lsc's Lean doesn't build one given an integer), the value JavaScript computes: a `//@ type … nat` name of the
  * function, a string's or an array's length, a field its record types `//@ type nat`, a call to a function of the file
- * whose `//@ type \result nat` types its result, a number literal at least 0, and `+` and `*` of these and `?:` between two
- * of them. Subtraction is never one: it is the arithmetic rule's.
+ * whose `//@ type \result nat` types its result, a number literal at least 0, `+` and `*` of these and `?:` between two
+ * of them, and Math.floor of one of them over an integer literal above 0. Subtraction is never one: it is the arithmetic
+ * rule's.
  */
 function natValued(context, node) {
   const { ts } = context;
@@ -1516,6 +1605,10 @@ function natValued(context, node) {
   if (ts.isPropertyAccessExpression(node) && !node.questionDotToken) {
     if (node.name.text === "length") return context.is.string(node.expression) || context.is.array(node.expression);
     return natField(context, node);
+  }
+  if (mathCall(context, node) === "floor") {
+    const quotient = node.arguments.length === 1 ? unwrap(ts, node.arguments[0]) : undefined;
+    return !!quotient && ts.isBinaryExpression(quotient) && quotient.operatorToken.kind === ts.SyntaxKind.SlashToken && positiveLiteral(ts, quotient.right) && natValued(context, quotient.left);
   }
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
     const callee = context.declarationOf(node.expression);
