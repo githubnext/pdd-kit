@@ -9,6 +9,7 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { checkPlan, planCheckMessage, questionsMessage } from "../plans/plan-check.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { fromRelative } from "../path-rules.ts";
+import { configFileOf, optionValue, specIndex } from "./tla/tla-backend-rules.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
@@ -118,13 +119,25 @@ function operands(args: readonly string[], help: ToolHelp): string[] {
  * it was given. A path outside the project is none of its targets.
  */
 export function checkedTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string): ReceiptTarget[] {
-  const crate = args.flatMap((word, at) => word === "--crate" && args[at + 1] !== undefined ? [args[at + 1]!] : []).at(-1);
-  const named = tool === "tlc" ? args.filter(word => !word.startsWith("-") && word.endsWith(".tla")).slice(0, 1).map(word => ({ word: dirname(word), folder: true }))
-    : backend === "verus" ? [{ word: crate ?? ".", folder: true }]
-    : operands(args, help).map(word => ({ word, folder: false }));
-  return named.flatMap(({ word, folder }) => {
+  const fromTop = (word: string) => {
     const from = relative(root, resolve(cwd, word));
-    const path = fromRelative(from, isAbsolute(from), sep);
+    return fromRelative(from, isAbsolute(from), sep);
+  };
+  if (tool === "tlc") {
+    // The spec and the configuration tla tlc reads, as it reads its arguments: bound only when both are the project's, so
+    // the files' fingerprint covers what TLC checked.
+    const at = specIndex([...args], "--config");
+    if (at < 0) return [];
+    const config = optionValue([...args], "--config");
+    const configPath = fromTop(config.given ? config.value : configFileOf(args[at]!));
+    const folder = fromTop(dirname(args[at]!));
+    if (folder === undefined || configPath === undefined || configPath === ".") return [];
+    return [{ path: folder === "." ? "" : folder, folder: true }];
+  }
+  const crate = args.flatMap((word, at) => word === "--crate" && args[at + 1] !== undefined ? [args[at + 1]!] : []).at(-1);
+  const named = backend === "verus" ? [{ word: crate ?? ".", folder: true }] : operands(args, help).map(word => ({ word, folder: false }));
+  return named.flatMap(({ word, folder }) => {
+    const path = fromTop(word);
     if (path === undefined || (path === "." && !folder)) return [];
     return [{ path: path === "." ? "" : path, folder }];
   });
