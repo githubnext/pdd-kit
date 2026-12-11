@@ -798,8 +798,9 @@ jobs:
           node .github/scripts/unit-backends.ts
 
       # A speed-up, not a check: the Lean steps below prove this runner's part of the units a pull request's change
-      # touches, each with every unit in its group; a push, a merge group, or a change to CI, the trust gate, the proof
-      # backends, a Lake package, the dependencies or tsconfig, proves them all. The check above takes every unit.
+      # touches, each with every unit in its group; a push, a merge group, or a change to CI, the trust gate, the trust
+      # ledger, the proof backends, a Lake package, the dependencies or tsconfig, proves them all. The check above takes
+      # every unit.
       - name: Keep this runner's part of the units the change touches
         id: touched
         run: |
@@ -1171,6 +1172,18 @@ jobs:
       - name: Test the natives kernel with the Rust Verus checked it with
         working-directory: packages/natives
         run: cargo +1.100.0 test --locked -p pdd-kit-natives-kernel
+
+      # mutants.ts's Rust lexer is compared with the pinned rustc's own, on the corpus and on the pinned Verus's vstd and
+      # examples. Both tests need the Rust this job installed, which the test job's runners don't have, so there they
+      # skip. Here the step fails unless both ran and passed. pdd-kit checks the Verus source out under its install lock,
+      # which its native module takes, so the module is built first.
+      - name: Compare mutants.ts's Rust lexer with the pinned rustc's
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build:native
+          source="$(node bin/pdd-kit.mjs tool verus source | sed -n 's/^.* is checked out at //p')"
+          PDD_KIT_VERUS_SOURCE="$source" node --test --test-reporter=tap --test-name-pattern "Rust lexer reads the same tokens" packages/core/test/spec-quality.test.ts | tee "$RUNNER_TEMP/rust-lexer.tap"
+          grep -qx '# pass 2' "$RUNNER_TEMP/rust-lexer.tap"
 
   proofs-tla:
     name: proofs (TLA+)
