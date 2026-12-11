@@ -7,7 +7,7 @@ import { planFormalLinks } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
-import { proofToolOf, readReceipt, stemOf, worktreeState } from "./receipts.ts";
+import { inFingerprint, proofToolOf, readReceipt, stemOf, worktreeState } from "./receipts.ts";
 import { covers, evidenceNeeded, receiptProblem } from "./step-rules.ts";
 
 export const planFolder = (root: string, slug: string) => join(root, ".pdd-kit", "plans", slug);
@@ -65,6 +65,11 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
   // Every backend's passing runs on the files as they are now, each set of targets' last run, cover the plan's files together.
   const passing = runs.flatMap(({ receipt }) => (receipt?.runs ?? []).flatMap(run => run.exitCode === 0 && run.worktree === now ? run.targets : []));
   const proved = await provedFiles(root, plan.slug, signal);
+  // A run is shown current only on files the fingerprint reads: one git ignores, or a link, could change unseen.
+  if ("files" in proved) {
+    const unread = (await Promise.all(proved.files.map(async file => await inFingerprint(root, [file], signal) ? [] : [file]))).flat();
+    if (unread.length > 0) return `${unread.join(", ")} ${unread.length === 1 ? "isn't" : "aren't"} among the files whose fingerprint shows a run current (git ignores ${unread.length === 1 ? "it, or it is a link" : "them, or they are links"}), so no run on ${unread.length === 1 ? "it" : "them"} can be shown to hold now: let git read ${unread.length === 1 ? "it" : "them"} as ${unread.length === 1 ? "a file" : "files"} of the project`;
+  }
   const uncovered = "files" in proved ? proved.files.filter(file => !passing.some(target => covers(target.path, target.folder, target.folder ? "" : stemOf(target.path), file))) : [];
   for (const { command, receipt } of runs) {
     // A backend shows a pass when any of its runs passed, on the files as they are when one of those did; else its latest run failed.

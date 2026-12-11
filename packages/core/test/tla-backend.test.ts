@@ -364,6 +364,12 @@ test("real TLC: pdd-kit tool tla tlc exits 0 only on a pass, and 1 on a violated
     const unchecked = await tlc("pass.cfg", ["-simulate", "num=5", "-depth", "3"]);
     assert.equal(unchecked.code, 1, unchecked.text);
     assert.match(unchecked.text, /^UNCHECKED, never proved:/);
+    // A spec TLC can't parse checks nothing: TLC exits 150, and the tool 125.
+    await writeFile(join(dir, "Broken.tla"), "---- MODULE Broken ----\nVARIABLE x\nInit == x = \n====\n");
+    await writeFile(join(dir, "Broken.cfg"), "INIT Init\nNEXT Init\n");
+    const out: string[] = [];
+    const broken = await runTool("tla", "tlc", [join(dir, "Broken.tla")], { out: text => void out.push(text), err: text => void out.push(text) }, signal(), registry);
+    assert.equal(broken, 125, out.join(""));
 });
 
 // A real TLC run on the layout scaffolds write (models/tla); the next test runs on the earlier verified/tla, which is still checked.

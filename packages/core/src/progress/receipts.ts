@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { lstat } from "node:fs/promises";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -25,8 +26,8 @@ export interface Receipt { backend: string; tool: string; runs: ReceiptRun[] }
 /** How many sets of targets a receipt keeps the last run of. */
 const keptRuns = 64;
 
-/** One key for a set of targets, whatever order a run named them in. */
-const targetsKey = (targets: readonly ReceiptTarget[]) => JSON.stringify(targets.map(({ path, folder }) => [path, folder]).sort());
+/** One key for a set of targets, whatever order a run named them in and however often it named one. */
+const targetsKey = (targets: readonly ReceiptTarget[]) => JSON.stringify([...new Set(targets.map(({ path, folder }) => JSON.stringify([path, folder])))].sort());
 
 /** A target file's path without its last extension, as step-rules.ts's covers takes it: "" for a name with no extension. */
 export const stemOf = (path: string) => /^(.*\/)?([^/]+)\.[^./]+$/.exec(path)?.slice(1).join("") ?? "";
@@ -137,6 +138,27 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
   const hash = createHash("sha256");
   for (const key of [...ids.keys()].sort()) hash.update(`${key}\0${ids.get(key)}\n`);
   return hash.digest("hex");
+}
+
+/**
+ * Whether the files' fingerprint reads each of `paths`, given from the project's top with `/` between names: git lists
+ * it as a file of the project it doesn't ignore (as worktreeState reads them), outside .pdd-kit, and it is a file, not a
+ * link, whose target's content the fingerprint doesn't read. A run is shown current on such a file alone.
+ */
+export async function inFingerprint(root: string, paths: readonly string[], signal?: AbortSignal): Promise<boolean> {
+  if (paths.length === 0) return true;
+  if (paths.some(path => path === "" || path === ".pdd-kit" || path.startsWith(".pdd-kit/"))) return false;
+  try {
+    // Only whether each path is listed matters, so the listing is matched name for name, and a name it can't decode simply
+    // matches none of them.
+    const listed = new Set((await gitOutput(root, ["--literal-pathspecs", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ...paths], signal)).toString("utf8").split("\0"));
+    if (!paths.every(path => listed.has(path))) return false;
+    for (const path of paths) if (!(await lstat(join(root, path))).isFile()) return false;
+    return true;
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    return false;
+  }
 }
 
 /**
