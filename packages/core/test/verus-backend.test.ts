@@ -1782,6 +1782,8 @@ test("the account builds in a private folder of pdd-kit's own per user, one per 
     for (const folder of [mine, `${mine}-plain`, `${mine}-ascii`]) {
         const found = statSync(folder);
         assert.ok(found.isDirectory(), `${folder} is made`);
+        // cargo clean refuses a target folder without the tag Cargo writes in one it makes itself.
+        assert.match(readFileSync(join(folder, "CACHEDIR.TAG"), "utf8"), /^Signature: 8a477f597d28d172789f06886806bc55\n/, `${folder} holds Cargo's cache directory tag`);
         if (process.platform !== "win32") assert.equal(found.mode & 0o777, 0o700, `${folder} is private to this user`);
     }
     assert.equal(readFileSync(join(home, ".pdd-kit-verus-targets"), "utf8"), "PDD Kit's Verus trust account builds here.\n", "the folder is marked as PDD Kit's, so uninstall removes only that");

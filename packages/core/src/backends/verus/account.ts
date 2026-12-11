@@ -422,6 +422,27 @@ function physical(path: string): string {
   return join(realPath(at), ...rest);
 }
 
+/**
+ * The tag Cargo writes in a target folder it makes, which `cargo clean` requires before it removes anything there
+ * (https://bford.info/cachedir/): the account makes its folders itself, private, so it writes the tag in each.
+ */
+const cacheDirTag = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n# For information about cache directory tags see https://bford.info/cachedir/\n";
+
+/**
+ * Writes Cargo's cache directory tag, as a new file only, in each of the account's folders `folders` that has none;
+ * why one can't be written, or nothing. A tag already there is left as it is: Cargo reads it.
+ */
+function tagged(folders: readonly string[]): string | undefined {
+  for (const folder of folders) {
+    try {
+      writeFileSync(join(folder, "CACHEDIR.TAG"), cacheDirTag, { flag: "wx", mode: 0o600 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return `ACCOUNT TARGET: Cargo's cache directory tag can't be written in ${printedPath(folder)}, so cargo clean wouldn't clean there: ${(error as Error).message}`;
+    }
+  }
+  return undefined;
+}
+
 function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "workspace_root">): { target: string } | { problem: string } {
   const project = projectRootOf(crate);
   const insideCheckout = (folder: string, what: string) => under(folder, [project, realPath(project)]) || under(realPath(folder), [realPath(project)])
@@ -439,6 +460,8 @@ function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "works
     const target = join(base, "pdd-kit-account", checkout);
     const placed = privateChain(accountFolders(target), dirname(target), project);
     if ("problem" in placed) return placed;
+    const untagged = tagged(accountFolders(target));
+    if (untagged !== undefined) return { problem: untagged };
     return insideCheckout(base, "CARGO_TARGET_DIR") ?? { target };
   }
   const state = physical(dirname(toolsHome()));
@@ -448,6 +471,8 @@ function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "works
   const target = join(home, createHash("sha256").update(realPath(project)).digest("hex"));
   const placed = privateChain(accountFolders(target), home, project);
   if ("problem" in placed) return placed;
+  const untagged = tagged(accountFolders(target));
+  if (untagged !== undefined) return { problem: untagged };
   const marked = placed.made.has(home);
   // Only a folder of the account's targets that this run made is marked as pdd-kit's, so uninstall removes only that;
   // one that was there before stays unmarked, and uninstall keeps it.

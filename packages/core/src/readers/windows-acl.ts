@@ -139,7 +139,8 @@ export function inheritanceProblem(acl: FolderAcl, sid: string): string | undefi
 /**
  * Why the folder whose access list is `acl` isn't the user `sid`'s alone, or nothing when it is: it is owned by the
  * user (or, for an elevated run, Administrators or SYSTEM), its access list doesn't inherit from the folder above it,
- * and every entry is an allow for the user alone, none of them inherited.
+ * and every entry is an allow for the user or the system (SYSTEM, Administrators, TrustedInstaller, which Windows gives
+ * a folder an elevated run makes, and which may do anything there anyway), none of them inherited.
  */
 export function ownerOnlyProblem(acl: FolderAcl, sid: string): string | undefined {
   if (![sid, "S-1-5-32-544", "S-1-5-18"].includes(acl.owner)) return `it is owned by ${acl.owner}, not by you (${sid})`;
@@ -148,7 +149,7 @@ export function ownerOnlyProblem(acl: FolderAcl, sid: string): string | undefine
   for (const entry of acl.entries) {
     if (!entry.allows) return `its access list holds an entry of another kind than an allow: ${entry.text}`;
     if (entry.inherited) return `its access list holds an inherited entry: ${entry.text}`;
-    if (entry.sid !== sid) return `its access list grants ${entry.sid} access: ${entry.text}`;
+    if (entry.sid !== sid && !system.includes(entry.sid)) return `its access list grants ${entry.sid} access: ${entry.text}`;
   }
   return undefined;
 }

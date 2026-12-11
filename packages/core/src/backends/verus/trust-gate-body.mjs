@@ -8394,7 +8394,8 @@ function inheritanceProblem(acl, sid) {
 /**
  * Why the folder whose access list is `acl` isn't the user `sid`'s alone, or nothing when it is: it is owned by the
  * user (or, for an elevated run, Administrators or SYSTEM), its access list doesn't inherit from the folder above it,
- * and every entry is an allow for the user alone, none of them inherited.
+ * and every entry is an allow for the user or the system (SYSTEM, Administrators, TrustedInstaller, which Windows gives
+ * a folder an elevated run makes, and which may do anything there anyway), none of them inherited.
  */
 function ownerOnlyProblem(acl, sid) {
     if (![sid, "S-1-5-32-544", "S-1-5-18"].includes(acl.owner))
@@ -8408,7 +8409,7 @@ function ownerOnlyProblem(acl, sid) {
             return `its access list holds an entry of another kind than an allow: ${entry.text}`;
         if (entry.inherited)
             return `its access list holds an inherited entry: ${entry.text}`;
-        if (entry.sid !== sid)
+        if (entry.sid !== sid && !system.includes(entry.sid))
             return `its access list grants ${entry.sid} access: ${entry.text}`;
     }
     return undefined;
@@ -8798,6 +8799,27 @@ function physical(path) {
     }
     return join(realPath(at), ...rest);
 }
+/**
+ * The tag Cargo writes in a target folder it makes, which `cargo clean` requires before it removes anything there
+ * (https://bford.info/cachedir/): the account makes its folders itself, private, so it writes the tag in each.
+ */
+const cacheDirTag = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by cargo.\n# For information about cache directory tags see https://bford.info/cachedir/\n";
+/**
+ * Writes Cargo's cache directory tag, as a new file only, in each of the account's folders `folders` that has none;
+ * why one can't be written, or nothing. A tag already there is left as it is: Cargo reads it.
+ */
+function tagged(folders) {
+    for (const folder of folders) {
+        try {
+            writeFileSync(join(folder, "CACHEDIR.TAG"), cacheDirTag, { flag: "wx", mode: 0o600 });
+        }
+        catch (error) {
+            if (error.code !== "EEXIST")
+                return `ACCOUNT TARGET: Cargo's cache directory tag can't be written in ${printedPath(folder)}, so cargo clean wouldn't clean there: ${error.message}`;
+        }
+    }
+    return undefined;
+}
 function accountTargetPlace(crate, _metadata) {
     const project = projectRootOf(crate);
     const insideCheckout = (folder, what) => under(folder, [project, realPath(project)]) || under(realPath(folder), [realPath(project)])
@@ -8817,6 +8839,9 @@ function accountTargetPlace(crate, _metadata) {
         const placed = privateChain(accountFolders(target), dirname(target), project);
         if ("problem" in placed)
             return placed;
+        const untagged = tagged(accountFolders(target));
+        if (untagged !== undefined)
+            return { problem: untagged };
         return insideCheckout(base, "CARGO_TARGET_DIR") ?? { target };
     }
     const state = physical(dirname(toolsHome()));
@@ -8828,6 +8853,9 @@ function accountTargetPlace(crate, _metadata) {
     const placed = privateChain(accountFolders(target), home, project);
     if ("problem" in placed)
         return placed;
+    const untagged = tagged(accountFolders(target));
+    if (untagged !== undefined)
+        return { problem: untagged };
     const marked = placed.made.has(home);
     // Only a folder of the account's targets that this run made is marked as pdd-kit's, so uninstall removes only that;
     // one that was there before stays unmarked, and uninstall keeps it.

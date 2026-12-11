@@ -25,6 +25,7 @@ const one = (lines: string[]): FolderAcl => {
 test("one of the account's own folders is the user's alone when they own it, its list doesn't inherit, and its only entries are theirs", () => {
   assert.equal(ownerOnlyProblem(one(block([`rule Allow False ${me} ${full} 0 3`])), me), undefined);
   assert.equal(ownerOnlyProblem(one(block([`rule Allow False ${me} ${full} 0 3`], administrators)), me), undefined, "an elevated run's folder is owned by Administrators");
+  assert.equal(ownerOnlyProblem(one(block([`rule Allow False ${system} ${full} 0 3`, `rule Allow False ${administrators} ${full} 0 3`, `rule Allow False ${me} ${full} 0 3`], administrators)), me), undefined, "and has SYSTEM's and Administrators' own entries, as Windows gives it");
 });
 
 test("one of the account's own folders is refused with another account's entry, an inherited entry or a deny, a list that inherits, or another owner", () => {
