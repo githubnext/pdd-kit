@@ -14,7 +14,6 @@
 export function faithfulProblems(ts, program, source, subset, pin) {
   const pinned = pinProblem(subset, pin);
   if (pinned) return [pinned];
-  const checker = program.getTypeChecker();
   const names = kindNames(ts);
   const entries = new Map();
   for (const entry of subset.entries) {
@@ -24,7 +23,7 @@ export function faithfulProblems(ts, program, source, subset, pin) {
       entries.set(kind, [...entries.get(kind) ?? [], entry]);
     }
   }
-  const context = makeContext(ts, checker, source);
+  const context = makeContext(ts, program, source);
   const problems = [];
   const visit = node => {
     const kind = names.get(node.kind);
@@ -81,7 +80,8 @@ function children(ts, node) {
 
 // ── What the rules read ────────────────────────────────────────────────────────────────────────────────────────────
 
-function makeContext(ts, checker, source) {
+function makeContext(ts, program, source) {
+  const checker = program.getTypeChecker();
   // An element read's type is its element's: the read rule decides what an out-of-range read gives.
   const typeOf = node => {
     const inner = unwrap(ts, node);
@@ -101,9 +101,12 @@ function makeContext(ts, checker, source) {
       const members = type.types;
       return members.some(member => member.flags & ts.TypeFlags.Undefined) && members.every(member => member.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike));
     },
+    // A built-in collection: the global `name` of TypeScript's own library, never a type the code declares by that name,
+    // whose methods lsc doesn't write.
     named: (node, name) => {
       const symbol = typeOf(node).getSymbol?.() ?? typeOf(node).symbol;
-      return symbol?.getName?.() === name || symbol?.escapedName === name;
+      const declarations = symbol?.declarations ?? [];
+      return symbol?.getName?.() === name && declarations.length > 0 && declarations.every(declaration => program.isSourceFileDefaultLibrary(declaration.getSourceFile()));
     },
   };
   is.primitive = node => is.number(node) || is.string(node) || is.boolean(node);
@@ -121,7 +124,7 @@ function makeContext(ts, checker, source) {
     return found;
   };
   const spot = /\.test\.[cm]?tsx?$/.test(source.fileName);
-  return { ts, checker, source, typeOf, is, declarationOf, functionOf, outermostFunction, spot, facts: new Map() };
+  return { ts, checker, source, typeOf, only, is, declarationOf, functionOf, outermostFunction, spot, facts: new Map() };
 }
 
 /** Whether `node` sits at the top of the file. */
@@ -170,6 +173,19 @@ function exits(ts, statement) {
   if (ts.isBlock(statement)) return statement.statements.length > 0 && exits(ts, statement.statements[statement.statements.length - 1]);
   if (ts.isIfStatement(statement)) return statement.elseStatement !== undefined && exits(ts, statement.thenStatement) && exits(ts, statement.elseStatement);
   return false;
+}
+
+/**
+ * The while or for loop a `break` or `continue` leaves or goes on with: the nearest loop around it in its own function,
+ * or undefined when a function, a switch or another kind of loop comes first, none of which lsc lowers as a JavaScript
+ * loop.
+ */
+function loopOf(ts, jump) {
+  for (let node = jump.parent; node; node = node.parent) {
+    if (ts.isWhileStatement(node) || ts.isForStatement(node)) return node;
+    if (ts.isIterationStatement(node, false) || ts.isSwitchStatement(node) || ts.isFunctionLike(node) || ts.isSourceFile(node)) return undefined;
+  }
+  return undefined;
 }
 
 const unwrap = (ts, node) => {
@@ -564,11 +580,11 @@ const plainType = (context, node) => ["number", "string", "boolean"].includes(co
 const isLeanDefault = (ts, literal) => (ts.isNumericLiteral(literal) && Number(literal.text) === 0) || ((ts.isStringLiteral(literal) || ts.isNoSubstitutionTemplateLiteral(literal)) && literal.text === "") || literal.kind === ts.SyntaxKind.FalseKeyword;
 
 const stringMethods = { slice: [1, 2], indexOf: [1, 1] };
-const arrayMethods = { includes: [1, 1], join: [1, 1], concat: [1, 1], slice: [1, 2], some: [1, 1], every: [1, 1], push: [1, 1] };
+const arrayMethods = { includes: [1, 1], join: [1, 1], concat: [1, 1], slice: [1, 2], some: [1, 1], every: [1, 1], push: [1, 1], pop: [0, 0] };
 const mapMethods = { get: [1, 1], has: [1, 1], set: [2, 2] };
 const setMethods = { has: [1, 1], add: [1, 1] };
 /** Methods that change what they're called on: a statement of their own only, since lsc drops a change used as a value. */
-const statementOnly = new Set(["push", "set", "add"]);
+const statementOnly = new Set(["push", "pop", "set", "add"]);
 
 const rules = {
   // Module scope.
@@ -645,6 +661,14 @@ const rules = {
       || (ts.isBinaryExpression(step) && step.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(step.left) && step.left.text === counter));
     if (!steps) return "changes something other than its counter after each pass";
     return { walk: [init.declarations[0].initializer, node.condition, ts.isBinaryExpression(step) ? step.right : undefined, node.statement] };
+  },
+  "break": (node, { ts }) => {
+    if (node.label) return "breaks to a label, which lsc doesn't translate";
+    return loopOf(ts, node) ? { walk: [] } : "leaves something other than a while or for loop of its own function";
+  },
+  "continue": (node, { ts }) => {
+    if (node.label) return "continues at a label, which lsc doesn't translate";
+    return loopOf(ts, node) ? { walk: [] } : "goes on with something other than a while or for loop of its own function";
   },
   "local-declaration": (node, context) => {
     const { ts } = context;
@@ -743,6 +767,27 @@ const rules = {
     const op = node.operatorToken.kind;
     if (op !== ts.SyntaxKind.AmpersandAmpersandToken && op !== ts.SyntaxKind.BarBarToken) return false;
     return is.boolean(node.left) && is.boolean(node.right) ? { walk: [node.left, node.right] } : "joins values that aren't both booleans: JavaScript's `&&` and `||` give back an operand, not a boolean";
+  },
+  "map-get-default": (node, context) => {
+    const { ts, checker, typeOf, only } = context;
+    if (node.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken) return false;
+    // lsc writes `m.get(k) ?? d` as `if m.contains k then m[k]! else d`, which is what Node computes when the Map holds
+    // no undefined or null: a Map whose values are only numbers, only strings or only booleans.
+    const read = unwrap(ts, node.left);
+    const getter = ts.isCallExpression(read) ? read.expression : undefined;
+    if (!getter || !ts.isPropertyAccessExpression(getter) || getter.questionDotToken || getter.name.text !== "get" || read.arguments.length !== 1 || !context.is.named(getter.expression, "Map")) {
+      return "defaults something other than a Map's get with one key: lsc writes `??` only for that";
+    }
+    const map = typeOf(getter.expression);
+    const value = map.objectFlags & ts.ObjectFlags.Reference ? checker.getTypeArguments(map)[1] : undefined;
+    const mask = value && [ts.TypeFlags.NumberLike, ts.TypeFlags.StringLike, ts.TypeFlags.BooleanLike].find(flags => only(value, flags));
+    if (!mask) return "defaults a Map whose values aren't only numbers, only strings or only booleans: a Map that can hold undefined or null gives the default in JavaScript where lsc's Lean gives what it holds";
+    const fallback = unwrap(ts, node.right);
+    const literal = ts.isNumericLiteral(fallback) || ts.isStringLiteral(fallback) || fallback.kind === ts.SyntaxKind.TrueKeyword || fallback.kind === ts.SyntaxKind.FalseKeyword
+      || (ts.isPrefixUnaryExpression(fallback) && fallback.operator === ts.SyntaxKind.MinusToken && ts.isNumericLiteral(unwrap(ts, fallback.operand)));
+    if (!literal && !ts.isIdentifier(fallback)) return "defaults to something other than a literal or a name";
+    if (!only(typeOf(fallback), mask)) return "defaults to a value of another type than the Map's values";
+    return { walk: [node.left, node.right] };
   },
   "unary": (node, context) => {
     const { ts } = context;
@@ -1051,6 +1096,9 @@ function methodCall(context, call) {
     const declaration = ts.isIdentifier(target) ? context.declarationOf(target) : undefined;
     const value = declaration && ts.isVariableDeclaration(declaration) && declaration.initializer && unwrap(ts, declaration.initializer);
     const fresh = value && (ts.isArrayLiteralExpression(value) || ts.isNewExpression(value)) && context.outermostFunction(declaration) === context.outermostFunction(call);
+    // lsc writes pop as `if xs.size > 0 then xs.extract 0 (xs.size - 1) else xs`, JavaScript's pop on an array no other
+    // name reaches: a const, which nothing binds to another array after it is made.
+    if (fresh && name === "pop" && !(declaration.parent.flags & ts.NodeFlags.Const)) return `pops \`${receiver.getText(context.source)}\`, a let, which may hold another array by then: pop only a \`const\` the function binds to \`[]\``;
     if (!fresh) return `changes \`${receiver.getText(context.source)}\` with \`${name}\`, which isn't an array, Map or Set the function makes itself: lsc's Lean changes a copy, so every other name for it keeps the old value. Change only a \`const\` or \`let\` the function binds to \`[]\`, \`new Map()\` or \`new Set()\``;
   }
   if (name === "slice") for (const bound of call.arguments) if (!inRange(context, bound, undefined)) return `slices at \`${bound.getText(context.source)}\`, which nothing shows is at least 0: lsc's Lean counts a negative bound as 0, and JavaScript counts it back from the end. Guard it, or compute a bound that can't be negative`;
