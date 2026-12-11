@@ -11,8 +11,17 @@ import { readNulList } from "../readers/git-list.ts";
 import { keepsProgress, readProjectFile, stateFolder, writeState } from "./progress-record.ts";
 import { recordedWorktree } from "./step-rules.ts";
 
-/** What one run of a gate tool found about the project's files as they were then. */
-export interface Receipt { backend: string; tool: string; exitCode: number; worktree: string | undefined; at: string }
+/**
+ * What a gate tool's run was given to check: a file, or a folder and everything in it (`folder`), by its path from the
+ * project's top with `/` between names, "" for the top itself.
+ */
+export interface ReceiptTarget { path: string; folder: boolean }
+
+/** What one run of a gate tool found about the project's files as they were then, and what it was given to check. */
+export interface Receipt { backend: string; tool: string; exitCode: number; worktree: string | undefined; targets: ReceiptTarget[]; at: string }
+
+/** A target file's path without its last extension, as step-rules.ts's covers takes it: "" for a name with no extension. */
+export const stemOf = (path: string) => /^(.*\/)?([^/]+)\.[^./]+$/.exec(path)?.slice(1).join("") ?? "";
 
 /** The tool whose passing run shows a backend's proof holds: TLC for a TLA+ model, the trust account for the rest. */
 export const proofToolOf = (backend: string) => backend === "tla" ? "tlc" : "trust";
@@ -139,16 +148,19 @@ export async function worktreeState(root: string, signal?: AbortSignal): Promise
 }
 
 /**
- * Records that `backend`'s `tool` exited with `exitCode` on the project's files as they are now, when the project
- * keeps a progress record. Returns whether a receipt was written.
+ * Records that `backend`'s `tool` exited with `exitCode` on the project's files as they are now, given `targets` to
+ * check, when the project keeps a progress record. Returns whether a receipt was written.
  */
-export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, signal?: AbortSignal): Promise<boolean> {
+export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal): Promise<boolean> {
   if (!await keepsProgress(root)) return false;
   // Only a passing run records the files' fingerprint, so a failed run's receipt edited to read as a pass matches no files.
   const worktree = recordedWorktree(exitCode, await worktreeState(root, signal) ?? "") || undefined;
-  const receipt: Receipt = { backend, tool, exitCode, worktree, at: new Date().toISOString() };
+  const receipt: Receipt = { backend, tool, exitCode, worktree, targets: [...targets], at: new Date().toISOString() };
   return await writeState(root, receiptName(backend, tool), `${JSON.stringify(receipt, null, 2)}\n`);
 }
+
+const isTarget = (value: unknown): value is ReceiptTarget =>
+  typeof value === "object" && value !== null && typeof (value as ReceiptTarget).path === "string" && typeof (value as ReceiptTarget).folder === "boolean";
 
 /**
  * The receipt of `backend`'s last `tool` run in the project, or undefined when there is none it can read: it is read
@@ -163,7 +175,10 @@ export async function readReceipt(root: string, backend: string, tool: string): 
     const receipt = value as Record<string, unknown>;
     if (receipt.backend !== backend || receipt.tool !== tool || typeof receipt.exitCode !== "number" || typeof receipt.at !== "string") return undefined;
     if (receipt.worktree !== undefined && receipt.worktree !== null && typeof receipt.worktree !== "string") return undefined;
-    return { backend, tool, exitCode: receipt.exitCode, worktree: typeof receipt.worktree === "string" ? receipt.worktree : undefined, at: receipt.at };
+    // A receipt from before runs named their targets checked none.
+    const targets = receipt.targets ?? [];
+    if (!Array.isArray(targets) || !targets.every(isTarget)) return undefined;
+    return { backend, tool, exitCode: receipt.exitCode, worktree: typeof receipt.worktree === "string" ? receipt.worktree : undefined, targets: targets.map(({ path, folder }) => ({ path, folder })), at: receipt.at };
   } catch {
     return undefined;
   }

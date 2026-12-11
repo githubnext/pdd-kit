@@ -4,11 +4,12 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
-import { runTool } from "../src/backends/tool-cli.ts";
+import { checkedTargets, runTool } from "../src/backends/tool-cli.ts";
+import type { ToolHelp } from "../src/backends/tool-help.ts";
 import { keepsProgress, parseRecord, progressFile, writeState, readProgress, RecordUnreadable, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { issueReceipt, readReceipt, worktreeState } from "../src/progress/receipts.ts";
 import { readIndexEntries } from "../src/readers/git-index.ts";
@@ -53,6 +54,19 @@ async function progress(root: string, ...args: string[]): Promise<{ code: number
 async function seed(root: string, record: ProgressRecord): Promise<void> {
   await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
   await writeFile(progressFile(root), JSON.stringify(record));
+}
+
+/** A plan.md for `slug` whose one invariant's formal spec links each of `files`. */
+async function planLinking(root: string, slug: string, files: readonly string[]): Promise<void> {
+  const folder = join(root, ".pdd-kit", "plans", slug);
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, "plan.md"), [
+    "# Refunds", "", "# Summary", "", "- **What it does:** refunds an order.", "- **Entrypoints:**", "  - `refund` → `refund`: Refunds an order once.", "",
+    "# Entrypoints", "", "## 1. `refund` → `refund`", "", "- **Description:** Refunds an order once.", "",
+    "<details>", "<summary>An order is refunded at most once</summary>", "", "**Formal spec**", "",
+    ...files.flatMap(file => [`[\`${file}\`](${file})`, "", "```rust", "fn f() {}", "```", ""]),
+    "</details>", "",
+  ].join("\n"));
 }
 
 const at = "2026-12-11T10:00:00.000Z";
@@ -159,16 +173,17 @@ test("records made at once each land, under the record's lock", native, async t 
 
 test("proved needs the plan's backend to have passed its trust account on the files as they are now", native, async t => {
   const root = await project(t, true);
+  await planLinking(root, "refunds", ["lib.rs"]);
   await seed(root, planAt("refunds", "prove.repair"));
   const none = await progress(root, "record", "refunds", "proved");
   assert.equal(none.code, 1);
   assert.match(none.err, /no run of pdd-kit tool verus trust is recorded/);
   assert.ok(await issueReceipt(root, "verus", "trust", 1));
   assert.match((await progress(root, "record", "refunds", "proved")).err, /the last run of pdd-kit tool verus trust failed \(exit 1\)/);
-  assert.ok(await issueReceipt(root, "verus", "trust", 0));
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "lib.rs", folder: false }]));
   await writeFile(join(root, "lib.rs"), "fn f() { g() }\n");
   assert.match((await progress(root, "record", "refunds", "proved")).err, /the project's files changed since pdd-kit tool verus trust last passed/);
-  assert.ok(await issueReceipt(root, "verus", "trust", 0));
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "lib.rs", folder: false }]));
   const proved = await progress(root, "record", "refunds", "proved");
   assert.equal(proved.code, 0, proved.err);
   assert.equal(proved.out, "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓▓░ 88% · Proved · Next: make the build and CI check the proof\n");
@@ -186,6 +201,55 @@ test("a failed run's receipt records no fingerprint of the files, so passing it 
   const passedOff = await progress(root, "record", "refunds", "proved");
   assert.equal(passedOff.code, 1, passedOff.out);
   assert.match(passedOff.err, /the project's files changed since pdd-kit tool verus trust last passed/);
+});
+
+test("proved needs passing runs that checked each file the plan's formal specs link, and names the ones they didn't", native, async t => {
+  const root = await project(t, true);
+  await writeFile(join(root, "other.rs"), "fn g() {}\n");
+  await writeFile(join(root, "lib.spec.lean"), "theorem t : True := trivial\n");
+  await planLinking(root, "refunds", ["lib.rs", "lib.spec.lean", "other.rs"]);
+  await seed(root, planAt("refunds", "prove.repair"));
+  // A run on lib.rs covers it and the spec beside it named like it, but not other.rs.
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "lib.rs", folder: false }]));
+  const refused = await progress(root, "record", "refunds", "proved");
+  assert.equal(refused.code, 1, refused.out);
+  assert.equal(refused.err, "proved wasn't recorded: proved needs a passing run of pdd-kit tool verus trust covering: other.rs.\n");
+  // A run on an unrelated file covers none of them.
+  await writeFile(join(root, "unrelated.rs"), "fn h() {}\n");
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "unrelated.rs", folder: false }]));
+  assert.match((await progress(root, "record", "refunds", "proved")).err, /covering: lib\.rs, lib\.spec\.lean, other\.rs\.\n$/);
+  // A run on the crate at the project's top covers every file in it.
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "", folder: true }]));
+  const proved = await progress(root, "record", "refunds", "proved");
+  assert.equal(proved.code, 0, proved.err);
+});
+
+test("proved needs a plan whose formal specs link the files it proves", native, async t => {
+  const root = await project(t, true);
+  await seed(root, planAt("refunds", "prove.repair"));
+  assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "", folder: true }]));
+  const missing = await progress(root, "record", "refunds", "proved");
+  assert.equal(missing.code, 1);
+  assert.match(missing.err, /pdd-kit can't read \.pdd-kit\/plans\/refunds\/plan\.md, whose formal specs link the files the proof is of/);
+  await planLinking(root, "refunds", []);
+  assert.match((await progress(root, "record", "refunds", "proved")).err, /plan\.md's formal specs link no file of the project, so pdd-kit can't tell which files the proof ran on: link each file the plan proves/);
+});
+
+test("a gate's run is bound to what it was given to check: its files, Verus's crate, TLC's spec's folder, and nothing outside the project", () => {
+  const helpOf = (backend: string, tool: string) => {
+    const help = (registry.find(entry => entry.id === backend)!.tools as Record<string, { help?: ToolHelp | ((backendId: string) => ToolHelp) }>)[tool]!.help!;
+    return typeof help === "function" ? help(backend) : help;
+  };
+  const root = resolve("/p");
+  const src = join(root, "src");
+  assert.deepEqual(checkedTargets("lemmascript", "trust", ["--root", "x", "a.ts", "b.test.ts"], helpOf("lemmascript", "trust"), src, root),
+    [{ path: "src/a.ts", folder: false }, { path: "src/b.test.ts", folder: false }], "the files, never an option's value");
+  assert.deepEqual(checkedTargets("lemmascript", "trust", ["../../etc/a.ts", resolve("/elsewhere/b.ts"), "."], helpOf("lemmascript", "trust"), root, root), [], "nothing outside the project, and no file at its top");
+  assert.deepEqual(checkedTargets("pulse-c", "trust", ["--run", "out", "ring.c"], helpOf("pulse-c", "trust"), root, root), [{ path: "ring.c", folder: false }]);
+  assert.deepEqual(checkedTargets("verus", "trust", ["--crate", "crates/k", "--files", "src/a.rs"], helpOf("verus", "trust"), root, root), [{ path: "crates/k", folder: true }]);
+  assert.deepEqual(checkedTargets("verus", "trust", [], helpOf("verus", "trust"), src, root), [{ path: "src", folder: true }], "the crate it ran in");
+  assert.deepEqual(checkedTargets("verus", "trust", [], helpOf("verus", "trust"), root, root), [{ path: "", folder: true }], "the project's top");
+  assert.deepEqual(checkedTargets("tla", "tlc", ["models/tla/H/MCH.tla", "-workers", "2"], helpOf("tla", "tlc"), root, root), [{ path: "models/tla/H", folder: true }]);
 });
 
 test("a receipt is left only in a project that keeps a progress record", native, async t => {

@@ -2,10 +2,13 @@ import { join, relative } from "node:path";
 
 import { gateBackends, trustGateState, type GateBackend } from "../backends/trust-kit/file.ts";
 import { checkPlan } from "../plans/plan-check.ts";
+import { pathFrom } from "../workflows/lib/repository-paths.ts";
+import { planFormalLinks } from "../plans/plan-shape.ts";
+import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
-import { proofToolOf, readReceipt, worktreeState } from "./receipts.ts";
-import { evidenceNeeded, receiptProblem } from "./step-rules.ts";
+import { proofToolOf, readReceipt, stemOf, worktreeState } from "./receipts.ts";
+import { covers, evidenceNeeded, receiptProblem } from "./step-rules.ts";
 
 export const planFolder = (root: string, slug: string) => join(root, ".pdd-kit", "plans", slug);
 
@@ -30,20 +33,44 @@ async function readyRefusal(root: string, slug: string, signal?: AbortSignal): P
   return undefined;
 }
 
-/** Why the plan's proof isn't shown to hold now: a backend's last proof run failed, or ran on other files. */
+/**
+ * The files the plan proves: those its plan.md's formal specs link, resolved as plan check resolves them. Or why they
+ * can't be known: plan.md can't be read, or the project's files can't be listed, or it links none.
+ */
+async function provedFiles(root: string, slug: string, signal?: AbortSignal): Promise<{ files: string[] } | { refused: string }> {
+  const folder = planFolder(root, slug);
+  const shown = pathFrom(root, join(folder, "plan.md"));
+  const plan = await readText(root, join(folder, "plan.md"));
+  if (plan === undefined) return { refused: `pdd-kit can't read ${shown}, whose formal specs link the files the proof is of` };
+  const files = await linkedFiles(planFormalLinks(plan), { repo: root, planDir: folder }, signal);
+  if (files === undefined) return { refused: `pdd-kit can't list the project's files to find the ones ${shown}'s formal specs link` };
+  if (files.length === 0) return { refused: `${shown}'s formal specs link no file of the project, so pdd-kit can't tell which files the proof ran on: link each file the plan proves` };
+  return { files };
+}
+
+/**
+ * Why the plan's proof isn't shown to hold now: a backend's last proof run failed, or ran on other files, or the passing
+ * runs together weren't given every file the plan proves to check.
+ */
 async function provedRefusal(root: string, plan: PlanProgress | undefined, signal?: AbortSignal): Promise<string | undefined> {
   const backends = plan?.backends ?? [];
-  if (backends.length === 0) return `pdd-kit doesn't know which backend proves this plan: record plan.backend --backend BACKEND first`;
+  if (plan === undefined || backends.length === 0) return `pdd-kit doesn't know which backend proves this plan: record plan.backend --backend BACKEND first`;
+  // The files as they are now, recomputed for this claim: a run shows them proved only when it ran on these.
   const now = await worktreeState(root, signal);
   if (now === undefined) return `pdd-kit can't read the project's files through git, so it can't tell that a proof ran on them as they are: proved needs the project in a git repository`;
-  for (const backend of backends) {
+  const runs = await Promise.all(backends.map(async backend => {
     const tool = proofToolOf(backend);
-    const receipt = await readReceipt(root, backend, tool);
-    const command = `pdd-kit tool ${backend} ${tool}`;
-    const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, receipt?.worktree === now, true);
+    return { command: `pdd-kit tool ${backend} ${tool}`, receipt: await readReceipt(root, backend, tool) };
+  }));
+  const passing = runs.flatMap(({ receipt }) => receipt !== undefined && receipt.exitCode === 0 && receipt.worktree === now ? receipt.targets : []);
+  const proved = await provedFiles(root, plan.slug, signal);
+  const uncovered = "files" in proved ? proved.files.filter(file => !passing.some(target => covers(target.path, target.folder, target.folder ? "" : stemOf(target.path), file))) : [];
+  for (const { command, receipt } of runs) {
+    const problem = receiptProblem(receipt !== undefined, receipt?.exitCode ?? 0, receipt?.worktree === now, "files" in proved && uncovered.length === 0);
     if (problem === "none") return `no run of ${command} is recorded for this project: run it, and record proved once it passes`;
     if (problem === "failed") return `the last run of ${command} failed (exit ${receipt!.exitCode}): fix what it named and run it again`;
     if (problem === "stale") return `the project's files changed since ${command} last passed: run it again, and record proved once it passes`;
+    if (problem === "uncovered") return "refused" in proved ? proved.refused : `proved needs a passing run of ${runs.map(run => run.command).join(" or ")} covering: ${uncovered.join(", ")}`;
   }
   return undefined;
 }
