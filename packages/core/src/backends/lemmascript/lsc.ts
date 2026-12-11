@@ -15,7 +15,7 @@ import { processFailure, runProcess, shellQuote } from "../../workflows/lib/proc
 import { installRemedy, pinnedToolHome, ToolInstallStop, type PinnedTool } from "../install.ts";
 import { absolutePathFolders } from "../path-program.ts";
 import { systemProgramLine } from "../system.ts";
-import { trustGateFolder } from "../trust-kit/file.ts";
+import { trustGateFolder } from "../trust-kit/folder.ts";
 import { driftedNames, markedTexts, reasonOf } from "./drift-rules.ts";
 import { lscHome, lscHomeSource, lscPackage, lscPackageCheck, lscPackageScript } from "./lsc-package.ts";
 import { lscLockFile, lscLockName, lscLockScript } from "./lsc-lock.ts";

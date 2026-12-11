@@ -9,6 +9,7 @@ import { leanAuditProgram } from "../lean-kit/audit.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { readNulList } from "../../readers/git-list.ts";
 import { lscLockFile, lscLockName } from "../lemmascript/lsc-lock.ts";
+import { trustGateFolder } from "./folder.ts";
 import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
 import { gateStanding, lineEndingsAside, looksRetired, servesBackend, type CommittedFile } from "./gate-file-rules.ts";
@@ -23,8 +24,9 @@ export type GateBackend = (typeof gateBackends)[number];
 export const trustGateFile = "trust-gate.mjs";
 /** Lean's audit program, which the LemmaScript gate runs from beside the trust gate. */
 export const auditProgramFile = "PddKitAudit.lean";
-/** Where a project commits them: under .github/, beside its CI workflows. */
-export const trustGateFolder = ".github/pdd-kit";
+// Where a project commits them, in a module of its own that imports nothing, so the scripts that only need the folder
+// (lsc's install lines) read no more than it.
+export { trustGateFolder };
 /**
  * Verus's own CI script before the gate served Verus too. pdd-kit never removes it: one that looks like pdd-kit wrote it
  * may hold checks a project added, so the person removes it, and the gate isn't current while it is there.
