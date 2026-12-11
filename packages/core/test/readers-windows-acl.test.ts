@@ -2,36 +2,64 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { ownerOnlyProblem, readFolderAcl, readWhoamiUser } from "../src/readers/windows-acl.ts";
+import { ancestorProblem, ownerOnlyProblem, readFolderAcls, readWhoamiUser, type FolderAcl } from "../src/readers/windows-acl.ts";
 
 const me = "S-1-5-21-1111111111-2222222222-3333333333-500";
+const other = "S-1-5-21-1111111111-2222222222-3333333333-1002";
 const users = "S-1-5-32-545";
+const authenticated = "S-1-5-11";
 const domainUsers = "S-1-5-21-1111111111-2222222222-3333333333-513";
-/** What the account's PowerShell prints for a folder owned by `owner`, protected or not, with `rules`. */
-const printed = (rules: string[], owner = me, protectedList = "True") => [`owner ${owner}`, `protected ${protectedList}`, ...rules].join("\r\n") + "\r\n";
+const [system, administrators, trustedInstaller] = ["S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"];
+// Access masks as .NET prints them: full control, modify, read and execute, and the right to make a folder.
+const [full, modify, readExecute, addFolder] = [2032127, 1245631, 1179817, 4];
 
-test("a folder is the user's alone when they own it, its access list doesn't inherit, and its only entries are theirs", () => {
-  assert.equal(ownerOnlyProblem(printed([`rule Allow False ${me}`]), me), undefined);
-  assert.equal(ownerOnlyProblem(printed([`rule Allow False ${me}`], "S-1-5-32-544"), me), undefined, "an elevated run's folder is owned by Administrators");
+/** What the account's PowerShell prints for one folder, the `index`th asked, owned by `owner`, protected or not. */
+const block = (rules: string[], owner = me, protectedList = "True", index = 0) => [`folder ${index}`, `owner ${owner}`, `protected ${protectedList}`, ...rules];
+/** The one folder's access list, read from what PowerShell printed. */
+const one = (lines: string[]): FolderAcl => {
+  const { records, unread } = readFolderAcls(`${lines.join("\r\n")}\r\n`, 1);
+  assert.deepEqual(unread, []);
+  return records[0]!;
+};
+
+test("one of the account's own folders is the user's alone when they own it, its list doesn't inherit, and its only entries are theirs", () => {
+  assert.equal(ownerOnlyProblem(one(block([`rule Allow False ${me} ${full} 0`])), me), undefined);
+  assert.equal(ownerOnlyProblem(one(block([`rule Allow False ${me} ${full} 0`], administrators)), me), undefined, "an elevated run's folder is owned by Administrators");
 });
 
-test("a folder is refused when another account has an entry, an entry is inherited or isn't an allow, the list inherits, or someone else owns it", () => {
-  assert.match(ownerOnlyProblem(printed([`rule Allow False ${me}`, `rule Allow False ${users}`]), me) ?? "", /grants S-1-5-32-545 access/, "an extra entry");
-  assert.match(ownerOnlyProblem(printed([`rule Allow False ${me}`, `rule Allow False ${domainUsers}`]), me) ?? "", /grants S-1-5-21-.*-513 access/, "a group with write");
-  assert.match(ownerOnlyProblem(printed([`rule Allow True ${me}`]), me) ?? "", /inherited entry/);
-  assert.match(ownerOnlyProblem(printed([`rule Allow False ${me}`], me, "False"), me) ?? "", /inherits from the folder above it/);
-  assert.match(ownerOnlyProblem(printed([`rule Deny False S-1-1-0`, `rule Allow False ${me}`]), me) ?? "", /another kind than an allow/);
-  assert.match(ownerOnlyProblem(printed([`rule Allow False ${me}`], "S-1-5-21-9-9-9-1002"), me) ?? "", /owned by S-1-5-21-9-9-9-1002/);
-  assert.match(ownerOnlyProblem(printed([]), me) ?? "", /grants no one access/);
+test("one of the account's own folders is refused with another account's entry, an inherited entry or a deny, a list that inherits, or another owner", () => {
+  assert.match(ownerOnlyProblem(one(block([`rule Allow False ${me} ${full} 0`, `rule Allow False ${users} ${readExecute} 0`])), me) ?? "", /grants S-1-5-32-545 access/, "an extra entry");
+  assert.match(ownerOnlyProblem(one(block([`rule Allow False ${me} ${full} 0`, `rule Allow False ${domainUsers} ${modify} 0`])), me) ?? "", /grants S-1-5-21-.*-513 access/, "a group with write");
+  assert.match(ownerOnlyProblem(one(block([`rule Allow True ${me} ${full} 0`])), me) ?? "", /inherited entry/);
+  assert.match(ownerOnlyProblem(one(block([`rule Allow False ${me} ${full} 0`], me, "False")), me) ?? "", /inherits from the folder above it/);
+  assert.match(ownerOnlyProblem(one(block([`rule Deny False S-1-1-0 ${full} 0`, `rule Allow False ${me} ${full} 0`])), me) ?? "", /another kind than an allow/);
+  assert.match(ownerOnlyProblem(one(block([`rule Allow False ${me} ${full} 0`], other)), me) ?? "", /owned by S-1-5-21-.*-1002/);
+  assert.match(ownerOnlyProblem(one(block([])), me) ?? "", /grants no one access/);
 });
 
-test("anything else in what PowerShell printed is unread, and a folder whose list can't be read whole is refused", () => {
-  assert.deepEqual(readFolderAcl(printed([`rule Allow False ${me}`])).unread, []);
-  assert.equal(readFolderAcl(printed([`rule Allow False ${me}`, "rule Zulassen Falsch S-1-1-0"])).unread.length, 1, "a line in another language");
-  assert.equal(readFolderAcl(printed([`rule Allow False BUILTIN\\Users`])).unread.length, 1, "a name, not a SID");
-  assert.match(ownerOnlyProblem(printed([`rule Allow False ${me}`, "Get-Acl : access denied"]), me) ?? "", /can't be read/);
-  assert.match(ownerOnlyProblem(`protected True\r\nrule Allow False ${me}\r\n`, me) ?? "", /can't be read: it names no owner/);
-  assert.match(ownerOnlyProblem("", me) ?? "", /can't be read/);
+test("a folder on the way passes when only the user and the system can move, remove or replace what it holds, as C:\\ and a profile's folders are", () => {
+  const drive = [`rule Allow False ${administrators} ${full} 0`, `rule Allow False ${system} ${full} 0`, `rule Allow False ${users} ${readExecute} 0`, `rule Allow False ${authenticated} ${addFolder} 0`, `rule Allow False ${authenticated} ${modify} 2`];
+  assert.equal(ancestorProblem(one(block(drive, trustedInstaller, "True")), me), undefined, "making a folder, and modify only for what is made inside, can't change one there");
+  assert.equal(ancestorProblem(one(block([`rule Allow True ${system} ${full} 0`, `rule Allow True ${administrators} ${full} 0`, `rule Allow True ${me} ${full} 0`], me, "False")), me), undefined, "a folder of the user's profile");
+});
+
+test("a folder on the way is refused when another user owns it, or may move, remove or replace what it holds, or change its list", () => {
+  assert.match(ancestorProblem(one(block([`rule Allow False ${me} ${full} 0`], other)), me) ?? "", /owned by S-1-5-21-.*-1002, who can change its access list/);
+  for (const [rights, what] of [[modify, "modify"], [0x40, "delete a child"], [0x10000, "delete"], [0x40000, "change the list"], [0x80000, "take ownership"], [0x10000000, "generic all"], [0x40000000, "generic write"]] as const) {
+    assert.match(ancestorProblem(one(block([`rule Allow False ${me} ${full} 0`, `rule Allow True ${users} ${rights} 0`], me, "False")), me) ?? "", /lets S-1-5-32-545 move, remove or replace/, what);
+  }
+});
+
+test("anything else in what PowerShell printed is unread, so a folder whose list can't be read whole is never taken", () => {
+  const read = (lines: string[], count = 1) => readFolderAcls(`${lines.join("\r\n")}\r\n`, count);
+  assert.equal(read([...block([`rule Allow False ${me} ${full} 0`]), ...block([`rule Allow False ${me} ${full} 0`], me, "True", 1)], 2).records.length, 2, "two folders, in the order asked");
+  assert.equal(read([...block([`rule Allow False ${me} ${full} 0`]), "rule Zulassen Falsch S-1-1-0 1 0"]).unread.length, 1, "a line in another language");
+  assert.equal(read(block([`rule Allow False BUILTIN\\Users ${full} 0`])).unread.length, 1, "a name, not a SID");
+  assert.equal(read(block([`rule Allow False ${me} FullControl 0`])).unread.length, 1, "a right by its name, not its number");
+  assert.match(read(["folder 0", "protected True"]).unread.join(), /names no owner/);
+  assert.match(read(block([]), 2).unread.join(), /read 1 of the 2 folders/);
+  assert.match(read(block([], me, "True", 1)).unread.join(), /isn't the next folder, 0/);
+  assert.match(read([]).unread.join(), /read 0 of the 1 folders/);
 });
 
 test("whoami's user line reads as the user's SID, and any other line is unread", () => {

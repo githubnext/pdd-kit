@@ -29,7 +29,7 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep,
 
 import { shQuote } from "../../shell-words.ts";
 import { linkBelow } from "../link-walk.ts";
-import { folderAclScript, ownerOnlyProblem, readWhoamiUser } from "../../readers/windows-acl.ts";
+import { ancestorProblem, folderAclScript, ownerOnlyProblem, readFolderAcls, readWhoamiUser } from "../../readers/windows-acl.ts";
 import { toolsHome } from "../tools-home.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "./ascii.ts";
 import { pathFrom } from "../../workflows/lib/repository-paths.ts";
@@ -237,15 +237,18 @@ function folderProblem(folder: string, found: Stats | undefined, own: boolean): 
 }
 
 /**
- * Runs Windows' own program `name`, in SystemRoot's System32, by its absolute path, with `args`. Its environment holds
- * Windows' own folders and `env` alone, never the rest of the caller's: no PATH and no PSModulePath, so nothing the
- * caller names is found or loaded.
+ * Runs Windows' own program `name`, in SystemRoot's System32, by its absolute path, with `args`; when SystemRoot isn't an
+ * absolute, normalized folder on a drive, nothing runs, and the result says so. Its environment holds Windows' own
+ * folders and `env` alone, never the rest of the caller's: no PATH and no PSModulePath, so nothing the caller names is
+ * found or loaded.
  */
-function windowsTool(name: string, args: readonly string[], env: Readonly<Record<string, string>> = {}) {
+function windowsTool(name: string, args: readonly string[], env: Readonly<Record<string, string>> = {}): { status: number | null; stdout: string; stderr: string } {
   const { SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP } = process.env;
+  if (SystemRoot === undefined || !/^[A-Za-z]:\\[^;"]*$/.test(SystemRoot) || win32.normalize(SystemRoot) !== SystemRoot) {
+    return { status: null, stdout: "", stderr: `SystemRoot, ${JSON.stringify(SystemRoot ?? "")}, isn't an absolute folder on a drive, so Windows' own ${name} wasn't run` };
+  }
   const own = Object.entries({ SystemRoot, SystemDrive, windir, USERPROFILE, APPDATA, LOCALAPPDATA, TEMP, TMP }).filter((entry): entry is [string, string] => entry[1] !== undefined);
-  const root = SystemRoot ?? "C:\\Windows";
-  return spawnSync(win32.join(root, "System32", name), [...args], { encoding: "utf8", windowsHide: true, env: { ...Object.fromEntries(own), LC_ALL: "C", ...env } });
+  return spawnSync(win32.join(SystemRoot, "System32", name), [...args], { encoding: "utf8", windowsHide: true, env: { ...Object.fromEntries(own), LC_ALL: "C", ...env } });
 }
 
 /** This user's SID, as `whoami /user` says it, read once; undefined when it can't be read. */
@@ -258,46 +261,68 @@ function currentSid(): string | undefined {
   return userSid;
 }
 
-/** The folders, each by its path and file index, whose access list this process has found the user's alone. */
-const ownerOnly = new Set<string>();
-
 /**
- * On Windows, why the folder `folder` isn't this user's alone, or nothing when it is: its owner and access list, read
- * through .NET in PowerShell (folderAclScript), must pass ownerOnlyProblem. A folder this run made (`made`) is given
- * such a list first, `icacls /inheritance:r /grant:r *<SID>:(OI)(CI)F`, so what is made in it inherits it. A tool that
- * doesn't answer, or an answer this can't read, is a refusal. A folder found the user's alone is looked at once a run,
- * by its path and file index.
+ * On Windows, why the account can't build below the folders `folders`, or nothing when it can: each folder's owner and
+ * access list, read afresh through .NET in PowerShell (folderAclScript), one PowerShell for them all, must pass
+ * ownerOnlyProblem for the account's own (`own`) and ancestorProblem for each on the way to them, so no other user can
+ * move, remove or replace a folder on the way. Each of the account's own folders this run made (`made`) is given an
+ * access list that is the user's alone first, `icacls /inheritance:r /grant:r *<SID>:(OI)(CI)F`, so what is made in it
+ * inherits it. A tool that doesn't answer, or a line this can't read, is a refusal.
  */
-function windowsOwnerOnlyProblem(folder: string, made: boolean): string | undefined {
-  const seen = `${folder}\0${lstatSync(folder, { bigint: true, throwIfNoEntry: false })?.ino ?? ""}`;
-  if (ownerOnly.has(seen)) return undefined;
-  const fix = "the account builds only in a folder whose access list is yours alone; remove it, so the account makes it again";
+function windowsAclProblem(folders: readonly string[], own: (folder: string) => boolean, made: ReadonlySet<string>): string | undefined {
+  if (folders.length === 0) return undefined;
+  const fix = "the account builds only in a folder whose access list is yours alone, below folders no other user can change; remove the folder, so the account makes it again, or set CARGO_TARGET_DIR to a folder of your own";
   const sid = currentSid();
-  if (sid === undefined) return `ACCOUNT TARGET: pdd-kit can't read your SID with whoami, so it can't tell that ${folder} is yours alone, and the account, which cleans and removes there, doesn't run`;
-  if (made) {
+  if (sid === undefined) return `ACCOUNT TARGET: pdd-kit can't read your SID with whoami, so it can't tell that ${folders.at(-1)} is yours alone, and the account, which cleans and removes there, doesn't run`;
+  for (const folder of folders.filter(folder => made.has(folder) && own(folder))) {
     const set = windowsTool("icacls.exe", [folder, "/inheritance:r", "/grant:r", `*${sid}:(OI)(CI)F`]);
     if (set.status !== 0) return `ACCOUNT TARGET: ${folder} can't be made yours alone with icacls: ${(set.stdout + set.stderr).trim().slice(0, 300)}`;
   }
-  const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], { PDD_KIT_ACL_FOLDER: folder });
-  if (read.status !== 0) return `ACCOUNT TARGET: PowerShell can't read ${folder}'s access list, so pdd-kit can't tell it is yours alone, and the account, which cleans and removes there, doesn't run`;
-  const problem = ownerOnlyProblem(read.stdout.trim(), sid);
-  if (problem !== undefined) return `ACCOUNT TARGET: ${folder} isn't yours alone: ${problem}; ${fix}`;
-  ownerOnly.add(seen);
+  const read = windowsTool(win32.join("WindowsPowerShell", "v1.0", "powershell.exe"), ["-NoProfile", "-NonInteractive", "-Command", folderAclScript], { PDD_KIT_ACL_FOLDERS: folders.join("\n") });
+  const { records, unread } = readFolderAcls(read.status === 0 ? read.stdout : "", folders.length);
+  if (read.status !== 0 || unread.length) {
+    return `ACCOUNT TARGET: the access lists of the folders on the way to ${folders.at(-1)} can't be read (${read.status === 0 ? unread.join("; ") : read.stderr.trim().slice(0, 300)}), so pdd-kit can't tell they are safe, and the account, which cleans and removes there, doesn't run`;
+  }
+  for (const [index, folder] of folders.entries()) {
+    const mine = own(folder);
+    const problem = mine ? ownerOnlyProblem(records[index]!, sid) : ancestorProblem(records[index]!, sid);
+    if (problem !== undefined) return `ACCOUNT TARGET: ${folder} ${mine ? "isn't yours alone" : "is on the way to the account's builds, and other users can change it"}: ${problem}; ${fix}`;
+  }
   return undefined;
 }
 
 /**
- * Why the account can't build in the folder `leaf`, or the folders it made on the way when it can. Every folder from
- * the file system's root down to `leaf` is looked at before anything below it is made: one that is missing is made,
+ * Why the account can't build in the folders `leaves`, or the folders it made on the way when it can. Every folder from
+ * the file system's root down to each leaf is looked at before anything below it is made: one that is missing is made,
  * one level at a time, private to this user (mode 0700), and each must pass folderProblem, `own` from the folder `own`
- * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused, and each folder
- * from `own` down must have an access list that is this user's alone (see windowsOwnerOnlyProblem).
+ * down. On Windows, where Node.js reads no owner or mode, a link or a junction on the way is refused, and every folder
+ * already there is looked at, its access list included, before anything is made, and each made one after
+ * (see windowsAclProblem).
  */
-function privateChain(leaf: string, own: string): { problem: string } | { made: Set<string> } {
+function privateChain(leaves: readonly string[], own: string): { problem: string } | { made: Set<string> } {
   const chain: string[] = [];
-  for (let at = resolve(leaf); ; at = dirname(at)) {
-    chain.unshift(at);
-    if (dirname(at) === at) break;
+  for (const leaf of leaves) {
+    const path: string[] = [];
+    for (let at = resolve(leaf); ; at = dirname(at)) {
+      path.unshift(at);
+      if (dirname(at) === at) break;
+    }
+    for (const folder of path) if (!chain.includes(folder)) chain.push(folder);
+  }
+  const mine = (folder: string) => folder === own || folder.startsWith(`${own}${sep}`);
+  const windows = process.platform === "win32";
+  // On Windows, every folder already there is looked at, its access list included, before anything is made.
+  if (windows) {
+    const there: string[] = [];
+    for (const folder of chain) {
+      const found = lstatSync(folder, { throwIfNoEntry: false });
+      if (found === undefined) continue;
+      const problem = folderProblem(folder, found, mine(folder));
+      if (problem !== undefined) return { problem };
+      there.push(folder);
+    }
+    const problem = windowsAclProblem(there, mine, new Set());
+    if (problem !== undefined) return { problem };
   }
   const made = new Set<string>();
   for (const folder of chain) {
@@ -311,8 +336,11 @@ function privateChain(leaf: string, own: string): { problem: string } | { made: 
       }
       found = lstatSync(folder, { throwIfNoEntry: false });
     }
-    const mine = folder === own || folder.startsWith(`${own}${sep}`);
-    const problem = folderProblem(folder, found, mine) ?? (process.platform === "win32" && mine ? windowsOwnerOnlyProblem(folder, made.has(folder)) : undefined);
+    const problem = folderProblem(folder, found, mine(folder));
+    if (problem !== undefined) return { problem };
+  }
+  if (windows) {
+    const problem = windowsAclProblem(chain.filter(folder => made.has(folder)), mine, made);
     if (problem !== undefined) return { problem };
   }
   return { made };
@@ -348,10 +376,8 @@ function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "works
     if (inside !== undefined) return inside;
     const checkout = createHash("sha256").update(project).digest("hex").slice(0, 16);
     const target = join(base, "pdd-kit-account", checkout);
-    for (const folder of accountFolders(target)) {
-      const placed = privateChain(folder, dirname(target));
-      if ("problem" in placed) return placed;
-    }
+    const placed = privateChain(accountFolders(target), dirname(target));
+    if ("problem" in placed) return placed;
     return insideCheckout(base, "CARGO_TARGET_DIR") ?? { target };
   }
   const state = physical(dirname(toolsHome()));
@@ -359,12 +385,9 @@ function accountTargetPlace(crate: string, _metadata: Pick<CargoMetadata, "works
   if (inside !== undefined) return inside;
   const home = join(state, "verus", "targets");
   const target = join(home, createHash("sha256").update(realPath(project)).digest("hex"));
-  let marked = false;
-  for (const folder of accountFolders(target)) {
-    const placed = privateChain(folder, home);
-    if ("problem" in placed) return placed;
-    marked ||= placed.made.has(home);
-  }
+  const placed = privateChain(accountFolders(target), home);
+  if ("problem" in placed) return placed;
+  const marked = placed.made.has(home);
   // Only a folder of the account's targets that this run made is marked as pdd-kit's, so uninstall removes only that;
   // one that was there before stays unmarked, and uninstall keeps it.
   if (marked) {

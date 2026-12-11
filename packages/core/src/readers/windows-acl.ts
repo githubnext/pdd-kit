@@ -1,7 +1,7 @@
 /**
- * Readers of what Windows prints about this user and a folder's access list: `whoami /user /fo csv /nh`, and the lines
- * the Verus account's PowerShell prints from .NET's own read of a folder's security descriptor, each account named by
- * its full SID, never an alias or a name, so they read alike in every language. They import nothing, since the
+ * Readers of what Windows prints about this user and folders' access lists: `whoami /user /fo csv /nh`, and the lines
+ * the Verus account's PowerShell prints from .NET's own read of each folder's security descriptor, each account named
+ * by its full SID and each right by its number, never an alias or a name, so they read alike in every language. They import nothing, since the
  * committed Verus gate carries them.
  */
 
@@ -23,63 +23,107 @@ export function readWhoamiUser(output: string): WhoamiUser {
   return { records, unread };
 }
 
-/** One entry of a folder's access list: whether it allows or denies, whether it is inherited, and the SID it names. */
-export type AclEntry = { allows: boolean; inherited: boolean; sid: string; text: string };
+/**
+ * One entry of a folder's access list: whether it allows or denies, whether it is inherited, the SID it names, the
+ * rights it gives (its access mask) and whether it is only for what is made inside the folder (inherit-only).
+ */
+export type AclEntry = { allows: boolean; inherited: boolean; sid: string; rights: number; inheritOnly: boolean; text: string };
 
-/** A folder's access list, read whole: its owner, whether it is protected from inheritance, and its entries. */
-export type FolderAcl = { records: { owner: string; protected: boolean; entries: AclEntry[] }[]; unread: string[] };
+/** A folder's owner, whether its access list is protected from inheritance, and its entries. */
+export type FolderAcl = { owner: string; protected: boolean; entries: AclEntry[] };
+
+/** Folders' access lists, read whole: one record a folder, in the order asked, and each line this can't read. */
+export type FolderAcls = { records: FolderAcl[]; unread: string[] };
 
 /**
- * The PowerShell that prints what readFolderAcl reads, for the folder `$env:PDD_KIT_ACL_FOLDER`: `owner <SID>`,
- * `protected <True|False>`, then `rule <Allow|Deny> <inherited: True|False> <SID>` for each entry. It reads the
- * descriptor with .NET's own types, so it loads no PowerShell module.
+ * The PowerShell that prints what readFolderAcls reads, for the folders `$env:PDD_KIT_ACL_FOLDERS` names, one a line:
+ * for each, `folder <its index>`, `owner <SID>`, `protected <True|False>`, then for each entry of its access list
+ * `rule <Allow|Deny> <inherited: True|False> <SID> <access mask> <propagation flags>`, all in numbers and SIDs. It reads
+ * each descriptor with .NET's own types, so it loads no PowerShell module, and stops at the first it can't read.
  */
 export const folderAclScript = [
   "$ErrorActionPreference = 'Stop'",
   "$sid = [System.Security.Principal.SecurityIdentifier]",
-  "$acl = ([System.IO.DirectoryInfo]::new($env:PDD_KIT_ACL_FOLDER)).GetAccessControl('Owner, Access')",
-  "'owner ' + $acl.GetOwner($sid).Value",
-  "'protected ' + $acl.AreAccessRulesProtected",
-  "foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) { 'rule ' + $rule.AccessControlType + ' ' + $rule.IsInherited + ' ' + $rule.IdentityReference.Value }",
+  "$index = 0",
+  "foreach ($path in $env:PDD_KIT_ACL_FOLDERS.Split([char]10)) { "
+  + "$acl = ([System.IO.DirectoryInfo]::new($path)).GetAccessControl('Owner, Access'); "
+  + "'folder ' + $index; "
+  + "'owner ' + $acl.GetOwner($sid).Value; "
+  + "'protected ' + $acl.AreAccessRulesProtected; "
+  + "foreach ($rule in $acl.GetAccessRules($true, $true, $sid)) { "
+  + "'rule ' + $rule.AccessControlType + ' ' + $rule.IsInherited + ' ' + $rule.IdentityReference.Value + ' ' "
+  + "+ ([int64][int]$rule.FileSystemRights -band 4294967295) + ' ' + [int]$rule.PropagationFlags }; "
+  + "$index++ }",
 ].join("; ");
 
-/** A folder's owner and access list as folderAclScript prints them; any line this can't read is in `unread`. */
-export function readFolderAcl(output: string): FolderAcl {
-  let owner: string | undefined;
-  let shut: boolean | undefined;
-  const entries: AclEntry[] = [];
+/** The access lists of `count` folders as folderAclScript prints them; any line this can't read is in `unread`. */
+export function readFolderAcls(output: string, count: number): FolderAcls {
+  const records: FolderAcl[] = [];
   const unread: string[] = [];
+  let at: { owner?: string; protected?: boolean; entries: AclEntry[] } | undefined;
+  const close = () => {
+    if (at === undefined) return;
+    if (at.owner === undefined || at.protected === undefined) unread.push(`folder ${records.length} names no owner, or doesn't say whether its access list inherits`);
+    else records.push({ owner: at.owner, protected: at.protected, entries: at.entries });
+    at = undefined;
+  };
   for (const line of output.split(/\r?\n/).map(entry => entry.trim()).filter(Boolean)) {
+    const folder = /^folder ([0-9]+)$/.exec(line);
     const owned = new RegExp(`^owner (${sidPattern})$`).exec(line);
     const guarded = /^protected (True|False)$/.exec(line);
-    const rule = new RegExp(`^rule (Allow|Deny) (True|False) (${sidPattern})$`).exec(line);
-    if (owned && owner === undefined) owner = owned[1]!;
-    else if (guarded && shut === undefined) shut = guarded[1] === "True";
-    else if (rule) entries.push({ allows: rule[1] === "Allow", inherited: rule[2] === "True", sid: rule[3]!, text: line });
-    else unread.push(`"${line}" isn't a folder's owner, its protection or an entry of its access list`);
+    const rule = new RegExp(`^rule (Allow|Deny) (True|False) (${sidPattern}) ([0-9]+) ([0-9]+)$`).exec(line);
+    if (folder) {
+      close();
+      if (Number(folder[1]) === records.length) at = { entries: [] };
+      else unread.push(`"${line}" isn't the next folder, ${records.length}`);
+    } else if (at !== undefined && owned && at.owner === undefined) at.owner = owned[1]!;
+    else if (at !== undefined && guarded && at.protected === undefined) at.protected = guarded[1] === "True";
+    else if (at !== undefined && rule) {
+      // PropagationFlags.InheritOnly is 2.
+      at.entries.push({ allows: rule[1] === "Allow", inherited: rule[2] === "True", sid: rule[3]!, rights: Number(rule[4]), inheritOnly: (Number(rule[5]) & 2) !== 0, text: line });
+    } else unread.push(`"${line}" isn't a folder's owner, its protection or an entry of its access list`);
   }
-  if (owner === undefined) unread.push("it names no owner");
-  if (shut === undefined) unread.push("it doesn't say whether the access list inherits");
-  return owner === undefined || shut === undefined ? { records: [], unread } : { records: [{ owner, protected: shut, entries }], unread };
+  close();
+  if (records.length !== count) unread.push(`it read ${records.length} of the ${count} folders asked`);
+  return { records, unread };
 }
 
-/** The SIDs that may own a folder that is this user's alone: the user, and, for an elevated run, Administrators and SYSTEM. */
-const owners = (sid: string) => [sid, "S-1-5-32-544", "S-1-5-18"];
+/** SYSTEM, Administrators and TrustedInstaller, which own and may change Windows' own folders. */
+const system = ["S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"];
 
 /**
- * Why the folder whose access list folderAclScript printed as `output` isn't the user `sid`'s alone, or nothing when it
- * is: it is owned by the user (or, for an elevated run, Administrators or SYSTEM), its access list doesn't inherit from
- * the folder above it, and every entry is an allow for the user alone, none of them inherited. A list this can't read
- * whole is never the user's alone.
+ * The rights that let an account move, remove or replace what a folder holds, or the folder itself, or change who may:
+ * DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER, MAXIMUM_ALLOWED, GENERIC_ALL and GENERIC_WRITE.
  */
-export function ownerOnlyProblem(output: string, sid: string): string | undefined {
-  const { records, unread } = readFolderAcl(output);
-  if (unread.length || records.length !== 1) return `its access list can't be read: ${unread.join("; ")}`;
-  const { owner, protected: shut, entries } = records[0]!;
-  if (!owners(sid).includes(owner)) return `it is owned by ${owner}, not by you (${sid})`;
-  if (!shut) return "its access list inherits from the folder above it";
-  if (entries.length === 0) return "its access list grants no one access";
-  for (const entry of entries) {
+const replacing = 0x10000 | 0x40 | 0x40000 | 0x80000 | 0x2000000 | 0x10000000 | 0x40000000;
+
+/**
+ * Why the folder whose access list is `acl` can't be on the way to the account's builds for the user `sid`, or nothing
+ * when it can: it is owned by the user or the system (SYSTEM, Administrators, TrustedInstaller), and no entry that
+ * applies to the folder itself lets any other account move, remove or replace what it holds, or change its access list.
+ * Making a new folder in it is no such right: a folder on the way that someone else made is owned by them.
+ */
+export function ancestorProblem(acl: FolderAcl, sid: string): string | undefined {
+  const trusted = [sid, ...system];
+  if (!trusted.includes(acl.owner)) return `it is owned by ${acl.owner}, who can change its access list`;
+  for (const entry of acl.entries) {
+    if (entry.allows && !entry.inheritOnly && !trusted.includes(entry.sid) && (entry.rights & replacing) !== 0) {
+      return `its access list lets ${entry.sid} move, remove or replace what it holds, or change the list: ${entry.text}`;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Why the folder whose access list is `acl` isn't the user `sid`'s alone, or nothing when it is: it is owned by the
+ * user (or, for an elevated run, Administrators or SYSTEM), its access list doesn't inherit from the folder above it,
+ * and every entry is an allow for the user alone, none of them inherited.
+ */
+export function ownerOnlyProblem(acl: FolderAcl, sid: string): string | undefined {
+  if (![sid, "S-1-5-32-544", "S-1-5-18"].includes(acl.owner)) return `it is owned by ${acl.owner}, not by you (${sid})`;
+  if (!acl.protected) return "its access list inherits from the folder above it";
+  if (acl.entries.length === 0) return "its access list grants no one access";
+  for (const entry of acl.entries) {
     if (!entry.allows) return `its access list holds an entry of another kind than an allow: ${entry.text}`;
     if (entry.inherited) return `its access list holds an inherited entry: ${entry.text}`;
     if (entry.sid !== sid) return `its access list grants ${entry.sid} access: ${entry.text}`;
