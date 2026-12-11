@@ -43,28 +43,33 @@ export class RecordUnreadable extends Error {}
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const isText = (value: unknown): value is string => typeof value === "string";
 const optionalText = (value: unknown) => value === undefined || isText(value);
+/**
+ * A backend's name as pdd-kit's backends are named: lowercase letters, digits and dashes. A receipt's file is named after
+ * it, so a name that could leave the receipts' folder, such as `..` or one with a `/`, makes the record unread.
+ */
+const isBackendName = (value: unknown): value is string => isText(value) && isSlug(value);
 const isCount = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0;
 
 function isHistoryEntry(value: unknown): value is HistoryEntry {
   return isObject(value) && isText(value.step) && (isPlanStep(value.step) || isSetupStep(value.step) || isQuickStep(value.step)) && isText(value.at)
-    && (value.try === undefined || isCount(value.try)) && optionalText(value.backend) && optionalText(value.note);
+    && (value.try === undefined || isCount(value.try)) && (value.backend === undefined || isBackendName(value.backend)) && optionalText(value.note);
 }
 
 function isPlanProgress(value: unknown): value is PlanProgress {
   return isObject(value) && isText(value.slug) && isSlug(value.slug) && (value.step === undefined || (isText(value.step) && isPlanStep(value.step)))
     && isObject(value.tries) && isCount(value.tries.review) && isCount(value.tries.attack)
-    && Array.isArray(value.backends) && value.backends.every(isText) && optionalText(value.note)
+    && Array.isArray(value.backends) && value.backends.every(isBackendName) && optionalText(value.note)
     && Array.isArray(value.history) && value.history.every(isHistoryEntry);
 }
 
 const isSetupProgress = (value: unknown): value is SetupProgress =>
-  isObject(value) && isText(value.backend) && isText(value.step) && isSetupStep(value.step) && isText(value.at);
+  isObject(value) && isBackendName(value.backend) && isText(value.step) && isSetupStep(value.step) && isText(value.at);
 
 const isQuickProgress = (value: unknown): value is QuickProgress =>
   isObject(value) && isText(value.step) && isQuickStep(value.step) && optionalText(value.note) && isText(value.at);
 
 const isActive = (value: unknown): value is ActiveEntry =>
-  isObject(value) && ((value.kind === "plan" && isText(value.slug)) || (value.kind === "setup" && isText(value.backend)) || value.kind === "quick");
+  isObject(value) && ((value.kind === "plan" && isText(value.slug) && isSlug(value.slug)) || (value.kind === "setup" && isBackendName(value.backend)) || value.kind === "quick");
 
 /** `text` as a progress record, or a {@link RecordUnreadable} naming what is wrong with it. */
 export function parseRecord(text: string, path: string): ProgressRecord {

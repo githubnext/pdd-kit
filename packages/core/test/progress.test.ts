@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { progressFile, readProgress, type ProgressRecord } from "../src/progress/progress-record.ts";
+import { parseRecord, progressFile, readProgress, RecordUnreadable, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { issueReceipt, worktreeState } from "../src/progress/receipts.ts";
 import { readIndexEntries } from "../src/readers/git-index.ts";
 import { progressDisplay, progressPanel } from "../src/progress/view.ts";
@@ -112,6 +112,25 @@ test("a record pdd-kit can't read is never overwritten", native, async t => {
   assert.match(result.err, /progress\.json isn't JSON .*remove it to start the progress record again/);
   assert.equal(await readFile(progressFile(root), "utf8"), "{ not json");
   assert.equal((await progress(root, "show")).code, 1);
+});
+
+test("a record that names a backend by anything but a backend's name is unread, so no receipt is looked for outside the receipts", native, async t => {
+  const plan = planAt("refunds", "prove.repair");
+  for (const backend of ["..", "../../outside", "verus/../..", "a/b", "a\\b", "/etc", "Verus", "-x", ""]) {
+    const named = [
+      { ...plan, plans: [{ ...plan.plans[0]!, backends: [backend] }] },
+      { ...plan, plans: [{ ...plan.plans[0]!, history: [{ step: "plan.backend", at, backend }] }] },
+      { ...plan, setup: [{ backend, step: "setup.ready", at }] },
+      { ...plan, active: { kind: "setup", backend } },
+    ];
+    for (const record of named) assert.throws(() => parseRecord(JSON.stringify(record), "progress.json"), RecordUnreadable, `${JSON.stringify(backend)} in ${JSON.stringify(record)}`);
+  }
+  assert.throws(() => parseRecord(JSON.stringify({ ...plan, active: { kind: "plan", slug: "../refunds" } }), "progress.json"), RecordUnreadable, "an active plan is named by its slug");
+  const root = await project(t, true);
+  await seed(root, { ...plan, plans: [{ ...plan.plans[0]!, backends: ["../../outside"] }] });
+  const refused = await progress(root, "record", "refunds", "proved");
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /progress\.json isn't a progress record this pdd-kit reads/);
 });
 
 test("records made at once each land, under the record's lock", native, async t => {
