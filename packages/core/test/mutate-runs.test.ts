@@ -1,8 +1,9 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { link, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import files from "node:fs/promises";
+import { link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 
@@ -10,9 +11,11 @@ import { mutantJobs, specQualityTools } from "../src/backends/spec-quality-tools
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { UsageError } from "../src/backends/tool-help.ts";
-import { isSafeProcessGroupId } from "../src/process-group.ts";
+import { isSafeProcessGroupId, isValidPositivePid } from "../src/process-group.ts";
 import { mutantLanguage, mutantsOf } from "../src/workflows/lib/mutants.ts";
 import type { MutationReport } from "../src/workflows/lib/spec-quality.ts";
+import { eventually } from "./support/eventually.ts";
+import { temporary } from "./support/hermetic.ts";
 
 /**
  * How `pdd-kit tool <backend> mutate` runs a check on many mutants: side by side on fresh copies of the project, an
@@ -34,8 +37,8 @@ const strongCheck = "import { increment } from './inc.js';\nconst cases = [[-5, 
 
 /** A project holding inc.js and `check` as check.mjs, and a scratch directory outside it. */
 async function project(check: string) {
-    const root = await mkdtemp(join(tmpdir(), "mutate-runs-project-"));
-    const scratch = await mkdtemp(join(tmpdir(), "mutate-runs-scratch-"));
+    const root = temporary("mutate-runs-project-");
+    const scratch = temporary("mutate-runs-scratch-");
     await writeFile(join(root, "inc.js"), increment);
     await writeFile(join(root, "check.mjs"), check);
     return { root, scratch };
@@ -59,61 +62,49 @@ async function gate(root: string, report: string) {
 // On macOS the temporary folder is /var/folders/…, a link to /private/var/folders/…, so a project made there is named
 // through a link: mutate records its real folder, and a file, --root or report named the other way is the same project.
 test("with the temporary folder behind a link, as on macOS, mutate takes a file named through either path to the project, and the gate reads its report", posix, async () => {
-    const real = await mkdtemp(join(tmpdir(), "mutate-runs-real-tmp-"));
-    const linked = join(await mkdtemp(join(tmpdir(), "mutate-runs-link-")), "tmp");
-    await symlink(real, linked);
-    const saved = process.env.TMPDIR;
-    process.env.TMPDIR = linked;
-    try {
-        const { root, scratch } = await project(strongCheck);
-        assert.ok(root.startsWith(linked), "the project is named through the link");
-        // --root by the project's real folder, and the file through the link: one project.
-        const out = join(scratch, "through.json");
-        await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "through"), "--out", out, "--root", await realpath(root), join(root, "inc.js")], signal);
-        const report = JSON.parse(await readFile(out, "utf8")) as MutationReport;
-        assert.deepEqual(report.files.map(file => file.path), ["inc.js"]);
-        assert.equal(report.root, await realpath(root), "the report names the project's real folder");
-        // The gate, its --root through the link, reads that report as its project's.
-        const judged = await gate(root, out);
-        assert.equal(judged.code, 0, judged.printed);
-        // A file beside the project is outside it, named from --root as given.
-        const beside = join(root, "..", `${basename(root)}-x.js`);
-        await writeFile(beside, increment);
-        await assert.rejects(
-            mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "beside"), "--out", out, "--root", root, `../${basename(beside)}`], signal),
-            (error: Error) => error instanceof UsageError && error.message.startsWith(`../${basename(beside)} is outside the project ${root}`),
-        );
-        // A --root through a link, beside a folder of the project's name that isn't the project: a file there stays outside,
-        // never read as the project's own file of the same name.
-        const alias = join(await mkdtemp(join(tmpdir(), "mutate-runs-alias-")), "alias");
-        await mkdir(join(alias, "project"), { recursive: true });
-        await symlink(root, join(alias, "link"));
-        await writeFile(join(alias, "project", "inc.js"), increment);
-        await writeFile(join(alias, "project", "held.txt"), "another project's cases\n");
-        await assert.rejects(
-            mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "alias"), "--out", out, "--root", join(alias, "link"), "../project/inc.js"], signal),
-            (error: Error) => error instanceof UsageError && error.message.startsWith(`../project/inc.js is outside the project ${join(alias, "link")}`),
-        );
-        await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "alias"), "--out", out, "--root", join(alias, "link"), "--input", "../project/held.txt", "inc.js"], signal);
-        assert.deepEqual((JSON.parse(await readFile(out, "utf8")) as MutationReport).inputs.map(input => input.path), [join(alias, "project", "held.txt")], "an --input outside is named by its own path");
-        // An --input whose path is in the project but whose file, every link followed, isn't, is the file the caller named.
-        await symlink(join(alias, "project", "held.txt"), join(root, "held-link.txt"));
-        await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "alias"), "--out", out, "--root", root, "--input", "held-link.txt", "inc.js"], signal);
-        assert.deepEqual((JSON.parse(await readFile(out, "utf8")) as MutationReport).inputs.map(input => input.path), [join(root, "held-link.txt")], "an --input that leads out is named as the caller named it");
-        // A link inside the project back to its folder, reached through the other path to the project, is still a link of
-        // the project's own on the file's way.
-        await symlink(".", join(root, "self"));
-        await assert.rejects(
-            mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "self"), "--out", out, "--root", await realpath(root), join(root, "self", "inc.js")], signal),
-            /reached through a symbolic link to a folder/,
-        );
-    } finally {
-        // An unset TMPDIR stays unset: assigning undefined would set it to the text "undefined".
-        if (saved === undefined) delete process.env.TMPDIR;
-        else process.env.TMPDIR = saved;
-        await rm(real, { recursive: true, force: true });
-        await rm(join(linked, ".."), { recursive: true, force: true });
-    }
+    // support/hermetic.ts gives this process a temporary folder behind a link, so a project made there is named through it.
+    const { root, scratch } = await project(strongCheck);
+    assert.notEqual(await realpath(root), root, "the project is named through a link");
+    // --root by the project's real folder, and the file through the link: one project.
+    const out = join(scratch, "through.json");
+    await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "through"), "--out", out, "--root", await realpath(root), join(root, "inc.js")], signal);
+    const report = JSON.parse(await readFile(out, "utf8")) as MutationReport;
+    assert.deepEqual(report.files.map(file => file.path), ["inc.js"]);
+    assert.equal(report.root, await realpath(root), "the report names the project's real folder");
+    // The gate, its --root through the link, reads that report as its project's.
+    const judged = await gate(root, out);
+    assert.equal(judged.code, 0, judged.printed);
+    // A file beside the project is outside it, named from --root as given.
+    const beside = join(root, "..", `${basename(root)}-x.js`);
+    await writeFile(beside, increment);
+    await assert.rejects(
+        mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "beside"), "--out", out, "--root", root, `../${basename(beside)}`], signal),
+        (error: Error) => error instanceof UsageError && error.message.startsWith(`../${basename(beside)} is outside the project ${root}`),
+    );
+    // A --root through a link, beside a folder of the project's name that isn't the project: a file there stays outside,
+    // never read as the project's own file of the same name.
+    const alias = join(temporary("mutate-runs-alias-"), "alias");
+    await mkdir(join(alias, "project"), { recursive: true });
+    await symlink(root, join(alias, "link"));
+    await writeFile(join(alias, "project", "inc.js"), increment);
+    await writeFile(join(alias, "project", "held.txt"), "another project's cases\n");
+    await assert.rejects(
+        mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "alias"), "--out", out, "--root", join(alias, "link"), "../project/inc.js"], signal),
+        (error: Error) => error instanceof UsageError && error.message.startsWith(`../project/inc.js is outside the project ${join(alias, "link")}`),
+    );
+    await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "alias"), "--out", out, "--root", join(alias, "link"), "--input", "../project/held.txt", "inc.js"], signal);
+    assert.deepEqual((JSON.parse(await readFile(out, "utf8")) as MutationReport).inputs.map(input => input.path), [join(alias, "project", "held.txt")], "an --input outside is named by its own path");
+    // An --input whose path is in the project but whose file, every link followed, isn't, is the file the caller named.
+    await symlink(join(alias, "project", "held.txt"), join(root, "held-link.txt"));
+    await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "alias"), "--out", out, "--root", root, "--input", "held-link.txt", "inc.js"], signal);
+    assert.deepEqual((JSON.parse(await readFile(out, "utf8")) as MutationReport).inputs.map(input => input.path), [join(root, "held-link.txt")], "an --input that leads out is named as the caller named it");
+    // A link inside the project back to its folder, reached through the other path to the project, is still a link of
+    // the project's own on the file's way.
+    await symlink(".", join(root, "self"));
+    await assert.rejects(
+        mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "self"), "--out", out, "--root", await realpath(root), join(root, "self", "inc.js")], signal),
+        /reached through a symbolic link to a folder/,
+    );
 });
 
 test("an iteration run stops at its first survivor or its budget and says it is partial; the gate refuses it until a full run replaces it", posix, async () => {
@@ -170,6 +161,85 @@ test("each mutant may run as long as --timeout gives, however quick the unmutate
     assert.match(defaulted.printed, /^Time limit: 60 s per mutant, ten times the unmutated check's \d+\.\d s and at least 60 s; /m, defaulted.printed);
 });
 
+// mutate checks the caller's abort before it writes a mutant, whether it is the next mutant or one it runs again alone,
+// so a run cancelled as it turns to a mutant writes no mutant there. The abort lands through the file system's own calls,
+// at each wait on the way: as the first mutant's tree is removed to be copied afresh, as mutate reads the mode of the
+// file it mutates, as it removes the copy, and as it opens the mutant's new file.
+test("a run cancelled as mutate turns to a mutant writes no mutant into its tree, and ends with the caller's reason", posix, async () => {
+    // What the mutant's file holds when the run stops at each boundary: the copy as it is, until mutate removes it; then
+    // nothing, until it opens the new file; then that file, empty. Never the mutant.
+    const left = { "refreshing the tree": increment, "reading the file's mode": increment, "removing the copy": undefined, "opening the mutant's file": "" };
+    for (const boundary of ["refreshing the tree", "reading the file's mode", "removing the copy", "opening the mutant's file"] as const) {
+        const { root, scratch } = await project(strongCheck);
+        const controller = new AbortController();
+        const reason = new Error(`cancelled as mutate is ${boundary}`);
+        const real = { rm: files.rm, lstat: files.lstat, open: files.open };
+        let refreshed = 0;
+        const mutantFile = join("tree-1", "inc.js");
+        // The unmutated check's tree is the first refreshed, the first mutant's the second.
+        files.rm = async (path, options) => {
+            if (/tree-\d+$/.test(String(path)) && ++refreshed === 2 && boundary === "refreshing the tree") controller.abort(reason);
+            const removed = await real.rm(path, options);
+            if (boundary === "removing the copy" && refreshed >= 2 && String(path).endsWith(mutantFile)) controller.abort(reason);
+            return removed;
+        };
+        files.open = (async (path: Parameters<typeof files.open>[0], ...rest: unknown[]) => {
+            const opened = await (real.open as (...args: unknown[]) => ReturnType<typeof files.open>)(path, ...rest);
+            if (boundary === "opening the mutant's file" && refreshed >= 2 && String(path).endsWith(mutantFile)) controller.abort(reason);
+            return opened;
+        }) as typeof files.open;
+        files.lstat = (async (path: Parameters<typeof files.lstat>[0], options?: Parameters<typeof files.lstat>[1]) => {
+            const found = await real.lstat(path, options);
+            if (boundary === "reading the file's mode" && refreshed >= 2 && String(path).endsWith(join("snapshot", "inc.js"))) controller.abort(reason);
+            return found;
+        }) as typeof files.lstat;
+        syncBuiltinESMExports();
+        try {
+            await assert.rejects(
+                mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, "cancelled"), "--out", join(scratch, "cancelled.json"), "--root", root, "--jobs", "1", "inc.js"], controller.signal),
+                (error: unknown) => error === reason,
+                boundary,
+            );
+        } finally {
+            Object.assign(files, real);
+            syncBuiltinESMExports();
+        }
+        assert.equal(refreshed, 2, `${boundary}: the run stopped at the first mutant's tree`);
+        assert.equal(await readFile(join(scratch, "cancelled", "tree-1", "inc.js"), "utf8").catch(() => undefined), left[boundary], `${boundary}: the tree holds no mutant`);
+    }
+});
+
+// On Windows a folder can't go while a handle a check just let go of stays open for a moment: mutate removes a worker's
+// temporary folder and tree again until they go, so a folder still busy as the next check starts never stops the run.
+// Here every first try at removing one fails as Windows' does.
+test("a worker's temporary folder or tree still busy as the next check starts goes on a later try, and the run goes on", posix, async () => {
+    const { root, scratch } = await project(strongCheck);
+    const real = { rm: files.rm };
+    const tries = new Map<string, number>();
+    const busy = new Set<string>();
+    files.rm = async (path, options) => {
+        const kind = /^(tmp|tree)-\d+$/.exec(basename(String(path)))?.[1];
+        const tried = (tries.get(String(path)) ?? 0) + 1;
+        tries.set(String(path), tried);
+        if (kind !== undefined && tried % 2 === 1) {
+            busy.add(kind);
+            throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${String(path)}'`), { code: "EBUSY" });
+        }
+        return real.rm(path, options);
+    };
+    syncBuiltinESMExports();
+    let ran: Awaited<ReturnType<typeof run>>;
+    try {
+        ran = await run(root, scratch, "busy", ["--jobs", "1"]);
+    } finally {
+        Object.assign(files, real);
+        syncBuiltinESMExports();
+    }
+    assert.deepEqual([...busy].sort(), ["tmp", "tree"], "both folders were busy at first");
+    assert.ok(ran.outcomes.length > 0, ran.printed);
+    assert.deepEqual(ran.outcomes.filter(outcome => !outcome.endsWith(" killed")), [], ran.printed);
+});
+
 test("the same files and seed give the same mutants in the same order, and a sample is the head of that order", posix, async () => {
     const { root, scratch } = await project(strongCheck);
     const sampled = async (name: string, seed: string, size: string) => (await run(root, scratch, name, ["--seed", seed, "--sample", size])).outcomes;
@@ -183,8 +253,8 @@ test("the same files and seed give the same mutants in the same order, and a sam
 });
 
 test("mutate --kind spec mutates only a file's //@ lines and --kind code only the rest, and the gate counts each kind's own sites", posix, async () => {
-    const root = await mkdtemp(join(tmpdir(), "mutate-runs-project-"));
-    const scratch = await mkdtemp(join(tmpdir(), "mutate-runs-scratch-"));
+    const root = temporary("mutate-runs-project-");
+    const scratch = temporary("mutate-runs-scratch-");
     const abs = "export function abs(x: number): number {\n  //@ ensures \\result >= 0\n  //@ ensures x < 0 ==> \\result === 0 - x\n  return x < 0 ? 0 - x : x;\n}\n";
     await writeFile(join(root, "abs.ts"), abs);
     await writeFile(join(root, "spots.ts"), "// the SPOTs a spec run's check reads\n");
@@ -205,8 +275,8 @@ test("mutate --kind spec mutates only a file's //@ lines and --kind code only th
 });
 
 test("in a Rust file, mutate and the gate read a //@ line as a comment: a spec run mutates the code, never the comment", posix, async () => {
-    const root = await mkdtemp(join(tmpdir(), "mutate-runs-project-"));
-    const scratch = await mkdtemp(join(tmpdir(), "mutate-runs-scratch-"));
+    const root = temporary("mutate-runs-project-");
+    const scratch = temporary("mutate-runs-scratch-");
     const rust = "pub fn inc(x: u32) -> u32 {\n    //@ ensures x > 10\n    if x < 3 { x + 1 } else { x }\n}\n";
     await writeFile(join(root, "lib.rs"), rust);
     await writeFile(join(root, "spots.rs"), "// the SPOTs a spec run's check reads\n");
@@ -394,6 +464,42 @@ test("mutate takes a file and an --input in a folder whose name starts with `..`
     } finally { await rm(outside, { force: true }); }
 });
 
+// A check holds its worker's folders from before it starts until it is known to have ended everything it started: an
+// in-use-<worker>-<k> file in --work says so. A run that finds one left behind, by a check whose processes may still
+// run or by a run that ended first, goes on in that worker's next folders.
+test("a check runs while an in-use file in --work holds its worker's folders, removed once the check has ended all it started; a run that finds one left goes on in that worker's next folders", posix, async () => {
+    const { root, scratch } = await project("");
+    const work = join(scratch, "work");
+    const log = join(scratch, "folders.log");
+    await writeFile(join(root, "check.mjs"), `import { appendFileSync, existsSync } from "node:fs";\nimport { basename } from "node:path";\nappendFileSync(${JSON.stringify(log)}, basename(process.cwd()) + " " + existsSync(${JSON.stringify(join(work, "in-use-1-2"))}) + "\\n");\n`);
+    await mkdir(work);
+    await writeFile(join(work, "in-use-1-1"), "");
+    await run(root, scratch, "work", ["--jobs", "1", "--max", "2"]);
+    const lines = (await readFile(log, "utf8")).trim().split("\n");
+    assert.ok(lines.length > 1 && lines.every(line => line === "tree-1-2 true"), lines.join("\n"));
+    assert.deepEqual((await readdir(work)).filter(name => name.startsWith("in-use-")), ["in-use-1-1"]);
+});
+
+// A check that ends by itself is judged by its exit, but what it left running in its process group may still write in
+// its worker's folders: the worker goes on in new ones, and the in-use file of the ones left stays for later runs.
+test("a check that ends by itself leaving a process in its group keeps its outcome, and its worker goes on in new folders", posix, async t => {
+    const { root, scratch } = await project("");
+    const work = join(scratch, "work");
+    const log = join(scratch, "folders.log");
+    await writeFile(join(root, "check.mjs"), `import { spawn } from "node:child_process";\nimport { appendFileSync } from "node:fs";\nimport { basename } from "node:path";\nconst left = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });\nappendFileSync(${JSON.stringify(log)}, basename(process.cwd()) + " " + left.pid + "\\n");\nleft.unref();\n`);
+    t.after(async () => {
+        for (const line of (await readFile(log, "utf8").catch(() => "")).trim().split("\n")) {
+            const pid = Number(line.split(" ")[1]);
+            if (isValidPositivePid(pid)) try { process.kill(pid); } catch {}
+        }
+    });
+    const { outcomes } = await run(root, scratch, "work", ["--jobs", "1", "--max", "2"]);
+    const folders = (await readFile(log, "utf8")).trim().split("\n").map(line => line.split(" ")[0]);
+    assert.deepEqual(folders, ["tree-1", "tree-1-1", "tree-1-2"]);
+    assert.ok(outcomes.length === 2 && outcomes.every(outcome => outcome.endsWith(" survived")), outcomes.join("\n"));
+    assert.deepEqual((await readdir(work)).filter(name => name.startsWith("in-use-")).sort(), ["in-use-1-0", "in-use-1-1", "in-use-1-2"]);
+});
+
 test("a mutated script keeps its mode, so a check that runs it directly can still run it", posix, async () => {
     const { root, scratch } = await project("");
     await writeFile(join(root, "prog.mjs"), `#!${process.execPath}\nconst x = 2;\nif (x < 0) process.exit(3);\nprocess.exit(x + 1 === 3 ? 0 : 1);\n`, { mode: 0o755 });
@@ -451,6 +557,32 @@ const stopIfRunning = (pid: number) => {
         if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
     }
 };
+
+// A check whose mutant's time runs out is ended with all it started, wherever that runs: a tool's own commands run in
+// process groups of their own, as pdd-kit's do, which the check's group doesn't hold, so a SIGKILL to the check's group
+// alone would leave them running for as long as they take, reparented away from mutate.
+test("a check that outlives its mutant's time limit leaves nothing it started running, even a process in a group of its own", posix, async t => {
+    const { root, scratch } = await project("");
+    const pids = join(scratch, "pids");
+    await writeFile(join(root, "check.mjs"), [
+        "import { spawn } from 'node:child_process';",
+        "import { appendFileSync } from 'node:fs';",
+        "if (process.env.PDD_KIT_MUTANT) {",
+        "    const tool = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { detached: true, stdio: 'ignore' });",
+        `    appendFileSync(${JSON.stringify(pids)}, tool.pid + '\\n');`,
+        "    setInterval(() => {}, 1000);",
+        "}",
+        "",
+    ].join("\n"));
+    const started = async () => (await readFile(pids, "utf8").catch(() => "")).split("\n").filter(Boolean).map(Number);
+    t.after(async () => { for (const pid of await started()) stopIfRunning(pid); });
+    const { outcomes } = await run(root, scratch, "work", ["--jobs", "2", "--max", "2", "--timeout", "1"]);
+    assert.ok(outcomes.length === 2 && outcomes.every(outcome => outcome.endsWith(" timeout")), outcomes.join("\n"));
+    const tools = await started();
+    assert.ok(tools.length >= 2, `${tools.length} tool processes started`);
+    // Killed, each is gone once its new parent has reaped it.
+    assert.ok(await eventually(() => tools.every(pid => !alive(pid)), t), "each process a timed-out check started in a group of its own has ended");
+});
 
 test("killed outright mid-mutant, mutate leaves the project byte-identical, its symbolic and hard links too", posix, async () => {
     const { root, scratch } = await project(strongCheck);

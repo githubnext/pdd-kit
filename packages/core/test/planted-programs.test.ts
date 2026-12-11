@@ -1,16 +1,21 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { chmod, copyFile, link, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, delimiter, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { fstarBuilds } from "../src/backends/pulse-c/toolchain.ts";
-import { hostPlatform } from "../src/backends/system.ts";
+import { platformOf, ToolInstallStop } from "../src/backends/install.ts";
+import { palTool } from "../src/backends/pulse-c/index.ts";
+import { registry } from "../src/backends/registry.ts";
+import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
+import { verus, verusRelease } from "../src/backends/verus/index.ts";
 import { repositoryRoot } from "../src/plans/plan-tests.ts";
 import { temporary } from "./support/hermetic.ts";
 import { fakeLscPackage } from "./support/lemmascript-project.ts";
+import { zip } from "./support/zip.ts";
 
 const posixOnly = { skip: process.platform === "win32" && "plants POSIX shell scripts" };
 
@@ -87,6 +92,17 @@ async function programsEverywhere(t: TestContext, names: readonly string[]) {
   return { planted, standIns, ran, started, env: { NODE_OPTIONS: `--import=${pathToFileURL(marker).href}` } };
 }
 
+/** Whether PAL installs on this machine: its install stops, before anything runs, on a platform pulse-c doesn't install on. */
+function palInstalls(): boolean {
+  try {
+    palTool.install("pal");
+    return true;
+  } catch (error) {
+    if (error instanceof ToolInstallStop) return false;
+    throw error;
+  }
+}
+
 test("no pdd-kit command, run in a project that holds a program of every name pdd-kit starts with the project on PATH every way, runs one of them, though each looks a program up", { timeout: 900_000 }, async t => {
   const { planted, standIns, ran, started, env: marking } = await programsEverywhere(t, startedNames);
   const home = await realpath(temporary("pdd-kit-planted-home-"));
@@ -115,15 +131,18 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
   };
   const pddKit = join(repository, "packages", "core", "bin", "pdd-kit.mjs");
   // Each run, and what shows it reached a lookup on Linux and macOS: the stand-ins it started, the pinned lsc among them,
-  // or the refusal of one it found nowhere. On Windows, where the backends' steps differ, a stand-in or that refusal,
-  // whichever it was.
-  // A run whose tools folder lacks the pinned lsc installs it, so it looks npm up; the others reach the pinned lsc.
+  // or the refusal of one it found nowhere. On Windows, where the backends' steps differ, a stand-in or a refusal,
+  // whichever it was: the launch's, or the install's for a command its job gate finds no program file for, such as PAL's
+  // sh where no Git for Windows is beside the git on PATH. A stand-in Node can't start as itself, such as java.exe given
+  // -version, which Node reads as a bad option of its own before the marker runs, shows in what the run says by its path.
+  // A run whose tools folder lacks the pinned lsc installs it, so it looks npm up; the others reach the pinned lsc. On
+  // Windows the install runs npm's own npm-cli.js with this Node.js, which looks nothing up, so that run is elsewhere only.
   const noLsc = { PDD_KIT_TOOLS_HOME: join(home, "tools-without-lsc") };
   const runs: [string[], string[] | RegExp, NodeJS.ProcessEnv?][] = [
     [[pddKit, "tool", "backend", "a.ts::f"], ["lsc"]],
-    [[pddKit, "tool", "backend", "a.ts::f"], ["npm"], noLsc],
-    // Where PAL's F* has no build, pdd-kit refuses the C unit before it looks anything up.
-    ...hostPlatform() in fstarBuilds ? [[[pddKit, "tool", "backend", "a.c::f"], ["sh"]] as [string[], string[]]] : [],
+    ...process.platform === "win32" ? [] : [[[pddKit, "tool", "backend", "a.ts::f"], ["npm"], noLsc] as [string[], string[], NodeJS.ProcessEnv]],
+    // Where pulse-c doesn't install, such as Windows, pdd-kit refuses the C unit before it looks anything up.
+    ...palInstalls() ? [[[pddKit, "tool", "backend", "a.c::f"], ["sh"]] as [string[], string[]]] : [],
     [[pddKit, "tool", "backend", "src/lib.rs::f"], ["node"]],
     [[pddKit, "tool", "lemmascript", "trust", "a.ts"], ["git", "lsc"]],
     [[pddKit, "tool", "lemmascript", "report", "a.ts"], ["lsc"]],
@@ -138,8 +157,66 @@ test("no pdd-kit command, run in a project that holds a program of every name pd
     const output = `${run.stdout}${run.stderr}`;
     assert.equal(run.error, undefined, `${what}: ${run.error?.message}`);
     assert.deepEqual(startedNames.filter(ran), [], `${what} ran a program the project holds:\n${output}`);
-    if (process.platform === "win32") assert.ok(started().size > 0 || /isn't in any absolute folder of PATH/.test(output), `${what} looked no program up:\n${output}`);
+    const named = startedNames.some(name => output.toLowerCase().includes(`${join(standIns, name)}.exe`.toLowerCase()));
+    if (process.platform === "win32") assert.ok(started().size > 0 || named || /isn't in any absolute folder of PATH|is no program file PATH names/.test(output), `${what} looked no program up:\n${output}`);
     else if (reached instanceof RegExp) assert.match(output, reached, what);
     else assert.deepEqual(reached.filter(name => !started().has(name)), [], `${what} started ${[...started()].join(", ") || "nothing"}:\n${output}`);
   }
+});
+
+/** The programs the Verus install and ready check find in the system's own folders, by the names a planted copy would take. */
+const systemNames = ["awk", "curl", "cygpath", "find", "getconf", "git", "grep", "ldd", "mkdir", "mktemp", "mv", "od", "printf", "rm", "sed", "sha256sum", "shasum", "tr", "uname", "unzip"];
+
+test("every setup and CI step that runs a program through system_run or system_program defines them first, so none fails as a command not found", () => {
+  // systemLine reads uname and ldd through system_run, so a step that takes systemLine needs systemProgramLine before it:
+  // where the machine is read for real, as on a musl Linux, a step without it stops at once, a command not found.
+  const missing: string[] = [];
+  for (const backend of registry) {
+    const steps = [...backend.setup.install.map((command, i) => [`setup ${i}`, command] as const), ...[...backend.ci.install, ...backend.ci.steps].map(step => [step.name, step.run] as const)];
+    for (const [name, command] of steps) {
+      const script = command.argv.at(-1) ?? "";
+      const used = ["system_run ", "system_program "].map(word => script.indexOf(word)).filter(at => at >= 0);
+      if (used.length === 0) continue;
+      const defined = script.indexOf("system_program() {");
+      if (defined < 0 || Math.min(...used) < defined) missing.push(`${backend.id}: ${name}`);
+    }
+  }
+  assert.deepEqual(missing, []);
+});
+
+test("the Verus install and its ready check run the system's own curl, unzip and git, never one a folder early in PATH holds", posixOnly, async () => {
+  // A folder first on PATH, absolute and again as the folder each runs in, holding a program of each name that leaves a
+  // mark and fails: what a project's folder on PATH could hold. The mark is written by its path, with no program, since
+  // PATH names no other folder.
+  const planted = await realpath(temporary("pdd-kit-planted-path-"));
+  for (const name of systemNames) await writeFile(join(planted, name), `#!/bin/sh\n: > ${JSON.stringify(join(planted, `ran-${name}`))}\nexit 1\n`, { mode: 0o755 });
+  const ran = (name: string) => existsSync(join(planted, `ran-${name}`));
+  const root = await realpath(temporary("pdd-kit-planted-verus-"));
+  const version = "0.2099.01.01.0000000";
+  const bundle = `verus-${verusBundleName()}`;
+  const archive = zip([
+    { name: `${bundle}/`, mode: 0o40755 },
+    { name: `${bundle}/verus`, content: "#!/bin/sh\necho verus\n", mode: 0o100755 },
+  ]);
+  await mkdir(join(root, "releases", "release", version), { recursive: true });
+  await writeFile(join(root, "releases", "release", version, `verus-${version}-${verusBundleName()}.zip`), archive);
+  const env = {
+    PATH: [planted, "", "."].join(delimiter), HOME: root, TMPDIR: temporary("pdd-kit-planted-verus-tmp-"),
+    PDD_KIT_TOOLS_HOME: join(root, "tools"), VERUS_RELEASES_URL: `file://${join(root, "releases")}`,
+  };
+  const plantedRan = () => systemNames.filter(ran);
+  // The install downloads with curl and unpacks with unzip.
+  const release = { version, sha256: { [platformOf()]: createHash("sha256").update(archive).digest("hex") } };
+  const install = spawnSync("/bin/sh", ["-c", verusInstallLines(release).join("\n")], { cwd: planted, env, encoding: "utf8" });
+  assert.deepEqual(plantedRan(), [], `the install ran a program the folder first on PATH holds:\n${install.stderr}`);
+  assert.equal(install.status, 0, install.stderr);
+  assert.ok(existsSync(join(root, "tools", "verus", version, ".verus", bundle, "verus")), "the system's curl and unzip installed it");
+  // The ready check lists the crates with git, once it finds the pinned release in the tools folder.
+  const pinned = join(root, "tools", "verus", verusRelease.version, ".verus", bundle);
+  await mkdir(pinned, { recursive: true });
+  await writeFile(join(pinned, "verus"), "#!/bin/sh\n", { mode: 0o755 });
+  await writeFile(join(pinned, "version.json"), JSON.stringify({ verus: { version: verusRelease.version, commit: verusRelease.commit } }));
+  const ready = spawnSync("/bin/sh", verus.setup.ready.argv.slice(1), { cwd: planted, env, encoding: "utf8" });
+  assert.deepEqual(plantedRan(), [], `the ready check ran a program the folder first on PATH holds:\n${ready.stderr}`);
+  assert.match(ready.stderr, /no crate sets \[package\.metadata\.verus\] yet/, "it listed the crates with the system's git, and found none set up");
 });

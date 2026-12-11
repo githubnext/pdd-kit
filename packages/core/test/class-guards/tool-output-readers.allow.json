@@ -15,6 +15,13 @@
   },
   {
     "rule": "TR-1",
+    "file": "packages/core/src/backends/lemmascript/faithful.ts",
+    "symbol": "faithfulClauseProblemsIn",
+    "count": 1,
+    "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
+  },
+  {
+    "rule": "TR-1",
     "file": "packages/core/src/backends/lemmascript/lsc.ts",
     "symbol": "generateLean",
     "count": 1,
@@ -30,7 +37,7 @@
   {
     "rule": "TR-1",
     "file": "packages/core/src/backends/lemmascript/tools.ts",
-    "symbol": "run",
+    "symbol": "reportFile",
     "count": 2,
     "reason": "reads lsc's JSON, lake's and git's output; moves into readers under src/readers/"
   },
@@ -262,7 +269,7 @@
     "rule": "TR-1",
     "file": "packages/core/src/backends/verus/rusttext.ts",
     "symbol": "maskRust",
-    "count": 2,
+    "count": 1,
     "reason": "reads cargo's, rustc's and Verus's output; moves into readers under src/readers/"
   },
   {
@@ -348,6 +355,13 @@
     "symbol": "matchTrusted",
     "count": 1,
     "reason": "orders text with localeCompare, by the user's locale; moves to code-unit order, with a test of the order it prints"
+  },
+  {
+    "rule": "TR-3",
+    "file": "packages/core/src/backends/verus/account.ts",
+    "symbol": "settled",
+    "count": 1,
+    "reason": "reads the standard output of targetAccount's cargo verus run, which runs with LC_ALL=C; the account carries it to settled so that a run set aside for a renamed copy's records nothing in the ledger, and this rule can't follow it across the call"
   },
   {
     "rule": "TR-3",

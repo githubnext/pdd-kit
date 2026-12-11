@@ -16,6 +16,10 @@
 //! below a folder by joining it to the folder's path, and reads a junction as a file of no known type, so there every
 //! name is reached through [`nt`] instead: opened by `NtCreateFile` relative to its folder's handle, as itself, and
 //! judged by the handle it opened.
+//!
+//! Binding a folder, and every lookup and write but an edit, runs on a thread of libuv's pool ([`OffThread`]), so a slow
+//! volume, or a replace that waits for its file to reach the disk, never holds up JavaScript. An edit runs where it is
+//! called, since the change it makes is JavaScript's.
 
 use std::collections::BTreeMap;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -26,8 +30,8 @@ use std::sync::{Mutex, PoisonError};
 use cap_fs_ext::MetadataExt;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, File};
-use napi::bindgen_prelude::{Buffer, Function};
-use napi::{Error, Result};
+use napi::bindgen_prelude::{AsyncTask, Buffer, Function, ToNapiValue, TypeName};
+use napi::{Env, Error, Result, Task};
 use napi_derive::napi;
 use pdd_kit_natives_kernel::contained::{first_not_one_name, is_one_name};
 
@@ -71,6 +75,30 @@ enum Access {
     ReadWrite,
     /// Made new, to write, unless anything is already at its name, even a link.
     CreateNew,
+}
+
+/// A lookup or a write below a bound folder, run on a thread of libuv's pool: what it reads, writes and walks is its
+/// own until it ends, and its promise settles with what it gives, or with its error.
+pub struct OffThread<T>(Option<Box<dyn FnOnce() -> Result<T> + Send>>);
+
+impl<T: Send + ToNapiValue + TypeName + 'static> OffThread<T> {
+    fn task(work: impl FnOnce() -> Result<T> + Send + 'static) -> AsyncTask<Self> {
+        AsyncTask::new(Self(Some(Box::new(work))))
+    }
+}
+
+impl<T: Send + ToNapiValue + TypeName + 'static> Task for OffThread<T> {
+    type Output = T;
+    type JsValue = T;
+
+    fn compute(&mut self) -> Result<T> {
+        let work = self.0.take().ok_or_else(|| Error::from_reason("This lookup or write already ran."))?;
+        work()
+    }
+
+    fn resolve(&mut self, _env: Env, output: T) -> Result<T> {
+        Ok(output)
+    }
 }
 
 /// Names below a folder on Linux and macOS, each reached through cap-std relative to its folder's descriptor, and never
@@ -363,7 +391,7 @@ pub(crate) mod nt {
     pub(super) fn links(opened: &impl AsRawHandle) -> io::Result<(u32, bool)> {
         // SAFETY: FileStandardInfo reads into a FILE_STANDARD_INFO.
         let info: FILE_STANDARD_INFO = unsafe { query(opened, FileStandardInfo)? };
-        Ok((info.NumberOfLinks, info.DeletePending))
+        Ok((info.NumberOfLinks, info.DeletePending != 0))
     }
 
     /// Opens the folder `name` in `parent`, made first when `create` and nothing is there, to walk through or list, and
@@ -479,7 +507,7 @@ pub(crate) mod nt {
             deleted => return deleted,
         }
         // SAFETY: FileDispositionInfo takes a FILE_DISPOSITION_INFO.
-        unsafe { set(opened, FileDispositionInfo, &FILE_DISPOSITION_INFO { DeleteFile: true }) }
+        unsafe { set(opened, FileDispositionInfo, &FILE_DISPOSITION_INFO { DeleteFile: 1 }) }
     }
 
     /// Removes `name` in `parent`, judged by the handle it opens there, never by what a listing said: a link as itself; a
@@ -664,10 +692,15 @@ fn walk_existing<'r, 'p>(root: &'r Dir, path: &Path, parts: &'p [String], outcom
 /// What is at `parts` below bound folder `folder`, looked up through the same handles a write walks: `missing` when it, or
 /// a folder on the way, isn't there, else `file`, `folder` or `other`. A link on the way, or at the name itself, is
 /// refused, so what a decision sees is what a write below the same folder would reach.
-#[napi(js_name = "containedKind")]
-pub fn contained_kind(folder: u32, parts: Vec<String>) -> Result<String> {
+#[napi(js_name = "containedKind", ts_return_type = "Promise<string>")]
+pub fn contained_kind(folder: u32, parts: Vec<String>) -> AsyncTask<OffThread<String>> {
+    OffThread::task(move || kind_now(folder, &parts))
+}
+
+/// [`contained_kind`], on the thread it runs on.
+fn kind_now(folder: u32, parts: &[String]) -> Result<String> {
     let (root, path) = bound(folder)?;
-    let Some((walk, file, target)) = walk_existing(&root, &path, &parts, NOT_READ)? else { return Ok("missing".to_owned()) };
+    let Some((walk, file, target)) = walk_existing(&root, &path, parts, NOT_READ)? else { return Ok("missing".to_owned()) };
     let kind = match names::kind_at(walk.last(), file) {
         Err(error) => return Err(failure(&target, error)),
         Ok(None) => "missing",
@@ -679,13 +712,28 @@ pub fn contained_kind(folder: u32, parts: Vec<String>) -> Result<String> {
     Ok(kind.to_owned())
 }
 
+/// A file's text, and which file it was read from.
+#[napi(object)]
+pub struct ContainedText {
+    pub text: String,
+    /// The file the text was read from, as its device and file number (on Windows, its volume's serial number and file
+    /// index), from the very handle the text was read through: two names of one file, as a folder that compares names
+    /// without case, a short alias or a hard link gives, read as one file.
+    pub file: String,
+}
+
 /// The UTF-8 text of the regular file `parts` names below bound folder `folder`, read through the same handles a write
-/// walks, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the file, is refused, and so
-/// is anything but a regular file.
-#[napi(js_name = "containedRead")]
-pub fn contained_read(folder: u32, parts: Vec<String>) -> Result<Option<String>> {
+/// walks, and which file it is, or nothing when it, or a folder on the way, isn't there. A link on the way, or at the
+/// file, is refused, and so is anything but a regular file.
+#[napi(js_name = "containedRead", ts_return_type = "Promise<ContainedText | null>")]
+pub fn contained_read(folder: u32, parts: Vec<String>) -> AsyncTask<OffThread<Option<ContainedText>>> {
+    OffThread::task(move || read_now(folder, &parts))
+}
+
+/// [`contained_read`], on the thread it runs on.
+fn read_now(folder: u32, parts: &[String]) -> Result<Option<ContainedText>> {
     let (root, path) = bound(folder)?;
-    let Some((walk, file, target)) = walk_existing(&root, &path, &parts, NOT_READ)? else { return Ok(None) };
+    let Some((walk, file, target)) = walk_existing(&root, &path, parts, NOT_READ)? else { return Ok(None) };
     match names::kind_at(walk.last(), file) {
         Err(error) => return Err(failure(&target, error)),
         Ok(None) => return Ok(None),
@@ -698,12 +746,14 @@ pub fn contained_read(folder: u32, parts: Vec<String>) -> Result<Option<String>>
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(walk.refusal_saying(file, &target, error, NOT_READ)),
     };
-    if !opened.metadata().map_err(|error| failure(&target, error))?.is_file() {
+    let opened_as = opened.metadata().map_err(|error| failure(&target, error))?;
+    if !opened_as.is_file() {
         return Err(Error::from_reason(format!("{} isn't a file, so {NOT_READ}.", target.display())));
     }
     let mut bytes = Vec::new();
     opened.read_to_end(&mut bytes).map_err(|error| failure(&target, error))?;
-    String::from_utf8(bytes).map(Some).map_err(|_| Error::from_reason(format!("{} isn't UTF-8 text.", target.display())))
+    let text = String::from_utf8(bytes).map_err(|_| Error::from_reason(format!("{} isn't UTF-8 text.", target.display())))?;
+    Ok(Some(ContainedText { text, file: format!("{}:{}", opened_as.dev(), opened_as.ino()) }))
 }
 
 /// The identity of bound folder `folder`, its device and file number as `device:number`, read from its handle: the
@@ -728,10 +778,15 @@ pub struct ContainedEntry {
 /// folder itself, is refused. Each entry's kind is read without following it, so a link in the folder is `link`. A name
 /// that isn't valid Unicode, or that the one-name rule refuses under the rules of the system this runs on (on Windows,
 /// one ending in a dot or a space), is left out, so every name listed can be removed by that name.
-#[napi(js_name = "containedList")]
-pub fn contained_list(folder: u32, parts: Vec<String>) -> Result<Option<Vec<ContainedEntry>>> {
+#[napi(js_name = "containedList", ts_return_type = "Promise<Array<ContainedEntry> | null>")]
+pub fn contained_list(folder: u32, parts: Vec<String>) -> AsyncTask<OffThread<Option<Vec<ContainedEntry>>>> {
+    OffThread::task(move || list_now(folder, &parts))
+}
+
+/// [`contained_list`], on the thread it runs on.
+fn list_now(folder: u32, parts: &[String]) -> Result<Option<Vec<ContainedEntry>>> {
     let (root, path) = bound(folder)?;
-    let Some((walk, name, target)) = walk_existing(&root, &path, &parts, NOT_READ)? else { return Ok(None) };
+    let Some((walk, name, target)) = walk_existing(&root, &path, parts, NOT_READ)? else { return Ok(None) };
     let listed = match names::open_folder(walk.last(), name, false) {
         Ok(listed) => listed,
         Err(error) => {
@@ -761,21 +816,46 @@ pub fn contained_list(folder: u32, parts: Vec<String>) -> Result<Option<Vec<Cont
 /// itself, never what it leads to; or a folder with everything in it, each link inside removed as itself. False when it,
 /// or a folder on the way, isn't there. A link on the way is refused and nothing is removed; there is no fallback to a
 /// path.
-#[napi(js_name = "containedRemove")]
-pub fn contained_remove(folder: u32, parts: Vec<String>) -> Result<bool> {
+#[napi(js_name = "containedRemove", ts_return_type = "Promise<boolean>")]
+pub fn contained_remove(folder: u32, parts: Vec<String>) -> AsyncTask<OffThread<bool>> {
+    OffThread::task(move || remove_now(folder, &parts))
+}
+
+/// [`contained_remove`], on the thread it runs on.
+fn remove_now(folder: u32, parts: &[String]) -> Result<bool> {
     let (root, path) = bound(folder)?;
-    let Some((walk, name, target)) = walk_existing(&root, &path, &parts, NOT_REMOVED)? else { return Ok(false) };
+    let Some((walk, name, target)) = walk_existing(&root, &path, parts, NOT_REMOVED)? else { return Ok(false) };
     names::remove(walk.last(), name).map_err(|error| failure(&target, error))
 }
 
+/// A folder [`contained_open`] bound: the number the writes below it name it by, and the folder it checked it is, as
+/// `device:number`, the one it was given.
+#[napi(object)]
+pub struct ContainedBound {
+    pub folder: u32,
+    pub checked: String,
+}
+
 /// Binds the folder at `from`, following a link the person made to it, if any, this once, and returns the number the
-/// writes below it name it by.
-#[napi(js_name = "containedOpen")]
-pub fn contained_open(from: String) -> Result<u32> {
+/// writes below it name it by, with the folder it checked. `found` is the folder found there, as `device:number`: the
+/// folder opened must be it.
+#[napi(js_name = "containedOpen", ts_return_type = "Promise<ContainedBound>")]
+pub fn contained_open(from: String, found: String) -> AsyncTask<OffThread<ContainedBound>> {
+    OffThread::task(move || open_now(from, found))
+}
+
+/// [`contained_open`], on the thread it runs on. The folder opened must be `found`, the folder found at `from` as
+/// `device:number` (as [`contained_identity`] gives it), or it is let go and the binding refused: a folder put at the
+/// path since it was found is never bound.
+fn open_now(from: String, found: String) -> Result<ContainedBound> {
     let root = Dir::open_ambient_dir(&from, ambient_authority()).map_err(|error| failure(Path::new(&from), error))?;
+    let opened = root.dir_metadata().map_err(|error| failure(Path::new(&from), error))?;
+    if format!("{}:{}", opened.dev(), opened.ino()) != found {
+        return Err(Error::from_reason(format!("{from} changed between finding it and binding it, so nothing was read or written below it.")));
+    }
     let folder = NEXT.fetch_add(1, Ordering::Relaxed);
     BOUND.lock().unwrap_or_else(PoisonError::into_inner).insert(folder, Bound { root, path: PathBuf::from(from) });
-    Ok(folder)
+    Ok(ContainedBound { folder, checked: found })
 }
 
 /// Lets bound folder `folder` go; a write below it after this fails.
@@ -787,10 +867,15 @@ pub fn contained_close(folder: u32) {
 /// Creates the file `parts` names below bound folder `folder`, with every missing folder on the way, and writes `text`
 /// to it, unless something is already there under its name, even a link: false then. A folder on the way that is a link
 /// is refused.
-#[napi(js_name = "containedWriteNew")]
-pub fn contained_write_new(folder: u32, parts: Vec<String>, text: String) -> Result<bool> {
+#[napi(js_name = "containedWriteNew", ts_return_type = "Promise<boolean>")]
+pub fn contained_write_new(folder: u32, parts: Vec<String>, text: String) -> AsyncTask<OffThread<bool>> {
+    OffThread::task(move || write_new_now(folder, &parts, &text))
+}
+
+/// [`contained_write_new`], on the thread it runs on.
+fn write_new_now(folder: u32, parts: &[String], text: &str) -> Result<bool> {
     let (root, path) = bound(folder)?;
-    let (walk, file, target) = walk_to(&root, &path, &parts, true)?;
+    let (walk, file, target) = walk_to(&root, &path, parts, true)?;
     let mut created = match names::open_file(walk.last(), file, Access::CreateNew) {
         Ok(created) => created,
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(false),
@@ -920,11 +1005,17 @@ fn create_beside<T>(
 /// after it was checked is replaced, and a process that can do that could remove the file anyway. On Windows the file
 /// checked is held open until the move is done, and a move that replaced another file fails, saying so, with the new
 /// file in place; one whose checked file was removed, rather than moved away, isn't seen.
-#[napi(js_name = "containedReplace")]
-pub fn contained_replace(folder: u32, parts: Vec<String>, bytes: Buffer) -> Result<()> {
+#[napi(js_name = "containedReplace", ts_return_type = "Promise<void>")]
+pub fn contained_replace(folder: u32, parts: Vec<String>, bytes: Buffer) -> AsyncTask<OffThread<()>> {
+    let bytes = bytes.to_vec();
+    OffThread::task(move || replace_now(folder, &parts, &bytes))
+}
+
+/// [`contained_replace`], on the thread it runs on.
+fn replace_now(folder: u32, parts: &[String], bytes: &[u8]) -> Result<()> {
     let (root, path) = bound(folder)?;
-    let (walk, file, target) = walk_to(&root, &path, &parts, true)?;
-    staged::replace(walk.last(), file, &target, &bytes)
+    let (walk, file, target) = walk_to(&root, &path, parts, true)?;
+    staged::replace(walk.last(), file, &target, bytes)
 }
 
 /// Why a replace refuses what it found at the name: a link, or anything but a regular file.
@@ -1402,7 +1493,7 @@ mod staged {
         *replaced = None;
         // SAFETY: as above, with the older structure's flag in place of the flags.
         let status = unsafe {
-            (*info).Anonymous = FILE_RENAME_INFORMATION_0 { ReplaceIfExists: replace };
+            (*info).Anonymous = FILE_RENAME_INFORMATION_0 { ReplaceIfExists: u8::from(replace) };
             NtSetInformationFile(handle, &mut status_block, info.cast(), total as u32, FileRenameInformation)
         };
         if status < 0 {

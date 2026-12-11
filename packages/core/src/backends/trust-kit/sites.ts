@@ -4,10 +4,12 @@
  * above it (and, in C#, the attribute lines among them), and every TRUSTED comment sits on one. Where several sites
  * share one block of comments, as two attributes of one member do, the block holds one TRUSTED comment for each.
  * Nothing here parses a language: it reads which characters are comments, literals and code, enough to find comment
- * blocks and to keep a comment or a string from faking or hiding one. It imports only Node's own modules, since the
- * committed trust gate carries it.
+ * blocks and to keep a comment or a string from faking or hiding one. A C source is read as every C dialect gcc and
+ * clang lex alike (c-comments.ts). It imports only Node's own modules and pdd-kit modules that do, since the committed
+ * trust gate carries it.
  */
 import { shownPath } from "../../workflows/lib/repository-paths.ts";
+import { blankedText, maskC } from "./c-comments.ts";
 import { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } from "./site-rules.ts";
 
 export type Language = "typescript" | "c" | "csharp";
@@ -16,37 +18,43 @@ export type Language = "typescript" | "c" | "csharp";
 export type LineComment = { line: number; text: string };
 
 /**
- * A source file as the gates read it: its lines, the same lines with comments and the contents of string and character
- * literals blanked (C's preprocessor lines blanked too), with only the comments blanked, its line comments, the lines
- * that hold only attributes, and whether each line (`inBlock[k]` for line k + 1) is one a block of comments holds: a
- * comment-only line or an attribute line.
+ * A source file as the gates read it: its lines, the line end each is written with (`ends[k]` after line k + 1, the
+ * last line's empty), the same lines with comments and the contents of string and character literals blanked (C's
+ * preprocessor lines blanked too), with only the comments blanked, its line comments, the lines that hold only
+ * attributes, and whether each line (`inBlock[k]` for line k + 1) is one a block of comments holds: a comment-only line
+ * or an attribute line.
  */
-export type SourceText = { path: string; language: Language; lines: string[]; code: string[]; uncommented: string[]; comments: LineComment[]; attributeOnly: Set<number>; inBlock: boolean[] };
+export type SourceText = { path: string; language: Language; lines: string[]; ends: string[]; code: string[]; uncommented: string[]; comments: LineComment[]; attributeOnly: Set<number>; inBlock: boolean[] };
 
-/** A C or C# character literal: one character or escape sequence between quotes. */
+/** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
+export const writtenText = (source: SourceText) => source.lines.map((line, index) => line + source.ends[index]!).join("");
+
+/** Whether `char` ends a line in `language` once the text is read with \r\n and \r as \n: TypeScript ends one at U+2028 and U+2029 too. */
+const isLineBreak = (char: string | undefined, language: Language) => char === "\n" || (language === "typescript" && (char === "\u2028" || char === "\u2029"));
+
+/** A C# character literal: one character or escape sequence between quotes. */
 const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
 
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
 export function maskSource(text: string, language: Language): { code: string; uncommented: string; comments: LineComment[] } {
-  const out = text.split("");
-  const plain = text.split("");
+  if (language === "c") return maskC(text);
+  // A byte a character marks what each masked text blanks, 1 the code and 2 the uncommented text, and the texts are
+  // built from runs of it at the end, as the C reading builds them: no array element or string is held a character.
+  const blanks = new Uint8Array(text.length);
   const comments: LineComment[] = [];
   const blank = (from: number, to: number, comment = false) => {
-    for (let index = from; index < to; index++) {
-      if (out[index] !== "\n") out[index] = " ";
-      if (comment && plain[index] !== "\n") plain[index] = " ";
-    }
+    for (let index = from; index < to; index++) if (!isLineBreak(text[index], language)) blanks[index]! |= comment ? 3 : 1;
   };
   let line = 1;
   const count = (from: number, to: number) => {
-    for (let index = from; index < to; index++) if (text[index] === "\n") line++;
+    for (let index = from; index < to; index++) if (isLineBreak(text[index], language)) line++;
   };
   let at = 0;
   let lineStart = true;
   while (at < text.length) {
     const char = text[at]!;
     const next = text[at + 1];
-    if (char === "\n") {
+    if (isLineBreak(char, language)) {
       line++;
       at++;
       lineStart = true;
@@ -57,15 +65,15 @@ export function maskSource(text: string, language: Language): { code: string; un
     lineStart = false;
     let end: number;
     if (char === "/" && next === "/") {
-      end = text.indexOf("\n", at);
-      if (end < 0) end = text.length;
+      end = at;
+      while (end < text.length && !isLineBreak(text[end], language)) end++;
       comments.push({ line, text: text.slice(at, end) });
       blank(at, end, true);
     } else if (char === "/" && next === "*") {
       const close = text.indexOf("*/", at + 2);
       end = close < 0 ? text.length : close + 2;
       blank(at, end, true);
-    } else if (language !== "typescript" && startOfLine && char === "#") {
+    } else if (language === "csharp" && startOfLine && char === "#") {
       // A preprocessor line, with its backslash continuations: none of it is code the gates read.
       end = at;
       while (end < text.length && !(text[end] === "\n" && text[end - 1] !== "\\" && !(text[end - 1] === "\r" && text[end - 2] === "\\"))) end++;
@@ -86,8 +94,7 @@ export function maskSource(text: string, language: Language): { code: string; un
       end = quotedEnd(text, at, char);
       blank(at + 1, end - 1);
     } else if (char === "'" && charLiteral.test(text.slice(at, at + 16))) {
-      // In C and C#, a quote opens a literal only when one closes it a character or an escape later: in the Pulse text
-      // of an annotation, `x'` and `'a` are names.
+      // In C#, a quote opens a literal only when one closes it a character or an escape later.
       end = at + charLiteral.exec(text.slice(at, at + 16))![0].length;
       blank(at + 1, end - 1);
     } else {
@@ -98,7 +105,7 @@ export function maskSource(text: string, language: Language): { code: string; un
     if (text[end - 1] === "\n") lineStart = true;
     at = end;
   }
-  return { code: out.join(""), uncommented: plain.join(""), comments };
+  return { code: blankedText(text, blanks, 1), uncommented: blankedText(text, blanks, 2), comments };
 }
 
 /** The 1-based lines of C# `code` on which every character of code belongs to an attribute list, `[...]` opening a line. */
@@ -155,13 +162,27 @@ function attributeOnlyLines(code: string): Set<number> {
 }
 
 export function readSourceText(path: string, text: string, language: Language): SourceText {
-  const normalized = text.replace(/\r\n/g, "\n");
-  const { code, uncommented, comments } = maskSource(normalized, language);
-  const lines = normalized.split("\n");
-  const codeLines = code.split("\n");
+  // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
+  // C# also ends one at U+0085, U+2028 and U+2029, inside a string or a comment alike, so they become line feeds too.
+  // TypeScript ends a line and a line comment at U+2028 and U+2029 but keeps them in a string, so the masking reads
+  // them, keeps them in both masked texts, and the lines split at them.
+  const normalize = (written: string) => written.replace(language === "csharp" ? /\r\n?|[\u0085\u2028\u2029]/g : /\r\n?/g, "\n");
+  const normalized = normalize(text);
+  const lineBreak = language === "typescript" ? /[\n\u2028\u2029]/ : "\n";
+  // C is masked as written, since clang reads \n\r after a backslash as one newline; the masks keep every \r and \n
+  // where the text has it, so they split into the same lines.
+  const masked = language === "c" ? maskSource(text, language) : maskSource(normalized, language);
+  const code = language === "c" ? normalize(masked.code) : masked.code;
+  const uncommented = language === "c" ? normalize(masked.uncommented) : masked.uncommented;
+  const comments = language === "c" ? masked.comments.map(comment => ({ line: comment.line, text: normalize(comment.text) })) : masked.comments;
+  // The lines as written, each with its own line end kept beside it, so a copy of the file is the file byte for byte.
+  const parts = text.split(language === "typescript" ? /(\r\n|\r|\n|\u2028|\u2029)/ : language === "csharp" ? /(\r\n|\r|\n|\u0085|\u2028|\u2029)/ : /(\r\n|\r|\n)/);
+  const lines = parts.filter((_, index) => index % 2 === 0);
+  const ends = [...parts.filter((_, index) => index % 2 === 1), ""];
+  const codeLines = code.split(lineBreak);
   const attributeOnly = language === "csharp" ? attributeOnlyLines(code) : new Set<number>();
   const inBlock = lines.map((line, index) => commentOnlyLine(codeLines[index] ?? "", line) || attributeOnly.has(index + 1));
-  return { path, language, lines, code: codeLines, uncommented: uncommented.split("\n"), comments, attributeOnly, inBlock };
+  return { path, language, lines, ends, code: codeLines, uncommented: uncommented.split(lineBreak), comments, attributeOnly, inBlock };
 }
 
 export const isTrusted = (comment: LineComment) => isTrustedText(comment.text);
@@ -246,6 +267,3 @@ export function matchTrusted(sites: readonly Site[], sources: readonly SourceTex
   }
   return { lines, problems };
 }
-
-/** The gate's last line, which the prove command and CI read: `trust account: justified` only when nothing failed. */
-export const verdict = (problems: number) => problems ? `trust account: ${problems} problem(s): read the lines above` : "trust account: justified";

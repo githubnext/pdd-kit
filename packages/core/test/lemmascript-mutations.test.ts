@@ -13,10 +13,9 @@ import { lemmascript } from "../src/backends/lemmascript/index.ts";
 import { lscPin, lscTsMorph, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { changeProblems } from "../src/backends/lemmascript/mutations.ts";
 import { mutationProblems } from "../src/backends/lemmascript/mutations.mjs";
-import { toolsHome } from "../src/backends/install.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { Unit } from "../src/backends/types.ts";
-import { temporary } from "./support/hermetic.ts";
+import { pinnedTools, temporary } from "./support/hermetic.ts";
 import { clampDefinition, clampReport, fakeLscPackage, fakeTools, inProject, lemmascriptProject } from "./support/lemmascript-project.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -246,6 +245,82 @@ test("a fresh literal may change straight through its own name, in a statement o
         "40 walked while-walked out walked by out@40",
         "7 escaped after-share out after out@6",
     ]);
+});
+
+test("a fresh name bound again to a new array or object, or kept as it is, shares nothing, so an accumulator emptied every few turns may still change; bound again to anything else, it shares what it held", () => {
+    // Parts joined onto what came before every two turns, then emptied: in an if, or as a choice between [] and itself.
+    assert.deepEqual(problems([
+        "export function chunked(xs: string[]): string {",
+        "  let done = \"\";",
+        "  let parts: string[] = [];",
+        "  for (const x of xs) {",
+        "    parts.push(x);",
+        "    if (parts.length === 2) {",
+        "      done = done + parts.join(\"\");",
+        "      parts = [];",
+        "    }",
+        "  }",
+        "  return done + parts.join(\"\");",
+        "}",
+        "export function chosen(xs: string[]): string {",
+        "  let done = \"\";",
+        "  let parts: string[] = [];",
+        "  let seen = new Map<string, number>();",
+        "  for (const x of xs) {",
+        "    parts.push(x);",
+        "    seen.set(x, 1);",
+        "    const full = parts.length === 2;",
+        "    done = full ? done + parts.join(\"\") : done;",
+        "    parts = full ? [] : (parts);",
+        "    seen = full ? new Map<string, number>() : seen;",
+        "  }",
+        "  return done + parts.join(\"\") + seen.size;",
+        "}",
+    ]), []);
+    // Bound again to a parameter, or another fresh name bound to it: two names for one array, and the change reaches both.
+    assert.deepEqual(problems([
+        "export function rebound(xs: string[], other: string[]): number {",
+        "  let parts: string[] = [];",
+        "  for (const x of xs) {",
+        "    parts.push(x);",
+        "    parts = xs.length > 2 ? [] : other;",
+        "  }",
+        "  return parts.length;",
+        "}",
+        "export function aliased(xs: string[]): number {",
+        "  let parts: string[] = [];",
+        "  let saved: string[] = [];",
+        "  for (const x of xs) {",
+        "    parts = [];",
+        "    saved = parts;",
+        "    parts.push(x);",
+        "  }",
+        "  return saved.length;",
+        "}",
+        "export function held(xs: string[]): number {",
+        "  let parts: unknown[] = [];",
+        "  for (const x of xs) {",
+        "    parts = [parts];",
+        "    parts.push(x);",
+        "  }",
+        "  return parts.length;",
+        "}",
+    ]), ["15 aliased after-share parts after parts@14", "23 held after-share parts after parts@22", "4 rebound after-share parts after parts@5"]);
+    // An assignment used as a value hands what it binds on: the alias and the name are one array in Node.
+    assert.deepEqual(problems([
+        "export function inValue(p: boolean): number {",
+        "  let out: number[] = [];",
+        "  const alias = (out = []);",
+        "  out.push(1);",
+        "  let other: number[] = [];",
+        "  const kept = (other = p ? [] : other);",
+        "  other.push(1);",
+        "  let last: number[] = [];",
+        "  const chained = last = [];",
+        "  last.push(1);",
+        "  return alias.length + kept.length + chained.length;",
+        "}",
+    ]), ["10 inValue after-share last after last@9", "4 inValue after-share out after out@3", "7 inValue after-share other after other@6"]);
 });
 
 test("a call is admitted only to a function the unit declares, an //@ extern, Math.*, Array.isArray, String.fromCharCode, or a string, number, array, map or set method, and a standard-library call is handed only functions written in place or declared in the unit", () => {
@@ -602,12 +677,12 @@ test("this checkout's ts-morph devDependency is exactly the version the pinned l
     assert.equal(installed.version, lscTsMorph);
     let pinned: string | undefined;
     try {
-        const { morph } = lscPackage(lscPin.version, join(toolsHome(), "lemmascript", lscPin.version));
+        const { morph } = lscPackage(lscPin.version, join(pinnedTools, "lemmascript", lscPin.version));
         pinned = (JSON.parse(readFileSync(join(morph, "..", "..", "package.json"), "utf8")) as { version: string }).version;
     } catch {
         pinned = undefined;
     }
-    if (pinned !== undefined) assert.equal(pinned, lscTsMorph, `the pinned lsc ${lscPin.version} in ${toolsHome()} carries ts-morph ${pinned}`);
+    if (pinned !== undefined) assert.equal(pinned, lscTsMorph, `the pinned lsc ${lscPin.version} in ${pinnedTools} carries ts-morph ${pinned}`);
 });
 
 test("supports() refuses a unit that changes what a parameter holds, naming the line, and the report prints it", { skip: process.platform === "win32" ? "the fake lsc and lake are shell scripts" : needsNativeAddon }, async () => {

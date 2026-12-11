@@ -8,9 +8,8 @@ import { realpathSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join } from "node:path";
 
-import { toolsHome } from "../../src/backends/install.ts";
 import type { Run } from "../../src/backends/lemmascript/trust.ts";
-import { temporary } from "./hermetic.ts";
+import { pinnedTools, temporary } from "./hermetic.ts";
 import { fakeLscPackage } from "./lemmascript-project.ts";
 import { programFile } from "./stand-in.ts";
 
@@ -24,7 +23,7 @@ let fakeLsc: string | undefined;
  * TypeScript compiler it carries.
  */
 export async function fakeLscTools(): Promise<string> {
-  const installed = toolsHome();
+  const installed = pinnedTools;
   const tools = temporary("pdd-kit-gate-tools-");
   process.env.PDD_KIT_TOOLS_HOME = tools;
   fakeLsc = await fakeLscPackage(tools, "process.exit(1);");
@@ -45,7 +44,7 @@ export const pinnedLake = () => join(process.env.ELAN_HOME!, "toolchains", "lean
  * error outside the blocks or in another file, an import that doesn't resolve, another exit code, or a proof file Lean
  * can't read command by command.
  */
-export type FakeRefute = { blocks?: Record<string, "refuted" | "proves" | "unreached" | "misplaced">; gen?: { code: number | null; stderr: string }; build?: "types" | "def"; stray?: boolean; elsewhere?: boolean; exit?: number | null; extraGenerated?: string; control?: "sorry" | "unprinted"; brokenImport?: boolean; unreadable?: boolean };
+export type FakeRefute = { blocks?: Record<string, "refuted" | "proves" | "unreached" | "misplaced">; gen?: { code: number | null; stderr: string }; build?: "types" | "def"; stray?: boolean; elsewhere?: boolean; exit?: number | null; extraGenerated?: string; control?: "sorry" | "unprinted"; brokenImport?: boolean; unreadable?: boolean; junk?: string };
 
 /** What the fake lsc gen and lake lean were given, by path, as it was when they read it. */
 export const fakeRead = new Map<string, string>();
@@ -150,6 +149,8 @@ export async function fakeCommands(kind: string, file: string, required: string,
     parts = [];
   }
   out.push(JSON.stringify({ commands: out.length - 1 }));
+  // A line the reading doesn't hold, after the header: the reader can't read it.
+  if (refute.junk !== undefined) out.splice(1, 0, refute.junk);
   return { code: 0, stdout: out.join("\n"), stderr: "" };
 }
 

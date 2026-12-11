@@ -1,7 +1,9 @@
 import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { devNull } from "node:os";
+import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, sep } from "node:path";
 import { test } from "node:test";
 
@@ -9,7 +11,7 @@ import { palSource } from "../src/backends/pulse-c/sources.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { checkPlan, planCheckMessage, planFails } from "../src/plans/plan-check.ts";
 import { planTestProblems } from "../src/plans/plan-tests.ts";
-import { pinsCommit, planShapeMessage, planShapeProblems, shapeProblemKinds, type ShapeProblem } from "../src/plans/plan-shape.ts";
+import { planShapeMessage, planShapeProblems, planTests, shapeProblemKinds, type ShapeProblem } from "../src/plans/plan-shape.ts";
 import { withToolSource } from "./support/tool-source.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import { repoRoot } from "./support/repo.ts";
@@ -566,12 +568,6 @@ test("a formal group with a description, another opening, or a trusted entrypoin
 // A code host opens a repository-relative link at the repository's default branch for every document in the room
 // (`apps/web/src/room-workspace.tsx`: `ref: repository.defaultBranch`), so a plan's lines drift as soon as it moves on.
 test("a link to code names the commit its lines come from, in a heading, a formal group and a trusted piece", { skip: needsNativeAddon }, async () => {
-  assert.equal(pinsCommit(`${at("src/loans.rs")}#L1-L2`), true);
-  assert.equal(pinsCommit("https://github.com/example/loans/blob/6b4e8c6/src/loans.rs#L1"), true, "a short commit names one too");
-  assert.equal(pinsCommit("https://github.com/example/loans/blob/main/src/loans.rs#L1"), false);
-  assert.equal(pinsCommit("src/loans.rs#L1-L2"), false);
-  assert.equal(pinsCommit("https://plans.example.com/documents/team/repo/another-plan"), true, "another document is no link to code");
-  assert.equal(pinsCommit("#glossary"), true);
   const relative = plan().replace(`→ [\`renew_loan\`](${at("src/loans.rs")}#L12-L40)`, "→ [`renew_loan`](src/loans.rs#L12-L40)");
   assert.deepEqual(await problems(relative), [{ at: atEntry, problem: "link-ref", found: "src/loans.rs#L12-L40" }]);
   const branch = plan({ spec: spec(formalSpec().replace(`${at("spec/loans.rs")}`, "https://github.com/example/loans/blob/main/spec/loans.rs")) });
@@ -949,6 +945,20 @@ test("each @test scenario names its test with one tag beside @test and its statu
   ]);
   assert.deepEqual(await problems(plan({ unit: parts.unit.replace("@integration @planned", "@integration @planned @renewal_email_once") })), [],
     "an empirical test's name is its own business");
+});
+
+test("a tests file the repository commits as a link to a file outside it isn't read, so the tests it declares count for nothing", { skip: needsNativeAddon || (process.platform === "win32" && "a link to a file needs the right to make one") }, async t => {
+  const dir = await loanRepository();
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const outside = join(temporary("plan-tests-outside-"), "loans.rs");
+  await writeFile(outside, await readFile(join(dir, "tests", "loans.rs"), "utf8"));
+  await rm(join(dir, "tests", "loans.rs"));
+  await symlink(outside, join(dir, "tests", "loans.rs"));
+  const git = (...args: string[]) => execFileSync("git", ["-C", dir, ...args], { stdio: "ignore", env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: devNull } });
+  git("init", "-q");
+  git("add", "-A");
+  const { problems: found } = await planTestProblems(plan(), { repo: dir, planDir: dir });
+  assert.deepEqual(found.filter(problem => problem.problem === "test-unknown").map(problem => problem.found).sort(), ["spot_overdue_refused", "spot_renew_on_day_3"]);
 });
 
 test("in the repository, a scenario names a test some file declares, and every test of the unit's tests files has a scenario", { skip: needsNativeAddon }, async () => {
@@ -1681,4 +1691,20 @@ test("each Summary, Description and diagram problem's message says its own fix",
   assert.match(message({ at: atEntry, problem: "entrypoint-description", found: "Renews a loan. It moves.", expected: "sentence" }), /write the entrypoint's Description as one sentence that ends with a period; it reads "Renews a loan\. It moves\."/);
   assert.match(message({ at: titles.unit, problem: "diagram", entrypoints: [atEntry] }), /open the invariant's fold, under the entrypoint `POST \/loans\/\{id\}\/renew` → `renew_loan`, with its diagram: any diagram or picture that shows the invariant best, with its "\*\*Caption:\*\*" line right under it, before "\*\*Formal spec\*\*", "\*\*Formal model\*\*" and "\*\*Tests\*\*"; a test's storyboard doesn't count/);
   assert.match(message({ at: "Summary", problem: "summary-description", found: "Renews a loan.", expected: "The loan page asks to renew a loan.", entrypoints: [atEntry] }), /end the Summary's entry for `POST \/loans\/\{id\}\/renew` → `renew_loan` with its Description, word for word: "The loan page asks to renew a loan\."; the entry reads "Renews a loan\."/);
+});
+
+test("planTests reads a long line with no link, a long link target, and a long, deeply indented scenario title, with no recursion that runs out of stack", () => {
+  const long = "a".repeat(100000);
+  const markdown = plan({
+    model: fold(titles.model, sketch("Workers w-1 and w-2 both take renewal r-1, and it is applied once."), `${formalModel}\n\nTest data: ${long}\n\n[data](${long}.ts)`, "**Tests**", [
+      "```gherkin",
+      "@test @checked @AppliedOnce",
+      `${" ".repeat(100000)}Scenario: ${long}`,
+      "  Given renewal r-1 is queued",
+      "```",
+    ].join("\n")),
+  });
+  const { scenarios, links } = planTests(markdown);
+  assert.ok(scenarios.some(scenario => scenario.title === long && scenario.names.includes("AppliedOnce")));
+  assert.ok(links.includes(`${long}.ts`));
 });

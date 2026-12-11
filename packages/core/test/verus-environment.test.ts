@@ -1,10 +1,9 @@
-import { temporary } from "./support/hermetic.ts";
+import { personal, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { homedir } from "node:os";
 import { delimiter, dirname, join, parse } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -14,8 +13,8 @@ import { runTool } from "../src/backends/tool-cli.ts";
 import { verus as verusBackend, verusCiProve, verusProve, verusRelease } from "../src/backends/verus/index.ts";
 import { verusArtifacts, verusBundle } from "../src/backends/verus/bundle.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
-import { findUnzipLines, unzipLine } from "../src/backends/verus/unzip.ts";
-import * as sharedUnzip from "../src/backends/unzip.ts";
+import { findUnzipLines, unzipLine } from "../src/backends/unzip-rules.ts";
+import { systemProgramLine } from "../src/backends/verus/system.ts";
 import { platformOf, type Artifact } from "../src/backends/install.ts";
 import { shArgv, systemEnv, writeStandIn } from "./support/stand-in.ts";
 import { shell } from "./support/shell.ts";
@@ -53,8 +52,11 @@ esac
 
 const otherCommit = "0123456789abcdef0123456789abcdef01234567";
 
-/** Rust's own homes, kept when a test moves HOME, so rustup and Cargo still find their toolchains and registry. */
-const rustHomes = { RUSTUP_HOME: process.env.RUSTUP_HOME || join(homedir(), ".rustup"), CARGO_HOME: process.env.CARGO_HOME || join(homedir(), ".cargo") };
+/**
+ * rustup's home, kept when a test moves HOME, so rustup still finds its toolchains; and Cargo's, the runner's CARGO_HOME
+ * when it names one, else one of this file's own, never the person's ~/.cargo, whose configuration would reach the tests.
+ */
+const rustHomes = { RUSTUP_HOME: personal.rustup, CARGO_HOME: process.env.CARGO_HOME || join(temporary("pdd-kit-cargo-home-"), ".cargo") };
 
 /** `body` with HOME and PATH set as given, and process.env restored after. On Windows, where os.homedir() reads USERPROFILE, HOME's folder is USERPROFILE's too. */
 async function withEnv<T>(env: Record<string, string | undefined>, body: () => Promise<T>): Promise<T> {
@@ -347,9 +349,8 @@ const slipZip = (token: string) => zip([
 ]);
 
 test("the documented Verus install unpacks its zip with the system's own unzip, else under Git for Windows with Windows' own tar.exe, else stops saying what to do; neither unpacks an entry outside the folder, and tar refuses one that climbs out", async () => {
-  assert.deepEqual([findUnzipLines, unzipLine("ZIP", "INTO")], [sharedUnzip.findUnzipLines, sharedUnzip.unzipLine("ZIP", "INTO")], "the Verus copy unpacks as the shared lines lean-kit's installs use");
   const lines = verusInstallLines(verusRelease);
-  const unpacking = [...findUnzipLines, unzipLine('"$zip"', '"$work/.verus"')];
+  const unpacking = [...findUnzipLines(), unzipLine('"$zip"', '"$work/.verus"')];
   const at = lines.indexOf(unpacking[0]!);
   assert.deepEqual(lines.slice(at, at + unpacking.length), unpacking, "the install unpacks with the shared lines");
   assert.ok(at > lines.findIndex(line => line.includes("not the $pinned pdd-kit pins")), "only after the SHA-256 check");
@@ -363,13 +364,13 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
     // The unpack line with each unpacker this machine has, named as the lines before it find it.
     const unpack = async (presets: { unzip_program: string; unzip_tar: string }, archive: string, work: string) => {
       mkdirSync(work);
-      return await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: unpacking.at(-1)!, ...presets, zip: archive, work } });
+      return await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: `${systemProgramLine}\n${unpacking.at(-1)!}`, ...presets, zip: archive, work } });
     };
     const found = async (script: string) => (await shell(script, { shell: "sh" })).stdout.trim();
     const unpackers: [string, { unzip_program: string; unzip_tar: string }][] = [];
-    const unzipProgram = await found("command -p -v unzip || :");
+    const unzipProgram = await found(`${systemProgramLine}; system_program unzip || :`);
     if (unzipProgram) unpackers.push(["unzip", { unzip_program: unzipProgram, unzip_tar: "" }]);
-    if (process.platform === "win32") unpackers.push(["Windows' tar", { unzip_program: "", unzip_tar: `${await found("command -p cygpath -u -S")}/tar.exe` }]);
+    if (process.platform === "win32") unpackers.push(["Windows' tar", { unzip_program: "", unzip_tar: `${await found(`${systemProgramLine}; system_run cygpath -u -S`)}/tar.exe` }]);
     assert.ok(unpackers.length > 0, "this machine has an unpacker to test");
     // The folders the zip with entries that climb out was unpacked into, where its entries may land.
     const slipped: string[] = [];
@@ -391,7 +392,7 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
     mkdirSync(shadowed);
     const mark = join(root, "function-ran");
     const system = (await found("printf '%s-%s' \"$(uname -s)\" \"$(uname -m)\"")) || "unknown";
-    const withFunction = await shell('unzip() { echo ran >> "$MARK"; }; eval "$FIND"; eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { FIND: findUnzipLines.join("\n"), UNPACK: unpacking.at(-1)!, MARK: mark, system, zip: good, work: shadowed } });
+    const withFunction = await shell('unzip() { echo ran >> "$MARK"; }; eval "$FIND"; eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { FIND: [systemProgramLine, ...findUnzipLines()].join("\n"), UNPACK: unpacking.at(-1)!, MARK: mark, system, zip: good, work: shadowed } });
     assert.ok(!existsSync(mark), "the function never ran");
     if (unzipProgram) {
       assert.equal(withFunction.code, 0, withFunction.stderr);
@@ -405,7 +406,7 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
     ] as const) {
       const work = join(root, `neither-${system}`);
       mkdirSync(work);
-      const neither = await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: unpacking.at(-1)!, unzip_program: "", unzip_tar: "", system, zip: good, work } });
+      const neither = await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: `${systemProgramLine}\n${unpacking.at(-1)!}`, unzip_program: "", unzip_tar: "", system, zip: good, work } });
       assert.equal(neither.code, 1, neither.stderr);
       assert.equal(neither.stderr, says, system);
       assert.ok(!existsSync(join(work, ".verus")), `${system}: nothing unpacked`);

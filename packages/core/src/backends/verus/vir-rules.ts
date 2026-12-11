@@ -404,7 +404,7 @@ export function readVirForm(text: string, start: number): VirFormScan {
   //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> \result.depths[k] > 0)
   //@ ensures \result.problem === "" && \result.kinds.length > 0 ==> \result.depths[\result.kinds.length - 1] === 0
   //@ ensures \result.problem === "unclosed" ==> \result.next === text.length && \result.kinds.length > 0 && \result.depths[\result.kinds.length - 1] > 0
-  // The VIR reader refuses a form where it stops reading it: at a ) that closes no list, at a string's first character Verus writes escaped or at its missing end, and at an atom's first character no atom holds.
+  // The VIR reader refuses a form where it stops reading: at a ) closing no list, at a string's first character Verus writes escaped or at its missing end, and at an atom's first character no atom holds.
   //@ ensures \result.problem === "unbalanced" ==> \result.kinds.length === 0 && start <= \result.at && \result.at < text.length && text.slice(\result.at, \result.at + 1) === ")" && forall(p: nat, start <= p && p < \result.at ==> isVirBlank(text.slice(p, p + 1)))
   //@ ensures \result.problem === "string-char" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && \result.bad === stringStop(text, \result.at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
   //@ ensures \result.problem === "string-end" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && stringStop(text, \result.at + 1, false) === text.length
@@ -589,20 +589,20 @@ export function readVirSegment(segment: string): VirSegmentRead {
   const mark = markOf(segment);
   if (mark === "t%" && segment.length > 2) return segmentRead("name", true, "", segment.slice(2, segment.length), false);
   if (mark === "tdis%" || mark === "vdis%") {
-    const run = digitRun(segment, 5);
-    const end = run.at;
+    const disRun = digitRun(segment, 5);
+    const end = disRun.at;
     if (end > 5 && segment.slice(5, 6) !== "0" && segment.slice(end, end + 1) === "%" && end + 1 < segment.length) {
       return segmentRead("name", mark === "tdis%", segment.slice(5, end), segment.slice(end + 1, segment.length), false);
     }
     return segmentRead("bad", false, "", segment, false);
   }
   if (mark === "ctor%" && segment.slice(5, 6) !== "0") {
-    const run = digitRun(segment, 5);
-    if (run.at === segment.length) return segmentRead("unnamed", false, "", segment, false);
+    const ctorRun = digitRun(segment, 5);
+    if (ctorRun.at === segment.length) return segmentRead("unnamed", false, "", segment, false);
   }
   if (isNumberedMark(mark) && segment.length > mark.length) {
-    const run = digitRun(segment, mark.length);
-    if (run.at === segment.length) return segmentRead("unnamed", false, "", segment, mark === "foreign_mod%");
+    const numberRun = digitRun(segment, mark.length);
+    if (numberRun.at === segment.length) return segmentRead("unnamed", false, "", segment, mark === "foreign_mod%");
   }
   if (segment === "" || mark !== "") return segmentRead("bad", false, "", segment, false);
   return segmentRead("name", false, "", segment, false);

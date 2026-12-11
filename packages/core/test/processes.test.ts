@@ -1,19 +1,22 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
+
+import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { spawnRun } from "../src/backends/lemmascript/trust.ts";
 import { runCommand } from "../src/backends/pulse-c/build.ts";
 import { shProgram } from "../src/backends/sh.ts";
 import { spawnCommand } from "../src/backends/verus/account.ts";
+import { isValidPositivePid } from "../src/process-group.ts";
 import { processFailure, runProcess } from "../src/workflows/lib/processes.ts";
 import { eventually } from "./support/eventually.ts";
-import { temporary } from "./support/hermetic.ts";
-import { writeStandIn } from "./support/stand-in.ts";
+import { temporary, withVariables } from "./support/hermetic.ts";
+import { programFile, writeStandIn } from "./support/stand-in.ts";
 
 // A check or a proof has no wall-clock limit, so the backend tools that run one give runProcess no timeout.
 test("a command run with no timeout runs until it ends, and an abort still stops it", async () => {
@@ -45,6 +48,146 @@ test("an abort once a command has exited, while its output is still read, signal
     stop.abort(new Error("stopped by the test"));
     await assert.rejects(running, /stopped by the test/);
     assert.deepEqual(signalled, []);
+});
+
+/** A Node script that starts a Node which waits, `options` its spawn options, writes that Node's pid to `pidFile`, and then `then`. */
+const startsANode = (pidFile: string, options: string, then: string) => [
+    "const { spawn } = require('node:child_process');",
+    "const { writeFileSync } = require('node:fs');",
+    `const started = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], ${options});`,
+    `writeFileSync(${JSON.stringify(pidFile)}, String(started.pid));`,
+    then,
+].join("\n");
+
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+// A timeout ends what the command started too. On Windows, where no process group can be signalled, a Verus check's
+// sh, cargo and rustc went on running after its timeout ended sh alone, holding the mutant's folder open.
+test("a timeout ends the processes the command started, and theirs, on every system", async t => {
+    const dir = temporary("pdd-kit-timeout-tree-");
+    const pidFile = join(dir, "grandchild.pid");
+    const script = [
+        "const { spawn } = require('node:child_process');",
+        "const { writeFileSync } = require('node:fs');",
+        "const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });",
+        `writeFileSync(${JSON.stringify(pidFile)}, String(grandchild.pid));`,
+        "setInterval(() => {}, 1000);",
+    ].join("\n");
+    // The started Node's pid while it may still run, for the cleanup of a run that left it: never once it is seen gone,
+    // when its pid may be another process's.
+    let running: number[] = [];
+    t.after(() => { for (const pid of running) if (isValidPositivePid(pid)) try { process.kill(pid); } catch {} });
+    const ended = await runProcess([process.execPath, "-e", script], { cwd: dir, timeoutMs: 3_000, signal: t.signal });
+    assert.equal(ended.timed_out, true);
+    const grandchild = Number(await readFile(pidFile, "utf8"));
+    assert.ok(isValidPositivePid(grandchild), `the started Node wrote its pid: ${grandchild}`);
+    running = [grandchild];
+    await eventually(() => !alive(grandchild), { signal: t.signal });
+    running = [];
+});
+
+// A process the command starts detached, which leaves the command's process group on POSIX as a daemon does, is still
+// in the command's job on Windows, so the timeout ends it too.
+test("on Windows, a timeout ends a process the command started detached, since the command's job holds it", { skip: process.platform === "win32" ? false : "on POSIX a detached process leaves the command's process group, as a daemon does" }, async t => {
+    const dir = temporary("pdd-kit-timeout-detached-");
+    const pidFile = join(dir, "detached.pid");
+    let running: number[] = [];
+    t.after(() => { for (const pid of running) if (isValidPositivePid(pid)) try { process.kill(pid); } catch {} });
+    const ended = await runProcess([process.execPath, "-e", startsANode(pidFile, "{ detached: true, stdio: 'ignore' }", "setInterval(() => {}, 1000);")], { cwd: dir, timeoutMs: 3_000, signal: t.signal });
+    assert.equal(ended.timed_out, true);
+    assert.equal(ended.left_running, undefined, "the job ended everything it held");
+    const detached = Number(await readFile(pidFile, "utf8"));
+    assert.ok(isValidPositivePid(detached), `the started Node wrote its pid: ${detached}`);
+    running = [detached];
+    assert.equal(alive(detached), false, "the call settles once the job holds no process");
+    running = [];
+});
+
+// Node.js runs a command before pdd-kit can put it in the command's job, in a job of Node.js's own that lets go of what
+// the command starts: a process the command started in that moment was in no job of the command's, so a timeout left it
+// running, holding the command's folder (a mutant's tree-1 stayed busy). The job takes what the command started before
+// it held it too. The test opens that moment wide: the command's job is made only once its script is running.
+test("on Windows, the command's job takes what the command started before the job held it, so ending the job ends it too", { skip: process.platform === "win32" ? false : "a command's process group holds it from its start on POSIX" }, async t => {
+    const dir = temporary("pdd-kit-job-early-");
+    const bin = join(dir, "bin");
+    mkdirSync(bin);
+    const pidFile = join(dir, "script.pid");
+    const at = pidFile.split("\\").join("/");
+    // The stand-in's launcher starts Git's sh at once; the script it runs writes its own Windows process id, then waits.
+    writeStandIn(join(bin, "early"), `#!/bin/sh\ncat /proc/$$/winpid > '${at}.tmp' && mv '${at}.tmp' '${at}'\nsleep 60\n`);
+    const child = spawn(join(bin, programFile("early")), [], { cwd: dir, stdio: "ignore", windowsHide: true });
+    let running: number[] = [];
+    t.after(() => { for (const pid of running) if (isValidPositivePid(pid)) try { process.kill(pid); } catch {} });
+    running = [child.pid!];
+    await eventually(() => existsSync(pidFile), { signal: t.signal });
+    const script = Number(readFileSync(pidFile, "utf8").trim());
+    assert.ok(isValidPositivePid(script), `the script wrote its process id: ${script}`);
+    running = [child.pid!, script];
+    const native = await loadNativeBinding();
+    const job = native.processJobStart(child.pid!);
+    try {
+        assert.ok(native.processJobActive(job) >= 2, "the job holds the command and the script it started before the job did");
+        native.processJobEnd(job);
+        await eventually(() => native.processJobActive(job) === 0, { signal: t.signal });
+        assert.equal(alive(script), false, "the script ended with the job");
+        running = [];
+    } finally {
+        native.processJobClose(job, false);
+    }
+});
+
+// What a command that ends by itself started runs on, on every system: only a timeout or an abort ends it. The command
+// starts it detached, since a Node on Windows puts the processes it starts otherwise in a job of its own, which ends
+// them with it.
+test("a command that ends by itself leaves what it started running, as a process group does on POSIX", async t => {
+    const dir = temporary("pdd-kit-ended-by-itself-");
+    const pidFile = join(dir, "started.pid");
+    let running: number[] = [];
+    t.after(() => { for (const pid of running) if (isValidPositivePid(pid)) try { process.kill(pid); } catch {} });
+    const ended = await runProcess([process.execPath, "-e", startsANode(pidFile, "{ detached: true, stdio: 'ignore' }", "process.exit(0);")], { cwd: dir, timeoutMs: 30_000, signal: t.signal });
+    assert.equal(ended.exit_code, 0, ended.stderr);
+    const started = Number(await readFile(pidFile, "utf8"));
+    assert.ok(isValidPositivePid(started), `the started Node wrote its pid: ${started}`);
+    running = [started];
+    assert.equal(alive(started), true, "the Node it started still runs");
+    process.kill(started);
+    await eventually(() => !alive(started), { signal: t.signal });
+    running = [];
+});
+
+// What a command leaves running when it ends by itself may still use its folder: a caller that reuses the folder is
+// told. The started Node stays in the command's process group on POSIX and, started detached, in its job on Windows,
+// where a Node ends the processes it starts otherwise with it.
+test("a command that ends by itself while its process group or job still holds what it started tells onLeftRunning, though its result is its own; one that leaves nothing tells it nothing", async t => {
+    const dir = temporary("pdd-kit-outlived-");
+    const pidFile = join(dir, "started.pid");
+    let running: number[] = [];
+    t.after(() => { for (const pid of running) if (isValidPositivePid(pid)) try { process.kill(pid); } catch {} });
+    const told: string[] = [];
+    const options = process.platform === "win32" ? "{ detached: true, stdio: 'ignore' }" : "{ stdio: 'ignore' }";
+    const ended = await runProcess([process.execPath, "-e", startsANode(pidFile, options, "process.exit(0);")], { cwd: dir, timeoutMs: 30_000, signal: t.signal, onLeftRunning: why => told.push(why) });
+    const started = Number(await readFile(pidFile, "utf8"));
+    assert.ok(isValidPositivePid(started), `the started Node wrote its pid: ${started}`);
+    running = [started];
+    assert.deepEqual([ended.exit_code, ended.timed_out, ended.left_running, told.length], [0, false, undefined, 1], told.join("\n"));
+    process.kill(started);
+    await eventually(() => !alive(started), { signal: t.signal });
+    running = [];
+    const quiet: string[] = [];
+    const alone = await runProcess([process.execPath, "-e", "process.exit(0)"], { cwd: dir, timeoutMs: 30_000, signal: t.signal, onLeftRunning: why => quiet.push(why) });
+    assert.deepEqual([alone.exit_code, quiet], [0, []]);
+});
+
+// A command's output is read only for a short grace once it has exited: what a process it started, holding its stdout
+// open, prints after that is missing, and the result says so.
+test("a command that exits while a process it started holds its stdout open exits 0 with that stream marked still open, stdout or stderr; one that closes them doesn't", { skip: process.platform === "win32" ? "process groups are POSIX's" : false }, async () => {
+    const held = await runProcess(["sh", "-c", "(sleep 5) & echo first"], { cwd: process.cwd(), signal: AbortSignal.timeout(30_000) });
+    assert.deepEqual({ exit: held.exit_code, out: held.stdout, open: held.stdout_open }, { exit: 0, out: "first\n", open: true });
+    const closed = await runProcess(["sh", "-c", "echo first"], { cwd: process.cwd(), signal: AbortSignal.timeout(30_000) });
+    assert.deepEqual({ exit: closed.exit_code, out: closed.stdout, open: closed.stdout_open, errOpen: closed.stderr_open }, { exit: 0, out: "first\n", open: undefined, errOpen: undefined });
+    // A process that holds stderr alone open leaves stderr marked, and stdout not.
+    const stderrHeld = await runProcess(["sh", "-c", "echo first; exec >&-; (sleep 5) & exit 0"], { cwd: process.cwd(), signal: AbortSignal.timeout(30_000) });
+    assert.deepEqual({ exit: stderrHeld.exit_code, out: stderrHeld.stdout, open: stderrHeld.stdout_open, errOpen: stderrHeld.stderr_open }, { exit: 0, out: "first\n", open: undefined, errOpen: true });
 });
 
 test("a command held at its start runs only once its gate opens, with its input after the gate's line; a gate that fails kills it before it runs anything", { skip: shProgram() === undefined ? "there is no sh" : false }, async () => {
@@ -150,14 +293,10 @@ test("on Windows, a shell started by its path with no PATH folder that names its
 // Node on Windows hands a child the parent's own PATH when the child's environment has none, relative entries and all.
 test("on Windows, a program started with no PATH of its own gets only folders that name their drive or share, never pdd-kit's relative ones", { skip: process.platform === "win32" ? false : "Node hands a child the parent's PATH on Windows only" }, async () => {
     const pathName = Object.keys(process.env).find(name => name.toUpperCase() === "PATH") ?? "Path";
-    const kept = process.env[pathName];
-    process.env[pathName] = `tools;.;${kept ?? ""}`;
-    try {
-        const ran = await runProcess([process.execPath, "-e", "process.stdout.write(process.env.PATH ?? process.env.Path ?? '')"], { cwd: tmpdir(), env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }, signal: AbortSignal.timeout(60_000) });
+    await withVariables({ [pathName]: `tools;.;${process.env.PATH ?? ""}` }, async () => {
+        const ran = await runProcess([process.execPath, "-e", "process.stdout.write(process.env.PATH ?? process.env.Path ?? '')"], { cwd: temporary("pdd-kit-windows-path-"), env: { SystemRoot: process.env.SystemRoot ?? "C:\\Windows" }, signal: AbortSignal.timeout(60_000) });
         const entries = ran.stdout.split(";").filter(Boolean);
         assert.ok(entries.length > 0, ran.stderr);
         for (const entry of entries) assert.match(entry, /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/, `the child's PATH ${ran.stdout}`);
-    } finally {
-        process.env[pathName] = kept;
-    }
+    });
 });

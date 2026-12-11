@@ -4,7 +4,6 @@ import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { chmod, cp, link, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -24,13 +23,14 @@ import { fakeVerus } from "./support/fake-verus.ts";
 import { shArgv } from "./support/stand-in.ts";
 import { describeResults, jsonObjects } from "../src/backends/verus/tools.ts";
 import { accountRunner, accountTarget, accountTargetProblem, buildConfigProblems, buildEnvironment, configEntries, cutShort, judgeRefute, logDrift, missingVerus, refuteRuns, refuteTargets, spawnCommand, trustAccount, verusBundleName, type RunCommand } from "../src/backends/verus/account.ts";
-import { readVerusRun } from "../src/readers/verus-run.ts";
-import { compareTrust, describeTrustItems, trustItems, trustMatches, type TrustItem } from "../src/backends/verus/trust.ts";
+import { readPrinterStops, readVerusDocuments, readVerusRun } from "../src/readers/verus-run.ts";
+import { compareTrust, describeTrustItems, trustItems, type TrustItem } from "../src/backends/verus/trust.ts";
+import { TrustLedger } from "../src/trust/ledger.ts";
 import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/ascii.ts";
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
-import { temporary } from "./support/hermetic.ts";
+import { personal, temporary, withVariables } from "./support/hermetic.ts";
 import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
@@ -118,8 +118,9 @@ test("a refuted test's run in a target whose crate's name another target the run
         ["--lib --profile test", false], ["--bin counter --profile test", true], ["--bin tool --profile test", false],
         ["--test spots", false], ["--test tool", true],
     ]);
-    const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["bin"] }, crate: "counter", workspace: "/x", shared: true };
-    const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: "/x/src/main.rs" }];
+    // The workspace as the system names "/x", since a run's places are read from it: on Windows, on the current drive.
+    const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["bin"] }, crate: "counter", workspace: resolve("/x"), shared: true };
+    const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: resolve("/x", "src", "main.rs") }];
     const read = readVerusRun(verusRunOutput({ crate: "counter", target: { name: "counter", kind: ["bin"] }, errors: [{ file: "src/main.rs", line: 3 }] }));
     assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, { ...at, shared: false }, items).verdict, "rejected");
     assert.match(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).why, /also builds another target of the package whose crate is counter/);
@@ -138,17 +139,63 @@ test("a refuted test with a run whose output the runner cut short isn't refuted,
     const ran = await refuteRuns(workspace, entry, items, run, workspace);
     assert.equal(ran.outcome, "unattributed", ran.problems.join("\n"));
     assert.deepEqual(ran.lines, []);
-    assert.match(ran.problems.join("\n"), /^INCOMPLETE --lib --profile test run of t: its output was more than the runner keeps, so it wasn't read whole$/m);
+    assert.match(ran.problems.join("\n"), /^INCOMPLETE --lib --profile test run of t: the runner cut its output short, so it wasn't read whole$/m);
     assert.match(ran.problems.join("\n"), /^NOT REFUTED t: Verus rejects it inside the test, but the output of its --lib --profile test run couldn't be read whole/m);
+});
+
+// A plain run's standard output holds Verus's documents and plain lines alone: a cargo record there, of any reason, isn't
+// what the reader knows it to hold.
+test("a plain Verus run's output read for its documents leaves each cargo record in it unread, a build-finished one too", () => {
+    assert.deepEqual(readVerusDocuments('{"reason":"build-finished","success":true}\nverification results:: 1 verified, 0 errors\n'), { records: [], unread: ['a cargo record of reason "build-finished"'] });
+});
+
+// The pinned Verus's VIR printer stops on an atom it can't print with its sise serializer's panic: the panic's line at
+// sise 0.8.0's serializer.rs:146:9, then `invalid atom "<atom>"`, as a run on `pub fn café()` prints it.
+test("the atoms Verus's VIR printer stopped on are read only from its serializer's panic, never from the words alone", () => {
+    const panic = "thread 'rustc' (3843340) panicked at /home/runner/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/sise-0.8.0/src/serializer.rs:146:9:";
+    assert.deepEqual(readPrinterStops(["   Compiling probe v0.1.0", panic, 'invalid atom "probe::café"', "note: run with `RUST_BACKTRACE=1`", ""].join("\n")), ["probe::café"]);
+    assert.deepEqual(readPrinterStops(['error: invalid atom "probe::café"', 'invalid atom "probe::café"'].join("\n")), []);
+    assert.deepEqual(readPrinterStops([panic.replace("serializer.rs:146:9", "parser.rs:147:9"), 'invalid atom "probe::café"'].join("\n")), []);
+});
+
+// A refuted test is compiled only in the targets whose crate holds its file, so a run elsewhere only finds it absent: each
+// test runs first where its own root file is, and only goes on to the other targets when that run doesn't reject it.
+test("a refuted test runs first in the target whose root file holds it, and in each other target in turn when that run doesn't reject it", async () => {
+    const workspace = resolve("/x");
+    const file = (path: string) => resolve(workspace, path);
+    const entry = { id: packageId("counter"), name: "counter", targets: [
+        { kind: ["lib"], name: "counter", src_path: file("src/lib.rs") },
+        { kind: ["test"], name: "alpha", src_path: file("tests/alpha.rs") },
+        { kind: ["test"], name: "beta", src_path: file("tests/beta.rs") },
+    ] };
+    const place = (name: string, path: string) => ({ name, fn: name, start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: file(path) });
+    // in_beta is rejected where it is, in beta. only_in_alpha sits in beta.rs but only alpha, which includes it, rejects it.
+    const items = [place("in_beta", "tests/beta.rs"), place("only_in_alpha", "tests/beta.rs")];
+    const rejects: Record<string, string> = { in_beta: "beta", only_in_alpha: "alpha" };
+    const calls: string[] = [];
+    const run: RunCommand = async argv => {
+        if (argv[1] === "clean") return { exit_code: 0, stdout: "", stderr: "", timed_out: false };
+        const name = /pdd_refute="(\w+)"/.exec(argv.join(" "))![1]!;
+        const target = argv.includes("--lib") ? "counter" : argv[argv.indexOf("--test") + 1]!;
+        calls.push(`${name} ${target}`);
+        const kind = target === "counter" ? ["lib"] : ["test"];
+        return rejects[name] === target
+            ? { exit_code: 1, stdout: verusRunOutput({ crate: target, package: "counter", target: { name: target, kind }, errors: [{ file: "tests/beta.rs", line: 3 }] }), stderr: "", timed_out: false }
+            : { exit_code: 1, stdout: verusRunOutput({ crate: target, package: "counter", target: { name: target, kind }, errors: [{ file: "src/lib.rs", line: 9 }] }), stderr: "", timed_out: false };
+    };
+    const ran = await refuteRuns(workspace, entry, items, run, workspace);
+    assert.deepEqual(calls, ["in_beta beta", "only_in_alpha beta", "only_in_alpha counter", "only_in_alpha alpha"]);
+    assert.equal(ran.outcome, "refuted", ran.problems.join("\n"));
+    assert.deepEqual(ran.lines, ["refuted    in_beta  (Verus rejects it, as it must)", "refuted    only_in_alpha  (Verus rejects it, as it must)"]);
 });
 
 // The runner keeps only so much of a run's output; what it cut short may have held anything, so it is no evidence.
 test("a refuted test's run whose output the runner cut short judges nothing, whatever the part kept holds", () => {
-    const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["lib"] }, crate: "counter", workspace: "/x" };
-    const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: "/x/src/lib.rs" }];
+    const at = { packageId: packageId("counter"), target: { name: "counter", kind: ["lib"] }, crate: "counter", workspace: resolve("/x") };
+    const items = [{ name: "rejects", fn: "earlier", start: { line: 1, column: 1 }, end: { line: 5, column: 1 }, file: resolve("/x", "src", "lib.rs") }];
     const read = readVerusRun(verusRunOutput({ crate: "counter", errors: [{ file: "src/lib.rs", line: 3 }] }));
     assert.equal(judgeRefute({ read, truncated: false, exitCode: 1, functions: undefined }, at, items).verdict, "rejected");
-    assert.deepEqual(judgeRefute({ read, truncated: true, exitCode: 1, functions: undefined }, at, items), { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" });
+    assert.deepEqual(judgeRefute({ read, truncated: true, exitCode: 1, functions: undefined }, at, items), { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" });
 });
 
 // A refuted test is compiled out (#[cfg(pdd_refute = "<name>")]), so the plain check never proves it: a contract weakened
@@ -496,7 +543,7 @@ test("real Verus: a file that opens with inner doc comments or inner attributes 
 test("setup installs the pinned Verus and the Rust channel it names, which nothing in the crate pins, and is ready when every crate set up for Verus verifies", () => {
     assert.deepEqual(verus.setup.pins.map(pin => [pin.tool, pin.version]), [["verus", "0.2026.11.29.f823b28"], ["vstd", "f823b28ad5034dfc7cd88674241558cf543682e0"], ["rust", "1.100.0"]]);
     assert.deepEqual(verus.setup.install.map(command => command.argv[0]), ["sh", "sh", "sh"]);
-    assert.match(verus.setup.install[1]!.argv[2]!, /^r="\$\(command -v rustup \|\| echo "\$\{CARGO_HOME:-\$HOME\/\.cargo\}\/bin\/rustup"\)" && "\$r" toolchain install 1\.100\.0 && "\$r" component add rust-src --toolchain 1\.100\.0 && \{ "\$r" default >\/dev\/null 2>&1 \|\| "\$r" default 1\.100\.0; \}$/, "installed with its rust-src, by the rustup on PATH or the one setup's bootstrap just installed, and made the default only where there is none, so the crate's own build keeps its toolchain");
+    assert.match(verus.setup.install[1]!.argv[2]!, /^r="\$\(command -v rustup \|\| echo "\$\{CARGO_HOME:-\$HOME\/\.cargo\}\/bin\/rustup"\)" && "\$r" toolchain install 1\.100\.0 && "\$r" component add rust-src --toolchain 1\.100\.0 && \{ "\$r" default >\/dev\/null 2>&1 \|\| "\$r" default 1\.100\.0; \} \|\| exit 1$/m, "installed with its rust-src, by the rustup on PATH or the one setup's bootstrap just installed, and made the default only where there is none, so the crate's own build keeps its toolchain");
     assert.equal(verus.setup.install[1]!.cwd, undefined, "and no rust-toolchain.toml is written anywhere");
     assert.match(verus.setup.install[2]!.argv[2]!, new RegExp(`^case "\\$system" in \\*\\) bundle=${verusBundleName()} pinned=${(verusRelease.sha256 as Record<string, string>)[platformOf()]} ;;`, "m"), "setup installs the bundle of Node's own platform, the one the ready check looks for, where CI's step reads uname");
     assert.match(verusBundle.argv[2]!, /"\$\{VERUS_RELEASES_URL:-https:\/\/github\.com\/verus-lang\/verus\/releases\/download\}\/release\/\$version\/verus-\$version-\$bundle\.zip"/, "the bundle of the machine it runs on");
@@ -505,7 +552,7 @@ test("setup installs the pinned Verus and the Rust channel it names, which nothi
     assert.match(verusBundle.argv[2]!, new RegExp(`^case "\\$system" in .*Linux-x86_64\\) bundle=x86-linux pinned=${verusRelease.sha256["linux-x64"]} ;;`, "m"));
     const ready = verus.setup.ready;
     assert.equal(ready.cwd, undefined, "from the project root, wherever its crates are");
-    assert.match(ready.argv[2]!, /for manifest in \$\("\$git" ls-files 'Cargo\.toml' '\*\/Cargo\.toml' 2>\/dev\/null\); do\n {2}command -p grep -q '\^\\\[package\\\.metadata\\\.verus\\\]' "\$manifest" \|\| continue\n {2}found=1\ndone/, "every crate set up for Verus counts, and none runs");
+    assert.match(ready.argv[2]!, /for manifest in \$\("\$git" ls-files 'Cargo\.toml' '\*\/Cargo\.toml' 2>\/dev\/null\); do\n {2}system_run grep -q '\^\\\[package\\\.metadata\\\.verus\\\]' "\$manifest" \|\| continue\n {2}found=1\ndone/, "every crate set up for Verus counts, and none runs");
     assert.match(ready.argv[2]!, /no crate sets \[package\.metadata\.verus\] yet: run pdd-kit tool verus scaffold --crate <dir>/);
 });
 
@@ -880,7 +927,7 @@ test("a --no-cheating run counts only when it ran to its end: exit 0, or the com
     assert.match(cutShort(result(101, refusal, true))!, /stopped at its deadline/);
     assert.match(cutShort(result(101, refusal))!, /without the compiler's count/, "deferred diagnostics may not have been printed");
     assert.match(cutShort(result(101, refusal + closing(2)))!, /without the compiler's count/);
-    assert.match(cutShort({ ...result(101, refusal + closing(1)), stderr_truncated: true })!, /more than the runner keeps/, "a count read from part of the output says nothing");
+    assert.match(cutShort({ ...result(101, refusal + closing(1)), stderr_truncated: true })!, /the runner cut its output short/, "a count read from part of the output says nothing");
     assert.match(cutShort({ ...result(null), error: "spawn cargo ENOENT" })!, /couldn't be run: spawn cargo ENOENT/);
 });
 
@@ -913,20 +960,18 @@ test("Verus's impl names place each impl at its own line, the impls of two const
 test("a crate of the earlier layout has its account compared with its trusted.txt only exactly: an unlisted external_body, a listed piece Verus doesn't trust, or any assume differs, and code Verus ignores needs no line", () => {
     const item = (id: string, path: string, assumption = false, ignored = false): TrustItem => ({ id, path: path as VirPathText, file: "src/io.rs", line: 3, assumption, ignored, detail: "" });
     const io = item("external_body", "app::io::read_input");
-    assert.deepEqual(compareTrust([io, item("external", "app::router", false, true)], "# stated in the plan's Trusted Computing Base subsection in round 2\nexternal_body   app::io::read_input\n\n", "trusted.txt").at(-1), trustMatches("trusted.txt"));
+    assert.deepEqual(compareTrust([io, item("external", "app::router", false, true)], "# stated in the plan's Trusted Computing Base subsection in round 2\nexternal_body   app::io::read_input\n\n", "trusted.txt").differences, []);
     const extra = compareTrust([io, item("external_body", "app::io::write_output")], "external_body app::io::read_input\n", "trusted.txt");
-    assert.match(extra.join("\n"), /NOT LISTED external_body app::io::write_output/);
-    assert.equal(extra.at(-1), "trust account: DIFFERS from trusted.txt");
-    assert.match(compareTrust([], "external_body app::io::read_input\n", "trusted.txt").join("\n"), /LISTED BUT NOT FOUND external_body app::io::read_input[\s\S]*DIFFERS/);
+    assert.match(extra.differences.join("\n"), /NOT LISTED external_body app::io::write_output/);
+    assert.match(compareTrust([], "external_body app::io::read_input\n", "trusted.txt").differences.join("\n"), /LISTED BUT NOT FOUND external_body app::io::read_input/);
     const assumed = compareTrust([io, item("assume", "app::io::read_input", true)], "external_body app::io::read_input\nassume app::io::read_input\n", "trusted.txt");
-    assert.match(assumed.join("\n"), /NOT LISTED assume app::io::read_input .* an assumption is never a trusted piece/);
-    assert.equal(assumed.at(-1), "trust account: DIFFERS from trusted.txt", "listing an assume never trusts it");
-    assert.equal(compareTrust([item("external_body", "app::t%io::read_input")], "external_body app::io::read_input\n", "trusted.txt").at(-1), trustMatches("trusted.txt"), "a path of the log is listed by its Rust name");
+    assert.match(assumed.differences.join("\n"), /^NOT LISTED assume app::io::read_input .* an assumption is never a trusted piece$/m, "listing an assume never trusts it");
+    assert.deepEqual(compareTrust([item("external_body", "app::t%io::read_input")], "external_body app::io::read_input\n", "trusted.txt").differences, [], "a path of the log is listed by its Rust name");
     // Two items Verus keeps apart that Rust names alike, mod m's f and fn m's f, are two pieces: the list names each.
     const twins = [item("external_body", "app::t%m::f"), item("external_body", "app::m::f")];
-    assert.equal(compareTrust(twins, "external_body app::m::f\nexternal_body app::m::f\n", "trusted.txt").at(-1), trustMatches("trusted.txt"));
-    assert.match(compareTrust(twins, "external_body app::m::f\n", "trusted.txt").join("\n"), /^NOT LISTED external_body app::m::f {2}src\/io\.rs:3 {2}\(the list names it 1 time\(s\), and Verus keeps 2 item\(s\) of this name apart: name it once for each\)$/m);
-    assert.match(compareTrust([io], "external_body app::io::read_input\nexternal_body app::io::read_input\n", "trusted.txt").join("\n"), /^LISTED BUT NOT FOUND external_body app::io::read_input {2}\(the list names it 2 time\(s\), more than the 1 item\(s\) of this name Verus has\)$/m);
+    assert.deepEqual(compareTrust(twins, "external_body app::m::f\nexternal_body app::m::f\n", "trusted.txt").differences, []);
+    assert.match(compareTrust(twins, "external_body app::m::f\n", "trusted.txt").differences.join("\n"), /^NOT LISTED external_body app::m::f {2}src\/io\.rs:3 {2}\(the list names it 1 time\(s\), and Verus keeps 2 item\(s\) of this name apart: name it once for each\)$/m);
+    assert.match(compareTrust([io], "external_body app::io::read_input\nexternal_body app::io::read_input\n", "trusted.txt").differences.join("\n"), /^LISTED BUT NOT FOUND external_body app::io::read_input {2}\(the list names it 2 time\(s\), more than the 1 item\(s\) of this name Verus has\)$/m);
 });
 
 test("the account lists every assumption the proofs rest on, wherever it is written: the project's own spec of a standard-library type or function, an external_body outside the spec module, and none of vstd's", async () => {
@@ -939,7 +984,7 @@ test("the account lists every assumption the proofs rest on, wherever it is writ
         ["external_type_specification", "core::t%net::t%ip_addr::t%IpAddr", "src/verus_specs.rs:7"],
     ], "the project wrote these specs of core's IpAddr, so they are its assumptions, however standard the type");
     const unlisted = compareTrust(items, "assume_specification core::net::ip_addr::impl&%2::is_ipv4\nexternal_body core::net::ip_addr::IpAddr\nexternal_type_specification core::net::ip_addr::IpAddr\n", "trusted.txt");
-    assert.match(unlisted.join("\n"), /NOT LISTED external_body corespec::handlers::clock {2}src\/handlers\.rs:25/, "an external_body in a handler's file, outside the spec module, still counts");
+    assert.match(unlisted.differences.join("\n"), /NOT LISTED external_body corespec::handlers::clock {2}src\/handlers\.rs:25/, "an external_body in a handler's file, outside the spec module, still counts");
 });
 
 test("the VIR reader knows each trait impl, so a method of one written outside verus! stays trust, and the rest of the code Verus ignores is apart", async () => {
@@ -1027,19 +1072,12 @@ test("a trusted folder with a program in it that leads into the project or the t
     const linked = await realpath(join(crate, "verus"));
     assert.ok(environment.problems.some(problem => problem.startsWith(`BUILD ENV PATH: verus is ${linked} (${join(bin, "verus")}), in a folder of the project or the temporary folder`)), environment.problems.join("\n"));
     const ran: string[] = [];
-    const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
-    Object.assign(process.env, env);
-    try {
+    await withVariables(env, async () => {
         const account = await trustAccount(crate, undefined, (argv, options) => { ran.push(argv.join(" ")); return spawnCommand(argv, options); }, verusRelease);
         assert.deepEqual(ran, [], "nothing ran");
         assert.match(account.lines[0]!, /^VERUS: the verus on PATH, \S+crate\/verus, is in a folder of the project or the temporary folder, where the account never runs a program, so no VIR log was read\. Take \S+cargo-home\/bin off PATH, and install Verus /);
-        assert.equal(account.lines.at(-1), "trust account: NOT JUSTIFIED (no VIR log was read)");
-    } finally {
-        for (const [key, value] of Object.entries(saved)) {
-            if (value === undefined) delete process.env[key];
-            else process.env[key] = value;
-        }
-    }
+        assert.match(account.lines.at(-1) ?? "", /^trust account: \d+ problem\(s\): read the lines above$/);
+    });
 });
 
 test("a folder of the project is one however a path names it, in another case where names compare without case or by its 8.3 short name on Windows: a CARGO_HOME there is refused, and no program in it is on the account's PATH", async t => {
@@ -1222,7 +1260,7 @@ test("the trust account refuses a build configuration that can make rustc compil
     // A CARGO_HOME elsewhere, as a cache, keeps cargo's default home's programs trusted.
     const home = join(dir, "home");
     await program(join(home, ".cargo", "bin"), "cargo");
-    const cached = await account("", { HOME: home, CARGO_HOME: join(dir, "cargo-cache"), RUSTUP_HOME: process.env.RUSTUP_HOME || join(homedir(), ".rustup"), PATH: [join(home, ".cargo", "bin"), "/usr/bin", "/bin"].join(delimiter) });
+    const cached = await account("", { HOME: home, CARGO_HOME: join(dir, "cargo-cache"), RUSTUP_HOME: personal.rustup, PATH: [join(home, ".cargo", "bin"), "/usr/bin", "/bin"].join(delimiter) });
     assert.deepEqual(cached.problems, []);
     assert.ok(cached.env.PATH!.split(delimiter).includes(join(home, ".cargo", "bin")));
 
@@ -1823,4 +1861,102 @@ test("the account builds in the target folder of the crate's workspace, as cargo
     assert.equal(resolve(metadataOf(join(workspace, "kernel")).target_directory!), join(workspace, "relative-target"), "where cargo itself puts it, run in the crate");
     delete process.env.CARGO_TARGET_DIR;
     assert.equal(placed(join(workspace, "kernel"), {}), join(workspace, "kernel", "target"), "with no workspace in cargo's report, the crate's own target");
+});
+
+test("the Verus account prints a source file whose name holds a control character quoted, with the control escaped, in each line that names it", () => {
+    const item = (file: string): TrustItem => ({ id: "external_body", path: "app::io::read_input" as VirPathText, file, line: 3, assumption: false, ignored: false, detail: "" });
+    const clearing = item("src/io\u001b[2J.rs");
+    assert.equal(describeTrustItems([clearing])[0]!.trimEnd(), "trusted    external_body  app::io::read_input  \"src/io\\u001b[2J.rs\":3");
+    const compared = compareTrust([clearing, { ...item("src/bell\u0007.rs"), path: "app::io::write_output" as VirPathText }], "external_body app::io::read_input\n", "trusted\u009b.txt");
+    assert.deepEqual(compared, {
+        header: "--- the trusted items compared with \"trusted\\u009b.txt\", the plan's trusted pieces",
+        differences: ["NOT LISTED external_body app::io::write_output  \"src/bell\\u0007.rs\":3"],
+    });
+    // The account's last line, compared with the list, names the list's file the same way, whether it holds or not.
+    const differs = new TrustLedger();
+    differs.source("src/io.rs");
+    differs.refusal(compared.differences[0]!);
+    assert.equal(differs.verdict("trusted\u009b.txt").lines.at(-1), "trust account: DIFFERS from \"trusted\\u009b.txt\"");
+    const matches = new TrustLedger();
+    matches.source("src/io.rs");
+    matches.nothingToCheck("src/io.rs");
+    assert.equal(matches.verdict("trusted\u009b.txt").lines.at(-1), "trust account: matches \"trusted\\u009b.txt\"");
+});
+
+test("an account that stops before it reads a VIR log prints the trust list it was given quoted, with the control in its name escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = temporary("pdd-kit-account-controls-");
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const crate = join(dir, "crate");
+    await mkdir(join(crate, "src"), { recursive: true });
+    await writeFile(join(crate, "Cargo.toml"), '[package]\nname = "probe"\nversion = "0.1.0"\n');
+    await writeFile(join(crate, "src", "lib.rs"), "");
+    // No verus anywhere the account looks: on PATH, in Cargo's home, or in pdd-kit's tools folder.
+    const saved = { PATH: process.env.PATH, CARGO_HOME: process.env.CARGO_HOME, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME };
+    Object.assign(process.env, { PATH: ["/usr/bin", "/bin"].join(delimiter), CARGO_HOME: join(dir, "cargo-home"), PDD_KIT_TOOLS_HOME: join(dir, "tools") });
+    try {
+        const account = await trustAccount(crate, join(crate, "trusted\u001b[2J.txt"), spawnCommand, verusRelease);
+        assert.equal(account.matches, false);
+        assert.match(account.lines.at(-1)!, /^trust account: DIFFERS from "[^"]*trusted\\u001b\[2J\.txt"$/);
+        assert.doesNotMatch(account.lines.join("\n"), /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+    } finally {
+        for (const [key, value] of Object.entries(saved)) {
+            if (value === undefined) Reflect.deleteProperty(process.env, key);
+            else Object.assign(process.env, { [key]: value });
+        }
+    }
+});
+
+test("an account that refuses the verus on PATH in a folder whose name holds a control character or a parenthesis says to take that folder off PATH, quoted with the control escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = temporary("pdd-kit-refused-verus-");
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    // A verus in the project, reached through a link on PATH from a folder whose name holds a bell and a closing parenthesis.
+    const crate = join(dir, "crate");
+    await mkdir(crate, { recursive: true });
+    await writeFile(join(crate, "verus"), "#!/bin/sh\n", { mode: 0o755 });
+    const bin = join(dir, "ring\u0007ing) bin");
+    await mkdir(bin);
+    await symlink(join(crate, "verus"), join(bin, "verus"));
+    const environment = buildEnvironment(crate, verusRelease.version, { PATH: [bin, "/usr/bin", "/bin"].join(delimiter), CARGO_HOME: join(dir, "cargo-home"), PDD_KIT_TOOLS_HOME: join(dir, "tools") }, "linux");
+    const refused = missingVerus(environment, verusRelease, "linux");
+    assert.ok(refused !== undefined);
+    assert.match(refused.why, /^the verus on PATH, \S*crate\/verus, is in a folder of the project or the temporary folder/);
+    assert.match(refused.fix, /^Take "\/\S*\/ring\\u0007ing\) bin" off PATH, and install Verus /);
+    assert.doesNotMatch(`${refused.why}\n${refused.fix}`, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+});
+
+test("the account's environment refusals print each path and each variable's value quoted, with a control in it escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async t => {
+    const dir = realpathSync(temporary("pdd-kit-env-controls-"));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const crate = join(dir, "crate");
+    // A verus in a folder of the project named with a bell, first on PATH, and variables whose values hold one.
+    const bin = join(crate, "ring\u0007ing");
+    await mkdir(bin, { recursive: true });
+    await writeFile(join(bin, "verus"), "#!/bin/sh\n", { mode: 0o755 });
+    await mkdir(join(crate, "cargo\u0007home"));
+    const environment = buildEnvironment(crate, verusRelease.version, {
+        PATH: [bin, "/usr/bin", "/bin"].join(delimiter),
+        PDD_KIT_TOOLS_HOME: join(dir, "tools"),
+        CARGO_HOME: join(crate, "cargo\u0007home"),
+        RUSTC: "/opt/ru\u001b[2Jstc",
+        VERUS_Z3_PATH: "/opt/z\u00073",
+    }, "linux");
+    const said = environment.problems.join("\n");
+    assert.match(said, /BUILD ENV PATH: verus is "[^"]*ring\\u0007ing\/verus", in a folder of the project or the temporary folder, .* take "[^"]*ring\\u0007ing" off PATH/);
+    assert.match(said, /BUILD ENV CARGO_HOME="[^"]*cargo\\u0007home" is a folder of the project/);
+    assert.match(said, /BUILD ENV RUSTC="\/opt\/ru\\u001b\[2Jstc": cargo runs it in place of rustc/);
+    assert.match(said, /BUILD ENV VERUS_Z3_PATH="\/opt\/z\\u00073" isn't the Z3 of the Verus on PATH/);
+    assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+});
+
+test("a build configuration the account refuses is named by its file quoted, with a control in the file's folder escaped", async () => {
+    // Cargo writes the file each key comes from after a #; a folder of the project can be named with a bell or an ESC.
+    const origin = "/work/ring\u0007ing/.cargo/config.toml";
+    const run: RunCommand = async argv => argv.includes("json")
+        ? { exit_code: 0, stdout: JSON.stringify({ build: { "rustc-wrapper": "/opt/wrap", rustflags: ["-C", "linker=/opt/ld"] } }), stderr: "", timed_out: false }
+        : { exit_code: 0, stdout: `build.rustc-wrapper = "/opt/wrap" # ${origin}\nbuild.rustflags = [\n    "-C", # /work/esc\u001b[2J/.cargo/config.toml\n    "linker=/opt/ld", # /work/esc\u001b[2J/.cargo/config.toml\n]\n`, stderr: "", timed_out: false };
+    const read = await buildConfigProblems("/work/ring\u0007ing", run, { untrusted: [], trusted: ["/usr/bin"] }, { PATH: "/usr/bin" });
+    const said = read.problems.join("\n");
+    assert.match(said, /BUILD CONFIG build\.rustc-wrapper \("\/work\/ring\\u0007ing\/\.cargo\/config\.toml"\) = "\/opt\/wrap"/, said);
+    assert.match(said, /BUILD CONFIG build\.rustflags \("\/work\/esc\\u001b\[2J\/\.cargo\/config\.toml"\)/, said);
+    assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 });

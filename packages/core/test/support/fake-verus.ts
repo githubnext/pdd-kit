@@ -1,8 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -10,21 +9,14 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { platformOf } from "../../src/backends/install.ts";
 import { verusBundleName } from "../../src/backends/verus/account.ts";
 import { verusRelease } from "../../src/backends/verus/release.ts";
+import { personal, setVariables, temporary } from "./hermetic.ts";
 import { systemFolders, writeStandIn } from "./stand-in.ts";
 import { zip } from "./zip.ts";
 
 const fake = fileURLToPath(new URL("../fixtures/verus-backend/fake-verus.mjs", import.meta.url));
 
 /** Sets `name` for the rest of the test, restored after it. */
-function setFor(t: TestContext, name: string, value: string | undefined) {
-  const saved = process.env[name];
-  if (value === undefined) delete process.env[name];
-  else process.env[name] = value;
-  t.after(() => {
-    if (saved === undefined) delete process.env[name];
-    else process.env[name] = saved;
-  });
-}
+const setFor = (t: TestContext, name: string, value: string | undefined) => setVariables(t, { [name]: value });
 
 /** Writes the fake `verus` (tests/fixtures/verus-backend/fake-verus.mjs) into `dir`, with a version.json beside it naming `commit`; the names of the files it wrote. */
 async function writeFake(dir: string, commit: string): Promise<string[]> {
@@ -53,7 +45,7 @@ export type FakeVerusOptions = {
  */
 export async function fakeVerus(t: TestContext, options: FakeVerusOptions = {}): Promise<{ log: string; tools: string; releases: string }> {
   // The temporary folder by its real name: a Windows 8.3 name's `~` is escaped in the releases' file: URL, which curl reads as is.
-  const root = await mkdtemp(join(realpathSync.native(tmpdir()), "pdd-kit-fake-verus-"));
+  const root = realpathSync.native(temporary("pdd-kit-fake-verus-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
   const tools = join(root, "tools");
@@ -86,9 +78,11 @@ export async function fakeVerus(t: TestContext, options: FakeVerusOptions = {}):
   setFor(t, "PATH", [bin, ...system].join(delimiter));
   setFor(t, "FAKE_VERUS_LOG", log);
   setFor(t, "PDD_KIT_TOOLS_HOME", tools);
-  // A home of its own, so a Verus unpacked in this machine's ~/.local/verus isn't found; Rust's own homes are kept.
-  setFor(t, "RUSTUP_HOME", process.env.RUSTUP_HOME || join(homedir(), ".rustup"));
-  setFor(t, "CARGO_HOME", process.env.CARGO_HOME || join(homedir(), ".cargo"));
+  // A home of its own, so a Verus unpacked in this machine's ~/.local/verus isn't found. rustup's home is kept, so its
+  // toolchains are found; Cargo's is the runner's CARGO_HOME when it names one, else one of the test's own, never the
+  // person's ~/.cargo, whose configuration would reach the test.
+  setFor(t, "RUSTUP_HOME", personal.rustup);
+  setFor(t, "CARGO_HOME", process.env.CARGO_HOME || join(root, "cargo-home"));
   setFor(t, "HOME", join(root, "home"));
   setFor(t, "VERUS_RELEASES_URL", pathToFileURL(releases).href);
   if (options.online) setFor(t, "ATOMIC_OFFLINE", undefined);

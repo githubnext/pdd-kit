@@ -31,11 +31,11 @@ import { writeStandIn } from "./support/stand-in.ts";
 // pulse-c's gate reads the build as $CC with $CPPFLAGS and $CFLAGS; here that is the system's cc with no flags.
 for (const name of ["CC", "CPPFLAGS", "CFLAGS"]) delete process.env[name];
 
-// Windows has no cc. There, a stand-in cc first on PATH runs the C compiler the machine has, gcc, as the trust-gate tests do.
+// Windows has no cc. There, a stand-in cc first on PATH runs clang, as the trust-gate tests' does.
 if (process.platform === "win32") {
   const bin = temporary("pdd-kit-spellings-cc-");
   process.on("exit", () => rmSync(bin, { recursive: true, force: true }));
-  writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec gcc \"$@\"\n");
+  writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec clang --target=x86_64-w64-mingw32 \"$@\"\n");
   process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
 }
 
@@ -164,6 +164,8 @@ const typescript = lscTypeScript({ PDD_KIT_TOOLS_HOME: installedTools });
 test("the LemmaScript trust account proves a function imported from a file it checks, however the project is named", { skip: typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${installedTools}, so TypeScript's compiler it carries isn't there` : false }, async t => {
   const { spellings } = await spelledProject(t, {
     "package.json": "{}\n",
+    // One project holds both files, as lsc must read them for the import's contract to be the one bump.ts proves.
+    "tsconfig.json": `${JSON.stringify({ compilerOptions: { strict: true, target: "ESNext", module: "ESNext", moduleResolution: "bundler" }, include: ["lib/**/*.ts"] })}\n`,
     "lakefile.lean": "",
     "lean-toolchain": "leanprover/lean4:v4.34.0\n",
     "lib/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
@@ -175,7 +177,7 @@ test("the LemmaScript trust account proves a function imported from a file it ch
     "lib/price.types.lean": "",
   });
   const answers = {
-    extract: { "price.ts": { functions: [fn("total")], externs: [extern("bump", ["\\result >= x"])] }, "bump.ts": { functions: [fn("bump")], externs: [] } },
+    extract: { "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", ["\\result >= x"]), params: [{ name: "x", tsType: "number", type: { kind: "int" } }] }] }, "bump.ts": { functions: [{ ...fn("bump"), ensures: ["\\result >= x"], params: [{ name: "x", tsType: "number", type: { kind: "int" } }], tsParams: [{ kind: "simple", binds: ["x"] }] }], externs: [] } },
     audit: { price: [...provedAudit("price", "total", ["propext", "bump_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })], bump: provedAudit("bump", "bump") },
   };
   const [created] = spellings;
@@ -211,8 +213,9 @@ test("mutate names a run's files and inputs, and the spec-quality gate judges it
     const out = join(scratch, `report-${runs++}.json`);
     const printed = await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, `work-${runs}`), "--out", out, "--root", spelling.root, "--seed", "s1", "--input", spelling.file("check.mjs"), "--input", spelling.file("lib/cases.json"), target(spelling)], signal);
     const report = JSON.parse(await readFile(out, "utf8")) as { files: unknown; inputs: unknown; root: string };
-    // What the run measured of the machine and the check's time differs from run to run, so it isn't compared.
-    const measured = /^(Check: |Ran \d+ at a time)/;
+    // What the run measured of the machine and the check's time differs from run to run, so it isn't compared: the time
+    // limit too, which without --timeout is ten times the unmutated check's time.
+    const measured = /^(Check: |Ran \d+ at a time|Time limit: )/;
     const verdict = printed.split(out).join("<report>").split("\n").filter(line => !measured.test(line)).join("\n");
     return { out, text: [verdict, JSON.stringify({ files: report.files, inputs: report.inputs, root: report.root })].join("\n") };
   };
