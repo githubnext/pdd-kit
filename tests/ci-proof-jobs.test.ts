@@ -124,3 +124,28 @@ test("each proof job in test.yml runs its backend's own CI steps, as knowledge p
     );
   }
 });
+
+test("the lemmascript clause check job reads every unit's //@ clauses with the pinned lsc, on every run, beside the proof jobs", async () => {
+  type Step = { name?: string; run?: string; if?: string; env?: Record<string, string>; "working-directory"?: string };
+  const workflow = load(await readFile(join(import.meta.dirname, "..", ".github", "workflows", "test.yml"), "utf8")) as { jobs: Record<string, { name?: string; if?: string; needs?: unknown; steps: Step[] }> };
+  const job = workflow.jobs["lemmascript-clauses"];
+  assert.ok(job, "test.yml has no lemmascript-clauses job");
+  assert.equal(job.name, "lemmascript clause check");
+  // It runs on every pull request, merge group and push, and waits on no other job.
+  assert.equal(job.if, undefined, "the clause check runs on every run");
+  assert.equal(job.needs, undefined, "the clause check needs nothing the proof jobs make");
+  const own = (name: string) => workflow.jobs.test!.steps.find(step => step.name === name);
+  const step = (name: string) => job.steps.find(each => each.name === name);
+  for (const name of [...Object.keys(ciOnly), "Install the pinned lemmascript npm package into pdd-kit's tools folder"]) {
+    assert.equal(step(name)?.run, own(name)?.run, `the clause check's "${name}" isn't the test job's command`);
+    assert.equal(step(name)?.if, own(name)?.if, `the clause check's "${name}" doesn't run when the test job's does`);
+  }
+  const check = job.steps.at(-1)!;
+  assert.equal(check.env?.PDD_KIT_REAL_LEMMASCRIPT, "1", "the clause test skips unless PDD_KIT_REAL_LEMMASCRIPT is 1");
+  const pattern = /--test-name-pattern="([^"]+)" packages\/core\/test\/lemmascript-faithful\.test\.ts$/.exec(check.run ?? "");
+  assert.ok(pattern, `the clause check's last step runs lemmascript-faithful.test.ts by a test name: ${check.run}`);
+  // The name it runs by is the clause test's, so renaming the test can't leave the job running nothing.
+  const tests = await readFile(join(import.meta.dirname, "..", "packages", "core", "test", "lemmascript-faithful.test.ts"), "utf8");
+  const titles = [...tests.matchAll(/^test\("([^"]+)"/gm)].map(match => match[1]!).filter(title => title.includes(pattern[1]!));
+  assert.deepEqual(titles, ["every LemmaScript unit's //@ clauses are inside the faithful subset, as the pinned lsc parses them, or wait on a listed rewrite"]);
+});
