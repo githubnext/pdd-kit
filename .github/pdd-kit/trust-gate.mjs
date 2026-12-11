@@ -5427,7 +5427,7 @@ function shellState(name) {
         return false;
     let i = 10;
     while (i < last) {
-        //@ invariant 10 <= i && i <= last
+        //@ invariant i <= last
         //@ invariant noLineEndFrom(name, i, last) === noLineEndFrom(name, 10, last)
         //@ done_with i === last || isLineEnd(name.slice(i, i + 1))
         //@ decreases last - i

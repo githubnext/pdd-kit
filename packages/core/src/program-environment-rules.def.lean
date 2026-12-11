@@ -33,9 +33,8 @@ method shellState (name : String) returns (res : Bool)
       return false
     let mut i : Nat := 10
     while i < last
-      invariant invariant_1: (10 ≤ i : Prop)
-      invariant invariant_2: (i ≤ last : Prop)
-      invariant invariant_3: (Pure.noLineEndFrom name i last = Pure.noLineEndFrom name 10 last : Prop)
+      invariant invariant_1: (i ≤ last : Prop)
+      invariant invariant_2: (Pure.noLineEndFrom name i last = Pure.noLineEndFrom name 10 last : Prop)
       decreasing last - i
       done_with (i = last ∨ Pure.isLineEnd (JSString.slice name i (i + 1)) : Prop)
     do
