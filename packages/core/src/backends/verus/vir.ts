@@ -30,16 +30,26 @@ function stringValue(text: string, start: number, end: number): string | undefin
   return value;
 }
 
+/**
+ * Text of the log as a refusal writes it: each C0 or C1 control as `\u{…}`, since a terminal acts on it (ESC and U+009B
+ * start a sequence, a newline starts a line the log never wrote). DEL is left as it is: it starts no sequence, and
+ * JSON.stringify, which names a character the reader refuses, leaves it so too.
+ */
+const shownLogText = (text: string) => text.replace(/[\u0000-\u001f\u0080-\u009f]/g, c => `\\u{${c.charCodeAt(0).toString(16)}}`);
+
 /** The refusal of the quoted string of `text` from `start` to `end`, whose escapes Verus never writes. */
-const escapeProblem = (text: string, start: number, end: number) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${text.slice(start, Math.min(end, start + 200))}`);
+const escapeProblem = (text: string, start: number, end: number) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${shownLogText(text.slice(start, Math.min(end, start + 200)))}`);
+
+/** A character of the log as a refusal names it: quoted as JSON writes it, with a C1 control, which JSON leaves as it is, as {@link shownLogText} writes it. */
+const shownCharacter = (c: string) => shownLogText(JSON.stringify(c));
 
 /** Why the log can't be read where `scan` stopped, in words. */
 function formProblem(text: string, scan: VirFormScan): string {
   switch (scan.problem) {
     case "unbalanced": return `an unbalanced ) at offset ${scan.at}`;
-    case "string-char": return `the string that starts at offset ${scan.at} holds ${JSON.stringify(text[scan.bad])} at offset ${scan.bad}, a character Verus writes escaped`;
+    case "string-char": return `the string that starts at offset ${scan.at} holds ${shownCharacter(text[scan.bad]!)} at offset ${scan.bad}, a character Verus writes escaped`;
     case "string-end": return `a string that starts at offset ${scan.at} never ends`;
-    case "atom-char": return `${JSON.stringify(text[scan.bad])} at offset ${scan.at} is a character Verus never writes outside a string`;
+    case "atom-char": return `${shownCharacter(text[scan.bad]!)} at offset ${scan.at} is a character Verus never writes outside a string`;
     default: return "a form is never closed";
   }
 }
@@ -240,6 +250,9 @@ export function printNode(node: VirNode): string {
   return `(${node.i.map(printNode).join(" ")})`;
 }
 
+/** A node as a refusal shows it: printNode's text as {@link shownLogText} writes it. An atom holds no control, so each is in a string, from an escape (`\n`, `\u{9b}`) the reader read. */
+const shownNode = (node: VirNode) => shownLogText(printNode(node));
+
 const requiredFields = ["name", "owning_module", "mode", "item_kind", "attrs", "proxy", "require", "ensure"];
 
 /** The atom `node` is, as a path of the log, or undefined for any other node. */
@@ -275,7 +288,7 @@ function functionOf(form: Extract<VirNode, { t: "list" }>, spanText: string): Vi
   const fields = fieldsOf(body);
   for (const name of requiredFields) if (!fields.has(name)) throw new VirLogError(`a Function form has no :${name}`);
   const path = pathOf(fields.get("name"));
-  if (path === undefined) throw new VirLogError(`a Function form's :name isn't a (Fun :path …): ${printNode(fields.get("name")!)}`);
+  if (path === undefined) throw new VirLogError(`a Function form's :name isn't a (Fun :path …): ${shownNode(fields.get("name")!)}`);
   const attrs = fields.get("attrs");
   if (!isList(attrs) || !isAtom(attrs.i[0], "FunctionAttrs")) throw new VirLogError(`the function ${path} has no FunctionAttrs`);
   const attributes = new Map([...fieldsOf(attrs)].map(([key, value]) => [key, printNode(value)]));
@@ -393,7 +406,7 @@ export function readVirLog(text: string): VirLog {
       log.traitImpls.set(impl, trait);
     } else if (!["group_id", "module_id", "arch_word_bits"].some(kind => isAtom(head, kind))) {
       // `vir::printer::write_krate` writes these forms and no other; a damaged or unknown one isn't skipped.
-      throw new VirLogError(`a top-level form of the log isn't one the pinned Verus writes: ${printNode(form).slice(0, 200)}`);
+      throw new VirLogError(`a top-level form of the log isn't one the pinned Verus writes: ${shownNode(form).slice(0, 200)}`);
     }
   });
   if (!isList(last) || !isAtom(last.i[0], "arch_word_bits")) throw new VirLogError("the log doesn't end with the arch_word_bits item Verus writes last, so it may be partial");
