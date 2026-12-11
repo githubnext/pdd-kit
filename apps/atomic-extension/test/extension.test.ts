@@ -101,11 +101,11 @@ describe("PDD Kit for Atomic", () => {
     await inScratchHome(["/usr/bin"], async () => {
       await extension.fire("session_start", { cwd: project, hasUI: true, ui });
     });
-    assert.equal(status.get("pdd-kit"), "PDD refunds ✓●○○○○○○ 2/8 · Writing the contracts · Next: check them");
+    assert.equal(status.get("pdd-kit"), "PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them");
     assert.deepEqual(widgets, [], "nothing takes rows above the prompt");
     await writeFile(join(project, ".pdd-kit", "state", "progress.json"), record("plan.check"));
     await extension.fire("tool_execution_end", {});
-    assert.equal(status.get("pdd-kit"), "PDD refunds ✓●○○○○○○ 2/8 · Checking the contracts · Next: reviewers check them");
+    assert.equal(status.get("pdd-kit"), "PDD refunds ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them");
     await extension.fire("session_shutdown", {});
     assert.equal(status.get("pdd-kit"), undefined);
   });
@@ -132,7 +132,7 @@ describe("PDD Kit for Atomic", () => {
     await ready;
     assert.equal(options.overlay, true);
     const lines: string[] = panel.render(80);
-    assert.match(lines[0]!, /^╭─ PDD Kit ─+╮$/);
+    assert.match(lines[0]!, /^╭─ PDD Kit · refunds · 19% ─+╮$/);
     assert.ok(lines.some(line => line.includes("● Contracts written and checked")));
     assert.match(lines.at(-1)!, /^╰─ Esc to close ─+╯$/);
     assert.equal(panel.handleInput("\x1b"), true);

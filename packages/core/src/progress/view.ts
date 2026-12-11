@@ -3,14 +3,14 @@ import { unwatchFile, watchFile } from "node:fs";
 import { registry } from "../backends/registry.ts";
 import type { ProofBackend } from "../backends/types.ts";
 import { progressFile, progressRoot, readProgress, RecordUnreadable } from "./progress-record.ts";
-import { progressChecklist, progressLine, type BackendTitles } from "./render.ts";
+import { focusPlan, progressChecklist, progressLine, progressPercent, progressTitle, type BackendTitles } from "./render.ts";
 
 /** The short name people know each backend by: its title up to the first comma, such as Verus. */
 export const backendTitles = (backends: readonly ProofBackend[] = registry): BackendTitles =>
   Object.fromEntries(backends.map(backend => [backend.id, backend.title.split(",")[0]!.trim()]));
 
 /** What an agent integration draws: the status line and the checklist. */
-export interface ProgressView { root: string; line: string; checklist: string[] }
+export interface ProgressView { root: string; line: string; checklist: string[]; title?: string; percent?: number }
 
 /**
  * The progress of the project `cwd` is in, as an integration draws it, or undefined when the project records none: an
@@ -22,7 +22,13 @@ export async function progressView(cwd: string, width?: number): Promise<Progres
     const record = await readProgress(root);
     if (record.plans.length === 0 && record.setup.length === 0 && record.quick === undefined) return undefined;
     const titles = backendTitles();
-    return { root, line: progressLine(record, titles, width), checklist: progressChecklist(record, titles) };
+    const plan = focusPlan(record);
+    const title = progressTitle(record);
+    return {
+      root, line: progressLine(record, titles, width), checklist: progressChecklist(record, titles),
+      ...title === undefined ? {} : { title },
+      ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step) },
+    };
   } catch (error) {
     if (!(error instanceof RecordUnreadable)) throw error;
     return { root, line: "PDD · The progress record can't be read: run pdd-kit tool progress show for why", checklist: [] };
@@ -103,10 +109,13 @@ export interface ProgressPanel {
 
 export const panelCloseCue = "Esc to close";
 
-/** The checklist in a box titled PDD Kit, with the cue to close it in its bottom edge. */
-export function panelLines(checklist: readonly string[], width: number, host: Pick<ProgressPanelHost, "measure" | "fit" | "dim">): string[] {
-  const body = checklist.length === 0 ? ["No verification in progress in this project."] : [...checklist];
-  const title = " PDD Kit ";
+/**
+ * The checklist in a box titled PDD Kit and `heading` (the plan and how far it is), with the cue to close it in its
+ * bottom edge. The checklist's own first line, its title, gives way to the heading.
+ */
+export function panelLines(heading: string | undefined, checklist: readonly string[], width: number, host: Pick<ProgressPanelHost, "measure" | "fit" | "dim">): string[] {
+  const body = checklist.length === 0 ? ["No verification in progress in this project."] : checklist.slice(1);
+  const title = ` PDD Kit${heading === undefined ? "" : ` · ${heading}`} `;
   const cue = ` ${panelCloseCue} `;
   const widest = Math.max(...body.map(line => host.measure(line)), host.measure(title) + 2, host.measure(cue) + 2);
   const inner = Math.max(1, Math.min(widest + 2, width - 2));
@@ -125,12 +134,14 @@ export function panelLines(checklist: readonly string[], width: number, host: Pi
 /** The panel for the project `cwd` is in: it reads the record now, and again each time the record changes while open. */
 export function progressPanel(cwd: string, host: ProgressPanelHost): ProgressPanel {
   let checklist: string[] = [];
+  let heading: string | undefined;
   let unwatch: (() => void) | undefined;
   let closed = false;
   const load = async () => {
     const view = await progressView(cwd).catch(() => undefined);
     if (closed) return;
     checklist = view?.checklist ?? [];
+    heading = view?.title;
     host.requestRender();
   };
   void progressRoot(cwd).catch(() => cwd).then(root => {
@@ -142,7 +153,7 @@ export function progressPanel(cwd: string, host: ProgressPanelHost): ProgressPan
     unwatch?.();
   };
   return {
-    render: width => panelLines(checklist, width, host),
+    render: width => panelLines(heading, checklist, width, host),
     invalidate() {},
     handleInput(data) {
       if (!host.isClose(data)) return false;

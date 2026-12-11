@@ -10,7 +10,7 @@ import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { applyClaim, emptyRecord, progressFile, readProgress, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { issueReceipt } from "../src/progress/receipts.ts";
-import { progressChecklist, progressLine } from "../src/progress/render.ts";
+import { progressBar, progressChecklist, progressLine, progressPercent, progressTitle } from "../src/progress/render.ts";
 import { panelLines, progressDisplay, progressPanel } from "../src/progress/view.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -49,7 +49,7 @@ test("a first step goes into a record that ignores itself in git, and the status
   const root = await project(t);
   const recorded = await progress(root, "record", "refunds", "plan.intent");
   assert.equal(recorded.code, 0, recorded.err);
-  assert.equal(recorded.out, "PDD refunds ●○○○○○○○ 1/8 · Working out what it should do · Next: choose how to check it\n");
+  assert.equal(recorded.out, "PDD refunds ▓░░░░░░░░░░░ 6% · Working out what it should do · Next: choose how to check it\n");
   assert.equal(await readFile(join(root, ".pdd-kit", "state", ".gitignore"), "utf8"), "*\n");
   assert.equal((await readProgress(root)).plans[0]!.step, "plan.intent");
   const shown = await progress(root, "show");
@@ -96,7 +96,7 @@ test("reviewer tries go one at a time, may start over, and stop at five", native
   assert.equal(skipped.code, 1);
   assert.match(skipped.err, /try 3 doesn't follow try 1: the next try is 2/);
   const second = await progress(root, "record", "refunds", "plan.review", "--try", "2");
-  assert.equal(second.out, "PDD refunds ✓✓●○○○○○ 3/8 · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan\n");
+  assert.equal(second.out, "PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan\n");
   await seed(root, planAt("refunds", "plan.review", { tries: { review: 5, attack: 0 } }));
   const sixth = await progress(root, "record", "refunds", "plan.review", "--try", "6");
   assert.equal(sixth.code, 1);
@@ -136,7 +136,7 @@ test("proved needs the plan's backend to have passed its trust account on the fi
   assert.ok(await issueReceipt(root, "verus", "trust", 0));
   const proved = await progress(root, "record", "refunds", "proved");
   assert.equal(proved.code, 0, proved.err);
-  assert.equal(proved.out, "PDD refunds ✓✓✓✓✓✓✓○ 7/8 · Proved · Next: make the build and CI check the proof\n");
+  assert.equal(proved.out, "PDD refunds ▓▓▓▓▓▓▓▓▓▓▓░ 88% · Proved · Next: make the build and CI check the proof\n");
 });
 
 test("a receipt is left only in a project that keeps a progress record", native, async t => {
@@ -162,8 +162,8 @@ test("inline work shows as a quick check until it is done", native, async t => {
 
 test("declared plans keep their order, and the line counts them", native, async t => {
   const root = await project(t);
-  assert.equal((await progress(root, "plans", "refunds", "ledger", "payouts")).out, "PDD refunds (1 of 3) ○○○○○○○○ 0/8 · Not started\n");
-  assert.equal((await progress(root, "record", "ledger", "plan.spec")).out, "PDD ledger (2 of 3) ✓●○○○○○○ 2/8 · Writing the contracts · Next: check them\n");
+  assert.equal((await progress(root, "plans", "refunds", "ledger", "payouts")).out, "PDD refunds (1 of 3) ░░░░░░░░░░░░ 0% · Not started\n");
+  assert.equal((await progress(root, "record", "ledger", "plan.spec")).out, "PDD ledger (2 of 3) ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them\n");
   assert.equal((await progress(root, "plans", "Bad Slug")).code, 2);
 });
 
@@ -185,13 +185,13 @@ test("the checklist marks done, current and waiting milestones, with the try on 
   ]);
   const blocked = applyClaim(planAt("refunds", "prove.attack"), { target: { kind: "plan", slug: "refunds" }, step: "blocked", note: "the spec needs a decision" }, at);
   assert.equal(progressChecklist(blocked)[7], "✗ Proof survives attempts to break it");
-  assert.equal(progressLine(blocked), "PDD refunds ✓✓✓✓✓✓✗○ 7/8 · Blocked: the spec needs a decision");
+  assert.equal(progressLine(blocked), "PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · Blocked: the spec needs a decision");
 });
 
 test("the line waits on the person at approval, and fits a given width", () => {
   const ready = planAt("refunds", "plan.ready");
-  assert.equal(progressLine(ready), "PDD refunds ✓✓✓✓●○○○ 5/8 · Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)");
-  assert.equal(progressLine(ready, {}, 20), "PDD refunds ✓✓✓✓●○○…");
+  assert.equal(progressLine(ready), "PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)");
+  assert.equal(progressLine(ready, {}, 20), "PDD refunds ▓▓▓▓▓▓▓…");
 });
 
 test("show --format json carries the line, the checklist, who the run waits on and the record", native, async t => {
@@ -199,7 +199,7 @@ test("show --format json carries the line, the checklist, who the run waits on a
   await seed(root, planAt("refunds", "plan.intent-review"));
   const shown = JSON.parse((await progress(root, "show", "--format", "json")).out) as { line: string; waitingOn: string; checklist: string[] };
   assert.equal(shown.waitingOn, "you");
-  assert.equal(shown.line, "PDD refunds ✓✓✓●○○○○ 4/8 · Waiting for you: does the plan say what you meant?");
+  assert.equal(shown.line, "PDD refunds ▓▓▓▓▓░░░░░░░ 44% · Waiting for you: does the plan say what you meant?");
   assert.equal(shown.checklist[0], "refunds");
 });
 
@@ -229,23 +229,36 @@ test("a display draws the record's line, redraws it when the record changes with
   assert.equal(status.at(-1), undefined, "a project with no record shows nothing");
   await progress(root, "record", "refunds", "plan.intent");
   await firstLine;
-  assert.equal(status.at(-1), "PDD refunds ●○○○○○○○ 1/8 · Working out what it should do · Next: choose how to check it");
+  assert.equal(status.at(-1), "PDD refunds ▓░░░░░░░░░░░ 6% · Working out what it should do · Next: choose how to check it");
   display.stop();
   assert.equal(status.at(-1), undefined);
 });
 
 const plainHost = { measure: (text: string) => [...text].length, fit: (text: string, width: number) => [...text].slice(0, width).join("") };
 
-test("the panel boxes the checklist under a PDD Kit title, with the cue to close it in its bottom edge", () => {
-  const lines = panelLines(["refunds", "● Reviewers agree with the contracts (try 2 of 5)"], 80, plainHost);
+test("the panel boxes the checklist under a title with the plan and how far it is, with the cue to close it in its bottom edge", () => {
+  const lines = panelLines("refunds · 31%", ["refunds", "● Reviewers agree with the contracts (try 2 of 5)"], 80, plainHost);
   assert.deepEqual(lines, [
-    "╭─ PDD Kit ─────────────────────────────────────────╮",
-    "│ refunds                                           │",
+    "╭─ PDD Kit · refunds · 31% ─────────────────────────╮",
     "│ ● Reviewers agree with the contracts (try 2 of 5) │",
     "╰─ Esc to close ────────────────────────────────────╯",
   ]);
-  assert.ok(panelLines(["x".repeat(200)], 40, plainHost).every(line => plainHost.measure(line) <= 40), "no line is wider than the screen");
-  assert.equal(panelLines([], 80, plainHost)[1], "│ No verification in progress in this project. │");
+  assert.ok(panelLines(undefined, ["t", "x".repeat(200)], 40, plainHost).every(line => plainHost.measure(line) <= 40), "no line is wider than the screen");
+  assert.equal(panelLines(undefined, [], 80, plainHost)[1], "│ No verification in progress in this project. │");
+});
+
+test("a plan's percentage counts each of its eight milestones the same, the current one half, and tries not at all", () => {
+  assert.equal(progressPercent(undefined), 0);
+  assert.equal(progressPercent("plan.intent"), 6);
+  assert.equal(progressPercent("plan.review"), 31);
+  assert.equal(progressPercent("approved"), 63);
+  assert.equal(progressPercent("prove.attack"), 81);
+  assert.equal(progressPercent("proved"), 88);
+  assert.equal(progressPercent("ship.done"), 100);
+  assert.equal(progressBar("ship.done"), "▓▓▓▓▓▓▓▓▓▓▓▓ 100%");
+  assert.equal(progressBar("failed"), "▓▓▓▓▓▓▓▓▓▓░░ ✗ 81%");
+  const record = applyClaim(planAt("refunds", "plan.review"), { target: { kind: "plan", slug: "refunds" }, step: "plan.review", try: 4 }, at);
+  assert.equal(progressTitle(record), "refunds · 31%");
 });
 
 test("the panel follows the record while open and closes on Esc, and only on Esc", native, async t => {
@@ -260,6 +273,7 @@ test("the panel follows the record while open and closes on Esc, and only on Esc
   t.after(() => panel.dispose());
   await first;
   assert.ok(panel.render(80).some(line => line.includes("● Contracts written and checked")));
+  assert.match(panel.render(80)[0]!, /^╭─ PDD Kit · refunds · 19% ─+╮$/);
   first = rendered();
   await progress(root, "record", "refunds", "plan.check");
   await first;

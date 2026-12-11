@@ -80,7 +80,7 @@ export function progressLine(record: ProgressRecord, titles: BackendTitles = {},
   }
   const plan = focusPlan(record);
   if (plan === undefined) return fit("PDD · No verification in progress", width);
-  const head = `PDD ${plan.slug}${ofPlans(record, plan)} ${progressStrip(plan.step)}`;
+  const head = `PDD ${plan.slug}${ofPlans(record, plan)} ${progressBar(plan.step)}`;
   if (plan.step === undefined) return fit(`${head} · Not started`, width);
   const words = planWords(plan, plan.step);
   return fit(`${head} · ${words.now}${words.next === undefined ? "" : ` · Next: ${words.next}`}`, width);
@@ -97,6 +97,34 @@ function milestoneMarks(step: PlanStep | undefined): Mark[] {
     if (finishesMilestone(step)) return "✓";
     return step === "blocked" || step === "failed" ? "✗" : "●";
   });
+}
+
+/**
+ * How far a plan is, from 0 to 100: each of its eight milestones counts the same, and the one it is on counts half
+ * done until its last step. Tries don't move it.
+ */
+export function progressPercent(step: PlanStep | undefined): number {
+  if (step === undefined) return 0;
+  const done = milestoneOf(step) + (finishesMilestone(step) ? 1 : 0.5);
+  return Math.round((done / milestones.length) * 100);
+}
+
+const barCells = 12;
+
+/** A plan's progress as a bar of twelve cells and its percentage, as `▓▓▓▓░░░░░░░░ 31%`, with ✗ when it is blocked or failed. */
+export function progressBar(step: PlanStep | undefined): string {
+  const percent = progressPercent(step);
+  const filled = Math.round((percent / 100) * barCells);
+  const stopped = step === "blocked" || step === "failed" ? " ✗" : "";
+  return `${"▓".repeat(filled)}${"░".repeat(barCells - filled)}${stopped} ${percent}%`;
+}
+
+/** What a panel's title says after PDD Kit: the plan, of how many, and how far it is; or the inline or setup work. */
+export function progressTitle(record: ProgressRecord): string | undefined {
+  if (record.active?.kind === "quick" && record.quick !== undefined) return "Quick check";
+  const plan = focusPlan(record);
+  if (plan !== undefined) return `${plan.slug}${ofPlans(record, plan)} · ${progressPercent(plan.step)}%`;
+  return record.setup.length > 0 ? "Setup" : undefined;
 }
 
 /** A plan's milestones as one mark each, and the milestone it is on of how many, as `✓✓●○○○○○ 3/8`. */

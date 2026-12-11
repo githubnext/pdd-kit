@@ -1,7 +1,7 @@
 import { evidenceRefusal } from "./evidence.ts";
 import { applyClaim, changeProgress, claimRefusal, declarePlans, isSlug, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { isStep } from "./progress-rules.ts";
-import { progressChecklist, progressLine, progressWaitingOn, type BackendTitles } from "./render.ts";
+import { focusPlan, progressChecklist, progressLine, progressPercent, progressWaitingOn, type BackendTitles } from "./render.ts";
 import { formatToolHelp, readOptions, type ToolHelp } from "../backends/tool-help.ts";
 
 type Io = { out(text: string): void; err(text: string): void };
@@ -40,7 +40,7 @@ export const progressRecordHelp: ToolHelp = {
   ],
   exitCodes: exitCodes("Recorded; stdout is the new status line."),
   example: "pdd-kit tool progress record refunds plan.check",
-  expectedOutput: "PDD refunds ✓●○○○○○○ 2/8 · Checking the contracts · Next: reviewers check them",
+  expectedOutput: "PDD refunds ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them",
 };
 
 export const progressPlansHelp: ToolHelp = {
@@ -51,7 +51,7 @@ export const progressPlansHelp: ToolHelp = {
   options: [projectOption],
   exitCodes: exitCodes("Recorded; stdout is the status line."),
   example: "pdd-kit tool progress plans refunds ledger payouts",
-  expectedOutput: "PDD refunds (1 of 3) ○○○○○○○○ 0/8 · Not started",
+  expectedOutput: "PDD refunds (1 of 3) ░░░░░░░░░░░░ 0% · Not started",
 };
 
 const formats = ["line", "checklist", "json"] as const;
@@ -62,7 +62,7 @@ export const progressShowHelp: ToolHelp = {
   usage: "pdd-kit tool progress show [--format line|checklist|json] [--width <n>]",
   details: ["It only reads: it never changes the record. A project with no record prints PDD · No verification in progress."],
   options: [
-    { term: "--format {line|checklist|json}", description: "line: one status line. checklist: the plan's milestones, at most ten lines. json: both, who the run waits on, and the record. Default: line." },
+    { term: "--format {line|checklist|json}", description: "line: one status line. checklist: the plan's milestones, at most ten lines. json: both, the plan's percentage, who the run waits on, and the record. Default: line." },
     { term: "--width <n>", description: "Cuts the status line to n characters, ending it in an ellipsis." },
     projectOption,
   ],
@@ -87,7 +87,7 @@ const progressHelp: ToolHelp = {
   options: [],
   exitCodes: exitCodes("The command ran."),
   example: "pdd-kit tool progress show",
-  expectedOutput: "PDD refunds ✓●○○○○○○ 2/8 · Writing the contracts · Next: check them",
+  expectedOutput: "PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them",
 };
 
 const asksForHelp = (arg: string | undefined) => arg === "-h" || arg === "--help";
@@ -208,7 +208,7 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
     const shown: Record<Format, () => string> = {
       line: () => progressLine(progress, titles, width),
       checklist: () => progressChecklist(progress, titles).join("\n"),
-      json: () => JSON.stringify({ line: progressLine(progress, titles, width), checklist: progressChecklist(progress, titles), waitingOn: progressWaitingOn(progress), record: progress }, null, 2),
+      json: () => JSON.stringify({ line: progressLine(progress, titles, width), checklist: progressChecklist(progress, titles), percent: focusPlan(progress) === undefined ? null : progressPercent(focusPlan(progress)!.step), waitingOn: progressWaitingOn(progress), record: progress }, null, 2),
     };
     const printed = shown[format as Format]();
     if (printed !== "") io.out(`${printed}\n`);
