@@ -45,7 +45,7 @@ test("a folder on the way passes when only the user and the system can move, rem
 
 test("a folder on the way is refused when another user owns it, or may move, remove or replace what it holds, or change its list", () => {
   assert.match(ancestorProblem(one(block([`rule Allow False ${me} ${full} 0 3`], other)), me) ?? "", /owned by S-1-5-21-.*-1002, who can change its access list/);
-  for (const [rights, what] of [[modify, "modify"], [0x40, "delete a child"], [0x10000, "delete"], [0x40000, "change the list"], [0x80000, "take ownership"], [0x10000000, "generic all"], [0x40000000, "generic write"]] as const) {
+  for (const [rights, what] of [[modify, "modify"], [0x40, "delete a child"], [0x10000, "delete"], [0x40000, "change the list"], [0x80000, "take ownership"], [0x10000000, "generic all"], [0x40000000, "generic write"], [0x2, "write data, which makes a junction"], [0x10, "write extended attributes"], [0x100, "write attributes"]] as const) {
     assert.match(ancestorProblem(one(block([`rule Allow False ${me} ${full} 0 3`, `rule Allow True ${users} ${rights} 0 3`], me, "False")), me) ?? "", /lets S-1-5-32-545 move, remove or replace/, what);
   }
 });

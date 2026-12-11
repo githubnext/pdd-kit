@@ -8352,13 +8352,16 @@ function readFolderAcls(output, count) {
 const system = ["S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"];
 /**
  * The rights that let an account move, remove or replace what a folder holds, or the folder itself, or change who may:
- * DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER, MAXIMUM_ALLOWED, GENERIC_ALL and GENERIC_WRITE.
+ * DELETE, FILE_DELETE_CHILD, WRITE_DAC, WRITE_OWNER, MAXIMUM_ALLOWED, GENERIC_ALL and GENERIC_WRITE; and those that let it
+ * turn the folder into a junction or another reparse point leading elsewhere, which changes its data and attributes:
+ * FILE_WRITE_DATA (FILE_ADD_FILE, for a folder), FILE_WRITE_EA and FILE_WRITE_ATTRIBUTES.
  */
-const replacing = 0x10000 | 0x40 | 0x40000 | 0x80000 | 0x2000000 | 0x10000000 | 0x40000000;
+const replacing = 0x10000 | 0x40 | 0x40000 | 0x80000 | 0x2000000 | 0x10000000 | 0x40000000 | 0x2 | 0x10 | 0x100;
 /**
  * Why the folder whose access list is `acl` can't be on the way to the account's builds for the user `sid`, or nothing
  * when it can: it is owned by the user or the system (SYSTEM, Administrators, TrustedInstaller), and no entry that
- * applies to the folder itself lets any other account move, remove or replace what it holds, or change its access list.
+ * applies to the folder itself lets any other account move, remove or replace what it holds, turn it into a junction,
+ * or change its access list.
  * Making a new folder in it is no such right: a folder on the way that someone else made is owned by them.
  */
 function ancestorProblem(acl, sid) {
@@ -8367,7 +8370,7 @@ function ancestorProblem(acl, sid) {
         return `it is owned by ${acl.owner}, who can change its access list`;
     for (const entry of acl.entries) {
         if (entry.allows && !entry.inheritOnly && !trusted.includes(entry.sid) && (entry.rights & replacing) !== 0) {
-            return `its access list lets ${entry.sid} move, remove or replace what it holds, or change the list: ${entry.text}`;
+            return `its access list lets ${entry.sid} move, remove or replace what it holds, turn it into a junction, or change the list: ${entry.text}`;
         }
     }
     return undefined;
@@ -8383,7 +8386,7 @@ function inheritanceProblem(acl, sid) {
     const trusted = [sid, ...system, "S-1-3-0"];
     for (const entry of acl.entries) {
         if (entry.allows && entry.toFolders && !trusted.includes(entry.sid) && (entry.rights & replacing) !== 0) {
-            return `a folder made in it would let ${entry.sid} move, remove or replace it from the start: ${entry.text}`;
+            return `a folder made in it would let ${entry.sid} move, remove or replace it, or turn it into a junction, from the start: ${entry.text}`;
         }
     }
     return undefined;
