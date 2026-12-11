@@ -330,8 +330,8 @@ test("pulse-c: a body PAL took as an outside function's is _pal_admit however sp
     /^ESCAPE {5}generated Func_dec\.fst:\d+: admit: admit\(\);/m,
     /^ESCAPE {5}generated Cheat_helpers\.fst:13: assume: assume Bad : False/m,
     /^ESCAPE {5}F\* reports 335, Cheat_helpers\.fst:12: Admitting a top-level assumption Cheat_helpers\.Bad/m,
-    /^justified {2}module Cheat_helpers, raw Pulse an _include_pulse brings in {2}inc\.c:9 {2}\/\/ TRUSTED: a helper$/m,
-    /^MISSING {4}module Func_fake, raw Pulse an _include_pulse brings in {2}inc\.c:2 /m,
+    /^justified {2}module Cheat_helpers, raw Pulse an _include_pulse brings in, which the proof takes as written {2}inc\.c:9 {2}\/\/ TRUSTED: a helper$/m,
+    /^MISSING {4}module Func_fake, raw Pulse an _include_pulse brings in, which the proof takes as written {2}inc\.c:2 /m,
     /^justified {2}_inline_pulse in id, raw Pulse the proof takes as written {2}inc\.c:10 {2}\/\/ TRUSTED: the postcondition is F\*'s True$/m,
   ]) assert.match(result.text, expected);
   assert.doesNotMatch(result.text, /^\w+ .*Palow_/m, "PAL's own target facts are never a finding");
@@ -365,12 +365,12 @@ test("pulse-c: a module is PAL's own kind only as PAL writes it: one named for t
   assert.equal(own.ok, true, own.text);
   // An _include_pulse names its module, ArrayFill too, and PAL places it at the block it came from.
   const named = await gate([{ file: "ArrayFill.fst", ...helpers("ArrayFill"), decl: "ArrayFill", from: "a.c", line: 3 }], {});
-  assert.ok(named.text.split("\n").some(line => line.startsWith("MISSING    module ArrayFill, raw Pulse an _include_pulse brings in  a.c:3  ")), named.text);
+  assert.ok(named.text.split("\n").some(line => line.startsWith("MISSING    module ArrayFill, raw Pulse an _include_pulse brings in, which the proof takes as written  a.c:3  ")), named.text);
   assert.equal(lastLine(named.text), "trust account: 1 problem(s): read the lines above", named.text);
   assert.equal(named.ok, false);
   // A module of no kind PAL writes that it places nowhere: no comment can sit on it.
   const nowhere = await gate([], { "Helpers.fst": helpers("Helpers") });
-  assert.ok(nowhere.text.split("\n").some(line => line.startsWith("MISSING    module Helpers, Pulse an _include_pulse brings in that PAL places in no source this gate read  ")), nowhere.text);
+  assert.ok(nowhere.text.split("\n").some(line => line.startsWith("MISSING    module Helpers, raw Pulse the proof takes as written, which isn't one of PAL's own modules and which PAL places in no source this gate read  ")), nowhere.text);
   assert.equal(lastLine(nowhere.text), "trust account: 1 problem(s): read the lines above", nowhere.text);
   assert.equal(nowhere.ok, false);
 });
@@ -1649,8 +1649,8 @@ test("pulse-c, evidence ablation: each piece of evidence PAL and F* leave, taken
     // an _include_pulse names ArrayFill, which PAL places at its block, and one of no kind PAL writes, placed nowhere.
     { name: "an _include_pulse named ArrayFill, which source_range_info.json places at its block", file: "out/source_range_info.json", adds: rawPulse("ArrayFill"),
       change: text => JSON.stringify({ sourceFiles: (JSON.parse(text) as { sourceFiles: { uri: string; modules: object[] }[] }).sourceFiles.map(file => file.uri.endsWith("/unit.c") ? { ...file, modules: [...file.modules, { fstFile: "ArrayFill.fst", declName: "ArrayFill", sourceRange: { start: { line: 8, character: 0 }, end: { line: 8, character: 0 } }, mappings: [] }] } : file) }),
-      shows: [/^MISSING {4}module ArrayFill, raw Pulse an _include_pulse brings in {2}lib\/unit\.c:9 /m], problems: 1 },
-    { name: "a module of no kind PAL writes, which source_range_info.json places nowhere", adds: rawPulse("Helpers"), shows: [/^MISSING {4}module Helpers, Pulse an _include_pulse brings in that PAL places in no source this gate read {2}/m], problems: 1 },
+      shows: [/^MISSING {4}module ArrayFill, raw Pulse an _include_pulse brings in, which the proof takes as written {2}lib\/unit\.c:9 /m], problems: 1 },
+    { name: "a module of no kind PAL writes, which source_range_info.json places nowhere", adds: rawPulse("Helpers"), shows: [/^MISSING {4}module Helpers, raw Pulse the proof takes as written, which isn't one of PAL's own modules and which PAL places in no source this gate read {2}/m], problems: 1 },
     // What PAL writes, read by the PAL output rules: an outside function's body, a target fact, a literal's step and a
     // global's fact, each changed until PAL wouldn't write it, or moved where PAL doesn't.
     { name: "the external body's comment changed", windows: true, file: "out/Func_ext_double.fst", change: text => text.replace("(* external: the contract is assumed *)", "(* assumed *)"), shows: [escape("Func_ext_double", 20, "assume", "assume \\(pure False\\);"), stray], problems: 2 },
@@ -1665,7 +1665,7 @@ test("pulse-c, evidence ablation: each piece of evidence PAL and F* leave, taken
       return [
         // Without its entry, the module is no function's: its assumes are no longer PAL's, and it is raw Pulse to trust.
         { name: `${module}'s entry taken out of source_range_info.json`, file: "out/source_range_info.json", change: text => JSON.stringify({ sourceFiles: (JSON.parse(text) as { sourceFiles: { uri: string; modules: { fstFile: string }[] }[] }).sourceFiles.map(file => ({ ...file, modules: file.modules.filter(entry => entry.fstFile !== `${module}.fst`) })) }),
-          shows: [new RegExp(`^MISSING {4}module ${module}, Pulse an _include_pulse brings in that PAL places in no source this gate read {2}`, "m"), unproved(name, line), ...name === "inc" ? [escape(module, 13, "assume", "assume val acquire_literal_1 : ")] : []], problems: name === "inc" ? 3 : 2 },
+          shows: [new RegExp(`^MISSING {4}module ${module}, raw Pulse the proof takes as written, which isn't one of PAL's own modules and which PAL places in no source this gate read {2}`, "m"), unproved(name, line), ...name === "inc" ? [escape(module, 13, "assume", "assume val acquire_literal_1 : ")] : []], problems: name === "inc" ? 3 : 2 },
         { name: `${module}.fst taken away`, file: fst, change: () => undefined, shows: [unproved(name, line)], problems: 1 },
         { name: `${module}'s body taken out`, ...name === "inc" ? { windows: true as const } : {}, file: fst, change: text => text.slice(0, text.lastIndexOf("{")), shows: [unproved(name, line)], problems: 1 },
         { name: `an admit written into ${module}.fst`, file: fst, change: text => `${text}let cheat () : Lemma False = admit ()\n`, shows: [escape(module, end, "admit", "let cheat \\(\\) : Lemma False = admit \\(\\)"), unproved(name, line)], problems: 2 },
