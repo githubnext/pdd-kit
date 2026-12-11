@@ -1903,3 +1903,16 @@ test("the account's environment refusals print each path and each variable's val
     assert.match(said, /BUILD ENV VERUS_Z3_PATH="\/opt\/z\\u00073" isn't the Z3 of the Verus on PATH/);
     assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
 });
+
+test("a build configuration the account refuses is named by its file quoted, with a control in the file's folder escaped", async () => {
+    // Cargo writes the file each key comes from after a #; a folder of the project can be named with a bell or an ESC.
+    const origin = "/work/ring\u0007ing/.cargo/config.toml";
+    const run: RunCommand = async argv => argv.includes("json")
+        ? { exit_code: 0, stdout: JSON.stringify({ build: { "rustc-wrapper": "/opt/wrap", rustflags: ["-C", "linker=/opt/ld"] } }), stderr: "", timed_out: false }
+        : { exit_code: 0, stdout: `build.rustc-wrapper = "/opt/wrap" # ${origin}\nbuild.rustflags = [\n    "-C", # /work/esc\u001b[2J/.cargo/config.toml\n    "linker=/opt/ld", # /work/esc\u001b[2J/.cargo/config.toml\n]\n`, stderr: "", timed_out: false };
+    const read = await buildConfigProblems("/work/ring\u0007ing", run, { untrusted: [], trusted: ["/usr/bin"] }, { PATH: "/usr/bin" });
+    const said = read.problems.join("\n");
+    assert.match(said, /BUILD CONFIG build\.rustc-wrapper \("\/work\/ring\\u0007ing\/\.cargo\/config\.toml"\) = "\/opt\/wrap"/, said);
+    assert.match(said, /BUILD CONFIG build\.rustflags \("\/work\/esc\\u001b\[2J\/\.cargo\/config\.toml"\)/, said);
+    assert.doesNotMatch(said, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
+});

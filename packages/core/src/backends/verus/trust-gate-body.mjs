@@ -8673,7 +8673,7 @@ async function trustedExterns(packageName, flags, run, metadata, root, names, ed
         const target = entry.targets?.find(candidate => candidate.kind.some(kind => builtKinds.includes(kind)));
         return target === undefined ? undefined : crateNameOf(target.name);
     };
-    const described = (entry) => entry === undefined ? "a package cargo metadata doesn't list" : `${entry.name} ${entry.version ?? ""} from ${entry.source ?? (entry.manifest_path === undefined ? "a path" : dirname(entry.manifest_path))}`;
+    const described = (entry) => entry === undefined ? "a package cargo metadata doesn't list" : `${entry.name} ${entry.version ?? ""} from ${entry.source ?? (entry.manifest_path === undefined ? "a path" : printedPath(dirname(entry.manifest_path)))}`;
     const own = metadata.packages.find(entry => entry.name === packageName && metadata.workspace_members?.includes(entry.id ?? ""));
     const node = metadata.resolve?.nodes.find(candidate => candidate.id === own?.id);
     // Every `extern crate X as N;` among the root's items: any item that ends so is one, whatever attributes it has.
@@ -10240,7 +10240,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
     };
     flatten(parsed, []);
     const originOf = (path) => origins.get(JSON.stringify(path)) ?? origins.get(JSON.stringify([...path, "value"]));
-    const from = (path) => `${path.join(".")} (${originOf(path) ?? "cargo's configuration"})`;
+    const from = (path) => `${path.join(".")} (${printedPath(originOf(path) ?? "cargo's configuration")})`;
     const variables = new Set();
     const strings = (value) => Array.isArray(value) ? value.map(String) : String(value).split(/\s+/).filter(Boolean);
     // The linkers the build that ships here runs by name, each with where it was set and, when it was set for one target,
@@ -10275,7 +10275,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
             refuse("makes `cargo verus` run something else");
         else if ((head === "build" || head === "host" || head === "target" || head === "profile") && path.at(-1) === "rustflags") {
             const flags = strings(value);
-            problems.push(...rustflagProblems(flags, index => `${path.join(".")} (${elements.get(JSON.stringify(path))?.[index] ?? originOf(path) ?? "cargo's configuration"})`));
+            problems.push(...rustflagProblems(flags, index => `${path.join(".")} (${printedPath(elements.get(JSON.stringify(path))?.[index] ?? originOf(path) ?? "cargo's configuration")})`));
             for (const name of linkersIn(flags))
                 linkers.push({ name, where: `CONFIG ${from(path)}`, triple: tripleOf(path) });
         }
@@ -10327,7 +10327,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
         // Any other is refused as it is (see plainLinker, plainLinkArg).
         if (!plainLinker(name) && !/^ld\.(?:lld|mold|gold|bfd)$/.test(name))
             continue;
-        const fix = `install ${name} under ${trusted.join(", ")}, or ${where.startsWith("ENV") ? "unset the variable" : "remove the key"}`;
+        const fix = `install ${name} under ${trusted.map(printedPath).join(", ")}, or ${where.startsWith("ENV") ? "unset the variable" : "remove the key"}`;
         const found = onPath(name, env);
         if (found === undefined) {
             if (triple === undefined || triples.size === 0 || triples.has(snake(triple)))
@@ -10349,7 +10349,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
             continue;
         const found = realPath(sysroot);
         if (inside(found) || !under(found, trusted))
-            problems.push(`BUILD ENV rustc: ${whose} compiles with the toolchain at ${printedPath(found)}, ${inside(found) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install it under ${trusted.join(", ")}`);
+            problems.push(`BUILD ENV rustc: ${whose} compiles with the toolchain at ${printedPath(found)}, ${inside(found) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install it under ${trusted.map(printedPath).join(", ")}`);
     }
     return { lines, problems };
 }
