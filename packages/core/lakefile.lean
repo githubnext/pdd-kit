@@ -56,6 +56,11 @@ lean_lib AuditRules where
   srcDir := "src/backends/lean-kit"
   roots := #[`«audit-rules.types», `«audit-rules.def», `«audit-rules.proof», `«audit-rules.test.types», `«audit-rules.test.def», `«audit-rules.test.proof»]
 
+-- src/backends/trust-kit/body-rules.ts and its tests
+lean_lib BodyRules where
+  srcDir := "src/backends/trust-kit"
+  roots := #[`«body-rules.types», `«body-rules.def», `«body-rules.proof», `«body-rules.test.def»]
+
 -- src/tools/byte-rules.ts and its tests
 lean_lib ByteRules where
   srcDir := "src/tools"
