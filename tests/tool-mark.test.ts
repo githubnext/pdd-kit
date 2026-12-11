@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, test } from "node:test";
 
 import { pinnedToolHome, platformOf, type PinnedTool } from "../packages/core/src/backends/install.ts";
 import { verusBundleName, verusInstallLines } from "../packages/core/src/backends/verus/account.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { zip } from "../packages/core/test/support/zip.ts";
 import { skip, world } from "../packages/setup/test/world.ts";
 
@@ -19,7 +19,7 @@ import { skip, world } from "../packages/setup/test/world.ts";
 // differently (a record inside other text, a record nested in another, the same record indented), so every place reads
 // every mark below, and they all agree.
 
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-tool-mark-"));
+const scratch = temporary("pdd-kit-tool-mark-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 const version = "0.2099.01.01.0000000";
@@ -70,7 +70,9 @@ const release = { version, sha256: { [platformOf()]: createHash("sha256").update
 /** Runs the Verus install script with pdd-kit's tools folder at `tools`. */
 function installVerus(tools: string, home = fresh("home")) {
   mkdirSync(home, { recursive: true });
-  const env = { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmpdir(), PDD_KIT_TOOLS_HOME: tools, VERUS_RELEASES_URL: pathToFileURL(releases).href };
+  const tmp = fresh("tmp");
+  mkdirSync(tmp);
+  const env = { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: tmp, PDD_KIT_TOOLS_HOME: tools, VERUS_RELEASES_URL: pathToFileURL(releases).href };
   const ran = spawnSync("/bin/sh", ["-c", verusInstallLines(release).join("\n")], { env, encoding: "utf8" });
   assert.equal(ran.status, 0, ran.stderr);
 }

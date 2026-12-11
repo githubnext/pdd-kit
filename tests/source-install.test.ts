@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { personal, shortSocketFolder } from "../packages/core/test/support/hermetic.ts";
 
 // Installs PDD Kit from its source, as a contributor does from a checkout: a fresh worktree of this commit, installed in
 // place by its own installer, which builds the native module that ast_grep uses. Then it checks the module loads. It
@@ -15,7 +15,8 @@ const shell = process.env.PDD_KIT_SOURCE_TEST;
 
 const skip = shell ? false : "installs from source: set PDD_KIT_SOURCE_TEST to sh, powershell or pwsh";
 
-const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), "pdd-kit-source-"));
+// A short folder: on Windows, the build of the native module this test installs fails on a path of more than 260 characters.
+const scratch = realpathSync.native(shortSocketFolder());
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** The user's PATH as the registry holds it, `KIND|TEXT` with its %VARIABLES% unexpanded, or "" when it has none. */
@@ -44,8 +45,8 @@ test(`installs from source with ${shell ?? "the installer"}, with a native modul
   mkdirSync(localAppData, { recursive: true });
   const env = {
     ...process.env,
-    RUSTUP_HOME: process.env.RUSTUP_HOME ?? join(homedir(), ".rustup"),
-    CARGO_HOME: process.env.CARGO_HOME ?? join(homedir(), ".cargo"),
+    RUSTUP_HOME: personal.rustup,
+    CARGO_HOME: personal.cargo,
     HOME: home,
     USERPROFILE: home,
     LOCALAPPDATA: localAppData,

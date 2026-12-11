@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { closeSync, openSync } from "node:fs";
-import { access, chmod, lstat, mkdir, mkdtemp, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -12,7 +11,8 @@ import { promisify } from "node:util";
 
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
-import { installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
+import { programAt } from "../src/program-launch.ts";
+import { gatedCommand, installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
 import { lscPin, lscTool } from "../src/backends/lemmascript/lsc.ts";
 import { eventually } from "./support/eventually.ts";
 import { temporary } from "./support/hermetic.ts";
@@ -23,7 +23,7 @@ const execFileAsync = promisify(execFile);
 
 /** An online session with a fresh tools folder, both restored after the test. */
 async function online(t: TestContext): Promise<string> {
-    const tools = await mkdtemp(join(tmpdir(), "pdd-kit-install-"));
+    const tools = temporary("pdd-kit-install-");
     const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE };
     process.env.PDD_KIT_TOOLS_HOME = tools;
     delete process.env.ATOMIC_OFFLINE;
@@ -61,6 +61,50 @@ test("a tool that isn't in pdd-kit's tools folder is installed into <tools>/<too
         assert.equal(await pinnedToolHome(tool(counter, { relocatable }), signal()), first);
         assert.equal((await readFile(counter, "utf8")).trim().split("\n").length, 1, `installed once (relocatable: ${relocatable})`);
     }
+});
+
+// On Windows each command starts behind a gate that waits for the install's job. Git for Windows' sh as that gate globbed
+// an argument such as git's sparse pattern /*, and rewrote one that looks like a POSIX path.
+test("an install's command gets its arguments as written, also on Windows, where it starts behind a gate; a shell and npm by their bare names, and a program named like a shell by its path, start there as themselves", async t => {
+    const tools = await online(t);
+    const args = ["/*", "--pattern=/a/b", "-I/usr/include", "!/skip/"];
+    // Node under a shell's name: replaced by Git for Windows' sh, it would read -e's script as a file and fail the install.
+    // It's sh, not bash: the door starts bash only with --norc and --noprofile first.
+    const shell = join(tools, process.platform === "win32" ? "sh.exe" : "sh");
+    await copyFile(process.execPath, shell);
+    await chmod(shell, 0o755);
+    const named = process.platform === "win32" ? shell.replaceAll("\\", "/") : shell;
+    const record = "require('node:fs').writeFileSync('args.json', JSON.stringify(process.argv.slice(1)))";
+    const home = await pinnedToolHome({
+        tool: "widget",
+        version: "1.2.3",
+        installed: async dir => (await readFile(join(dir, "tool"), "utf8").catch(() => "")).trim() === "1.2.3",
+        install: () => [
+            { argv: [process.execPath, "-e", record, ...args] },
+            // A shell and npm by their bare names, which on Windows only Git for Windows' sh and its search find, and a
+            // program named like a shell by its full path, with / on Windows too, which starts as that file.
+            { argv: ["npm", "--version"] },
+            // With a comment longer than the 8,191 characters Git for Windows' sh keeps of its command line before it: a script
+            // cut short there would write no version, and the install would fail.
+            { argv: ["sh", "-c", `# ${"x".repeat(9_000)}\necho 1.2.3 > tool`] },
+            { argv: [named, "-e", "require('node:fs').writeFileSync('named.json', JSON.stringify(process.argv.slice(1)))", "x"] },
+        ],
+        hosts: ["widgets.example.org"],
+        relocatable: true,
+    }, signal());
+    assert.deepEqual(JSON.parse(await readFile(join(home, "args.json"), "utf8")), args);
+    assert.deepEqual(JSON.parse(await readFile(join(home, "named.json"), "utf8")), ["x"]);
+});
+
+// The gate starts the install's sh itself, so an sh -c script longer than Git for Windows' sh keeps from its command
+// line, 8,191 characters, must reach it in its environment, as launchArgs gives it, never as an argument.
+test("on Windows an install's sh -c script longer than 8,191 characters reaches the sh behind the job's gate whole, through its environment", () => {
+    const gitSh = "C:\\Program Files\\Git\\bin\\sh.exe";
+    const script = `# ${"x".repeat(9_000)}\necho 1.2.3 > tool`;
+    const command = gatedCommand(["sh", "-c", script, "sh"], programAt(gitSh, "win32"), gitSh, { ProgramFiles: "C:\\Program Files", Path: "C:\\Windows\\System32" }, "win32", path => path === gitSh);
+    assert.equal(command.argv.some(arg => arg.includes(script)), false, "the script is on no command line");
+    assert.equal(command.env.PDD_KIT_SH_SCRIPT, script);
+    assert.deepEqual(command.argv.slice(3), ["--", "0", gitSh, "-c", 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"', "sh"], "the gate starts that sh, which runs the script");
 });
 
 test("an install into a tool's folder that was there already leaves it unmarked, and keeps what was in it", async t => {
@@ -119,7 +163,7 @@ test("a tool with no archive for this platform stops before any install command 
 
 test("a tool's archive for this platform is checked against its SHA-256 and unpacked into the tool's folder before its install commands run; another SHA-256 unpacks nothing", async t => {
     const tools = await online(t);
-    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
+    const served = temporary("pdd-kit-artifacts-");
     t.after(() => rm(served, { recursive: true, force: true }));
     const archive = zip([{ name: "widget-1.2.3/bin/widget", content: "#!/bin/sh\necho 1.2.3\n", mode: 0o100755, deflate: true }, { name: "widget-1.2.3/VERSION", content: "1.2.3\n", mode: 0o100644 }]);
     await writeFile(join(served, "widget-1.2.3-here.zip"), archive);
@@ -152,8 +196,8 @@ test("a tool's archive for this platform is checked against its SHA-256 and unpa
 // leads.
 test("a tool's archive never lands through a link: it is unpacked in a folder of its own beside the tool's place, and the installer refuses a link where it unpacks", async t => {
     const tools = await online(t);
-    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
-    const outside = await mkdtemp(join(tmpdir(), "pdd-kit-outside-"));
+    const served = temporary("pdd-kit-artifacts-");
+    const outside = temporary("pdd-kit-outside-");
     t.after(() => Promise.all([rm(served, { recursive: true, force: true }), rm(outside, { recursive: true, force: true })]));
     const archive = zip([{ name: "widget-1.2.3/VERSION", content: "1.2.3\n" }]);
     await writeFile(join(served, "widget.zip"), archive);
@@ -175,7 +219,7 @@ test("a tool's archive never lands through a link: it is unpacked in a folder of
     assert.ok((await lstat(join(dir, "opt"))).isDirectory(), "the tool's folder holds what the archive does");
 
     const installer = fileURLToPath(new URL("../scripts/artifact-install.mjs", import.meta.url));
-    const folder = await mkdtemp(join(tmpdir(), "pdd-kit-linked-"));
+    const folder = temporary("pdd-kit-linked-");
     t.after(() => rm(folder, { recursive: true, force: true }));
     await linkTo(outside, join(folder, "opt"));
     for (const into of ["opt", "opt/deeper"]) {
@@ -200,7 +244,7 @@ test("a tool's archive never lands through a link: it is unpacked in a folder of
 // GitHub's API, as gh uses it, gives its files.
 test("a tool whose archives a GitHub release holds for the signed-in person is downloaded with the signed-in gh, its SHA-256 checked as any other's; a gh that isn't signed in says how to sign in", { skip: process.platform === "win32" ? "the stand-in gh is a shell script" : false }, async t => {
     const tools = await online(t);
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-gh-release-"));
+    const root = temporary("pdd-kit-gh-release-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const assets = join(root, "assets");
     await mkdir(assets);
@@ -254,7 +298,7 @@ test("a tool whose archives a GitHub release holds for the signed-in person is d
 // start, after a download of up to gigabytes.
 test("on Linux, a tool's archive that needs a newer glibc than this machine's stops before anything is downloaded, naming the tool, its pin, the glibc it needs and this machine's", { skip: process.platform === "linux" ? false : "glibc is Linux's" }, async t => {
     const tools = await online(t);
-    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
+    const served = temporary("pdd-kit-artifacts-");
     t.after(() => rm(served, { recursive: true, force: true }));
     const archive = zip([{ name: "VERSION", content: "1.2.3\n" }]);
     await writeFile(join(served, "widget.zip"), archive);
@@ -285,7 +329,7 @@ test("on Linux, a tool's archive that needs a newer glibc than this machine's st
 // a folder two parts both hold made of both, before the tool moves into place.
 test("a tool in several parts installs every part into the one folder, merging the folders they share; a file two parts both hold stops it", async t => {
     const tools = await online(t);
-    const served = await mkdtemp(join(tmpdir(), "pdd-kit-artifacts-"));
+    const served = temporary("pdd-kit-artifacts-");
     t.after(() => rm(served, { recursive: true, force: true }));
     const parts = {
         "lake.part1.zip": zip([{ name: "LemmaScript/", mode: 0o40755 }, { name: "LemmaScript/A.olean", content: "a" }]),
@@ -913,6 +957,34 @@ test("a tool that builds in place starts in an empty folder, as a git clone into
     assert.equal(await pinnedToolHome(cloned, signal()), dir, "and is used once it finished");
 });
 
+test("a tool whose name or version doesn't name one folder stops before any install step, and makes no folder", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs.log");
+    for (const [name, version] of [["widget", ""], ["widget", "."], ["widget", ".."], ["widget", "1/2"], ["", "1.2.3"], ["..", "1.2.3"], ["a/b", "1.2.3"]] as const) {
+        await assert.rejects(pinnedToolHome({ ...tool(counter), tool: name, version }, signal()), (error: unknown) => {
+            assert.ok(error instanceof ToolInstallStop);
+            assert.equal(error.message, `${JSON.stringify(name)} ${JSON.stringify(version)}: PDD Kit installs a tool only into <tools home>/<tool>/<version>, so its name and version must each name one folder: not empty, . or .., and without / or \\: nothing was installed.`);
+            return true;
+        }, JSON.stringify([name, version]));
+    }
+    assert.equal(await readFile(counter, "utf8").catch(() => undefined), undefined, "no install command ran");
+    assert.deepEqual(await readdir(tools), [], "and nothing was made in the tools folder");
+});
+
+test("a tool whose name or version isn't of the portable-name syntax stops before any install step, and makes no folder", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs.log");
+    for (const [name, version] of [["widget", "CON"], ["widget", "nul.txt"], ["widget", "1.2."], ["widget", "1.2 3"], ["widget", "1:2"], ["Com1", "1.2.3"], ["wid*get", "1.2.3"], ["Widget", "1.2.3"], ["widget", "1.2.3 "], ["widget", "NUL"]] as const) {
+        await assert.rejects(pinnedToolHome({ ...tool(counter), tool: name, version }, signal()), (error: unknown) => {
+            assert.ok(error instanceof ToolInstallStop);
+            assert.equal(error.message, `${JSON.stringify(name)} ${JSON.stringify(version)}: PDD Kit installs a tool only under a name and version of lowercase ASCII letters, digits, . _ - and + only, not ending in ., and not a Windows device name such as con or nul, with or without an extension: nothing was installed.`);
+            return true;
+        }, JSON.stringify([name, version]));
+    }
+    assert.equal(await readFile(counter, "utf8").catch(() => undefined), undefined, "no install command ran");
+    assert.deepEqual(await readdir(tools), [], "and nothing was made in the tools folder");
+});
+
 test("an offline session installs nothing and says what is missing", async t => {
     await online(t);
     process.env.ATOMIC_OFFLINE = "1";
@@ -920,7 +992,9 @@ test("an offline session installs nothing and says what is missing", async t => 
 });
 
 test("lsc is installed as the pinned lemmascript npm package in a folder of its own", () => {
-    assert.deepEqual(lscTool.install("x").map(command => command.argv), [["npm", "install", "--prefix", ".", "--no-save", "--no-audit", "--no-fund", `lemmascript@${lscPin.version}`]]);
+    // On Windows npm is a .cmd file, which a program started without a shell can't run, so it's npm's own JavaScript beside this Node.js.
+    const npm = process.platform === "win32" ? [process.execPath, join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js")] : ["npm"];
+    assert.deepEqual(lscTool.install("x").map(command => command.argv), [[...npm, "install", "--prefix", ".", "--no-save", "--no-audit", "--no-fund", `lemmascript@${lscPin.version}`]]);
     assert.deepEqual(lscTool.hosts, ["registry.npmjs.org"]);
 });
 

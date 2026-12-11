@@ -1,24 +1,27 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { closeSync, cpSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { platformName } from "../packages/core/src/backends/verus/platform-rules.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 // install.ps1 puts its command folder on the user's PATH in the registry, so these tests run only on throwaway CI machines.
 const skip = process.platform !== "win32" || !process.env.CI ? "install.ps1 runs on Windows, and these tests on CI only" : false;
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 // The long form of the temporary folder (not C:\Users\RUNNER~1\…), the form PowerShell resolves paths to.
-const scratch = mkdtempSync(join(realpathSync.native(tmpdir()), "pdd-kit-install-ps1-"));
+const scratch = realpathSync.native(temporary("pdd-kit-install-ps1-"));
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /**
- * gh and npm for the tests, run through .cmd files: each records its call in calls.log. gh is signed in, the latest
- * stable release is $LATEST, answered with its status line as `gh api --include` prints it, or none, a 404, when $LATEST
- * is empty; $LATEST_NO_TAG answers 200 with no tag, and with $LOOKUP_FAILS no lookup reaches GitHub.
+ * gh and npm for the tests, run through .cmd files: each records its call in calls.log. gh is signed in, though with
+ * $GH_STATUS_FAILS gh auth status can't confirm it, as when GitHub can't be reached, and with $GH_NO_AUTH_TOKEN it has
+ * no gh auth token, as a gh before 2.17. The latest stable release is $LATEST, answered with its status line as `gh api
+ * --include` prints it, or none, a 404, when $LATEST is empty; $LATEST_NO_TAG answers 200 with no tag, and with
+ * $LOOKUP_FAILS no lookup reaches GitHub.
  * The list of releases, newest first, is $RELEASE_LIST, and release files come from $RELEASES\<tag>; npm leaves the
  * marker `npm ci` leaves.
  */
@@ -28,6 +31,8 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, symlinkSync, write
 import { join } from "node:path";
 const [name, ...args] = process.argv.slice(2);
 appendFileSync(process.env.CALLS, [name, ...args].join(" ") + "\\n");
+if (name === "gh" && args[0] === "auth" && args[1] === "status" && process.env.GH_STATUS_FAILS) process.exit(1);
+if (name === "gh" && args[0] === "auth" && args[1] === "token" && process.env.GH_NO_AUTH_TOKEN) { console.error('unknown command "token" for "gh auth"'); process.exit(1); }
 if (name === "gh" && args[0] === "api" && process.env.LOOKUP_FAILS) { console.error("error connecting to api.github.com"); process.exit(1); }
 if (name === "gh" && args.join(" ") === "api --include repos/githubnext/pdd-kit/releases/latest --jq .tag_name") {
   if (process.env.LATEST_NO_TAG) process.stdout.write("HTTP/2.0 200 OK\\nContent-Type: application/json\\r\\n\\r\\n\\n");
@@ -124,6 +129,9 @@ function world(checkoutName = "pdd-kit") {
   }
   const fake = join(root, "fake.mjs");
   writeFileSync(fake, fakeScript);
+  // A node.exe that says it runs on another processor, as one on Windows on ARM64 does: the installer picks the build by it.
+  const archPreload = join(root, "node-arch.cjs");
+  writeFileSync(archPreload, 'if (process.env.FAKE_NODE_ARCH === "fail") {\n  // A probe that prints an answer and then fails.\n  if (process.execArgv.includes("process.arch")) { process.stdout.write("arm64\\n"); process.exit(3); }\n} else if (process.env.FAKE_NODE_ARCH) Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });\n');
   for (const name of ["gh", "npm"]) writeFileSync(join(bin, `${name}.cmd`), `@node "${fake}" ${name} %*\r\n`);
   const calls = join(root, "calls.log");
   const system = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
@@ -131,7 +139,6 @@ function world(checkoutName = "pdd-kit") {
     SystemRoot: process.env.SystemRoot ?? "C:\\Windows",
     ComSpec: process.env.ComSpec ?? join(system, "cmd.exe"),
     PATHEXT: process.env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD",
-    PROCESSOR_ARCHITECTURE: "AMD64",
     TEMP: root,
     TMP: root,
     USERPROFILE: home,
@@ -144,6 +151,9 @@ function world(checkoutName = "pdd-kit") {
     RELEASES: releases,
     LATEST: "v0.3.0",
     RELEASE_LIST: releaseList(["v0.3.0", false], ["v0.2.0", false]),
+    // Every node the installer starts runs on x64 unless a test says otherwise, whatever the runner's processor.
+    NODE_OPTIONS: `--require ${JSON.stringify(archPreload)}`,
+    FAKE_NODE_ARCH: "x64",
     ...extra,
   });
   const result = (spawned: ReturnType<typeof spawnSync>) => ({ status: spawned.status, out: `${spawned.stdout}${spawned.stderr}` });
@@ -171,6 +181,8 @@ function world(checkoutName = "pdd-kit") {
     pddKit: (cwd: string, path: string, ...args: string[]) =>
       runCmd(command, args, { cwd, env: { ...env(), PATH: path } }).stdout.trim(),
     env,
+    /** The environment that makes every node.exe the installer starts say it runs on processor `arch`. */
+    nodeArch: (arch: string) => ({ FAKE_NODE_ARCH: arch }),
   };
 }
 
@@ -207,7 +219,7 @@ test("installs the latest release, puts the command first on the user's PATH, an
 
 test("installs the win32-arm64 release on an ARM64 machine", { skip }, () => {
   const w = world();
-  const { status, out } = w.ps1([], { PROCESSOR_ARCHITECTURE: "ARM64" });
+  const { status, out } = w.ps1([], w.nodeArch("arm64"));
   assert.equal(status, 0, out);
   assert.match(out, /Installing PDD Kit v0\.3\.0 \(win32-arm64\)/);
   assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-arm64.zip ")), w.calls().join("\n"));
@@ -273,6 +285,24 @@ test("with a gh too old to check build provenance it installs the release, and s
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
 });
 
+test("a gh that holds a sign-in gh auth status can't confirm looks up and downloads the release with it", { skip }, () => {
+  // Without the sign-in, a private repository's releases answer 404.
+  const w = world();
+  const { status, out } = w.ps1(["-Minimal"], { GH_STATUS_FAILS: "1" });
+  assert.equal(status, 0, out);
+  assert.ok(w.calls().some(call => call.startsWith("gh api --include repos/githubnext/pdd-kit/releases/latest ")), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip ")), w.calls().join("\n"));
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
+});
+
+test("a signed-in gh before 2.17, which has no gh auth token, looks up and downloads the release with its sign-in", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1(["-Minimal"], { GH_NO_AUTH_TOKEN: "1", GH_OLD: "1" });
+  assert.equal(status, 0, out);
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-win32-x64.zip ")), w.calls().join("\n"));
+  assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.3.0 --version");
+});
+
 test("run as a script block, the installer runs gh for github.com, and puts the session's GH_HOST back", { skip }, () => {
   const w = world();
   const block = join(w.root, "gh-host-block.ps1");
@@ -292,6 +322,27 @@ test("refuses a release file whose SHA-256 doesn't match SHA256SUMS, and keeps t
   assert.equal(status, 1);
   assert.match(out, /does not match its SHA-256/);
   assert.equal(w.pddKit(w.root, nodePath(), "--version"), "pdd-kit 0.2.0 --version");
+});
+
+test("on both Windows processors a release is built for, install.ps1 and install.cmd ask for the archive the platform rule names, and refuse it before unpacking when its SHA-256 doesn't match SHA256SUMS", { skip }, () => {
+  for (const arch of ["x64", "arm64"]) {
+    for (const via of ["install.ps1", "install.cmd"]) {
+      const w = world();
+      const file = `pdd-kit-0.3.0-${platformName("win32", arch, false)}.zip`;
+      writeFileSync(join(w.releases, "v0.3.0", "SHA256SUMS"), `${"0".repeat(64)}  ${file}\n`);
+      // install.cmd beside the downloaded install.ps1, outside any checkout, runs that installer.
+      cpSync(join(repo, "scripts", "install.cmd"), join(w.root, "install.cmd"));
+      const cmd = () => runCmd(join(w.root, "install.cmd"), ["-Minimal"], { cwd: w.root, env: w.env(w.nodeArch(arch)) });
+      const { status, out } = via === "install.ps1" ? w.ps1(["-Minimal"], w.nodeArch(arch)) : (ran => ({ status: ran.status, out: `${ran.stdout}${ran.stderr}` }))(cmd());
+      assert.equal(status, 1, `${via} ${arch}: ${out}`);
+      assert.ok(out.replace(/\r?\n/g, " ").includes(`${file} does not match its SHA-256 in release v0.3.0's SHA256SUMS. Nothing was installed.`), `${via} ${arch}: ${out}`);
+      const downloads = w.calls().filter(call => call.startsWith("gh release download")).map(call => call.split(" -D ")[0]);
+      assert.deepEqual(downloads, ["gh release download v0.3.0 -R githubnext/pdd-kit -p SHA256SUMS", `gh release download v0.3.0 -R githubnext/pdd-kit -p ${file}`], `${via} ${arch}`);
+      // npm ci runs on the unpacked copy, so a release that was never unpacked has no npm call.
+      assert.ok(!w.calls().some(call => call.startsWith("npm ")), `${via} ${arch}: ${w.calls().join("\n")}`);
+      assert.ok(!existsSync(w.app), `${via} ${arch}`);
+    }
+  }
 });
 
 test("an update removes only the files the installer put in the copy it replaces, and names the ones it keeps", { skip }, () => {
@@ -413,7 +464,14 @@ for (const shell of ["powershell.exe", "pwsh.exe"]) {
       closeSync(fd);
       // The process the stand-in npm left, by the id it wrote once it ran; none when it never ran, and the file is empty.
       const pid = Number(readFileSync(holder, { encoding: "utf8", flag: "a+" }));
-      if (pid > 0) process.kill(pid);
+      // It may have ended on its own already (ESRCH), which leaves nothing to stop.
+      if (pid > 0) {
+        try {
+          process.kill(pid);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+        }
+      }
     }
   });
 }
@@ -467,12 +525,21 @@ test("a 200 answer with no release tag, or an odd one, stops the install, never 
   }
 });
 
+test("stops before any release request when node.exe can't say which processor it runs on, even after printing one", { skip }, () => {
+  const w = world();
+  const { status, out } = w.ps1(["-Minimal"], w.nodeArch("fail"));
+  assert.equal(status, 1, out);
+  assert.match(out.replace(/\r?\n/g, " "), /Could not ask .*node\.exe which processor it runs on \(node -p process\.arch failed\), so nothing was installed\./);
+  assert.ok(!w.calls().some(call => call.startsWith("gh api") || call.startsWith("gh release")), w.calls().join("\n"));
+  assert.ok(!existsSync(w.app));
+});
+
 test("refuses a machine no release is built for before it downloads anything, and names the platforms that have one", { skip }, () => {
   const w = world();
-  const { status, out } = w.ps1(["-Minimal"], { PROCESSOR_ARCHITECTURE: "x86" });
+  const { status, out } = w.ps1(["-Minimal"], w.nodeArch("ia32"));
   assert.equal(status, 1, out);
   assert.ok(
-    out.replace(/\r?\n/g, " ").includes("No release of PDD Kit is built for this machine (Windows x86), so nothing was installed. Releases are built for darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64. To build PDD Kit from source here, see https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md."),
+    out.replace(/\r?\n/g, " ").includes("No release of PDD Kit is built for this machine (Windows, with a node.exe for ia32), so nothing was installed. Releases are built for darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64. To build PDD Kit from source here, see https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md."),
     out,
   );
   assert.ok(!w.calls().some(call => call.startsWith("gh ")), w.calls().join("\n"));
@@ -483,7 +550,7 @@ test("says a release that has no build for this machine has none, and installs n
   const w = world();
   const sums = join(w.releases, "v0.3.0", "SHA256SUMS");
   writeFileSync(sums, readFileSync(sums, "utf8").split("\n").filter(line => !line.includes("win32-arm64")).join("\n"));
-  const { status, out } = w.ps1(["-Minimal"], { PROCESSOR_ARCHITECTURE: "ARM64" });
+  const { status, out } = w.ps1(["-Minimal"], w.nodeArch("arm64"));
   assert.equal(status, 1, out);
   assert.match(out, /Release v0\.3\.0 has no build for this machine \(win32-arm64\), so nothing was installed\./);
   assert.ok(!w.calls().some(call => call.includes("-p pdd-kit-0.3.0-win32-arm64.zip")), w.calls().join("\n"));

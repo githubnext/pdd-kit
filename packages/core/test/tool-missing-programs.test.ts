@@ -1,19 +1,20 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { fakeLscPackage } from "./support/lemmascript-project.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const bin = join(resolve(dirname(fileURLToPath(import.meta.url)), ".."), "bin", "pdd-kit.mjs");
 const posix = { skip: process.platform === "win32" ? "the programs are found on a POSIX PATH here" : false };
 
 test("a tool whose program isn't installed exits 1 with the fix instead of a report of nothing", posix, async t => {
-  const home = await mkdtemp(join(tmpdir(), "pdd-kit-no-programs-"));
+  const home = temporary("pdd-kit-no-programs-");
   t.after(() => rm(home, { recursive: true, force: true }));
   const onlyNode = join(home, "bin");
   await mkdir(onlyNode);
@@ -28,7 +29,8 @@ test("a tool whose program isn't installed exits 1 with the fix instead of a rep
   const cases: [string[], RegExp][] = [
     [["verus", "report", "--crate", home], /^verus report couldn't run: cargo isn't installed or isn't on PATH \(.+\)\. Install Rust with rustup; pdd-setup installs the toolchain Verus pins\.\n$/],
     [["verus", "build", "--crate", home], /^verus build couldn't run: cargo isn't installed or isn't on PATH /],
-    [["lemmascript", "report", "a.ts"], /^lemmascript report couldn't run: lsc isn't installed or isn't on PATH \(.+\)\. Run pdd-setup, which installs LemmaScript's lsc at its pin\.\n$/],
+    // The pinned lsc isn't in the tools folder, and npm, which installs it there, isn't on PATH.
+    [["lemmascript", "report", "a.ts"], /^lemmascript report couldn't run: lemmascript \S+ isn't installed, and installing it into \S+ failed: `npm install [^`]+` could not start: .+ or install it with pdd-setup\. Then run this again\.\n$/],
     [["pulse-c", "survey", "a.c"], /^pulse-c survey couldn't run: PAL isn't built at \S+\. Run pdd-setup, which clones PAL at [0-9a-f]{40} and builds it\.\n$/],
     [["pulse-c", "report", "a.c"], /^pulse-c report couldn't run: PAL isn't built at \S+\. Run pdd-setup/],
     [["pulse-csharp", "report", "a.cs"], /^pulse-csharp report couldn't run: palcs isn't built at \S+\. Run pdd-setup, which builds pal-csharp's palcs at its pin\.\n$/],
@@ -43,7 +45,7 @@ test("a tool whose program isn't installed exits 1 with the fix instead of a rep
 });
 
 test("a program a checkout should hold that is a folder, can't be run, or can't start exits 1 naming that, never a report of nothing", posix, async t => {
-  const home = await mkdtemp(join(tmpdir(), "pdd-kit-unrunnable-"));
+  const home = temporary("pdd-kit-unrunnable-");
   t.after(() => rm(home, { recursive: true, force: true }));
   const onlyNode = join(home, "bin");
   await mkdir(onlyNode);
@@ -81,7 +83,7 @@ test("a program a checkout should hold that is a folder, can't be run, or can't 
 });
 
 test("a folder option that names no folder exits 2 naming the folder, even with the program installed", posix, async t => {
-  const home = await mkdtemp(join(tmpdir(), "pdd-kit-no-folder-"));
+  const home = temporary("pdd-kit-no-folder-");
   t.after(() => rm(home, { recursive: true, force: true }));
   const programs = join(home, "bin");
   await mkdir(programs);
@@ -102,7 +104,7 @@ test("a folder option that names no folder exits 2 naming the folder, even with 
 });
 
 test("a program a tool runs is probed with --version alone, nothing that builds", posix, async t => {
-  const home = await mkdtemp(join(tmpdir(), "pdd-kit-probed-programs-"));
+  const home = temporary("pdd-kit-probed-programs-");
   t.after(() => rm(home, { recursive: true, force: true }));
   const onlyNode = join(home, "bin");
   await mkdir(onlyNode);
@@ -127,14 +129,15 @@ test("a program a tool runs is probed with --version alone, nothing that builds"
 });
 
 test("lemmascript report with an lsc that starts but whose version fails reports what lsc said, never that lsc isn't installed", { skip: posix.skip || needsNativeAddon }, async t => {
-  const home = await mkdtemp(join(tmpdir(), "pdd-kit-lsc-fails-"));
+  const home = temporary("pdd-kit-lsc-fails-");
   t.after(() => rm(home, { recursive: true, force: true }));
   const onlyNode = join(home, "bin");
   await mkdir(onlyNode);
   await symlink(process.execPath, join(onlyNode, "node"));
   await writeFile(join(home, "a.ts"), "export function f(x: number): number { return x; }\n");
   const calls = join(home, "calls.log");
-  await writeFile(join(onlyNode, "lsc"), `#!/bin/sh\necho "lsc $*" >> ${JSON.stringify(calls)}\necho "lsc: broken setup" >&2\nexit 1\n`, { mode: 0o755 });
+  // The pinned lsc where pdd-kit installs it, which starts and fails.
+  await fakeLscPackage(join(home, "tools"), `require("node:fs").appendFileSync(${JSON.stringify(calls)}, ["lsc", ...process.argv.slice(2)].join(" ") + "\\n");\nconsole.error("lsc: broken setup");\nprocess.exit(1);`);
   const lsc = await new Promise<{ code: number; stdout: string; stderr: string }>(done => {
     execFile(process.execPath, [bin, "tool", "lemmascript", "report", "a.ts"], { cwd: home, env: { HOME: home, PATH: onlyNode, PDD_KIT_TOOLS_HOME: join(home, "tools") }, timeout: 120_000 }, (error, stdout, stderr) =>
       done({ code: error ? Number(error.code ?? 1) : 0, stdout, stderr }));

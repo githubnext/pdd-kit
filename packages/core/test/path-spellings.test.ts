@@ -8,22 +8,21 @@
  * Where an entry point still prints something else for one way of naming, knownDifferences says so and why, and the
  * harness checks that it still does: once the entry point is fixed, its entry has to go, so the list only shrinks.
  */
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { rmSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
-import { toolsHome } from "../src/backends/install.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptTrust, lscTypeScript } from "../src/backends/lemmascript/trust.ts";
 import { palTrust } from "../src/backends/pulse-c/trust.ts";
 import { palcsTrust } from "../src/backends/pulse-csharp/trust.ts";
 import { specQualityTools } from "../src/backends/spec-quality-tools.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { extern, fakeRun, fn, provedAudit, record } from "./support/lemmascript-gate.ts";
+import { extern, fakeLscTools, fakeRun, fn, provedAudit, record } from "./support/lemmascript-gate.ts";
 import { fakeElanHome } from "./support/lemmascript-project.ts";
 import { external, iface, palcsOut, palOut, proved, targetMessages, testPalHeader } from "./support/pal-output.ts";
 import { projectSpellings, type Spelling } from "./support/spellings.ts";
@@ -32,16 +31,21 @@ import { writeStandIn } from "./support/stand-in.ts";
 // pulse-c's gate reads the build as $CC with $CPPFLAGS and $CFLAGS; here that is the system's cc with no flags.
 for (const name of ["CC", "CPPFLAGS", "CFLAGS"]) delete process.env[name];
 
-// Windows has no cc. There, a stand-in cc first on PATH runs the C compiler the machine has, gcc, as the trust-gate tests do.
+// Windows has no cc. There, a stand-in cc first on PATH runs clang, as the trust-gate tests' does.
 if (process.platform === "win32") {
-  const bin = await mkdtemp(join(tmpdir(), "pdd-kit-spellings-cc-"));
+  const bin = temporary("pdd-kit-spellings-cc-");
   process.on("exit", () => rmSync(bin, { recursive: true, force: true }));
-  writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec gcc \"$@\"\n");
+  writeStandIn(join(bin, "cc"), "#!/bin/sh\nexec clang --target=x86_64-w64-mingw32 \"$@\"\n");
   process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
 }
 
 // LemmaScript's gate runs Lean only through the pinned toolchain, which a set-up machine has under ELAN_HOME.
 process.env.ELAN_HOME = await fakeElanHome();
+
+// And lsc only as the pinned package pdd-kit installs in its tools folder, never one on PATH: a stand-in there, whose
+// runs fakeRun answers. The test that needs TypeScript's compiler reads the one the real pinned lsc carries, where pdd-kit
+// installed it on this machine.
+const installedTools = await fakeLscTools();
 
 const signal = new AbortController().signal;
 
@@ -58,8 +62,8 @@ const knownDifferences: Record<string, string> = {
 
 /** A scratch project of `files`, and the ways to name it, with `alias` a link inside it to its folder `lib`. */
 async function spelledProject(t: TestContext, files: Record<string, string>): Promise<{ root: string; spellings: Spelling[] }> {
-  const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-spellings-"));
-  const links = await mkdtemp(join(tmpdir(), "pdd-kit-spelling-links-"));
+  const scratch = temporary("pdd-kit-spellings-");
+  const links = temporary("pdd-kit-spelling-links-");
   t.after(() => Promise.all([rm(scratch, { recursive: true, force: true }), rm(links, { recursive: true, force: true })]));
   const root = join(scratch, "project-folder");
   for (const [path, text] of Object.entries(files)) {
@@ -155,11 +159,13 @@ test("the LemmaScript trust account shows each file by one path however the proj
 });
 
 /** The TypeScript compiler the pinned lsc carries, where pdd-kit installed it, which the LemmaScript gate reads imports with. */
-const typescript = lscTypeScript({ PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") });
+const typescript = lscTypeScript({ PDD_KIT_TOOLS_HOME: installedTools });
 
-test("the LemmaScript trust account proves a function imported from a file it checks, however the project is named", { skip: typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so TypeScript's compiler it carries isn't there` : false }, async t => {
+test("the LemmaScript trust account proves a function imported from a file it checks, however the project is named", { skip: typescript === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${installedTools}, so TypeScript's compiler it carries isn't there` : false }, async t => {
   const { spellings } = await spelledProject(t, {
     "package.json": "{}\n",
+    // One project holds both files, as lsc must read them for the import's contract to be the one bump.ts proves.
+    "tsconfig.json": `${JSON.stringify({ compilerOptions: { strict: true, target: "ESNext", module: "ESNext", moduleResolution: "bundler" }, include: ["lib/**/*.ts"] })}\n`,
     "lakefile.lean": "",
     "lean-toolchain": "leanprover/lean4:v4.34.0\n",
     "lib/bump.ts": "//@ ensures \\result >= x\nexport function bump(x: number): number {\n  return x + 1;\n}\n",
@@ -171,7 +177,7 @@ test("the LemmaScript trust account proves a function imported from a file it ch
     "lib/price.types.lean": "",
   });
   const answers = {
-    extract: { "price.ts": { functions: [fn("total")], externs: [extern("bump", ["\\result >= x"])] }, "bump.ts": { functions: [fn("bump")], externs: [] } },
+    extract: { "price.ts": { functions: [fn("total")], externs: [{ ...extern("bump", ["\\result >= x"]), params: [{ name: "x", tsType: "number", type: { kind: "int" } }] }] }, "bump.ts": { functions: [{ ...fn("bump"), ensures: ["\\result >= x"], params: [{ name: "x", tsType: "number", type: { kind: "int" } }], tsParams: [{ kind: "simple", binds: ["x"] }] }], externs: [] } },
     audit: { price: [...provedAudit("price", "total", ["propext", "bump_spec"]), record("bump_spec", "«price.types»", "axiom", { axioms: ["bump_spec"] })], bump: provedAudit("bump", "bump") },
   };
   const [created] = spellings;
@@ -196,7 +202,7 @@ test("mutate names a run's files and inputs, and the spec-quality gate judges it
     "lib/cases.json": "[[2, 3]]\n",
     "check.mjs": "import { readFileSync } from 'node:fs';\nimport { increment } from './lib/inc.js';\nfor (const [x, y] of JSON.parse(readFileSync('lib/cases.json', 'utf8'))) if (increment(x) !== y) process.exit(1);\n",
   });
-  const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-spellings-runs-"));
+  const scratch = temporary("pdd-kit-spellings-runs-");
   t.after(() => rm(scratch, { recursive: true, force: true }));
   const { mutate } = specQualityTools("model", []);
   const node = JSON.stringify(process.execPath);
@@ -207,8 +213,9 @@ test("mutate names a run's files and inputs, and the spec-quality gate judges it
     const out = join(scratch, `report-${runs++}.json`);
     const printed = await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, `work-${runs}`), "--out", out, "--root", spelling.root, "--seed", "s1", "--input", spelling.file("check.mjs"), "--input", spelling.file("lib/cases.json"), target(spelling)], signal);
     const report = JSON.parse(await readFile(out, "utf8")) as { files: unknown; inputs: unknown; root: string };
-    // What the run measured of the machine and the check's time differs from run to run, so it isn't compared.
-    const measured = /^(Check: |Ran \d+ at a time)/;
+    // What the run measured of the machine and the check's time differs from run to run, so it isn't compared: the time
+    // limit too, which without --timeout is ten times the unmutated check's time.
+    const measured = /^(Check: |Ran \d+ at a time|Time limit: )/;
     const verdict = printed.split(out).join("<report>").split("\n").filter(line => !measured.test(line)).join("\n");
     return { out, text: [verdict, JSON.stringify({ files: report.files, inputs: report.inputs, root: report.root })].join("\n") };
   };

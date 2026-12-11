@@ -5,5 +5,8 @@
 mod verus_specs;
 
 pub mod contained;
+pub mod install_lock;
+pub mod language_rules;
 pub mod paging;
+pub mod scope;
 pub mod sigils;

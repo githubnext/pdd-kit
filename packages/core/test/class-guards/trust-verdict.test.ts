@@ -1,7 +1,7 @@
 /**
  * Class guard: a trust account says `trust account: justified` only on positive evidence for every obligation, never
  * because it noticed nothing wrong. Every account records what it had to check and what the tools' output shows in a
- * ledger (packages/core/src/backends/trust-kit/ledger.ts), and the ledger's verdict, proved in ledger-rules.ts, makes
+ * ledger (packages/core/src/trust/ledger.ts), and the ledger's verdict, proved in ledger-rules.ts, makes
  * the last line. These rules keep that door the only one. They follow each name to the declaration it resolves to, so an
  * alias, a namespace import or a method reached through any binding counts as what it is.
  */
@@ -15,8 +15,8 @@ import { guardRule, hit, plantedViolation, type GuardRule, type Hit } from "./su
 
 const allowlist = new URL("./trust-verdict.allow.json", import.meta.url);
 
-const isLedgerDoor = (file: SourceFile) => file.getFilePath().endsWith("/backends/trust-kit/ledger.ts");
-const isLedgerRules = (file: SourceFile) => file.getFilePath().endsWith("/backends/trust-kit/ledger-rules.ts");
+const isLedgerDoor = (file: SourceFile) => file.getFilePath().endsWith("/src/trust/ledger.ts");
+const isLedgerRules = (file: SourceFile) => file.getFilePath().endsWith("/src/trust/ledger-rules.ts");
 /** Where trust accounts and the mutation scorer live: the backends, and the workflows' library. */
 const inAccounts = (file: SourceFile) => /\/(?:backends|workflows\/lib)\//.test(file.getFilePath());
 const isReader = (file: SourceFile) => /\/readers\/[^/]+$/.test(file.getFilePath());
@@ -134,7 +134,7 @@ const inExpectedOutput = (node: Node) => {
 const verdictText: GuardRule = {
   id: "TV-1",
   why: "a trust account's last line, `trust account: …`, is made only by the ledger's verdict, which says justified only on evidence for every obligation",
-  fix: "record the account's obligations, evidence and problems in a ledger (packages/core/src/backends/trust-kit/ledger.ts) and print the lines its verdict gives back",
+  fix: "record the account's obligations, evidence and problems in a ledger (packages/core/src/trust/ledger.ts) and print the lines its verdict gives back",
   find: project => project.getSourceFiles().filter(file => !isLedgerDoor(file)).flatMap(file => [
     ...file.getDescendants().filter(node => {
       const text = literalText(node);
@@ -151,14 +151,22 @@ const verdictText: GuardRule = {
  * a test of its own that the account's reader records and its verdict go through the same ledger.
  */
 const accounts: readonly { file: string; symbol: string }[] = [
+  { file: "packages/core/src/backends/pulse-c/trust.ts", symbol: "palTrust" },
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsTrust" },
+  { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "lemmascriptTrust" },
+  // mutate's refuted-SPOT check, which checks each refuted SPOT as the LemmaScript account does: one ledger per check.
+  { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "refuteSpots" },
+  // Verus's account without a trust list: one ledger per account, each target Verus runs a source.
+  { file: "packages/core/src/backends/verus/account.ts", symbol: "trustAccount" },
+  // spec-quality's mutation gate: one ledger per gate run, its verdict the gate's.
+  { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "judgeSpecQuality" },
 ];
 
 /** TV-2: no account decides a verdict of its own, every ledger is a named account's own, and only the door uses the proved decision. */
 function verdictDoor(named_: readonly { file: string; symbol: string }[]): GuardRule {
   return {
     id: "TV-2",
-    why: "only the ledger's verdict decides an account, each ledger is made at one construction site, outside any loop, by a named account, whose verdict it is, and only packages/core/src/backends/trust-kit/ledger.ts uses the proved decision in ledger-rules.ts, so no account counts its own problems into a verdict or judges facts it gathered itself",
+    why: "only the ledger's verdict decides an account, each ledger is made at one construction site, outside any loop, by a named account, whose verdict it is, and only packages/core/src/trust/ledger.ts uses the proved decision in ledger-rules.ts, so no account counts its own problems into a verdict or judges facts it gathered itself",
     fix: "make one TrustLedger in the account, listed in packages/core/test/class-guards/trust-verdict.test.ts, fill it (source, obligation, evidence, refusal, unread, incomplete, records, nothingToCheck) and print what its verdict() gives back",
     find: project => project.getSourceFiles().filter(file => !isLedgerDoor(file) && !isLedgerRules(file)).flatMap(file => {
       const found: Hit[] = [];
@@ -205,14 +213,14 @@ function verdictDoor(named_: readonly { file: string; symbol: string }[]): Guard
 const readerUnread: GuardRule = {
   id: "TV-3",
   why: "every record a tool-output reader (readers/) couldn't read reaches the ledger as unread, one line each, never dropped, counted or folded into another reason",
-  fix: "hand the reader's result straight to the ledger, `ledger.records(read(...), subject, lines)`, which records each unread line and gives back the records",
+  fix: "hand the reader's result straight to the ledger, `ledger.records(read(...), subject, lines)`, which records each unread line and gives back the records, or `ledger.readWhole(read(...), subject, lines)`, which gives back the rest of the result",
   find: project => project.getSourceFiles().filter(file => !isReader(file)).flatMap(file => references(file, isReader).filter(use => returnsUnread(use.symbol)).flatMap(({ node }) => {
     if (!isCalled(node)) return [hit(node, "a reader used as a value")];
     const call = node.getParent()!;
     const through = call.getParent();
     // The handoff counts only when the callee is surely the ledger's records: one member, never a key that may reach several.
     const targets = Node.isCallExpression(through) && through.getArguments()[0] === call ? named(through.getExpression()) : [];
-    const intoRecords = targets.length === 1 && declaredIn(targets[0], isLedgerDoor, ["records"]);
+    const intoRecords = targets.length === 1 && declaredIn(targets[0], isLedgerDoor, ["records", "readWhole"]);
     return intoRecords ? [] : [hit(call, "its unread doesn't go straight to the ledger")];
   })),
 };
@@ -223,7 +231,16 @@ const readerUnread: GuardRule = {
  * adds its own, as `{ file, symbol }`, the file from the repository's root.
  */
 const obligationSources: readonly { file: string; symbol: string }[] = [
+  { file: "packages/core/src/backends/pulse-c/trust.ts", symbol: "palObligations" },
   { file: "packages/core/src/backends/pulse-csharp/trust.ts", symbol: "palcsObligations" },
+  { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "lemmascriptObligations" },
+  { file: "packages/core/src/backends/lemmascript/trust.ts", symbol: "refutedObligations" },
+  // Verus: each library and binary target the account runs Verus on, which must be verified.
+  { file: "packages/core/src/backends/verus/account.ts", symbol: "targetObligation" },
+  // Verus: each proof-oriented test (/// pdd_spot) the sources mark, which a test target's verified run must hold.
+  { file: "packages/core/src/backends/verus/account.ts", symbol: "spotObligations" },
+  // spec-quality's mutation gate: the mutants each full run chose, rebuilt from its files, seed and planned count.
+  { file: "packages/core/src/workflows/lib/spec-quality.ts", symbol: "mutationObligations" },
 ];
 
 /** TV-4: obligations are enumerated only by the named obligation sources. */
@@ -244,16 +261,16 @@ guardRule(obligationSource(obligationSources), allowlist);
 
 /** The ledger's real door and rules, planted beside each rule's planted violations, where they must add no hit. */
 const ledger = {
-  "src/backends/trust-kit/ledger.ts": readFileSync(new URL("../../src/backends/trust-kit/ledger.ts", import.meta.url), "utf8"),
-  "src/backends/trust-kit/ledger-rules.ts": readFileSync(new URL("../../src/backends/trust-kit/ledger-rules.ts", import.meta.url), "utf8"),
+  "src/trust/ledger.ts": readFileSync(new URL("../../src/trust/ledger.ts", import.meta.url), "utf8"),
+  "src/trust/ledger-rules.ts": readFileSync(new URL("../../src/trust/ledger-rules.ts", import.meta.url), "utf8"),
 };
 
 test("TV-1 finds every literal that makes a `trust account` line outside the door, and the door's justified line used outside it and a ToolHelp's expected output", () => {
   plantedViolation(verdictText, {
     ...ledger,
     "src/backends/x/trust.ts": [
-      "import * as door from \"../trust-kit/ledger.ts\";",
-      "import { justifiedLine } from \"../trust-kit/ledger.ts\";",
+      "import * as door from \"../../trust/ledger.ts\";",
+      "import { justifiedLine } from \"../../trust/ledger.ts\";",
       "import type { ToolHelp } from \"../tool-help.ts\";",
       "export const pass = () => \"trust account: justified\";",
       "export const fail = (n: number) => `trust account: ${n} problem(s)`;",
@@ -272,8 +289,8 @@ test("TV-2 finds a verdict of an account's own, a call to one, the proved decisi
   const files = {
     ...ledger,
     "src/backends/x/trust.ts": [
-      "import { TrustLedger } from \"../trust-kit/ledger.ts\";",
-      "import * as rules from \"../trust-kit/ledger-rules.ts\";",
+      "import { TrustLedger } from \"../../trust/ledger.ts\";",
+      "import * as rules from \"../../trust/ledger-rules.ts\";",
       "export const verdict = (problems: number) => problems === 0;",
       "export const decide = (problems: number) => verdict(problems);",
       "export function account(): boolean {",
@@ -317,12 +334,12 @@ test("TV-2 finds a verdict of an account's own, a call to one, the proved decisi
   ]);
 });
 
-test("TV-3 finds a reader's result that doesn't go straight to the ledger, and such a reader used as a value, and passes one that does or a reader that gives back no unread", () => {
+test("TV-3 finds a reader's result that doesn't go straight to the ledger, and such a reader used as a value, and passes one that does, through records or readWhole, or a reader that gives back no unread", () => {
   plantedViolation(readerUnread, {
     ...ledger,
     "src/readers/depfile.ts": "export function readDepfile(text: string): { records: string[]; unread: string[] } {\n  return { records: text.split(\" \"), unread: [] };\n}\nexport const isRule = (line: string): boolean => line.endsWith(\":\");\n",
     "src/backends/x/trust.ts": [
-      "import { TrustLedger } from \"../trust-kit/ledger.ts\";",
+      "import { TrustLedger } from \"../../trust/ledger.ts\";",
       "import * as readers from \"../../readers/depfile.ts\";",
       "import { isRule, readDepfile as read } from \"../../readers/depfile.ts\";",
       "export function account(text: string): string[] {",
@@ -334,6 +351,9 @@ test("TV-3 finds a reader's result that doesn't go straight to the ledger, and s
       "  const opaque = ledger[\"records\" as keyof TrustLedger](read(text), \"d.d\", lines);",
       "  const kept = read(text);",
       "  for (const line of kept.unread) lines.push(ledger.unread(line));",
+      "  const whole = ledger.readWhole(read(text), \"e.d\", lines);",
+      "  const held = read(text);",
+      "  const late = ledger.readWhole(held, \"f.d\", lines);",
       "  const reader = readers.readDepfile;",
       "  const { readDepfile: taken } = readers;",
       "  const { \"readDepfile\": quoted } = readers;",
@@ -342,18 +362,18 @@ test("TV-3 finds a reader's result that doesn't go straight to the ledger, and s
       "  lines.push(...(readers as Record<string, (text: string) => { records: string[] }>)[which]!(text).records);",
       "  const dynamic = (readers as typeof readers)[which as \"readDepfile\"];",
       "  if (isRule(text) || [text].some(isRule)) lines.push(text);",
-      "  lines.push(...read(text).records, ...readers[\"readDepfile\"](text).records, ...files, ...more, ...keyed, ...reader(text).records, ...taken(text).records, ...quoted(text).records, ...computed(text).records, ...dynamic(text).records, String(opaque));",
+      "  lines.push(...read(text).records, ...readers[\"readDepfile\"](text).records, ...files, ...more, ...keyed, ...reader(text).records, ...taken(text).records, ...quoted(text).records, ...computed(text).records, ...dynamic(text).records, String(opaque), ...whole.records, ...late.records);",
       "  return lines;",
       "}",
     ].join("\n"),
-  }, 9);
+  }, 10);
 });
 
 test("TV-4 finds obligations enumerated, or none declared, outside the named obligation sources, through any binding", () => {
   const files = {
     ...ledger,
     "src/backends/x/trust.ts": [
-      "import { TrustLedger } from \"../trust-kit/ledger.ts\";",
+      "import { TrustLedger } from \"../../trust/ledger.ts\";",
       "export function functionsToProve(ledger: TrustLedger, names: string[]): void {",
       "  for (const name of names) ledger.obligation(\"a.ts\", \"proof\", name, \"a.ts\");",
       "  if (!names.length) ledger.nothingToCheck(\"a.ts\");",

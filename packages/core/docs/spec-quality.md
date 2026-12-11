@@ -86,6 +86,10 @@ The differential bars apply only to a unit with a TLA+ model or extracted C:
 
 A pass is strong evidence, not a mathematical proof: it checks only small one-place changes, and only the inputs that ran.
 
+`mutate` never changes a string's text outside a spec, so a file whose only code is fixed strings has no site to mutate. A rule that returns a fixed shell line is one example. `spec-quality` refuses such a file's `code` run with "no site to mutate", and nothing waives that refusal.
+
+The unit's evidence is then its `spec` run and hand-written code mutants that adversarial reviewers record. Each hand-written mutant changes the text to other valid text: for example, it changes one character, swaps two lines, or drops one. Each mutant must be killed. List the refusal and the hand-written mutants in the pull request.
+
 ## Run the checks by hand
 
 Each backend has the same three commands: `mutate`, `differential`, and `spec-quality`. Run them from your project's root folder. They need the `pdd-kit` command, which the [installer](../../../docs/reference/glossary.md#the-installer) adds.
@@ -121,11 +125,14 @@ Replace the following:
 - `CROSSCHECK_DIR`: The unit's crosscheck folder, such as `models/tla/MODULE/crosscheck/`, or its `manifest.json`.
 - `UNIT`: The unit's name. `SEED`, `SECONDS`, and `COUNT` are a random seed, a time limit, and a count.
 - The spec file is the one that `--kind spec` changes. For Verus, it is the unit's own source file, plus `src/verus_specs.rs`. For TLA+, it is in `models/tla/<Module>/`.
+- `mutate` never changes a comment or a string. In TypeScript and JavaScript, the code inside a template literal's `${…}` is code, and only the template's text is a string.
 - A file can hold its own spec. Then `--kind spec` changes only that spec, and `--kind code` changes only the rest. A file holds its own spec in these places:
   - TypeScript: LemmaScript's `//@` lines.
   - C#: pal-csharp's spec attributes.
   - C: PAL's annotation macros, such as `_requires`, `_ensures`, `_invariant` and `_ghost_stmt`. `mutate` reads C as GNU C and C23 do, without trigraphs. In strict pre-C23 ISO C (such as `-std=c11`), a trailing `??/` continues a comment for the compiler, but not for `mutate`.
-  - Rust: inside `verus!`, Verus's clauses (such as `requires`, `ensures`, `invariant` and `decreases`), spec and proof functions, proof blocks, and ghost `assert`, `assume` and `let`. Anywhere in the file, the `#[verus_spec]` attribute and Verus's proof and state machine macros.
+  - Rust: for Verus, `--kind spec` changes only the contract, and neither kind changes the proof.
+    - Contract (`--kind spec`): promise clauses (such as `requires`, `ensures`, `recommends`, and loop invariants), whole spec functions, proof function signatures, `#[verus_spec]` contract clauses, and state machine macros.
+    - Proof (unchanged by either kind): proof blocks, `proof!` macros, proof function bodies, ghost `assert`, `assert forall`, `assume`, and `let`, `Ghost(…)`, and `Tracked(…)`. Outside a spec function, this also covers `decreases` (with `when` and `via`), provers such as `by (nonlinear_arith)`, and `with` ghost parameters. A survivor in the proof shows only that a hint was not needed, not that a contract is weak.
 
   In any other file, a `//@` line is a comment and a spec-like attribute string is a string, so neither kind changes it.
 - Each backend's own check exits `125` when its tool refuses the mutated files:
@@ -139,7 +146,9 @@ Replace the following:
 
 Without `--check`, `mutate` checks each file's mutants with the backend's own command for that file, the one that `pdd-kit tool BACKEND knowledge FILE` names. For `--kind code`, that is the prove command, as after the proof. A SPOT pins a contract and never the code, so a code run leaves out the SPOTs that `--input` names. The prove command still verifies the SPOTs that it finds itself, as the CI step does. For `--kind spec` or `--kind model`, it is the check, as while planning, which verifies the SPOTs too. Each reads the contracts.
 
-For Verus, after the check passes, `mutate` enables each refuted SPOT alone and requires Verus to reject it inside that SPOT. So a spec mutant that lets a refuted SPOT verify is killed.
+For Verus, after the check passes, `mutate` enables each refuted SPOT alone and requires Verus to reject it inside that SPOT. For LemmaScript, `mutate` turns each refuted SPOT's `//@ skip` off, and Lean must not prove it, as the trust gate checks. So a spec mutant that lets a refuted SPOT verify is killed.
+
+For LemmaScript, before the refuted SPOTs, `mutate` also runs the clause check on each unit file. It reads the file's `//@` clauses with the pinned `lsc`, as CI's clause check does, and the faithful subset must admit every read. Lean reads an element past an array's end as the type's default, so a spec mutant that loosens the bound before a read can still prove. The clause check refuses that read, and the mutant is killed there. The report's `check` names the step, and its output names each refused read (`UNFAITHFUL file:line`).
 
 A plain build or test run, such as `cargo test`, builds the code without them, so a contract's mutant passes it and survives. For example, this command changes the spec clauses in `src/lib.rs`, one mutant at a time. It checks each mutant with Verus's own check, which verifies the crate with its test targets, where the SPOTs in `tests/spots.rs` are. `--input` records the hash of that file:
 

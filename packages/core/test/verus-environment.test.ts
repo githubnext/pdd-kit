@@ -1,9 +1,9 @@
+import { personal, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, join, parse } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -13,8 +13,8 @@ import { runTool } from "../src/backends/tool-cli.ts";
 import { verus as verusBackend, verusCiProve, verusProve, verusRelease } from "../src/backends/verus/index.ts";
 import { verusArtifacts, verusBundle } from "../src/backends/verus/bundle.ts";
 import { verusBundleName, verusInstallLines } from "../src/backends/verus/account.ts";
-import { findUnzipLines, unzipLine } from "../src/backends/verus/unzip.ts";
-import * as sharedUnzip from "../src/backends/unzip.ts";
+import { findUnzipLines, unzipLine } from "../src/backends/unzip-rules.ts";
+import { systemProgramLine } from "../src/backends/verus/system.ts";
 import { platformOf, type Artifact } from "../src/backends/install.ts";
 import { temporary } from "./support/hermetic.ts";
 import { shArgv, systemEnv, writeStandIn } from "./support/stand-in.ts";
@@ -53,8 +53,11 @@ esac
 
 const otherCommit = "0123456789abcdef0123456789abcdef01234567";
 
-/** Rust's own homes, kept when a test moves HOME, so rustup and Cargo still find their toolchains and registry. */
-const rustHomes = { RUSTUP_HOME: process.env.RUSTUP_HOME || join(homedir(), ".rustup"), CARGO_HOME: process.env.CARGO_HOME || join(homedir(), ".cargo") };
+/**
+ * rustup's home, kept when a test moves HOME, so rustup still finds its toolchains; and Cargo's, the runner's CARGO_HOME
+ * when it names one, else one of this file's own, never the person's ~/.cargo, whose configuration would reach the tests.
+ */
+const rustHomes = { RUSTUP_HOME: personal.rustup, CARGO_HOME: process.env.CARGO_HOME || join(temporary("pdd-kit-cargo-home-"), ".cargo") };
 
 /** `body` with HOME and PATH set as given, and process.env restored after. On Windows, where os.homedir() reads USERPROFILE, HOME's folder is USERPROFILE's too. */
 async function withEnv<T>(env: Record<string, string | undefined>, body: () => Promise<T>): Promise<T> {
@@ -93,7 +96,7 @@ const signal = () => AbortSignal.timeout(120_000);
 // A build's sandbox PATH had no Verus on it: `cargo verus` and pdd-kit's own report and trust tools failed with
 // "no such command: `verus`", while the pinned bundle sat ignored in the project and in ~/.local/verus.
 test("pdd-kit's Verus tools find the pinned bundle off PATH: pdd-kit's tools folder, the main checkout's .verus from a build's worktree, or ~/.local/verus, never one of another release", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-path-"));
+  const root = temporary("pdd-kit-verus-path-");
   try {
     const { main, worktree } = hostWithWorktree(root);
     const home = join(root, "home");
@@ -126,7 +129,7 @@ test("pdd-kit's Verus tools find the pinned bundle off PATH: pdd-kit's tools fol
 });
 
 test("every session puts the pinned Verus first on PATH from pdd-kit's tools folder, else ~/.local/verus, and never from the project or another release", async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-session-"));
+  const root = temporary("pdd-kit-verus-session-");
   try {
     const { main, worktree } = hostWithWorktree(root);
     const home = join(root, "home");
@@ -172,7 +175,7 @@ test("without the pinned Verus, a session reads no VERUS_Z3_PATH from the enviro
 // The build's first task spent its attempts writing the crate by trial; and a fan-out's builds each wrote their own specs
 // of the same outside types into one crate, which the verifier then refused once two of them merged.
 test("scaffold sets the host's own crate up in place from what the installed cargo verus new writes, in a build's worktree: the manifest and the one spec module, nothing under verified/, no trust list, no toolchain file, and the host's workspace as it is", { skip: needsNativeAddon }, async () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-scaffold-"));
+  const root = temporary("pdd-kit-verus-scaffold-");
   try {
     const { main, worktree } = hostWithWorktree(root);
     const home = join(root, "home");
@@ -256,7 +259,7 @@ const releaseZip = (version: string) => zip([
 ]);
 
 test("the documented Verus install checks the zip's SHA-256 before it unpacks anything, unpacks it outside the checkout and every trusted folder, and only then moves it into pdd-kit's tools folder, marked as PDD Kit's install", () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-install-"));
+  const root = temporary("pdd-kit-verus-install-");
   try {
     const version = "0.2099.01.01.0000000";
     const archive = releaseZip(version);
@@ -356,13 +359,12 @@ const slipZip = (token: string) => zip([
 ]);
 
 test("the documented Verus install unpacks its zip with the system's own unzip, else under Git for Windows with Windows' own tar.exe, else stops saying what to do; neither unpacks an entry outside the folder, and tar refuses one that climbs out", async () => {
-  assert.deepEqual([findUnzipLines, unzipLine("ZIP", "INTO")], [sharedUnzip.findUnzipLines, sharedUnzip.unzipLine("ZIP", "INTO")], "the Verus copy unpacks as the shared lines lean-kit's installs use");
   const lines = verusInstallLines(verusRelease);
-  const unpacking = [...findUnzipLines, unzipLine('"$zip"', '"$work/.verus"')];
+  const unpacking = [...findUnzipLines(), unzipLine('"$zip"', '"$work/.verus"')];
   const at = lines.indexOf(unpacking[0]!);
   assert.deepEqual(lines.slice(at, at + unpacking.length), unpacking, "the install unpacks with the shared lines");
   assert.ok(at > lines.findIndex(line => line.includes("not the $pinned pdd-kit pins")), "only after the SHA-256 check");
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-unzip-"));
+  const root = temporary("pdd-kit-verus-unzip-");
   try {
     const token = randomUUID();
     const good = join(root, "good.zip");
@@ -372,13 +374,13 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
     // The unpack line with each unpacker this machine has, named as the lines before it find it.
     const unpack = async (presets: { unzip_program: string; unzip_tar: string }, archive: string, work: string) => {
       mkdirSync(work);
-      return await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: unpacking.at(-1)!, ...presets, zip: archive, work } });
+      return await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: `${systemProgramLine}\n${unpacking.at(-1)!}`, ...presets, zip: archive, work } });
     };
     const found = async (script: string) => (await shell(script, { shell: "sh" })).stdout.trim();
     const unpackers: [string, { unzip_program: string; unzip_tar: string }][] = [];
-    const unzipProgram = await found("command -p -v unzip || :");
+    const unzipProgram = await found(`${systemProgramLine}; system_program unzip || :`);
     if (unzipProgram) unpackers.push(["unzip", { unzip_program: unzipProgram, unzip_tar: "" }]);
-    if (process.platform === "win32") unpackers.push(["Windows' tar", { unzip_program: "", unzip_tar: `${await found("command -p cygpath -u -S")}/tar.exe` }]);
+    if (process.platform === "win32") unpackers.push(["Windows' tar", { unzip_program: "", unzip_tar: `${await found(`${systemProgramLine}; system_run cygpath -u -S`)}/tar.exe` }]);
     assert.ok(unpackers.length > 0, "this machine has an unpacker to test");
     // The folders the zip with entries that climb out was unpacked into, where its entries may land.
     const slipped: string[] = [];
@@ -400,7 +402,7 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
     mkdirSync(shadowed);
     const mark = join(root, "function-ran");
     const system = (await found("printf '%s-%s' \"$(uname -s)\" \"$(uname -m)\"")) || "unknown";
-    const withFunction = await shell('unzip() { echo ran >> "$MARK"; }; eval "$FIND"; eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { FIND: findUnzipLines.join("\n"), UNPACK: unpacking.at(-1)!, MARK: mark, system, zip: good, work: shadowed } });
+    const withFunction = await shell('unzip() { echo ran >> "$MARK"; }; eval "$FIND"; eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { FIND: [systemProgramLine, ...findUnzipLines()].join("\n"), UNPACK: unpacking.at(-1)!, MARK: mark, system, zip: good, work: shadowed } });
     assert.ok(!existsSync(mark), "the function never ran");
     if (unzipProgram) {
       assert.equal(withFunction.code, 0, withFunction.stderr);
@@ -414,7 +416,7 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
     ] as const) {
       const work = join(root, `neither-${system}`);
       mkdirSync(work);
-      const neither = await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: unpacking.at(-1)!, unzip_program: "", unzip_tar: "", system, zip: good, work } });
+      const neither = await shell('eval "$UNPACK"', { shell: "sh", options: ["-eu"], vars: { UNPACK: `${systemProgramLine}\n${unpacking.at(-1)!}`, unzip_program: "", unzip_tar: "", system, zip: good, work } });
       assert.equal(neither.code, 1, neither.stderr);
       assert.equal(neither.stderr, says, system);
       assert.ok(!existsSync(join(work, ".verus")), `${system}: nothing unpacked`);
@@ -423,7 +425,7 @@ test("the documented Verus install unpacks its zip with the system's own unzip, 
 });
 
 test("the documented Verus install, run whole, lands no entry of a zip whose pin is its own outside the bundle's folder: neither one that climbs out with `..` nor one with an absolute path", () => {
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-zip-slip-"));
+  const root = temporary("pdd-kit-verus-zip-slip-");
   try {
     const version = "0.2099.01.01.0000000";
     const token = randomUUID();
@@ -460,7 +462,7 @@ test("the CI step and prove run no Verus or cargo of the shell's own, and the se
   }
   const ready = verusBackend.setup.ready.argv[2]!;
   assert.doesNotMatch(ready, /cargo|verus --|"\$v\/verus"(?! *\])|\bPATH=/, "the ready check runs neither Verus nor cargo, and changes no PATH");
-  const root = mkdtempSync(join(tmpdir(), "pdd-kit-verus-ready-"));
+  const root = temporary("pdd-kit-verus-ready-");
   try {
     const checkout = join(root, "checkout");
     mkdirSync(checkout);

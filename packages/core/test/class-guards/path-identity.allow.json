@@ -50,27 +50,6 @@
   },
   {
     "rule": "PI-1",
-    "file": "packages/core/src/backends/lemmascript/mutations.ts",
-    "symbol": "lscMorph",
-    "count": 1,
-    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
-  },
-  {
-    "rule": "PI-1",
-    "file": "packages/core/src/backends/lemmascript/trust.ts",
-    "symbol": "lscTypeScript",
-    "count": 1,
-    "reason": "Not yet on the door: move to realPathAsStored or repositoryPath (packages/core/src/workflows/lib/repository-paths.ts)."
-  },
-  {
-    "rule": "PI-1",
-    "file": "packages/core/src/backends/lemmascript/union-fields.mjs",
-    "symbol": "lscEntry",
-    "count": 1,
-    "reason": "A standalone script that node runs as plain JavaScript, so it can't import the TypeScript door; it keeps its own path handling."
-  },
-  {
-    "rule": "PI-1",
     "file": "packages/core/src/backends/pulse-c/tools.ts",
     "symbol": "run",
     "count": 2,
@@ -225,21 +204,7 @@
   },
   {
     "rule": "PI-2",
-    "file": "packages/core/src/backends/lemmascript/imports.ts",
-    "symbol": "resolveImport",
-    "count": 1,
-    "reason": "Whether an import specifier is relative (`./` or `../`), as TypeScript reads one: not containment, which inside() decides with the folder rule."
-  },
-  {
-    "rule": "PI-2",
-    "file": "packages/core/src/backends/lemmascript/mutations.ts",
-    "symbol": "lscMorph",
-    "count": 1,
-    "reason": "Not yet on the folder rule: move to leavesFolder or realPathWithin (packages/core/src/leaves-folder.ts)."
-  },
-  {
-    "rule": "PI-2",
-    "file": "packages/core/src/backends/source.ts",
+    "file": "packages/core/src/backends/source-rules.ts",
     "symbol": "isFolderName",
     "count": 1,
     "reason": "A rule for one folder name under the tools home, which refuses `..` anywhere in it: not containment."
@@ -428,13 +393,6 @@
   },
   {
     "rule": "PI-4",
-    "file": "packages/core/src/backends/lemmascript/imports.ts",
-    "symbol": "inside",
-    "count": 1,
-    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
-  },
-  {
-    "rule": "PI-4",
     "file": "packages/core/src/backends/lemmascript/trust.ts",
     "symbol": "lemmascriptTrust",
     "count": 1,
@@ -534,7 +492,7 @@
   {
     "rule": "PI-4",
     "file": "packages/core/src/backends/trust-kit/file.ts",
-    "symbol": "writeTrustGate",
+    "symbol": "writeThrough",
     "count": 1,
     "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
   },

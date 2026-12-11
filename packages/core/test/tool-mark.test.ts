@@ -1,10 +1,10 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { pinnedToolHome, ToolInstallStop, type PinnedTool } from "../src/backends/install.ts";
@@ -20,6 +20,7 @@ import { apalacheTool, tlaToolsTool } from "../src/backends/tla/pins.ts";
 import { tlaSources } from "../src/backends/tla/sources.ts";
 import { isIdChar, isMarkFor, isMarkId, isNameChar, isPlainName, markLine } from "../src/backends/tool-mark.ts";
 import { verusTool } from "../src/backends/verus/bundle.ts";
+import { isOneFolder, isPortableName } from "../src/backends/install-rules.ts";
 import { verusToolSource } from "../src/backends/verus/sources.ts";
 
 /** Every tool pdd-kit installs and marks: the pinned tools and the source checkouts of each backend's sources. */
@@ -40,6 +41,16 @@ test("every tool pdd-kit marks has a name and version of printable ASCII without
   for (const { tool, version } of tools) {
     assert.equal(isPlainName(tool), true, tool);
     assert.equal(isPlainName(version), true, `${tool} ${version}`);
+  }
+});
+
+test("every tool pdd-kit installs has a name and version the install's folder and portable-name rules take, so no pin's install stops on its own name", async () => {
+  const tools = await markedTools();
+  for (const { tool, version } of tools) {
+    for (const name of [tool, version]) {
+      assert.equal(isOneFolder(name), true, `${tool} ${version}: ${JSON.stringify(name)} is one path component`);
+      assert.equal(isPortableName(name), true, `${tool} ${version}: ${JSON.stringify(name)} is of the portable-name syntax`);
+    }
   }
 });
 
@@ -80,7 +91,7 @@ test("text outside printable ASCII is never a mark, in node as in the proof", ()
 
 /** An online session with a fresh tools folder, both restored after the test. */
 async function online(t: TestContext): Promise<string> {
-  const tools = await mkdtemp(join(tmpdir(), "pdd-kit-mark-"));
+  const tools = temporary("pdd-kit-mark-");
   const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE };
   process.env.PDD_KIT_TOOLS_HOME = tools;
   delete process.env.ATOMIC_OFFLINE;

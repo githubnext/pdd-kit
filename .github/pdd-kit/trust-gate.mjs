@@ -16,48 +16,197 @@
 // It exits 0 only when the account is justified, 1 when it isn't or can't be read, and 2 on a backend it doesn't serve
 // or a mistake in its arguments. --help alone, or right after a backend, prints how to call it and exits 0.
 // pdd-kit trust gate for: lemmascript, verus
-import { spawn, spawnSync } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { accessSync, constants, existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { access, cp, lstat, mkdir, mkdtemp, open, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { accessSync, closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
+import { access, link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { availableParallelism, homedir, tmpdir, totalmem } from "node:os";
-import { basename, delimiter, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join, posix, relative, resolve, sep, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
+import * as node_child_process from "node:child_process";
+import * as node_crypto from "node:crypto";
+import * as node_fs from "node:fs";
+import * as node_fs_promises from "node:fs/promises";
+import * as node_os from "node:os";
+import * as node_path from "node:path";
 
 const kitGate = await (async () => {
+// backends/lean-kit/audit-rules.ts
+const module_backends_lean_kit_audit_rules = (() => {
+/**
+ * The rules pdd-kit reads the Lean audit program's records by, and judges each audited constant by, as functions of
+ * plain values. The caller parses each line as JSON and passes in what it found: an object's own keys, the JSON shape of
+ * each value (`null`, `boolean`, `integer`, `number`, `string`, `strings` for an array of strings only, `array` or
+ * `object`), and the text of each string value.
+ */
+/** Whether `axiom` is one of Lean's three standard axioms. */
+function isStandardAxiom(axiom) {
+    //@ ensures \result <==> (axiom === "propext" || axiom === "Classical.choice" || axiom === "Quot.sound")
+    return axiom === "propext" || axiom === "Classical.choice" || axiom === "Quot.sound";
+}
+/** Whether `axiom` is one a proof brings in when it trusts compiled evaluation, as `native_decide` and `Lean.ofReduceBool` do. */
+function isNativeAxiom(axiom) {
+    //@ ensures \result <==> (axiom === "Lean.ofReduceBool" || axiom === "Lean.ofReduceNat" || axiom === "Lean.trustCompiler" || axiom.indexOf("native_decide") >= 0)
+    return axiom === "Lean.ofReduceBool" || axiom === "Lean.ofReduceNat" || axiom === "Lean.trustCompiler" || axiom.indexOf("native_decide") >= 0;
+}
+/** Whether the trust gate lets a proof rest on `axiom`, given the axioms lsc wrote for the externs it assumes. */
+function isAllowedAxiom(axiom, externAxioms) {
+    // The trust gate lets a proof rest on an axiom only when it is one of Lean's three standard axioms or one lsc wrote for an extern, and never on sorryAx or a native-code axiom
+    //@ ensures \result <==> (isStandardAxiom(axiom) || (externAxioms.includes(axiom) && axiom !== "sorryAx" && !isNativeAxiom(axiom)))
+    return isStandardAxiom(axiom) || (externAxioms.includes(axiom) && axiom !== "sorryAx" && !isNativeAxiom(axiom));
+}
+/**
+ * Whether the trust gate accepts an audited constant: its axioms, its kind, whether it is an axiom lsc wrote for an
+ * extern, and whether it carries `@[extern]` or `@[implemented_by]`.
+ */
+function passesGate(axioms, externAxioms, kind, externAxiom, extern, implementedBy) {
+    //@ type i nat
+    // The trust gate accepts a constant only when every axiom it rests on is allowed, it is no axiom lsc didn't write, and it carries no @[extern] or @[implemented_by]
+    //@ ensures \result <==> (forall(k: nat, k < axioms.length ==> isAllowedAxiom(axioms[k], externAxioms)) && !(kind === "axiom" && !externAxiom) && !extern && !implementedBy)
+    let passes = !(kind === "axiom" && !externAxiom) && !extern && !implementedBy;
+    let i = 0;
+    while (i < axioms.length) {
+        //@ invariant i <= axioms.length
+        //@ invariant passes <==> (forall(k: nat, k < i ==> isAllowedAxiom(axioms[k], externAxioms)) && !(kind === "axiom" && !externAxiom) && !extern && !implementedBy)
+        //@ decreases axioms.length - i
+        if (!isAllowedAxiom(axioms[i], externAxioms))
+            passes = false;
+        i = i + 1;
+    }
+    return passes;
+}
+/**
+ * Whether the axiom report leaves an audited constant unmarked: its axioms, its kind, whether its declaration is in the
+ * source, and whether it carries `@[extern]` or `@[implemented_by]`.
+ */
+function isUnmarked(axioms, kind, declared, extern, implementedBy) {
+    //@ type i nat
+    // The axiom report leaves a constant unmarked only when it rests on standard axioms alone, declares no axiom or opaque, and carries no @[extern] or @[implemented_by]
+    //@ ensures \result <==> (forall(k: nat, k < axioms.length ==> isStandardAxiom(axioms[k])) && !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy)
+    let unmarked = !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy;
+    let i = 0;
+    while (i < axioms.length) {
+        //@ invariant i <= axioms.length
+        //@ invariant unmarked <==> (forall(k: nat, k < i ==> isStandardAxiom(axioms[k])) && !(declared && (kind === "axiom" || kind === "opaque")) && !extern && !implementedBy)
+        //@ decreases axioms.length - i
+        if (!isStandardAxiom(axioms[i]))
+            unmarked = false;
+        i = i + 1;
+    }
+    return unmarked;
+}
+/** Whether `kind` is one of the kinds of constant the audit prints. */
+function isAuditKind(kind) {
+    //@ ensures \result <==> (kind === "theorem" || kind === "def" || kind === "axiom" || kind === "opaque" || kind === "inductive" || kind === "constructor" || kind === "recursor" || kind === "quot")
+    return kind === "theorem" || kind === "def" || kind === "axiom" || kind === "opaque" || kind === "inductive" || kind === "constructor" || kind === "recursor" || kind === "quot";
+}
+/** Whether a value of JSON shape `shape`, and text `text` when it is a string, is one the audit prints for `field`. */
+function fieldFits(field, shape, text) {
+    //@ ensures \result <==> (((field === "name" || field === "user_name" || field === "module") && shape === "string" && text.length > 0) || (field === "kind" && shape === "string" && isAuditKind(text)) || ((field === "declared" || field === "extern") && shape === "boolean") || ((field === "levels" || field === "type_uses" || field === "value_uses" || field === "axioms") && shape === "strings") || (field === "type" && shape === "string") || ((field === "value" || field === "implemented_by") && (shape === "null" || shape === "string")))
+    return ((field === "name" || field === "user_name" || field === "module") && shape === "string" && text.length > 0)
+        || (field === "kind" && shape === "string" && isAuditKind(text))
+        || ((field === "declared" || field === "extern") && shape === "boolean")
+        || ((field === "levels" || field === "type_uses" || field === "value_uses" || field === "axioms") && shape === "strings")
+        || (field === "type" && shape === "string")
+        || ((field === "value" || field === "implemented_by") && (shape === "null" || shape === "string"));
+}
+/** Whether an object with own keys `keys`, value shapes `shapes` and texts `texts` is exactly one audit record. */
+function isAuditRecord(keys, shapes, texts) {
+    //@ type i nat
+    //@ requires keys.length === shapes.length && keys.length === texts.length
+    // The audit reader takes a line as a constant only when it has exactly the audit's thirteen fields, each with the shape the audit prints it in
+    //@ ensures \result <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
+    let fits = keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind")
+        && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses")
+        && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms");
+    let i = 0;
+    while (i < keys.length) {
+        //@ invariant i <= keys.length
+        //@ invariant fits <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < i ==> fieldFits(keys[k], shapes[k], texts[k])))
+        //@ decreases keys.length - i
+        if (!fieldFits(keys[i], shapes[i], texts[i]))
+            fits = false;
+        i = i + 1;
+    }
+    return fits;
+}
+/** Whether a `states` object with own keys `keys`, value shapes `shapes` and texts `texts` names exactly a theorem and the def it states. */
+function isStatesPair(keys, shapes, texts) {
+    //@ requires keys.length === shapes.length && keys.length === texts.length
+    //@ ensures \result <==> (keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string" && texts[0].length > 0 && texts[1].length > 0)
+    return keys.length === 2 && keys.includes("theorem") && keys.includes("def") && shapes[0] === "string" && shapes[1] === "string"
+        && texts[0].length > 0 && texts[1].length > 0;
+}
+/**
+ * The name of the theorem in a `states` pair the caller has already checked with isStatesPair: the text of its
+ * `theorem` key, its first key or its second. It validates nothing; anything but two keys and two texts gives "".
+ */
+function statedTheorem(keys, texts) {
+    //@ ensures \result === (keys.length === 2 && texts.length === 2 ? (keys[0] === "theorem" ? texts[0] : texts[1]) : "")
+    if (keys.length !== 2 || texts.length !== 2)
+        return "";
+    return keys[0] === "theorem" ? texts[0] : texts[1];
+}
+/**
+ * What one line of the audit's output is, from its object's own keys, value shapes and texts, and for a `states` line
+ * those of its `states` object: `module`, `count` (the closing count, unless one was read before), `states` (unless
+ * `stated`: the reader already holds a pair for the theorem it names), `constant`, or `problem`.
+ */
+function auditLineKind(keys, shapes, texts, pairKeys, pairShapes, pairTexts, counted, stated) {
+    //@ requires keys.length === shapes.length && keys.length === texts.length && pairKeys.length === pairShapes.length && pairKeys.length === pairTexts.length
+    //@ ensures \result === "module" <==> (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
+    //@ ensures \result === "count" <==> (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
+    //@ ensures \result === "states" <==> (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
+    //@ ensures \result === "constant" <==> (keys.length === 13 && keys.includes("name") && keys.includes("user_name") && keys.includes("module") && keys.includes("kind") && keys.includes("declared") && keys.includes("levels") && keys.includes("type") && keys.includes("value") && keys.includes("type_uses") && keys.includes("value_uses") && keys.includes("extern") && keys.includes("implemented_by") && keys.includes("axioms") && forall(k: nat, k < keys.length ==> fieldFits(keys[k], shapes[k], texts[k])))
+    // The audit reader takes a line as a module, the first count, a theorem's first states pair or a constant only in exactly that record's shape, and as a problem otherwise
+    //@ ensures \result === "module" || \result === "count" || \result === "states" || \result === "constant" || \result === "problem"
+    if (keys.length === 1 && keys[0] === "module" && shapes[0] === "string")
+        return "module";
+    if (keys.length === 1 && keys[0] === "constants" && shapes[0] === "integer" && !counted)
+        return "count";
+    if (keys.length === 1 && keys[0] === "states" && isStatesPair(pairKeys, pairShapes, pairTexts) && !stated)
+        return "states";
+    if (isAuditRecord(keys, shapes, texts))
+        return "constant";
+    return "problem";
+}
+return { isStandardAxiom, isNativeAxiom, isAllowedAxiom, passesGate, isUnmarked, isAuditKind, fieldFits, isAuditRecord, isStatesPair, statedTheorem, auditLineKind };
+})();
+
 // backends/lean-kit/audit-records.ts
 const module_backends_lean_kit_audit_records = (() => {
 /**
  * The records pdd-kit's Lean audit program (PddKitAudit.lean) prints, read without any package beyond Node's own, so the
  * committed trust gate reads them as `pdd-kit tool lemmascript report --axioms` does.
  */
-/** The only axioms an accepted declaration may depend on. */
-const standardAxioms = ["propext", "Classical.choice", "Quot.sound"];
-/** Core axioms a proof brings in when it trusts compiled evaluation, as `native_decide` and `Lean.ofReduceBool` do. */
-const nativeAxioms = ["Lean.ofReduceBool", "Lean.ofReduceNat", "Lean.trustCompiler"];
-const kinds = new Set(["theorem", "def", "axiom", "opaque", "inductive", "constructor", "recursor", "quot"]);
-const fields = ["name", "user_name", "module", "kind", "declared", "levels", "type", "value", "type_uses", "value_uses", "extern", "implemented_by", "axioms"];
-const text = (value, nonEmpty = false) => typeof value === "string" && (!nonEmpty || value.length > 0);
-const texts = (value) => Array.isArray(value) && value.every(entry => typeof entry === "string");
+const { auditLineKind, isAuditRecord, statedTheorem } = module_backends_lean_kit_audit_rules;
+/** The JSON shape of a parsed value, as the audit rules name it. */
+function shapeOf(value) {
+    if (value === null)
+        return "null";
+    if (typeof value === "boolean")
+        return "boolean";
+    if (typeof value === "number")
+        return Number.isInteger(value) ? "integer" : "number";
+    if (typeof value === "string")
+        return "string";
+    if (Array.isArray(value))
+        return value.every(entry => typeof entry === "string") ? "strings" : "array";
+    return "object";
+}
+/** A parsed value's own keys, the shape of each value and the text of each string value, as the audit rules read an object; nothing for any other value. */
+function fieldsOf(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value))
+        return { keys: [], shapes: [], texts: [] };
+    const record = value;
+    const keys = Object.keys(record);
+    return { keys, shapes: keys.map(key => shapeOf(record[key])), texts: keys.map(key => typeof record[key] === "string" ? record[key] : "") };
+}
 /** Whether `value` is exactly one audit record: every field of {@link AuditedConstant}, each of its type, and no other. */
 function isAuditedConstant(value) {
-    if (!value || typeof value !== "object" || Array.isArray(value))
-        return false;
-    const record = value;
-    return Object.keys(record).length === fields.length && fields.every(field => Object.hasOwn(record, field))
-        && text(record.name, true) && text(record.user_name, true) && text(record.module, true) && kinds.has(record.kind)
-        && typeof record.declared === "boolean" && texts(record.levels) && text(record.type) && (record.value === null || text(record.value))
-        && texts(record.type_uses) && texts(record.value_uses) && typeof record.extern === "boolean"
-        && (record.implemented_by === null || text(record.implemented_by)) && texts(record.axioms);
-}
-/** Whether `value` is exactly one `states` line: the theorem `<f>.spec` and the def `<f>.spec_triple` it states, and nothing else. */
-function isStatesLine(value) {
-    const states = value.states;
-    if (!states || typeof states !== "object" || Array.isArray(states))
-        return false;
-    const pair = states;
-    return Object.keys(pair).length === 2 && text(pair.theorem, true) && text(pair.def, true);
+    const { keys, shapes, texts } = fieldsOf(value);
+    return isAuditRecord(keys, shapes, texts);
 }
 /**
  * Reads the audit program's output. A line that isn't one of its records, a missing or wrong closing count, a name
@@ -82,15 +231,20 @@ function parseLeanAudit(stdout, requested) {
             problems.push(`line ${index + 1} isn't JSON: ${line.slice(0, 200)}`);
             return;
         }
-        const record = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-        const keys = Object.keys(record);
-        if (keys.length === 1 && typeof record.module === "string")
-            modules.push(record.module);
-        else if (keys.length === 1 && Number.isInteger(record.constants) && count === undefined)
+        const { keys, shapes, texts } = fieldsOf(value);
+        const record = value;
+        const pair = keys.length === 1 && keys[0] === "states" ? fieldsOf(record.states) : { keys: [], shapes: [], texts: [] };
+        const stated = states.has(statedTheorem(pair.keys, pair.texts));
+        const kind = auditLineKind(keys, shapes, texts, pair.keys, pair.shapes, pair.texts, count !== undefined, stated);
+        if (kind === "module")
+            modules.push(texts[0]);
+        else if (kind === "count")
             count = record.constants;
-        else if (keys.length === 1 && isStatesLine(record) && !states.has(record.states.theorem))
-            states.set(record.states.theorem, record.states.def);
-        else if (isAuditedConstant(value))
+        else if (kind === "states") {
+            const { theorem, def } = record.states;
+            states.set(theorem, def);
+        }
+        else if (kind === "constant")
             constants.push(value);
         else
             problems.push(`line ${index + 1} isn't an audit record: ${line.slice(0, 200)}`);
@@ -115,11 +269,332 @@ function parseLeanAudit(stdout, requested) {
     }
     return { modules, constants, problems, states };
 }
-return { standardAxioms, nativeAxioms, isAuditedConstant, parseLeanAudit };
+return { isAuditedConstant, parseLeanAudit };
+})();
+
+// shell-words.ts
+const module_shell_words = (() => {
+/**
+ * How `pdd-kit tool env` writes a path or a value so a shell reads it back unchanged, proved with LemmaScript.
+ *
+ * Each runtime function is a loop over the text's characters. The readers below are the specification: what a POSIX
+ * shell and what PowerShell make of the words these functions write. The readers run only in this file's proofs and
+ * tests.
+ */
+/**
+ * What a POSIX shell reads from `word`, starting at index `i`, as quote removal does: `'…'` keeps every character
+ * inside it, `\c` outside quotes is the character `c` (but a backslash before a newline joins lines instead), `:` is
+ * itself, and `"$PATH"` is the value `path` of PATH. `state` is 0 outside quotes, 1 inside single quotes and 2 after a
+ * backslash; `acc` is what was read before `i`. It fails (`ok` false) for anything else: an unquoted space, `$`, `~`
+ * or any other character a shell might expand or split, and a word that ends inside quotes or after a backslash.
+ */
+//@ pure
+function readShFrom(word, i, state, acc, path) {
+    //@ type i nat
+    //@ decreases word.length - i
+    if (i >= word.length)
+        return state === 0 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = word.slice(i, i + 1);
+    if (state === 1) {
+        if (c === "'")
+            return readShFrom(word, i + 1, 0, acc, path);
+        return readShFrom(word, i + 1, 1, acc + c, path);
+    }
+    if (state === 2) {
+        if (c === "\n")
+            return { ok: false, text: "" };
+        return readShFrom(word, i + 1, 0, acc + c, path);
+    }
+    if (c === "'")
+        return readShFrom(word, i + 1, 1, acc, path);
+    if (c === "\\")
+        return readShFrom(word, i + 1, 2, acc, path);
+    if (c === ":")
+        return readShFrom(word, i + 1, 0, acc + ":", path);
+    if (word.slice(i, i + 7) === "\"$PATH\"")
+        return readShFrom(word, i + 7, 0, acc + path, path);
+    return { ok: false, text: "" };
+}
+/** What a POSIX shell reads from the whole of `word`, with `path` the value of PATH. */
+//@ pure
+function readShWord(word, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShWord(word, path)
+    return readShFrom(word, 0, 0, "", path);
+}
+/** The value an sh line `export PATH=…` gives PATH, when the shell's PATH was `path`. */
+//@ pure
+function readShPathLine(line, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShPathLine(line, path)
+    if (line.slice(0, 12) !== "export PATH=")
+        return { ok: false, text: "" };
+    return readShFrom(line, 12, 0, "", path);
+}
+/** PowerShell reads ‘ ’ ‚ ‛ as single quotes too. */
+//@ pure
+function isPowershellQuote(c) {
+    // Note: the call is the function itself, which the quoting loop's proof relies on.
+    //@ ensures \result === isPowershellQuote(c)
+    return c === "'" || c === "‘" || c === "’" || c === "‚" || c === "‛";
+}
+/**
+ * What PowerShell makes of the expression `expr` from index `i`: single-quoted strings, where two quotes in a row are
+ * the second of them, `[IO.Path]::PathSeparator` (the value `separator`) and `$env:PATH` (the value `path`), joined by
+ * ` + `. `state` is 0 where a term starts, 1 inside a string and 2 after a term; `acc` is the value so far. It fails
+ * (`ok` false) for anything else, and for an expression that doesn't end after a term.
+ */
+//@ pure
+function readPowershellFrom(expr, i, state, acc, separator, path) {
+    //@ type i nat
+    //@ decreases expr.length - i
+    if (i >= expr.length)
+        return state === 2 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = expr.slice(i, i + 1);
+    if (state === 1) {
+        if (isPowershellQuote(c)) {
+            const next = expr.slice(i + 1, i + 2);
+            if (isPowershellQuote(next))
+                return readPowershellFrom(expr, i + 2, 1, acc + next, separator, path);
+            return readPowershellFrom(expr, i + 1, 2, acc, separator, path);
+        }
+        return readPowershellFrom(expr, i + 1, 1, acc + c, separator, path);
+    }
+    if (state === 2) {
+        if (expr.slice(i, i + 3) === " + ")
+            return readPowershellFrom(expr, i + 3, 0, acc, separator, path);
+        return { ok: false, text: "" };
+    }
+    if (isPowershellQuote(c))
+        return readPowershellFrom(expr, i + 1, 1, acc, separator, path);
+    if (expr.slice(i, i + 24) === "[IO.Path]::PathSeparator")
+        return readPowershellFrom(expr, i + 24, 2, acc + separator, separator, path);
+    if (expr.slice(i, i + 9) === "$env:PATH")
+        return readPowershellFrom(expr, i + 9, 2, acc + path, separator, path);
+    return { ok: false, text: "" };
+}
+/** What PowerShell makes of the whole of `expr`. */
+//@ pure
+function readPowershellExpression(expr, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellExpression(expr, separator, path)
+    return readPowershellFrom(expr, 0, 0, "", separator, path);
+}
+/** The value a PowerShell line `$env:PATH = …` gives PATH, when the path separator is `separator` and PATH was `path`. */
+//@ pure
+function readPowershellPathLine(line, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellPathLine(line, separator, path)
+    if (line.slice(0, 12) !== "$env:PATH = ")
+        return { ok: false, text: "" };
+    return readPowershellFrom(line, 12, 0, "", separator, path);
+}
+/** The inside of `text`'s first `n` characters as sh quoting writes them: each `'` as `'\''`. */
+//@ pure
+function shQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return shQuotedPrefix(text, n - 1) + (c === "'" ? "'\\''" : c);
+}
+/** The inside of `text`'s first `n` characters as PowerShell quoting writes them: each quote twice. */
+//@ pure
+function powershellQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return powershellQuotedPrefix(text, n - 1) + (isPowershellQuote(c) ? c + c : c);
+}
+/** The first `k` folders of an sh PATH line, after `export PATH=`, as `shPathLine` writes them. */
+//@ pure
+function shPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "export PATH=";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return shPathPrefix(folders, k - 1) + (k > 1 ? ":" : "") + "'" + shQuotedPrefix(folder, folder.length) + "'";
+}
+/** The first `k` folders of a PowerShell PATH line, after `$env:PATH = `, as `powershellPathLine` writes them. */
+//@ pure
+function powershellPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "$env:PATH = ";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return powershellPathPrefix(folders, k - 1) + "'" + powershellQuotedPrefix(folder, folder.length) + "' + [IO.Path]::PathSeparator + ";
+}
+/** `text` as one sh word: inside single quotes, with each `'` written as `'\''`. */
+function shQuote(text) {
+    //@ type i nat
+    // The sh quoting turns each path or value into one sh word that sh reads back as exactly that text
+    //@ ensures forall(p: string, readShWord(\result, p).ok && readShWord(\result, p).text === text)
+    // Note: the exact word, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + shQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + shQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (c === "'")
+            out = out + "'\\''";
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** `text` as one PowerShell string: inside single quotes, with each quote written twice. */
+function powershellQuote(text) {
+    //@ type i nat
+    // The PowerShell quoting turns each path or value into one string that PowerShell reads back as exactly that text
+    //@ ensures forall(s: string, forall(p: string, readPowershellExpression(\result, s, p).ok && readPowershellExpression(\result, s, p).text === text))
+    // Note: the exact string, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + powershellQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + powershellQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isPowershellQuote(c))
+            out = out + c + c;
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** The sh line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function shPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(p: string, readShPathLine(\result, p).ok && readShPathLine(\result, p).text === folders.join(":") + ":" + p)
+    let out = "export PATH=";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === shPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        if (k > 0)
+            out = out + ":";
+        out = out + shQuote(folders[k]);
+        k = k + 1;
+    }
+    return out + ":\"$PATH\"";
+}
+/** The PowerShell line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function powershellPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(s: string, forall(p: string, readPowershellPathLine(\result, s, p).ok && readPowershellPathLine(\result, s, p).text === folders.join(s) + s + p))
+    let out = "$env:PATH = ";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === powershellPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        out = out + powershellQuote(folders[k]) + " + [IO.Path]::PathSeparator + ";
+        k = k + 1;
+    }
+    return out + "$env:PATH";
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by shell-words.test.ts.
+// They sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
+// module with those helpers unqualified and without their module, so a spot in shell-words.test.ts can't build.
+// pdd_spot: an apostrophe ends the quotes, adds an escaped apostrophe and starts them again.
+//@ ensures \result === "'it'\\''s'"
+function spotShQuoteApostrophe() {
+    return shQuote("it's");
+}
+// pdd_spot: an empty value is still one word, two quotes.
+//@ ensures \result === "''"
+function spotShQuoteEmpty() {
+    return shQuote("");
+}
+// pdd_spot: a right single quotation mark, which PowerShell reads as a quote, is written twice.
+//@ ensures \result === "'a’’b'"
+function spotPowershellQuoteSmartQuote() {
+    return powershellQuote("a’b");
+}
+// pdd_spot: sh reads the PATH line as the folders first, in order, then the PATH it had.
+//@ ensures \result === "/a b:/c:/usr/bin"
+function spotShPathLineOrder() {
+    const line = shPathLine(["/a b", "/c"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads its PATH line as the folders first, in order, each followed by the separator, then the PATH it had.
+//@ ensures \result === "C:/a;D:/b;C:/Windows"
+function spotPowershellPathLineOrder() {
+    const line = powershellPathLine(["C:/a", "D:/b"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: sh reads a quoted value with an apostrophe and a space back exactly.
+//@ ensures \result === "a'b c"
+function spotShQuoteRoundTrip() {
+    const word = shQuote("a'b c");
+    const reading = readShWord(word, "/p");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads a quoted value with smart quotes back exactly.
+//@ ensures \result === "O‘Neil’s"
+function spotPowershellQuoteRoundTrip() {
+    const word = powershellQuote("O‘Neil’s");
+    const reading = readPowershellExpression(word, ";", "C:/x");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for an sh PATH line.
+//@ ensures \result === "/x:/usr/bin"
+function spotShPathLineOneFolder() {
+    const line = shPathLine(["/x"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for a PowerShell PATH line.
+//@ ensures \result === "C:/x;C:/Windows"
+function spotPowershellPathLineOneFolder() {
+    const line = powershellPathLine(["C:/x"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: the sh reader refuses an unquoted space, which a shell would split on.
+//@ ensures \result === false
+function spotShReaderRefusesSpace() {
+    return readShWord("a b", "").ok;
+}
+// pdd_spot: the sh PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotShPathLineReaderRefusesOtherLine() {
+    return readShPathLine("export PATHS='/x'", "/usr/bin").ok;
+}
+// pdd_spot: the PowerShell PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotPowershellPathLineReaderRefusesOtherLine() {
+    return readPowershellPathLine("$env:PATHS = '/x'", ";", "C:/Windows").ok;
+}
+// pdd_spot: the sh reader reads a quoted word, a colon and "$PATH" as the shell does.
+//@ ensures \result === "x:/p"
+function spotShReaderPath() {
+    return readShWord("'x':\"$PATH\"", "/p").text;
+}
+return { readShFrom, readShWord, readShPathLine, isPowershellQuote, readPowershellFrom, readPowershellExpression, readPowershellPathLine, shQuotedPrefix, powershellQuotedPrefix, shPathPrefix, powershellPathPrefix, shQuote, powershellQuote, shPathLine, powershellPathLine, spotShQuoteApostrophe, spotShQuoteEmpty, spotPowershellQuoteSmartQuote, spotShPathLineOrder, spotPowershellPathLineOrder, spotShQuoteRoundTrip, spotPowershellQuoteRoundTrip, spotShPathLineOneFolder, spotPowershellPathLineOneFolder, spotShReaderRefusesSpace, spotShPathLineReaderRefusesOtherLine, spotPowershellPathLineReaderRefusesOtherLine, spotShReaderPath };
 })();
 
 // backends/layout.ts
 const module_backends_layout = (() => {
+const { shQuote } = module_shell_words;
 /**
  * The folder a model backend (TLA+) keeps its project in: `models/<backend id>`, models, specs, SPOTs and client
  * proofs together. An in-place backend (Verus, LemmaScript, PAL, pal-csharp) has no folder of its own: it proves the
@@ -136,16 +611,15 @@ const legacyRoot = (id) => `verified/${id}`;
  * one is there.
  */
 const modelFolderShell = (id) => `d=${modelRoot(id)}; [ -d "$d" ] || [ ! -d ${legacyRoot(id)} ] || d=${legacyRoot(id)}`;
-const shellWord = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
 /**
  * The command that runs one entry of a unit's crosscheck harness (`field` of its manifest.json, such as `run_model`), in
  * `folder`, or in `legacy`, where the earlier layout kept it, when only that one is there.
  */
 const crosscheckCommand = (field, folder, legacy) => ({
     argv: ["sh", "-c", [
-            `d=${shellWord(folder)}; [ -d "$d" ] || [ ! -d ${shellWord(legacy)} ] || d=${shellWord(legacy)}`,
+            `d=${shQuote(folder)}; [ -d "$d" ] || [ ! -d ${shQuote(legacy)} ] || d=${shQuote(legacy)}`,
             'cd "$d"',
-            `exec node -e ${shellWord(`const { ${field}: [command, ...args] } = JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8')); process.exit(require('node:child_process').spawnSync(command, args, { stdio: 'inherit' }).status ?? 1)`)}`,
+            `exec node -e ${shQuote(`const { ${field}: [command, ...args] } = JSON.parse(require('node:fs').readFileSync('manifest.json', 'utf8')); process.exit(require('node:child_process').spawnSync(command, args, { stdio: 'inherit' }).status ?? 1)`)}`,
         ].join("\n")],
 });
 /** Where an in-place backend's contract for a unit goes: on the function itself, in the unit's own source file. */
@@ -270,15 +744,34 @@ function spotBackslashParentOnPosix() {
 return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
 })();
 
+// workflows/lib/printed-path.ts
+const module_workflows_lib_printed_path = (() => {
+/**
+ * How an account prints a path a project chose. It imports nothing, since the committed trust gates carry it.
+ */
+/**
+ * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
+ * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
+ * name can't drive the terminal, and no two paths print alike.
+ */
+function printedPath(path) {
+    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
+        return path;
+    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+return { printedPath };
+})();
+
 // workflows/lib/repository-paths.ts
 const module_workflows_lib_repository_paths = (() => {
 /**
  * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
  * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
  * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
- * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
+ * imports only Node's own modules, the pure path rules and printed-path.ts, since the committed trust gate carries it.
  */
 const { fromRelative } = module_path_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
  * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
@@ -326,10 +819,585 @@ function pathFrom(root, path) {
 }
 /**
  * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
- * resolve, its path from `root` as written.
+ * resolve, its path from `root` as written. Either is printed as printedPath gives it.
  */
-const shownPath = (root, path) => repositoryPath(root, path) ?? pathFrom(root, path);
+const shownPath = (root, path) => printedPath(repositoryPath(root, path) ?? pathFrom(root, path));
 return { realPathAsStored, repositoryPath, pathFrom, shownPath };
+})();
+
+// backends/trust-kit/c-comments.ts
+const module_backends_trust_kit_c_comments = (() => {
+/**
+ * Which characters of a C source are comments, literal contents and preprocessor lines, as every C dialect gcc and clang
+ * lex reads them alike. Dialects disagree on what decides a comment: GNU C reads raw strings (`R"x(...)x"`), ISO C
+ * before C23 reads trigraphs (`??/` is a backslash), and C23 reads a quote inside a number as a digit separator
+ * (`1'000`) where C before it reads a character constant. The gates can't tell which dialect a build compiles, so the
+ * source is read once as each of ISO C17, GNU C17, ISO C23 and GNU C23, and a comment counts only where all four read
+ * the same one: a TRUSTED comment can't be forged in a literal one dialect sees, nor hidden in one. gcc's and clang's
+ * versions also disagree on whether `$`, a character past ASCII or a universal character name goes on in an identifier
+ * or a number; where a raw string or a C23 number turns on one, a reading stops, and no comment after it counts. It
+ * imports nothing, since the committed trust gate carries it.
+ */
+/** ISO C17, GNU C17, ISO C23 and GNU C23, as gcc and clang read them. */
+const cDialects = [
+    { std: "c17", trigraphs: true, rawStrings: false, digitSeparators: false },
+    { std: "gnu17", trigraphs: false, rawStrings: true, digitSeparators: false },
+    { std: "c23", trigraphs: false, rawStrings: false, digitSeparators: true },
+    { std: "gnu23", trigraphs: false, rawStrings: true, digitSeparators: true },
+];
+/** In a reading's `blanks`, the bit that says the code blanks a character, and the bit that says the uncommented text does. */
+const blankCode = 1;
+const blankComment = 2;
+const trigraphs = { "=": "#", "/": "\\", "'": "^", "(": "[", ")": "]", "!": "|", "<": "{", ">": "}", "-": "~" };
+const identifierChar = (char) => char !== undefined && /[A-Za-z0-9_]/.test(char);
+/**
+ * Whether gcc and clang may differ, by version and dialect, on whether `char` (with `next` after it) goes on in an
+ * identifier or a number: `$`, a character past ASCII, or the backslash of a universal character name.
+ */
+const unsettledChar = (char, next) => char !== undefined && (char === "$" || char > "\x7f" || (char === "\\" && next !== undefined && "uUN".includes(next)));
+/** How many characters the newline at `index` of `text` takes: `\r\n` two, a lone `\r` or `\n` one, anything else none. */
+const newlineWidth = (text, index) => text[index] === "\r" ? (text[index + 1] === "\n" ? 2 : 1) : text[index] === "\n" ? 1 : 0;
+/**
+ * `text` after translation phases 1 and 2 as `dialect` performs them with `lexer`'s line splices: each trigraph one
+ * character where the dialect reads trigraphs, each newline (`\r\n`, `\r` or `\n`) one `\n`, and each backslash before
+ * a newline gone with the newline. `at[k]` is where logical character k starts in `text`, and `at[chars.length]` is the
+ * text's length.
+ */
+function logicalChars(text, dialect, lexer) {
+    // The logical text is the text's own runs between what phases 1 and 2 replace, so it takes no more than one copy.
+    const runs = [];
+    let copied = 0;
+    const replace = (from, to, by) => {
+        runs.push(text.slice(copied, from), by);
+        copied = to;
+    };
+    const at = new Uint32Array(text.length + 1);
+    let count = 0;
+    let index = 0;
+    while (index < text.length) {
+        const replaced = dialect.trigraphs && text.startsWith("??", index) ? trigraphs[text[index + 2] ?? ""] : undefined;
+        const char = replaced ?? text[index];
+        const width = replaced === undefined ? 1 : 3;
+        if (char === "\\") {
+            let after = index + width;
+            if (lexer !== "iso")
+                while (text[after] === " " || text[after] === "\t" || text[after] === "\v" || text[after] === "\f")
+                    after++;
+            const newline = lexer === "clang" && text[after] === "\n" && text[after + 1] === "\r" ? 2 : newlineWidth(text, after);
+            if (newline > 0) {
+                replace(index, after + newline, "");
+                index = after + newline;
+                continue;
+            }
+        }
+        at[count++] = index;
+        const newline = newlineWidth(text, index);
+        if (replaced !== undefined)
+            replace(index, index + width, replaced);
+        else if (newline > 0 && text[index] !== "\n")
+            replace(index, index + newline, "\n");
+        index += newline || width;
+    }
+    runs.push(text.slice(copied));
+    at[count] = text.length;
+    return { chars: runs.join(""), at: at.subarray(0, count + 1) };
+}
+/**
+ * Where the delimiter of a raw string whose opening quote ends at `open` ends, as `lexer` reads it in `text` as written:
+ * at the `(` after up to 16 characters the lexer takes in a delimiter (printable ASCII but space, `(`, `)` and a
+ * backslash, and for gcc but `$`, `@` and a backtick), or undefined when no `(` follows them.
+ */
+function rawDelimiterEnd(text, open, lexer) {
+    let end = open;
+    while (end - open < 16 && end < text.length && text[end] > " " && text[end] < "\x7f" && !"()\\".includes(text[end]) && (lexer === "clang" || !"$@`".includes(text[end])))
+        end++;
+    return text[end] === "(" ? end : undefined;
+}
+/**
+ * `text` as `dialect` lexes it, with `lexer`'s line splices and raw-string delimiters. A
+ * preprocessor line (a `#`, or its digraph `%:`, first on its logical line, block comments aside) is blanked in the code
+ * to the newline that ends it, and its comments are neither recorded nor blanked in the uncommented text, as the gates
+ * have always read it.
+ */
+function readC(text, dialect, lexer) {
+    const blanks = new Uint8Array(text.length);
+    const comments = [];
+    const { chars, at } = logicalChars(text, dialect, lexer);
+    const blank = (from, to, isComment) => {
+        for (let index = from; index < to; index++) {
+            if (text[index] === "\n" || text[index] === "\r")
+                continue;
+            blanks[index] |= isComment ? blankCode | blankComment : blankCode;
+        }
+    };
+    // Where the contents of a literal that opened just before `k` on `quote` end, at its closing quote, or at the newline
+    // (or the text's end) where no quote closes it; and where the literal ends. A backslash escapes the next character.
+    const closeQuote = (k, quote) => {
+        while (k < chars.length && chars[k] !== "\n") {
+            if (chars[k] === "\\")
+                k += 2;
+            else if (chars[k] === quote)
+                return { contents: k, end: k + 1 };
+            else
+                k++;
+        }
+        const end = Math.min(k, chars.length);
+        return { contents: end, end };
+    };
+    // Whether gcc and clang may differ on whether an identifier ends before logical character k: after an unsettled
+    // character, or after a universal character name (`\u00e9`, `\U000000e9`, or `\N{...}` and `\u{...}` closing on `}`).
+    const unsettledBefore = (k) => unsettledChar(chars[k - 1], chars[k]) || chars[k - 1] === "}" || /\\(?:u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})$/.test(chars.slice(Math.max(0, k - 10), k));
+    let k = 0;
+    let lineStart = true;
+    let directive = -1;
+    const endDirective = (end) => {
+        if (directive >= 0)
+            blank(at[directive], end, false);
+        directive = -1;
+    };
+    while (k < chars.length) {
+        const char = chars[k];
+        const next = chars[k + 1];
+        if (char === "\n") {
+            endDirective(at[k]);
+            lineStart = true;
+            k++;
+            continue;
+        }
+        if (char === " " || char === "\t" || char === "\r" || char === "\v" || char === "\f") {
+            k++;
+            continue;
+        }
+        if (char === "/" && next === "/") {
+            let end = k;
+            while (end < chars.length && chars[end] !== "\n")
+                end++;
+            if (directive < 0) {
+                comments.push({ start: at[k], end: at[end] });
+                blank(at[k], at[end], true);
+            }
+            k = end;
+            continue;
+        }
+        if (char === "/" && next === "*") {
+            let end = k + 2;
+            while (end < chars.length && !(chars[end] === "*" && chars[end + 1] === "/"))
+                end++;
+            end = Math.min(end + 2, chars.length);
+            if (directive < 0)
+                blank(at[k], at[end], true);
+            k = end;
+            continue; // a block comment is white space: a # after it still opens a preprocessor line
+        }
+        if (lineStart && (char === "#" || (char === "%" && next === ":"))) {
+            directive = k;
+            lineStart = false;
+            k += char === "#" ? 1 : 2;
+            continue;
+        }
+        lineStart = false;
+        // Where whether a raw string or a number starts turns on a character gcc and clang may differ on, the reading stops:
+        // it records no comment and blanks nothing from there on, so the readings agree on none.
+        const rawPrefix = dialect.rawStrings ? /^(?:u8|u|U|L)?R"/.exec(chars.slice(k, k + 4)) : null;
+        if ((rawPrefix !== null || (dialect.digitSeparators && /[0-9]/.test(char))) && unsettledBefore(k))
+            return { blanks, comments };
+        const raw = rawPrefix !== null && !identifierChar(chars[k - 1]) ? rawPrefix : null;
+        if (raw !== null) {
+            // A raw string undoes phases 1 and 2: its delimiter, and the first `)delimiter"` that ends it, are read in the text
+            // as written. gcc and clang both read one whose delimiter they refuse up to the next quote.
+            const open = at[k + raw[0].length - 1] + 1;
+            const delimiterEnd = rawDelimiterEnd(text, open, lexer);
+            const close = delimiterEnd === undefined ? "\"" : `)${text.slice(open, delimiterEnd)}"`;
+            const closing = text.indexOf(close, delimiterEnd ?? open);
+            const end = closing < 0 ? text.length : closing + close.length;
+            blank(open, closing < 0 ? end : end - 1, false);
+            while (k < chars.length && at[k] < end)
+                k++;
+            continue;
+        }
+        if (char === "\"" || char === "'") {
+            const { contents, end } = closeQuote(k + 1, char);
+            blank(at[k + 1], at[contents], false);
+            k = end;
+            continue;
+        }
+        // A number: a digit outside an identifier, or a dot and a digit; in C23 a quote between its characters is a separator.
+        if ((/[0-9]/.test(char) && !identifierChar(chars[k - 1])) || (char === "." && /[0-9]/.test(next ?? ""))) {
+            k++;
+            for (;;) {
+                const c = chars[k];
+                if (c === undefined)
+                    break;
+                if (dialect.digitSeparators && unsettledChar(c, chars[k + 1]))
+                    return { blanks, comments };
+                if (/[eEpP]/.test(c) && (chars[k + 1] === "+" || chars[k + 1] === "-"))
+                    k += 2;
+                else if (/[0-9A-Za-z_.]/.test(c))
+                    k++;
+                else if (dialect.digitSeparators && c === "'" && identifierChar(chars[k + 1]))
+                    k += 2;
+                else
+                    break;
+            }
+            continue;
+        }
+        k++;
+    }
+    endDirective(text.length);
+    return { blanks, comments };
+}
+/** The comments of `agreed` that `reading` records too, from the same slash to the same newline; both lists in the order they start. */
+function agreedComments(agreed, reading) {
+    let next = 0;
+    return agreed.filter(({ start, end }) => {
+        while (next < reading.length && reading[next].start < start)
+            next++;
+        return next < reading.length && reading[next].start === start && reading[next].end === end;
+    });
+}
+/** `text` with each UTF-16 code unit whose `blanks` have `bit` blanked to a space, run by run. */
+function blankedText(text, blanks, bit) {
+    const runs = [];
+    let index = 0;
+    while (index < text.length) {
+        const blanked = (blanks[index] & bit) !== 0;
+        let end = index + 1;
+        while (end < text.length && ((blanks[end] & bit) !== 0) === blanked)
+            end++;
+        runs.push(blanked ? " ".repeat(end - index) : text.slice(index, end));
+        index = end;
+    }
+    return runs.join("");
+}
+/**
+ * `text` with comments and literal contents blanked to spaces (newlines kept) and C's preprocessor lines blanked too;
+ * the same with only the comments blanked; and its line comments, each with the 1-based line it starts on (`\r\n`, `\r`
+ * and `\n` each end a line). Each dialect is read three times, with gcc's lexer, clang's and the standard's bare line
+ * splices. A character is blanked only where every reading blanks it, and a line comment counts only where every
+ * reading reads it from the same slash to the same newline.
+ */
+function maskC(text) {
+    // The readings are agreed one at a time, so only the one being read is held beside what they agree on so far: a byte
+    // per UTF-16 code unit, however many dialects there are.
+    const blanks = new Uint8Array(text.length).fill(blankCode | blankComment);
+    let agreed;
+    for (const dialect of cDialects) {
+        for (const lexer of ["iso", "gcc", "clang"]) {
+            const reading = readC(text, dialect, lexer);
+            for (let index = 0; index < text.length; index++)
+                blanks[index] &= reading.blanks[index];
+            agreed = agreed === undefined ? reading.comments : agreedComments(agreed, reading.comments);
+        }
+    }
+    const code = blankedText(text, blanks, blankCode);
+    const uncommented = blankedText(text, blanks, blankComment);
+    let line = 1;
+    let counted = 0;
+    const comments = agreed.map(({ start, end }) => {
+        for (; counted < start; counted++)
+            if (text[counted] === "\r" || (text[counted] === "\n" && text[counted - 1] !== "\r"))
+                line++;
+        return { line, text: text.slice(start, end) };
+    });
+    return { code, uncommented, comments };
+}
+return { cDialects, readC, blankedText, maskC };
+})();
+
+// backends/trust-kit/site-rules.ts
+const module_backends_trust_kit_site_rules = (() => {
+/**
+ * The decisions the trust gates' site matching makes within one group of sites, as functions of plain values: which
+ * lines form the block of comments above a site, which of a site's anchors it sits at, how the sites sharing one block
+ * are ordered and stand, which comment counts as a TRUSTED one, and where a quoted literal ends. `sites.ts` reads the
+ * source text, groups the sites, attaches the comments and writes the gate's last line, and passes in what it found.
+ */
+/** The characters JavaScript's `\s` and `trim` count as white space, each one UTF-16 code unit. */
+function spaceChars() {
+    return " \t\n\r\u000b\u000c\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+}
+/** Whether `c` is one character JavaScript's `\s` and `trim` count as white space. */
+function isSpace(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && spaceChars().indexOf(c) >= 0)
+    return c.length === 1 && spaceChars().indexOf(c) >= 0;
+}
+/** The first index of `text` at or after `from` that holds no white space, or its length when there is none. */
+function skipSpaces(text, from) {
+    //@ requires from >= 0 && from <= text.length
+    //@ type i nat
+    // Note: the rule itself, so a proof that imports this file can apply it to a given text.
+    //@ ensures \result >= from && \result <= text.length
+    //@ ensures forall(k: nat, k >= from && k < \result ==> isSpace(text.slice(k, k + 1)))
+    //@ ensures \result === text.length || !isSpace(text.slice(\result, \result + 1))
+    let found = text.length;
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant found === text.length || (found >= from && found < i && !isSpace(text.slice(found, found + 1)))
+        //@ invariant forall(k: nat, k >= from && k < i && k < found ==> isSpace(text.slice(k, k + 1)))
+        //@ decreases text.length - i
+        if (found === text.length && i >= from && !isSpace(text.slice(i, i + 1)))
+            found = i;
+        i = i + 1;
+    }
+    return found;
+}
+/** Whether a line holds a comment and no code: its code, with comments and literal contents blanked, is all white space, and the line itself isn't. */
+function commentOnlyLine(code, line) {
+    // A line is comment-only exactly when its code is all white space and the line itself is not
+    //@ ensures \result <==> (forall(k: nat, k < code.length ==> isSpace(code.slice(k, k + 1))) && exists(k: nat, k < line.length && !isSpace(line.slice(k, k + 1))))
+    return skipSpaces(code, 0) === code.length && skipSpaces(line, 0) < line.length;
+}
+/**
+ * Whether the text of a line comment is a TRUSTED one, as the gates read it once its ends are trimmed: `//`, optional
+ * white space, `TRUSTED:`, optional white space, then a reason, at least one character that isn't white space.
+ */
+function isTrustedText(text) {
+    // A comment counts as TRUSTED exactly when, past any white space, it reads two slashes, optional white space, TRUSTED and a colon, optional white space and then a reason
+    //@ ensures \result <==> exists(s: nat, exists(w: nat, w >= s + 2 && forall(k: nat, k < s ==> isSpace(text.slice(k, k + 1))) && text.slice(s, s + 2) === "//" && forall(k: nat, k >= s + 2 && k < w ==> isSpace(text.slice(k, k + 1))) && text.slice(w, w + 8) === "TRUSTED:" && exists(r: nat, r >= w + 8 && r < text.length && !isSpace(text.slice(r, r + 1)))))
+    const start = skipSpaces(text, 0);
+    if (text.slice(start, start + 2) !== "//")
+        return false;
+    const word = skipSpaces(text, start + 2);
+    if (text.slice(word, word + 8) !== "TRUSTED:")
+        return false;
+    return skipSpaces(text, word + 8) < text.length;
+}
+/**
+ * The first line of the block of comments directly above `line`: the run of lines just above it that are
+ * comment-only or attribute lines (`inBlock[k]` says so of line k + 1), or `line` itself when the line above isn't one.
+ */
+function blockStart(inBlock, line) {
+    //@ type line nat
+    //@ type top nat
+    //@ requires line >= 1
+    // The block above a line is the run of comment-only and attribute lines directly above it, ending at the first line that is neither or at the file's start
+    //@ ensures \result >= 1 && \result <= line
+    //@ ensures forall(k: number, k >= \result && k < line ==> inBlock[k - 1])
+    //@ ensures \result === 1 || !inBlock[\result - 2]
+    let top = line;
+    while (top > 1 && inBlock[top - 2] === true) {
+        //@ invariant top >= 1 && top <= line
+        //@ invariant forall(k: number, k >= top && k < line ==> inBlock[k - 1])
+        //@ decreases top
+        top = top - 1;
+    }
+    return top;
+}
+/**
+ * Which of a site's anchors, in order of preference, it sits at: the first whose block holds a TRUSTED comment
+ * (`trusted[k]` is how many the block of anchor k holds), else the first.
+ */
+function anchorIndex(trusted) {
+    //@ requires trusted.length >= 1
+    //@ type k nat
+    // A site sits at the first of its anchors whose block holds a TRUSTED comment, and at its first anchor when none does
+    //@ ensures \result >= 0 && \result < trusted.length
+    //@ ensures forall(j: nat, j < \result ==> trusted[j] <= 0)
+    //@ ensures trusted[\result] > 0 || (\result === 0 && forall(j: nat, j < trusted.length ==> trusted[j] <= 0))
+    let k = 0;
+    while (k < trusted.length && trusted[k] <= 0) {
+        //@ invariant k <= trusted.length
+        //@ invariant forall(j: nat, j < k ==> trusted[j] <= 0)
+        //@ decreases trusted.length - k
+        k = k + 1;
+    }
+    return k < trusted.length ? k : 0;
+}
+/** How two sites that share one block order: required before optional, then by line. Negative puts `a` first. */
+function siteOrder(aOptional, aLine, bOptional, bLine) {
+    // The gate takes a group's required sites before its optional ones, and sites of one kind by their line
+    //@ ensures (!aOptional && bOptional) ==> \result === 0 - 1
+    //@ ensures (aOptional && !bOptional) ==> \result === 1
+    //@ ensures aOptional === bOptional ==> \result === aLine - bLine
+    if (aOptional !== bOptional)
+        return aOptional ? 1 : 0 - 1;
+    return aLine - bLine;
+}
+/**
+ * The standing of the site in place `index` (from 0, in the group's order) of a group whose block holds `comments`
+ * TRUSTED comments: "justified" by the comment in the same place, else "MISSING" for a required site, else "unclaimed".
+ */
+function siteStanding(index, optional, comments) {
+    //@ requires index >= 0
+    // The site in place k of a group is justified exactly when the group's block holds more than k TRUSTED comments, and a required site that isn't is MISSING
+    //@ ensures \result === "justified" <==> index < comments
+    //@ ensures \result === "MISSING" <==> (index >= comments && !optional)
+    //@ ensures \result === "justified" || \result === "MISSING" || \result === "unclaimed"
+    if (index < comments)
+        return "justified";
+    return optional ? "unclaimed" : "MISSING";
+}
+/** How many of the `comments` TRUSTED comments in the block of a group of `sites` sites sit past one for each site. */
+function strayComments(sites, comments) {
+    // Every TRUSTED comment in a group's block past one for each of its sites is a STRAY problem, so within a group one comment never covers two of its sites
+    //@ ensures comments <= sites ==> \result === 0
+    //@ ensures comments > sites ==> \result === comments - sites
+    return comments > sites ? comments - sites : 0;
+}
+/** Whether a comment in a source is a STRAY: a TRUSTED comment in a source the run owns that no site claimed. */
+function strayInSource(owned, trusted, claimed) {
+    // A TRUSTED comment in a source the run owns is a STRAY problem exactly when no site claimed it
+    //@ ensures \result <==> (owned && trusted && !claimed)
+    return owned && trusted && !claimed;
+}
+/**
+ * Where a quoted literal that opens at `at` on `quote` ends: past its closing quote, a backslash escaping the next
+ * character; a literal on a quote other than a backtick also ends at the end of its line, and any literal at the end
+ * of the text. A quote or newline is escaped exactly when an odd number of backslashes run directly before it, after
+ * the opening quote. `quote` is one of the three quotes the masking opens a literal on: `"`, `'` or a backtick, each one
+ * UTF-16 code unit, so JavaScript and the proof read it alike. Positions count the host string's units: UTF-16 code
+ * units in JavaScript and characters in the proof, which number alike only on text with no astral character.
+ */
+function quotedEnd(text, at, quote) {
+    //@ type at nat
+    //@ requires quote === "\"" || quote === "'" || quote === "`"
+    //@ type end nat
+    //@ ensures \result <= text.length
+    // A quoted literal ends just past the first quote, or newline unless it opened on a backtick, that no odd run of backslashes escapes, or else at the end of the text
+    //@ ensures \result === text.length || ((text.slice(\result - 1, \result) === quote || (quote !== "`" && text.slice(\result - 1, \result) === "\n")) && exists(j: nat, j > at && j <= \result - 1 && forall(m: nat, m >= j && m + 1 < \result ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") && (\result - 1 - j) % 2 === 0))
+    //@ ensures forall(k: nat, k > at && k + 1 < \result && (text.slice(k, k + 1) === quote || (quote !== "`" && text.slice(k, k + 1) === "\n")) ==> forall(j: nat, j > at && j <= k && forall(m: nat, m >= j && m < k ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") ==> (k - j) % 2 === 1))
+    let end = at + 1;
+    while (end < text.length && text.slice(end, end + 1) !== quote && !(quote !== "`" && text.slice(end, end + 1) === "\n")) {
+        //@ invariant exists(j: nat, j > at && j <= end && forall(m: nat, m >= j && m < end ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") && (end - j) % 2 === 0)
+        //@ invariant forall(k: nat, k > at && k < end && (text.slice(k, k + 1) === quote || (quote !== "`" && text.slice(k, k + 1) === "\n")) ==> forall(j: nat, j > at && j <= k && forall(m: nat, m >= j && m < k ==> text.slice(m, m + 1) === "\\") && (j === at + 1 || text.slice(j - 1, j) !== "\\") ==> (k - j) % 2 === 1))
+        //@ decreases text.length - end
+        end = end + (text.slice(end, end + 1) === "\\" ? 2 : 1);
+    }
+    return end + 1 < text.length ? end + 1 : text.length;
+}
+// pdd_spot: a TRUSTED comment with a reason counts.
+//@ ensures \result === true
+function spotTrustedReason() {
+    return isTrustedText("// TRUSTED: the binding is F*'s own");
+}
+// pdd_spot: the white space around the slashes and the word is optional, and the comment's ends are trimmed.
+//@ ensures \result === true
+function spotTrustedSpacing() {
+    return isTrustedText("  //TRUSTED:x  ");
+}
+// pdd_spot: tabs count as white space around the slashes and the word.
+//@ ensures \result === true
+function spotTrustedTabs() {
+    return isTrustedText("//\t TRUSTED:\t the reason");
+}
+// pdd_spot: TRUSTED with no reason after the colon, only white space, doesn't count.
+//@ ensures \result === false
+function spotTrustedNoReason() {
+    return isTrustedText("// TRUSTED:   ");
+}
+// pdd_spot: a lowercase trusted doesn't count.
+//@ ensures \result === false
+function spotTrustedLowercase() {
+    return isTrustedText("// trusted: a reason");
+}
+// pdd_spot: a block comment doesn't count.
+//@ ensures \result === false
+function spotTrustedBlockComment() {
+    return isTrustedText("/* TRUSTED: a reason */");
+}
+// pdd_spot: TRUSTED without its colon doesn't count.
+//@ ensures \result === false
+function spotTrustedNoColon() {
+    return isTrustedText("// TRUSTED reason");
+}
+// pdd_spot: a TRUSTED word that isn't the comment's first doesn't count.
+//@ ensures \result === false
+function spotTrustedNotFirst() {
+    return isTrustedText("// see TRUSTED: a reason");
+}
+// pdd_spot: a line whose code is blank and which holds a comment is comment-only.
+//@ ensures \result === true
+function spotCommentOnlyLine() {
+    return commentOnlyLine("   ", "   // TRUSTED: a reason");
+}
+// pdd_spot: a blank line is not comment-only.
+//@ ensures \result === false
+function spotBlankLine() {
+    return commentOnlyLine("  ", "  ");
+}
+// pdd_spot: a line with code is not comment-only, even with a comment after the code.
+//@ ensures \result === false
+function spotCodeLine() {
+    return commentOnlyLine("int x;", "int x; // a comment");
+}
+// pdd_spot: comments on lines 2 and 3 above line 4, under code on line 1, make a block from line 2.
+//@ ensures \result === 2
+function spotBlockOverComments() {
+    return blockStart([false, true, true], 4);
+}
+// pdd_spot: comments from the file's first line make a block from line 1.
+//@ ensures \result === 1
+function spotBlockFromFileStart() {
+    return blockStart([true, true], 3);
+}
+// pdd_spot: a blank line or code right above a line leaves it no block: the line is its own top.
+//@ ensures \result === 3
+function spotNoBlock() {
+    return blockStart([true, false], 3);
+}
+// pdd_spot: a site on the file's first line has no block above it: the line is its own top.
+//@ ensures \result === 1
+function spotFirstLine() {
+    return blockStart([], 1);
+}
+// pdd_spot: a string literal ends just past its closing quote, before the code that follows it.
+//@ ensures \result === 4
+function spotLiteralEnds() {
+    return quotedEnd("\"ab\" + x", 0, "\"");
+}
+// pdd_spot: a string literal with no closing quote runs to the end of the text.
+//@ ensures \result === 4
+function spotUnclosedLiteral() {
+    return quotedEnd("\"abc", 0, "\"");
+}
+// pdd_spot: a quote after a backslash is escaped: the literal ends at the next quote.
+//@ ensures \result === 4
+function spotEscapedQuote() {
+    return quotedEnd("\"\\\"\"", 0, "\"");
+}
+// pdd_spot: two backslashes escape each other, so the quote after them closes the literal.
+//@ ensures \result === 4
+function spotEvenBackslashes() {
+    return quotedEnd("\"\\\\\"x", 0, "\"");
+}
+// pdd_spot: an empty literal ends at its second quote, before a quote that follows it.
+//@ ensures \result === 2
+function spotAdjacentQuotes() {
+    return quotedEnd("\"\"\"", 0, "\"");
+}
+// pdd_spot: a literal on a double quote ends at the end of its line.
+//@ ensures \result === 3
+function spotLineEnds() {
+    return quotedEnd("\"a\nb\"", 0, "\"");
+}
+// pdd_spot: a literal on a backtick runs on past the end of its line.
+//@ ensures \result === 3
+function spotBacktickSpansLines() {
+    return quotedEnd("`\n`x", 0, "`");
+}
+// pdd_spot: a literal opening on the text's last character ends at the end of the text.
+//@ ensures \result === 1
+function spotLiteralAtEnd() {
+    return quotedEnd("\"", 0, "\"");
+}
+// pdd_spot: a literal opening at the text's end ends there.
+//@ ensures \result === 0
+function spotLiteralPastEnd() {
+    return quotedEnd("", 0, "\"");
+}
+// pdd_spot: a literal on a single quote ends just past its closing single quote.
+//@ ensures \result === 3
+function spotSingleQuoteLiteral() {
+    return quotedEnd("'a' x", 0, "'");
+}
+// pdd_spot: a literal opening past the text's start ends just past its own closing quote, whatever comes before it.
+//@ ensures \result === 5
+function spotLiteralAfterStart() {
+    return quotedEnd("x\\\"a\"y", 2, "\"");
+}
+return { spaceChars, isSpace, skipSpaces, commentOnlyLine, isTrustedText, blockStart, anchorIndex, siteOrder, siteStanding, strayComments, strayInSource, quotedEnd, spotTrustedReason, spotTrustedSpacing, spotTrustedTabs, spotTrustedNoReason, spotTrustedLowercase, spotTrustedBlockComment, spotTrustedNoColon, spotTrustedNotFirst, spotCommentOnlyLine, spotBlankLine, spotCodeLine, spotBlockOverComments, spotBlockFromFileStart, spotNoBlock, spotFirstLine, spotLiteralEnds, spotUnclosedLiteral, spotEscapedQuote, spotEvenBackslashes, spotAdjacentQuotes, spotLineEnds, spotBacktickSpansLines, spotLiteralAtEnd, spotLiteralPastEnd, spotSingleQuoteLiteral, spotLiteralAfterStart };
 })();
 
 // backends/trust-kit/sites.ts
@@ -340,36 +1408,36 @@ const module_backends_trust_kit_sites = (() => {
  * above it (and, in C#, the attribute lines among them), and every TRUSTED comment sits on one. Where several sites
  * share one block of comments, as two attributes of one member do, the block holds one TRUSTED comment for each.
  * Nothing here parses a language: it reads which characters are comments, literals and code, enough to find comment
- * blocks and to keep a comment or a string from faking or hiding one. It imports only Node's own modules, since the
- * committed trust gate carries it.
+ * blocks and to keep a comment or a string from faking or hiding one. A C source is read as every C dialect gcc and
+ * clang lex alike (c-comments.ts). It imports only Node's own modules and pdd-kit modules that do, since the committed
+ * trust gate carries it.
  */
 const { shownPath } = module_workflows_lib_repository_paths;
-/** Where a quoted literal that opens at `at` (on `quote`) ends, past its closing quote, a backslash escaping the next character. */
-function quotedEnd(text, at, quote) {
-    let end = at + 1;
-    while (end < text.length && text[end] !== quote && !(quote !== "`" && text[end] === "\n"))
-        end += text[end] === "\\" ? 2 : 1;
-    return Math.min(end + 1, text.length);
-}
-/** A C or C# character literal: one character or escape sequence between quotes. */
+const { blankedText, maskC } = module_backends_trust_kit_c_comments;
+const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
+/** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
+const writtenText = (source) => source.lines.map((line, index) => line + source.ends[index]).join("");
+/** Whether `char` ends a line in `language` once the text is read with \r\n and \r as \n: TypeScript ends one at U+2028 and U+2029 too. */
+const isLineBreak = (char, language) => char === "\n" || (language === "typescript" && (char === "\u2028" || char === "\u2029"));
+/** A C# character literal: one character or escape sequence between quotes. */
 const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n])|[^\\'\n])'/;
 /** `text` with comments and literal contents blanked to spaces (newlines kept), the same with only the comments blanked, and its line comments. */
 function maskSource(text, language) {
-    const out = text.split("");
-    const plain = text.split("");
+    if (language === "c")
+        return maskC(text);
+    // A byte a character marks what each masked text blanks, 1 the code and 2 the uncommented text, and the texts are
+    // built from runs of it at the end, as the C reading builds them: no array element or string is held a character.
+    const blanks = new Uint8Array(text.length);
     const comments = [];
     const blank = (from, to, comment = false) => {
-        for (let index = from; index < to; index++) {
-            if (out[index] !== "\n")
-                out[index] = " ";
-            if (comment && plain[index] !== "\n")
-                plain[index] = " ";
-        }
+        for (let index = from; index < to; index++)
+            if (!isLineBreak(text[index], language))
+                blanks[index] |= comment ? 3 : 1;
     };
     let line = 1;
     const count = (from, to) => {
         for (let index = from; index < to; index++)
-            if (text[index] === "\n")
+            if (isLineBreak(text[index], language))
                 line++;
     };
     let at = 0;
@@ -377,7 +1445,7 @@ function maskSource(text, language) {
     while (at < text.length) {
         const char = text[at];
         const next = text[at + 1];
-        if (char === "\n") {
+        if (isLineBreak(char, language)) {
             line++;
             at++;
             lineStart = true;
@@ -391,9 +1459,9 @@ function maskSource(text, language) {
         lineStart = false;
         let end;
         if (char === "/" && next === "/") {
-            end = text.indexOf("\n", at);
-            if (end < 0)
-                end = text.length;
+            end = at;
+            while (end < text.length && !isLineBreak(text[end], language))
+                end++;
             comments.push({ line, text: text.slice(at, end) });
             blank(at, end, true);
         }
@@ -402,7 +1470,7 @@ function maskSource(text, language) {
             end = close < 0 ? text.length : close + 2;
             blank(at, end, true);
         }
-        else if (language !== "typescript" && startOfLine && char === "#") {
+        else if (language === "csharp" && startOfLine && char === "#") {
             // A preprocessor line, with its backslash continuations: none of it is code the gates read.
             end = at;
             while (end < text.length && !(text[end] === "\n" && text[end - 1] !== "\\" && !(text[end - 1] === "\r" && text[end - 2] === "\\")))
@@ -430,8 +1498,7 @@ function maskSource(text, language) {
             blank(at + 1, end - 1);
         }
         else if (char === "'" && charLiteral.test(text.slice(at, at + 16))) {
-            // In C and C#, a quote opens a literal only when one closes it a character or an escape later: in the Pulse text
-            // of an annotation, `x'` and `'a` are names.
+            // In C#, a quote opens a literal only when one closes it a character or an escape later.
             end = at + charLiteral.exec(text.slice(at, at + 16))[0].length;
             blank(at + 1, end - 1);
         }
@@ -444,7 +1511,7 @@ function maskSource(text, language) {
             lineStart = true;
         at = end;
     }
-    return { code: out.join(""), uncommented: plain.join(""), comments };
+    return { code: blankedText(text, blanks, 1), uncommented: blankedText(text, blanks, 2), comments };
 }
 /** The 1-based lines of C# `code` on which every character of code belongs to an attribute list, `[...]` opening a line. */
 function attributeOnlyLines(code) {
@@ -511,23 +1578,34 @@ function attributeOnlyLines(code) {
     return only;
 }
 function readSourceText(path, text, language) {
-    const normalized = text.replace(/\r\n/g, "\n");
-    const { code, uncommented, comments } = maskSource(normalized, language);
-    return { path, language, lines: normalized.split("\n"), code: code.split("\n"), uncommented: uncommented.split("\n"), comments, attributeOnly: language === "csharp" ? attributeOnlyLines(code) : new Set() };
+    // C, C# and TypeScript all end a line at \r\n and at a lone \r, as at \n, so the lines are the ones the tools count.
+    // C# also ends one at U+0085, U+2028 and U+2029, inside a string or a comment alike, so they become line feeds too.
+    // TypeScript ends a line and a line comment at U+2028 and U+2029 but keeps them in a string, so the masking reads
+    // them, keeps them in both masked texts, and the lines split at them.
+    const normalize = (written) => written.replace(language === "csharp" ? /\r\n?|[\u0085\u2028\u2029]/g : /\r\n?/g, "\n");
+    const normalized = normalize(text);
+    const lineBreak = language === "typescript" ? /[\n\u2028\u2029]/ : "\n";
+    // C is masked as written, since clang reads \n\r after a backslash as one newline; the masks keep every \r and \n
+    // where the text has it, so they split into the same lines.
+    const masked = language === "c" ? maskSource(text, language) : maskSource(normalized, language);
+    const code = language === "c" ? normalize(masked.code) : masked.code;
+    const uncommented = language === "c" ? normalize(masked.uncommented) : masked.uncommented;
+    const comments = language === "c" ? masked.comments.map(comment => ({ line: comment.line, text: normalize(comment.text) })) : masked.comments;
+    // The lines as written, each with its own line end kept beside it, so a copy of the file is the file byte for byte.
+    const parts = text.split(language === "typescript" ? /(\r\n|\r|\n|\u2028|\u2029)/ : language === "csharp" ? /(\r\n|\r|\n|\u0085|\u2028|\u2029)/ : /(\r\n|\r|\n)/);
+    const lines = parts.filter((_, index) => index % 2 === 0);
+    const ends = [...parts.filter((_, index) => index % 2 === 1), ""];
+    const codeLines = code.split(lineBreak);
+    const attributeOnly = language === "csharp" ? attributeOnlyLines(code) : new Set();
+    const inBlock = lines.map((line, index) => commentOnlyLine(codeLines[index] ?? "", line) || attributeOnly.has(index + 1));
+    return { path, language, lines, ends, code: codeLines, uncommented: uncommented.split(lineBreak), comments, attributeOnly, inBlock };
 }
-const trustedComment = /^\/\/\s*TRUSTED:\s*\S/;
-const isTrusted = (comment) => trustedComment.test(comment.text.trim());
-/** Whether line `line` of `source` holds a comment and no code. */
-const commentOnly = (source, line) => (source.code[line - 1] ?? "").trim() === "" && (source.lines[line - 1] ?? "").trim() !== "";
+const isTrusted = (comment) => isTrustedText(comment.text);
 /** The first line of the comments (and, in C#, attribute lines) directly above `line`; a blank line or code ends them. `line` itself when there are none. */
 function blockTop(source, line) {
-    let top = line;
-    for (let at = line - 1; at >= 1; at--) {
-        if (!commentOnly(source, at) && !source.attributeOnly.has(at))
-            break;
-        top = at;
-    }
-    return top;
+    if (line <= 1 || line > source.inBlock.length + 1)
+        return line;
+    return blockStart(source.inBlock, line);
 }
 /** The TRUSTED comments of `source` from line `top` to line `line`, inclusive. */
 const trustedBetween = (source, top, line) => source.comments.filter(comment => comment.line >= top && comment.line <= line && isTrusted(comment));
@@ -551,7 +1629,7 @@ function matchTrusted(sites, sources, owned, root) {
             continue;
         }
         const source = site.source;
-        const line = site.anchors.find(anchor => trustedBetween(source, blockTop(source, anchor), anchor).length) ?? site.anchors[0];
+        const line = site.anchors[anchorIndex(site.anchors.map(anchor => trustedBetween(source, blockTop(source, anchor), anchor).length))];
         const top = blockTop(source, line);
         const key = `${source.path}\0${top}`;
         const group = groups.get(key) ?? { source, top, bottom: line, sites: [] };
@@ -562,30 +1640,31 @@ function matchTrusted(sites, sources, owned, root) {
     const claimed = new Set();
     for (const group of [...groups.values()].sort((a, b) => a.source.path.localeCompare(b.source.path) || a.top - b.top)) {
         const comments = trustedBetween(group.source, group.top, group.bottom);
-        group.sites.sort((a, b) => Number(a.optional) - Number(b.optional) || a.line - b.line);
+        group.sites.sort((a, b) => siteOrder(a.optional, a.line, b.optional, b.line));
         const required = group.sites.filter(site => !site.optional).length;
         for (const comment of comments.slice(0, group.sites.length))
             claimed.add(comment);
         for (const [index, site] of group.sites.entries()) {
-            const comment = comments[index];
-            if (comment !== undefined)
-                lines.push(`justified  ${site.label}  ${where(group.source, site.line, root)}  ${comment.text.trim()}`);
-            else if (!site.optional) {
+            const standing = siteStanding(index, site.optional, comments.length);
+            if (standing === "justified")
+                lines.push(`justified  ${site.label}  ${where(group.source, site.line, root)}  ${comments[index].text.trim()}`);
+            else if (standing === "MISSING") {
                 problems++;
                 lines.push(`MISSING    ${site.label}  ${where(group.source, site.line, root)}  (${comments.length ? `${required} assumptions share the comments above it and only ${comments.length} TRUSTED comment(s) sit there: each needs its own` : "no \"// TRUSTED: <why>\" in the comments directly above it"})`);
             }
         }
-        for (const extra of comments.slice(group.sites.length)) {
+        for (const extra of comments.slice(comments.length - strayComments(group.sites.length, comments.length))) {
             problems++;
             claimed.add(extra);
             lines.push(`STRAY      ${where(group.source, extra.line, root)}  "${extra.text.trim()}" is one TRUSTED comment more than the ${group.sites.length} assumption(s) it sits above`);
         }
     }
     for (const source of sources) {
-        if (!owned(source.path))
+        const mine = owned(source.path);
+        if (!mine)
             continue;
         for (const comment of source.comments) {
-            if (!isTrusted(comment) || claimed.has(comment))
+            if (!strayInSource(mine, isTrusted(comment), claimed.has(comment)))
                 continue;
             problems++;
             lines.push(`STRAY      ${where(source, comment.line, root)}  "${comment.text.trim()}" sits on nothing the tool takes on trust`);
@@ -593,9 +1672,7 @@ function matchTrusted(sites, sources, owned, root) {
     }
     return { lines, problems };
 }
-/** The gate's last line, which the prove command and CI read: `trust account: justified` only when nothing failed. */
-const verdict = (problems) => problems ? `trust account: ${problems} problem(s): read the lines above` : "trust account: justified";
-return { maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted, verdict };
+return { writtenText, maskSource, readSourceText, isTrusted, blockTop, trustedBetween, matchTrusted };
 })();
 
 // backends/verus/platform-rules.ts
@@ -688,17 +1765,30 @@ function onMusl() {
  */
 const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => platformName(platform, arch, musl);
 /**
+ * The sh line that defines `system_program` and `system_run`, for a script that runs the system's own programs, never
+ * one PATH names. `system_program NAME` prints the file NAME in the system's default PATH by its absolute path, and
+ * fails when no folder there holds one. The folders are the ones `getconf PATH` prints, with getconf run as
+ * /usr/bin/getconf or /bin/getconf, or else /usr/bin and /bin; an entry that isn't absolute is skipped. `system_run NAME
+ * ARGS…` runs that file with ARGS, or says there is none and returns 127. Neither reads the caller's PATH or the folder
+ * the script runs in, and the file runs by its path, so no function, alias, builtin or remembered path of that name
+ * stands in for it. They use only what Bash 3.2, Bash 5, dash and zsh read alike: `[`, `printf`, `case` and `${x%%:*}`.
+ * They replace `command -p`. Bash 3.2, which is macOS's /bin/sh, answers `command -p -v` before it switches to the
+ * default PATH (bash-3.2/builtins/command.def), so it names the caller's PATH's file. When it runs a program under
+ * `command -p`, it keeps the paths it remembered from the caller's PATH.
+ */
+const systemProgramLine = `system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="\${pdd_rest%%:*}"; pdd_rest="\${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '%s\\n' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '%s\\n' "there is no $1 in the system's folders, so it didn't run" >&2; return 127; }; shift; "$pdd_program" "$@"; }`;
+/**
  * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
  * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
  * never its exit status; glibc's names GNU libc or GLIBC. With no ldd that says either, the dynamic loaders decide: a
  * musl one alone (`/lib/ld-musl-*.so.1`) is musl, glibc's alone (`ld-linux*.so.*` in /lib or /lib64) glibc, and both or
  * neither `-unknown-libc`, which no build is for, so an install stops rather than guess. `run` comes before each
- * program's name: `command -p `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
+ * program's name: `system_run `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
  * program from PATH.
  */
 const systemLineOf = (run) => `system="$(${run}uname -s)-$(${run}uname -m)"; case "$system" in Linux-*) case "$(${run}ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac`;
-/** {@link systemLineOf} with the system's own uname and ldd (`command -p`), never one PATH names. */
-const systemLine = systemLineOf("command -p ");
+/** {@link systemLineOf} with the system's own uname and ldd ({@link systemProgramLine}'s `system_run`), never one PATH names. */
+const systemLine = systemLineOf("system_run ");
 /**
  * Each platform with the `case` patterns of `$system` (see systemLine) on its machines, in the order they are tried.
  * On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like `MINGW64_NT-10.0-26100`. On an ARM64
@@ -738,33 +1828,44 @@ const buildHere = (platforms, here = hostPlatform()) => {
     const pick = buildFor([...platforms], here);
     return pick.found ? pick.build : undefined;
 };
-return { hostPlatform, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
+return { hostPlatform, systemProgramLine, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
 })();
 
-// backends/unzip.ts
-const module_backends_unzip = (() => {
+// backends/unzip-rules.ts
+const module_backends_unzip_rules = (() => {
 /**
  * The sh lines that find what unpacks a zip on this machine, for `unzipLine`: the system's own unzip where there is
  * one; else, under Git for Windows or MSYS2 (`MINGW*`, `MSYS*`), Windows' own tar.exe, a bsdtar that reads zips from
  * Windows 10 1803 on, named by its full path in System32 (`cygpath -u -S`) as curl.exe is. Git for Windows ships no
- * unzip since 2.56.1(2). They read `$system`, `uname -s` and `uname -m` joined by a dash, and set `unzip_program`, the
- * system's unzip by its absolute path or nothing (never a function or alias of that name, which `command -v` names
- * first), and `unzip_tar`. lean-kit's elan and Lean installs unpack their zips this way, and the Verus install with
- * verus/unzip.ts, this module's copy (see there).
+ * unzip since 2.56.1(2). They read `$system`, `uname -s` and `uname -m` joined by a dash, and the sh functions
+ * `system_program` and `system_run` that system.ts's lines define, and set `unzip_program`, the system's unzip by its
+ * absolute path or nothing, and `unzip_tar`. lean-kit's elan and Lean installs and the Verus install unpack their zips
+ * this way.
  */
-const findUnzipLines = [
-    'unzip_program="$(unset -f unzip 2>/dev/null || :; unalias unzip 2>/dev/null || :; command -p -v unzip)" || unzip_program=',
-    'case "$unzip_program" in /*) ;; *) unzip_program= ;; esac',
-    'unzip_tar=; if [ -z "$unzip_program" ]; then case "$system" in MINGW* | MSYS*) unzip_tar="$(command -p cygpath -u -S)/tar.exe"; [ -x "$unzip_tar" ] || unzip_tar= ;; esac; fi',
-];
+function findUnzipLines() {
+    // The unzip finder is two sh lines that take the system's unzip from system_program, and look for Windows' tar.exe in System32 only under Git for Windows or MSYS2 when there is none
+    //@ ensures \result.length === 2
+    //@ ensures \result[0] === "unzip_program=\"$(system_program unzip)\" || unzip_program="
+    //@ ensures \result[1] === "unzip_tar=; if [ -z \"$unzip_program\" ]; then case \"$system\" in MINGW* | MSYS*) unzip_tar=\"$(system_run cygpath -u -S)/tar.exe\"; [ -x \"$unzip_tar\" ] || unzip_tar= ;; esac; fi"
+    return [
+        `unzip_program="$(system_program unzip)" || unzip_program=`,
+        `unzip_tar=; if [ -z "$unzip_program" ]; then case "$system" in MINGW* | MSYS*) unzip_tar="$(system_run cygpath -u -S)/tar.exe"; [ -x "$unzip_tar" ] || unzip_tar= ;; esac; fi`,
+    ];
+}
 /**
- * The one sh command, after `findUnzipLines`, that unpacks the zip `zip` into the folder `into`, which it makes; each
- * is a shell word, such as `"$work/verus.zip"`. It runs `command -p unzip`, which no function of that name replaces, or
- * Windows' tar.exe by its full path. With neither it stops before unpacking anything: under Git for Windows saying
- * where each comes from, elsewhere to install unzip. No entry lands outside `into`: unzip drops a path's `..` and
- * bsdtar refuses an entry with one, and both take an absolute path as one inside `into`.
+ * The one sh command, after `findUnzipLines`, that unpacks the zip `zip` into the folder `into`, which it makes. Each
+ * is a shell word the caller has already quoted, such as `"$work/verus.zip"`: the line holds each as it is spelled, and
+ * quotes nothing itself. It runs the system's unzip by the path `findUnzipLines` found, or Windows' tar.exe by its full
+ * path, on the paths cygpath converts. With neither it stops before unpacking anything: under Git for Windows saying
+ * where each comes from, elsewhere to install unzip. That no entry lands outside `into` is the extractors' doing, not
+ * this text's: unzip drops a path's `..` and bsdtar refuses an entry with one, which the Verus install's tests check on
+ * real zips.
  */
-const unzipLine = (zip, into) => `if [ -n "$unzip_program" ]; then command -p unzip -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then command -p mkdir -p ${into}; "$unzip_tar" -xf "$(command -p cygpath -w ${zip})" -C "$(command -p cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+function unzipLine(zip, into) {
+    // The unzip line is the sh text that runs the unzip the finder found by its path, else Windows' tar.exe by its full path, else exits 1 saying why, with the caller's quoted words as spelled
+    //@ ensures \result === "if [ -n \"$unzip_program\" ]; then \"$unzip_program\" -oq " + zip + " -d " + into + "; elif [ -n \"$unzip_tar\" ]; then system_run mkdir -p " + into + "; \"$unzip_tar\" -xf \"$(system_run cygpath -w " + zip + ")\" -C \"$(system_run cygpath -w " + into + ")\"; else case \"$system\" in MINGW* | MSYS*) echo \"there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip\" ;; *) echo \"there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager\" ;; esac >&2; exit 1; fi"
+    return `if [ -n "$unzip_program" ]; then "$unzip_program" -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then system_run mkdir -p ${into}; "$unzip_tar" -xf "$(system_run cygpath -w ${zip})" -C "$(system_run cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+}
 return { findUnzipLines, unzipLine };
 })();
 
@@ -814,11 +1915,368 @@ const elanToolchainFolder = (toolchain) => toolchain.replaceAll("/", "--").repla
 return { leanToolchainPin, elanPin, elanCommands, elanToolchainFolder };
 })();
 
+// backends/lean-kit/toolchain-rules.ts
+const module_backends_lean_kit_toolchain_rules = (() => {
+/**
+ * The rules pdd-kit's Lean and Lake processes are started by, as functions of plain values: which variables of the
+ * environment such a process never inherits, the ones it gets from the pinned toolchain instead, and how a toolchain's
+ * name splits into the repository and tag elan reads. The callers read the environment, write each name in upper case
+ * with Node's `toUpperCase`, and check that each part of a toolchain's name is one safe folder name.
+ */
+/**
+ * The variables Lake reads, at the pinned Lean, to pick a toolchain or a program it runs, besides PATH, ELAN_HOME and
+ * ELAN_TOOLCHAIN: `findInstall?`, `findLeanInstall?`, `findLakeInstall?` and `findElanInstall?`, and `LeanInstall.get`'s
+ * `findAr` and `setCc`, in Lake's Config/InstallPath.lean, and `getCurl` in Util/Url.lean.
+ */
+//@ pure
+function leanOverrides() {
+    return ["LAKE_OVERRIDE_LEAN", "LEAN", "LEAN_SYSROOT", "LAKE_HOME", "ELAN", "LEAN_CC", "LEAN_AR", "CURL"];
+}
+/** Whether a Lean or Lake process gets the pinned toolchain's own value for a variable named `upper` in upper case. */
+//@ pure
+function replacedName(upper) {
+    // A Lean process keeps every variable of pdd-kit's environment but each spelling, in any case, of PATH, ELAN_HOME, ELAN_TOOLCHAIN and the variables Lake reads to pick a toolchain or program
+    //@ ensures \result <==> (upper === "PATH" || upper === "ELAN_HOME" || upper === "ELAN_TOOLCHAIN" || (upper in leanOverrides()))
+    return upper === "PATH" || upper === "ELAN_HOME" || upper === "ELAN_TOOLCHAIN" || leanOverrides().includes(upper);
+}
+/** Which variables of an environment a Lean or Lake process keeps, given each one's name in upper case, in order. */
+function keptVariables(uppers) {
+    // A Lean process keeps every variable of pdd-kit's environment but each spelling, in any case, of PATH, ELAN_HOME, ELAN_TOOLCHAIN and the variables Lake reads to pick a toolchain or program
+    //@ ensures \result.length === uppers.length
+    //@ ensures forall(k: nat, k < uppers.length ==> (\result[k] <==> !replacedName(uppers[k])))
+    //@ type at nat
+    const kept = [];
+    let at = 0;
+    while (at < uppers.length) {
+        //@ invariant at <= uppers.length
+        //@ invariant kept.length === at
+        //@ invariant forall(k: nat, k < at ==> (kept[k] <==> !replacedName(uppers[k])))
+        //@ decreases uppers.length - at
+        kept.push(!replacedName(uppers[at]));
+        at = at + 1;
+    }
+    return kept;
+}
+/**
+ * The index of the first variable named PATH in any case, given each one's name in upper case, in order, or the number
+ * of variables when none is: the PATH whose value a Lean or Lake process's PATH keeps after the toolchain's `bin`.
+ */
+function pathIndex(uppers) {
+    // The PATH rule picks the first variable named PATH in any case, the one whose value a Lean process keeps after the toolchain's bin, and none when the environment has none
+    //@ ensures \result <= uppers.length
+    //@ ensures \result < uppers.length ==> uppers[\result] === "PATH"
+    //@ ensures forall(k: nat, k < \result ==> uppers[k] !== "PATH")
+    //@ type at nat
+    let at = 0;
+    while (at < uppers.length) {
+        //@ invariant at <= uppers.length
+        //@ invariant forall(k: nat, k < at ==> uppers[k] !== "PATH")
+        //@ decreases uppers.length - at
+        //@ done_with at < uppers.length ==> uppers[at] === "PATH"
+        if (uppers[at] === "PATH")
+            break;
+        at = at + 1;
+    }
+    return at;
+}
+/**
+ * The variables a Lean or Lake process gets from the pinned toolchain: `pathName`, the spelling of PATH the environment
+ * has (PATH when it has none), with the toolchain's `bin` first and the environment's `path` after it, joined by `;` on
+ * Windows and `:` elsewhere; ELAN_HOME the elan home checked; ELAN_TOOLCHAIN naming the toolchain; LAKE_OVERRIDE_LEAN
+ * false, so Lake uses the Lean beside it; LEAN and LEAN_SYSROOT that `lean` and the toolchain's `folder`; and ELAN empty,
+ * so Lake starts no elan.
+ */
+function pinnedSettings(pathName, path, bin, home, toolchain, lean, folder, windows) {
+    // A Lean process's environment names the pinned toolchain, its home, lean and folder, puts its bin first on PATH, and leaves Lake no Lean or elan to pick on its own
+    //@ ensures \result.length === 7
+    //@ ensures \result[0].name === pathName
+    //@ ensures path === "" ==> \result[0].value === bin
+    //@ ensures path !== "" && windows ==> \result[0].value === bin + ";" + path
+    //@ ensures path !== "" && !windows ==> \result[0].value === bin + ":" + path
+    //@ ensures \result[1].name === "ELAN_HOME" && \result[1].value === home
+    //@ ensures \result[2].name === "ELAN_TOOLCHAIN" && \result[2].value === toolchain
+    //@ ensures \result[3].name === "LAKE_OVERRIDE_LEAN" && \result[3].value === "false"
+    //@ ensures \result[4].name === "LEAN" && \result[4].value === lean
+    //@ ensures \result[5].name === "LEAN_SYSROOT" && \result[5].value === folder
+    //@ ensures \result[6].name === "ELAN" && \result[6].value === ""
+    const separator = windows ? ";" : ":";
+    const joined = path === "" ? bin : bin + separator + path;
+    return [
+        { name: pathName, value: joined },
+        { name: "ELAN_HOME", value: home },
+        { name: "ELAN_TOOLCHAIN", value: toolchain },
+        { name: "LAKE_OVERRIDE_LEAN", value: "false" },
+        { name: "LEAN", value: lean },
+        { name: "LEAN_SYSROOT", value: folder },
+        { name: "ELAN", value: "" },
+    ];
+}
+/**
+ * A toolchain's name, with the white space around it already taken off, split as elan reads it: the repository before
+ * its first colon and the version after it, or Lean's own repository, leanprover/lean4, and the whole name when it has
+ * no colon. The repository must be an owner and a name around one `/`; either may be empty here, and the caller
+ * checks that each is a folder name.
+ */
+function toolchainParts(text) {
+    // The parts rule splits a toolchain name at its first colon, or reads Lean's own repository when it has none, and takes the repository as an owner and a name only around exactly one slash
+    //@ ensures text.indexOf(":") < 0 ==> \result.ok && \result.owner === "leanprover" && \result.name === "lean4" && \result.version === text
+    //@ ensures text.indexOf(":") >= 0 ==> \result.version === text.slice(text.indexOf(":") + 1, text.length)
+    //@ ensures text.indexOf(":") >= 0 ==> (\result.ok <==> exists(o: string, exists(n: string, o.indexOf("/") < 0 && n.indexOf("/") < 0 && o + "/" + n === text.slice(0, text.indexOf(":")))))
+    //@ ensures text.indexOf(":") >= 0 && \result.ok ==> \result.owner + "/" + \result.name === text.slice(0, text.indexOf(":")) && \result.owner.indexOf("/") < 0 && \result.name.indexOf("/") < 0
+    //@ ensures !\result.ok ==> \result.owner === "" && \result.name === ""
+    const colon = text.indexOf(":");
+    if (colon < 0)
+        return { ok: true, owner: "leanprover", name: "lean4", version: text };
+    const repository = text.slice(0, colon);
+    const version = text.slice(colon + 1, text.length);
+    const slash = repository.indexOf("/");
+    if (slash < 0)
+        return { ok: false, owner: "", name: "", version: version };
+    const name = repository.slice(slash + 1, repository.length);
+    if (name.indexOf("/") >= 0)
+        return { ok: false, owner: "", name: "", version: version };
+    return { ok: true, owner: repository.slice(0, slash), name: name, version: version };
+}
+/** Whether `c` is one ASCII digit. */
+//@ pure
+function isDigit(c) {
+    // Note: the rule itself, so a proof that calls it reads its answer.
+    //@ ensures \result <==> (c.length === 1 && c >= "0" && c <= "9")
+    return c.length === 1 && c >= "0" && c <= "9";
+}
+/**
+ * Where the run of ASCII digits in `s` that starts at `p` ends: `p` itself when none starts there. A specification,
+ * recursive one character at a time: {@link digitsEndOf} reads the run with a loop.
+ */
+//@ pure
+function digitsEnd(s, p) {
+    // Note: the end of the longest run of digits from `p`, which each part of a release number is.
+    //@ type p nat
+    //@ type \result nat
+    //@ decreases s.length - p
+    //@ ensures p <= \result
+    //@ ensures p <= s.length ==> \result <= s.length
+    //@ ensures forall(k: nat, p <= k && k < \result ==> isDigit(s.slice(k, k + 1)))
+    //@ ensures \result < s.length ==> !isDigit(s.slice(\result, \result + 1))
+    if (p >= s.length || !isDigit(s.slice(p, p + 1)))
+        return p;
+    return digitsEnd(s, p + 1);
+}
+/**
+ * Whether `t` is a release number as elan reads one: three runs of ASCII digits joined by dots, and then, for a release
+ * candidate, `-rc` and a fourth run, with nothing after them. A specification, built on {@link digitsEnd}:
+ * {@link releaseNumberOf} decides it with loops.
+ */
+//@ pure
+function isReleaseNumber(t) {
+    // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+    //@ ensures \result <==> exists(p: nat, exists(q: nat, exists(r: nat, 0 < p && p + 1 < q && q + 1 < r && r <= t.length && forall(k: nat, k < p ==> isDigit(t.slice(k, k + 1))) && t.slice(p, p + 1) === "." && forall(k: nat, p < k && k < q ==> isDigit(t.slice(k, k + 1))) && t.slice(q, q + 1) === "." && forall(k: nat, q < k && k < r ==> isDigit(t.slice(k, k + 1))) && (r === t.length || (t.slice(r, r + 3) === "-rc" && r + 3 < t.length && forall(k: nat, r + 3 <= k && k < t.length ==> isDigit(t.slice(k, k + 1))))))))
+    const major = digitsEnd(t, 0);
+    if (major === 0 || t.slice(major, major + 1) !== ".")
+        return false;
+    const minor = digitsEnd(t, major + 1);
+    if (minor === major + 1 || t.slice(minor, minor + 1) !== ".")
+        return false;
+    const patch = digitsEnd(t, minor + 1);
+    if (patch === minor + 1)
+        return false;
+    if (patch === t.length)
+        return true;
+    return t.slice(patch, patch + 3) === "-rc" && patch + 3 < t.length && digitsEnd(t, patch + 3) === t.length;
+}
+/** Where the run of ASCII digits in `s` that starts at `p` ends, as {@link digitsEnd} says, read with a loop. */
+function digitsEndOf(s, p) {
+    // Note: the loop that reads what digitsEnd specifies, so a long run of digits takes no stack.
+    //@ type p nat
+    //@ type \result nat
+    //@ ensures \result === digitsEnd(s, p)
+    //@ type at nat
+    let at = p;
+    while (at < s.length) {
+        //@ invariant p <= at
+        //@ invariant digitsEnd(s, at) === digitsEnd(s, p)
+        //@ decreases s.length - at
+        //@ done_with at < s.length ==> !isDigit(s.slice(at, at + 1))
+        if (!isDigit(s.slice(at, at + 1)))
+            break;
+        at = at + 1;
+    }
+    return at;
+}
+/** Whether `t` is a release number, as {@link isReleaseNumber} says, decided with {@link digitsEndOf}'s loops. */
+function releaseNumberOf(t) {
+    // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+    //@ ensures \result === isReleaseNumber(t)
+    const major = digitsEndOf(t, 0);
+    if (major === 0 || t.slice(major, major + 1) !== ".")
+        return false;
+    const minor = digitsEndOf(t, major + 1);
+    if (minor === major + 1 || t.slice(minor, minor + 1) !== ".")
+        return false;
+    const patch = digitsEndOf(t, minor + 1);
+    if (patch === minor + 1)
+        return false;
+    if (patch === t.length)
+        return true;
+    if (t.slice(patch, patch + 3) !== "-rc" || patch + 3 >= t.length)
+        return false;
+    const candidate = digitsEndOf(t, patch + 3);
+    return candidate === t.length;
+}
+function toolchainTag(version) {
+    // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+    //@ ensures isReleaseNumber(version) ==> \result.tag === "v" + version
+    //@ ensures !isReleaseNumber(version) ==> \result.tag === version
+    //@ ensures \result.ok <==> (\result.tag !== "stable" && \result.tag !== "nightly" && \result.tag !== "beta")
+    const release = releaseNumberOf(version);
+    const tag = release ? "v" + version : version;
+    return { ok: tag !== "stable" && tag !== "nightly" && tag !== "beta", tag: tag };
+}
+// The spot functions of the rules whose contracts name a helper (replacedName, leanOverrides and isReleaseNumber) sit
+// here: lsc writes an imported function's contract into another module with those helpers unqualified and without
+// their module, so such a spot in toolchain-rules.test.ts can't build. The refuted spots there call these. The parts
+// rule's contract names none, so its spots are in toolchain-rules.test.ts, proved from its contract alone.
+// pdd_spot: a variable Lake doesn't read is kept.
+//@ ensures \result === true
+function spotKeepsOtherVariable() {
+    const kept = keptVariables(["HOME", "LEAN_CC"]);
+    return kept[0];
+}
+// pdd_spot: a variable Lake reads to pick a compiler is dropped.
+//@ ensures \result === false
+function spotDropsOverride() {
+    const kept = keptVariables(["HOME", "LEAN_CC"]);
+    return kept[1];
+}
+// pdd_spot: an inherited ELAN_TOOLCHAIN is dropped.
+//@ ensures \result === false
+function spotDropsToolchainVariable() {
+    const kept = keptVariables(["ELAN_TOOLCHAIN"]);
+    return kept[0];
+}
+// pdd_spot: an inherited PATH is dropped, since the toolchain's own PATH replaces it.
+//@ ensures \result === false
+function spotDropsPath() {
+    const kept = keptVariables(["PATH"]);
+    return kept[0];
+}
+// pdd_spot: a name that only starts with one Lake reads is kept.
+//@ ensures \result === true
+function spotKeepsLongerName() {
+    const kept = keptVariables(["LEAN_CCX"]);
+    return kept[0];
+}
+// pdd_spot: on Windows the toolchain's bin comes first on PATH, before the PATH the environment had, after a semicolon.
+//@ ensures \result === "C:\\lean\\bin;C:\\Windows"
+function spotPathFirstOnWindows() {
+    return pinnedSettings("Path", "C:\\Windows", "C:\\lean\\bin", "C:\\elan", "leanprover/lean4:v4.34.0", "C:\\lean\\bin\\lean.exe", "C:\\lean", true)[0].value;
+}
+// pdd_spot: with no PATH in the environment, PATH is the toolchain's bin alone.
+//@ ensures \result === "/lean/bin"
+function spotPathAloneWhenEmpty() {
+    return pinnedSettings("PATH", "", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[0].value;
+}
+// pdd_spot: PATH keeps the spelling the environment gave it.
+//@ ensures \result === "Path"
+function spotPathKeepsSpelling() {
+    return pinnedSettings("Path", "C:\\Windows", "C:\\lean\\bin", "C:\\elan", "leanprover/lean4:v4.34.0", "C:\\lean\\bin\\lean.exe", "C:\\lean", true)[0].name;
+}
+// pdd_spot: ELAN_TOOLCHAIN names the pinned toolchain.
+//@ ensures \result === "leanprover/lean4:v4.34.0"
+function spotNamesPinnedToolchain() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[2].value;
+}
+// pdd_spot: LAKE_OVERRIDE_LEAN is false, so Lake uses the Lean beside it.
+//@ ensures \result === "false"
+function spotOverrideLeanOff() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[3].value;
+}
+// pdd_spot: ELAN is empty, so Lake starts no elan.
+//@ ensures \result === ""
+function spotElanEmpty() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[6].value;
+}
+// pdd_spot: the first spelling of PATH is the one whose value PATH keeps.
+//@ ensures \result === 1
+function spotFirstPath() {
+    return pathIndex(["HOME", "PATH", "PATH"]);
+}
+// pdd_spot: with no PATH, the index is the number of variables.
+//@ ensures \result === 2
+function spotNoPath() {
+    return pathIndex(["HOME", "LANG"]);
+}
+// pdd_spot: a bare release number reads as its v tag.
+//@ ensures \result === "v4.20.0"
+function spotBareRelease() {
+    const read = toolchainTag("4.20.0");
+    return read.tag;
+}
+// pdd_spot: a bare release candidate reads as its v tag.
+//@ ensures \result === "v4.20.0-rc2"
+function spotReleaseCandidate() {
+    const read = toolchainTag("4.20.0-rc2");
+    return read.tag;
+}
+// pdd_spot: a release written with its v stays as written.
+//@ ensures \result === "v4.34.0"
+function spotTaggedRelease() {
+    const read = toolchainTag("v4.34.0");
+    return read.tag;
+}
+// pdd_spot: two parts are no release number, and stay as written.
+//@ ensures \result === "4.20"
+function spotTwoParts() {
+    const read = toolchainTag("4.20");
+    return read.tag;
+}
+// pdd_spot: -rc with no number after it is no release number.
+//@ ensures \result === "4.20.0-rc"
+function spotRcWithoutNumber() {
+    const read = toolchainTag("4.20.0-rc");
+    return read.tag;
+}
+// pdd_spot: a channel names no toolchain.
+//@ ensures \result === false
+function spotChannel() {
+    const read = toolchainTag("stable");
+    return read.ok;
+}
+// pdd_spot: a dated nightly is a tag, not a channel.
+//@ ensures \result === true
+function spotDatedNightly() {
+    const read = toolchainTag("nightly-2026-11-01");
+    return read.ok;
+}
+// pdd_spot: on Linux and macOS the toolchain's bin comes first on a nonempty PATH, before it, after a colon.
+//@ ensures \result === "/lean/bin:/usr/bin:/bin"
+function spotPathFirstOnPosix() {
+    return pinnedSettings("PATH", "/usr/bin:/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[0].value;
+}
+// pdd_spot: ELAN_HOME is the elan home checked.
+//@ ensures \result === "/elan"
+function spotElanHome() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[1].value;
+}
+// pdd_spot: LEAN is the pinned toolchain's own lean.
+//@ ensures \result === "/lean/bin/lean"
+function spotLeanProgram() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[4].value;
+}
+// pdd_spot: LEAN_SYSROOT is the pinned toolchain's folder.
+//@ ensures \result === "/lean"
+function spotLeanSysroot() {
+    return pinnedSettings("PATH", "/usr/bin", "/lean/bin", "/elan", "leanprover/lean4:v4.34.0", "/lean/bin/lean", "/lean", false)[5].value;
+}
+return { leanOverrides, replacedName, keptVariables, pathIndex, pinnedSettings, toolchainParts, isDigit, digitsEndOf, releaseNumberOf, toolchainTag, spotKeepsOtherVariable, spotDropsOverride, spotDropsToolchainVariable, spotDropsPath, spotKeepsLongerName, spotPathFirstOnWindows, spotPathAloneWhenEmpty, spotPathKeepsSpelling, spotNamesPinnedToolchain, spotOverrideLeanOff, spotElanEmpty, spotFirstPath, spotNoPath, spotBareRelease, spotReleaseCandidate, spotTaggedRelease, spotTwoParts, spotRcWithoutNumber, spotChannel, spotDatedNightly, spotPathFirstOnPosix, spotElanHome, spotLeanProgram, spotLeanSysroot };
+})();
+
 // backends/lean-kit/elan.ts
 const module_backends_lean_kit_elan = (() => {
-const { buildGuardLine, systemLine } = module_backends_system;
-const { findUnzipLines, unzipLine } = module_backends_unzip;
+const { buildGuardLine, systemLine, systemProgramLine } = module_backends_system;
+const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
 const { elanPin, elanToolchainFolder, leanToolchainPin } = module_backends_lean_kit_pins;
+const { keptVariables, leanOverrides, pathIndex, pinnedSettings } = module_backends_lean_kit_toolchain_rules;
 /**
  * Each target elan and Lean may publish an archive for, with what `$system` (system.ts's systemLine) reads on the
  * machines it runs on, as `case` patterns: `uname -s` and `uname -m` joined by a dash, and `-musl` after them on a Linux
@@ -841,7 +2299,7 @@ const targetsOf = (archives) => targets.filter(([target]) => Object.hasOwn(archi
  * The lines that download `what`'s release archive for the machine into `$work/$archive` and stop unless its SHA-256 is
  * the pinned one: they pick the archive from `$system` (system.ts's systemLine: `uname`, and on Linux its C library), and
  * a machine with none stops before anything is downloaded, naming the targets there are archives for; they fetch it
- * from `release` with the system's own curl (`command -p`, and Windows' own curl under Git for Windows), reading no
+ * from `release` with the system's own curl (`system_program`, and Windows' own curl under Git for Windows), reading no
  * curl configuration file (`--disable`, which curl takes only as its first argument), over https, and
  * compare its SHA-256 with the pin before anything else reads it. They expect `$work`, a folder of the script's own.
  */
@@ -849,9 +2307,9 @@ function checkedDownload(what, release, archives) {
     const rows = targetsOf(archives).map(([target, patterns]) => `${patterns}) archive=${archives[target].file} pinned=${archives[target].sha256} ;;`);
     return [
         `case "$system" in ${rows.join(" ")} *) echo "${what} has no build for this machine ($system), so nothing was installed: pdd-kit installs it on ${Object.keys(archives).join(", ")}" >&2; exit 1 ;; esac`,
-        `case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
+        `case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
         `"$curl" --disable --proto '=https' --tlsv1.2 -sSfL -o "$work/$archive" "${release}/$archive"`,
-        'sum="$(command -p sha256sum "$work/$archive" 2>/dev/null || command -p shasum -a 256 "$work/$archive")"',
+        'sum="$(system_run sha256sum "$work/$archive" 2>/dev/null || system_run shasum -a 256 "$work/$archive")"',
         `[ "\${sum%% *}" = "$pinned" ] || { echo "$archive has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
     ];
 }
@@ -864,10 +2322,10 @@ function checkedDownload(what, release, archives) {
  * grep's "no match" goes on.
  */
 const unsetEverySpelling = (names) => {
-    const refuse = `{ command -p printf '%s\\n' "the environment's variable names can't be read, so elan didn't run and downloaded nothing" >&2; exit 1; }`;
+    const refuse = `{ printf '%s\\n' "the environment's variable names can't be read, so elan didn't run and downloaded nothing" >&2; exit 1; }`;
     return [
-        `spelling_names="$(LC_ALL=C command -p awk 'BEGIN { for (name in ENVIRON) print name }')" || ${refuse}`,
-        `spelling_status=0; spelled="$(command -p printf '%s\\n' "$spelling_names" | LC_ALL=C command -p grep -ixE '${names.join("|")}')" || spelling_status=$?`,
+        `spelling_names="$(LC_ALL=C system_run awk 'BEGIN { for (name in ENVIRON) print name }')" || ${refuse}`,
+        `spelling_status=0; spelled="$(printf '%s\\n' "$spelling_names" | LC_ALL=C system_run grep -ixE '${names.join("|")}')" || spelling_status=$?`,
         `[ "$spelling_status" -le 1 ] || ${refuse}`,
         'for name in $spelled; do unset "$name"; done',
     ].join("; ");
@@ -886,12 +2344,12 @@ const unsetEverySpelling = (names) => {
  * shell's own tools spell it, for the lines after them.
  */
 function elanHomeLines() {
-    const refuse = (what) => `{ command -p printf '%s\\n' "${what}, so elan didn't run and downloaded nothing: set ELAN_HOME to an absolute path" >&2; exit 1; }`;
+    const refuse = (what) => `{ printf '%s\\n' "${what}, so elan didn't run and downloaded nothing: set ELAN_HOME to an absolute path" >&2; exit 1; }`;
     return [
-        'case "$(command -p uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=1 ;; *) windows= ;; esac',
+        'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) windows=1 ;; *) windows= ;; esac',
         'if [ -n "${ELAN_HOME+set}" ]; then elan_home="$ELAN_HOME"; named=ELAN_HOME; else elan_home="${HOME:-}"; named=HOME; fi',
         `case "$named:$elan_home" in ELAN_HOME:) ${refuse(homeRefusals.emptyElanHome)} ;; HOME:) ${refuse(homeRefusals.emptyHome)} ;; *[[:cntrl:]]*) ${refuse(`$named ${homeRefusals.control}`)} ;; esac`,
-        '[ -z "$windows" ] || elan_home="$(command -p cygpath -w "$elan_home")"',
+        '[ -z "$windows" ] || elan_home="$(system_run cygpath -w "$elan_home")"',
         `case "$windows:$elan_home" in :/*:*) ${refuse(`$named ${homeRefusals.separator}`)} ;; :/*) ;; 1:*";"*) ${refuse(`$named ${homeRefusals.separator}`)} ;; 1:[A-Za-z]:[/\\\\]* | 1:\\\\\\\\[!/\\\\]*[/\\\\][!/\\\\]*) ;; *) ${refuse(`$named ${homeRefusals.relative}`)} ;; esac`,
         'if [ "$named" = ELAN_HOME ]; then :; elif [ -n "$windows" ]; then elan_home="$elan_home\\.elan"; else elan_home="$elan_home/.elan"; fi',
         // Every other spelling of ELAN_HOME goes before the one checked is exported: a shell tells them apart, but Windows
@@ -901,7 +2359,7 @@ function elanHomeLines() {
         "export ELAN_HOME",
         // The same folder as this shell's own tools spell it, for the lines after these: under Git for Windows, cygpath -u's
         // spelling of the one ELAN_HOME exported.
-        'if [ -n "$windows" ]; then elan_dir="$(command -p cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi',
+        'if [ -n "$windows" ]; then elan_dir="$(system_run cygpath -u "$ELAN_HOME")"; else elan_dir="$ELAN_HOME"; fi',
     ];
 }
 /** What `elanHomeLines` and `pinnedLeanInstalled` say when they refuse a home, after the variable's name where it has none. */
@@ -924,22 +2382,23 @@ function elanInstallLines() {
     // is musl, it stops first, before it downloads anything.
     return [
         "set -eu",
+        systemProgramLine,
         systemLine,
         buildGuardLine(`Lean ${leanToolchainPin.version}`, Object.keys(leanToolchainPin.archives), targetsOf(leanToolchainPin.archives)),
         "if command -v elan >/dev/null; then exit 0; fi",
         ...elanHomeLines(),
-        'work="$(command -p mktemp -d)"',
-        "trap 'command -p rm -rf \"$work\"' EXIT",
+        'work="$(system_run mktemp -d)"',
+        "trap 'system_run rm -rf \"$work\"' EXIT",
         ...checkedDownload(`elan ${elanPin.version}`, `https://github.com/leanprover/elan/releases/download/v${elanPin.version}`, elanPin.archives),
-        'command -p mkdir "$work/elan"',
-        ...findUnzipLines,
-        `case "$archive" in *.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;; *) command -p tar -xzf "$work/$archive" -C "$work/elan" ;; esac`,
+        'system_run mkdir "$work/elan"',
+        ...findUnzipLines(),
+        `case "$archive" in *.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;; *) system_run tar -xzf "$work/$archive" -C "$work/elan" ;; esac`,
         'init="$work/elan/elan-init"',
         '[ -f "$init" ] || init="$init.exe"',
         '"$init" -y --default-toolchain none',
         'bin="$elan_dir/bin"',
-        'case "$system" in MINGW* | MSYS*) bin="$(command -p cygpath -w "$bin")" ;; esac',
-        `[ -z "\${GITHUB_PATH:-}" ] || command -p printf '%s\\n' "$bin" >> "$GITHUB_PATH"`,
+        'case "$system" in MINGW* | MSYS*) bin="$(system_run cygpath -w "$bin")" ;; esac',
+        `[ -z "\${GITHUB_PATH:-}" ] || printf '%s\\n' "$bin" >> "$GITHUB_PATH"`,
     ];
 }
 /**
@@ -958,22 +2417,23 @@ function elanInstallLines() {
 function leanToolchainInstallLines() {
     return [
         "set -eu",
+        systemProgramLine,
         ...elanHomeLines(),
         'toolchains="$elan_dir/toolchains"',
         `dest="$toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
         'if [ -e "$dest" ]; then exit 0; fi',
         systemLine,
-        'command -p mkdir -p "$toolchains"',
-        'work="$(command -p mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
-        "trap 'command -p rm -rf \"$work\"' EXIT",
+        'system_run mkdir -p "$toolchains"',
+        'work="$(system_run mktemp -d "$toolchains/.pdd-kit-lean.XXXXXX")"',
+        "trap 'system_run rm -rf \"$work\"' EXIT",
         ...checkedDownload(`Lean ${leanToolchainPin.version}`, `https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}`, leanToolchainPin.archives),
-        ...findUnzipLines,
+        ...findUnzipLines(),
         unzipLine('"$work/$archive"', '"$work/lean"'),
         'set -- "$work/lean"/*',
         '[ "$#" = 1 ] && { [ -f "$1/bin/lean" ] || [ -f "$1/bin/lean.exe" ]; } || { echo "$archive holds no one toolchain folder with bin/lean, so nothing was installed" >&2; exit 1; }',
-        'command -p mkdir "$work/place"',
-        'command -p mv "$1" "$work/place/${dest##*/}"',
-        `command -p mv "$work/place/\${dest##*/}" "$toolchains/" 2>/dev/null || { [ -f "$dest/bin/lean" ] || [ -f "$dest/bin/lean.exe" ]; } || { command -p printf '%s\\n' "the toolchain couldn't be moved to $dest, and no toolchain with bin/lean is there, so nothing was installed" >&2; exit 1; }`,
+        'system_run mkdir "$work/place"',
+        'system_run mv "$1" "$work/place/${dest##*/}"',
+        `system_run mv "$work/place/\${dest##*/}" "$toolchains/" 2>/dev/null || { [ -f "$dest/bin/lean" ] || [ -f "$dest/bin/lean.exe" ]; } || { printf '%s\\n' "the toolchain couldn't be moved to $dest, and no toolchain with bin/lean is there, so nothing was installed" >&2; exit 1; }`,
     ];
 }
 /**
@@ -993,16 +2453,17 @@ function leanToolchainInstallLines() {
  */
 function pinnedLeanLines() {
     return [
+        systemProgramLine,
         ...elanHomeLines(),
         `lean_home="$elan_dir/toolchains/${elanToolchainFolder(leanToolchainPin.toolchain)}"`,
         'lean_bin="$lean_home/bin"',
         'if [ -n "$windows" ]; then exe=.exe; else exe=; fi',
         'LAKE="$lean_bin/lake$exe"',
         'LEAN="$lean_bin/lean$exe"',
-        `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { command -p printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
+        `{ [ -f "$LAKE" ] && [ -x "$LAKE" ] && [ -f "$LEAN" ] && [ -x "$LEAN" ]; } || { printf '%s\\n' "${missingLean("$lean_home")}" >&2; exit 1; }`,
         // Every spelling of ELAN_TOOLCHAIN and of each variable Lake reads to pick a toolchain or a program goes (Windows reads
         // names in any case), then the pinned toolchain's own, as pinnedLeanChildEnvironment gives them.
-        unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides]),
+        unsetEverySpelling(["ELAN_TOOLCHAIN", ...leanOverrides()]),
         'LAKE_OVERRIDE_LEAN=false',
         'LEAN="$lean_bin/lean$exe"',
         'LEAN_SYSROOT="$lean_home"',
@@ -1024,34 +2485,27 @@ const toolchainName = /^leanprover\/lean4:v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$/;
  * its own in a CI log.
  */
 function pinnedLeanPackageLines() {
-    const refusal = (says) => `command -p printf '%s\\n' "$here/lean-toolchain ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there" >&2`;
+    const refusal = (says) => `printf '%s\\n' "$here/lean-toolchain ${says}, the toolchain PDD Kit pins and checks, so elan didn't run and downloaded nothing: name ${leanToolchainPin.toolchain} there" >&2`;
     return [
-        `named="$(command -p sed -n '1s/[[:space:]]*$//p' lean-toolchain 2>/dev/null || :)"`,
-        `[ "$named" = ${leanToolchainPin.toolchain} ] || { here="$(pwd | command -p tr -d '[:cntrl:]')"; if command -p printf '%s\\n' "$named" | command -p grep -Eqx '${toolchainName.source.slice(1, -1).replaceAll("\\/", "/")}'; then ${refusal(`names $named, not ${leanToolchainPin.toolchain}`)}; else ${refusal(`doesn't name ${leanToolchainPin.toolchain}`)}; fi; exit 1; }`,
+        `named="$(system_run sed -n '1s/[[:space:]]*$//p' lean-toolchain 2>/dev/null || :)"`,
+        `[ "$named" = ${leanToolchainPin.toolchain} ] || { here="$(pwd | system_run tr -d '[:cntrl:]')"; if printf '%s\\n' "$named" | system_run grep -Eqx '${toolchainName.source.slice(1, -1).replaceAll("\\/", "/")}'; then ${refusal(`names $named, not ${leanToolchainPin.toolchain}`)}; else ${refusal(`doesn't name ${leanToolchainPin.toolchain}`)}; fi; exit 1; }`,
     ];
 }
-/**
- * The variables Lake reads, at the pinned Lean, to pick a toolchain or a program it runs, besides PATH, ELAN_HOME and
- * ELAN_TOOLCHAIN: `findInstall?`, `findLeanInstall?`, `findLakeInstall?` and `findElanInstall?`, and `LeanInstall.get`'s
- * `findAr` and `setCc`, in Lake's Config/InstallPath.lean, and `getCurl` in Util/Url.lean.
- */
-const leanOverrides = ["LAKE_OVERRIDE_LEAN", "LEAN", "LEAN_SYSROOT", "LAKE_HOME", "ELAN", "LEAN_CC", "LEAN_AR", "CURL"];
 /**
  * The environment for every Lean and Lake process pdd-kit starts: `env` without any spelling of PATH, ELAN_HOME,
  * ELAN_TOOLCHAIN or `leanOverrides` (Windows reads names in any case), then the pinned toolchain's own: its `bin` first
  * on PATH, ELAN_HOME the home checked, ELAN_TOOLCHAIN naming it, LAKE_OVERRIDE_LEAN false, so Lake uses the Lean beside
- * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan.
+ * it, LEAN and LEAN_SYSROOT that lean and the toolchain's folder, and ELAN empty, so Lake starts no elan. Which variables
+ * go, and what the toolchain's own are, are toolchain-rules.ts's rules; each name is compared in upper case as Node
+ * writes it.
  */
 function pinnedLeanChildEnvironment(env, pinned, platform = process.platform) {
-    const replaced = new Set(["PATH", "ELAN_HOME", "ELAN_TOOLCHAIN", ...leanOverrides]);
-    const pathKey = Object.keys(env).find(key => key.toUpperCase() === "PATH") ?? "PATH";
-    const path = [pinned.bin, ...env[pathKey] ? [env[pathKey]] : []].join(platform === "win32" ? ";" : ":");
-    const kept = Object.fromEntries(Object.entries(env).filter(([key]) => !replaced.has(key.toUpperCase())));
-    return {
-        ...kept,
-        [pathKey]: path, ELAN_HOME: pinned.home, ELAN_TOOLCHAIN: leanToolchainPin.toolchain,
-        LAKE_OVERRIDE_LEAN: "false", LEAN: pinned.lean, LEAN_SYSROOT: pinned.folder, ELAN: "",
-    };
+    const entries = Object.entries(env);
+    const uppers = entries.map(([name]) => name.toUpperCase());
+    const kept = keptVariables(uppers);
+    const [pathName, path] = entries[pathIndex(uppers)] ?? ["PATH", undefined];
+    const settings = pinnedSettings(pathName, path ?? "", pinned.bin, pinned.home, leanToolchainPin.toolchain, pinned.lean, pinned.folder, platform === "win32");
+    return Object.fromEntries([...entries.filter((_, at) => kept[at]), ...settings.map(({ name, value }) => [name, value])]);
 }
 /** What a check says when the pinned toolchain isn't in `folder` with an executable `bin/lean` and `bin/lake`. */
 const missingLean = (folder) => `Lean ${leanToolchainPin.version} isn't where elan finds it (${folder}), so elan didn't run and downloaded nothing: install it with PDD Kit's pinned Lean install first`;
@@ -1105,7 +2559,7 @@ async function pinnedLeanEnvironment(dir, env = process.env) {
     }
     return pinnedLeanInstalled(env, process.platform);
 }
-return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, leanOverrides, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
+return { elanInstallLines, leanToolchainInstallLines, pinnedLeanLines, pinnedLeanPackageLines, pinnedLeanChildEnvironment, pinnedLeanInstalled, pinnedLeanEnvironment };
 })();
 
 // readers/lean-commands.ts
@@ -1159,38 +2613,393 @@ function readLeanCommands(stdout) {
 return { readLeanCommands };
 })();
 
-// backends/path-program.ts
-const module_backends_path_program = (() => {
+// backends/path-folders.ts
+const module_backends_path_folders = (() => {
+/**
+ * Which of PATH's folders a program may come from, read from PATH's text, kept apart from the environment and the file
+ * system so that it is proved, and how a child's PATH is written back from such folders. The runtime functions scan
+ * with loops; the readers below them are their specification, which runs only in this file's proofs and tests.
+ * JavaScript counts a text in UTF-16 code units and the proof counts it in code points; the folders come out the same
+ * either way, since every character the rules look at (`;`, `"`, `:`, `/`, `\`, a drive letter and JavaScript's trim
+ * spaces) is one code unit.
+ */
+/** Whether `c` is one of the characters JavaScript's trim takes off a text's ends: its white space and line ends. */
+function isTrimSpace(c) {
+    // Note: a call is the rule itself, this one expression, which a test compares with JavaScript's trim on every code unit.
+    //@ ensures \result === isTrimSpace(c)
+    return c === "\t" || c === "\n" || c === "\u000b" || c === "\u000c" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" || (c.length === 1 && c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Where `text`'s first character from `start` on that isn't a trim space is, or `text`'s length when there is none. */
+//@ pure
+function firstKept(text, start) {
+    //@ type start nat
+    //@ decreases text.length - start
+    if (start < text.length && isTrimSpace(text.slice(start, start + 1)))
+        return firstKept(text, start + 1);
+    return start;
+}
+/** Where `text`'s last character before `end` that isn't a trim space ends, going no lower than `start`. */
+//@ pure
+function lastKept(text, start, end) {
+    //@ type end nat
+    //@ decreases end
+    if (end > 0 && end > start && isTrimSpace(text.slice(end - 1, end)))
+        return lastKept(text, start, end - 1);
+    return end;
+}
+/** `text` with the trim spaces taken off both ends, one at a time, as JavaScript's trim does: the reader `trimmed` is held to. */
+//@ pure
+function trimSpec(text) {
+    return text.slice(firstKept(text, 0), lastKept(text, firstKept(text, 0), text.length));
+}
+/** `text` with the trim spaces taken off both ends, as JavaScript's trim does. */
+function trimmed(text) {
+    //@ type start nat
+    //@ type end nat
+    //@ ensures \result === trimSpec(text)
+    let start = 0;
+    while (start < text.length) {
+        //@ invariant start <= text.length
+        //@ invariant firstKept(text, start) === firstKept(text, 0)
+        //@ done_with firstKept(text, 0) === start
+        //@ decreases text.length - start
+        if (!isTrimSpace(text.slice(start, start + 1)))
+            break;
+        start = start + 1;
+    }
+    let end = text.length;
+    while (end > start) {
+        //@ invariant start === firstKept(text, 0) && start <= end && end <= text.length
+        //@ invariant lastKept(text, start, end) === lastKept(text, start, text.length)
+        //@ done_with lastKept(text, start, text.length) === end
+        //@ decreases end
+        if (!isTrimSpace(text.slice(end - 1, end)))
+            break;
+        end = end - 1;
+    }
+    return text.slice(start, end);
+}
+/** `folders` with `folder`, trimmed, after them, unless the trimmed folder is empty. */
+//@ pure
+function keptFolder(folders, folder) {
+    if (trimSpec(folder) === "")
+        return folders;
+    return [...folders, trimSpec(folder)];
+}
+/**
+ * How Windows reads `path`, PATH's text, from its character `i` on, when `quoted` says a double quote is open, `folder`
+ * is the folder read so far and `folders` the folders before it: `;` ends a folder except inside double quotes, the
+ * quotes are no part of a folder, and each folder is trimmed and kept only when that leaves something.
+ */
+//@ pure
+function readWindowsFrom(path, i, quoted, folder, folders) {
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return keptFolder(folders, folder);
+    const c = path.slice(i, i + 1);
+    if (c === "\"")
+        return readWindowsFrom(path, i + 1, !quoted, folder, folders);
+    if (c === ";" && !quoted)
+        return readWindowsFrom(path, i + 1, quoted, "", keptFolder(folders, folder));
+    return readWindowsFrom(path, i + 1, quoted, folder + c, folders);
+}
 /** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
 function windowsPathFolders(path) {
+    //@ type i nat
+    //@ ensures \result === readWindowsFrom(path, 0, false, "", [])
     const folders = [];
     let folder = "";
     let quoted = false;
-    for (const character of path) {
-        if (character === "\"")
+    let i = 0;
+    while (i < path.length) {
+        //@ invariant i <= path.length
+        //@ invariant readWindowsFrom(path, i, quoted, folder, folders) === readWindowsFrom(path, 0, false, "", [])
+        //@ decreases path.length - i
+        const c = path.slice(i, i + 1);
+        if (c === "\"")
             quoted = !quoted;
-        else if (character === ";" && !quoted) {
+        else if (c === ";" && !quoted) {
+            const kept = trimmed(folder);
+            if (kept !== "")
+                folders.push(kept);
+            folder = "";
+        }
+        else
+            folder = folder + c;
+        i = i + 1;
+    }
+    const last = trimmed(folder);
+    if (last !== "")
+        folders.push(last);
+    return folders;
+}
+/** How a POSIX shell splits `path`, PATH's text, from its character `i` on, with `folder` read so far and `folders` before it: `:` ends one. */
+//@ pure
+function readPosixFrom(path, i, folder, folders) {
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return [...folders, folder];
+    const c = path.slice(i, i + 1);
+    if (c === ":")
+        return readPosixFrom(path, i + 1, "", [...folders, folder]);
+    return readPosixFrom(path, i + 1, folder + c, folders);
+}
+/** PATH's folders as a POSIX shell splits them at each `:`, empty ones included. */
+function posixPathFolders(path) {
+    //@ type i nat
+    //@ ensures \result === readPosixFrom(path, 0, "", [])
+    const folders = [];
+    let folder = "";
+    let i = 0;
+    while (i < path.length) {
+        //@ invariant i <= path.length
+        //@ invariant readPosixFrom(path, i, folder, folders) === readPosixFrom(path, 0, "", [])
+        //@ decreases path.length - i
+        const c = path.slice(i, i + 1);
+        if (c === ":") {
             folders.push(folder);
             folder = "";
         }
         else
-            folder += character;
+            folder = folder + c;
+        i = i + 1;
     }
     folders.push(folder);
-    return folders.map(entry => entry.trim()).filter(Boolean);
+    return folders;
+}
+/** Whether `c` is a separator in a Windows path: `\` or `/`. */
+function isSeparator(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c === "\\" || c === "/")
+    return c === "\\" || c === "/";
+}
+/** Whether `c` is one ASCII letter, a drive's name. */
+function isDriveLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z")))
+    return c.length === 1 && ((c >= "A" && c <= "Z") || (c >= "a" && c <= "z"));
 }
 /** Whether a Windows path names its drive (`C:\`) or its server and share (`\\server\share`), so no folder resolves it again. */
-const qualified = (path) => /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+/.test(path);
+function qualified(path) {
+    //@ ensures \result <==> ((isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3))) || (isSeparator(path.slice(0, 1)) && isSeparator(path.slice(1, 2)) && exists(j: nat, 3 <= j && isSeparator(path.slice(j, j + 1)) && forall(k: nat, 2 <= k && k < j ==> !isSeparator(path.slice(k, k + 1))) && path.slice(j + 1, j + 2) !== "" && !isSeparator(path.slice(j + 1, j + 2)))))
+    if (isDriveLetter(path.slice(0, 1)) && path.slice(1, 2) === ":" && isSeparator(path.slice(2, 3)))
+        return true;
+    if (!isSeparator(path.slice(0, 1)) || !isSeparator(path.slice(1, 2)))
+        return false;
+    const rest = path.slice(2, path.length);
+    const backslash = rest.indexOf("\\");
+    const slash = rest.indexOf("/");
+    const first = backslash < 0 ? slash : slash < 0 ? backslash : backslash < slash ? backslash : slash;
+    if (first < 1)
+        return false;
+    const share = rest.slice(first + 1, first + 2);
+    return share !== "" && !isSeparator(share);
+}
+/** Whether a POSIX folder is absolute: it starts with `/`. */
+function rooted(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result <==> folder.slice(0, 1) === "/"
+    return folder.slice(0, 1) === "/";
+}
+/** The folders of `folders` that name their drive or share, in their order. */
+//@ pure
+function keptQualified(folders) {
+    return folders.filter(qualified);
+}
+/** The folders of `folders` that start with `/`, in their order. */
+//@ pure
+function keptRooted(folders) {
+    return folders.filter(rooted);
+}
+/** The folders of a Windows PATH a program may come from: those that name their drive or share, in PATH's order. */
+function windowsAbsoluteFolders(path) {
+    // The PATH rule takes a folder from PATH only when it is absolute by the platform's rule, keeps PATH's order, and keeps a quoted semicolon inside its folder
+    //@ ensures \result === keptQualified(readWindowsFrom(path, 0, false, "", []))
+    // Note: each folder it gives names its drive or share, the condition the folders have to meet.
+    //@ ensures forall(k: nat, k < \result.length ==> qualified(\result[k]))
+    return windowsPathFolders(path).filter(qualified);
+}
+/** The folders of a POSIX PATH a program may come from: those that start with `/`, in PATH's order. */
+function posixAbsoluteFolders(path) {
+    // Note: the POSIX side of the PATH rule.
+    //@ ensures \result === keptRooted(readPosixFrom(path, 0, "", []))
+    //@ ensures forall(k: nat, k < \result.length ==> rooted(\result[k]))
+    return posixPathFolders(path).filter(rooted);
+}
+/** Whether `folder` reads back as itself from a Windows PATH: it has something, no double quote, and no trim space at either end. */
+function plainFolder(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result <==> (folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length)))
+    return folder.length > 0 && folder.indexOf("\"") < 0 && !isTrimSpace(folder.slice(0, 1)) && !isTrimSpace(folder.slice(folder.length - 1, folder.length));
+}
+/** `folder` as a Windows PATH writes it: in double quotes when it holds `;`, as it is otherwise. */
+function quotedFolder(folder) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given folder.
+    //@ ensures \result === (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)
+    return folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder;
+}
+/** The text the Windows writer gives for `folders`: each folder as quotedFolder writes it, joined by `;`. */
+//@ pure
+function windowsText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
+        return "";
+    if (folders.length === 1)
+        return quotedFolder(folders[0]);
+    return quotedFolder(folders[0]) + ";" + windowsText(folders.slice(1));
+}
+/**
+ * The text of a Windows PATH that holds exactly `folders`, in their order: each folder that holds `;` in double quotes,
+ * and the folders joined by `;`. childEnv and programEnvironment in program-launch.ts write a child's PATH with it.
+ */
+function windowsPathText(folders) {
+    // The PATH writer encodes folders as a Windows PATH that reads back as exactly those folders, in their order, when each folder is plain
+    //@ ensures forall(k: nat, k < folders.length ==> plainFolder(folders[k])) ==> readWindowsFrom(\result, 0, false, "", []) === folders
+    // Note: the encoding itself, so a caller can tell the text it gets.
+    //@ ensures \result === windowsText(folders)
+    return folders.map(folder => (folder.indexOf(";") >= 0 ? "\"" + folder + "\"" : folder)).join(";");
+}
+/** The text the POSIX writer gives for `folders`: the folders joined by `:`. */
+//@ pure
+function posixText(folders) {
+    //@ decreases folders.length
+    if (folders.length === 0)
+        return "";
+    if (folders.length === 1)
+        return folders[0];
+    return folders[0] + ":" + posixText(folders.slice(1));
+}
+/**
+ * The text of a POSIX PATH that holds exactly `folders`, in their order, joined by `:`. programEnvironment in
+ * program-launch.ts writes a child's PATH with it. An empty list encodes to `""`: a caller with no admissible folder
+ * left refuses to look a program up on PATH at all, since an empty PATH, or none, still lets a bare name be found.
+ */
+function posixPathText(folders) {
+    // Note: the POSIX side of the PATH writer: every folder, and nothing else, read back in order.
+    //@ ensures folders.length > 0 && forall(k: nat, k < folders.length ==> rooted(folders[k]) && folders[k].indexOf(":") < 0) ==> readPosixFrom(\result, 0, "", []) === folders
+    // Note: the encoding itself, so a caller can tell the text it gets.
+    //@ ensures \result === posixText(folders)
+    return folders.join(":");
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by path-folders.test.ts.
+// They sit here, beside the readers their contracts name: lsc 0.6.6 writes an imported function's contract into a test
+// module with those readers unqualified and without their module, so a spot in path-folders.test.ts can't build.
+// pdd_spot: Windows PATH's folders come out in PATH's order.
+//@ ensures \result === ["C:\\a", "D:\\b"]
+function spotWindowsOrder() {
+    return windowsAbsoluteFolders("C:\\a;D:\\b");
+}
+// pdd_spot: a semicolon inside double quotes stays inside its folder, and the quotes are no part of it.
+//@ ensures \result === ["D:\\x;y", "C:\\z"]
+function spotQuotedSemicolon() {
+    return windowsAbsoluteFolders("\"D:\\x;y\";C:\\z");
+}
+// pdd_spot: an empty or relative entry is never taken: ., tools, \tools, C:tools and empty ones.
+//@ ensures \result.length === 0
+function spotRelativeDropped() {
+    return windowsAbsoluteFolders(".;tools;\\tools;C:tools;;");
+}
+// pdd_spot: a server and share folder is taken.
+//@ ensures \result === ["\\\\server\\share\\bin"]
+function spotShareKept() {
+    return windowsAbsoluteFolders("\\\\server\\share\\bin");
+}
+// pdd_spot: a folder is read without the spaces around it.
+//@ ensures \result === ["C:\\a"]
+function spotFolderTrimmed() {
+    return windowsPathFolders(" C:\\a ;");
+}
+// pdd_spot: the trim takes tabs, spaces and line ends off both ends and nothing else.
+//@ ensures \result === "a b"
+function spotTrimmed() {
+    return trimmed("\t a b \n");
+}
+// pdd_spot: a drive with a forward slash is qualified.
+//@ ensures \result === true
+function spotDriveSlash() {
+    return qualified("C:/x");
+}
+// pdd_spot: a drive with no separator after it names a folder relative to that drive's current one.
+//@ ensures \result === false
+function spotDriveRelative() {
+    return qualified("C:x");
+}
+// pdd_spot: a server with no share isn't qualified.
+//@ ensures \result === false
+function spotServerOnly() {
+    return qualified("\\\\server");
+}
+// pdd_spot: a server whose share is empty isn't qualified.
+//@ ensures \result === false
+function spotShareEmpty() {
+    return qualified("//server//x");
+}
+// pdd_spot: POSIX PATH keeps only folders that start with /, in order, and doesn't trim them.
+//@ ensures \result === ["/usr/bin", "/opt/a b "]
+function spotPosixFolders() {
+    return posixAbsoluteFolders("/usr/bin::.:rel:/opt/a b ");
+}
+// pdd_spot: a POSIX PATH that ends in : has an empty folder last.
+//@ ensures \result === ["a", ""]
+function spotPosixTrailingColon() {
+    return posixPathFolders("a:");
+}
+// pdd_spot: the Windows writer quotes a folder with a semicolon and leaves the others as they are.
+//@ ensures \result === "C:\\a;\"D:\\x;y\""
+function spotWindowsText() {
+    return windowsPathText(["C:\\a", "D:\\x;y"]);
+}
+// pdd_spot: what the Windows writer writes reads back as the same folders.
+//@ ensures \result === ["C:\\a", "D:\\x;y"]
+function spotWindowsRoundTrip() {
+    return windowsAbsoluteFolders(windowsPathText(["C:\\a", "D:\\x;y"]));
+}
+// pdd_spot: the POSIX writer joins the folders with :.
+//@ ensures \result === "/a:/b"
+function spotPosixText() {
+    return posixPathText(["/a", "/b"]);
+}
+// pdd_spot: what the POSIX writer writes reads back, unfiltered, as the same folders and nothing else.
+//@ ensures \result === ["/a", "/b c"]
+function spotPosixRoundTrip() {
+    return posixPathFolders(posixPathText(["/a", "/b c"]));
+}
+// pdd_spot: one folder, so a PATH with no : at all, reads back as that folder.
+//@ ensures \result === ["/a"]
+function spotPosixOneFolder() {
+    return posixPathFolders(posixPathText(["/a"]));
+}
+// pdd_spot: no folders encode to an empty text; a caller with no admissible folder refuses PATH lookup instead.
+//@ ensures \result === ""
+function spotPosixEmpty() {
+    return posixPathText([]);
+}
+return { isTrimSpace, firstKept, lastKept, trimSpec, trimmed, keptFolder, readWindowsFrom, windowsPathFolders, readPosixFrom, posixPathFolders, isSeparator, isDriveLetter, qualified, rooted, keptQualified, keptRooted, windowsAbsoluteFolders, posixAbsoluteFolders, plainFolder, quotedFolder, windowsText, windowsPathText, posixText, posixPathText, spotWindowsOrder, spotQuotedSemicolon, spotRelativeDropped, spotShareKept, spotFolderTrimmed, spotTrimmed, spotDriveSlash, spotDriveRelative, spotServerOnly, spotShareEmpty, spotPosixFolders, spotPosixTrailingColon, spotWindowsText, spotWindowsRoundTrip, spotPosixText, spotPosixRoundTrip, spotPosixOneFolder, spotPosixEmpty };
+})();
+
+// backends/path-program.ts
+const module_backends_path_program = (() => {
+const { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } = module_backends_path_folders;
+/**
+ * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
+ * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
+ */
+function pathName(env, platform) {
+    return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
+}
 /**
  * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
- * share (see `qualified`; `\folder` names neither), with PATH's name in any case, elsewhere those that start with `/`.
- * Never a relative or empty entry, which names a folder the command runs in.
+ * share (see `qualified`; `\folder` names neither), of the PATH spelling a program started with `env` gets
+ * (`pathName`), elsewhere those that start with `/`. Never a relative or empty entry, which names a folder the command
+ * runs in.
  */
 function absolutePathFolders(env = process.env, platform = process.platform) {
     if (platform !== "win32")
-        return (env.PATH ?? "").split(":").filter(folder => folder.startsWith("/"));
-    const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
-    return windowsPathFolders(key === undefined ? "" : env[key] ?? "").filter(qualified);
+        return posixAbsoluteFolders(env.PATH ?? "");
+    const key = pathName(env, platform);
+    return windowsAbsoluteFolders(key === undefined ? "" : env[key] ?? "");
 }
 /**
  * Where the program `name` is in `env`'s PATH, as a command run anywhere finds it, reading only `absolutePathFolders`,
@@ -1235,43 +3044,112 @@ const absolutePathLines = [
     "export PATH",
     "unset path_left path_kept path_folder",
 ];
-return { windowsPathFolders, qualified, absolutePathFolders, programOnPath, absolutePathLines };
+return { qualified, windowsPathFolders, pathName, absolutePathFolders, programOnPath, absolutePathLines };
+})();
+
+// backends/sh.ts
+const module_backends_sh = (() => {
+const { absolutePathFolders, qualified } = module_backends_path_program;
+/**
+ * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
+ * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
+ */
+const posixSh = "/bin/sh";
+/**
+ * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
+ * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
+ * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. PATH is the spelling a program
+ * started with `env` gets (`absolutePathFolders`), so the sh is the same one `launchArgs` finds in that program's
+ * environment. Only a path that names its drive or its share counts, so a relative one is never found again in the
+ * folder the check runs in. Undefined on Windows with none.
+ */
+function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
+    if (platform !== "win32")
+        return posixSh;
+    const roots = [];
+    for (const folder of absolutePathFolders(env, platform)) {
+        if (!exists(win32.join(folder, "git.exe")))
+            continue;
+        const parent = win32.dirname(folder);
+        const name = win32.basename(folder).toLowerCase();
+        if (name === "bin" && win32.basename(parent).toLowerCase() === "mingw64")
+            roots.push(win32.dirname(parent));
+        else if (name === "cmd" || name === "bin")
+            roots.push(parent);
+    }
+    for (const programs of [env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]])
+        if (programs)
+            roots.push(win32.join(programs, "Git"));
+    if (env.LOCALAPPDATA)
+        roots.push(win32.join(env.LOCALAPPDATA, "Programs", "Git"));
+    for (const root of roots.filter(qualified)) {
+        for (const sh of [win32.join(root, "bin", "sh.exe"), win32.join(root, "usr", "bin", "sh.exe")])
+            if (exists(sh))
+                return sh;
+    }
+    return undefined;
+}
+/** The argv that runs the command line `line` in sh, as `shProgram` finds it; undefined on a Windows with no sh. */
+function shArgv(line, platform = process.platform, env = process.env, exists = existsSync) {
+    const sh = shProgram(platform, env, exists);
+    return sh === undefined ? undefined : [sh, "-c", line];
+}
+return { posixSh, shProgram, shArgv };
 })();
 
 // program-launch.ts
 const module_program_launch = (() => {
-const { absolutePathFolders, programOnPath, qualified } = module_backends_path_program;
+const { posixPathText, windowsPathText } = module_backends_path_folders;
+const { absolutePathFolders, pathName, programOnPath, qualified } = module_backends_path_program;
+const { shProgram } = module_backends_sh;
+/** The environment variable that carries an `sh -c` script to sh on Windows (`launchArgs`). */
+const scriptVariable = "PDD_KIT_SH_SCRIPT";
 /**
- * The file a launch starts for `program`, its argv[0]: as given when it names a folder, or anywhere but Windows. On
- * Windows a bare name becomes its `.exe` in `env`'s PATH (`programOnPath`), since Windows' own search, which Node runs
- * in the process that starts the program, looks in the folder the program runs in first. Undefined when PATH's drive or
- * share folders hold none.
+ * What sh runs in place of a script `launchArgs` passes in `PDD_KIT_SH_SCRIPT`: the script as a new sh's own `-c`
+ * script, with this sh's `$0` and arguments, once the variable is unset, so it is never in the new sh's environment.
+ * One MSYS2 program passes another its arguments whole, with no Windows command line between them.
  */
-function launchFile(program, env = process.env, platform = process.platform) {
-    if (platform !== "win32" || /[\\/:]/.test(program))
-        return program;
-    return programOnPath(program.replace(/\.exe$/i, ""), env, platform);
+const scriptFromVariable = 'set -- "$PDD_KIT_SH_SCRIPT" "$0" "$@"; unset PDD_KIT_SH_SCRIPT; exec /bin/sh -c "$@"';
+/**
+ * The arguments and environment a start gives `file`, the program the door starts. They are `args` and `env` as
+ * given, except for an `sh -c` script on Windows when `file` is the sh pdd-kit runs its scripts in, the Git for Windows
+ * sh `shProgram` selects. Every other program keeps its arguments. Git for Windows' sh, an MSYS2 program, rebuilds its
+ * arguments from the single command line Windows passes it, and reads a quoted word as a glob pattern (msys2-runtime's
+ * `build_argv` and `globify`, winsup/cygwin/dcrt0.cc). That keeps at most 8,191 characters (MAXPATHLEN in
+ * winsup/cygwin/glob.cc) and turns each `\\` not before a `"` into one backslash, so pulse-c's check, longer than that,
+ * reached sh cut short. The script goes to sh in an environment variable instead, which Windows passes whole, as the
+ * only variable of that name in any case, and sh runs `scriptFromVariable`. The script, and every program it runs, sees
+ * the same environment, `$0` and arguments as anywhere else.
+ */
+function launchArgs(file, args, env, platform = process.platform, exists) {
+    const script = args[1];
+    const sh = platform === "win32" ? shProgram(platform, env, exists) : undefined;
+    if (sh === undefined || args[0] !== "-c" || script === undefined || win32.normalize(file).toLowerCase() !== win32.normalize(sh).toLowerCase())
+        return { args: [...args], env };
+    const others = Object.entries(env).filter(([name]) => name.toUpperCase() !== scriptVariable);
+    return { args: ["-c", scriptFromVariable, ...args.slice(2)], env: { ...Object.fromEntries(others), [scriptVariable]: script } };
 }
-/** Why a launch started nothing, when `launchFile` found no file for `program`. */
-const notOnPath = (program) => `${program} isn't in any folder PATH names by its drive or share, so it wasn't started`;
+/** Why a launch started nothing, when {@link resolveProgram} or {@link commandProgram} found no program for `program`. */
+const notOnPath = (program) => `${program} isn't in any absolute folder of PATH, so it wasn't started`;
 /**
  * `env` for a program pdd-kit starts. On Windows it sets NoDefaultCurrentDirectoryInExePath, which Microsoft documents
  * for this: a program that looks up another by its bare name, as cmd.exe does for each command of a .cmd or .bat file
  * (`node` in npm's shims), then searches PATH only, never first the folder it runs in, which can hold a program of the
  * same name. pdd-kit's plugin launchers and installer set it for the same reason. Its PATH keeps only the folders that
- * name their drive or share (`absolutePathFolders`), as `launchFile` reads it: the variable keeps the search out of the
- * folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs. Each of the two
- * is kept once: of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such
- * folder, or none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a
- * shell such as Git for Windows' sh runs in.
+ * name their drive or share (`absolutePathFolders`), as `resolveProgram` reads it: the variable keeps the search out
+ * of the folder only where PATH doesn't name it, and a relative entry names a folder wherever the program runs.
+ * `windowsPathText` writes them, so the child's PATH reads back as exactly those folders. Each of the two is kept once:
+ * of PATH's spellings, the one Node hands a child on Windows, the first in sort order. A PATH with no such folder, or
+ * none at all, becomes Windows' own folder (`windowsFolder`): an empty or missing PATH names the folder a shell such as
+ * Git for Windows' sh runs in, and Node hands a child with none the parent's own.
  */
 function childEnv(env = process.env, platform = process.platform) {
     if (platform !== "win32")
         return env;
     const path = Object.keys(env).filter(name => name.toUpperCase() === "PATH").sort()[0] ?? "Path";
     const others = Object.entries(env).filter(([name]) => !["PATH", "NODEFAULTCURRENTDIRECTORYINEXEPATH"].includes(name.toUpperCase()));
-    const folders = absolutePathFolders({ [path]: env[path] }, platform).map(folder => folder.includes(";") ? `"${folder}"` : folder);
-    return { ...Object.fromEntries(others), [path]: folders.length ? folders.join(";") : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
+    const folders = absolutePathFolders({ [path]: env[path] }, platform);
+    return { ...Object.fromEntries(others), [path]: folders.length ? windowsPathText(folders) : windowsFolder(env), NoDefaultCurrentDirectoryInExePath: "1" };
 }
 /**
  * Windows' own programs' folder: `System32` in SystemRoot when that names its drive or share and holds no `;` or `"`,
@@ -1295,7 +3173,663 @@ function searchPathOnly(env = process.env, platform = process.platform) {
             delete env[name];
     env.NoDefaultCurrentDirectoryInExePath = "1";
 }
-return { launchFile, notOnPath, childEnv, searchPathOnly };
+const absolute = (path, platform) => platform === "win32" ? qualified(path) : path.startsWith("/");
+/**
+ * The program `command` names: itself when it is an absolute path on `platform`, else the program of that name where
+ * PATH's absolute folders in `env` have it (see programOnPath), with or without `.exe` on Windows. Undefined when they
+ * have none, and for a relative path, such as `./git` or `bin/git`, which names a file in the folder a command runs in.
+ */
+function resolveProgram(command, env = process.env, platform = process.platform) {
+    if (absolute(command, platform))
+        return command;
+    if (command === "" || /[\\/]/.test(command) || (platform === "win32" && command.includes(":")))
+        return undefined;
+    const path = pathName(env, platform);
+    const name = platform === "win32" ? command.replace(/\.exe$/i, "") : command;
+    return programOnPath(name, path === undefined ? {} : { [path]: env[path] }, platform);
+}
+/**
+ * The program a command's first word names, as a command run in `cwd` starts it: an absolute path as it is; a relative
+ * path such as `./gradlew` after `cwd`, as written, which the command's caller named, so the file system reads it as
+ * it would from `cwd`; and a bare name from PATH's absolute folders in `env` ({@link resolveProgram}), never from
+ * `cwd`. Undefined when those folders hold none, for a Windows
+ * path that names a drive but no folder on it (`C:tools\x.exe`), which Windows reads from that drive's own current
+ * folder rather than `cwd`, and when the path from `cwd` still names no drive.
+ */
+function commandProgram(command, cwd, env = process.env, platform = process.platform) {
+    if (absolute(command, platform) || !(platform === "win32" ? /[\\/:]/.test(command) : command.includes("/")))
+        return resolveProgram(command, env, platform);
+    if (platform === "win32" && /^[A-Za-z]:(?![\\/])/.test(command))
+        return undefined;
+    const path = platform === "win32" ? win32.resolve(cwd, command) : followed(cwd, command);
+    return absolute(path, platform) ? path : undefined;
+}
+/**
+ * `command` after `cwd`, joined as written, never normalized: the file system reads the whole path when the program
+ * starts, so a `..` after a link goes up from where the link led, as it would from `cwd`, and a trailing `/` still
+ * names a folder.
+ */
+function followed(cwd, command) {
+    return `${posix.isAbsolute(cwd) ? cwd : `${process.cwd()}/${cwd}`}/${command}`;
+}
+/** `path` as a program to start: a tool pdd-kit installed, or a file it placed. Refused unless it is absolute on `platform`. */
+function programAt(path, platform = process.platform) {
+    if (!absolute(path, platform))
+        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(path)}`);
+    return path;
+}
+/** The Node that runs pdd-kit. */
+const thisNode = programAt(process.execPath);
+/**
+ * Whether the variable `name` is state bash reads when it starts, whatever it was started to run: BASH_ENV, a file it
+ * runs first; SHELLOPTS and BASHOPTS, options it turns on; and an exported function (`BASH_FUNC_git%%`, or
+ * `BASH_FUNC_git()` from older bash), which runs in place of the program of that name. bash started as sh reads the
+ * functions too.
+ */
+const shellState = (name) => name === "BASH_ENV" || name === "SHELLOPTS" || name === "BASHOPTS" || /^BASH_FUNC_.+(%%|\(\))$/.test(name);
+/**
+ * The environment a program pdd-kit starts gets: PATH keeps only its absolute folders, in their order, as the shell
+ * lines pdd-kit writes do (absolutePathLines), so a program the started one looks up by its bare name can't come from
+ * the folder it runs in either. `windowsPathText` or `posixPathText` writes them, so PATH reads back as exactly those
+ * folders; with none, PATH is left out and the system's own default applies. Of PATH's spellings on Windows, the one
+ * {@link pathName} picks is read and kept, the one a program is looked up in. A shell's startup state
+ * ({@link shellState}) is left out, so a shell it starts runs what it is given and nothing else. On Windows it also gets
+ * {@link childEnv}'s variable, which keeps cmd.exe's lookups out of the current folder.
+ */
+function programEnvironment(env = process.env, platform = process.platform) {
+    const spelled = (name) => platform === "win32" ? name.toUpperCase() : name;
+    const kept = Object.fromEntries(Object.entries(env).filter(([name]) => spelled(name) !== "PATH" && !shellState(spelled(name))));
+    const path = pathName(env, platform);
+    if (path === undefined)
+        return childEnv(kept, platform);
+    const folders = absolutePathFolders({ [path]: env[path] }, platform);
+    if (folders.length > 0) {
+        kept[path] = platform === "win32" ? windowsPathText(folders) : posixPathText(folders);
+    }
+    return childEnv(kept, platform);
+}
+/** Windows' command interpreter by an absolute path: ComSpec when it names one, else cmd.exe in SystemRoot's System32. */
+function commandInterpreter(env) {
+    const named = (wanted) => Object.entries(env).find(([name]) => name.toUpperCase() === wanted)?.[1];
+    const comSpec = named("COMSPEC");
+    if (comSpec !== undefined && qualified(comSpec))
+        return comSpec;
+    const root = named("SYSTEMROOT");
+    return win32.join(root !== undefined && qualified(root) ? root : "C:\\Windows", "System32", "cmd.exe");
+}
+/**
+ * How `program` starts with `args` on `platform`: as itself, except for a .cmd or .bat file on Windows, which only
+ * cmd.exe runs. cmd reads its own command line, so it gets one as is: `/d /v:off /s /c` and the whole command in quotes.
+ * A word of letters, digits and `_ . - + @ # $ ~ : / \` alone goes as it is, since the batch file sees a word's quotes
+ * too, as in `%1`; any other word, an empty one or one with a space, `,`, `;`, `=`, `(` or `)` among others, is in
+ * quotes of its own, where neither cmd nor the batch file's own arguments split it. A word cmd could read as more than
+ * a word is refused rather than escaped: one with a
+ * quote, `%`, `!`, `^`, `&`, `|`, `<`, `>` or a line break, or a trailing backslash, which a program reading its
+ * arguments the C runtime's way takes as escaping the closing quote. bash starts only with --norc and --noprofile as its
+ * first two arguments, where no option before them can take one as its value: Debian's and Ubuntu's bash runs ~/.bashrc
+ * first when it isn't interactive but its stdin is a socket, as Node's default stdio is, or SSH_CLIENT is set. On
+ * Windows a name is read as Windows reads it, without trailing dots and spaces.
+ */
+function invocation(program, args, env = process.env, platform = process.platform) {
+    if (!absolute(program, platform))
+        throw new TypeError(`pdd-kit starts a program only by an absolute path, not ${JSON.stringify(program)}`);
+    const name = platform === "win32" ? win32.basename(program).toLowerCase().replace(/[. ]+$/, "") : posix.basename(program);
+    if ((platform === "win32" ? name.replace(/\.(exe|com)$/, "") : name) === "bash" && !(args.slice(0, 2).includes("--norc") && args.slice(0, 2).includes("--noprofile"))) {
+        throw new TypeError("bash starts only with --norc and --noprofile as its first two arguments: without them a bash started with a socket for stdin, or in an SSH session, runs the person's ~/.bashrc first");
+    }
+    if (platform !== "win32" || !/\.(cmd|bat)$/.test(name))
+        return { file: program, args: [...args], verbatim: false };
+    const words = [program, ...args];
+    const unsafe = words.find(word => /["%!^&|<>\r\n]|\\$/.test(word));
+    if (unsafe !== undefined) {
+        throw new TypeError(`cmd.exe could read ${JSON.stringify(unsafe)} as more than one word, so ${win32.basename(program)} wasn't started: a word handed to a .cmd or .bat file has no quote, %, !, ^, &, |, <, >, line break or trailing backslash`);
+    }
+    const word = (text) => /^[\w.\-+@#$~:/\\]+$/.test(text) ? text : `"${text}"`;
+    return { file: commandInterpreter(env), args: ["/d", "/v:off", "/s", "/c", `"${words.map(word).join(" ")}"`], verbatim: true };
+}
+/**
+ * The options a start runs with: the caller's, with the environment {@link programEnvironment} gives, no shell, and
+ * Windows' quoting as {@link invocation} decided it. On Windows, the sh pdd-kit selects gets an `sh -c` script as
+ * {@link launchArgs} passes it. A shell, a different argv[0] or a caller's own quoting is refused, since each would
+ * change what was checked: a program reads its name from argv[0], as bash does to act as sh.
+ */
+function prepared(program, args, options) {
+    if (options.shell)
+        throw new TypeError("pdd-kit never starts a program through a shell: start the shell itself as the program");
+    if (options.argv0 !== undefined)
+        throw new TypeError("pdd-kit starts a program under its own name: argv0 isn't taken");
+    if (options.windowsVerbatimArguments !== undefined)
+        throw new TypeError("the door decides how Windows hands a program its arguments: windowsVerbatimArguments isn't taken");
+    const launch = launchArgs(program, args, programEnvironment(options.env ?? process.env, process.platform));
+    const started = invocation(program, launch.args, launch.env);
+    return { file: started.file, args: started.args, options: { ...options, env: launch.env, shell: false, windowsVerbatimArguments: started.verbatim } };
+}
+function spawnProgram(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return spawn(started.file, started.args, started.options);
+}
+function spawnProgramSync(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return spawnSync(started.file, started.args, started.options);
+}
+/** child_process.execFile of `program`, started as {@link spawnProgram} starts it, with its output as text. */
+function execProgram(program, args, options, callback) {
+    const started = prepared(program, args, options);
+    return execFile(started.file, started.args, { ...started.options, encoding: "utf8" }, callback);
+}
+function execProgramSync(program, args, options = {}) {
+    const started = prepared(program, args, options);
+    return execFileSync(started.file, started.args, started.options);
+}
+return { launchArgs, notOnPath, childEnv, searchPathOnly, resolveProgram, commandProgram, programAt, thisNode, programEnvironment, invocation, spawnProgram, spawnProgramSync, execProgram, execProgramSync };
+})();
+
+// leaves-folder.ts
+const module_leaves_folder = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/**
+ * Whether `relativePath`, what `path.relative(folder, path)` gives, leads out of `folder`: it is absolute, as for a path
+ * on another drive, or its first segment, up to the first `/` or `\`, is `..` itself. A name that merely starts with
+ * two dots, such as `..cache`, stays inside. It is the roots rule `pdd-kit mcp` proves, `insideFolder`, negated.
+ */
+const leavesFolder = (relativePath) => !insideFolder(relativePath, isAbsolute(relativePath));
+/**
+ * `path`'s path relative to `folder`, both followed through every link, or undefined when it leads out of `folder`, as
+ * through a link inside `folder` that leads outside, or when either can't be resolved.
+ */
+async function realPathWithin(folder, path) {
+    const [realFolder, real] = await Promise.all([realpath(folder).catch(() => undefined), realpath(path).catch(() => undefined)]);
+    if (realFolder === undefined || real === undefined)
+        return undefined;
+    const within = relative(realFolder, real);
+    return leavesFolder(within) ? undefined : within;
+}
+return { leavesFolder, realPathWithin };
+})();
+
+// trust/ledger-rules.ts
+const module_trust_ledger_rules = (() => {
+/**
+ * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
+ * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
+ * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
+ * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
+ * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
+ */
+/** Whether `among` holds a fact of `fact`'s kind and key. */
+function hasMatch(fact, among) {
+    //@ type k nat
+    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
+    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
+    let found = false;
+    let k = 0;
+    while (k < among.length) {
+        //@ invariant k <= among.length
+        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
+        //@ decreases among.length - k
+        if (among[k].kind === fact.kind && among[k].key === fact.key)
+            found = true;
+        k = k + 1;
+    }
+    return found;
+}
+/** How many of `facts` have no fact of their kind and key in `among`. */
+function unmatchedCount(facts, among) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+    let count = 0;
+    let i = 0;
+    while (i < facts.length) {
+        //@ invariant i <= facts.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+        //@ decreases facts.length - i
+        if (!hasMatch(facts[i], among))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
+function accountedFor(name, obligations, empty) {
+    //@ type k nat
+    //@ type d nat
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
+    let found = false;
+    let k = 0;
+    while (k < obligations.length) {
+        //@ invariant k <= obligations.length
+        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
+        //@ decreases obligations.length - k
+        if (obligations[k].source === name)
+            found = true;
+        k = k + 1;
+    }
+    let listed = false;
+    let d = 0;
+    while (d < empty.length) {
+        //@ invariant d <= empty.length
+        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
+        //@ decreases empty.length - d
+        if (empty[d] === name)
+            listed = true;
+        d = d + 1;
+    }
+    return found || listed;
+}
+/** How many of `sources` aren't accounted for. */
+function unaccountedCount(sources, obligations, empty) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+    let count = 0;
+    let i = 0;
+    while (i < sources.length) {
+        //@ invariant i <= sources.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+        //@ decreases sources.length - i
+        if (!accountedFor(sources[i], obligations, empty))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/**
+ * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
+ * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
+ * evidence with no obligation.
+ */
+function problemCount(ledger) {
+    // Note: a count, never negative, which the verdict's last line names.
+    //@ ensures \result >= 0
+    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    let missing = 0;
+    if (ledger.sources.length === 0)
+        missing = 1;
+    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
+    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
+    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
+    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
+}
+/** Whether the account is justified: it has no problem at all. */
+function justified(ledger) {
+    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    return problemCount(ledger) === 0;
+}
+return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
+})();
+
+// trust/ledger.ts
+const module_trust_ledger = (() => {
+/**
+ * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
+ * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
+ * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
+ * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
+ * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
+ * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
+ * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
+ * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ */
+const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+const { printedPath } = module_workflows_lib_printed_path;
+/** The last line of an account that holds, which the prove command and CI read. */
+const justifiedLine = "trust account: justified";
+/** The line for an obligation no evidence covers. */
+const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+/**
+ * An entry a reader couldn't read, as an account prints it: without the control sequences and characters a terminal acts
+ * on (an ESC or 8-bit CSI sequence whole, then each C0 or C1 control and DEL), and at most 300 code points, ending in `…`
+ * when cut, so a line a tool printed can neither drive the terminal nor flood the account.
+ */
+function displayed(entry) {
+    // One pass that keeps at most 300 code points and stops at the 301st, so an entry's size never sets what it allocates.
+    const csi = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/y;
+    let shown = "";
+    let kept = 0;
+    for (let at = 0; at < entry.length;) {
+        csi.lastIndex = at;
+        if (csi.test(entry)) {
+            at = csi.lastIndex;
+            continue;
+        }
+        const point = entry.codePointAt(at);
+        const width = point > 0xffff ? 2 : 1;
+        if (point > 0x1f && (point < 0x7f || point > 0x9f)) {
+            if (kept === 300)
+                return `${shown}…`;
+            shown += entry.slice(at, at + width);
+            kept++;
+        }
+        at += width;
+    }
+    return shown;
+}
+/** The line for evidence that covers no obligation. */
+const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
+/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
+class TrustLedger {
+    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
+    /**
+     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
+     * by its obligation source's word that it holds nothing to check.
+     */
+    source(name) {
+        this.#facts.sources.push(name);
+    }
+    /**
+     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
+     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
+     * account wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    obligation(from, kind, key, where) {
+        this.#facts.obligations.push({ kind, key, source: from, where });
+        return this.#unknown(from);
+    }
+    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
+    evidence(kind, key, where) {
+        this.#facts.evidence.push({ kind, key, source: "", where });
+    }
+    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
+    refusal(line) {
+        this.#facts.refusals.push(line);
+        return line;
+    }
+    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
+    unread(line) {
+        this.#facts.unread.push(line);
+        return line;
+    }
+    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
+    incomplete(line) {
+        this.#facts.incomplete.push(line);
+        return line;
+    }
+    /**
+     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
+     * and `subject` before the reader's own words, added to `lines` for the account to print.
+     */
+    records(read, subject, lines) {
+        return this.readWhole(read, subject, lines).records;
+    }
+    /**
+     * What a tool-output reader read, whole but for the entries it couldn't read, for a reader whose result holds more than
+     * its records: each such entry is recorded as unread, its line, `UNREAD` and `subject` before the reader's own words as
+     * an account can show them (`displayed`), added to `lines` for the account to print, and the rest of the result comes
+     * back without them, so no account can count or fold them into another reason, with `complete`, whether there was
+     * none: a caller that must not build on a reading in part stops on it.
+     */
+    readWhole(read, subject, lines) {
+        const { unread, ...rest } = read;
+        for (const entry of unread)
+            lines.push(this.unread(`UNREAD     ${subject}: ${displayed(entry)}`));
+        return { ...rest, complete: unread.length === 0 };
+    }
+    /**
+     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
+     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
+     * wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    nothingToCheck(name) {
+        this.#facts.empty.push(name);
+        return this.#unknown(name);
+    }
+    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
+    #unknown(name) {
+        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+    }
+    /**
+     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
+     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
+     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
+     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
+     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
+     */
+    verdict(against) {
+        const facts = this.#facts;
+        const lines = [];
+        if (facts.sources.length === 0)
+            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
+        for (const name of facts.sources)
+            if (!accountedFor(name, facts.obligations, facts.empty))
+                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
+        for (const fact of facts.obligations)
+            if (!hasMatch(fact, facts.evidence))
+                lines.push(uncoveredLine(fact));
+        for (const fact of facts.evidence)
+            if (!hasMatch(fact, facts.obligations))
+                lines.push(strayLine(fact));
+        const holds = justified(facts);
+        if (against !== undefined)
+            lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
+        else
+            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        return { lines, justified: holds };
+    }
+}
+return { justifiedLine, TrustLedger };
+})();
+
+// backends/new-file.ts
+const module_backends_new_file = (() => {
+/**
+ * The errors of a hard link that a volume without them gives: EPERM (Linux's FAT), ENOTSUP and EOPNOTSUPP, ENOSYS,
+ * EXDEV, and EISDIR, which Node reports for Windows' ERROR_INVALID_FUNCTION (FAT and exFAT). The image unpacker reads
+ * them the same way.
+ */
+const noHardLink = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV", "EISDIR"]);
+/**
+ * Writes `data` as a new file named `path`, never through what already has that name. It writes the file first in a
+ * folder of its own, made beside `path`, under a name no one can know before, and then gives it its name with a hard
+ * link, which makes a new name or fails, never following or replacing what is there. A file made exclusively in its
+ * place ("wx") would instead be made, on Windows, where a dangling link of its name leads; and on Windows the folder's
+ * mode keeps no other account out, so the name inside it is random too.
+ *
+ * It fails, with a message that says why without naming the file, when the name is taken, and when `path`'s volume
+ * can't make hard links, as FAT can't; it never falls back to writing in place. Once the file has its name, it is the
+ * caller's and the call resolves: a failure to remove the folder it wrote in first leaves only that folder behind.
+ */
+async function writeNewFile(path, data) {
+    const folder = join(dirname(path), `.pdd-kit-new-${randomBytes(8).toString("hex")}`);
+    // Made exclusively, so the folder is this call's own: a name already taken is never written into, or removed.
+    await mkdir(folder, { mode: 0o700 });
+    try {
+        const staged = join(folder, randomBytes(8).toString("hex"));
+        await writeFile(staged, data, { flag: "wx" });
+        try {
+            await link(staged, path);
+        }
+        catch (error) {
+            const code = error.code;
+            if (code === "EEXIST")
+                throw new Error("something already has its name");
+            if (code !== undefined && noHardLink.has(code))
+                throw new Error(`its volume must support hard links, which pdd-kit makes the file with (${code})`);
+            throw error;
+        }
+    }
+    finally {
+        // Its own folder only: a failure to remove it never changes whether the file got its name, which is what the call
+        // says, and never hides why it didn't.
+        await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+    }
+}
+return { writeNewFile };
+})();
+
+// backends/lemmascript/lean-modules.ts
+const module_backends_lemmascript_lean_modules = (() => {
+/**
+ * lsc's module-name directive as lsc reads it: the first `//@ lean-module <name>` anywhere in a file's text, a string's
+ * or a clause's included (tools/src/lsc.ts, `leanModuleDirective`).
+ */
+const leanModuleDirective = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/;
+/**
+ * The Lean files of the TypeScript file `file`, whose text is `text`, as lsc names them: beside the file, after its
+ * `//@ lean-module <name>` when it has one, else after the file's own name without a final `.ts` (lsc's
+ * `path.basename(file, ".ts")`, so `x.mts` keeps its extension). The one place pdd-kit names a
+ * unit's Lean modules; the shell steps' `lean_base` (index.ts) is its twin.
+ */
+function leanBase(file, text) {
+    const named = leanModuleDirective.exec(text)?.[1];
+    return { dir: dirname(file), name: named ?? basename(file, ".ts") };
+}
+/** One of the Lean files lsc writes, or a person writes, for a TypeScript file, as lsc joins its name: `.` and `..` stay names in its folder. */
+const leanFile = (base, part) => join(base.dir, `${base.name}.${part}.lean`);
+/** The Lean module of one of those files, as Lean names it. */
+const leanModule = (base, part) => `«${base.name}.${part}»`;
+return { leanModuleDirective, leanBase, leanFile, leanModule };
+})();
+
+// backends/tools-home.ts
+const module_backends_tools_home = (() => {
+/**
+ * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
+ * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools. It imports only Node's own modules, since the committed
+ * trust gate finds the pinned lsc there too.
+ */
+const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
+return { toolsHome };
+})();
+
+// backends/lemmascript/pins.ts
+const module_backends_lemmascript_pins = (() => {
+// The pins of LemmaScript's tools. It imports nothing, since the committed trust gate reads the lemmascript pin too.
+/** The `lemmascript` npm release the backend is pinned to, and the commits of LemmaScript's tag and of Velvet's `lemma2` branch it needs beside it. */
+const lscPin = {
+    version: "0.6.19",
+    tag: "v0.6.19",
+    commit: "b360450d23a5b82be14dd40a7e6d861cc537b5b0",
+    velvetCommit: "22ed7829f4a90e786eed9b193d29fe46e61fe949",
+    mathlib: "5ed2965256430c3649e86755f9576b54eca72435",
+    lean: "leanprover/lean4:v4.34.0",
+};
+/** The ts-morph the pinned lsc carries in its package, whose TypeScript compiler the soundness checks read the unit with. */
+const lscTsMorph = "25.0.1";
+return { lscPin, lscTsMorph };
+})();
+
+// backends/lemmascript/lsc-package.ts
+const module_backends_lemmascript_lsc_package = (() => {
+/**
+ * The lemmascript package pdd-kit installs for itself at the pin, read from the folder it installs it in, never from
+ * PATH: the `lsc` every run of it starts, and the compiled pipeline and ts-morph the soundness checks and the trust gate
+ * read the unit with, so what they read is what lsc ran. It imports only Node's own modules and pdd-kit modules that do,
+ * since the committed trust gate carries it.
+ */
+const { leavesFolder } = module_leaves_folder;
+const { realPathAsStored } = module_workflows_lib_repository_paths;
+const { toolsHome } = module_backends_tools_home;
+const { lscPin } = module_backends_lemmascript_pins;
+/** The folder pdd-kit installs the pinned lemmascript package in, as it lays out each tool: `lemmascript/<version>` in its tools folder. */
+const lscHome = (env = process.env) => join(toolsHome(env), "lemmascript", lscPin.version);
+/** Why lemmascript `version` in `folder` can't be run, as `lscPackage` and `lscPackageScript` both say it. */
+const lscMissing = (version, folder, why) => `lemmascript ${version} isn't installed as PDD Kit installs it in ${folder}: ${why}. Install it there with the command PDD Kit's LemmaScript knowledge prints`;
+/** Whether `path` is below `folder`, both real paths, by the folder rule (`leavesFolder`): never the folder itself. */
+function inside(folder, path) {
+    const rel = relative(folder, path);
+    return rel !== "" && !leavesFolder(rel);
+}
+/**
+ * The lemmascript package at `version` that pdd-kit installed in `given`, spelled as Node.js resolves it: its `lsc` entry (`entry`), the folder of its
+ * compiled pipeline (`dist`), and the ts-morph file its entry loads (`morph`). Links are followed, and each must stay
+ * where it belongs: the package inside `folder`, its entry a file inside the package, ts-morph inside `folder`, where npm
+ * installs the package's own dependencies. Anything else throws, saying what is wrong where; a folder that is there but
+ * isn't the pinned package is never passed over for another lsc.
+ */
+function lscPackage(version, given) {
+    // The folder as Node.js spells it, absolute and with no `.` or `..` left, before any link in it is followed: the
+    // folder the install lines make, which they spell the same way.
+    const folder = resolve(given);
+    const stop = (why) => {
+        throw new Error(lscMissing(version, folder, why));
+    };
+    const real = (path, what) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return stop(`${what} isn't there`);
+        }
+    };
+    const home = real(folder, "the folder");
+    const pkg = real(join(home, "node_modules", "lemmascript"), "node_modules/lemmascript");
+    if (!inside(home, pkg))
+        stop(`node_modules/lemmascript leads to ${pkg}, outside the folder`);
+    let manifest;
+    try {
+        manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8"));
+    }
+    catch {
+        stop("node_modules/lemmascript has no package.json it can read");
+    }
+    if (manifest?.name !== "lemmascript")
+        stop(`node_modules/lemmascript's package.json names ${JSON.stringify(manifest?.name)}, not lemmascript`);
+    if (manifest?.version !== version)
+        stop(`node_modules/lemmascript is version ${String(manifest?.version)}`);
+    const bins = manifest?.bin;
+    const bin = typeof bins === "string" ? bins : typeof bins === "object" && bins !== null ? bins.lsc : undefined;
+    if (typeof bin !== "string")
+        return stop("its package.json names no lsc command");
+    const entry = real(resolve(pkg, bin), `its lsc command, ${bin},`);
+    if (!inside(pkg, entry) || !statSync(entry).isFile())
+        stop(`its lsc command, ${bin}, isn't a file inside the package`);
+    let morph = "";
+    try {
+        morph = realPathAsStored(createRequire(entry).resolve("ts-morph"));
+    }
+    catch {
+        stop("lsc's ts-morph can't be found from it");
+    }
+    if (!inside(home, morph))
+        stop(`lsc would load ts-morph from ${morph}, outside the folder`);
+    return { entry, dist: dirname(entry), morph };
+}
+/**
+ * `lscHome` as a JavaScript expression for `node -e`, for the shell lines of the commands pdd-kit prints: the folder from
+ * PDD_KIT_TOOLS_HOME, trimmed, else ~/.pdd-kit/tools, as tools-home.ts reads it, resolved as Node.js does. A test holds
+ * it to `lscHome`.
+ */
+const lscHomeSource = `require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", ${JSON.stringify(lscPin.version)})`;
+/**
+ * `lscPackage` as a script for `node -e <script>`, on the pinned version in `lscHome`'s folder (`lscHomeSource`), for the shell lines of the commands pdd-kit prints,
+ * which run without pdd-kit: it makes the same checks, prints the entry on success, and on failure prints the same
+ * message to standard error and exits 1. A test holds the two to the same verdicts and words.
+ */
+const lscPackageScript = [
+    'const { readFileSync, realpathSync, statSync } = require("node:fs");',
+    'const { createRequire } = require("node:module");',
+    'const { isAbsolute, join, relative, resolve } = require("node:path");',
+    `const version = ${JSON.stringify(lscPin.version)};`,
+    `const folder = ${lscHomeSource};`,
+    // No backtick, so the script prints whole inside the backticks of the commands knowledge shows.
+    'const stop = why => { process.stderr.write("lemmascript " + version + " isn\'t installed as PDD Kit installs it in " + folder + ": " + why + ". Install it there with the command PDD Kit\'s LemmaScript knowledge prints\\n"); process.exit(1); };',
+    'const inside = (outer, path) => { const rel = relative(outer, path); const start = rel.slice(0, 3); return rel !== "" && !isAbsolute(rel) && rel !== ".." && start !== "../" && start !== "..\\\\"; };',
+    'const stored = path => { try { return realpathSync.native(path); } catch { return realpathSync(path); } };',
+    'const real = (path, what) => { try { return stored(path); } catch { return stop(what + " isn\'t there"); } };',
+    'const home = real(folder, "the folder");',
+    'const pkg = real(join(home, "node_modules", "lemmascript"), "node_modules/lemmascript");',
+    'if (!inside(home, pkg)) stop("node_modules/lemmascript leads to " + pkg + ", outside the folder");',
+    'let manifest; try { manifest = JSON.parse(readFileSync(join(pkg, "package.json"), "utf8")); } catch { stop("node_modules/lemmascript has no package.json it can read"); }',
+    'if (manifest?.name !== "lemmascript") stop("node_modules/lemmascript\'s package.json names " + JSON.stringify(manifest?.name) + ", not lemmascript");',
+    'if (manifest?.version !== version) stop("node_modules/lemmascript is version " + String(manifest?.version));',
+    'const bins = manifest?.bin;',
+    'const bin = typeof bins === "string" ? bins : typeof bins === "object" && bins !== null ? bins.lsc : undefined;',
+    'if (typeof bin !== "string") stop("its package.json names no lsc command");',
+    'const entry = real(resolve(pkg, bin), "its lsc command, " + bin + ",");',
+    'if (!inside(pkg, entry) || !statSync(entry).isFile()) stop("its lsc command, " + bin + ", isn\'t a file inside the package");',
+    'let morph = ""; try { morph = stored(createRequire(entry).resolve("ts-morph")); } catch { stop("lsc\'s ts-morph can\'t be found from it"); }',
+    'if (!inside(home, morph)) stop("lsc would load ts-morph from " + morph + ", outside the folder");',
+    "process.stdout.write(entry);",
+].join("\n");
+return { lscHome, lscPackage, lscHomeSource, lscPackageScript };
 })();
 
 // backends/lemmascript/trust.ts
@@ -1304,9 +3838,11 @@ const module_backends_lemmascript_trust = (() => {
  * LemmaScript's trust gate, which the prove command runs through `pdd-kit tool lemmascript trust` and CI through the
  * committed trust gate: what the proofs of a set of TypeScript files assume is what `lsc` and Lean say they assume, and
  * each assumption carries its own `// TRUSTED: <why>` comment. For each file it reads `lsc extract` (the functions lsc
- * takes into its model and the externs it assumes) and Lean's audit of the built modules (PddKitAudit.lean, which
- * replays every constant through the kernel), and fails on
+ * takes into its model and the externs it assumes) and Lean's audit of its modules (PddKitAudit.lean, which replays
+ * every constant through the kernel), after `lake build` of them in their Lake package, and fails on
  *
+ * - a build that fails or reports a declaration that uses sorry: the audit reads each module's .olean as the last build
+ *   left it, never its source, so a proof edited since would be audited as it was;
  * - a function lsc extracts with no theorem `<f>.spec` whose statement Lean's kernel finds definitionally equal to the
  *   generated def `<f>.spec_triple`, the theorem `prove_correct <f>` proves;
  * - a `//@ skip` (lsc leaves the statement or function out of the model), except on a whole function of a `*.test.ts`
@@ -1322,23 +3858,33 @@ const module_backends_lemmascript_trust = (() => {
  * - such an import whose definition gives a parameter or the result another type than the importing file's opaque (a
  *   `//@ type` line, as `nat` for a `number`), whose axiom then holds for values the proof never covered.
  *
+ * The account is a ledger's (src/trust/ledger.ts): each file is a source; each function lsc extracts, each refuted SPOT
+ * and Lean's audit of each file's modules is an obligation (`lemmascriptObligations`), whose evidence is Lean's own
+ * output; each finding above is a refusal, and a file that can't be read, or that lsc can't extract, is incomplete. So
+ * only the ledger's verdict says the account holds.
+ *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-const { nativeAxioms, parseLeanAudit, standardAxioms } = module_backends_lean_kit_audit_records;
+const { parseLeanAudit } = module_backends_lean_kit_audit_records;
+const { isAllowedAxiom, isNativeAxiom, passesGate } = module_backends_lean_kit_audit_rules;
 const { legacyRoot } = module_backends_layout;
-const { blockTop, matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
+const { blockTop, matchTrusted, readSourceText, writtenText } = module_backends_trust_kit_sites;
 const { pinnedLeanEnvironment } = module_backends_lean_kit_elan;
 const { readLeanCommands } = module_readers_lean_commands;
-const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_program_launch;
+const { leavesFolder } = module_leaves_folder;
+const { TrustLedger } = module_trust_ledger;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
-const { programOnPath } = module_backends_path_program;
+const { writeNewFile } = module_backends_new_file;
+const { leanBase, leanFile, leanModule } = module_backends_lemmascript_lean_modules;
+const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
+const { lscPin } = module_backends_lemmascript_pins;
 /** Node's own process runner, as the committed trust gate has it. */
 const spawnRun = (argv, cwd, env) => new Promise(done => {
-    const childEnvironment = childEnv(env ?? process.env);
-    const file = launchFile(argv[0], childEnvironment);
+    const file = commandProgram(argv[0], cwd, env ?? process.env);
     if (file === undefined)
         return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env: env ?? process.env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -1372,10 +3918,12 @@ function readExtract(stdout) {
     const functions = [];
     const signatures = new Map();
     const typed = new Map();
+    const contracts = new Map();
     for (const entry of report.functions) {
         if (typeof entry?.name !== "string")
             return "a function in its report has no name";
         functions.push(entry.name);
+        contracts.set(entry.name, { requires: strings(entry.requires) ? entry.requires : [], ensures: strings(entry.ensures) ? entry.ensures : [] });
         const own = signatureOf(entry);
         signatures.set(entry.name, own);
         const annotations = Array.isArray(entry.typeAnnotations) ? entry.typeAnnotations : [];
@@ -1393,7 +3941,7 @@ function readExtract(stdout) {
             return "an extern in its report has no name or contract";
         externs.push({ qualified: entry.qualified, flat: typeof entry.flat === "string" ? entry.flat : entry.qualified.replace(/\./g, "_"), requires: entry.requires, ensures: entry.ensures, signature: signatureOf(entry) });
     }
-    return { functions, signatures, typed, externs, types };
+    return { functions, signatures, typed, contracts, externs, types };
 }
 /** The declarations compared for each exporter and importer, by name: what `typeDifference` found, kept as long as the reports are. */
 const comparedDeclarations = new WeakMap();
@@ -1515,6 +4063,285 @@ function typedImport(extern, exporter, importer, name) {
     }
     return { typed: typed.length > 0, differs };
 }
+/** lsc's spec numbers, a bigint's first (tools/src/specparser.ts), read whole as lsc reads them, so no name hides in one. */
+const specNumbers = [
+    /^(?:(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*)|(?:0[bB][01](?:_?[01])*)|(?:0[oO][0-7](?:_?[0-7])*)|(?:[0-9](?:_?[0-9])*))n/,
+    /^(?:(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*)|(?:0[bB][01](?:_?[01])*)|(?:0[oO][0-7](?:_?[0-7])*)|(?:(?:[0-9](?:_?[0-9])*)(?:\.(?:[0-9](?:_?[0-9])*)?)?|\.(?:[0-9](?:_?[0-9])*))(?:[eE][+-]?(?:[0-9](?:_?[0-9])*))?)/,
+];
+const specOperators = ["<==>", "==>", "===", "!==", "==", "!=", ">=", "<=", "&&", "||"];
+/** The types lsc's spec reads as its own, whatever a module declares (tools/src/spec-type-parser.ts), which a quantifier's variable may take. */
+const specBuiltinTypes = new Set(["number", "int", "bigint", "nat", "real", "boolean", "string"]);
+/**
+ * The names an imported function's //@ clause mentions beyond its parameters, as lsc's spec language reads the clause
+ * (tools/src/specparser.ts). lsc copies the clause's text into the importing file's Lean and resolves each name there,
+ * against that file's own functions, types and imports (tools/src/resolve.ts, resolveModule), so a name the definition's
+ * file resolves to one declaration may name another here, or none. A parameter, `\result`, a literal, a field or method
+ * after `.`, a record key, and a quantifier's variable and its built-in type are the clause's own; anything else, `new`
+ * included, is a name. A call `x.m(…)`, however its parts are grouped, is kept apart in `calls`, with `x` as its
+ * receiver when `x` is free: lsc looks a call of that shape up as an extern named `x.m` before it reads `x`
+ * (tools/src/resolve.ts, resolveExpr's extern dispatch). A type a quantifier names, other than a built-in one, is kept
+ * apart in `types`, since lsc reads it among the file's types, not its values. Undefined for text lsc's spec language
+ * doesn't hold, which lsc refuses too.
+ */
+function clauseNames(clause, params) {
+    const tokens = [];
+    for (let i = 0; i < clause.length;) {
+        const rest = clause.slice(i);
+        const space = /^\s+/.exec(rest);
+        if (space) {
+            i += space[0].length;
+            continue;
+        }
+        if (rest.startsWith("\\result")) {
+            tokens.push({ type: "literal", value: "\\result" });
+            i += 7;
+            continue;
+        }
+        if (rest[0] === "\"" || rest[0] === "'") {
+            let end = 1;
+            while (end < rest.length && rest[end] !== rest[0])
+                end += rest[end] === "\\" ? 2 : 1;
+            tokens.push({ type: "literal", value: "string" });
+            i += end + 1;
+            continue;
+        }
+        if (/^(?:[0-9]|\.[0-9])/.test(rest)) {
+            const number = specNumbers[0].exec(rest) ?? specNumbers[1].exec(rest);
+            if (number === null)
+                return undefined;
+            tokens.push({ type: "literal", value: number[0] });
+            i += number[0].length;
+            continue;
+        }
+        const word = /^[a-zA-Z_][a-zA-Z_0-9]*/.exec(rest);
+        if (word) {
+            tokens.push({ type: "ident", value: word[0] });
+            i += word[0].length;
+            continue;
+        }
+        const operator = rest.slice(0, 3) === "..." ? "..." : specOperators.find(op => rest.startsWith(op)) ?? ("+-*/%><!?".includes(rest[0]) ? rest[0] : undefined);
+        if (operator !== undefined) {
+            tokens.push({ type: operator === "..." ? "punc" : "op", value: operator });
+            i += operator.length;
+            continue;
+        }
+        if (!"()[],:.{}".includes(rest[0]))
+            return undefined;
+        tokens.push({ type: "punc", value: rest[0] });
+        i += 1;
+    }
+    const other = { kind: "other" };
+    const own = new Set(params);
+    const names = new Set();
+    const types = new Set();
+    const calls = new Map();
+    let bound = new Set();
+    let pos = 0;
+    const peek = () => tokens[pos];
+    const match = (type, value) => {
+        const token = tokens[pos];
+        if (token?.type !== type || token.value !== value)
+            return false;
+        pos++;
+        return true;
+    };
+    const expect = (type, value) => {
+        const token = tokens[pos++];
+        if (token?.type !== type || (value !== undefined && token.value !== value))
+            throw new Error("unread");
+        return token.value;
+    };
+    /** A name a node reads: a free one is the clause's to tie, unless lsc dispatches it as a qualified call's receiver. */
+    const use = (node) => {
+        if (node.kind === "var" && node.free)
+            names.add(node.name);
+        if (node.kind === "field")
+            use(node.obj);
+        return other;
+    };
+    const iff = () => {
+        const left = implies();
+        if (!match("op", "<==>"))
+            return left;
+        use(left);
+        return use(iff());
+    };
+    const implies = () => {
+        const left = ternary();
+        if (!match("op", "==>"))
+            return left;
+        use(left);
+        return use(implies());
+    };
+    const ternary = () => {
+        const condition = or();
+        if (!match("op", "?"))
+            return condition;
+        use(condition);
+        use(iff());
+        expect("punc", ":");
+        return use(iff());
+    };
+    const chain = (next, operators, once = false) => {
+        let left = next();
+        while (operators(peek())) {
+            pos++;
+            use(left);
+            left = use(next());
+            if (once)
+                break;
+        }
+        return left;
+    };
+    const or = () => chain(and, token => token?.type === "op" && token.value === "||");
+    const and = () => chain(cmp, token => token?.type === "op" && token.value === "&&");
+    const cmp = () => chain(add, token => (token?.type === "ident" && token.value === "in") || (token?.type === "op" && ["===", "!==", "==", "!=", ">=", "<=", ">", "<"].includes(token.value)), true);
+    const add = () => chain(mul, token => token?.type === "op" && (token.value === "+" || token.value === "-"));
+    const mul = () => chain(unary, token => token?.type === "op" && ["*", "/", "%"].includes(token.value));
+    const unary = () => {
+        if (match("op", "!"))
+            return use(unary());
+        const before = tokens[pos - 1];
+        if (peek()?.type === "op" && peek().value === "-" && (before === undefined || before.type === "op" || (before.type === "punc" && before.value !== ")"))) {
+            pos++;
+            return use(unary());
+        }
+        return postfix();
+    };
+    const postfix = () => {
+        let node = atom();
+        for (;;) {
+            if (match("punc", ".")) {
+                if (node.kind === "field")
+                    use(node.obj);
+                node = { kind: "field", obj: node.kind === "field" ? other : node, field: expect("ident") };
+            }
+            else if (match("punc", "[")) {
+                use(node);
+                use(iff());
+                expect("punc", "]");
+                node = other;
+            }
+            else if (match("punc", "(")) {
+                // lsc looks `x.m(…)` up as an extern named x.m before it reads x (resolve.ts, resolveExpr's extern dispatch).
+                // One spelling may be read with its receiver free in one place and bound in another: a free one is kept.
+                if (node.kind === "field" && node.obj.kind === "var")
+                    calls.set(`${node.obj.name}.${node.field}`, (node.obj.free ? node.obj.name : undefined) ?? calls.get(`${node.obj.name}.${node.field}`));
+                else
+                    use(node);
+                if (!match("punc", ")")) {
+                    use(iff());
+                    while (match("punc", ","))
+                        use(iff());
+                    expect("punc", ")");
+                }
+                node = other;
+            }
+            else
+                break;
+        }
+        return node;
+    };
+    const atom = () => {
+        const token = peek();
+        if (token === undefined)
+            throw new Error("unread");
+        if (token.type === "literal") {
+            pos++;
+            return other;
+        }
+        if (token.type === "ident") {
+            pos++;
+            if (token.value === "true" || token.value === "false")
+                return other;
+            if (token.value === "null")
+                return { kind: "var", name: "null", free: false };
+            if (token.value === "new") {
+                // new Set<T>() or new Map<K, V>(): its types are read in this file, so the clause names `new`.
+                names.add("new");
+                expect("ident");
+                if (match("op", "<"))
+                    for (let depth = 1; depth > 0;) {
+                        const next = tokens[pos++];
+                        if (next === undefined)
+                            throw new Error("unread");
+                        if (next.value === "<")
+                            depth++;
+                        else if (next.value === ">")
+                            depth--;
+                    }
+                expect("punc", "(");
+                expect("punc", ")");
+                return other;
+            }
+            if (token.value === "forall" || token.value === "exists") {
+                // forall(k, P) or forall(k: T, P): k is P's own, and T a type lsc reads in this file unless it is built in.
+                expect("punc", "(");
+                const binder = expect("ident");
+                if (match("punc", ":")) {
+                    const type = expect("ident");
+                    if (!specBuiltinTypes.has(type))
+                        types.add(type);
+                }
+                expect("punc", ",");
+                const outer = bound;
+                bound = new Set([...outer, binder]);
+                use(iff());
+                bound = outer;
+                expect("punc", ")");
+                return other;
+            }
+            return { kind: "var", name: token.value, free: !own.has(token.value) && !bound.has(token.value) };
+        }
+        if (match("punc", "(")) {
+            const inner = iff();
+            expect("punc", ")");
+            return inner;
+        }
+        if (match("punc", "[")) {
+            if (!match("punc", "]")) {
+                use(iff());
+                while (match("punc", ","))
+                    use(iff());
+                expect("punc", "]");
+            }
+            return other;
+        }
+        if (match("punc", "{")) {
+            if (match("punc", "}"))
+                return other;
+            const entry = () => {
+                if (match("punc", "...")) {
+                    use(iff());
+                    return;
+                }
+                const key = expect("ident");
+                if (match("punc", ":"))
+                    use(iff());
+                else
+                    use({ kind: "var", name: key, free: !own.has(key) && !bound.has(key) });
+            };
+            entry();
+            while (match("punc", ",")) {
+                if (peek()?.type === "punc" && peek().value === "}")
+                    break;
+                entry();
+            }
+            expect("punc", "}");
+            return other;
+        }
+        throw new Error("unread");
+    };
+    try {
+        use(iff());
+    }
+    catch {
+        return undefined;
+    }
+    if (pos < tokens.length)
+        return undefined;
+    return { names: [...names], types: [...types], calls: [...calls].map(([name, receiver]) => ({ name, ...receiver === undefined ? {} : { receiver } })) };
+}
 /** lsc's line directive, as it reads one: `//@ <keyword>` first on its line (tools/src/extract.ts, hasLineDirective). */
 const directive = (keyword) => new RegExp(`^[ \\t]*//@ ${keyword}\\b`);
 /** The name a line declares a function under: `function f`, `export async function f`, `const f =`, else nothing. */
@@ -1541,34 +4368,40 @@ function externSites(source) {
     return found;
 }
 /**
- * The TypeScript compiler the installed lsc translates with: lsc reads TypeScript through ts-morph, which carries it, so
- * the gate parses and resolves imports exactly as lsc's own compiler does. Undefined when lsc isn't on PATH as a
- * Node package (a fake one, say).
+ * The TypeScript compiler the pinned lsc translates with, from the lemmascript package pdd-kit installed (`lscPackage`):
+ * lsc reads TypeScript through ts-morph, which carries it, so the gate parses and resolves imports exactly as lsc's own
+ * compiler does. Undefined when that package isn't installed there.
  */
 function lscTypeScript(env = process.env) {
-    for (const folder of (env.PATH ?? "").split(delimiter).filter(Boolean)) {
-        const lsc = join(folder, "lsc");
-        if (!existsSync(lsc))
-            continue;
-        try {
-            return createRequire(realpathSync(lsc))("ts-morph").ts;
-        }
-        catch {
-            return undefined;
-        }
+    try {
+        const { entry, morph } = lscPackage(lscPin.version, lscHome(env));
+        return createRequire(entry)(morph).ts;
     }
-    return undefined;
+    catch {
+        return undefined;
+    }
 }
 const scriptKind = (ts, file) => {
     const extension = extname(file).toLowerCase();
     return extension === ".tsx" ? ts.ScriptKind.TSX : extension === ".jsx" ? ts.ScriptKind.JSX : [".js", ".mjs", ".cjs"].includes(extension) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
 };
-/** The value bindings a file's import declarations make, as TypeScript parses them: each local name, what it imports, from where, and the declaration's line. */
+/**
+ * The value bindings a file's import declarations make, as TypeScript parses them: each local name, what it imports, from
+ * where, and the declaration's line. An `import x = require("m")` binds the whole module, as `import * as x` does.
+ */
 function importBindings(ts, file, text) {
     const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(ts, file));
     const found = [];
     const kind = ts.SyntaxKind;
     ts.forEachChild(tree, statement => {
+        if (statement.kind === kind.ImportEqualsDeclaration) {
+            const reference = statement.moduleReference;
+            const name = statement.name;
+            if (statement.isTypeOnly !== true && reference?.kind === kind.ExternalModuleReference && typeof reference.expression?.text === "string" && typeof name?.text === "string") {
+                found.push({ local: name.text, imported: "*", specifier: reference.expression.text, line: tree.getLineAndCharacterOfPosition(statement.getStart()).line + 1 });
+            }
+            return;
+        }
         if (statement.kind !== kind.ImportDeclaration)
             return;
         const specifier = statement.moduleSpecifier;
@@ -1644,13 +4477,63 @@ async function lakePackage(file, root) {
 }
 const leanParts = ["types", "def", "spec", "proof"];
 /**
- * As many Lean runs as the machine has cores for, and 4 GiB of memory each, at least one. The memory is the least of
- * the machine's and any limit the system sets this process, such as a container's.
+ * The Lean modules beside the TypeScript file `file`, whose text is `text`, by name: each of its `.types`, `.def`, `.spec`
+ * and `.proof` files there is, named as lsc names them (see `leanBase`).
  */
-function defaultJobs() {
-    const limit = process.constrainedMemory();
-    const memory = limit > 0 ? Math.min(totalmem(), limit) : totalmem();
-    return Math.max(1, Math.min(availableParallelism(), Math.floor(memory / 2 ** 32)));
+async function leanModules(file, text) {
+    const base = leanBase(file, text);
+    const modules = [];
+    for (const part of leanParts)
+        if (await readFile(leanFile(base, part)).then(() => true, () => false))
+            modules.push(leanModule(base, part));
+    return modules;
+}
+/**
+ * Each file's proof, built, or the line refusing it. Lean's audit reads a module's .olean as the last build left it,
+ * never its source, so each file's Lake package and modules are found once, each package's modules are built with one
+ * `lake build` of them all, and a file's proof is credited only when that build exited 0 and reported no declaration
+ * that uses sorry (Lake replays the warnings of modules it doesn't rebuild). The audit then reads exactly those modules,
+ * in that package, with that Lean. The files are taken not to change while the gate runs.
+ */
+async function buildProofs(files, texts, root, run, env, show) {
+    const proofs = new Map();
+    const packages = new Map();
+    for (const file of files) {
+        const pkg = await lakePackage(file, root);
+        if (pkg === undefined) {
+            proofs.set(file, { problem: `PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof` });
+            continue;
+        }
+        if (!packages.has(pkg)) {
+            const lean = await pinnedLeanEnvironment(pkg, env);
+            packages.set(pkg, "problem" in lean ? { problem: lean.problem } : { lean, files: [] });
+        }
+        const plan = packages.get(pkg);
+        if ("problem" in plan)
+            proofs.set(file, { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: ${plan.problem}` });
+        else
+            plan.files.push({ file, modules: await leanModules(file, texts.get(file) ?? "") });
+    }
+    for (const [pkg, plan] of packages) {
+        if ("problem" in plan)
+            continue;
+        const modules = [...new Set(plan.files.flatMap(entry => entry.modules))];
+        let why;
+        if (modules.length) {
+            const build = await run([plan.lean.lake, "build", ...modules.map(name => `+${name}`)], pkg, plan.lean.env);
+            const output = `${build.stdout}\n${build.stderr}`;
+            const error = output.split("\n").find(line => /^error\b/.test(line.trim()));
+            if (build.code !== 0)
+                why = `exited ${build.code ?? "without starting"}: ${error === undefined ? tail(build) : shown(error.trim())}`;
+            else if (/declaration uses .?sorry/.test(output))
+                why = "reports a declaration that uses sorry";
+        }
+        for (const { file, modules: built } of plan.files) {
+            proofs.set(file, why === undefined ? { pkg, lean: plan.lean, modules: built }
+                : { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: lake build of its Lake package's modules ${why}, and the audit would read the .olean files an earlier build left` });
+        }
+    }
+    return proofs;
 }
 /**
  * `work` on each of `items`, at most `jobs` at once (a whole number from 1; anything else is 1), with its results in the
@@ -1692,6 +4575,52 @@ function inTurn(work) {
     lscGenTurn = turn.catch(() => undefined);
     return turn;
 }
+/** What one function, refuted SPOT or file's audit is called in the ledger: a name holds no space, so the key reads back whole. */
+const proofKey = (name, file) => `${name} in ${file}`;
+/**
+ * The obligations of each file the account read whole (`extracted`), each named for the file as the account shows it:
+ * a `proof` of each function lsc extracts, a `refuted` of each refuted SPOT, by its function's name, and the file's own
+ * `audit`, Lean's audit of its modules read whole, which every file has, so no file it read goes unchecked. The lines
+ * of a file the account wasn't given come back to print.
+ */
+function lemmascriptObligations(ledger, lines, read) {
+    for (const file of read.files) {
+        const report = read.extracted.get(file);
+        if (report === undefined)
+            continue;
+        const source = read.show(file);
+        const asked = [
+            ...report.functions.map(name => ({ kind: "proof", key: proofKey(name, source) })),
+            ...[...new Set((read.refutes.get(file) ?? []).map(refute => refute.name))].map(name => ({ kind: "refuted", key: proofKey(name, source) })),
+            { kind: "audit", key: source },
+        ];
+        for (const { kind, key } of asked) {
+            const unknown = ledger.obligation(source, kind, key, source);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+    }
+}
+/**
+ * `file` named in the folder it really is in, spelled from `root`, when that folder is inside the project; else `file` as
+ * it is. lsc reads a file in its tsconfig.json's project only by the path that project lists it at, so a file named
+ * through a link to a folder inside the project is read as created, and the trust gate's account and mutate's check
+ * step are the same however its folder is named. The file's own name stays the one it was given, a link or not, so a
+ * file that isn't a test stays one; a folder whose real path is outside the project keeps its name, so no link leads the
+ * check out of the project.
+ */
+function inRealFolder(root, file) {
+    const real = (path) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return resolve(path);
+        }
+    };
+    const inside = relative(real(root), real(dirname(file)));
+    return leavesFolder(inside) ? file : join(root, inside, basename(file));
+}
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 async function lemmascriptTrust(options) {
     const run = options.run ?? spawnRun;
@@ -1707,9 +4636,9 @@ async function lemmascriptTrust(options) {
             return resolve(path);
         }
     };
-    // Each file by the one name it was given, which the tools run on and its scratch copy is written beside. Two names of one
-    // file (through a link, in another case, by an 8.3 name) are refused, never read as one: each name is a module of its
-    // own, which may be a test where the other isn't, or read its imports from elsewhere.
+    // Each file by the one name it was given. Two names of one file (through a link, in another case, by an 8.3 name) are
+    // refused, never read as one: each name is a module of its own, which may be a test where the other isn't, or read its
+    // imports from elsewhere.
     const named = new Map();
     const twice = [];
     for (const file of options.files.map(file => resolve(file))) {
@@ -1719,39 +4648,222 @@ async function lemmascriptTrust(options) {
         else if (first !== file)
             twice.push([first, file]);
     }
+    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in.
+    for (const [at, file] of named)
+        named.set(at, inRealFolder(root, file));
     const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
     /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
     const checked = (path) => named.get(identity(path));
     const lines = [];
-    let problems = 0;
-    const fail = (line) => { problems++; lines.push(line); };
+    const ledger = new TrustLedger();
+    for (const file of files)
+        ledger.source(show(file));
+    const fail = (line) => { lines.push(ledger.refusal(line)); };
     for (const [first, second] of twice)
         fail(`PROBLEM    ${show(first)} is named twice, as ${first} and ${second}: name each file once, since each name is read as a module of its own`);
     const env = { ...process.env, LSC_RUN_LOG: "false" };
     const extracted = new Map();
     const sources = new Map();
     const sites = [];
+    /** The imports that carry an imported function's assumption already, by file, line, extern and contract. */
+    const carried = new Set();
+    // The pinned lsc pdd-kit installed, run by this Node.js: never an lsc on PATH.
+    let lsc;
+    try {
+        lsc = lscPackage(lscPin.version, lscHome()).entry;
+    }
+    catch (error) {
+        fail(`PROBLEM    the pinned lsc can't run, so nothing lsc assumes can be read: ${error instanceof Error ? error.message : String(error)}`);
+    }
     const typescript = options.typescript ?? lscTypeScript();
     const resolutions = new Map();
     let missingTypeScript = false;
     const needTypeScript = (why) => {
         if (typescript === undefined && !missingTypeScript) {
             missingTypeScript = true;
-            fail(`PROBLEM    TypeScript's compiler, which lsc carries, isn't on PATH, so ${why} can't be read`);
+            fail(`PROBLEM    TypeScript's compiler, which the pinned lsc carries, can't be loaded, so ${why} can't be read`);
         }
         return typescript;
+    };
+    /**
+     * The TypeScript program lsc reads `file` in, as its SourceProjects loads one: the project of the nearest tsconfig.json,
+     * shared by the files it holds; a project of its own for a file that config doesn't hold (its files and that file); and
+     * for a file with no tsconfig.json, a project of its own with lsc's default options. Only the shared projects are kept
+     * for other files, so no file's globals or augmentations reach another's.
+     */
+    const configured = new Map();
+    /** Each folder's nearest tsconfig.json, and each one's files and options as TypeScript parses it, read once a run. */
+    const nearestConfig = new Map();
+    const parsedConfigs = new Map();
+    const projectConfig = (ts, file) => {
+        const folder = dirname(file);
+        if (!nearestConfig.has(folder))
+            nearestConfig.set(folder, ts.findConfigFile(folder, path => ts.sys.fileExists(path)));
+        const config = nearestConfig.get(folder);
+        if (config === undefined)
+            return undefined;
+        let parsed = parsedConfigs.get(config);
+        if (parsed === undefined) {
+            const read = ts.parseJsonConfigFileContent(ts.readConfigFile(config, path => ts.sys.readFile(path)).config, ts.sys, dirname(config));
+            const fileNames = read.fileNames ?? [];
+            parsed = { fileNames, held: new Set(fileNames.map(name => resolve(name))), options: read.options };
+            parsedConfigs.set(config, parsed);
+        }
+        return { config, ...parsed };
+    };
+    /**
+     * The project lsc reads `file` in when it shares one: the nearest tsconfig.json, when that config holds the file. A
+     * file it doesn't hold, or with no tsconfig.json, gets a project of its own from lsc, with its own ambient
+     * declarations and augmentations, so it shares none (undefined). Two files in one shared project see the same
+     * declarations; what an extern's contract names is read apart, since lsc resolves it in the caller's own Lean.
+     */
+    const sharedProject = (ts, file) => {
+        const project = projectConfig(ts, file);
+        return project?.held.has(resolve(file)) ? resolve(project.config) : undefined;
+    };
+    const programFor = (ts, file) => {
+        const project = projectConfig(ts, file);
+        if (project === undefined)
+            return ts.createProgram({ rootNames: [file], options: { strict: true, target: ts.ScriptTarget.ESNext, lib: ["lib.esnext.d.ts"] } });
+        if (!project.held.has(resolve(file)))
+            return ts.createProgram({ rootNames: [...project.fileNames, file], options: project.options });
+        let program = configured.get(project.config);
+        if (program === undefined) {
+            program = ts.createProgram({ rootNames: project.fileNames, options: project.options });
+            configured.set(project.config, program);
+        }
+        return program;
+    };
+    /**
+     * The declarations lsc's Lean for `file` may take each extern from, keyed by the extern's name, as lsc's extract finds
+     * them: a call whose callee (a name, or `a.b`) TypeScript resolves, through any import, re-export or
+     * `import x = require(…)`, to a function declared in another file (not a declaration file) is an extern named by the
+     * callee's text, and the calls in that function's body are read the same way from its file, however deep. lsc keeps
+     * the first declaration it meets for a name, so a name two declarations reach can't be tied to one. Every call in
+     * `file` is read, not only those in its functions' bodies, so a name is refused rather than tied wrong. Each entry
+     * holds the declaration's file, its place there and its name, whether it is a function of that file's top level (the only kind lsc proves
+     * under its name: a method of the same name is another declaration), the file of the call that reached it, and the
+     * line of the import the call's first name is bound by there, when it is bound by one.
+     */
+    const externDeclarations = new Map();
+    const declarationsOf = (ts, file) => {
+        let found = externDeclarations.get(file);
+        if (found !== undefined)
+            return found;
+        found = new Map();
+        externDeclarations.set(file, found);
+        const program = programFor(ts, file);
+        const checker = program.getTypeChecker();
+        const kind = ts.SyntaxKind;
+        const read = new Set();
+        const calls = (node, site) => {
+            if (node.kind === kind.CallExpression) {
+                const callee = node.expression;
+                if (callee.kind === kind.Identifier || callee.kind === kind.PropertyAccessExpression)
+                    register(callee, site);
+            }
+            ts.forEachChild(node, child => calls(child, site));
+        };
+        const register = (callee, site) => {
+            const at = callee.kind === kind.PropertyAccessExpression ? callee.name : callee;
+            // The binding the call's first name resolves to at the call: an import there (a named or default import, a
+            // namespace import, `import x = require(…)`), whose line carries the assumption's TRUSTED comment.
+            let head = callee;
+            while (head.kind === kind.PropertyAccessExpression)
+                head = head.expression;
+            const bound = head.kind === kind.Identifier ? checker.getSymbolAtLocation(head) : undefined;
+            const binding = bound !== undefined && (bound.flags & ts.SymbolFlags.Alias) !== 0 ? bound.declarations?.[0] : undefined;
+            let statement = binding;
+            while (statement !== undefined && statement.kind !== kind.ImportDeclaration && statement.kind !== kind.ImportEqualsDeclaration)
+                statement = statement.parent;
+            const importLine = statement !== undefined && resolve(binding.getSourceFile().fileName) === site
+                ? binding.getSourceFile().getLineAndCharacterOfPosition(statement.getStart()).line + 1 : undefined;
+            let symbol = checker.getSymbolAtLocation(at);
+            if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0)
+                symbol = checker.getAliasedSymbol(symbol);
+            const declarations = symbol?.declarations ?? [];
+            if (declarations.length === 0 || declarations.some(declaration => resolve(declaration.getSourceFile().fileName) === site))
+                return;
+            const external = declarations[0];
+            const from = resolve(external.getSourceFile().fileName);
+            if (from.endsWith(".d.ts"))
+                return;
+            const text = (node) => String(node.getText());
+            const qualified = callee.kind === kind.PropertyAccessExpression ? `${text(callee.expression)}.${callee.name.text}` : text(callee);
+            const named = external.name;
+            const holder = (external.kind === kind.VariableDeclaration ? external.parent.parent.parent : external.parent);
+            const topLevel = (external.kind === kind.FunctionDeclaration || external.kind === kind.VariableDeclaration) && holder?.kind === kind.SourceFile;
+            const entries = found.get(qualified) ?? [];
+            // The declaration is the one at its place in its file: two of one name in a file (methods of two classes) are two.
+            const place = external.getStart();
+            if (!entries.some(entry => entry.file === from && entry.at === place && entry.site === site && entry.importLine === importLine))
+                entries.push({ file: from, at: place, name: named?.text ?? "", topLevel, site, ...importLine === undefined ? {} : { importLine } });
+            found.set(qualified, entries);
+            if (read.has(external))
+                return;
+            read.add(external);
+            const body = (external.body ?? external.initializer?.body);
+            if (body !== undefined)
+                calls(body, from);
+        };
+        const own = program.getSourceFile(file);
+        if (own !== undefined)
+            calls(own, resolve(file));
+        return found;
+    };
+    /**
+     * Where the extern named `qualified` in `file`'s Lean comes from (`declarationsOf`): the one declaration every call
+     * of that name reaches, or undefined when none does or two do. Its anchor, where a TRUSTED comment may carry the
+     * assumption, is the import the call's first name is bound by at a call that reaches it, in `file` itself or in another
+     * file this gate checks, never in a file it doesn't, whose comments it doesn't read. It has none when any call of the
+     * name is bound by something else there (a parameter, a local), which no import's comment speaks for.
+     */
+    const provenanceOf = (ts, file, qualified) => {
+        const entries = declarationsOf(ts, file).get(qualified) ?? [];
+        if (entries.length === 0 || !entries.every(entry => entry.file === entries[0].file && entry.at === entries[0].at))
+            return undefined;
+        const own = resolve(file);
+        const ordered = [...entries].sort((a, b) => (a.site === own ? -1 : b.site === own ? 1 : 0));
+        const declaration = { from: entries[0].file, at: entries[0].at, name: entries[0].name, topLevel: entries[0].topLevel };
+        if (entries.some(entry => entry.importLine === undefined))
+            return { ...declaration, via: ordered[0].site };
+        for (const entry of ordered) {
+            const named = entry.site === own ? file : checked(entry.site) === entry.site ? entry.site : undefined;
+            const source = named === undefined ? undefined : sources.get(named);
+            if (source !== undefined && entry.importLine !== undefined)
+                return { ...declaration, via: named, anchor: { line: entry.importLine, source } };
+        }
+        return { ...declaration, via: ordered[0].site };
+    };
+    /**
+     * The declaration `name` names at `file`'s top level, through any import, as TypeScript resolves it there: where a
+     * contract on one of the file's top-level functions takes the name from. Undefined when the name names nothing there.
+     */
+    const topLevelDeclaration = (ts, file, name) => {
+        const program = programFor(ts, file);
+        const own = program.getSourceFile(file);
+        if (own === undefined)
+            return undefined;
+        const checker = program.getTypeChecker();
+        let symbol = checker.getSymbolsInScope(own, ts.SymbolFlags.Value | ts.SymbolFlags.Alias).find(candidate => candidate.name === name);
+        if (symbol !== undefined && (symbol.flags & ts.SymbolFlags.Alias) !== 0)
+            symbol = checker.getAliasedSymbol(symbol);
+        const declaration = symbol?.declarations?.[0];
+        return declaration === undefined ? undefined : { from: resolve(declaration.getSourceFile().fileName), at: declaration.getStart() };
     };
     for (const file of files) {
         const text = await readFile(file, "utf8").catch(() => undefined);
         if (text === undefined) {
-            fail(`PROBLEM    ${show(file)} can't be read`);
+            lines.push(ledger.incomplete(`PROBLEM    ${show(file)} can't be read`));
             continue;
         }
         sources.set(file, readSourceText(file, text, "typescript"));
-        const result = await run(["lsc", "extract", file], root, env);
+        if (lsc === undefined)
+            continue;
+        const result = await run([process.execPath, lsc, "extract", file], root, env);
         const report = result.code === 0 ? readExtract(result.stdout) : `it exited ${result.code ?? "without starting"}: ${(result.stderr || result.stdout).trim().split("\n").slice(-3).join(" ")}`;
         if (typeof report === "string") {
-            fail(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes can be read: ${report}`);
+            lines.push(ledger.incomplete(`PROBLEM    lsc extract ${show(file)} failed, so nothing it assumes or proves can be read: ${report}`));
             continue;
         }
         extracted.set(file, report);
@@ -1763,48 +4875,35 @@ async function lemmascriptTrust(options) {
         const report = extracted.get(file);
         if (source === undefined || report === undefined)
             continue;
-        // //@ skip: never, but on a refuted SPOT. lsc reads a directive on any line of a comment, a block comment's too, so every line is read.
-        for (const [index, raw] of source.lines.entries()) {
-            if (!directive("skip").test(raw))
-                continue;
-            const comment = { line: index + 1 };
-            const at = codeAfter(source, comment.line + 1);
-            const top = at === undefined ? undefined : blockTop(source, at);
-            // A refuted SPOT is a whole top-level function: its declaration starts the line, below a block of comments that holds the skip and its pdd_refute.
-            const name = at === undefined || top === undefined || comment.line < top || /^\s/.test(source.code[at - 1]) ? undefined : declaredFunction(source.code[at - 1]);
-            const refuted = isTestFile(file) && name !== undefined && source.comments.some(other => other.line >= top && other.line < at && /^\/\/\s*pdd_refute:\s*\S/.test(other.text.trim()));
-            if (!refuted) {
-                fail(`SKIP       ${show(file)}:${comment.line}  //@ skip leaves ${name === undefined ? "a statement" : `${name}`} out of what lsc verifies, whatever comment it has: verify it instead (only a refuted SPOT, a whole function of a *.test.ts marked // pdd_refute: <name>, may carry it)`);
-                continue;
-            }
-            refutes.set(file, [...refutes.get(file) ?? [], { name, at: at, skip: comment.line }]);
-        }
+        // //@ skip: never, but on a refuted SPOT.
+        const skipped = skipsOf(file, source);
+        for (const other of skipped.others)
+            fail(`SKIP       ${show(file)}:${other.line}  //@ skip leaves ${other.name ?? "a statement"} out of what lsc verifies, whatever comment it has: verify it instead (only a refuted SPOT, a whole function of a *.test.ts marked // pdd_refute: <name>, may carry it)`);
+        if (skipped.refutes.length)
+            refutes.set(file, skipped.refutes);
         // //@ verify: lsc then extracts only the functions that carry it, so the rest would pass unproved.
         if (source.lines.some(line => directive("verify").test(line))) {
             // The copy goes beside the file, where lsc reads the file's imports and settings from, under a name no one can know
-            // before. Opening it with "wx" is what makes it the check's own: from then on it is removed, however the write or
-            // lsc goes; a refused open leaves whatever was there. The name doesn't hold the file's, so a file whose name is near
-            // the system's limit still has room for its copy.
+            // before. writeNewFile makes it a new file, never written through what has its name, so once it is written it is
+            // the check's own, and removed however lsc goes; a refused write leaves whatever was there. The name doesn't hold
+            // the file's, so a file whose name is near the system's limit still has room for its copy.
             const copy = join(dirname(file), `.pdd-kit-noverify-${randomBytes(8).toString("hex")}.ts`);
-            const owned = await open(copy, "wx");
-            try {
+            const unwritten = await writeNewFile(copy, source.lines.map((line, index) => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify") + source.ends[index]).join("")).then(() => undefined, (error) => error.message);
+            if (unwritten !== undefined)
+                fail(`PROBLEM    ${show(file)} has //@ verify, and its copy without it can't be written beside it (${unwritten}), so what it leaves out can't be read`);
+            else
                 try {
-                    await owned.writeFile(source.lines.map(line => line.replace(/^([ \t]*)\/\/@ verify\b/, "$1//  verify")).join("\n"));
+                    const all = await run([process.execPath, lsc, "extract", copy], root, env);
+                    const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
+                    if (typeof every === "string")
+                        fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
+                    else
+                        for (const left of every.functions.filter(name => !report.functions.includes(name)))
+                            fail(`VERIFY     ${show(file)}: //@ verify leaves ${left} out of what lsc verifies: verify every function, or move it out of the file`);
                 }
                 finally {
-                    await owned.close();
+                    await rm(copy, { force: true });
                 }
-                const all = await run(["lsc", "extract", copy], root, env);
-                const every = all.code === 0 ? readExtract(all.stdout) : "it failed";
-                if (typeof every === "string")
-                    fail(`PROBLEM    ${show(file)} has //@ verify, and lsc extract without it ${every}, so what it leaves out can't be read`);
-                else
-                    for (const left of every.functions.filter(name => !report.functions.includes(name)))
-                        fail(`VERIFY     ${show(file)}: //@ verify leaves ${left} out of what lsc verifies: verify every function, or move it out of the file`);
-            }
-            finally {
-                await rm(copy, { force: true });
-            }
         }
         // Each extern lsc assumes: an //@ extern site with its TRUSTED comment, or a function a checked file proves.
         const placed = externSites(source);
@@ -1821,28 +4920,98 @@ async function lemmascriptTrust(options) {
             const ts = needTypeScript(`the import ${extern.qualified} comes from`);
             if (ts === undefined)
                 continue;
-            const head = extern.qualified.split(".")[0];
-            const binding = importBindings(ts, file, source.lines.join("\n")).find(entry => entry.local === head);
-            const from = binding === undefined ? undefined : resolveWith(ts, resolutions, binding.specifier, file);
-            const name = binding?.imported === "*" ? extern.qualified.split(".").slice(1).join(".") : binding?.imported;
+            const bound = provenanceOf(ts, file, extern.qualified);
+            const binding = bound?.anchor;
+            const from = bound?.from;
+            const through = bound === undefined || bound.via === file || bound.via === resolve(file) ? "" : ` through ${show(bound.via)}`;
+            const name = bound?.name;
             const checkedAs = from === undefined ? undefined : checked(from);
             // The import is proved by the file this gate checked only under the very name it imports: each name of one source
             // reads its own imports from where that name puts it, so another name of it is another module of that source.
             const input = checkedAs !== undefined && checkedAs === from ? checkedAs : undefined;
-            const proved = input !== undefined && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
+            // Proved only by the function of that name at the checked file's top level, the one lsc extracts under the name, and
+            // only when lsc reads that file in the one project it reads this one in.
+            const shared = sharedProject(ts, file);
+            const sameContext = input === undefined || (shared !== undefined && shared === sharedProject(ts, input));
+            const checkedHere = input !== undefined && sameContext && bound?.topLevel === true && name !== undefined && name !== "default" && extracted.get(input)?.functions.includes(name) === true;
+            // lsc resolves the contract's names in this file's Lean, against its own functions, types and imports, so the
+            // contract says here what was proved there only when each name beyond the function's parameters is resolved alike
+            // in both: `undefined`, which lsc reads before any binding (tools/src/resolve.ts, resolveExpr), or a function this
+            // file's Lean takes as an extern from the very declaration the name names in the checked file, which this gate
+            // proves or carries as an extern of this file in its own right. A call `x.m(…)` is an extern of either file's Lean
+            // when that file has one of the name `x.m`, so it is alike when neither has, or both take it from one declaration.
+            // A parameter is the clause's own only under the name both files bind at its place: lsc reports the call's labels
+            // here, which an overload can give otherwise than the definition the clause was written over.
+            const exporter = checkedHere ? extracted.get(input) : undefined;
+            const binders = exporter?.signatures.get(name)?.positions?.map(position => position.kind === "simple" || position.kind === "rest" ? position.binds[0] : undefined) ?? [];
+            const params = (extern.signature.params ?? []).map(param => param.name).filter((param, index) => binders[index] === param);
+            const read = checkedHere ? [...extern.requires, ...extern.ensures].map(clause => clauseNames(clause, params)) : [];
+            const same = (one, other) => one !== undefined && other !== undefined && one.from === other.from && one.at === other.at;
+            // A name an //@ extern of either file declares is that extern there, with the contract that file gives it, which
+            // lsc takes before any import of the name.
+            const placedThere = checkedHere ? externSites(sources.get(input)) : [];
+            const declaredHere = (named) => placed.some(site => site.name === named) || placedThere.some(site => site.name === named);
+            const alike = (named) => {
+                if (named === "undefined")
+                    return true;
+                if (declaredHere(named))
+                    return false;
+                if (!report.externs.some(other => other.qualified === named) || report.functions.includes(named))
+                    return false;
+                // The extern here is the checked file's declaration, and so is what the name means at this file's own top level,
+                // so no declaration of this file's own stands in for it.
+                const there = topLevelDeclaration(ts, input, named);
+                return same(provenanceOf(ts, file, named), there) && same(topLevelDeclaration(ts, file, named), there);
+            };
+            // A call x.m(…) is the extern x.m in a file whose Lean has one, else a call of x's member: alike when both files
+            // take the extern from one declaration, or neither has it and x is the clause's own or alike.
+            const callAlike = (call) => {
+                if (declaredHere(call.name))
+                    return false;
+                const here = report.externs.some(other => other.qualified === call.name);
+                const there = exporter.externs.some(other => other.qualified === call.name);
+                if (!here && !there)
+                    return call.receiver === undefined || alike(call.receiver);
+                return here && there && same(provenanceOf(ts, file, call.name), provenanceOf(ts, input, call.name));
+            };
+            const foreign = read.some(names => names === undefined) ? "holds text lsc's spec language doesn't" : [
+                ...[...new Set(read.flatMap(found => found?.names ?? []))].filter(named => !alike(named)),
+                ...[...read.flatMap(found => found?.calls ?? []).reduce((kept, call) => kept.set(call.name, kept.get(call.name)?.receiver === undefined ? call : kept.get(call.name)), new Map()).values()].filter(call => !callAlike(call)).map(call => call.name),
+            ].map(named => `\`${named}\``).concat([...new Set(read.flatMap(found => found?.types ?? []))].map(type => `the type \`${type}\``)).join(", ");
+            const proved = checkedHere && foreign === "";
             const which = checkedAs !== undefined && input === undefined
                 ? `which this gate checks only as ${show(checkedAs)}, another name of that source, which reads its own imports from where that name puts it`
-                : "which no file this gate checks proves";
+                : !sameContext ? `which this gate checks in ${show(input)}, but lsc reads the two in no one project (one tsconfig.json that holds both), so its contract may name other declarations here`
+                    : checkedHere && foreign.startsWith("holds") ? `which this gate checks in ${show(input)}, but its contract ${foreign}, so what it names here can't be read`
+                        : checkedHere ? `which this gate checks in ${show(input)}, but its contract names ${foreign}, which lsc resolves in this file's Lean against this file's own functions, types and imports, and this file doesn't import it from where ${show(input)} takes it, so the contract may say something else here than what was proved there`
+                            : "which no file this gate checks proves";
             // The importing file's Lean takes the function as an opaque over its TypeScript types, and its contract as an axiom
             // over every value of them: a binder the definition gives another type, as a //@ type line does (nat for a
             // number), makes that axiom say what the proof never covered, which can prove anything (upstream LemmaScript#469).
-            const mismatch = proved ? typedImport(extern, extracted.get(input), report, name) : { typed: false, differs: [] };
-            if (mismatch.differs.length)
-                fail(`IMPORT     ${show(file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
+            const mismatch = checkedHere ? typedImport(extern, extracted.get(input), report, name) : { typed: false, differs: [] };
+            // The axiom is the contract lsc writes here, which must be the one the checked file proves: an import lsc reads
+            // elsewhere than the gate does gives another.
+            const own = checkedHere ? extracted.get(input).contracts.get(name) : undefined;
+            const sameContract = own === undefined || (JSON.stringify(own.requires) === JSON.stringify(extern.requires) && JSON.stringify(own.ensures) === JSON.stringify(extern.ensures));
+            const clauses = (contract) => [...contract.requires.map(clause => `requires ${clause}`), ...contract.ensures.map(clause => `ensures ${clause}`)].join("; ") || "no contract";
+            if (!sameContract)
+                fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}${through}, but lsc's axiom ${extern.flat}_spec here states ${clauses(extern)}, and ${show(input)} proves ${clauses(own)}: lsc read the function from another import than the gate did, so the proof there doesn't cover the axiom here. Import the function under one name from one module everywhere the file reaches`);
+            else if (mismatch.differs.length)
+                fail(`IMPORT     ${show(bound?.via ?? file)}${binding === undefined ? "" : `:${binding.line}`}  imports ${extern.qualified} from ${show(input)}${through}, ${mismatch.differs.join(", ")}: lsc's opaque ${extern.flat} here takes the types the call declares, and its axiom ${extern.flat}_spec holds for every value of them, so unless lsc shows they are the definition's, it can prove what the proof there never covered. ${mismatch.typed ? "Drop the //@ type line and state the bound as a //@ requires, or don't import the function" : "Declare the function's parameters and result alike in both files, with no destructured parameter and no alias lsc types otherwise, or don't import the function"}`);
             else if (proved)
-                lines.push(`proved     ${extern.qualified}  imported from ${show(input)}, which this gate checks too`);
-            else
-                sites.push({ label: `imported ${extern.qualified}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...binding === undefined ? {} : { source }, anchors: binding === undefined ? [] : [binding.line] });
+                lines.push(`proved     ${extern.qualified}  imported from ${show(input)}${through}, which this gate checks too`);
+            else {
+                // One import carries one assumption: a core's import of an unproved function, which its test's Lean declares too,
+                // is counted once for both files, so its one TRUSTED comment carries it.
+                // Counted once only for the same import line, extern, declaration and contract: two imports on one line, or two
+                // externs whose Lean names flatten alike (a_b and a.b), are two assumptions, each needing its own comment.
+                const carriedAt = bound?.anchor === undefined ? undefined : JSON.stringify([bound.via, bound.anchor.line, extern.qualified, bound.from, bound.at, extern.requires, extern.ensures]);
+                if (carriedAt !== undefined && carried.has(carriedAt))
+                    continue;
+                if (carriedAt !== undefined)
+                    carried.add(carriedAt);
+                sites.push({ label: `imported ${extern.qualified}${through}, ${which} (lsc's opaque ${extern.flat}, assumed deterministic and pure, ${contract})`, ...bound?.anchor === undefined ? {} : { source: bound.anchor.source }, anchors: binding === undefined ? [] : [binding.line] });
+            }
         }
     }
     // A refuted SPOT is never code anything outside the tests uses: no other file may import its test file at all, as
@@ -1850,7 +5019,7 @@ async function lemmascriptTrust(options) {
     if (refutes.size) {
         const ts = needTypeScript("which files import a refuted SPOT");
         if (ts !== undefined) {
-            const git = programOnPath("git");
+            const git = resolveProgram("git");
             const listed = git === undefined ? { code: null, stdout: "", stderr: "no git in an absolute folder of PATH" } : await run([git, "ls-files", "-z", "--", "*.ts", "*.tsx", "*.mts", "*.cts", "*.js", "*.jsx", "*.mjs", "*.cjs"], root);
             if (listed.code !== 0)
                 fail(`PROBLEM    git ls-files failed, so which files import a refuted SPOT can't be read: ${listed.stderr.trim().slice(0, 200)}`);
@@ -1867,91 +5036,236 @@ async function lemmascriptTrust(options) {
             }
         }
     }
+    lemmascriptObligations(ledger, lines, { files, extracted, refutes, show });
     const trust = matchTrusted(sites, [...sources.values()], () => true, root);
-    lines.push(...trust.lines);
-    problems += trust.problems;
-    // Lean's own account of each file's built modules, one file at a time in each Lean run: a SPOT file's types declare
-    // the opaque functions its code file defines, so the two can't load into one environment. The files' runs go side by
-    // side, at most `jobs` at once, and their lines come out in the files' order.
-    const accounts = await eachAtMost(files, options.jobs ?? defaultJobs(), async (file) => {
-        const account = { lines: [], problems: 0 };
-        const failed = (line) => { account.problems++; account.lines.push(line); };
+    for (const line of trust.lines)
+        lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
+    // Lean's own account of each file's modules, built first, one file at a time in each Lean run: a SPOT file's types
+    // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
+    // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
+    // in the files' order.
+    const proofs = await buildProofs(files.filter(file => extracted.has(file)), new Map([...sources].map(([file, source]) => [file, writtenText(source)])), root, run, env, show);
+    const accounts = await eachAtMost(files, options.jobs ?? 1, async (file) => {
+        const account = { lines: [] };
+        const failed = (line) => { account.lines.push(ledger.refusal(line)); };
         const report = extracted.get(file);
-        if (report === undefined)
+        const proof = proofs.get(file);
+        if (report === undefined || proof === undefined)
             return account;
-        const pkg = await lakePackage(file, root);
-        if (pkg === undefined) {
-            failed(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so Lean's audit can't read its proof`);
-            return account;
-        }
-        const base = file.replace(/\.[cm]?ts$/, "");
-        const modules = [];
-        for (const part of leanParts)
-            if (await readFile(`${base}.${part}.lean`).then(() => true, () => false))
-                modules.push(`«${basename(base)}.${part}»`);
-        const lean = await pinnedLeanEnvironment(pkg, env);
-        if ("problem" in lean) {
-            failed(`PROBLEM    Lean's audit of ${show(file)} didn't run: ${lean.problem}`);
+        if ("problem" in proof) {
+            failed(proof.problem);
             return account;
         }
+        const { pkg, lean, modules } = proof;
         const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
         const parsed = parseLeanAudit(audit.stdout, modules);
         if (audit.code !== 0)
             failed(`PROBLEM    Lean's audit of ${show(file)} exited ${audit.code ?? "without starting"}: ${(audit.stderr || "").trim().split("\n").slice(-3).join(" ")}`);
         for (const problem of parsed.problems)
             failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
+        if (audit.code === 0 && !parsed.problems.length)
+            ledger.evidence("audit", show(file), `Lean's audit of ${modules.length} module(s)`);
         const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
         /** The axioms lsc writes for the externs it assumes, as `<module>\0<name>`. */
-        const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `«${basename(base)}.types»\0${extern.flat}_spec`));
+        const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `${leanModule(leanBase(file, writtenText(sources.get(file))), "types")}\0${extern.flat}_spec`));
         for (const name of report.functions) {
             const theorem = byName.get(`${name}.spec`);
             const triple = byName.get(`${name}.spec_triple`);
-            if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name)
+            if (theorem?.kind === "theorem" && triple?.kind === "def" && parsed.states.get(theorem.name) === triple.name) {
+                ledger.evidence("proof", proofKey(name, show(file)), theorem.module);
                 account.lines.push(`proved     ${name}  ${show(file)}  ${theorem.module} proves ${name}.spec, the generated ${name}.spec_triple`);
+            }
             else
-                failed(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
+                account.lines.push(`NO PROOF   ${name}  ${show(file)}  no theorem ${name}.spec states the generated ${name}.spec_triple: write prove_correct ${name} in its .proof.lean`);
         }
-        const names = new Set([...generated].map(entry => entry.split("\0")[1]));
-        const allowed = (axiom) => standardAxioms.includes(axiom) || names.has(axiom);
+        const externAxioms = [...new Set([...generated].map(entry => entry.split("\0")[1]))];
         for (const constant of parsed.constants) {
-            const why = escapes(constant, allowed, generated);
-            if (why.length)
-                failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${why.join("; ")}`);
+            const externAxiom = generated.has(`${constant.module}\0${constant.name}`);
+            if (!passesGate(constant.axioms, externAxioms, constant.kind, externAxiom, constant.extern, constant.implemented_by !== null)) {
+                failed(`LEAN       ${constant.module} ${constant.kind} ${constant.user_name}: ${escapes(constant, externAxioms, externAxiom).join("; ")}`);
+            }
         }
         const refuted = refutes.get(file);
-        if (refuted !== undefined)
-            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, run, env, show, typescript }))
+        if (refuted !== undefined) {
+            for (const result of await refuteCheck({ file, source: sources.get(file), refutes: refuted, root, pkg, lean, lsc: lsc, run, env, show, typescript, ledger, lines: account.lines })) {
                 if (result.ok)
+                    ledger.evidence("refuted", proofKey(result.name, show(file)), "Lean doesn't prove it with its //@ skip off");
+                // Lean proving a refuted SPOT is its obligation left without evidence, which the verdict counts.
+                if (result.ok || result.verified)
                     account.lines.push(result.line);
                 else
                     failed(result.line);
+            }
+        }
         return account;
     });
-    for (const account of accounts) {
+    for (const account of accounts)
         lines.push(...account.lines);
-        problems += account.problems;
-    }
-    lines.push(verdict(problems));
-    return { text: lines.join("\n"), ok: problems === 0 };
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { text: lines.join("\n"), ok: verdict.justified };
 }
-/** What makes one audited constant fail the gate, whatever comment the source has. */
-function escapes(constant, allowed, generated) {
+/** Why one audited constant fails the gate, whatever comment the source has: `externAxioms` are the axioms lsc wrote for externs, and `externAxiom` whether the constant is one. */
+function escapes(constant, externAxioms, externAxiom) {
     const why = [];
     if (constant.axioms.includes("sorryAx"))
         why.push("it depends on sorryAx, a proof left open");
-    const native = constant.axioms.filter(axiom => nativeAxioms.includes(axiom) || axiom.includes("native_decide"));
+    const native = constant.axioms.filter(isNativeAxiom);
     if (native.length)
         why.push(`native_decide trusts the compiler: ${native.join(", ")}`);
-    const other = constant.axioms.filter(axiom => axiom !== "sorryAx" && !native.includes(axiom) && !allowed(axiom));
+    const other = constant.axioms.filter(axiom => axiom !== "sorryAx" && !isNativeAxiom(axiom) && !isAllowedAxiom(axiom, externAxioms));
     if (other.length)
         why.push(`it depends on an axiom lsc didn't write for an extern: ${other.join(", ")}`);
-    if (constant.kind === "axiom" && !generated.has(`${constant.module}\0${constant.name}`))
+    if (constant.kind === "axiom" && !externAxiom)
         why.push("an axiom lsc didn't write for an extern");
     if (constant.extern)
         why.push("@[extern]: compiled code runs foreign code in its place");
     if (constant.implemented_by !== null)
         why.push(`@[implemented_by ${constant.implemented_by}]`);
     return why;
+}
+/**
+ * Each `//@ skip` of the TypeScript file `file`: the refuted SPOTs, and the line of every other skip with the function
+ * it is on, if any. lsc reads a directive on any line of a comment, a block comment's too, so every line is read. A
+ * refuted SPOT is a whole top-level function of a test file: its declaration starts the line, below a block of comments
+ * that holds the skip and its `// pdd_refute:`.
+ */
+function skipsOf(file, source) {
+    const refutes = [];
+    const others = [];
+    for (const [index, raw] of source.lines.entries()) {
+        if (!directive("skip").test(raw))
+            continue;
+        const line = index + 1;
+        const at = codeAfter(source, line + 1);
+        const top = at === undefined ? undefined : blockTop(source, at);
+        const name = at === undefined || top === undefined || line < top || /^\s/.test(source.code[at - 1]) ? undefined : declaredFunction(source.code[at - 1]);
+        const refuted = isTestFile(file) && name !== undefined && source.comments.some(other => other.line >= top && other.line < at && /^\/\/\s*pdd_refute:\s*\S/.test(other.text.trim()));
+        if (refuted)
+            refutes.push({ name, at: at, skip: line });
+        else
+            others.push({ line, name });
+    }
+    return { refutes, others };
+}
+/** Where `path` really is, as the system stores it: the folder a process started there runs in. `path` where that can't be read. */
+const realPathOr = (path) => {
+    try {
+        return realPathAsStored(path);
+    }
+    catch {
+        return path;
+    }
+};
+/**
+ * The obligations of the refuted-SPOT check of `files` (refuteSpots): a `refuted` of each refuted SPOT of each test file
+ * it read whole (`refutes`), keyed as the trust account keys it. A file that isn't a test, where no refuted SPOT can be,
+ * and a test file with none hold nothing to check; a test file it couldn't read is the check's incomplete source. The
+ * lines of a file the check wasn't given come back to print.
+ */
+function refutedObligations(ledger, lines, read) {
+    for (const file of read.files) {
+        if (isTestFile(file) && !read.refutes.has(file))
+            continue;
+        const source = read.show(file);
+        const names = new Set((read.refutes.get(file) ?? []).map(refute => refute.name));
+        for (const name of names) {
+            const unknown = ledger.obligation(source, "refuted", proofKey(name, source), source);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+        if (!names.size) {
+            const unknown = ledger.nothingToCheck(source);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+    }
+}
+/**
+ * The refuted SPOTs of the test files among `files`, each checked as the trust account checks it (refuteCheck), in the
+ * Lake package and pinned Lean the account finds for its file: the lines, and what they came to: verified when Lean
+ * proves one (the contract allows the answer that SPOT rules out), else refuted when the check's ledger is justified,
+ * every refuted SPOT refuted by Lean's own output and every file accounted for (refutedObligations), else unattributed.
+ * A `//@ skip` on anything else is the account's to refuse, not this check's. `run` runs Lean and lsc; a file with no
+ * refuted SPOT runs nothing.
+ */
+async function refuteSpots(options) {
+    const run = options.run ?? spawnRun;
+    const root = resolve(options.root);
+    const env = options.env ?? process.env;
+    const show = (path) => shownPath(root, path);
+    const lines = [];
+    const ledger = new TrustLedger();
+    let verified = false;
+    const problem = (line) => { lines.push(ledger.refusal(line)); };
+    // Each file named in the folder it really is in, as lsc reads it (inRealFolder).
+    const files = [...new Set(options.files.map(file => inRealFolder(root, resolve(root, file))))];
+    for (const file of files)
+        ledger.source(show(file));
+    // The pinned lsc pdd-kit installed, run by this Node.js, as the trust gate runs it: never an lsc on PATH. It and the
+    // TypeScript compiler it carries come from the tools home the check's own shell uses: `env`'s PDD_KIT_TOOLS_HOME, or
+    // else its home's as it is (as Node's homedir() reads HOME, or USERPROFILE on Windows), a relative one resolved from
+    // the folder the shell's processes really run in, the project copy's real path, as lscHomeSource resolves it there.
+    // Looked for only once a refuted SPOT needs it.
+    const home = env.PDD_KIT_TOOLS_HOME?.trim() || join((process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir(), ".pdd-kit", "tools");
+    const tools = { ...env, PDD_KIT_TOOLS_HOME: resolve(realPathOr(root), home) };
+    let lsc;
+    const pinnedLsc = () => {
+        try {
+            lsc ??= lscPackage(lscPin.version, lscHome(tools)).entry;
+        }
+        catch (error) {
+            lsc = error instanceof Error ? error : new Error(String(error));
+        }
+        return lsc;
+    };
+    // Each test file, read whole: a file that isn't a test holds no refuted SPOT.
+    const read = new Map();
+    for (const file of files.filter(isTestFile)) {
+        const text = await readFile(file, "utf8").catch(() => undefined);
+        if (text === undefined) {
+            lines.push(ledger.incomplete(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`));
+            continue;
+        }
+        const source = readSourceText(file, text, "typescript");
+        read.set(file, { source, refutes: skipsOf(file, source).refutes });
+    }
+    refutedObligations(ledger, lines, { files, refutes: new Map([...read].map(([file, entry]) => [file, entry.refutes])), show });
+    for (const [file, { source, refutes }] of read) {
+        if (!refutes.length)
+            continue;
+        const pkg = await lakePackage(file, root);
+        if (pkg === undefined) {
+            problem(`PROBLEM    ${show(file)} has no Lake package (no lakefile beside its package.json), so its refuted SPOTs can't be checked`);
+            continue;
+        }
+        const lean = await pinnedLeanEnvironment(pkg, env);
+        if ("problem" in lean) {
+            problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${lean.problem}`);
+            continue;
+        }
+        const entry = pinnedLsc();
+        if (entry instanceof Error) {
+            problem(`PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: the pinned lsc can't run: ${entry.message}`);
+            continue;
+        }
+        for (const result of await refuteCheck({ file, source, refutes, root, pkg, lean, lsc: entry, run, env, show, typescript: options.typescript ?? lscTypeScript(tools), ledger, lines })) {
+            if (result.ok)
+                ledger.evidence("refuted", proofKey(result.name, show(file)), "Lean doesn't prove it with its //@ skip off");
+            if (result.verified)
+                verified = true;
+            // Lean proving a refuted SPOT is its obligation left without evidence, which the verdict counts.
+            if (result.ok || result.verified)
+                lines.push(result.line);
+            else
+                problem(result.line);
+        }
+    }
+    // The ledger's lines say why it isn't justified; when it is, every refuted SPOT's own line has said so.
+    const verdict = ledger.verdict();
+    if (!verdict.justified)
+        lines.push(...verdict.lines);
+    return { lines, outcome: verified ? "verified" : verdict.justified ? "refuted" : "unattributed" };
 }
 /** `text` as one line of an account: its first line, without control characters, at most 300 characters. */
 const shown = (text) => text.split("\n")[0].replace(/[\x00-\x1f\x7f]/g, "").slice(0, 300);
@@ -1960,11 +5274,20 @@ const tail = (result) => shown((result.stderr || result.stdout).trim().split("\n
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /**
  * The messages about `path` in the output of `lake lean <path> -- --json`: one JSON object a line, beside lake's own log
- * lines, which are left out. `elsewhere` holds the errors Lean reports about any other file, each with its file's name,
- * which no account of `path` may pass over; other files' information and warnings are left out. `malformed` when a line
- * about `path` doesn't have the shape Lean gives a message, so what Lean said can't be read.
+ * lines, which are left out. Lake names the file by its real path, which differs from `path` when a link is on the way (as
+ * macOS's /var is to /private/var), so a message is about `path` when it names either. `elsewhere` holds the errors Lean
+ * reports about any other file, each with its file's name, which no account of `path` may pass over; other files'
+ * information and warnings are left out. `malformed` when a line about `path` doesn't have the shape Lean gives a
+ * message, so what Lean said can't be read.
  */
 function leanMessages(stdout, path) {
+    const names = new Set([path]);
+    try {
+        names.add(realPathAsStored(path));
+    }
+    catch {
+        // A file that is gone has no real path: only its own name names it.
+    }
     const messages = [];
     const elsewhere = [];
     let malformed = false;
@@ -1981,7 +5304,7 @@ function leanMessages(stdout, path) {
         const message = value;
         const shaped = typeof message?.severity === "string" && typeof message.pos?.line === "number" && typeof message.pos.column === "number" && typeof message.data === "string";
         const read = shaped ? { severity: message.severity, line: message.pos.line, column: message.pos.column, text: message.data } : undefined;
-        if (message?.fileName !== path) {
+        if (typeof message?.fileName !== "string" || !names.has(message.fileName)) {
             if (typeof message?.fileName === "string" && message.severity === "error")
                 elsewhere.push({ ...read ?? { severity: "error", line: 0, column: 0, text: "" }, file: message.fileName });
             continue;
@@ -2143,6 +5466,23 @@ function indented(script, column) {
 /** `line` with the Lean name `from`, and `Pure.from`, as `to`. */
 const renamed = (line, from, to) => line.replace(new RegExp(`(?<![\\w.'!?])${escaped(from)}(?![\\w'!?])`, "g"), to).replace(new RegExp(`(?<![\\w.'!?])Pure\\.${escaped(from)}(?![\\w'!?])`, "g"), `Pure.${to}`);
 /**
+ * One block of the refuted SPOTs' check: `head`, then `first` over the attempts, each through pdd_kit_attempt under the
+ * commands that scope it, as Lean's tactics `set_option … in` and `open … in`, and last `reach` failing with `marker`,
+ * all inside pdd_kit_unbounded (`attemptTactic`). Its lines, and the marker's line and column in them, from 1.
+ */
+function attemptsBlock(head, attempts, reach, marker) {
+    const lines = [head, "  pdd_kit_unbounded (first"];
+    for (const { scope, script } of attempts) {
+        const opening = [...scope.flatMap(command => indented(command, 6).map((line, index, all) => index === all.length - 1 ? `${line} in` : line)), "      pdd_kit_attempt ("];
+        lines.push(`    | ${opening[0].slice(6)}`, ...opening.slice(1), ...indented(script, 8), "      )");
+    }
+    const last = `        first | done | fail ${JSON.stringify(marker)}`;
+    lines.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
+    const at = { line: lines.length, column: last.indexOf("fail ") };
+    lines.push("      )", "  )");
+    return { lines, marker: at };
+}
+/**
  * The Lean the check defines before the refuted SPOTs. `pdd_kit_attempt t` runs `t` with error recovery and
  * `errToSorry` off, and holds only when `t` closes every goal with no error logged and no `sorry` in the proof. Otherwise
  * it puts the state and the messages back as they were and fails, so `first` tries the next attempt: some tactics
@@ -2151,7 +5491,10 @@ const renamed = (line, from, to) => line.replace(new RegExp(`(?<![\\w.'!?])${esc
  * does, and each attempt, and the last step, `pdd_kit_reach`, gets the declaration's whole heartbeat budget, so one
  * attempt's work doesn't use up the next one's. An attempt's budget is the one its options give: Lean's tactic
  * `set_option maxHeartbeats … in`, which an attempt carries from the proof it comes from, changes the option and not the
- * budget, so `pdd_kit_attempt` sets the budget from the option.
+ * budget, so `pdd_kit_attempt` sets the budget from the option. Lean counts every attempt's heartbeats against the
+ * declaration too, so once one has used up its budget, `first` itself would run out on its way to the next attempt, and
+ * the block would end in a timeout rather than at its marker: `pdd_kit_unbounded`, around the whole `first`, lifts the
+ * declaration's limit there, and only the attempts and the last step are held to a budget.
  */
 const attemptTactic = [
     "open Lean Elab Tactic in",
@@ -2173,7 +5516,11 @@ const attemptTactic = [
     "    Core.setMessageLog log",
     "    throwError \"pdd-kit: the attempt failed\"",
     "open Lean Elab Tactic in",
-    "elab \"pdd_kit_reach \" t:tactic : tactic => withCurrHeartbeats (evalTactic t)",
+    "elab \"pdd_kit_reach \" t:tactic : tactic => do",
+    "  let budget := Core.getMaxHeartbeats (← getOptions)",
+    "  withTheReader Core.Context (fun context => { context with maxHeartbeats := budget }) <| withCurrHeartbeats (evalTactic t)",
+    "open Lean Elab Tactic in",
+    "elab \"pdd_kit_unbounded \" t:tactic : tactic => withTheReader Core.Context (fun context => { context with maxHeartbeats := 0 }) (evalTactic t)",
 ];
 /** The comments of `text` as TypeScript's parser reads it, by their start and end offsets: the trivia before and after each token. */
 function commentRanges(ts, file, text) {
@@ -2198,9 +5545,9 @@ function commentRanges(ts, file, text) {
  * the copy's files written over the test file's own or, turned off, change what the test file states.
  */
 function refuteCopy(source, skips, typescript) {
-    const text = source.lines.join("\n");
+    const text = writtenText(source);
     const starts = [];
-    for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index].length + 1, index++)
+    for (let at = 0, index = 0; index < source.lines.length; at += source.lines[index].length + source.ends[index].length, index++)
         starts.push(at);
     let comments;
     /** Whether column `at` of line `index` starts the line's code and lies in a comment TypeScript reads. */
@@ -2231,9 +5578,9 @@ function refuteCopy(source, skips, typescript) {
                 return { problem: `line ${index + 1} holds \`//@ lean-module <name>\` other than as a comment line of its own, which lsc reads as the name of the files it writes, so a copy can't be generated without writing over the test file's own generated files or changing what it states` };
             copy = `${copy.slice(0, match.index)}//  lean-module${copy.slice(match.index + "//@ lean-module".length)}`;
         }
-        lines.push(copy);
+        lines.push(copy + source.ends[index]);
     }
-    return { text: lines.join("\n") };
+    return { text: lines.join("") };
 }
 /**
  * Whether each refuted SPOT of the test file `file` fails as it must, as the account's lines, each failing the account
@@ -2250,20 +5597,23 @@ function refuteCopy(source, skips, typescript) {
  * was reached: refuted. Anything else, and any failure on the way, is a problem. It removes only the files it made.
  */
 async function refuteCheck(options) {
-    const { file, source, root, pkg, lean, run, env, show } = options;
+    const { file, source, root, pkg, lean, lsc, run, env, show } = options;
     /** One block per refuted SPOT, however many //@ skip lines it carries. */
     const refutes = options.refutes.filter((refute, index) => options.refutes.findIndex(other => other.name === refute.name) === index);
     const whole = (why) => [{ ok: false, line: `PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${why}` }];
     const dir = dirname(file);
-    // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them:
-    // after its `//@ lean-module <name>` when it has one (lsc reads the first anywhere in the text), else after the file.
-    const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(source.lines.join("\n"))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
-    /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
-    const ownFile = (part) => join(dirname(file), `${own}.${part}.lean`);
-    const stem = `${basename(file.replace(/\.[cm]?ts$/, ""))}.pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
+    // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them.
+    const base = leanBase(file, writtenText(source));
+    const own = base.name;
+    const ownFile = (part) => leanFile(base, part);
+    // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
+    // for them. Each one the check writes is a new file, never written through what has its name (writeNewFile).
+    const stem = `pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
     const scratch = join(dir, stem);
     const paths = { ts: `${scratch}.ts`, types: `${scratch}.types.lean`, spec: `${scratch}.spec.lean`, def: `${scratch}.def.lean`, check: `${scratch}.check.lean` };
     const created = [];
+    /** Writes `text` as the new scratch file `path`, or says why it can't. */
+    const placed = (path, text) => writeNewFile(path, text).then(() => undefined, (error) => `${show(path)} can't be written: ${error.message}`);
     const folder = await mkdtemp(join(tmpdir(), "pdd-kit-refute-"));
     const ownModule = new RegExp(`«${escaped(own)}\\.(types|spec|def)»`, "g");
     /** An import line with the test file's own modules named as the scratch copy's. */
@@ -2276,22 +5626,29 @@ async function refuteCheck(options) {
             return whole(copy.problem);
         const spec = await readFile(ownFile("spec"), "utf8").catch(() => undefined);
         if (spec !== undefined) {
-            await writeFile(paths.spec, spec.split("\n").map(mapped).join("\n"), { flag: "wx" });
+            const unwritten = await placed(paths.spec, spec.split("\n").map(mapped).join("\n"));
+            if (unwritten !== undefined)
+                return whole(unwritten);
             created.push(paths.spec);
         }
         // The copy is there only while its own lsc gen runs, alone; lake builds what lsc wrote, never the copy.
         const gen = await inTurn(async () => {
-            await writeFile(paths.ts, copy.text, { flag: "wx" });
+            const unwritten = await placed(paths.ts, copy.text);
+            if (unwritten !== undefined)
+                return { unwritten };
             try {
-                return await run(["lsc", "gen", "--backend=lean", paths.ts], root, env);
+                return await run([process.execPath, lsc, "gen", "--backend=lean", paths.ts], root, env);
             }
             finally {
                 await rm(paths.ts, { force: true });
+                // lsc may have written them before an abort stopped it: they go with the rest, however its run ended.
+                for (const path of [paths.types, paths.def])
+                    if (existsSync(path))
+                        created.push(path);
             }
         });
-        for (const path of [paths.types, paths.def])
-            if (existsSync(path))
-                created.push(path);
+        if ("unwritten" in gen)
+            return whole(gen.unwritten);
         if (gen.code !== 0)
             return whole(`lsc gen exited ${gen.code ?? "without starting"}: ${tail(gen)}`);
         const wrote = gen.stdout.split("\n").map(line => /^Generated: (.+)$/.exec(line.trim())?.[1]).filter(path => path !== undefined).map(path => resolve(root, path));
@@ -2322,11 +5679,15 @@ async function refuteCheck(options) {
         // Lean reads the header's imports of the test's own modules as the scratch copy's, and imports the copy's def when the header doesn't.
         const imports = ["types", "spec", "def"].map(part => `${own}.${part}=${stem}.${part}`);
         const commands = await run([lean.lake, "env", lean.lean, "--run", program, proveCorrectKind, reading, `${stem}.def`, ...imports], pkg, { ...leanEnv, LC_ALL: "C" });
-        const commandsRead = readLeanCommands(commands.stdout);
+        // Each line Lean printed that the reader can't read is unread on the ledger, so the account isn't justified, and a
+        // reading in part is no input for the check: a SPOT Lean then proves would say nothing.
+        const commandsRead = options.ledger.readWhole(readLeanCommands(commands.stdout), `Lean's reading of ${show(ownFile("proof"))}`, options.lines);
+        if (!commandsRead.complete)
+            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: it printed the UNREAD lines above`);
         if (commandsRead.error !== undefined)
             return whole(`Lean stops reading ${at(commandsRead.error.line)}: ${shown(commandsRead.error.text)}`);
-        if (commandsRead.unread.length || commandsRead.header === undefined || commandsRead.count !== commandsRead.records.length)
-            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: ${commandsRead.unread.length ? `it printed ${shown(commandsRead.unread[0])}` : "it doesn't open with the file's header and close with the count of its commands"}`);
+        if (commandsRead.header === undefined || commandsRead.count !== commandsRead.records.length)
+            return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, isn't whole: it doesn't open with the file's header and close with the count of its commands`);
         if (commands.code !== 0)
             return whole(`Lean's reading of ${show(ownFile("proof"))}, command by command, exited ${commands.code ?? "without starting"}: ${tail(commands)}`);
         const parts = proofParts(text, commandsRead.header, `${stem}.def`, commandsRead.records);
@@ -2358,23 +5719,12 @@ async function refuteCheck(options) {
             }
             return attempts;
         };
-        /**
-         * One block: `head`, then `first` over the attempts, each through pdd_kit_attempt under the commands that scope it, as
-         * Lean's tactics `set_option … in` and `open … in`, and last `reach` failing with the marker. Its lines, and the
-         * marker's line and column.
-         */
+        /** One block (`attemptsBlock`) added to the check: its first and last lines there, and the marker's line and column. */
         const block = (head, attempts, reach) => {
             const start = check.length + 1;
-            check.push(head, "  first");
-            for (const { scope, script } of attempts) {
-                const opening = [...scope.flatMap(command => indented(command, 6).map((line, index, all) => index === all.length - 1 ? `${line} in` : line)), "      pdd_kit_attempt ("];
-                check.push(`    | ${opening[0].slice(6)}`, ...opening.slice(1), ...indented(script, 8), "      )");
-            }
-            const last = `        first | done | fail ${JSON.stringify(marker)}`;
-            check.push("    | pdd_kit_reach (", ...reach.map(line => `        ${line}`), last);
-            const at = { start, line: check.length, column: last.indexOf("fail "), end: check.length + 1 };
-            check.push("      )", "");
-            return at;
+            const made = attemptsBlock(head, attempts, reach, marker);
+            check.push(...made.lines, "");
+            return { start, line: start + made.marker.line - 1, column: made.marker.column, end: start + made.lines.length - 1 };
         };
         const blocks = refutes.map(({ name }) => block(`prove_correct ${name} by`, attemptsAt(name), [`velvet_vcgen [${name}]`]));
         // The control: a SPOT of the test, by the same attempts (its own script among them), or else True. It must prove,
@@ -2385,7 +5735,9 @@ async function refuteCheck(options) {
         const control = spot === undefined ? block(`theorem ${theorem} : True := by`, [{ scope: [], script: ["trivial"] }], []) : block(`prove_correct ${spot} by`, attemptsAt(spot), [`velvet_vcgen [${spot}]`]);
         check.push(`#print axioms ${theorem}`, "");
         const printed = check.length - 1;
-        await writeFile(paths.check, check.join("\n"), { flag: "wx" });
+        const unwritten = await placed(paths.check, check.join("\n"));
+        if (unwritten !== undefined)
+            return whole(unwritten);
         created.push(paths.check);
         const ran = await run([lean.lake, "lean", paths.check, "--", "-R", dir, "--json"], pkg, leanEnv);
         const read = leanMessages(ran.stdout, paths.check);
@@ -2411,11 +5763,11 @@ async function refuteCheck(options) {
             const mine = errors.filter(message => inside(message, at));
             const other = mine.find(message => message.line !== at.line || message.column !== at.column || !message.text.startsWith(`${marker}\n`) && message.text !== marker);
             if (!mine.length)
-                results.push({ ok: false, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
+                results.push({ ok: false, verified: true, name: refute.name, line: `NOT REFUTED ${where}  with its //@ skip off, Lean proves it, so the contract allows the answer this refuted SPOT was written to rule out` });
             else if (other === undefined)
-                results.push({ ok: true, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
+                results.push({ ok: true, name: refute.name, line: `refuted    ${where}  Lean doesn't prove it with its //@ skip off, as it must` });
             else
-                results.push({ ok: false, line: `PROBLEM    ${where}  with its //@ skip off, Lean didn't reach its claim: ${shown(other.text)}` });
+                results.push({ ok: false, name: refute.name, line: `PROBLEM    ${where}  with its //@ skip off, Lean didn't reach its claim: ${shown(other.text)}` });
         });
         return results;
     }
@@ -2425,7 +5777,7 @@ async function refuteCheck(options) {
         await rm(folder, { recursive: true, force: true });
     }
 }
-return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, attemptTactic, refuteCopy };
+return { spawnRun, readExtract, lscTypeScript, importBindings, moduleSpecifiers, lakePackage, lemmascriptTrust, refuteSpots, attemptsBlock, attemptTactic, refuteCopy };
 })();
 
 // readers/fstar.ts
@@ -3210,14 +6562,17 @@ const escapeReport = 335;
 const tacticAdmit = 296;
 /**
  * Each issue F* printed in `output`, read by readers/fstar.ts, its number -1 when F* gives none; the most errors F* says it
- * reported, 0 when it says none; and each line that isn't an issue or one of F*'s own lines of what it verified or
- * reported, which a reader can't use.
+ * reported, 0 when it says none; each module F* says it verified as an implementation (`Verified module: <name>`);
+ * whether F* says it discharged every verification condition; and each line that isn't an issue or one of F*'s own
+ * lines of what it verified or reported, which a reader can't use.
  */
 function readFStarMessages(output) {
     const read = readFStarOutput(output);
     const messages = read.records.flatMap(record => record.kind === "issue" ? [{ ...record.issue, number: record.issue.number ?? -1 }] : []);
     const errorsReported = Math.max(0, ...read.records.flatMap(record => record.kind === "errors" ? [record.count] : []));
-    return { messages, errorsReported, unreadable: read.unread };
+    const verified = read.records.flatMap(record => record.kind === "verified" && !record.iface ? [record.module] : []);
+    const discharged = read.records.some(record => record.kind === "errors" && record.count === 0);
+    return { messages, errorsReported, verified, discharged, unreadable: read.unread };
 }
 /**
  * What F* said, as lines to read: each module it verified, each error, each escape hatch it reported (335, from
@@ -3281,12 +6636,304 @@ function fstarEnvironmentNotes(env) {
 return { escapeReport, tacticAdmit, readFStarMessages, describeFStarOutput, escapeNames, solverOverrides, scanFStarSource, fstarEnvironmentNotes };
 })();
 
+// readers/clang-ast.ts
+const module_readers_clang_ast = (() => {
+/**
+ * A reader of the AST clang prints with `-Xclang -ast-dump=json` (LLVM 20's JSONNodeDumper): every function declaration
+ * it holds, with where clang places it, its earlier declaration, its storage class, its body and its annotate
+ * attributes. It reads the AST whole: a declaration it can't read is unread, for the caller to refuse on, never left out.
+ *
+ * clang prints a place's file only when it differs from the place printed before it, and its line only when the file or
+ * the line does, so each place is read in the order clang printed it, from the places before it. A place a macro made
+ * holds two: where its text is spelled and where the macro was expanded.
+ */
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+/** Whether `value` is a place as clang prints one: a byte offset, a column and a token's length. */
+const isPlace = (value) => typeof value.offset === "number" && typeof value.col === "number" && typeof value.tokLen === "number";
+/** The place a source location stands for: the expanded one of a place a macro made, or the spelled one. */
+function located(places, location, which) {
+    if (!isObject(location))
+        return undefined;
+    const place = isObject(location[which]) ? location[which] : location;
+    return places.get(place);
+}
+/**
+ * The function declarations of clang's JSON AST, `json`: each `FunctionDecl` at any depth, but the ones clang made up
+ * itself (a builtin it declares). One clang wrote without an id, a name, a start in a file, or an earlier declaration
+ * that names one, is unread.
+ */
+function readClangAst(json) {
+    let root;
+    try {
+        root = JSON.parse(json);
+    }
+    catch (error) {
+        return { records: [], unread: [`it isn't JSON: ${error instanceof Error ? error.message : String(error)}`] };
+    }
+    if (!isObject(root) || root.kind !== "TranslationUnitDecl")
+        return { records: [], unread: ["it isn't a translation unit's AST"] };
+    // clang prints the list of a translation unit's declarations even when it holds none: a tree without it is cut short.
+    if (!Array.isArray(root.inner))
+        return { records: [], unread: ["its translation unit holds no list of declarations"] };
+    // Every place, read in the order clang printed it, from the file and line of the place before it. A declaration is a
+    // node of a tree, in an `inner` list; one an expression refers to (`referencedDecl`) is only its name.
+    const places = new Map();
+    const functions = [];
+    const unread = [];
+    let file;
+    let line;
+    const stack = [{ value: root, node: true }];
+    while (stack.length) {
+        const { value, node } = stack.pop();
+        if (Array.isArray(value)) {
+            for (let index = value.length - 1; index >= 0; index--)
+                stack.push({ value: value[index], node });
+            continue;
+        }
+        if (node && !isObject(value)) {
+            unread.push(`a node of its tree is ${JSON.stringify(value)?.slice(0, 80)}, not a declaration, statement or attribute`);
+            continue;
+        }
+        if (!isObject(value))
+            continue;
+        if (isPlace(value)) {
+            if (typeof value.file === "string")
+                file = value.file;
+            if (typeof value.line === "number")
+                line = value.line;
+            places.set(value, file === undefined || line === undefined ? undefined : { file, line, offset: value.offset });
+        }
+        if (node && value.kind === "FunctionDecl")
+            functions.push(value);
+        if (node && value.inner !== undefined && !Array.isArray(value.inner))
+            unread.push(`a ${String(value.kind)} node's children aren't a list`);
+        const children = Object.entries(value);
+        for (let index = children.length - 1; index >= 0; index--)
+            stack.push({ value: children[index][1], node: children[index][0] === "inner" && Array.isArray(children[index][1]) });
+    }
+    const records = [];
+    for (const node of functions) {
+        if (node.isImplicit === true)
+            continue;
+        const id = node.id;
+        const name = node.name;
+        const shown = typeof name === "string" ? name : "a function";
+        if (typeof id !== "string" || typeof name !== "string") {
+            unread.push(`${shown} has no id or name`);
+            continue;
+        }
+        if (node.previousDecl !== undefined && typeof node.previousDecl !== "string") {
+            unread.push(`${name} names its earlier declaration in no way clang does`);
+            continue;
+        }
+        const start = isObject(node.range) ? located(places, node.range.begin, "expansionLoc") : undefined;
+        if (start === undefined) {
+            unread.push(`${name} (${id}) starts at no place in a file`);
+            continue;
+        }
+        const inner = Array.isArray(node.inner) ? node.inner.filter(isObject) : [];
+        const body = inner.find(child => child.kind === "CompoundStmt");
+        records.push({
+            id, name, previous: node.previousDecl, start,
+            type: isObject(node.type) && typeof node.type.qualType === "string" ? node.type.qualType : "",
+            static: node.storageClass === "static",
+            body: body === undefined ? undefined : { empty: !Array.isArray(body.inner) || body.inner.length === 0 },
+            annotations: inner.filter(child => child.kind === "AnnotateAttr").map(attribute => ({
+                spelled: isObject(attribute.range) ? located(places, attribute.range.begin, "spellingLoc") : undefined,
+                args: Array.isArray(attribute.inner) ? attribute.inner.length : 0,
+                inherited: attribute.inherited === true,
+            })),
+        });
+    }
+    return { records, unread };
+}
+return { readClangAst };
+})();
+
+// readers/depfile-names.ts
+const module_readers_depfile_names = (() => {
+/**
+ * Make's reading of the rule a dependency file holds, as plain functions of text with no regular expression, so each is
+ * proved as written: the names the rule lists, split at the blanks no backslash escapes, and each name with Make's
+ * escapes undone. readers/depfile.ts reads every dependency file through them.
+ */
+/** Whether `c` is a blank Make splits a rule's names at: a space or a tab. */
+function isBlank(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c === " " || c === "\t")
+    return c === " " || c === "\t";
+}
+/** The span from `start` to `end`. */
+function nameSpan(start, end) {
+    //@ type start nat
+    //@ type end nat
+    //@ ensures \result.start === start && \result.end === end
+    return { start, end };
+}
+/**
+ * The names a rule's prerequisites are written as: each longest run of characters that holds no blank a backslash doesn't
+ * escape. A backslash escapes the character after it, a blank or a backslash too, unless a backslash escapes it. A
+ * backslash that ends the rule escapes nothing, and is `dangling`.
+ */
+function ruleNames(rule) {
+    // Any rule text splits in order into names at exactly the blanks no backslash escapes, every other character kept in its name, and an unescaped backslash at its end left over as dangling.
+    //@ type i nat
+    //@ type start nat
+    //@ ensures \result.escapes.length === rule.length && (rule.length > 0 ==> \result.escapes[0] === false)
+    //@ ensures forall(p: nat, p + 1 < rule.length ==> (\result.escapes[p + 1] <==> (rule.slice(p, p + 1) === "\\" && !\result.escapes[p])))
+    //@ ensures \result.dangling <==> (rule.length > 0 && rule.slice(rule.length - 1, rule.length) === "\\" && !\result.escapes[rule.length - 1])
+    //@ ensures \result.names.length === \result.spans.length
+    //@ ensures forall(k: nat, k < \result.names.length ==> \result.spans[k].start < \result.spans[k].end && \result.spans[k].end <= rule.length && \result.names[k] === rule.slice(\result.spans[k].start, \result.spans[k].end))
+    //@ ensures forall(k: nat, k < \result.names.length ==> forall(p: nat, \result.spans[k].start <= p && p < \result.spans[k].end ==> !(isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]) && !(\result.dangling && p + 1 === rule.length)))
+    //@ ensures forall(k: nat, k + 1 < \result.names.length ==> \result.spans[k].end < \result.spans[k + 1].start && forall(p: nat, \result.spans[k].end <= p && p < \result.spans[k + 1].start ==> isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]))
+    //@ ensures \result.names.length > 0 ==> forall(p: nat, p < \result.spans[0].start ==> isBlank(rule.slice(p, p + 1)) && !\result.escapes[p])
+    //@ ensures \result.names.length > 0 ==> forall(p: nat, \result.spans[\result.names.length - 1].end <= p && p < rule.length ==> (isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]) || (\result.dangling && p + 1 === rule.length))
+    //@ ensures \result.names.length === 0 ==> forall(p: nat, p < rule.length ==> (isBlank(rule.slice(p, p + 1)) && !\result.escapes[p]) || (\result.dangling && p + 1 === rule.length))
+    const names = [];
+    const spans = [];
+    const escapes = [];
+    let escaped = false;
+    let inName = false;
+    let start = 0;
+    let i = 0;
+    while (i < rule.length) {
+        //@ invariant i <= rule.length && start <= i
+        //@ invariant escapes.length === i && (i > 0 ==> escapes[0] === false)
+        //@ invariant forall(p: nat, p + 1 < i ==> (escapes[p + 1] <==> (rule.slice(p, p + 1) === "\\" && !escapes[p])))
+        //@ invariant (i === 0 ==> escaped === false) && (i > 0 ==> (escaped <==> (rule.slice(i - 1, i) === "\\" && !escapes[i - 1])))
+        //@ invariant names.length === spans.length
+        //@ invariant forall(k: nat, k < names.length ==> spans[k].start < spans[k].end && spans[k].end <= i && names[k] === rule.slice(spans[k].start, spans[k].end))
+        //@ invariant forall(k: nat, k < names.length ==> forall(p: nat, spans[k].start <= p && p < spans[k].end ==> !(isBlank(rule.slice(p, p + 1)) && !escapes[p]) && !(p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p])))
+        //@ invariant forall(k: nat, k + 1 < names.length ==> spans[k].end < spans[k + 1].start && forall(p: nat, spans[k].end <= p && p < spans[k + 1].start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p]))
+        //@ invariant inName ==> (names.length === 0 || spans[names.length - 1].end < start) && forall(p: nat, start <= p && p < i ==> !(isBlank(rule.slice(p, p + 1)) && !escapes[p]) && !(p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p]))
+        //@ invariant inName && names.length > 0 ==> forall(p: nat, spans[names.length - 1].end <= p && p < start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p])
+        //@ invariant inName && names.length === 0 ==> forall(p: nat, p < start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p])
+        //@ invariant !inName && names.length > 0 ==> forall(p: nat, spans[names.length - 1].end <= p && p < i ==> (isBlank(rule.slice(p, p + 1)) && !escapes[p]) || (p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p]))
+        //@ invariant !inName && names.length === 0 ==> forall(p: nat, p < i ==> (isBlank(rule.slice(p, p + 1)) && !escapes[p]) || (p + 1 === rule.length && rule.slice(p, p + 1) === "\\" && !escapes[p]))
+        //@ invariant names.length > 0 ==> forall(p: nat, p < spans[0].start ==> isBlank(rule.slice(p, p + 1)) && !escapes[p])
+        //@ invariant (inName ==> start < i) && (!inName && names.length > 0 ==> spans[names.length - 1].end < i)
+        //@ decreases rule.length - i
+        const c = rule.slice(i, i + 1);
+        escapes.push(escaped);
+        const apart = (isBlank(c) && !escaped) || (i + 1 === rule.length && c === "\\" && !escaped);
+        if (apart && inName) {
+            names.push(rule.slice(start, i));
+            spans.push(nameSpan(start, i));
+            inName = false;
+        }
+        else if (!apart && !inName) {
+            inName = true;
+            start = i;
+        }
+        escaped = c === "\\" && !escaped;
+        i = i + 1;
+    }
+    if (inName) {
+        names.push(rule.slice(start, rule.length));
+        spans.push(nameSpan(start, rule.length));
+    }
+    const dangling = rule.length > 0 && rule.slice(rule.length - 1, rule.length) === "\\" && !escapes[rule.length - 1];
+    return { names, spans, escapes, dangling };
+}
+/**
+ * A name as Make reads it, its escapes undone: `$$` is one `$`, and a run of backslashes before a blank, a `#` or the
+ * name's end is halved, as GCC and clang double them there. Every other backslash, such as each of a Windows path's,
+ * is the name's own and stays.
+ */
+function unescapeName(word) {
+    // Any name with no blank, no #, no $ and no backslash at its end, such as a Windows path with none of these, reads back exactly as written, every backslash kept.
+    //@ type i nat
+    //@ type j nat
+    //@ ensures (forall(k: nat, k < word.length ==> !isBlank(word.slice(k, k + 1)) && word.slice(k, k + 1) !== "#" && word.slice(k, k + 1) !== "$") && (word === "" || word.slice(word.length - 1, word.length) !== "\\")) ==> \result === word
+    let out = "";
+    let i = 0;
+    while (i < word.length) {
+        //@ invariant i <= word.length
+        //@ invariant (forall(k: nat, k < word.length ==> !isBlank(word.slice(k, k + 1)) && word.slice(k, k + 1) !== "#" && word.slice(k, k + 1) !== "$") && (word === "" || word.slice(word.length - 1, word.length) !== "\\")) ==> out === word.slice(0, i)
+        //@ decreases word.length - i
+        const c = word.slice(i, i + 1);
+        if (c === "$" && word.slice(i + 1, i + 2) === "$") {
+            out = out + "$";
+            i = i + 2;
+        }
+        else if (c === "\\") {
+            // The run of backslashes from here: all of them, and one for each two.
+            let all = "";
+            let halved = "";
+            let odd = false;
+            let j = i;
+            while (j < word.length && word.slice(j, j + 1) === "\\") {
+                //@ invariant i <= j && j <= word.length
+                //@ invariant all === word.slice(i, j)
+                //@ invariant forall(k: nat, i <= k && k < j ==> word.slice(k, k + 1) === "\\")
+                //@ decreases word.length - j
+                all = all + "\\";
+                if (odd)
+                    halved = halved + "\\";
+                odd = !odd;
+                j = j + 1;
+            }
+            const next = word.slice(j, j + 1);
+            out = out + (j === word.length || isBlank(next) || next === "#" ? halved : all);
+            i = j;
+        }
+        else {
+            out = out + c;
+            i = i + 1;
+        }
+    }
+    return out;
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by depfile-names.test.ts. They sit
+// here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another module
+// with those helpers unqualified and without their module, so a spot in depfile-names.test.ts can't build.
+// pdd_spot: a Windows path's backslashes are the path's own, so the name reads back exactly as written.
+//@ ensures \result === "C:\\Users\\RUNNER~1\\a.c"
+function spotWindowsPathKept() {
+    return unescapeName("C:\\Users\\RUNNER~1\\a.c");
+}
+// pdd_spot: a name with nothing Make escapes reads back as written.
+//@ ensures \result === "inc/b.h"
+function spotPlainName() {
+    return unescapeName("inc/b.h");
+}
+// pdd_spot: a rule of two names split by a space lists exactly those two, in order.
+//@ ensures \result.length === 2 && \result[0] === "a.c" && \result[1] === "b.h"
+function spotTwoNames() {
+    const read = ruleNames("a.c b.h");
+    return read.names;
+}
+// pdd_spot: a blank a backslash escapes stays inside its name.
+//@ ensures \result.length === 2 && \result[0] === "my\\ file.h" && \result[1] === "x.h"
+function spotEscapedBlank() {
+    const read = ruleNames("my\\ file.h x.h");
+    return read.names;
+}
+// pdd_spot: a backslash that ends a rule escapes nothing: it dangles, and the names before it are read.
+//@ ensures \result.dangling === true && \result.names.length === 1 && \result.names[0] === "a.c"
+function spotDangling() {
+    return ruleNames("a.c \\");
+}
+// pdd_spot: a rule that ends in a backslash with nothing after it to escape has it dangling.
+//@ ensures \result === true
+function spotDanglingBackslash() {
+    const read = ruleNames("a.c \\");
+    return read.dangling;
+}
+// pdd_spot: a rule that doesn't end in a backslash has none dangling.
+//@ ensures \result === false
+function spotNoDangling() {
+    const read = ruleNames(" a.c b\\ c.h");
+    return read.dangling;
+}
+return { isBlank, nameSpan, ruleNames, unescapeName, spotWindowsPathKept, spotPlainName, spotTwoNames, spotEscapedBlank, spotDangling, spotDanglingBackslash, spotNoDangling };
+})();
+
 // readers/depfile.ts
 const module_readers_depfile = (() => {
+const { ruleNames, unescapeName } = module_readers_depfile_names;
 /** Where a line's targets end: the first colon no backslash escapes with a blank or the line's end after it, so a drive letter's (`C:\`) never ends them. */
 const separator = /(?<!\\):(?:\s|$)/;
-/** One name of a rule: each character a blank or backslash doesn't end, or a backslash and the character it escapes. */
-const word = /(?:\\.|[^\s\\])+/g;
 /**
  * The files a compiler opened, from the dependency file `-MD -MF` had it write: every prerequisite of its rule, read
  * from `cwd`, Make's escapes undone; and each line that isn't what GCC or clang write. A `#line` directive or line marker
@@ -3294,8 +6941,9 @@ const word = /(?:\\.|[^\s\\])+/g;
  *
  * GCC and clang write one rule with prerequisites, the file they compiled first, and with -MP an empty rule for each
  * header after it ("header.h:"), which names no prerequisite. A line that isn't a rule, a rule with no target, a first
- * rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's `$$` escape, and a file
- * with no rule at all are unread, so what the compiler opened can't be told from it.
+ * rule that names nothing, a second rule with prerequisites, a backslash that escapes nothing, a `$` that isn't Make's
+ * `$$` escape, and a file with no rule at all are unread, so what the compiler opened can't be told from it. The first
+ * rule's names are split and unescaped by depfile-names.ts.
  */
 function readDepfile(dependencies, cwd) {
     const unread = [];
@@ -3308,22 +6956,17 @@ function readDepfile(dependencies, cwd) {
         unread.push("it holds no rule");
     unread.push(...rest.filter(rule => rule.trim()).map(rule => `a second rule names "${rule.trim()}"`));
     const files = [];
-    // Make escapes a space as "\ " (GCC a tab too, as "\" and the tab), a # as "\#" (each backslash before them doubled)
-    // and $ as "$$", nothing else: the other backslashes of a Windows path are the path's own, and stay. The doubled backslashes that end a name before the space
-    // after it are halved too; a prerequisite is a file, whose name never ends in a folder's backslash.
-    const unescaped = (name) => name.replace(/\$\$/g, "$").replace(/(\\+)([ \t#])/g, (_, slashes, char) => "\\".repeat(slashes.length >> 1) + char)
-        .replace(/\\+$/, slashes => "\\".repeat(slashes.length >> 1));
-    const words = first?.match(word) ?? [];
+    const named = ruleNames(first ?? "");
     // GCC and clang name the file they compiled first, so a first rule that names nothing isn't one they wrote.
-    if (first !== undefined && !words.length)
+    if (first !== undefined && !named.names.length)
         unread.push("its first rule names no prerequisite");
-    if (first?.replace(word, "").trim())
-        unread.push(`its first rule holds "${first.replace(word, "").trim()}", a backslash that escapes nothing`);
-    for (const name of words) {
+    if (named.dangling)
+        unread.push(`its first rule holds "\\", a backslash that escapes nothing`);
+    for (const name of named.names) {
         if (/\$(?!\$)/.test(name.replace(/\$\$/g, "")))
             unread.push(`"${name}" holds a $ that isn't Make's $$ escape`);
         else
-            files.push(resolve(cwd, unescaped(name)));
+            files.push(resolve(cwd, unescapeName(name)));
     }
     return { records: files, unread };
 }
@@ -3370,6 +7013,254 @@ function readNulList(output) {
 return { readNulList };
 })();
 
+// readers/nm-line.ts
+const module_readers_nm_line = (() => {
+/**
+ * The grammar of one line of an `nm -P` listing, and what its letter says of the symbol, as plain functions of text with
+ * no regular expression and no table, so each is proved as written. readers/nm.ts reads every `nm -P` listing through
+ * them.
+ */
+/** Whether `c` is a letter `nm -P` prints for a definition another object can't override. */
+function isStrongLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "T" || c === "D" || c === "B" || c === "R" || c === "G" || c === "S" || c === "A")
+    return c === "T" || c === "D" || c === "B" || c === "R" || c === "G" || c === "S" || c === "A";
+}
+/** Whether `c` is a letter `nm -P` prints for a definition any strong one overrides: a weak one, or a common one. */
+function isWeakLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "W" || c === "V" || c === "C" || c === "c")
+    return c === "W" || c === "V" || c === "C" || c === "c";
+}
+/** Whether `c` is a letter `nm -P` prints for a symbol the object needs from another one. */
+function isUndefinedLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "U" || c === "w" || c === "v")
+    return c === "U" || c === "w" || c === "v";
+}
+/** Whether `c` is a letter `nm -P` prints for a definition only its own object's file sees. */
+function isLocalLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (c === "t" || c === "d" || c === "b" || c === "r" || c === "g" || c === "s" || c === "a")
+    return c === "t" || c === "d" || c === "b" || c === "r" || c === "g" || c === "s" || c === "a";
+}
+/**
+ * Whether `c` is a letter GNU or LLVM `nm -P` documents: one of the four classes above, or one whose binding the letter
+ * doesn't tell (`i` an indirect function, `I` an indirect reference, `N` and `n` debugging, `p` a stack unwind section,
+ * `u` a unique global, `-` a stabs symbol, `?` one nm can't place).
+ */
+function isNmLetter(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given letter.
+    //@ ensures \result <==> (isStrongLetter(c) || isWeakLetter(c) || isUndefinedLetter(c) || isLocalLetter(c) || c === "i" || c === "I" || c === "N" || c === "n" || c === "p" || c === "u" || c === "-" || c === "?")
+    return isStrongLetter(c) || isWeakLetter(c) || isUndefinedLetter(c) || isLocalLetter(c)
+        || c === "i" || c === "I" || c === "N" || c === "n" || c === "p" || c === "u" || c === "-" || c === "?";
+}
+/**
+ * What the link makes of a symbol with the ELF `nm -P` letter `c`: `strong`, `weak`, `undefined`, `local`, or `unknown`
+ * for a letter that doesn't tell its binding and for any other text.
+ */
+function symbolClass(c) {
+    // Any text reads as a strong, weak, undefined or local nm -P letter exactly as the ELF letter table GNU and LLVM nm document lists it, and as unknown otherwise.
+    //@ ensures \result === "strong" <==> isStrongLetter(c)
+    //@ ensures \result === "weak" <==> isWeakLetter(c)
+    //@ ensures \result === "undefined" <==> isUndefinedLetter(c)
+    //@ ensures \result === "local" <==> isLocalLetter(c)
+    //@ ensures \result === "unknown" <==> !(isStrongLetter(c) || isWeakLetter(c) || isUndefinedLetter(c) || isLocalLetter(c))
+    if (isStrongLetter(c))
+        return "strong";
+    if (isWeakLetter(c))
+        return "weak";
+    if (isUndefinedLetter(c))
+        return "undefined";
+    if (isLocalLetter(c))
+        return "local";
+    return "unknown";
+}
+/** Whether `c` is one hexadecimal digit, of either case. */
+function isHexDigit(c) {
+    // Note: the rule itself, so a proof that imports this file can apply it to a given character.
+    //@ ensures \result <==> (c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F"))
+    return c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F");
+}
+/**
+ * A line of `nm -P` as nm prints one symbol: spaces, its name (no space in it), one space and a letter nm documents, then
+ * nothing, or a space and its value in hex, or that and a space and its size in hex, then spaces. A symbol nm prints with
+ * no value is one the object needs from another: a definition always has its address, so one without is not read.
+ */
+function readPosixLine(line) {
+    // Any line of text reads as an nm -P symbol exactly when it is spaces, a name, a space, an nm letter, a hex value with an optional hex size or neither, then spaces, with a value unless it is needed.
+    //@ type at nat
+    //@ type end nat
+    //@ type valueEnd nat
+    //@ type sizeEnd nat
+    //@ type i nat
+    //@ ensures \result.at <= line.length && forall(i: nat, i < \result.at ==> line.slice(i, i + 1) === " ") && (\result.at === line.length || line.slice(\result.at, \result.at + 1) !== " ")
+    //@ ensures \result.at + \result.name.length <= line.length && \result.name === line.slice(\result.at, \result.at + \result.name.length)
+    //@ ensures forall(i: nat, \result.at <= i && i < \result.at + \result.name.length ==> line.slice(i, i + 1) !== " ") && (\result.at + \result.name.length === line.length || line.slice(\result.at + \result.name.length, \result.at + \result.name.length + 1) === " ")
+    //@ ensures \result.letter === line.slice(\result.at + \result.name.length + 1, \result.at + \result.name.length + 2)
+    //@ ensures (\result.at + \result.name.length + 2 < line.length && line.slice(\result.at + \result.name.length + 2, \result.at + \result.name.length + 3) === " ") ==> \result.at + \result.name.length + 3 + \result.value.length <= line.length && \result.value === line.slice(\result.at + \result.name.length + 3, \result.at + \result.name.length + 3 + \result.value.length) && forall(i: nat, i < \result.value.length ==> isHexDigit(\result.value.slice(i, i + 1))) && (\result.at + \result.name.length + 3 + \result.value.length === line.length || !isHexDigit(line.slice(\result.at + \result.name.length + 3 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length)))
+    //@ ensures !(\result.at + \result.name.length + 2 < line.length && line.slice(\result.at + \result.name.length + 2, \result.at + \result.name.length + 3) === " ") ==> \result.value === ""
+    //@ ensures (\result.value !== "" && \result.at + \result.name.length + 3 + \result.value.length < line.length && line.slice(\result.at + \result.name.length + 3 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length) === " ") ==> \result.at + \result.name.length + 4 + \result.value.length + \result.size.length <= line.length && \result.size === line.slice(\result.at + \result.name.length + 4 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length + \result.size.length) && forall(i: nat, i < \result.size.length ==> isHexDigit(\result.size.slice(i, i + 1))) && (\result.at + \result.name.length + 4 + \result.value.length + \result.size.length === line.length || !isHexDigit(line.slice(\result.at + \result.name.length + 4 + \result.value.length + \result.size.length, \result.at + \result.name.length + 5 + \result.value.length + \result.size.length)))
+    //@ ensures !(\result.value !== "" && \result.at + \result.name.length + 3 + \result.value.length < line.length && line.slice(\result.at + \result.name.length + 3 + \result.value.length, \result.at + \result.name.length + 4 + \result.value.length) === " ") ==> \result.size === ""
+    //@ ensures \result.value === "" ==> (\result.ok <==> (\result.name.length > 0 && \result.at + \result.name.length + 2 <= line.length && isUndefinedLetter(\result.letter) && forall(i: nat, \result.at + \result.name.length + 2 <= i && i < line.length ==> line.slice(i, i + 1) === " ")))
+    //@ ensures \result.value !== "" && \result.size === "" ==> (\result.ok <==> (\result.name.length > 0 && isNmLetter(\result.letter) && forall(i: nat, \result.at + \result.name.length + 3 + \result.value.length <= i && i < line.length ==> line.slice(i, i + 1) === " ")))
+    //@ ensures \result.size !== "" ==> (\result.ok <==> (\result.name.length > 0 && isNmLetter(\result.letter) && forall(i: nat, \result.at + \result.name.length + 4 + \result.value.length + \result.size.length <= i && i < line.length ==> line.slice(i, i + 1) === " ")))
+    let at = 0;
+    while (at < line.length && line.slice(at, at + 1) === " ") {
+        //@ invariant at <= line.length
+        //@ invariant forall(i: nat, i < at ==> line.slice(i, i + 1) === " ")
+        //@ decreases line.length - at
+        at = at + 1;
+    }
+    let end = at;
+    while (end < line.length && line.slice(end, end + 1) !== " ") {
+        //@ invariant at <= end && end <= line.length
+        //@ invariant forall(i: nat, at <= i && i < end ==> line.slice(i, i + 1) !== " ")
+        //@ decreases line.length - end
+        end = end + 1;
+    }
+    const letter = line.slice(end + 1, end + 2);
+    // The value: the hex digits after the space after the letter, all of them.
+    let valueEnd = end + 3;
+    let value = "";
+    if (end + 2 < line.length && line.slice(end + 2, end + 3) === " ") {
+        const first = isHexDigit(line.slice(valueEnd, valueEnd + 1));
+        let hex = valueEnd < line.length && first;
+        while (hex) {
+            //@ invariant end + 3 <= valueEnd && valueEnd <= line.length
+            //@ invariant forall(i: nat, end + 3 <= i && i < valueEnd ==> isHexDigit(line.slice(i, i + 1)))
+            //@ invariant hex <==> (valueEnd < line.length && isHexDigit(line.slice(valueEnd, valueEnd + 1)))
+            //@ decreases line.length - valueEnd
+            valueEnd = valueEnd + 1;
+            const next = isHexDigit(line.slice(valueEnd, valueEnd + 1));
+            hex = valueEnd < line.length && next;
+        }
+        value = line.slice(end + 3, valueEnd);
+    }
+    // The size: the hex digits after the space after the value, all of them.
+    let sizeEnd = valueEnd + 1;
+    let size = "";
+    if (value !== "" && valueEnd < line.length && line.slice(valueEnd, valueEnd + 1) === " ") {
+        const sizeFirst = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+        let sizeHex = sizeEnd < line.length && sizeFirst;
+        while (sizeHex) {
+            //@ invariant valueEnd + 1 <= sizeEnd && sizeEnd <= line.length
+            //@ invariant forall(i: nat, valueEnd + 1 <= i && i < sizeEnd ==> isHexDigit(line.slice(i, i + 1)))
+            //@ invariant sizeHex <==> (sizeEnd < line.length && isHexDigit(line.slice(sizeEnd, sizeEnd + 1)))
+            //@ decreases line.length - sizeEnd
+            sizeEnd = sizeEnd + 1;
+            const sizeNext = isHexDigit(line.slice(sizeEnd, sizeEnd + 1));
+            sizeHex = sizeEnd < line.length && sizeNext;
+        }
+        size = line.slice(valueEnd + 1, sizeEnd);
+    }
+    // Only spaces may follow what was read.
+    let blank = true;
+    let i = value === "" ? end + 2 : size === "" ? valueEnd : sizeEnd;
+    const rest = i;
+    while (i < line.length) {
+        //@ invariant rest <= i && i <= line.length || rest >= line.length && i === rest
+        //@ invariant blank <==> forall(k: nat, rest <= k && k < i ==> line.slice(k, k + 1) === " ")
+        //@ decreases line.length - i
+        if (line.slice(i, i + 1) !== " ")
+            blank = false;
+        i = i + 1;
+    }
+    const nmLetter = isNmLetter(letter);
+    const neededLetter = isUndefinedLetter(letter);
+    const ok = end > at && end + 2 <= line.length && nmLetter && blank && (value !== "" || neededLetter);
+    return { ok, at, name: line.slice(at, end), letter, value, size };
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by nm-line.test.ts. They sit
+// here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another module
+// with those helpers unqualified and without their module, so a spot in nm-line.test.ts can't build.
+// pdd_spot: T, a global function or data, is a strong definition.
+//@ ensures \result === "strong"
+function spotStrongT() {
+    return symbolClass("T");
+}
+// pdd_spot: W, a weak definition, is weak.
+//@ ensures \result === "weak"
+function spotWeakW() {
+    return symbolClass("W");
+}
+// pdd_spot: w, a weak reference, is one the object needs.
+//@ ensures \result === "undefined"
+function spotUndefinedWeakReference() {
+    return symbolClass("w");
+}
+// pdd_spot: t, a static function, is local.
+//@ ensures \result === "local"
+function spotLocalT() {
+    return symbolClass("t");
+}
+// pdd_spot: i, an indirect function, tells no binding, so it is unknown.
+//@ ensures \result === "unknown"
+function spotIndirectUnknown() {
+    return symbolClass("i");
+}
+// pdd_spot: u, a unique global, tells no binding either.
+//@ ensures \result === "unknown"
+function spotUniqueUnknown() {
+    return symbolClass("u");
+}
+// pdd_spot: two letters are no letter nm prints.
+//@ ensures \result === "unknown"
+function spotTwoLettersUnknown() {
+    return symbolClass("TT");
+}
+// pdd_spot: a line GNU nm prints for a defined symbol reads as its name, letter, value and size.
+//@ ensures \result.ok === true && \result.at === 0 && \result.name === "strong_fn" && \result.letter === "T" && \result.value === "0" && \result.size === "f"
+function spotDefinedLine() {
+    return readPosixLine("strong_fn T 0 f");
+}
+// pdd_spot: the value is every hex digit before the space after it, never a prefix of them.
+//@ ensures \result.ok === true && \result.value === "1e" && \result.size === "f"
+function spotWholeValue() {
+    return readPosixLine("weak_fn W 1e f");
+}
+// pdd_spot: a line GNU nm prints for a symbol the object needs, padded with spaces where a value would be, reads with no value.
+//@ ensures \result.ok === true && \result.name === "undef_fn" && \result.letter === "U" && \result.value === "" && \result.size === ""
+function spotUndefinedPadded() {
+    return readPosixLine("undef_fn U         ");
+}
+// pdd_spot: LLVM nm's line for the same symbol, with a value and size of 0, reads too.
+//@ ensures \result.ok === true && \result.name === "undef_fn" && \result.letter === "U" && \result.value === "0" && \result.size === "0"
+function spotUndefinedZeros() {
+    return readPosixLine("undef_fn U 0 0");
+}
+// pdd_spot: spaces before the name are read past.
+//@ ensures \result.ok === true && \result.at === 2 && \result.name === "f" && \result.value === "10" && \result.size === ""
+function spotLeadingSpaces() {
+    return readPosixLine("  f T 10");
+}
+// pdd_spot: a weak definition with no value isn't read, since only a symbol the object needs has none.
+//@ ensures \result === false
+function spotDefinitionWithoutValue() {
+    const read = readPosixLine("weak_fn W");
+    return read.ok;
+}
+// pdd_spot: a letter nm doesn't document isn't read.
+//@ ensures \result === false
+function spotUndocumentedLetter() {
+    const read = readPosixLine("f Z 0 0");
+    return read.ok;
+}
+// pdd_spot: a name with a space in it isn't read as a shorter name.
+//@ ensures \result === false
+function spotNameWithSpaces() {
+    const read = readPosixLine("name with spaces T 0 0");
+    return read.ok;
+}
+// pdd_spot: what follows the letter is spaces and hex digits only.
+//@ ensures \result === false
+function spotTextAfterValue() {
+    const read = readPosixLine("f T 0 zz");
+    return read.ok;
+}
+return { isStrongLetter, isWeakLetter, isUndefinedLetter, isLocalLetter, isNmLetter, symbolClass, isHexDigit, readPosixLine, spotStrongT, spotWeakW, spotUndefinedWeakReference, spotLocalT, spotIndirectUnknown, spotUniqueUnknown, spotTwoLettersUnknown, spotDefinedLine, spotWholeValue, spotUndefinedPadded, spotUndefinedZeros, spotLeadingSpaces, spotDefinitionWithoutValue, spotUndocumentedLetter, spotNameWithSpaces, spotTextAfterValue };
+})();
+
 // readers/nm.ts
 const module_readers_nm = (() => {
 /**
@@ -3378,17 +7269,10 @@ const module_readers_nm = (() => {
  * a symbol it recognizes, a symbol that names no C function, or a line it returns as unread, on which the caller refuses
  * rather than guess what the object defines.
  */
-const classes = new Map([
-    ..."TDBRGSA".split("").map(letter => [letter, "strong"]),
-    ..."WVCc".split("").map(letter => [letter, "weak"]),
-    ..."Uwv".split("").map(letter => [letter, "undefined"]),
-    ..."tdbrgsa".split("").map(letter => [letter, "local"]),
-]);
-/** The letters GNU and LLVM `nm -P` print, each with what binding it tells or doesn't. */
-const letters = new Set([...classes.keys(), ..."iINnpu-?".split("")]);
+const { readPosixLine, symbolClass: classOf } = module_readers_nm_line;
 /** What the link makes of a symbol with the ELF `nm -P` letter `type`: `unknown` for every letter that doesn't tell its binding, and for any other text. */
 function symbolClass(type) {
-    return classes.get(type) ?? "unknown";
+    return classOf(type);
 }
 /**
  * The `ObjectFormat` of an object, from its first bytes: ELF, Mach-O (32 or 64-bit, one architecture) or COFF; or why
@@ -3423,8 +7307,8 @@ function probePrefix(listing, name) {
 /** A symbol's C name: the compiler's prefix taken off once; one without the prefix names no C function. */
 const cName = (symbol, prefix) => !prefix ? symbol : symbol.startsWith(prefix) ? symbol.slice(prefix.length) : undefined;
 /**
- * Each line of an `nm -P` listing, as nm prints one symbol: its name, a letter nm documents, and for a defined symbol its
- * value and size in hex; and each line that isn't one, a name with a space in it included, or a definition with no value.
+ * Each line of an `nm -P` listing that is one symbol, read as nm-line.ts's grammar reads it: its name, its letter and its
+ * value in hex, if nm printed one; and each line that isn't, a definition with no value among them.
  */
 function posixLines(listing) {
     const entries = [];
@@ -3432,12 +7316,11 @@ function posixLines(listing) {
     for (const line of listing.split(/\r?\n/)) {
         if (!line.trim())
             continue;
-        const parsed = /^(\S+) (\S)(?: ([0-9a-fA-F]+)(?: ([0-9a-fA-F]+))?)? *$/.exec(line.trimStart());
-        // Only a symbol the object needs from another one is printed without a value; a definition always has its address.
-        if (parsed === null || !letters.has(parsed[2]) || (parsed[3] === undefined && symbolClass(parsed[2]) !== "undefined"))
+        const read = readPosixLine(line);
+        if (!read.ok)
             unread.push(line.trim());
         else
-            entries.push([parsed[1], parsed[2], parsed[3]]);
+            entries.push([read.name, read.letter, read.value || undefined]);
     }
     return { entries, unread };
 }
@@ -3543,6 +7426,313 @@ function machOSymbols(listing, prefix) {
 return { symbolClass, objectFormat, probePrefix, posixSymbols, coffSymbols, machOSymbols };
 })();
 
+// backends/pulse-c/llvm.ts
+const module_backends_pulse_c_llvm = (() => {
+/** The LLVM major version the pinned PAL builds with: its build.rs asks `llvm-config-23` and `clang++-23` first. */
+const palLlvmMajor = 23;
+/** The folder, under PAL's git-ignored target/, of links that give PAL's build `clang`, `clang++` and `llvm-config` from that one LLVM. */
+const palLlvmLinks = `llvm-${palLlvmMajor}-bin`;
+/** Clang and the LLVM and libclang development packages PAL builds and links against, as apt names them. */
+const palLlvmPackages = `clang-${palLlvmMajor} llvm-${palLlvmMajor}-dev libclang-${palLlvmMajor}-dev libclang-cpp${palLlvmMajor}-dev`;
+/**
+ * A shell command that exits 0 when PAL's LLVM is here and works, as PAL's build uses it: clang++-23 compiles a C++
+ * program against Clang's headers and links it with libclang-cpp and LLVM's libraries, all where llvm-config-23 says
+ * they are, and it runs and names Clang 23. It asks no package database, which a sandbox may have none of: what it runs
+ * is all under /usr. PAL's install stops at it when it passes.
+ */
+const palLlvmReady = [
+    "( w=$(mktemp -d) && trap 'rm -rf \"$w\"' EXIT",
+    "printf '%s\\n' '#include <clang/Basic/Version.h>' '#include <cstdio>' 'int main() { std::puts(clang::getClangFullVersion().c_str()); }' > \"$w/p.cpp\"",
+    `l=$(llvm-config-${palLlvmMajor} --libdir) && clang++-${palLlvmMajor} $(llvm-config-${palLlvmMajor} --cxxflags) "$w/p.cpp" -o "$w/p" $(llvm-config-${palLlvmMajor} --ldflags) -lclang-cpp $(llvm-config-${palLlvmMajor} --libs) -Wl,-rpath,"$l"`,
+    `"$w/p" | grep -q "clang version ${palLlvmMajor}\\." )`,
+].join(" && ");
+/**
+ * LLVM's apt signing key, which pulse-c's install adds apt.llvm.org's archive of Clang 23 with when the distribution has
+ * none: the install refuses a key without this SHA-256 before anything runs as root, and apt then checks every package
+ * from that archive against it. The key is apt.llvm.org's since 2013, fingerprint 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421.
+ * The install's shell line names both values, and a test holds it to these.
+ */
+const palLlvmAptKey = { url: "https://apt.llvm.org/llvm-snapshot.gpg.key", sha256: "8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d" };
+return { palLlvmMajor, palLlvmLinks, palLlvmPackages, palLlvmReady, palLlvmAptKey };
+})();
+
+// shell-lines.ts
+const module_shell_lines = (() => {
+const { shQuote } = module_shell_words;
+/**
+ * Shell lines built from a template, where every value is one sh word with its exact characters. `sh` quotes each
+ * string it is given with the proved `shQuote`, so no value becomes syntax, a glob, a split or an expansion. Text that
+ * `sh`, `sh.raw` or `sh.path` built is inserted as it is, never quoted twice.
+ *
+ * `sh` reads the template as a POSIX shell does, as far as quoting goes, so a value only ever lands where the shell reads
+ * a word: never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or a here-document.
+ */
+const shellTextBrand = Symbol("shell text");
+const shellArgumentBrand = Symbol("shell argument");
+/** How many characters the parameter expansion `$name`, `$1` or `$@` at `text[i]` takes; a lone `$` counts as one. */
+function parameterLength(text, i) {
+    const name = /^[A-Za-z_][A-Za-z0-9_]*|^[0-9@*#?$!-]/.exec(text.slice(i + 1));
+    return 1 + (name?.[0].length ?? 0);
+}
+/** A POSIX shell's reading of quotes, comments and expansions, fed the line's text piece by piece. */
+class ShellReader {
+    frames = [this.command(false)];
+    /** Where the text after the last lone `$` starts: a quote there would make it bash's `$'…'` or `$"…"`. */
+    afterLoneDollar = -1;
+    command(nested) {
+        return { kind: "command", nested, started: false, word: "", quoted: false, literal: 0, redirect: false, optionsEnded: false };
+    }
+    get current() {
+        return this.frames[this.frames.length - 1];
+    }
+    /** The command frame where the next character would be read as part of a word, or undefined inside quotes and the like. */
+    wordFrame() {
+        return this.current.kind === "command" ? this.current : undefined;
+    }
+    /** Whether every quote, expansion, comment and escape the text opened is closed. */
+    balanced() {
+        return this.frames.length === 1;
+    }
+    endWord(frame) {
+        if (!frame.started)
+            return;
+        if (frame.redirect)
+            frame.redirect = false;
+        else if (frame.word === "--" && !frame.quoted)
+            frame.optionsEnded = true;
+        Object.assign(frame, { started: false, word: "", quoted: false, literal: 0 });
+    }
+    endCommand(frame) {
+        this.endWord(frame);
+        frame.redirect = false;
+        frame.optionsEnded = false;
+    }
+    /** Reads the expansion `$…` at `text[i]`, opening `$(`, `$((` or `${`; returns how many characters it read. */
+    expansion(text, i) {
+        if (text[i + 1] === "(" && text[i + 2] === "(") {
+            this.frames.push({ kind: "arithmetic", depth: 2 });
+            return 3;
+        }
+        if (text[i + 1] === "(") {
+            this.frames.push(this.command(true));
+            return 2;
+        }
+        if (text[i + 1] === "{") {
+            this.frames.push({ kind: "parameter" });
+            return 2;
+        }
+        const length = parameterLength(text, i);
+        if (length === 1)
+            this.afterLoneDollar = i + 1;
+        return length;
+    }
+    /** Checks that a word inserted at `at`, as `insertion` says, lands where the shell reads a word. */
+    check(insertion, at) {
+        const frame = this.wordFrame();
+        if (!frame || this.afterLoneDollar === at) {
+            throw new Error(`sh puts a value only where the shell reads a word, never inside quotes, a comment, backticks, an arithmetic or parameter expansion, or right after a lone $: ${JSON.stringify(insertion.shown)}`);
+        }
+        if (insertion.dash && frame.literal === 0 && !(frame.optionsEnded && !frame.redirect)) {
+            throw new Error(`The value ${JSON.stringify(insertion.shown)} starts with "-", so a program would read it as an option. Put it after a "--" word, pass a path through sh.path, or mark a flag with sh.arg.`);
+        }
+    }
+    /**
+     * Reads the whole of `text`, so an operator split across two inserted pieces, such as `<` and `<`, is read as one, and
+     * checks each insertion, in offset order, where the reader stands when it reaches it.
+     */
+    read(text, insertions = []) {
+        let next = 0;
+        for (let i = 0;;) {
+            while (next < insertions.length && insertions[next].at <= i)
+                this.check(insertions[next], insertions[next++].at);
+            if (i >= text.length)
+                return;
+            const c = text[i];
+            const frame = this.current;
+            // The shell removes a backslash before a newline before it reads words, outside single quotes and comments, so
+            // `$` or `<` before one joins what follows it: sh doesn't build them.
+            if (c === "\\" && text[i + 1] === "\n" && frame.kind !== "single" && frame.kind !== "comment" && frame.kind !== "escape") {
+                throw new Error("sh doesn't build line continuations: the shell removes a backslash before a newline before it reads words, so what follows joins what came before. Write the line whole, or end it and start another.");
+            }
+            switch (frame.kind) {
+                case "escape":
+                    this.frames.pop();
+                    i++;
+                    break;
+                case "single":
+                    if (c === "'")
+                        this.frames.pop();
+                    else
+                        frame.owner.literal++;
+                    i++;
+                    break;
+                case "double":
+                    if (c === "\"")
+                        this.frames.pop();
+                    else if (c === "$") {
+                        frame.owner.literal = 0;
+                        i += this.expansion(text, i);
+                        break;
+                    }
+                    else if (c === "`") {
+                        frame.owner.literal = 0;
+                        this.frames.push({ kind: "backtick" });
+                    }
+                    else {
+                        frame.owner.literal++;
+                        if (c === "\\")
+                            this.frames.push({ kind: "escape" });
+                    }
+                    i++;
+                    break;
+                case "backtick":
+                    if (c === "\\")
+                        this.frames.push({ kind: "escape" });
+                    else if (c === "`")
+                        this.frames.pop();
+                    i++;
+                    break;
+                case "comment":
+                    if (c === "\n")
+                        this.frames.pop();
+                    else
+                        i++;
+                    break;
+                case "arithmetic":
+                    if (c === "(")
+                        frame.depth++;
+                    else if (c === ")" && --frame.depth === 0)
+                        this.frames.pop();
+                    i++;
+                    break;
+                case "parameter":
+                    if (c === "}")
+                        this.frames.pop();
+                    else if (c === "\\")
+                        this.frames.push({ kind: "escape" });
+                    else if (c === "'" || c === "\"")
+                        this.frames.push({ kind: c === "'" ? "single" : "double", owner: this.command(true) });
+                    else if (c === "$") {
+                        i += this.expansion(text, i);
+                        break;
+                    }
+                    i++;
+                    break;
+                case "command":
+                    i += this.readCommand(frame, text, i);
+                    break;
+            }
+        }
+    }
+    /** Reads one character, or one operator or expansion, at `text[i]` in a command frame; returns how many it read. */
+    readCommand(frame, text, i) {
+        const c = text[i];
+        const next = text[i + 1];
+        if (c === "'" || c === "\"") {
+            Object.assign(frame, { started: true, quoted: true });
+            this.frames.push({ kind: c === "'" ? "single" : "double", owner: frame });
+        }
+        else if (c === "\\") {
+            // A backslash makes the character after it literal.
+            Object.assign(frame, { started: true, word: `${frame.word}\\`, literal: frame.literal + 1 });
+            this.frames.push({ kind: "escape" });
+        }
+        else if (c === "`") {
+            Object.assign(frame, { started: true, literal: 0 });
+            this.frames.push({ kind: "backtick" });
+        }
+        else if (c === "$") {
+            Object.assign(frame, { started: true, word: `${frame.word}$`, literal: 0 });
+            return this.expansion(text, i);
+        }
+        else if (c === "#" && !frame.started) {
+            this.frames.push({ kind: "comment" });
+        }
+        else if (c === " " || c === "\t") {
+            this.endWord(frame);
+        }
+        else if (c === "\n" || c === ";" || c === "&" || c === "|") {
+            this.endCommand(frame);
+        }
+        else if (c === "(") {
+            this.endCommand(frame);
+            this.frames.push(this.command(true));
+        }
+        else if (c === ")") {
+            this.endCommand(frame);
+            if (frame.nested)
+                this.frames.pop();
+        }
+        else if (c === "<" && next === "<") {
+            throw new Error("sh doesn't build here-documents: a value in one would be read as the document's text, not as a word. Pass the text through a file or printf '%s' instead.");
+        }
+        else if (c === "<" || c === ">") {
+            // A redirection: the word after it is its operand, never an option or a `--`. `>&`, `<&`, `>>`, `>|` and `<>` are one operator.
+            this.endWord(frame);
+            frame.redirect = true;
+            if (next === "&" || next === ">" || next === "|")
+                return 2;
+        }
+        else {
+            // A glob or a tilde can expand to a name that starts with `-`, as a parameter can.
+            Object.assign(frame, { started: true, word: frame.word + c, literal: "*?[~".includes(c) ? 0 : frame.literal + 1 });
+        }
+        return 1;
+    }
+}
+const shellText = (text, insertions = []) => Object.freeze({ [shellTextBrand]: true, text, insertions: Object.freeze([...insertions]), toString: () => text });
+const isShellText = (value) => typeof value === "object" && value !== null && shellTextBrand in value;
+const isShellArgument = (value) => typeof value === "object" && value !== null && shellArgumentBrand in value;
+/** Reads `text` whole, checking each insertion where it lands, and requires it to close everything it opens. */
+function checked(text, insertions) {
+    const reader = new ShellReader();
+    reader.read(text, insertions);
+    if (!reader.balanced())
+        throw new Error(`Shell text must close every quote, expansion, comment and escape it opens: ${JSON.stringify(text)}`);
+    return shellText(text, insertions);
+}
+/**
+ * A shell line from a template. Each interpolated string becomes one quoted sh word, and each array one word per item,
+ * separated by spaces. A value that `sh`, `sh.raw` or `sh.path` built goes in as it is. The whole line is then read as a
+ * POSIX shell reads it, so every word inserted, here or in text built before, lands where the shell reads a word, and
+ * the line must close every quote and expansion it opens. A string that starts with `-` is refused where it would start
+ * a word, since a program would read it as an option, unless a `--` word came before it in the same command. A word
+ * starts again after an expansion or a glob, which can be empty or split it, and a redirection's operand is never a `--`.
+ */
+function sh(strings, ...values) {
+    let text = strings[0];
+    const insertions = [];
+    values.forEach((value, index) => {
+        const items = Array.isArray(value) ? value : [value];
+        items.forEach((item, at) => {
+            if (at > 0)
+                text += " ";
+            if (isShellText(item)) {
+                insertions.push({ at: text.length, shown: item.text, dash: false }, ...item.insertions.map(inner => ({ ...inner, at: inner.at + text.length })));
+                text += item.text;
+            }
+            else {
+                const word = isShellArgument(item) ? item.value : item;
+                insertions.push({ at: text.length, shown: word, dash: !isShellArgument(item) && word.startsWith("-") });
+                text += shQuote(word);
+            }
+        });
+        text += strings[index + 1];
+    });
+    return checked(text, insertions.sort((a, b) => a.at - b.at));
+}
+/** Shell syntax inserted as it is. It takes a literal only, which the shell-lines class guard checks at each call. */
+sh.raw = (literal) => checked(literal, []);
+/** A path as an operand, quoted. A relative path that starts with `-` gets `./` before it, so no program reads it as an option. */
+sh.path = (path) => shellText(shQuote(path.startsWith("-") ? `./${path}` : path), [{ at: 0, shown: path, dash: false }]);
+/** A value that starts with `-` on purpose, such as a flag a caller passes on. It's still quoted. */
+sh.arg = (value) => Object.freeze({ [shellArgumentBrand]: true, value });
+const plainWord = /^[\w@%+=:,./-]+$/;
+/** `word` for a POSIX shell: as it is when every character is plain, otherwise quoted by the proved `shQuote`. */
+const shellQuote = (word) => plainWord.test(word) ? word : shQuote(word);
+return { sh, shellQuote };
+})();
+
 // backends/pulse-c/build.ts
 const module_backends_pulse_c_build = (() => {
 /**
@@ -3555,18 +7745,22 @@ const module_backends_pulse_c_build = (() => {
  * modules, the nm reader and program-launch.ts (whose own import is path-program.ts), since the committed trust gate
  * carries it.
  */
-const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix } = module_readers_nm;
+const { palLlvmLinks, palLlvmMajor } = module_backends_pulse_c_llvm;
+const { shellQuote } = module_shell_lines;
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 const palArgvFile = "pal.argv";
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
-function runCommand(argv, cwd, env = process.env) {
+function runCommand(argv, cwd, env = process.env, input) {
     return new Promise(done => {
-        const childEnvironment = childEnv(env);
-        const file = launchFile(argv[0], childEnvironment);
+        const file = commandProgram(argv[0], cwd, env);
         if (file === undefined)
             return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-        const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+        // A program that exits before it reads all of `input` closes the pipe: its exit code says how it ended.
+        child.stdin?.on("error", () => undefined);
+        child.stdin?.end(input);
         const stdout = [];
         const stderr = [];
         child.stdout.on("data", chunk => stdout.push(chunk));
@@ -3603,10 +7797,10 @@ function readPalCommand(text, cwd) {
     const absolute = resolve(cwd, pal);
     return { pal: absolute, home: dirname(dirname(dirname(absolute))), options, includes };
 }
-/** The clang PAL was built with: the link PAL's build makes beside it, else `clang-20`. */
+/** The clang PAL was built with: the link PAL's build makes beside it, else `clang-23`. */
 function palClang(command) {
-    const linked = join(dirname(dirname(command.pal)), "llvm-20-bin", "clang");
-    return existsSync(linked) ? linked : "clang-20";
+    const linked = join(dirname(dirname(command.pal)), palLlvmLinks, "clang");
+    return existsSync(linked) ? linked : `clang-${palLlvmMajor}`;
 }
 /** Splits a compile command the way a POSIX shell splits words, quotes and backslashes read. */
 function shellWords(command) {
@@ -3747,30 +7941,94 @@ function databaseLookup(given) {
     // The file as a database names it: absolute, with no . or .. part, as ./-name.c has one.
     const file = resolve(given);
     for (let dir = dirname(file);; dir = dirname(dir)) {
-        const json = join(dir, "compile_commands.json");
-        if (existsSync(json)) {
-            let entries;
-            try {
-                entries = JSON.parse(readFileSync(json, "utf8"));
-            }
-            catch (error) {
-                return json + " can't be read: " + (error instanceof Error ? error.message : String(error));
-            }
-            const mine = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry.file === "string" && resolve(entry.directory ?? dir, entry.file) === file);
-            if (mine.length !== 1)
-                return json + " has " + (mine.length ? "more than one entry" : "no entry") + " for " + file + ", so PAL has no single command for it";
-            const entry = mine[0];
-            const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
-            return databaseEntry(json, resolve(dir, entry.directory ?? "."), argv[0] ?? "", argv.slice(1), file);
+        for (const name of ["compile_commands.json", "compile_flags.txt"]) {
+            const path = join(dir, name);
+            if (!existsSync(path))
+                continue;
+            const read = databaseText(path);
+            return typeof read === "string" ? databaseIn(path, read, file) : path + " " + read.problem;
         }
-        // One flag a line, as clang's FixedCompilationDatabase reads it: split at each line feed, the whitespace around each
-        // trimmed, a blank line left out. Its program is "clang-tool", with no driver mode of its own, and the file follows.
-        const flags = join(dir, "compile_flags.txt");
-        if (existsSync(flags))
-            return databaseEntry(flags, dir, undefined, readFileSync(flags, "utf8").split("\n").map(line => line.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "")).filter(Boolean), file);
         if (dirname(dir) === dir)
             return undefined;
     }
+}
+/** The most bytes a compilation database pdd-kit reads may hold: one past it is refused, never read into memory. */
+const databaseLimit = 256 * 1024 * 1024;
+/**
+ * The bytes of the compilation database at `path`, with its status after they were read, or why they can't be read:
+ * through one open file that waits on no writer (a FIFO opens at once), only when that file is a regular one, only when
+ * it holds at most `databaseLimit` bytes, and only when nothing wrote it while it was read. So a database that isn't a
+ * file never blocks the reading, and one too large is never read whole.
+ */
+function databaseBytes(path) {
+    let fd;
+    try {
+        fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    }
+    catch (error) {
+        return { problem: "can't be opened: " + (error instanceof Error ? error.message : String(error)) };
+    }
+    try {
+        const before = fstatSync(fd, { bigint: true });
+        if (!before.isFile())
+            return { problem: "isn't a regular file, so it can't be read as a compilation database" };
+        if (before.size > BigInt(databaseLimit))
+            return { problem: "holds " + before.size + " bytes, more than the " + databaseLimit + " a compilation database may hold" };
+        // One byte more than the file held, so a file that grows as it is read is seen to.
+        const bytes = Buffer.alloc(Number(before.size) + 1);
+        let read = 0;
+        while (read < bytes.length) {
+            const count = readSync(fd, bytes, read, bytes.length - read, null);
+            if (count === 0)
+                break;
+            read += count;
+        }
+        const after = fstatSync(fd, { bigint: true });
+        if (BigInt(read) !== before.size || after.size !== before.size || after.mtimeNs !== before.mtimeNs)
+            return { problem: "was written while it was read" };
+        return { bytes: bytes.subarray(0, read), stat: after };
+    }
+    catch (error) {
+        // A file whose status or bytes the system can't give (EIO, a file gone from under its descriptor) is one refused.
+        return { problem: "can't be read: " + (error instanceof Error ? error.message : String(error)) };
+    }
+    finally {
+        try {
+            closeSync(fd);
+        }
+        catch {
+            // What was read, or why not, is already decided; a descriptor that won't close changes neither.
+        }
+    }
+}
+/** The text of the compilation database at `path`, read as `databaseBytes` reads it, or why it can't be read. */
+function databaseText(path) {
+    const read = databaseBytes(path);
+    return "problem" in read ? read : read.bytes.toString("utf8");
+}
+/**
+ * The command the compilation database at `path`, which holds `text`, gives the absolute `file`, or why it gives none:
+ * a compile_commands.json's one entry for it, or compile_flags.txt's flags.
+ */
+function databaseIn(path, text, file) {
+    const dir = dirname(path);
+    // One flag a line, as clang's FixedCompilationDatabase reads it: split at each line feed, the whitespace around each
+    // trimmed, a blank line left out. Its program is "clang-tool", with no driver mode of its own, and the file follows.
+    if (basename(path) === "compile_flags.txt")
+        return databaseEntry(path, dir, undefined, text.split("\n").map(line => line.replace(/^[ \t\n\v\f\r]+|[ \t\n\v\f\r]+$/g, "")).filter(Boolean), file);
+    let entries;
+    try {
+        entries = JSON.parse(text);
+    }
+    catch (error) {
+        return path + " can't be read: " + (error instanceof Error ? error.message : String(error));
+    }
+    const mine = (Array.isArray(entries) ? entries : []).filter(entry => typeof entry.file === "string" && resolve(entry.directory ?? dir, entry.file) === file);
+    if (mine.length !== 1)
+        return path + " has " + (mine.length ? "more than one entry" : "no entry") + " for " + file + ", so PAL has no single command for it";
+    const entry = mine[0];
+    const argv = Array.isArray(entry.arguments) ? entry.arguments : shellWords(entry.command ?? "");
+    return databaseEntry(path, resolve(dir, entry.directory ?? "."), argv[0] ?? "", argv.slice(1), file);
 }
 /**
  * The one input of the one compiler job in what clang's driver prints for `-###`, spelled as the command's words name
@@ -3799,22 +8057,27 @@ function compiledInput(printed) {
  * command compiles (`compiledInput`), and exits 2 unless it is PAL's input, spelled as PAL spells it, named by one word.
  */
 const databaseScript = () => [
-    'const { existsSync, readFileSync } = require("node:fs");',
+    'const { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync } = require("node:fs");',
+    "const databaseLimit = " + databaseLimit + ";",
     'const { spawnSync } = require("node:child_process");',
-    'const { dirname, join, resolve } = require("node:path");',
+    'const { basename, dirname, join, resolve } = require("node:path");',
     shellWords.toString(),
     withoutOutput.toString(),
     driverMode.toString(),
     programTarget.toString(),
     palSpelled.toString(),
     databaseEntry.toString(),
+    databaseIn.toString(),
+    databaseBytes.toString(),
+    databaseText.toString(),
     databaseLookup.toString(),
     compiledInput.toString(),
-    "const found = databaseLookup(process.argv[2]);",
+    // Given a database and the check's own copy of it, the copy is read in its place, and no other database is looked for.
+    "const [file, input, clang, database, copy] = process.argv.slice(2);",
+    "const found = database === undefined ? databaseLookup(file) : databaseIn(database, readFileSync(copy, \"utf8\"), resolve(file));",
     'if (typeof found === "string") { console.error(found); process.exit(2); }',
     // A command the reader can't rebuild as clang reads it stops here, before any clang runs on it or any flag of it is printed.
-    'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + process.argv[2] + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
-    "const [input, clang] = process.argv.slice(3);",
+    'if (found !== undefined && found.problem !== undefined) { console.error(found.database + "\'s command for " + file + " can\'t be read as PAL reads it: " + found.problem); process.exit(2); }',
     "if (input !== undefined && found !== undefined && found.words !== undefined) {",
     '  const ran = spawnSync(clang, [...found.mode === undefined ? [] : [found.mode], "-###", "-fsyntax-only", ...found.words], { cwd: found.directory, encoding: "utf8" });',
     '  const driven = ran.status === 0 ? compiledInput((ran.stdout ?? "") + (ran.stderr ?? "")) : { problem: clang + " -### exits " + (ran.status ?? ran.error) + ": " + ((ran.stderr ?? "").trim().split("\\n").pop() ?? "") };',
@@ -3824,6 +8087,49 @@ const databaseScript = () => [
     'const lines = found === undefined ? [] : [found.directory, found.mode ?? "", ...found.flags, ...found.after === undefined ? [] : ["--", ...found.after]];',
     'if (lines.some(line => line.includes("\\n"))) { console.error(found.database + " has a flag with a line break, which a line can\'t hold"); process.exit(2); }',
     'process.stdout.write(lines.map(line => line + "\\n").join(""));',
+].join("\n");
+/** The lines every database script starts with: Node.js's own modules, and `databaseBytes` with its limit. */
+const databaseReading = () => [
+    'const { closeSync, constants, fstatSync, openSync, readFileSync, readSync, writeFileSync } = require("node:fs");',
+    "const databaseLimit = " + databaseLimit + ";",
+    databaseBytes.toString(),
+];
+/**
+ * The script that copies a compilation database, its first argument, into the check's own file, its second, read once
+ * as `databaseBytes` reads it, with the file's identity beside the copy in `.id` (its device, inode, size and
+ * modification time, as the open file had them) and in `.path` the path as Node.js was given it, which on Windows is
+ * the native one the shell translated, so the database is opened by the same path each time.
+ */
+const databaseCopyScript = () => [
+    ...databaseReading(),
+    "const [path, copy] = process.argv.slice(2);",
+    "const found = databaseBytes(path);",
+    'if ("problem" in found) { console.error(path + " " + found.problem); process.exit(2); }',
+    'writeFileSync(copy, found.bytes, { flag: "wx", mode: 0o600 });',
+    'writeFileSync(copy + ".id", [found.stat.dev, found.stat.ino, found.stat.size, found.stat.mtimeNs].join(" ") + "\\n", { flag: "wx", mode: 0o600 });',
+    'writeFileSync(copy + ".path", path, { flag: "wx", mode: 0o600 });',
+].join("\n");
+/**
+ * The script that says whether each compilation database the check read, one a line of its first argument, the k-th
+ * copied to `<second argument>/k`, is still the very file the check read: read as the copy was, by the path its copy was
+ * taken from (`k.path`), with the same bytes and the same device, inode, size and modification time. Each that isn't
+ * prints why.
+ */
+const databaseSameScript = () => [
+    ...databaseReading(),
+    "const [list, folder] = process.argv.slice(2);",
+    "let changed = false;",
+    'readFileSync(list, "utf8").split("\\n").filter(Boolean).forEach((_, index) => {',
+    '  const copy = folder + "/" + (index + 1);',
+    '  const path = readFileSync(copy + ".path", "utf8");',
+    "  const found = databaseBytes(path);",
+    '  const why = "problem" in found ? "it " + found.problem'
+        + ' : !found.bytes.equals(readFileSync(copy)) ? "its bytes differ from the ones the check read"'
+        + ' : [found.stat.dev, found.stat.ino, found.stat.size, found.stat.mtimeNs].join(" ") !== readFileSync(copy + ".id", "utf8").trim() ? "it is another file, or the same one written again (its device, inode, size or modification time differ)"'
+        + " : undefined;",
+    '  if (why !== undefined) { console.error(path + " isn\'t the file pulse-c\'s check read: " + why); changed = true; }',
+    "});",
+    "process.exit(changed ? 2 : 0);",
 ].join("\n");
 /**
  * The file the driver of the clang PAL is built with compiles for a compilation database's command, as PAL's ClangTool
@@ -3877,6 +8183,21 @@ function palPreprocessor(command, database, file, cwd, mode = []) {
         cwd: database?.directory ?? cwd,
     };
 }
+/**
+ * clang's AST, as JSON, of C that `palPreprocessor` printed, read from the standard input: the clang PAL is built with, in
+ * the database's driver mode, with the command's flags and `-fno-builtin` as PAL has them, reading the input as C already
+ * preprocessed, so the AST is of exactly the text given. The preprocessor's own flags (`-I`, `-D`, `-include`) have
+ * nothing left to do.
+ */
+function palAst(command, database, cwd) {
+    return {
+        argv: [
+            palClang(command), ...database?.mode === undefined ? [] : [database.mode], "-fno-builtin", ...database?.flags ?? [],
+            "-x", "cpp-output", "-fsyntax-only", "-Wno-unused-command-line-argument", "-Xclang", "-ast-dump=json", "-",
+        ],
+        cwd: database?.directory ?? cwd,
+    };
+}
 /** Splits a flags variable such as `$CFLAGS` into words, the way a shell does unquoted. */
 const envWords = (name) => (process.env[name] ?? "").split(/\s+/).filter(Boolean);
 /** The build's compiler on `file`, with `mode` (`-E` to preprocess, or `-c -o <object>`) before the file and before a database command's `--`; `includes` are the `-I` folders PAL had, which a build with no database gets too. */
@@ -3886,7 +8207,7 @@ function buildCommand(database, includes, file, mode, cwd) {
     return { argv: [process.env.CC || "cc", ...envWords("CPPFLAGS"), ...envWords("CFLAGS"), ...includes.flatMap(dir => ["-I", dir]), ...mode, file], cwd };
 }
 /** `argv` as one line to print, each word quoted when it needs it. */
-const showCommand = (argv) => argv.map(word => /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replace(/'/g, "'\\''")}'`).join(" ");
+const showCommand = (argv) => argv.map(shellQuote).join(" ");
 /** The last lines of a command's error output, on one line. */
 const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
 /**
@@ -3949,7 +8270,7 @@ async function preprocessProbe(source, command) {
         await rm(dir, { recursive: true, force: true });
     }
 }
-return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseScript, driverInput, palPreprocessor, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
+return { palArgvFile, runCommand, readPalCommand, databaseCommand, databaseLookup, databaseLimit, databaseBytes, databaseText, databaseIn, databaseScript, databaseCopyScript, databaseSameScript, driverInput, palPreprocessor, palAst, buildCommand, showCommand, errorTail, objectSymbols, preprocessProbe };
 })();
 
 // backends/pulse-c/preprocessed.ts
@@ -4034,6 +8355,27 @@ function preprocessedTokens(output) {
         line++;
     }
     return tokens;
+}
+/**
+ * The place of each line of a preprocessor's `-E` output, `output`'s line n at index n - 1: the file and line its line
+ * markers give, as `preprocessedTokens` reads them; undefined for a line marker itself.
+ */
+function outputPlaces(output) {
+    const places = [];
+    let file = "";
+    let line = 1;
+    for (const text of output.replace(/\r\n/g, "\n").split("\n")) {
+        const mark = marker.exec(text);
+        if (mark) {
+            line = Number(mark[1]);
+            file = markerFile(mark[2]);
+            places.push(undefined);
+            continue;
+        }
+        places.push({ file, line });
+        line++;
+    }
+    return places;
 }
 /**
  * The lines of a C source that hold a `#line` directive or a GNU line marker (`# 12 "file"`), as the preprocessor reads
@@ -4618,7 +8960,7 @@ function shown(tokens) {
     const texts = tokens.map(token => token.text);
     return texts.length > 16 ? `${texts.slice(0, 16).join(" ")} …` : texts.join(" ");
 }
-return { preprocessedTokens, lineDirectives, withLiteralKeys, stringAt, matching, palAnnotations, withoutPalAnnotations, withPalAssert, assertProbeExpression, assertProbeLine, assertProbeSource, assertExpansion, withBuildAssert, topLevelDeclarations, difference, differences, shown };
+return { preprocessedTokens, outputPlaces, lineDirectives, withLiteralKeys, stringAt, matching, palAnnotations, withoutPalAnnotations, withPalAssert, assertProbeExpression, assertProbeLine, assertProbeSource, assertExpansion, withBuildAssert, topLevelDeclarations, difference, differences, shown };
 })();
 
 // backends/pulse-c/trust.ts
@@ -4662,23 +9004,34 @@ const module_backends_pulse_c_trust = (() => {
  *   exempt;
  * - a C file whose compilation database command names it any other way than as the absolute path PAL is given, of which
  *   PAL keeps nothing;
+ * - a function a run's C file defines with no module PAL wrote for that definition with a body, which F* verified with
+ *   no error and no escape, at the line the definition starts on, in that run, by the name PAL gives it
+ *   (`palObligations` reads the definitions from clang's AST of the file); and a module of that kind PAL places in no
+ *   file of its run and no header its preprocessor opened;
  * - a module that isn't one of PAL's own kinds (`Func_`, `Global_`, `Struct_`, `Union_`, `Type_`, `Let_`, `Funcptr_`,
  *   `ArrayFill`, `TranslationErrors`), so `_include_pulse` text, however it got into the translation, without its TRUSTED
  *   comment at the place PAL's output gives it; and each `_inline_pulse` PAL's IR shows in a declaration without its
  *   own TRUSTED comment at, or above, that declaration;
  * - and a TRUSTED comment that sits on none of them.
  *
+ * The account is a ledger's (src/trust/ledger.ts): each C file of a run is a source, each function it defines an
+ * obligation, each proved module evidence, and each finding above a refusal, so only the ledger's verdict says it holds.
+ *
  * It imports only Node's own modules and pdd-kit modules that do, since the committed trust gate carries it.
  */
-const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
-const { programOnPath } = module_backends_path_program;
+const { pathFrom, realPathAsStored, repositoryPath, shownPath } = module_workflows_lib_repository_paths;
+const { leavesFolder } = module_leaves_folder;
+const { resolveProgram, spawnProgramSync } = module_program_launch;
 const { escapeReport, readFStarMessages, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
-const { matchTrusted, readSourceText, verdict } = module_backends_trust_kit_sites;
+const { blankFStar } = module_backends_fstar_kit_fstar_scan_rules;
+const { TrustLedger } = module_trust_ledger;
+const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
+const { readClangAst } = module_readers_clang_ast;
 const { readDepfile } = module_readers_depfile;
 const { readNulList } = module_readers_git_list;
 const { symbolClass } = module_readers_nm;
-const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
-const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
+const { buildCommand, databaseCommand, driverInput, errorTail, objectSymbols, palArgvFile, palAst, palPreprocessor, preprocessProbe, readPalCommand, runCommand, showCommand, } = module_backends_pulse_c_build;
+const { assertExpansion, assertProbeSource, differences, lineDirectives, palAnnotations, preprocessedTokens, shown, topLevelDeclarations, withBuildAssert, outputPlaces, withLiteralKeys, withPalAssert, withoutPalAnnotations, } = module_backends_pulse_c_preprocessed;
 /** The file `pal --print-ir` is kept in, beside the modules PAL wrote. */
 const palIrFile = "pal.ir";
 const targetFact = /^assume Palow_(?:little_endian : Pulse\.Lib\.C\.Palow\.Target\.little_endian == (?:true|false)|ptr_64 : Pulse\.Lib\.C\.Palow\.Target\.ptr_64 == (?:true|false)|max_align : FStar\.SizeT\.v Pulse\.Lib\.C\.Palow\.Target\.max_align == \d+)$/;
@@ -4746,6 +9099,33 @@ function contractOf(name, fst, fsti) {
     const pure = new RegExp(`^(?:assume val|let(?: rec)?) func_${escapeRegex(name)} ([^]*?)(?: =\\n|\\n\\n|$)`, "m").exec(fst);
     return pure ? { text: pure[1].trim(), divergent: false } : undefined;
 }
+/**
+ * Whether PAL's generated `text` defines `func_<name>` with a body (emit_palow.rs at the pinned commit): a Pulse `fn`, its
+ * signature's lines indented under it and then its body's `{`, or a `let` with its value, each starting a line. The
+ * text is read as F*'s lexer reads it (`blankFStar`), so a comment or a string spelling a definition is none.
+ */
+function definesBody(text, name) {
+    const lines = blankFStar(text).split("\n");
+    const head = new RegExp(`^(fn|let)(?: rec)? func_${escapeRegex(name)}(?: |$)`);
+    for (const [at, line] of lines.entries()) {
+        const found = head.exec(line);
+        if (found === null)
+            continue;
+        if (found[1] === "let") {
+            // A let's declaration runs to the blank line after it, and its value follows the ` =` its head ends with.
+            const end = lines.indexOf("", at);
+            if (lines.slice(at, end < 0 ? undefined : end).some(later => later.endsWith(" =")))
+                return true;
+            continue;
+        }
+        let next = at + 1;
+        while (next < lines.length && /^\s+\S/.test(lines[next]))
+            next++;
+        if (lines[next] === "{")
+            return true;
+    }
+    return false;
+}
 /** One declaration of PAL's IR: the name it declares (none for an `_include_pulse` or what has no call shape) and how many `_inline_pulse` it holds. */
 function irDeclarations(ir) {
     const found = [];
@@ -4786,9 +9166,9 @@ const buildIncludes = (command) => command.options.flatMap((option, index) => op
  * git's listing fails or can't be read, or a folder the walk must read can't be, or holds a name that isn't UTF-8.
  */
 async function repositoryCFiles(root) {
-    const git = programOnPath("git");
+    const git = resolveProgram("git");
     // Read as the bytes git printed, so a name that isn't UTF-8 is refused rather than changed in the decoding.
-    const listed = git === undefined ? undefined : spawnSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
+    const listed = git === undefined ? undefined : spawnProgramSync(git, ["ls-files", "-z", "--", "*.c"], { cwd: root, env: { ...process.env, LC_ALL: "C" }, maxBuffer: 1 << 28 });
     if (listed?.status === 0) {
         const read = readNulList(listed.stdout);
         return read.unread.length ? `git ls-files -z lists them in a way pdd-kit can't read (${read.unread.slice(0, 3).join("; ")})` : read.records.map(file => resolve(root, file));
@@ -4905,6 +9285,9 @@ async function readBoth(file, command, cwd, expansions, database) {
         build: withLiteralKeys(withBuildAssert(withoutPalAnnotations(located(preprocessedTokens(buildOutput.stdout), build.cwd)), expansions.get(key))),
         command: build,
         opened: { pal: opened.pal.records, build: opened.build.records },
+        output: palOutput.stdout,
+        outputCwd: pal.cwd,
+        built: new Set(preprocessedTokens(buildOutput.stdout).map(token => token.text)),
     };
 }
 /** The tokens of a declaration outside every bracket: its specifiers, qualifiers and names. */
@@ -4938,6 +9321,191 @@ function palInput(path) {
     const parts = (path.startsWith("/") ? path : `${process.cwd()}/${path}`).split("/").filter(part => part !== "" && part !== ".");
     return `${lead}${parts.join("/")}`;
 }
+/**
+ * The prefix PAL gives the TU-local names of each file of a run of more than one, which tells them apart from another
+ * file's (src/pass/linkage.rs, `identities` and `prefix`, at the pinned commit): `__pal_tu_`, the 64-bit FNV-1a of the
+ * file's real path from the deepest folder all of the run's files are under, its parts joined by `/`, and `_`. A run of
+ * one file has none. Undefined when a real path can't be read, as PAL then translates nothing.
+ */
+function unitPrefixes(files) {
+    if (files.length < 2)
+        return new Map(files.map(file => [file, ""]));
+    let reals;
+    try {
+        reals = files.map(file => realPathAsStored(file, true));
+    }
+    catch {
+        return undefined;
+    }
+    let top = dirname(reals[0]);
+    for (const real of reals) {
+        while (leavesFolder(relative(top, dirname(real)))) {
+            if (dirname(top) === top)
+                return undefined;
+            top = dirname(top);
+        }
+    }
+    const prefixes = new Map();
+    for (const [index, real] of reals.entries()) {
+        let hash = 0xcbf29ce484222325n;
+        for (const byte of Buffer.from(pathFrom(top, real), "utf8"))
+            hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
+        prefixes.set(files[index], `__pal_tu_${hash.toString(16).padStart(16, "0")}_`);
+    }
+    return prefixes;
+}
+/** The name the account gives a run's C file, a source it must account for: the file and the run, since one file can be in two. */
+const runSource = (root, run, file) => `${shownPath(root, file)} in run ${run + 1}`;
+/** The key of a function a run's C file defines and of the module PAL proved for it: PAL's name for it, the file, the line its definition starts on, and the run. */
+const functionKey = (run, file, name, line) => `${name} at ${file}:${line} in run ${run + 1}`;
+/** PAL's anchors for pal.h's Pulse blocks, by the start of the name and the annotation pal.h gives each (cpp/impl.cpp's HandleDecl at the pinned commit). */
+const palAnchors = [
+    ["__pal_include_anchor", "pal-includes"], ["__pal_let_anchor", "pal-let"], ["__pal_let_rec_anchor", "pal-let-rec"],
+    ["__pal_letimpure_anchor", "pal-letimpure"], ["__pal_type_anchor", "pal-type"],
+];
+/**
+ * The annotation an annotate attribute names, read from the text clang parsed where it starts: `annotate`,
+ * `__annotate__` or a `clang::` one, `(`, a string literal, then `)` when it has no other argument or `,` when it has,
+ * with only spaces and tabs between them, so that no other line, which a macro's end or a directive could make other
+ * tokens, lies between. Undefined for any other text, a macro or a split string among them: an annotation it can't read
+ * exempts no function.
+ */
+function annotationAt(text, offset) {
+    const match = /^(?:(?:clang|_Clang|__clang__)[ \t]*::[ \t]*)?(?:annotate|__annotate__)[ \t]*\([ \t]*"([^"\\\r\n]*)"[ \t]*([),])/.exec(text.subarray(offset, offset + 4096).toString("latin1"));
+    return match === null ? undefined : { name: match[1], more: match[2] === "," };
+}
+/**
+ * pulse-c's obligation source: each function a run's C file itself defines, which PAL must have proved, read from
+ * clang's AST of the C PAL's preprocessor printed for the file, the very text the account compared with the build's
+ * (`palAst` reads it from the standard input), and placed by that text's line markers. Each is keyed by the name PAL
+ * gives it (the file's prefix before a TU-local one's in a run of several files, `unitPrefixes`), its file, the line
+ * its definition starts on and the run. PAL keeps a declaration only where clang places its start in the file PAL is
+ * given (src/pass/prune.rs), and leaves out, by its documentation, only these, each of which prints a SKIP line:
+ *
+ * - a function `_pal_ignore` marks on every declaration of it, as `isIgnored` in cpp/impl.cpp reads it: an annotate
+ *   attribute `pal-ignore` with no argument;
+ * - PAL's own anchor for pal.h's `_include_pulse`, `_let`, `_let_rec`, `_letimpure` and `_type` blocks, which it reads
+ *   as Pulse: a function of that name with the block's annotation and its two arguments, no parameter, no result, an
+ *   empty body, and a name the build's preprocessor never prints for the file, so the build compiles no such function;
+ * - a definition a header holds (doc/internals.md, "Prune"): PAL translates it only where the run's code calls it.
+ *
+ * Every annotation is read from that same text, where clang says it starts, so what exempts a function is what clang
+ * parsed and the account compared. A file whose AST clang can't make is incomplete; a declaration it can't read or
+ * place, or one whose earlier declaration the AST doesn't hold, is unread.
+ */
+async function palObligations(ledger, lines, run) {
+    const show = (path) => shownPath(run.root, path);
+    /** The SKIP lines printed for the definitions of headers, which each file of the run that includes them holds. */
+    const shown = new Set();
+    for (const { file, database, output, outputCwd, built } of run.read) {
+        const source = runSource(run.root, run.index, file);
+        const main = repositoryPath(run.root, file);
+        let real;
+        try {
+            real = realPathAsStored(file, true);
+        }
+        catch {
+            lines.push(ledger.incomplete(`AST        ${show(file)}  its real path can't be read, so which declarations clang places in it can't be told`));
+            continue;
+        }
+        if (main === undefined) {
+            lines.push(ledger.incomplete(`AST        ${show(file)}  isn't in the repository, so the functions it defines can't be keyed`));
+            continue;
+        }
+        const text = Buffer.from(output, "utf8");
+        const ast = palAst(run.command, database, run.cwd);
+        const ran = await runCommand(ast.argv, ast.cwd, { ...process.env, LC_ALL: "C" }, text);
+        if (ran.code !== 0) {
+            lines.push(ledger.incomplete(`AST        ${show(file)}  clang's AST of it, which tells the functions it defines, can't be made: ${showCommand(ast.argv)} exits ${ran.code ?? "without starting"}: ${errorTail(ran)}`));
+            continue;
+        }
+        const unread = (line) => lines.push(ledger.unread(`UNREAD     clang's AST of ${show(file)}: ${line}`));
+        const before = lines.length;
+        const declarations = ledger.records(readClangAst(ran.stdout), `clang's AST of ${show(file)}`, lines);
+        let complete = lines.length === before;
+        const byId = new Map(declarations.map(declaration => [declaration.id, declaration]));
+        const places = outputPlaces(output);
+        /** The annotations of `declaration`, each read from the text clang parsed where it says the annotation starts; undefined for each it can't read. */
+        const annotations = (declaration) => declaration.annotations.map(annotation => {
+            const read = annotation.spelled?.file === "<stdin>" ? annotationAt(text, annotation.spelled.offset) : undefined;
+            return read === undefined ? undefined : { ...read, args: annotation.args };
+        });
+        const reals = new Map();
+        const realOf = (path) => {
+            if (!reals.has(path)) {
+                try {
+                    reals.set(path, realPathAsStored(path, true));
+                }
+                catch {
+                    reals.set(path, undefined);
+                }
+            }
+            return reals.get(path);
+        };
+        let asked = 0;
+        for (const definition of declarations) {
+            if (definition.body === undefined)
+                continue;
+            const { name } = definition;
+            // Where the definition starts, by the line markers of the text clang parsed.
+            const place = definition.start.file === "<stdin>" ? places[definition.start.line - 1] : undefined;
+            const path = place === undefined || place.file.startsWith("<") ? undefined : resolve(outputCwd, place.file);
+            const at = path === undefined ? undefined : realOf(path);
+            if (place === undefined || path === undefined || at === undefined) {
+                unread(`${name} starts at ${place === undefined ? `no line the preprocessor's markers place (${definition.start.file}:${definition.start.line})` : `${place.file}:${place.line}, a file whose real path can't be read`}, so whether it is in the file PAL translates can't be told`);
+                complete = false;
+                continue;
+            }
+            const where = `${show(path)}:${place.line}`;
+            if (at !== real) {
+                const line = `SKIP       ${where}  ${name}: a header's definition, which PAL proves only where the code it translates calls it`;
+                if (repositoryPath(run.root, at) !== undefined && basename(at) !== "pal.h" && !shown.has(line))
+                    lines.push(line);
+                shown.add(line);
+                continue;
+            }
+            // Every declaration of it, from the definition back to the first, each by the id its later one names.
+            const chain = [definition];
+            for (let previous = definition.previous; previous !== undefined && chain.length <= declarations.length; previous = chain.at(-1).previous) {
+                const earlier = byId.get(previous);
+                if (earlier === undefined)
+                    break;
+                chain.push(earlier);
+            }
+            if (chain.at(-1).previous !== undefined) {
+                unread(`${name} at ${where}: its earlier declaration ${chain.at(-1).previous} isn't a function declaration of the AST`);
+                complete = false;
+                continue;
+            }
+            const anchor = palAnchors.find(([prefix]) => name.startsWith(prefix));
+            if (anchor !== undefined && definition.body.empty && definition.type === "void (void)" && !built.has(name)
+                && annotations(definition).some(read => read?.name === anchor[1] && read.more && read.args === 2)) {
+                lines.push(`SKIP       ${where}  ${name}: PAL's anchor for a pal.h Pulse block, which it reads as Pulse and the build's C never holds`);
+                continue;
+            }
+            if (chain.every(declaration => annotations(declaration).some(read => read?.name === "pal-ignore" && !read.more && read.args === 0))) {
+                lines.push(`SKIP       ${where}  ${name}: _pal_ignore on every declaration of it, so PAL leaves it out`);
+                continue;
+            }
+            // A function is TU-local when any declaration of it says static, which the later ones inherit.
+            const prefix = chain.some(declaration => declaration.static) ? run.prefixes?.get(file) : "";
+            if (prefix === undefined) {
+                lines.push(ledger.incomplete(`AST        ${where}  ${name}: the run's files can't all be read by their real paths, so the name PAL gives this static function can't be told`));
+                complete = false;
+                continue;
+            }
+            const unknown = ledger.obligation(source, "pal-function", functionKey(run.index, main, `${prefix}${name}`, place.line), `${where} ${name}`);
+            if (unknown !== undefined)
+                lines.push(unknown);
+            asked++;
+        }
+        if (!asked && complete) {
+            const unknown = ledger.nothingToCheck(source);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+    }
+}
 /** The tokens of each file, in the order the preprocessor printed them. */
 function byFile(tokens) {
     const files = new Map();
@@ -4963,8 +9531,8 @@ async function palTrust(options) {
     const root = resolve(options.root);
     const show = (path) => shownPath(root, path);
     const lines = [];
-    let problems = 0;
-    const fail = (line) => { problems++; lines.push(line); };
+    const ledger = new TrustLedger();
+    const fail = (line) => { lines.push(ledger.refusal(line)); };
     const sources = new Map();
     const read = async (path) => {
         if (!sources.has(path)) {
@@ -5060,6 +9628,10 @@ async function palTrust(options) {
         return symbols.get(file);
     };
     for (const [index, run] of options.runs.entries()) {
+        // Each C file of the run is a source the account must account for: by the functions it defines, or by its AST's word
+        // that it defines none.
+        for (const entry of run.files)
+            ledger.source(runSource(root, index, resolve(root, entry)));
         const out = resolve(root, run.out);
         const diagnostics = (await readFile(join(out, "diagnostics.json"), "utf8").catch(() => undefined))?.trim();
         if (diagnostics !== "{}")
@@ -5090,6 +9662,8 @@ async function palTrust(options) {
             }
         }
         const errored = new Set();
+        /** Each implementation F* says it verified, discharging every verification condition: its own positive word. */
+        const verified = new Set();
         for (const name of names) {
             const module = name.replace(/\.fsti?$/, "");
             const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
@@ -5098,7 +9672,9 @@ async function palTrust(options) {
                 errored.add(module);
                 continue;
             }
-            const { messages: read_, errorsReported, unreadable } = readFStarMessages(messages);
+            const { messages: read_, errorsReported, verified: modules, discharged, unreadable } = readFStarMessages(messages);
+            if (name.endsWith(".fst") && discharged && modules.includes(module))
+                verified.add(module);
             for (const line of unreadable)
                 fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
             // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
@@ -5160,7 +9736,10 @@ async function palTrust(options) {
             }
             if (origin === undefined || module !== `Func_${origin.declName}`)
                 continue;
-            functions.push({ run: index, module, origin, kind: assumed ?? "defined", contract: contractOf(origin.declName, text, fsti), clean: !escapes && !errored.has(module) });
+            functions.push({
+                run: index, module, origin, kind: assumed ?? "defined", contract: contractOf(origin.declName, text, fsti), clean: !escapes && !errored.has(module),
+                proved: assumed === undefined && definesBody(text, origin.declName) && verified.has(module),
+            });
         }
         // Each _inline_pulse PAL's IR shows, at the declaration PAL's output places.
         const ir = await readFile(join(out, palIrFile), "utf8").catch(() => undefined);
@@ -5246,6 +9825,46 @@ async function palTrust(options) {
             }
             here.push(reading);
             lines.push(`compared   ${show(file)}  as PAL reads it and as the build compiles it: ${showCommand(reading.command.argv.filter((word, at, argv) => word !== "-MD" && word !== "-MF" && argv[at - 1] !== "-MF"))}`);
+        }
+        // What the run had to prove: each function its C files define, read from clang's AST of each file read whole, the
+        // database command the gate checked for it and nothing read again.
+        const whole = [];
+        for (const reading of here) {
+            const database = await databases.get(reading.file);
+            whole.push({ file: reading.file, database: typeof database === "object" ? database : undefined, output: reading.output, outputCwd: reading.outputCwd, built: reading.built });
+        }
+        await palObligations(ledger, lines, { index, root, cwd, command, read: whole, prefixes: unitPrefixes(run.files.map(entry => resolve(root, entry))) });
+        // What PAL proved of them: each function module it wrote with a body that F* verified with no error and no escape, by
+        // the file and line PAL places it at. One PAL places in a header its preprocessor opened is the header's function,
+        // which the run's code calls and no obligation names; one it places anywhere else proves what can't be told.
+        const runFiles = new Set(run.files.map(entry => repositoryPath(root, resolve(root, entry))).filter((path) => path !== undefined));
+        const headers = new Set();
+        for (const reading of here) {
+            for (const opened of reading.opened.pal) {
+                try {
+                    headers.add(realPathAsStored(opened, true));
+                }
+                catch {
+                    // A header whose real path can't be read places no module.
+                }
+            }
+        }
+        for (const proved of functions.filter(entry => entry.run === index && entry.clean && entry.proved)) {
+            const { origin } = proved;
+            const path = origin.file === undefined ? undefined : repositoryPath(root, origin.file);
+            if (path !== undefined && runFiles.has(path)) {
+                ledger.evidence("pal-function", functionKey(index, path, origin.declName, origin.start.line), proved.module);
+                continue;
+            }
+            let header = false;
+            try {
+                header = origin.file !== undefined && headers.has(realPathAsStored(origin.file, true));
+            }
+            catch {
+                header = false;
+            }
+            if (!header)
+                lines.push(ledger.unread(`UNREAD     ${proved.module}: PAL places it in ${origin.file === undefined ? "no file" : show(origin.file)}, neither a C file of its run nor a header its preprocessor opened, so what it proves can't be told`));
         }
         // _pal_admit, however a macro spelled it: the annotation PAL reads it by.
         const admits = new Map();
@@ -5341,7 +9960,7 @@ async function palTrust(options) {
             fail(`ASSUMPTION ${at(declarations.find(declaration => declaration.body).tokens[0])}  ${name} has a body that PAL took as an outside function's (_pal_admit, however it is spelled), whatever comment it has: prove it instead`);
             continue;
         }
-        const proved = functions.find(other => other.kind === "defined" && other.clean && other.origin.declName === name && other.contract !== undefined && contract !== undefined
+        const proved = functions.find(other => other.clean && other.proved && other.origin.declName === name && other.contract !== undefined && contract !== undefined
             && other.contract.text === contract.text && (!other.contract.divergent || contract.divergent));
         const label = `${assumed.kind === "pure" ? "the _pure" : "the"} outside function ${name}, whose contract PAL assumes`;
         if (proved !== undefined && proved.origin.file !== undefined) {
@@ -5440,10 +10059,11 @@ async function palTrust(options) {
         fail(`LINK       ${link.name}  PAL proved its body in ${show(link.binder)}, which the link must bind, but ${why.join(", and ")}`);
     }
     const trust = matchTrusted(sites, [...sources.values()], options.owned ?? (() => true), root);
-    lines.push(...trust.lines);
-    problems += trust.problems;
-    lines.push(verdict(problems));
-    return { text: lines.join("\n"), ok: problems === 0 };
+    for (const line of trust.lines)
+        lines.push(/^(?:MISSING|STRAY) /.test(line) ? ledger.refusal(line) : line);
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { text: lines.join("\n"), ok: verdict.justified };
 }
 return { palIrFile, irDeclarations, palTrust };
 })();
@@ -5497,232 +10117,6 @@ function readSourceRanges(text) {
 return { readSourceRanges };
 })();
 
-// backends/trust-kit/ledger-rules.ts
-const module_backends_trust_kit_ledger_rules = (() => {
-/**
- * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
- * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
- * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
- * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
- * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
- */
-/** Whether `among` holds a fact of `fact`'s kind and key. */
-function hasMatch(fact, among) {
-    //@ type k nat
-    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
-    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
-    let found = false;
-    let k = 0;
-    while (k < among.length) {
-        //@ invariant k <= among.length
-        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
-        //@ decreases among.length - k
-        if (among[k].kind === fact.kind && among[k].key === fact.key)
-            found = true;
-        k = k + 1;
-    }
-    return found;
-}
-/** How many of `facts` have no fact of their kind and key in `among`. */
-function unmatchedCount(facts, among) {
-    //@ type i nat
-    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
-    //@ ensures \result >= 0
-    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
-    let count = 0;
-    let i = 0;
-    while (i < facts.length) {
-        //@ invariant i <= facts.length
-        //@ invariant count >= 0
-        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
-        //@ decreases facts.length - i
-        if (!hasMatch(facts[i], among))
-            count = count + 1;
-        i = i + 1;
-    }
-    return count;
-}
-/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
-function accountedFor(name, obligations, empty) {
-    //@ type k nat
-    //@ type d nat
-    // Note: the rule itself, so a proof that imports this file can apply it.
-    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
-    let found = false;
-    let k = 0;
-    while (k < obligations.length) {
-        //@ invariant k <= obligations.length
-        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
-        //@ decreases obligations.length - k
-        if (obligations[k].source === name)
-            found = true;
-        k = k + 1;
-    }
-    let listed = false;
-    let d = 0;
-    while (d < empty.length) {
-        //@ invariant d <= empty.length
-        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
-        //@ decreases empty.length - d
-        if (empty[d] === name)
-            listed = true;
-        d = d + 1;
-    }
-    return found || listed;
-}
-/** How many of `sources` aren't accounted for. */
-function unaccountedCount(sources, obligations, empty) {
-    //@ type i nat
-    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
-    //@ ensures \result >= 0
-    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
-    let count = 0;
-    let i = 0;
-    while (i < sources.length) {
-        //@ invariant i <= sources.length
-        //@ invariant count >= 0
-        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
-        //@ decreases sources.length - i
-        if (!accountedFor(sources[i], obligations, empty))
-            count = count + 1;
-        i = i + 1;
-    }
-    return count;
-}
-/**
- * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
- * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
- * evidence with no obligation.
- */
-function problemCount(ledger) {
-    // Note: a count, never negative, which the verdict's last line names.
-    //@ ensures \result >= 0
-    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
-    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
-    let missing = 0;
-    if (ledger.sources.length === 0)
-        missing = 1;
-    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
-    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
-    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
-    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
-}
-/** Whether the account is justified: it has no problem at all. */
-function justified(ledger) {
-    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
-    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
-    return problemCount(ledger) === 0;
-}
-return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
-})();
-
-// backends/trust-kit/ledger.ts
-const module_backends_trust_kit_ledger = (() => {
-/**
- * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
- * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
- * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
- * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
- * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
- * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
- * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
- * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
- */
-const { accountedFor, hasMatch, justified, problemCount } = module_backends_trust_kit_ledger_rules;
-/** The last line of an account that holds, which the prove command and CI read. */
-const justifiedLine = "trust account: justified";
-/** The line for an obligation no evidence covers. */
-const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
-/** The line for evidence that covers no obligation. */
-const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
-/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
-class TrustLedger {
-    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
-    /**
-     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
-     * by its obligation source's word that it holds nothing to check.
-     */
-    source(name) {
-        this.#facts.sources.push(name);
-    }
-    /**
-     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
-     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
-     * account wasn't given is a problem, and the line naming it comes back for the account to print.
-     */
-    obligation(from, kind, key, where) {
-        this.#facts.obligations.push({ kind, key, source: from, where });
-        return this.#unknown(from);
-    }
-    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
-    evidence(kind, key, where) {
-        this.#facts.evidence.push({ kind, key, source: "", where });
-    }
-    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
-    refusal(line) {
-        this.#facts.refusals.push(line);
-        return line;
-    }
-    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
-    unread(line) {
-        this.#facts.unread.push(line);
-        return line;
-    }
-    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
-    incomplete(line) {
-        this.#facts.incomplete.push(line);
-        return line;
-    }
-    /**
-     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
-     * and `subject` before the reader's own words, added to `lines` for the account to print.
-     */
-    records(read, subject, lines) {
-        for (const entry of read.unread)
-            lines.push(this.unread(`UNREAD     ${subject}: ${entry}`));
-        return read.records;
-    }
-    /**
-     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
-     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
-     * wasn't given is a problem, and the line naming it comes back for the account to print.
-     */
-    nothingToCheck(name) {
-        this.#facts.empty.push(name);
-        return this.#unknown(name);
-    }
-    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
-    #unknown(name) {
-        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
-    }
-    /**
-     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
-     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
-     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
-     * has no problem at all, else how many.
-     */
-    verdict() {
-        const facts = this.#facts;
-        const lines = [];
-        if (facts.sources.length === 0)
-            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
-        for (const name of facts.sources)
-            if (!accountedFor(name, facts.obligations, facts.empty))
-                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
-        for (const fact of facts.obligations)
-            if (!hasMatch(fact, facts.evidence))
-                lines.push(uncoveredLine(fact));
-        for (const fact of facts.evidence)
-            if (!hasMatch(fact, facts.obligations))
-                lines.push(strayLine(fact));
-        const holds = justified(facts);
-        lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
-        return { lines, justified: holds };
-    }
-}
-return { justifiedLine, TrustLedger };
-})();
-
 // readers/dotnet-sdks.ts
 const module_readers_dotnet_sdks = (() => {
 /**
@@ -5744,70 +10138,12 @@ function readDotnetSdks(listing) {
 return { readDotnetSdks };
 })();
 
-// backends/tools-home.ts
-const module_backends_tools_home = (() => {
-/**
- * Where pdd-kit keeps the backends' tools it installs, one folder per tool and version, shared by every project and run
- * on the machine: PDD_KIT_TOOLS_HOME, else ~/.pdd-kit/tools.
- */
-const toolsHome = (env = process.env) => env.PDD_KIT_TOOLS_HOME?.trim() || join(homedir(), ".pdd-kit", "tools");
-return { toolsHome };
-})();
-
-// backends/sh.ts
-const module_backends_sh = (() => {
-const { qualified, windowsPathFolders } = module_backends_path_program;
-/**
- * The sh every POSIX system has, Git for Windows' shell included, by the path that no PATH lookup can change: a command
- * names it so, never `sh` alone, which a relative or empty PATH entry could find in the folder the command runs in.
- */
-const posixSh = "/bin/sh";
-/**
- * The sh that runs a backend's own command line, which is an sh script on every system: `posixSh` on Linux and macOS. On
- * Windows, Git for Windows' sh.exe by its absolute path, never cmd: the one in the Git folder of the git.exe on PATH
- * (Git's `cmd`, `bin` or `mingw64\bin` folder), else in Git's usual install folders. Only a path that names its drive or
- * its share counts, so a relative one is never found again in the folder the check runs in. Undefined on Windows with
- * none.
- */
-function shProgram(platform = process.platform, env = process.env, exists = existsSync) {
-    if (platform !== "win32")
-        return posixSh;
-    const roots = [];
-    for (const folder of windowsPathFolders(env.Path ?? env.PATH ?? "").filter(qualified)) {
-        if (!exists(win32.join(folder, "git.exe")))
-            continue;
-        const parent = win32.dirname(folder);
-        const name = win32.basename(folder).toLowerCase();
-        if (name === "bin" && win32.basename(parent).toLowerCase() === "mingw64")
-            roots.push(win32.dirname(parent));
-        else if (name === "cmd" || name === "bin")
-            roots.push(parent);
-    }
-    for (const programs of [env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]])
-        if (programs)
-            roots.push(win32.join(programs, "Git"));
-    if (env.LOCALAPPDATA)
-        roots.push(win32.join(env.LOCALAPPDATA, "Programs", "Git"));
-    for (const root of roots.filter(qualified)) {
-        for (const sh of [win32.join(root, "bin", "sh.exe"), win32.join(root, "usr", "bin", "sh.exe")])
-            if (exists(sh))
-                return sh;
-    }
-    return undefined;
-}
-/** The argv that runs the command line `line` in sh, as `shProgram` finds it; undefined on a Windows with no sh. */
-function shArgv(line, platform = process.platform, env = process.env, exists = existsSync) {
-    const sh = shProgram(platform, env, exists);
-    return sh === undefined ? undefined : [sh, "-c", line];
-}
-return { posixSh, shProgram, shArgv };
-})();
-
 // backends/pulse-csharp/setup.ts
 const module_backends_pulse_csharp_setup = (() => {
+const { sh } = module_shell_lines;
 const { absolutePathLines } = module_backends_path_program;
 const { posixSh } = module_backends_sh;
-const { buildGuardLine, systemLine } = module_backends_system;
+const { buildGuardLine, platformsText, systemLine, systemProgramLine } = module_backends_system;
 /** pal-csharp at the commit the design pins; it has no tags. */
 const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558d6f3f52db", source: "https://github.com/FStarLang/pal-csharp" };
 /**
@@ -5816,9 +10152,14 @@ const palcsPin = { tool: "pal-csharp", version: "b569258c78f65366a5591f75f82b558
  * checks being `commit`, and Z3 5.3.0. `fstar.exe --version` names no nightly for it, which records the commit it built
  * in tools/fstar/version.txt. `z3Builds` is the Z3 5.3.0 build for each platform, as system.ts names it, that F*'s
  * `.scripts/get_fstar_z3.sh` at `head` downloads for that build, as pal-csharp's `make tools` runs it, with no `--kernel`
- * or `--arch`. There is none for a Linux whose C library is musl (its Linux builds need glibc), and none for Windows:
- * the script reads `uname -s` as Windows only under Cygwin, never under Git for Windows' sh, which pdd-kit runs, and has
- * no ARM64 Windows build. So pal-csharp can't be installed there.
+ * or `--arch`: the release asset's `url` and its `sha256`, as the release lists it, and the SHA-256 of the `bin/z3` in it
+ * (`z3`). `z3Downloads` are the other files that script downloads in make tools there: the Z3s F*'s own build runs with
+ * (4.8.5, 4.13.3 and 4.15.3, the x64 4.8.5 on ARM64 too) and Z3 5.3.0's license, beside its Linux x64 wheel. The script
+ * checks none of them, so palcsInstall runs make tools with a curl that keeps each only when its SHA-256 is the pinned
+ * one, and checks the `bin/z3` make tools leaves in tools/fstar/lib/fstar.
+ * There is none for a Linux whose C library is musl (its Linux builds need glibc), and none for Windows: the script
+ * reads `uname -s` as Windows only under Cygwin, never under Git for Windows' sh, which pdd-kit runs, and has no ARM64
+ * Windows build. So pal-csharp can't be installed there.
  */
 const palcsFStar = {
     version: "pal-csharp's source build of F* PR #4798",
@@ -5827,10 +10168,76 @@ const palcsFStar = {
     merged: "b09d608ca5a580ceebbb3ffae3d8cad4bbbfaf69",
     z3: "5.3.0",
     z3Builds: {
-        "linux-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3_solver-5.3.0.0-py3-none-manylinux_2_27_x86_64.whl",
-        "linux-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
-        "darwin-x64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
-        "darwin-arm64": "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
+        "linux-x64": {
+            url: "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3_solver-5.3.0.0-py3-none-manylinux_2_27_x86_64.whl",
+            sha256: "b69e5ae0d82ecfc93cfdf19c4096daff479a1c59476590418d115b7f80d73a45",
+            z3: "4da6a0f78424098b600a9112ebb9d8ce45de248a4913c26dd7d472e6dabef6d3",
+        },
+        "linux-arm64": {
+            url: "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-glibc-2.38.zip",
+            sha256: "3a00e85d1ba7499e76050e99df9a8e368c790d39a9eb6367a392d68ce704aa7f",
+            z3: "62cc90fbb1ce0d6310009a6feecf29ff719498950dbe5396ccff750130f1adcc",
+        },
+        "darwin-x64": {
+            url: "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-x64-osx-13.3.zip",
+            sha256: "9c897e5aaef0fe0751fa692feb695ebde15aa5641ec7871ca2995e067f5bbd1a",
+            z3: "ea476914a327d6efd95df296a71ac5c4cb227e35d18523d6686c92c8f2587b8f",
+        },
+        "darwin-arm64": {
+            url: "https://github.com/Z3Prover/z3/releases/download/z3-5.3.0/z3-5.3.0-arm64-osx-13.3.zip",
+            sha256: "ef56978326261537a3aaaceb788d2422d4c34daa4091cdb15af38abff56abfcb",
+            z3: "001ead70f37fe61180213352b1887bab7ff3ac642a36082063d08827d1d80e0c",
+        },
+    },
+    z3Downloads: [
+        { url: "https://github.com/Z3Prover/z3/releases/download/Z3-4.8.5/z3-4.8.5-x64-ubuntu-16.04.zip", sha256: "53ec8466bc33cbf099b3322ca46770e9fa742e81f0e8433a720746ac0f617c7d" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/Z3-4.8.5/z3-4.8.5-x64-osx-10.14.2.zip", sha256: "c99b9d128f40efa8de1e1068aca11c097823715c099439de0d1b91f53ff18c77" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-x64-glibc-2.35.zip", sha256: "32c7377026733c9d7b33c21cd77a68f50ba682367207b031a6bfd80140a8722f" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-arm64-glibc-2.34.zip", sha256: "5bc5fd2c501445970de3b13d5699ff601ff51d3e496cb15ce67d7ee2a4a93b03" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-x64-osx-13.7.zip", sha256: "8d4103854c0b7a59a27ae206d5d0f0fca48b65dbbe4fd1c13eed396d75da092f" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.13.3/z3-4.13.3-arm64-osx-13.7.zip", sha256: "2b2c6e23ff5488722bc93002e04c6d6f60d621af9d345f2e05a8691b40280e53" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-x64-glibc-2.39.zip", sha256: "94549c5e31a75b9c543fe6eea8f32927054765c2e92e696d2d6dde0eedf348a1" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-arm64-glibc-2.34.zip", sha256: "78b383374905a20af7f38cb3e8e9e8e38c5cb3d23a8c2fbf8f54ff4b41a9c605" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-x64-osx-13.7.6.zip", sha256: "82df675b8b7c4af2e7d8ef94056fcd6fb626198e2855d976134c878f243c96a0" },
+        { url: "https://github.com/Z3Prover/z3/releases/download/z3-4.15.3/z3-4.15.3-arm64-osx-13.7.6.zip", sha256: "941659417b5464a361c49089658509f3118a0c3e8d4f8a1dc999f8b5cd1f3c71" },
+        { url: "https://raw.githubusercontent.com/Z3Prover/z3/z3-5.3.0/LICENSE.txt", sha256: "e617cad2ab9347e3129c2b171e87909332174e17961c5c3412d0799469111337" },
+    ],
+};
+/**
+ * What pdd-kit's own build of {@link palcsFStar} starts from: opam's release binary for each platform it builds on, with
+ * the SHA-256 pdd-kit took of it (the release lists none), the opam-repository commit every package resolves from, and
+ * the OCaml F* is compiled with, the one F*'s own builds use.
+ */
+const palcsFStarBuild = {
+    opam: {
+        version: "2.3.0",
+        sha256: {
+            "linux-x64": "324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9",
+            "linux-arm64": "c363d070b1771b6830c6806eb9fd5ff1a54d0fe97bf389cd2dff20b6d203b2ad",
+            "darwin-arm64": "b35efa25668996f8df807b57b571aaccb5a6f78395cbefd32a3860df6d3eef39",
+            "darwin-x64": "9cf6031b599c862f0a0886f2b0354bb80cd8cad21a349c7894e55fac54209c83",
+            "win32-x64": "925e7059ae6e5aefae729dd8ea66cd92b21450b50d8e6564d185443e41c1cd84",
+        },
+    },
+    opamRepository: { url: "https://github.com/ocaml/opam-repository.git", commit: "2c0f4dd84bac53aa1843680ea8b083b78acdb0fc" },
+    ocaml: "5.3.0",
+};
+/**
+ * The .NET runtime palcs runs on in pdd-kit's own tool set: Microsoft.NETCore.App 10.0.16 from Microsoft's archive for each
+ * platform. `sha512` is the digest the release's releases.json lists
+ * (https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json), and `sha256` is the same file's.
+ */
+const dotnetRuntimePin = {
+    tool: "dotnet-runtime",
+    version: "10.0.16",
+    source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+    archives: {
+        "linux-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-x64.tar.gz", sha256: "44eba45968ab7c657bb4eed34de8833c0e682703ab86d0748bb837f0e349f123", sha512: "b4cd850a1a2e35254220372ee825feca202df3f51d869c14e7b98ea348ee125c3bbc4f6fa41270f73041d3a167cac2010f148aa2e3070c7791eeb75ad706265d" },
+        "linux-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-linux-arm64.tar.gz", sha256: "219cce608c7d8d1c80190c6417a7ebb92cd8889fab6c709bab765707fc8c580a", sha512: "b49e0acb2ec8c0c0d47b10d7aaef4d400f3bf621823bf3522e589fa3ffe2afd2728a1b8405ef5bc2df6ff5d04ec77389878bc0c0e351d2fe07bfac6e1b8895c7" },
+        "darwin-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-osx-arm64.tar.gz", sha256: "fa832935df78a4fc7888645bc7adf7fa6ec402acb94b3b032e32d74904409b52", sha512: "33373e33c543962c02936761c1f5f0fa766896b503f878bc4b6bcb153175f1595e2788c40a9c8592bfc338cfc13080189668cc9b97dba396d8370dee1ba727f7" },
+        "darwin-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-osx-x64.tar.gz", sha256: "d8ff8ec4cf6d5b55f30a144e24b6127a0fcf14ba1a0f88eeee29a6c1fe1288d2", sha512: "d0ee2807121728e01e0520f8e87c6cec3f0b450c86e6ceb41e52b73df2a02cf5f13d9845f7c2df0085ae93346710c4de12c91ddafe079d336f5ce78b9a2fa5cb" },
+        "win32-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-x64.zip", sha256: "d1259eddbd6dcbceee3ec848373bbd22dffc49961807fea1912e2da29ce61e74", sha512: "49d59abed15d08c1369a9b8b4441dc472ef95a915d38c0c1090d0b2d6b5fa9e430cf4e6a410629afeab54dac4b3b0d102ebcdc07ae3930f5954dcf8fe0c30858" },
+        "win32-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.16/dotnet-runtime-10.0.16-win-arm64.zip", sha256: "ffb9ec249a03cbbc6dcd3218b1815c597c19a279ee18211a27e6cf99d199b3e1", sha512: "e72917884cf40bc236d201797916dda0d0f40a1f753163affaecd9b022f115f27bf37fa1e2d44a294370ff27c4233c1c8ef669c5ccf1ef781ef5b498cbf04caf" },
     },
 };
 /**
@@ -5838,11 +10245,28 @@ const palcsFStar = {
  * build, and the tool set's palcs), pinned in each one's global.json with no roll-forward. A user's own project builds
  * with whatever SDK its own global.json selects.
  */
-const palcsSdkPin = { tool: "dotnet-sdk", version: "10.0.405", source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json" };
+const palcsSdkPin = {
+    tool: "dotnet-sdk",
+    version: "10.0.405",
+    source: "https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json",
+    // Microsoft's archive of the SDK for each platform pal-csharp installs on (see palcsGuard): `sha512` is the digest
+    // releases.json lists for it, and `sha256` is the same file's, which dotnetInstall checks before it unpacks it.
+    archives: {
+        "linux-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-x64.tar.gz", sha256: "503f51433c556f1e9c7dacfd2f30d0c77fa4a4d0d9fb0d80859255a15f7fd56f", sha512: "04194d97c08e371b9a91fa0617ad23dc6b228d3f7c776201c01af1433d569f95f3f30c88c6617c3bbc70f54eb8b4c4333a8b02bdb3ec80fb684dce54e2a37da5" },
+        "linux-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-linux-arm64.tar.gz", sha256: "3b0d8c79e3d1344218bc998a5e6bef2024a6d033826d246911a23d810097af69", sha512: "edd11c67120c01ca567547f5eaf018fbff6dad7f3bf09b2528b81f4e52c99aec931be3a486552578b988937ef3fabf7a097e9d9fdc91473c79503ae3cee8d7bb" },
+        "darwin-x64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-x64.tar.gz", sha256: "760e29533f567fcf68635b7dcfb3518d268e2e1465986a50ce0a8f0a05a68610", sha512: "7bfabbb3225bf94932bbc22e2bd736b4198c4411845de25e0f20c890acc018d3748932e243110a378d328e4fef46869e484d74078b180fbf596f5ded22db77e5" },
+        "darwin-arm64": { url: "https://builds.dotnet.microsoft.com/dotnet/Sdk/10.0.405/dotnet-sdk-10.0.405-osx-arm64.tar.gz", sha256: "e9a9245d260d7d1b988906d5758749454d2b1448fd3cabee219cf753eedcec32", sha512: "4930fde3d05c805ea811953d18fdad639dc5b06d865a24a5cbfa19552ec136b5cd30795d73c9cac5df4ec7e3f8c9236df154d2edb3ee3adbee0156f674cf4543" },
+    },
+};
 /** The global.json pdd-kit writes in each .NET project of its own: `palcsSdkPin`'s SDK, and no other. */
 const sdkGlobalJson = `${JSON.stringify({ sdk: { version: palcsSdkPin.version, rollForward: "disable" } })}\n`;
 /** Where pdd-setup and CI install the pinned SDK, as a shell word, for messages: its own folder in pdd-kit's tools folder, one per tool and version. */
 const dotnetSdkFolder = `"\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/${palcsSdkPin.tool}/${palcsSdkPin.version}"`;
+/**
+ * The file an install of the pinned SDK writes in its folder once it has unpacked all of it, before it puts the folder in
+ * place: the tools folder's SDK is taken, by setup and every build, only where it is.
+ */
+const sdkInstalledMark = ".pdd-kit-installed";
 /**
  * Shell lines that set `sdk` to that folder as tools-home.ts's `toolsHome` makes it: PDD_KIT_TOOLS_HOME without the
  * whitespace around it, else ~/.pdd-kit/tools when it is unset or blank, and absolute and normalized as `path.resolve` makes it;
@@ -5863,7 +10287,9 @@ const pinnedSdkLines = [
     // The listing read whole, as readers/dotnet-sdks.ts reads it: each line, trimmed, either blank or `<version> [<folder>]`,
     // and one of them the pinned version's; a line that is neither means the listing isn't taken.
     `listed_sdk() { awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") } $0 != "" { if ($0 !~ /^[^[:space:]]+ \\[.+\\]$/) bad = 1; else if (index($0, "${palcsSdkPin.version} ") == 1) found = 1 } END { exit !(found && !bad) }'; }`,
-    `pinned_sdk() { sdks="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk; }`,
+    // Only a folder an install finished unpacking (sdkInstalledMark) counts: one an install left unfinished can list the
+    // SDK all the same.
+    `pinned_sdk() { [ -f "$sdk/${sdkInstalledMark}" ] && sdks="$(${pinnedEnv} "$sdk/dotnet" --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk; }`,
 ];
 /**
  * Shell lines that set `dotnet` to the program pdd-kit's own .NET builds run: the pinned folder's, when it lists the
@@ -5892,10 +10318,34 @@ const palcsLines = [
     'palcs() { if [ -n "$palcs_dotnet" ]; then "$palcs_dotnet" "$d/src/Pal.Tool/bin/Debug/net10.0/palcs.dll" "$@"; else "$d/src/Pal.Tool/bin/Debug/net10.0/palcs" "$@"; fi; }',
 ];
 /**
+ * Every NuGet package restoring pal-csharp's palcs at `palcsPin` brings in, with the SHA-256 of its .nupkg from
+ * api.nuget.org. A build of palcs for pdd-kit's tool set stops unless it restores exactly these.
+ */
+const palcsPackages = [
+    { id: "microsoft.bcl.asyncinterfaces", version: "8.0.0", sha256: "f5a5a68b03092ab2abf68843d4a4aea25dfbcbe8dd0f13c625cb779b6fc1927c" },
+    { id: "microsoft.codeanalysis.analyzers", version: "3.11.0", sha256: "850da5e84e8f3b89bb8be66c7c5944c7ef7752c2cfa38218df00e4346d75fd2c" },
+    { id: "microsoft.codeanalysis.common", version: "4.14.0", sha256: "9deff3c47dc6aa8181e0e7a69c4f28244946e666a2fbfebb01268aab098bd811" },
+    { id: "microsoft.codeanalysis.csharp", version: "4.14.0", sha256: "e4cce3dd791860b9300d6875eebd4d11749b5f0c166103e23a6912325828d496" },
+    { id: "microsoft.netcore.platforms", version: "1.1.0", sha256: "15e338d24b5c39b4099389cc612841eb51ff13c07bb4829f97d39b27420e7023" },
+    { id: "netstandard.library", version: "2.0.3", sha256: "3eb87644f79bcffb3c0331dbdac3c7837265f2cdf58a7bfd93e431776f77c9ba" },
+    { id: "system.buffers", version: "4.5.1", sha256: "c30b3dd2c7e2f4cee4b823d692fd42118309b42ab1f5007f923d329a5b0d6b12" },
+    { id: "system.collections.immutable", version: "9.0.0", sha256: "fbaab954c7a87396e6e1616ca15ea705703d755e696bf3b8c96fa039d8bcc9a7" },
+    { id: "system.memory", version: "4.5.5", sha256: "10f43da352a29fb2b3188e4edd4dcf5100194c8b526e4f61fe2e2b5623775a22" },
+    { id: "system.numerics.vectors", version: "4.4.0", sha256: "6ae5d02b67e52ff2699c1feb11c01c526e2f60c09830432258e0809486aabb65" },
+    { id: "system.numerics.vectors", version: "4.5.0", sha256: "a9d49320581fda1b4f4be6212c68c01a22cdf228026099c20a8eabefcf90f9cf" },
+    { id: "system.reflection.metadata", version: "9.0.0", sha256: "6af1166dc0a1ed7829b127ac9d1dff4a0c568bfe82e4ec6347cf497ff49f4634" },
+    { id: "system.runtime.compilerservices.unsafe", version: "4.5.3", sha256: "96764c52a44ee1161151e48ef07489f72047a851cb55b99e9f01d6908536d1a9" },
+    { id: "system.runtime.compilerservices.unsafe", version: "6.0.0", sha256: "6c41b53e70e9eee298cff3a02ce5acdd15b04125589be0273f0566026720a762" },
+    { id: "system.text.encoding.codepages", version: "7.0.0", sha256: "782293570ba60f4e7564472825c0d54469c8180b04bcaa5f1f7c9d2a5b87c66a" },
+    { id: "system.text.encodings.web", version: "8.0.0", sha256: "21442442457da68d4b0b442caab8a5ab03733ef9dcfb8795beafa10afabc7ef1" },
+    { id: "system.text.json", version: "8.0.5", sha256: "c8ac68e78c39a1d593ea73ebb9456c697e77a0f45efa02b31af2e79f1b703faf" },
+    { id: "system.threading.tasks.extensions", version: "4.5.4", sha256: "a304a963cc0796c5179f9c6b7d8022bbce3b2fa7c029eb6196f631f7b462d678" },
+];
+/**
  * The lines that stop pal-csharp's install first, before it downloads anything, on a machine its Z3 has no build for
  * (see palcsFStar), such as a Linux whose C library is musl.
  */
-const palcsGuard = [systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds))];
+const palcsGuard = [systemProgramLine, systemLine, buildGuardLine(`pal-csharp's Z3 ${palcsFStar.z3}`, Object.keys(palcsFStar.z3Builds))];
 /** Where pdd-setup checks pal-csharp out and builds it, under the project, git-ignored. */
 const palcsCheckout = ".pdd-kit/vendor/pal-csharp";
 /** The opam switch pal-csharp's F* source build runs in, with the packages its CI installs. */
@@ -5916,41 +10366,156 @@ const pins = [
     palcsPin,
     palcsSdkPin,
     { tool: "ocaml", version: "5.3.0, with opam's ocamlfind batteries pprint ppx_deriving ppx_deriving_yojson stdint yojson zarith", source: "https://opam.ocaml.org" },
-    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools" },
+    { tool: "fstar", version: palcsFStar.commit, source: "pal-csharp's tools/fstar-source.txt: FStarLang/FStar PR #4798 merged with master, built by make tools with its own libraries' proofs admitted (ADMIT=1), as F*'s release builds are" },
     { tool: "z3", version: palcsFStar.z3, source: "pal-csharp's tools/fstar-source.txt" },
 ];
+/** Microsoft's archive of the pinned SDK for `platform` (see palcsSdkPin). */
+const sdkArchive = (platform) => palcsSdkPin.archives[platform];
 /**
- * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, through Microsoft's install script when that exact
- * SDK isn't installed: the first of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see
- * palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs's build and
+ * The .NET SDK pdd-kit pins (`palcsSdkPin`), for setup and CI alike, from Microsoft's archive of it for the machine, when
+ * that exact SDK isn't installed: the archive is checked against its pinned SHA-256 before it's unpacked. It's the first
+ * of pal-csharp's installs, so on a machine its Z3 has no build for it stops first (see palcsGuard). It goes into its own folder in pdd-kit's tools folder (`dotnetSdkFolder`), where palcs's build and
  * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 const dotnetInstall = {
+    lock: palcsSdkPin,
     argv: [posixSh, "-c", [
             ...palcsGuard,
             ...absolutePathLines,
             ...pinnedSdkLines,
             "pinned_sdk && exit 0",
             `sdks="$(command dotnet --list-sdks 2>/dev/null)" && printf '%s\\n' "$sdks" | listed_sdk && exit 0`,
-            // Microsoft's script, in a file of this run's own, asked for the pinned SDK and no other.
-            'script="$(mktemp)"',
-            `trap 'rm -f "$script"' EXIT`,
-            `curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$script" && bash "$script" --version ${palcsSdkPin.version} --install-dir "$sdk" --no-path`,
+            // Microsoft's archive of the pinned SDK for this machine, in a file of this run's own, unpacked into the pinned
+            // folder only when it has the pinned SHA-256.
+            sh `case "$system" in (Linux-x86_64) url=${sdkArchive("linux-x64").url} pinned=${sdkArchive("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${sdkArchive("linux-arm64").url} pinned=${sdkArchive("linux-arm64").sha256} ;; (Darwin-x86_64) url=${sdkArchive("darwin-x64").url} pinned=${sdkArchive("darwin-x64").sha256} ;; (Darwin-arm64) url=${sdkArchive("darwin-arm64").url} pinned=${sdkArchive("darwin-arm64").sha256} ;; (*) printf '%s (%s)\\n' ${`.NET SDK ${palcsSdkPin.version} has no archive pdd-kit pins for this machine`} "$system" >&2; exit 1 ;; esac`.text,
+            'archive="$(system_run mktemp)"',
+            'staging=""',
+            `trap 'system_run rm -f "$archive"; [ -z "$staging" ] || system_run rm -rf "$staging"' EXIT`,
+            'curl -fsSL "$url" -o "$archive" || exit 1',
+            'sum="$(system_run sha256sum "$archive" 2>/dev/null || system_run shasum -a 256 "$archive")" || sum=""',
+            `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so the .NET SDK was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
+            // Unpacked into a new folder beside the pinned one, marked finished once tar has unpacked all of it, and only then
+            // put in the pinned one's place: an unpacking cut short leaves nothing there, and the next setup starts again.
+            'system_run mkdir -p "${sdk%/*}" && staging="$(system_run mktemp -d "${sdk%/*}/.unpacking.XXXXXX")" || exit 1',
+            `system_run tar -xzf "$archive" -C "$staging" || { printf '%s could not be unpacked whole, so the .NET SDK was not installed\\n' "$url" >&2; exit 1; }`,
+            sh `: > "$staging"/${sdkInstalledMark} || exit 1`.text,
+            '{ { [ ! -e "$sdk" ] && [ ! -L "$sdk" ]; } || system_run rm -rf "$sdk"; } && system_run mv "$staging" "$sdk" && staging="" || exit 1',
         ].join("\n")],
 };
-/** opam, a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build. */
+/**
+ * opam's own release binary for each platform pal-csharp's Z3 has a build for (see palcsFStar), by its SHA-256: what
+ * pdd-kit downloads, checks and runs where a machine has no opam. Each file's SHA-512 is the one opam's own install
+ * script lists for it (shell/install.sh at 670a1898880ff856291536db9c108f4aaa3bc34b). `commit` is the commit its tag names.
+ */
+const opamPin = {
+    tool: "opam",
+    version: "2.3.0",
+    commit: "e13109411952d4f723a165c2a24b8c03c4945041",
+    source: "https://github.com/ocaml/opam/releases/tag/2.3.0",
+    binaries: {
+        "linux-x64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux", sha256: "324e78e3f33efeba279aacf9f9610cfec7b2df7d7e0e1640f75f09de85f96cc9" },
+        "linux-arm64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-arm64-linux", sha256: "c363d070b1771b6830c6806eb9fd5ff1a54d0fe97bf389cd2dff20b6d203b2ad" },
+        "darwin-x64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-macos", sha256: "9cf6031b599c862f0a0886f2b0354bb80cd8cad21a349c7894e55fac54209c83" },
+        "darwin-arm64": { url: "https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-arm64-macos", sha256: "b35efa25668996f8df807b57b571aaccb5a6f78395cbefd32a3860df6d3eef39" },
+    },
+};
+const opamBinary = (platform) => opamPin.binaries[platform];
+/**
+ * The lines that put opam in ~/.local/bin and on PATH where there is none: `opamPin`'s binary for the machine they run
+ * on, read from `uname` and, on Linux, its C library (systemLine). A machine `opamPin` has no binary for stops them
+ * before anything is downloaded, and so does a folder named ~/.local/bin/opam. Every program they run is the system's
+ * own, found by system.ts's `system_program` and `system_run`, never by PATH. They download it with curl, reading no
+ * curl configuration file (`--disable`, which curl takes only as its first argument), over https, into a new file
+ * beside where it goes; check its SHA-256; and only when it is the one `opamPin` lists, rename it to ~/.local/bin/opam
+ * with perl. Its rename is rename(2)'s, which replaces a file of that name whole and fails on a folder there, as `mv`
+ * doesn't: `mv` moves a file into a folder. perl runs with an empty environment and no sitecustomize.pl (`env -i`,
+ * `-f`), so no PERL5OPT, library path or startup file of the caller's runs any code.
+ */
+const opamLines = [
+    "if ! command -v opam >/dev/null 2>&1; then",
+    systemProgramLine,
+    systemLine,
+    sh `case "$system" in (Linux-x86_64) url=${opamBinary("linux-x64").url} pinned=${opamBinary("linux-x64").sha256} ;; (Linux-aarch64 | Linux-arm64) url=${opamBinary("linux-arm64").url} pinned=${opamBinary("linux-arm64").sha256} ;; (Darwin-x86_64) url=${opamBinary("darwin-x64").url} pinned=${opamBinary("darwin-x64").sha256} ;; (Darwin-arm64) url=${opamBinary("darwin-arm64").url} pinned=${opamBinary("darwin-arm64").sha256} ;; (*) printf '%s (%s)%s\\n' ${`opam ${opamPin.version} has no build for this machine`} "$system" ${`, so nothing was installed: pdd-kit installs it on ${platformsText(Object.keys(opamPin.binaries))}. Install opam yourself, then run this again`} >&2; exit 1 ;; esac`.text,
+    `perl="$(system_program perl)" || { echo "there is no perl in the system's folders, which installs opam by its exact name, so opam was not installed" >&2; exit 1; }`,
+    'bin="$HOME/.local/bin"',
+    `[ ! -d "$bin/opam" ] || { printf '%s is a folder, so opam was not installed there\\n' "$bin/opam" >&2; exit 1; }`,
+    'system_run mkdir -p "$bin"',
+    'new="$(system_run mktemp "$bin/.opam.XXXXXX")"',
+    `trap 'system_run rm -f "$new"' EXIT`,
+    `system_run curl --disable --proto '=https' --tlsv1.2 -sSfL -o "$new" "$url"`,
+    'sum="$(system_run sha256sum "$new" 2>/dev/null || system_run shasum -a 256 "$new")"',
+    `[ "\${sum%% *}" = "$pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins, so it was not installed\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
+    'system_run chmod +x "$new"',
+    `system_run env -i "$perl" -f -e 'rename $ARGV[0], $ARGV[1] or die "$ARGV[1]: $!, so opam was not installed there\\n"' "$new" "$bin/opam" || exit 1`,
+    'export PATH="$bin:$PATH"',
+    "fi",
+];
+/**
+ * The lines, after `d` names pal-csharp's checkout, that define `fstar_built`, which succeeds when pal-csharp's F* at the
+ * pin is built there: its fstar.exe, an executable file, and the commit install-fstar.sh recorded in
+ * tools/fstar/version.txt is palcsFStar's.
+ * Then `make tools` builds nothing (install-fstar.sh checks the same), so neither OCaml nor opam is needed: in another
+ * install in the same project, or in CI that restored tools/fstar from its cache (see index.ts's CI steps).
+ */
+const fstarBuiltLines = [
+    // version.txt is read with the shell's own read, so no program is looked up on PATH: ocamlInstall calls this before
+    // it keeps only PATH's absolute folders. It's read whole, as install-fstar.sh compares it (`$(cat …)`, trailing
+    // newlines dropped): its first line is the pinned commit and every line after it is empty.
+    sh `fstar_built() { [ -f "$d/tools/fstar/bin/fstar.exe" ] && [ -x "$d/tools/fstar/bin/fstar.exe" ] && [ -f "$d/tools/fstar/version.txt" ] || return 1; first=1; same=1; while IFS= read -r line || [ -n "$line" ]; do if [ "$first" = 1 ]; then [ "$line" = ${palcsFStar.commit} ] || same=0; first=0; else [ -z "$line" ] || same=0; fi; done < "$d/tools/fstar/version.txt"; [ "$first" = 0 ] && [ "$same" = 1 ]; }`.text,
+];
+/**
+ * opam (see opamLines), a switch with OCaml 5.3.0, and the packages pal-csharp's CI installs before its F* source build;
+ * nothing where pal-csharp's F* at the pin is already built (see fstarBuiltLines), which needs no OCaml.
+ */
 const ocamlInstall = {
+    lock: { tool: "ocaml", version: "5.3.0" },
     argv: [posixSh, "-c", [
             "set -eu",
-            "command -v opam >/dev/null || { mkdir -p \"$HOME/.local/bin\" && curl -fsSL https://github.com/ocaml/opam/releases/download/2.3.0/opam-2.3.0-x86_64-linux -o \"$HOME/.local/bin/opam\" && chmod +x \"$HOME/.local/bin/opam\"; export PATH=\"$HOME/.local/bin:$PATH\"; }",
+            sh `d=${palcsCheckout}`.text,
+            ...fstarBuiltLines,
+            "if fstar_built; then exit 0; fi",
+            ...opamLines,
             "[ -d \"${OPAMROOT:-$HOME/.opam}\" ] || opam init --bare --yes --disable-sandboxing --no-setup",
             `opam switch list --short | grep -qx ${opamSwitch} || opam switch create ${opamSwitch} 5.3.0 --yes`,
             // `unsafe-yes` lets opam install the system packages they need (libgmp-dev for zarith) through the system's package manager instead of stopping to ask.
             `opam install --switch ${opamSwitch} --yes --confirm-level=unsafe-yes ${opamPackages.join(" ")}`,
         ].join("\n")],
 };
-/** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about an hour cold), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
+/**
+ * The curl make tools runs with, first on PATH: a Z3 file F*'s get_fstar_z3.sh asks for, from Z3's releases or its
+ * repository, is downloaded only when palcsFStar pins it, by the curl `pdd_kit_curl` names (PATH's, from before make
+ * tools), and kept only when its SHA-256 is the pinned one: else it's removed, and curl fails, before anything unpacks
+ * it. Any other address, such as one of opam's, goes to that curl as it is.
+ */
+const z3Curl = [
+    "#!/bin/sh",
+    systemProgramLine,
+    `[ -n "\${pdd_kit_curl:-}" ] || { echo "there is no curl on PATH, which downloads Z3 for F*'s build" >&2; exit 1; }`,
+    'url=""',
+    'out=""',
+    'prev=""',
+    'for arg in "$@"; do',
+    '    [ "$prev" != -o ] || out="$arg"',
+    '    case "$arg" in (https://github.com/Z3Prover/*|https://raw.githubusercontent.com/Z3Prover/*) url="$arg" ;; esac',
+    '    prev="$arg"',
+    "done",
+    '[ -n "$url" ] || exec "$pdd_kit_curl" "$@"',
+    'case "$url" in',
+    ...[...Object.values(palcsFStar.z3Builds), ...palcsFStar.z3Downloads].map(file => sh `(${file.url}) pinned=${file.sha256} ;;`.text),
+    `(*) printf '%s is a Z3 file pdd-kit doesn'"'"'t pin, so it wasn'"'"'t downloaded\\n' "$url" >&2; exit 1 ;;`,
+    "esac",
+    `[ -n "$out" ] || { printf '%s was asked for with no -o, so it wasn'"'"'t downloaded\\n' "$url" >&2; exit 1; }`,
+    '"$pdd_kit_curl" "$@" || exit',
+    'sum="$(system_run sha256sum "$out" 2>/dev/null || system_run shasum -a 256 "$out" 2>/dev/null)" || sum=""',
+    `[ "\${sum%% *}" = "$pinned" ] || { system_run rm -f "$out"; printf '%s has SHA-256 %s, not the %s pdd-kit pins, so it was removed before anything unpacked it\\n' "$url" "\${sum%% *}" "$pinned" >&2; exit 1; }`,
+];
+/** The SHA-256 of the `bin/z3` in pal-csharp's Z3 build for `platform` (see palcsFStar). */
+const z3Pinned = (platform) => palcsFStar.z3Builds[platform].z3;
+/** git's variables that name a repository or its config, as `git rev-parse --local-env-vars` lists them. */
+const gitRepositoryVariables = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
+/** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 const palcsInstall = {
+    lock: palcsPin,
     argv: [posixSh, "-c", [
             "set -eu",
             // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
@@ -5958,20 +10523,84 @@ const palcsInstall = {
             ...absolutePathLines,
             "unset CDPATH",
             `d=${palcsCheckout}`,
-            `[ -d "$d/.git" ] || git clone https://github.com/FStarLang/pal-csharp "$d"`,
+            // git reads the repository these name, wherever the folder it runs in is (git rev-parse --local-env-vars lists them):
+            // none of them reaches git here.
+            sh `unset ${gitRepositoryVariables}`.text,
+            // Every write below goes into the checkout: none of the folders on the way to it, or to what git and F*'s install
+            // write there, is a link that could take a write elsewhere.
+            `stop_at_links() { for p in .pdd-kit .pdd-kit/vendor "$d" "$d/.git" "$d/tools" "$d/tools/fstar" "$d/tools/fstar/bin" "$d/tools/fstar/bin/fstar.exe" "$d/tools/fstar/version.txt" "$d/tools/fstar-src"; do if [ -L "$p" ]; then printf '%s is a link, so the install stopped before it wrote anything through it\\n' "$p" >&2; exit 1; fi; done; }`,
+            "stop_at_links",
+            // A .git that isn't a folder, such as a file naming another repository's, would have git write there.
+            `[ ! -e "$d/.git" ] || [ -d "$d/.git" ] || { printf '%s is not a folder, so the install stopped before git wrote through it\\n' "$d/.git" >&2; exit 1; }`,
+            // A repository made in place, not a clone, so a tools/fstar that CI restored from its cache into the folder first
+            // stays: git ignores it, and a clone refuses a folder that isn't empty.
+            `[ -d "$d/.git" ] || git init --quiet "$d"`,
+            // The repository git finds in a folder is the folder's own: its work tree is the folder, and its git folder and
+            // common folder are the folder's .git, so no core.worktree, commondir or .git file takes git's writes elsewhere.
+            // Every path is absolute, so CDPATH plays no part: git's relative common folder is read from the folder's own path,
+            // as `--path-format=absolute` (git 2.31 on) would print it.
+            `git_own() { top="$(cd "$PWD/$1" && pwd -P)" && common="$(git -C "$PWD/$1" rev-parse --git-common-dir)" && case "$common" in (/*) ;; (*) common="$PWD/$1/$common" ;; esac && [ "$(git -C "$PWD/$1" rev-parse --show-toplevel)" = "$top" ] && [ "$(git -C "$PWD/$1" rev-parse --absolute-git-dir)" = "$top/.git" ] && [ "$(cd "$common" && pwd -P)" = "$top/.git" ] || { printf '%s is not a git repository of its own, so the install stopped before git wrote to it\\n' "$1" >&2; exit 1; }; }`,
+            'git_own "$d"',
+            `git -C "$d" remote get-url origin >/dev/null 2>&1 || git -C "$d" remote add origin https://github.com/FStarLang/pal-csharp`,
             `git -C "$d" fetch --quiet origin ${palcsPin.version}`,
             `git -C "$d" checkout --quiet --detach ${palcsPin.version}`,
+            ...fstarBuiltLines,
+            // make tools and install-fstar.sh write in the checkout's tools/fstar and build in its tools/fstar-src, after git
+            // wrote the checkout: none of the folders on the way is a link that could take a write elsewhere (checked again
+            // now that the checkout's files are there).
+            "stop_at_links",
+            // OCaml is needed only to build F*.
+            "if ! fstar_built; then",
             `eval "$(opam env --switch ${opamSwitch} --set-switch)"`,
+            "fi",
+            // FSTAR_SRC, which would name another build folder, and git's variables are unset after opam's environment, which
+            // could set them; and the F* source repository install-fstar.sh builds in again is the folder's own.
+            "unset FSTAR_SRC",
+            sh `unset ${gitRepositoryVariables}`.text,
             // opam's environment rewrites PATH: keep only its absolute folders again before anything else runs.
             ...absolutePathLines,
+            '[ ! -e "$d/tools/fstar-src/.git" ] || git_own "$d/tools/fstar-src"',
             // pal-csharp's F* build makes a merge commit with a fixed identity and date, so `fstar.exe --version` names the
             // pinned result; it runs without the user's global or system git configuration, which could sign the merge and
             // change its hash.
             // FSTAR_OPAM_DEPS=1 has pal-csharp's script install F*'s own opam dependencies (memtrace and the rest) first.
-            'FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 make -C "$d" tools',
+            // ADMIT=1 has F*'s build skip the proofs of its own libraries (ulib and Pulse's, `--admit_smt_queries true`), as the
+            // F* team builds its release and nightly binaries (`make package ADMIT=1`): those libraries are trusted as F*
+            // ships them. Every proof of the project's own, and of pal-csharp's Pulse library (`make lib`), is still checked.
+            // make would decide by timestamps alone, and leave an F* that isn't the pinned build but is newer than the pin file.
+            // `-W tools/install-fstar.sh` (which make never passes to the makes it starts) has it run install-fstar.sh each
+            // time, which decides by the pinned commit: it builds nothing when F* at the pin is there, and the pinned F* when it
+            // isn't.
+            // F*'s get_fstar_z3.sh downloads Z3 in make tools, for F*'s own build and for tools/fstar, with no check of its
+            // own: make tools runs with z3Curl first on PATH, which keeps a Z3 file only when it's the one pdd-kit pins.
+            systemProgramLine,
+            'pdd_kit_curl="$(command -v curl || :)"',
+            "export pdd_kit_curl",
+            'z3_curl="$(system_run mktemp -d)"',
+            `trap 'system_run rm -rf "$z3_curl"' EXIT`,
+            `system_run cat > "$z3_curl/curl" <<'PDD_KIT_Z3_CURL'`,
+            ...z3Curl,
+            "PDD_KIT_Z3_CURL",
+            'system_run chmod +x "$z3_curl/curl"',
+            'PATH="$z3_curl:$PATH" FSTAR_OPAM_DEPS=1 OPAMCONFIRMLEVEL=unsafe-yes GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 ADMIT=1 make -C "$d" -W tools/install-fstar.sh tools',
+            `fstar_built || { echo "pal-csharp's F* in $d/tools/fstar isn't the pinned build after make tools, so nothing more was installed" >&2; exit 1; }`,
             // palcs builds with the pinned SDK alone: its global.json in the checkout, read from there, by the pinned folder's
-            // dotnet when it has that SDK.
-            `printf '%s\\n' '${sdkGlobalJson.trim()}' > "$d/global.json"`,
+            // dotnet when it has that SDK. pal-csharp doesn't track global.json, so a checkout can hold a link of that name.
+            // The system's perl enters the checkout once, so each name below is found in that folder, makes a new file there
+            // (O_EXCL, so never one that is there, a link included), writes it through the handle it made it with, and renames
+            // it to global.json with rename(2), which replaces a link of that name, never what it names, and fails on a folder
+            // there.
+            systemProgramLine,
+            `perl="$(system_program perl)" || { echo "there is no perl in the system's folders, which writes palcs's global.json by its exact name, so palcs was not built" >&2; exit 1; }`,
+            `system_run env -i "$perl" -f -e 'use Fcntl; my ($dir, $text) = @ARGV; chdir $dir or die "$dir: $!, so palcs was not built\\n"; my ($fh, $name); for (1 .. 100) { $name = ".global.json.$$." . int(rand(1e9)); last if sysopen($fh, $name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644); die "$dir/$name: $!, so palcs was not built\\n" unless $!{EEXIST}; undef $fh; } die "$dir: no new file could be made there, so palcs was not built\\n" unless $fh; unless ((print {$fh} $text, "\\n") && close $fh) { my $e = $!; unlink $name; die "$dir/$name: $e, so palcs was not built\\n"; } rename $name, "global.json" or do { my $e = $!; unlink $name; die "$dir/global.json: $e, so palcs was not built\\n" };' "$d" '${sdkGlobalJson.trim()}' || exit 1`,
+            // F* proves with the Z3 that make tools put in tools/fstar/lib/fstar/z3-5.3.0, which F*'s get_fstar_z3.sh downloads
+            // with no check of its own, and which CI may restore from its cache: palcs is built only where its bin/z3 is the
+            // one pdd-kit pins for this machine (palcsFStar's z3Builds).
+            systemLine,
+            sh `case "$system" in (Linux-x86_64) z3_pinned=${z3Pinned("linux-x64")} ;; (Linux-aarch64 | Linux-arm64) z3_pinned=${z3Pinned("linux-arm64")} ;; (Darwin-x86_64) z3_pinned=${z3Pinned("darwin-x64")} ;; (Darwin-arm64) z3_pinned=${z3Pinned("darwin-arm64")} ;; (*) z3_pinned="(none)" ;; esac`.text,
+            sh `z3="$d/tools/fstar/lib/fstar/z3-"${palcsFStar.z3}"/bin/z3"`.text,
+            'z3_sum="$(system_run sha256sum "$z3" 2>/dev/null || system_run shasum -a 256 "$z3" 2>/dev/null)" || z3_sum="(unreadable)"',
+            sh `[ "\${z3_sum%% *}" = "$z3_pinned" ] || { printf '%s has SHA-256 %s, not the %s pdd-kit pins for Z3 %s on this machine, so palcs was not built\\n' "$z3" "\${z3_sum%% *}" "$z3_pinned" ${palcsFStar.z3} >&2; exit 1; }`.text,
             ...pinnedDotnetLines,
             // `command` runs the dotnet program itself, never a shell function of that name. No MSBuild node or compiler
             // server outlives the build (MSBuild reads UseSharedCompilation from the environment, as a property): the
@@ -5993,18 +10622,18 @@ const palcsSmoke = {
             `for f in "$w"/out/*.fsti "$w"/out/*.fst; do [ -e "$f" ] || continue; "$d/tools/fstar/bin/fstar.exe" --cache_checked_modules --cache_dir "$w/cache" --already_cached Prims,FStar,Pulse,Pulse.Main,Pulse.Nolib,Pulse.Class,Pulse.Lib,PulseCore --include "$d/pulse" --include "$d/pulse/_cache" --include "$w/out" "$f"; done`,
         ].join("\n")],
 };
-return { palcsPin, palcsFStar, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, palcsLines, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, ocamlInstall, palcsInstall, palcsSmoke };
+return { palcsPin, palcsFStar, palcsFStarBuild, dotnetRuntimePin, palcsSdkPin, sdkGlobalJson, dotnetSdkFolder, sdkInstalledMark, palcsLines, palcsPackages, palcsCheckout, opamSwitch, palcsPaths, pins, dotnetInstall, opamPin, ocamlInstall, palcsInstall, palcsSmoke };
 })();
 
 // backends/pulse-csharp/dotnet.ts
 const module_backends_pulse_csharp_dotnet = (() => {
-const { childEnv, launchFile, notOnPath } = module_program_launch;
+const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { readDotnetSdks } = module_readers_dotnet_sdks;
 const { programOnPath } = module_backends_path_program;
 const { toolsHome } = module_backends_tools_home;
-const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson } = module_backends_pulse_csharp_setup;
+const { dotnetSdkFolder, palcsSdkPin, sdkGlobalJson, sdkInstalledMark } = module_backends_pulse_csharp_setup;
 /** How to get the pinned SDK, for a refusal. */
-const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: https://dot.net/v1/dotnet-install.sh --version ${palcsSdkPin.version} --install-dir ${dotnetSdkFolder}, the folder pdd-kit takes it from), or put a dotnet that has it on PATH`;
+const sdkInstallHint = `install .NET SDK ${palcsSdkPin.version} exactly (pdd-setup does: it unpacks Microsoft's archive of that SDK, which ${palcsSdkPin.source} lists, into ${dotnetSdkFolder}, the folder pdd-kit takes it from, once the archive has the SHA-256 pdd-kit pins), or put a dotnet that has it on PATH`;
 /** The folder pdd-setup installs the pinned SDK in (setup.ts's `dotnetSdkFolder`): its own in pdd-kit's tools folder. */
 const dotnetSdkHome = (env = process.env) => resolve(toolsHome(env), palcsSdkPin.tool, palcsSdkPin.version);
 /**
@@ -6016,11 +10645,10 @@ function dotnetEnv(program, env = process.env) {
     return dirname(program) === home ? { DOTNET_ROOT: home, DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1" } : {};
 }
 const run = (argv, cwd, env) => new Promise(done => {
-    const childEnvironment = childEnv(env);
-    const file = launchFile(argv[0], childEnvironment);
+    const file = commandProgram(argv[0], cwd, env);
     if (file === undefined)
         return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -6044,7 +10672,8 @@ function dotnetProgram(env = process.env) {
  */
 async function pinnedDotnet(env, cwd) {
     const pinned = join(dotnetSdkHome(env), process.platform === "win32" ? "dotnet.exe" : "dotnet");
-    if (!existsSync(pinned))
+    // A folder an install left unfinished can list the SDK all the same: only one it finished counts (see setup.ts).
+    if (!existsSync(pinned) || !existsSync(join(dotnetSdkHome(env), sdkInstalledMark)))
         return undefined;
     const listed = await run([pinned, "--list-sdks"], cwd, { ...env, ...dotnetEnv(pinned, env), LC_ALL: "C" });
     if (listed.code !== 0)
@@ -6143,8 +10772,8 @@ const { pathFrom, repositoryPath, shownPath } = module_workflows_lib_repository_
 const { escapeReport, scanFStarSource, tacticAdmit } = module_backends_fstar_kit_report;
 const { readFStarOutput } = module_readers_fstar;
 const { readSourceRanges } = module_readers_palcs_ranges;
-const { childEnv, launchFile, notOnPath } = module_program_launch;
-const { TrustLedger } = module_backends_trust_kit_ledger;
+const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
+const { TrustLedger } = module_trust_ledger;
 const { matchTrusted, readSourceText } = module_backends_trust_kit_sites;
 const { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } = module_backends_pulse_csharp_dotnet;
 const { sdkGlobalJson } = module_backends_pulse_csharp_setup;
@@ -6276,7 +10905,8 @@ bool NoCode(ExpressionSyntax value, SemanticModel model, ITypeSymbol? target)
         value = value is PostfixUnaryExpressionSyntax suppressed ? suppressed.Operand : ((ParenthesizedExpressionSyntax)value).Expression;
     if (model.GetConstantValue(value).HasValue || value.IsKind(SyntaxKind.DefaultLiteralExpression) || value is DefaultExpressionSyntax) return true;
     if (value is ArrayCreationExpressionSyntax { Initializer: null } array && array.Type.RankSpecifiers.Count == 1 && array.Type.RankSpecifiers[0].Sizes is [var size] && model.GetConstantValue(size) is { HasValue: true, Value: 0 }) return true;
-    return value is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call && model.GetSymbolInfo(call).Symbol is IMethodSymbol { Name: "Empty", ContainingType: var type } && type.ToDisplayString() == "System.Array";
+    // The framework's own Array.Empty<T>(), as the compiler knows it: corlib's System.Array, never a type that only shares its name.
+    return value is InvocationExpressionSyntax { ArgumentList.Arguments.Count: 0 } call && model.GetSymbolInfo(call).Symbol is IMethodSymbol { Name: "Empty", IsStatic: true, Arity: 1, Parameters.Length: 0, ContainingType.SpecialType: SpecialType.System_Array };
 }
 // Whether a field's or a property's initializer is code the account asks about: not a specification's, and under
 // [assembly: TranslateAnnotatedOnly] only in a type pal-csharp's annotations reach.
@@ -6550,11 +11180,11 @@ foreach (var (palTree, buildTree) in pairs)
 `;
 const escapeXml = (text) => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
 const runIn = (argv, cwd, env = {}) => new Promise(done => {
-    const childEnvironment = childEnv({ ...process.env, ...env });
-    const file = launchFile(argv[0], childEnvironment);
+    const childEnvironment = { ...process.env, ...env };
+    const file = commandProgram(argv[0], cwd, childEnvironment);
     if (file === undefined)
         return done({ code: null, stdout: "", stderr: notOnPath(argv[0]) });
-    const child = spawn(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawnProgram(file, argv.slice(1), { cwd, env: childEnvironment, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", chunk => { stdout += String(chunk); });
@@ -6616,14 +11246,13 @@ async function releaseBuild(files, root, project) {
 }
 /**
  * The PalLang attributes of `files` as the compiler binds them in palcs's own compilation, and with `build`, how each
- * member drifts from what that build compiles, by the program built once per pal-csharp checkout and program into that
- * checkout's obj folder, which its git ignores; or why they can't be read. The program runs the checkout's own compiler
- * anyway, so keeping it there trusts nothing beyond the checkout, unlike the temporary folder, where other users can
- * write. Since the checkout can sit inside the user's repository, the build reads none of that repository's .NET
- * settings: its own global.json pins the .NET SDK pdd-kit pins, with no roll-forward, and no Directory.Build,
- * Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file above its folder is read. NuGet's
- * configuration still applies, though the program has no package to restore. The folder is named by everything the
- * build is made from, so a program built otherwise is never run.
+ * member drifts from what that build compiles, by a program built against the pal-csharp checkout's compiler; or why
+ * they can't be read. The program is built for each read in a folder of the read's own, which mkdtemp makes for this
+ * user alone, and removed after, so no program a checkout, a repository or an earlier run left is ever run: what it
+ * prints is the source of the account's obligations, and an empty answer would say a file holds nothing to verify. The
+ * build reads none of the repository's .NET settings: its own global.json pins the .NET SDK pdd-kit pins, with no
+ * roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file
+ * above its folder is read. NuGet's configuration still applies, though the program has no package to restore.
  */
 async function boundMarkers(home, files, cwd, build) {
     const bin = palcsBin(home);
@@ -6647,9 +11276,6 @@ async function boundMarkers(home, files, cwd, build) {
     const globalJson = sdkGlobalJson;
     const options = ["-c", "Release", "-nologo", "-noAutoResponse",
         ...["ImportDirectoryBuildProps", "ImportDirectoryBuildTargets", "ImportDirectoryPackagesProps", "DiscoverEditorConfigFiles", "DiscoverGlobalAnalyzerConfigFiles"].map(name => `-p:${name}=false`)];
-    const recipe = createHash("sha256").update([markersProgram, csproj, globalJson, ...options].join("\n")).digest("hex").slice(0, 16);
-    const project = join(home, "obj", `pdd-kit-trust-markers-${recipe}`);
-    const program = join(project, "bin", "TrustMarkers.dll");
     let dotnet;
     try {
         dotnet = await dotnetSdk();
@@ -6657,19 +11283,24 @@ async function boundMarkers(home, files, cwd, build) {
     catch (error) {
         return error instanceof Error ? error.message : String(error);
     }
-    if (!existsSync(program)) {
-        await mkdir(project, { recursive: true });
+    const project = await mkdtemp(join(tmpdir(), "pdd-kit-trust-markers-"));
+    const program = join(project, "bin", "TrustMarkers.dll");
+    let read;
+    try {
         await writeFile(join(project, "TrustMarkers.csproj"), csproj);
         await writeFile(join(project, "Program.cs"), markersProgram);
         await writeFile(join(project, "global.json"), globalJson);
         const built = await runIn([dotnet, "build", join(project, "TrustMarkers.csproj"), "-o", join(project, "bin"), ...options], project, dotnetEnv(dotnet));
         if (built.code !== 0)
             return `the program that reads palcs's compilation doesn't build against ${bin}: ${(built.stdout + built.stderr).trim().split("\n").slice(-5).join(" ")}`;
+        read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
+            ...dotnetEnv(dotnet),
+            PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
+        });
     }
-    const read = await runIn([dotnet, program, ...files], cwd, build === undefined ? dotnetEnv(dotnet) : {
-        ...dotnetEnv(dotnet),
-        PDD_KIT_BUILD_DEFINES: build.defines, PDD_KIT_BUILD_FILES: build.files.join("\n"), PDD_KIT_BUILD_LANGVERSION: build.langVersion, PDD_KIT_BUILD_USINGS: build.usings, PDD_KIT_BUILD_NAME: build.name,
-    });
+    finally {
+        await rm(project, { recursive: true, force: true });
+    }
     if (read.code !== 0)
         return `the program that reads palcs's compilation exited ${read.code ?? "without starting"}: ${read.stderr.trim().split("\n").slice(-3).join(" ")}`;
     const markers = [];
@@ -6932,7 +11563,7 @@ const module_backends_trust_kit_main = (() => {
  * backend, prints how to call it, for that backend or for every one, and returns 0; anywhere else it is a mistake.
  */
 const { lemmascriptTrust } = module_backends_lemmascript_trust;
-const { programOnPath } = module_backends_path_program;
+const { resolveProgram, spawnProgramSync } = module_program_launch;
 const { palTrust } = module_backends_pulse_c_trust;
 const { csharpProjectFiles, palcsTrust } = module_backends_pulse_csharp_trust;
 /** How the gate is called for each backend it runs; each also takes --root <dir>, the repository, by default git's top level. */
@@ -6951,11 +11582,48 @@ const usageOf = (backend) => {
 const refused = (backend, why) => ({ text: `${why}\n${usageOf(backend)}`, exitCode: 2 });
 /** The repository the current folder is in: git's top level, asked of the git PATH's absolute folders name, else the current folder. */
 function repositoryRoot() {
-    const git = programOnPath("git");
-    const top = git === undefined ? undefined : spawnSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
+    const git = resolveProgram("git");
+    const top = git === undefined ? undefined : spawnProgramSync(git, ["rev-parse", "--show-toplevel"], { encoding: "utf8" });
     return top?.status === 0 && top.stdout.trim() ? top.stdout.trim() : process.cwd();
 }
-/** Runs the gate `args` name, `auditProgram` being PddKitAudit.lean unless `--audit` names another, and gives back what to print and the exit code. */
+/** The most bytes the carried audit program may hold, far more than the PddKitAudit.lean pdd-kit ships. */
+const auditProgramLimit = 1 << 20;
+/**
+ * Whether the file at `a` holds the program at `b`, the same bytes once each `\r\n` is read as `\n`, as trust-gate
+ * --check reads the files it wrote: a checkout on Windows can write either line end. The program is read up to
+ * `auditProgramLimit` bytes, and `a` up to the program's length with every line end doubled; a file that is no regular
+ * file, or holds a byte past its limit however it grows while it is read, isn't it. Each is opened so that a pipe can't
+ * block the read.
+ */
+function sameText(a, b) {
+    const text = (path, limit) => {
+        const fd = openSync(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+        try {
+            if (!fstatSync(fd).isFile())
+                return undefined;
+            const buffer = Buffer.alloc(limit + 1);
+            let length = 0;
+            while (length < buffer.length) {
+                const read = readSync(fd, buffer, length, buffer.length - length, null);
+                if (read === 0)
+                    break;
+                length += read;
+            }
+            return length > limit ? undefined : buffer.toString("latin1", 0, length).replaceAll("\r\n", "\n");
+        }
+        finally {
+            closeSync(fd);
+        }
+    };
+    try {
+        const program = text(b, auditProgramLimit);
+        return program !== undefined && text(a, 2 * program.length) === program;
+    }
+    catch {
+        return false;
+    }
+}
+/** Runs the gate `args` name, Lean's audit running `auditProgram`, PddKitAudit.lean, which an `--audit` must name, and gives back what to print and the exit code. */
 async function trustGate(args, auditProgram) {
     const [backend, ...rest] = args;
     // Help is a call of its own: alone, or right after the backend. A gate's 0 means it checked, so a help word anywhere
@@ -6986,12 +11654,17 @@ async function trustGate(args, auditProgram) {
             words.splice(audit, 2);
         if (program === undefined)
             return refused(backend, "--audit needs the audit program, PddKitAudit.lean.");
+        // --audit names the program Lean's audit runs, so it must be the one this gate carries, byte for byte but for line
+        // ends: a file of the unit given there, as when the program is left out before the files, would be run as the audit
+        // and checked as nothing. The audit then runs the program this gate carries, never the file named, read again.
+        if (audit >= 0 && !sameText(resolve(program), auditProgram))
+            return refused(backend, `--audit ${program} isn't the audit program this gate carries, PddKitAudit.lean, so Lean's audit would run something else: give .github/pdd-kit/PddKitAudit.lean there, or leave --audit out.`);
         const option = words.find(word => word.startsWith("--"));
         if (option !== undefined)
             return refused(backend, `trust-gate lemmascript has no option ${option}.`);
         if (!words.length)
             return refused(backend, "trust-gate lemmascript needs the .ts files to check.");
-        const result = await lemmascriptTrust({ files: words.map(file => resolve(file)), root: top, auditProgram: resolve(program) });
+        const result = await lemmascriptTrust({ files: words.map(file => resolve(file)), root: top, auditProgram: resolve(auditProgram) });
         return { text: result.text, exitCode: result.ok ? 0 : 1 };
     }
     if (backend === "pulse-c") {
@@ -7259,7 +11932,346 @@ return trustGateModule;
 })();
 
 const verusGate = await (async () => {
+// printed-path.ts
+const module_workflows_lib_printed_path = (() => {
+/**
+ * How an account prints a path a project chose. It imports nothing, since the committed trust gates carry it.
+ */
+/**
+ * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
+ * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
+ * name can't drive the terminal, and no two paths print alike.
+ */
+function printedPath(path) {
+    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
+        return path;
+    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+return { printedPath };
+})();
+
+// shell-words.ts
+const module_shell_words = (() => {
+/**
+ * How `pdd-kit tool env` writes a path or a value so a shell reads it back unchanged, proved with LemmaScript.
+ *
+ * Each runtime function is a loop over the text's characters. The readers below are the specification: what a POSIX
+ * shell and what PowerShell make of the words these functions write. The readers run only in this file's proofs and
+ * tests.
+ */
+/**
+ * What a POSIX shell reads from `word`, starting at index `i`, as quote removal does: `'…'` keeps every character
+ * inside it, `\c` outside quotes is the character `c` (but a backslash before a newline joins lines instead), `:` is
+ * itself, and `"$PATH"` is the value `path` of PATH. `state` is 0 outside quotes, 1 inside single quotes and 2 after a
+ * backslash; `acc` is what was read before `i`. It fails (`ok` false) for anything else: an unquoted space, `$`, `~`
+ * or any other character a shell might expand or split, and a word that ends inside quotes or after a backslash.
+ */
+//@ pure
+function readShFrom(word, i, state, acc, path) {
+    //@ type i nat
+    //@ decreases word.length - i
+    if (i >= word.length)
+        return state === 0 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = word.slice(i, i + 1);
+    if (state === 1) {
+        if (c === "'")
+            return readShFrom(word, i + 1, 0, acc, path);
+        return readShFrom(word, i + 1, 1, acc + c, path);
+    }
+    if (state === 2) {
+        if (c === "\n")
+            return { ok: false, text: "" };
+        return readShFrom(word, i + 1, 0, acc + c, path);
+    }
+    if (c === "'")
+        return readShFrom(word, i + 1, 1, acc, path);
+    if (c === "\\")
+        return readShFrom(word, i + 1, 2, acc, path);
+    if (c === ":")
+        return readShFrom(word, i + 1, 0, acc + ":", path);
+    if (word.slice(i, i + 7) === "\"$PATH\"")
+        return readShFrom(word, i + 7, 0, acc + path, path);
+    return { ok: false, text: "" };
+}
+/** What a POSIX shell reads from the whole of `word`, with `path` the value of PATH. */
+//@ pure
+function readShWord(word, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShWord(word, path)
+    return readShFrom(word, 0, 0, "", path);
+}
+/** The value an sh line `export PATH=…` gives PATH, when the shell's PATH was `path`. */
+//@ pure
+function readShPathLine(line, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShPathLine(line, path)
+    if (line.slice(0, 12) !== "export PATH=")
+        return { ok: false, text: "" };
+    return readShFrom(line, 12, 0, "", path);
+}
+/** PowerShell reads ‘ ’ ‚ ‛ as single quotes too. */
+//@ pure
+function isPowershellQuote(c) {
+    // Note: the call is the function itself, which the quoting loop's proof relies on.
+    //@ ensures \result === isPowershellQuote(c)
+    return c === "'" || c === "‘" || c === "’" || c === "‚" || c === "‛";
+}
+/**
+ * What PowerShell makes of the expression `expr` from index `i`: single-quoted strings, where two quotes in a row are
+ * the second of them, `[IO.Path]::PathSeparator` (the value `separator`) and `$env:PATH` (the value `path`), joined by
+ * ` + `. `state` is 0 where a term starts, 1 inside a string and 2 after a term; `acc` is the value so far. It fails
+ * (`ok` false) for anything else, and for an expression that doesn't end after a term.
+ */
+//@ pure
+function readPowershellFrom(expr, i, state, acc, separator, path) {
+    //@ type i nat
+    //@ decreases expr.length - i
+    if (i >= expr.length)
+        return state === 2 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = expr.slice(i, i + 1);
+    if (state === 1) {
+        if (isPowershellQuote(c)) {
+            const next = expr.slice(i + 1, i + 2);
+            if (isPowershellQuote(next))
+                return readPowershellFrom(expr, i + 2, 1, acc + next, separator, path);
+            return readPowershellFrom(expr, i + 1, 2, acc, separator, path);
+        }
+        return readPowershellFrom(expr, i + 1, 1, acc + c, separator, path);
+    }
+    if (state === 2) {
+        if (expr.slice(i, i + 3) === " + ")
+            return readPowershellFrom(expr, i + 3, 0, acc, separator, path);
+        return { ok: false, text: "" };
+    }
+    if (isPowershellQuote(c))
+        return readPowershellFrom(expr, i + 1, 1, acc, separator, path);
+    if (expr.slice(i, i + 24) === "[IO.Path]::PathSeparator")
+        return readPowershellFrom(expr, i + 24, 2, acc + separator, separator, path);
+    if (expr.slice(i, i + 9) === "$env:PATH")
+        return readPowershellFrom(expr, i + 9, 2, acc + path, separator, path);
+    return { ok: false, text: "" };
+}
+/** What PowerShell makes of the whole of `expr`. */
+//@ pure
+function readPowershellExpression(expr, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellExpression(expr, separator, path)
+    return readPowershellFrom(expr, 0, 0, "", separator, path);
+}
+/** The value a PowerShell line `$env:PATH = …` gives PATH, when the path separator is `separator` and PATH was `path`. */
+//@ pure
+function readPowershellPathLine(line, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellPathLine(line, separator, path)
+    if (line.slice(0, 12) !== "$env:PATH = ")
+        return { ok: false, text: "" };
+    return readPowershellFrom(line, 12, 0, "", separator, path);
+}
+/** The inside of `text`'s first `n` characters as sh quoting writes them: each `'` as `'\''`. */
+//@ pure
+function shQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return shQuotedPrefix(text, n - 1) + (c === "'" ? "'\\''" : c);
+}
+/** The inside of `text`'s first `n` characters as PowerShell quoting writes them: each quote twice. */
+//@ pure
+function powershellQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return powershellQuotedPrefix(text, n - 1) + (isPowershellQuote(c) ? c + c : c);
+}
+/** The first `k` folders of an sh PATH line, after `export PATH=`, as `shPathLine` writes them. */
+//@ pure
+function shPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "export PATH=";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return shPathPrefix(folders, k - 1) + (k > 1 ? ":" : "") + "'" + shQuotedPrefix(folder, folder.length) + "'";
+}
+/** The first `k` folders of a PowerShell PATH line, after `$env:PATH = `, as `powershellPathLine` writes them. */
+//@ pure
+function powershellPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "$env:PATH = ";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return powershellPathPrefix(folders, k - 1) + "'" + powershellQuotedPrefix(folder, folder.length) + "' + [IO.Path]::PathSeparator + ";
+}
+/** `text` as one sh word: inside single quotes, with each `'` written as `'\''`. */
+function shQuote(text) {
+    //@ type i nat
+    // The sh quoting turns each path or value into one sh word that sh reads back as exactly that text
+    //@ ensures forall(p: string, readShWord(\result, p).ok && readShWord(\result, p).text === text)
+    // Note: the exact word, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + shQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + shQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (c === "'")
+            out = out + "'\\''";
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** `text` as one PowerShell string: inside single quotes, with each quote written twice. */
+function powershellQuote(text) {
+    //@ type i nat
+    // The PowerShell quoting turns each path or value into one string that PowerShell reads back as exactly that text
+    //@ ensures forall(s: string, forall(p: string, readPowershellExpression(\result, s, p).ok && readPowershellExpression(\result, s, p).text === text))
+    // Note: the exact string, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + powershellQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + powershellQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isPowershellQuote(c))
+            out = out + c + c;
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** The sh line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function shPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(p: string, readShPathLine(\result, p).ok && readShPathLine(\result, p).text === folders.join(":") + ":" + p)
+    let out = "export PATH=";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === shPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        if (k > 0)
+            out = out + ":";
+        out = out + shQuote(folders[k]);
+        k = k + 1;
+    }
+    return out + ":\"$PATH\"";
+}
+/** The PowerShell line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function powershellPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(s: string, forall(p: string, readPowershellPathLine(\result, s, p).ok && readPowershellPathLine(\result, s, p).text === folders.join(s) + s + p))
+    let out = "$env:PATH = ";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === powershellPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        out = out + powershellQuote(folders[k]) + " + [IO.Path]::PathSeparator + ";
+        k = k + 1;
+    }
+    return out + "$env:PATH";
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by shell-words.test.ts.
+// They sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
+// module with those helpers unqualified and without their module, so a spot in shell-words.test.ts can't build.
+// pdd_spot: an apostrophe ends the quotes, adds an escaped apostrophe and starts them again.
+//@ ensures \result === "'it'\\''s'"
+function spotShQuoteApostrophe() {
+    return shQuote("it's");
+}
+// pdd_spot: an empty value is still one word, two quotes.
+//@ ensures \result === "''"
+function spotShQuoteEmpty() {
+    return shQuote("");
+}
+// pdd_spot: a right single quotation mark, which PowerShell reads as a quote, is written twice.
+//@ ensures \result === "'a’’b'"
+function spotPowershellQuoteSmartQuote() {
+    return powershellQuote("a’b");
+}
+// pdd_spot: sh reads the PATH line as the folders first, in order, then the PATH it had.
+//@ ensures \result === "/a b:/c:/usr/bin"
+function spotShPathLineOrder() {
+    const line = shPathLine(["/a b", "/c"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads its PATH line as the folders first, in order, each followed by the separator, then the PATH it had.
+//@ ensures \result === "C:/a;D:/b;C:/Windows"
+function spotPowershellPathLineOrder() {
+    const line = powershellPathLine(["C:/a", "D:/b"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: sh reads a quoted value with an apostrophe and a space back exactly.
+//@ ensures \result === "a'b c"
+function spotShQuoteRoundTrip() {
+    const word = shQuote("a'b c");
+    const reading = readShWord(word, "/p");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads a quoted value with smart quotes back exactly.
+//@ ensures \result === "O‘Neil’s"
+function spotPowershellQuoteRoundTrip() {
+    const word = powershellQuote("O‘Neil’s");
+    const reading = readPowershellExpression(word, ";", "C:/x");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for an sh PATH line.
+//@ ensures \result === "/x:/usr/bin"
+function spotShPathLineOneFolder() {
+    const line = shPathLine(["/x"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for a PowerShell PATH line.
+//@ ensures \result === "C:/x;C:/Windows"
+function spotPowershellPathLineOneFolder() {
+    const line = powershellPathLine(["C:/x"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: the sh reader refuses an unquoted space, which a shell would split on.
+//@ ensures \result === false
+function spotShReaderRefusesSpace() {
+    return readShWord("a b", "").ok;
+}
+// pdd_spot: the sh PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotShPathLineReaderRefusesOtherLine() {
+    return readShPathLine("export PATHS='/x'", "/usr/bin").ok;
+}
+// pdd_spot: the PowerShell PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotPowershellPathLineReaderRefusesOtherLine() {
+    return readPowershellPathLine("$env:PATHS = '/x'", ";", "C:/Windows").ok;
+}
+// pdd_spot: the sh reader reads a quoted word, a colon and "$PATH" as the shell does.
+//@ ensures \result === "x:/p"
+function spotShReaderPath() {
+    return readShWord("'x':\"$PATH\"", "/p").text;
+}
+return { readShFrom, readShWord, readShPathLine, isPowershellQuote, readPowershellFrom, readPowershellExpression, readPowershellPathLine, shQuotedPrefix, powershellQuotedPrefix, shPathPrefix, powershellPathPrefix, shQuote, powershellQuote, shPathLine, powershellPathLine, spotShQuoteApostrophe, spotShQuoteEmpty, spotPowershellQuoteSmartQuote, spotShPathLineOrder, spotPowershellPathLineOrder, spotShQuoteRoundTrip, spotPowershellQuoteRoundTrip, spotShPathLineOneFolder, spotPowershellPathLineOneFolder, spotShReaderRefusesSpace, spotShPathLineReaderRefusesOtherLine, spotPowershellPathLineReaderRefusesOtherLine, spotShReaderPath };
+})();
+
 // platform-rules.ts
+const module_backends_verus_platform_rules = (() => {
 /**
  * The rules system.ts applies to name a machine's platform and to choose a pinned tool's build for it, apart from asking
  * the machine, which Node's report and the sh lines in system.ts do: the name a platform gets, the one of a pin's builds
@@ -7319,8 +12331,12 @@ function platformLabel(platform) {
         return platform + " with glibc";
     return platform;
 }
+return { platformName, buildFor, rowFor, platformLabel };
+})();
 
 // system.ts
+const module_backends_verus_system = (() => {
+const { buildFor, platformLabel, platformName, rowFor } = module_backends_verus_platform_rules;
 /**
  * The machine a tool's install runs on, as pdd-kit names it to choose the tool's build: Node's `<platform>-<arch>`
  * (`linux-x64`, `darwin-arm64`, `win32-x64`, ...), with `-musl` after it on a Linux whose C library is musl, such as
@@ -7344,17 +12360,30 @@ function onMusl() {
  */
 const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => platformName(platform, arch, musl);
 /**
+ * The sh line that defines `system_program` and `system_run`, for a script that runs the system's own programs, never
+ * one PATH names. `system_program NAME` prints the file NAME in the system's default PATH by its absolute path, and
+ * fails when no folder there holds one. The folders are the ones `getconf PATH` prints, with getconf run as
+ * /usr/bin/getconf or /bin/getconf, or else /usr/bin and /bin; an entry that isn't absolute is skipped. `system_run NAME
+ * ARGS…` runs that file with ARGS, or says there is none and returns 127. Neither reads the caller's PATH or the folder
+ * the script runs in, and the file runs by its path, so no function, alias, builtin or remembered path of that name
+ * stands in for it. They use only what Bash 3.2, Bash 5, dash and zsh read alike: `[`, `printf`, `case` and `${x%%:*}`.
+ * They replace `command -p`. Bash 3.2, which is macOS's /bin/sh, answers `command -p -v` before it switches to the
+ * default PATH (bash-3.2/builtins/command.def), so it names the caller's PATH's file. When it runs a program under
+ * `command -p`, it keeps the paths it remembered from the caller's PATH.
+ */
+const systemProgramLine = `system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="\${pdd_rest%%:*}"; pdd_rest="\${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '%s\\n' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '%s\\n' "there is no $1 in the system's folders, so it didn't run" >&2; return 127; }; shift; "$pdd_program" "$@"; }`;
+/**
  * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
  * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
  * never its exit status; glibc's names GNU libc or GLIBC. With no ldd that says either, the dynamic loaders decide: a
  * musl one alone (`/lib/ld-musl-*.so.1`) is musl, glibc's alone (`ld-linux*.so.*` in /lib or /lib64) glibc, and both or
  * neither `-unknown-libc`, which no build is for, so an install stops rather than guess. `run` comes before each
- * program's name: `command -p `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
+ * program's name: `system_run `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
  * program from PATH.
  */
 const systemLineOf = (run) => `system="$(${run}uname -s)-$(${run}uname -m)"; case "$system" in Linux-*) case "$(${run}ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac`;
-/** {@link systemLineOf} with the system's own uname and ldd (`command -p`), never one PATH names. */
-const systemLine = systemLineOf("command -p ");
+/** {@link systemLineOf} with the system's own uname and ldd ({@link systemProgramLine}'s `system_run`), never one PATH names. */
+const systemLine = systemLineOf("system_run ");
 /**
  * Each platform with the `case` patterns of `$system` (see systemLine) on its machines, in the order they are tried.
  * On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like `MINGW64_NT-10.0-26100`. On an ARM64
@@ -7394,33 +12423,901 @@ const buildHere = (platforms, here = hostPlatform()) => {
     const pick = buildFor([...platforms], here);
     return pick.found ? pick.build : undefined;
 };
+return { hostPlatform, systemProgramLine, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
+})();
 
-// unzip.ts
+// unzip-rules.ts
+const module_backends_unzip_rules = (() => {
 /**
  * The sh lines that find what unpacks a zip on this machine, for `unzipLine`: the system's own unzip where there is
  * one; else, under Git for Windows or MSYS2 (`MINGW*`, `MSYS*`), Windows' own tar.exe, a bsdtar that reads zips from
  * Windows 10 1803 on, named by its full path in System32 (`cygpath -u -S`) as curl.exe is. Git for Windows ships no
- * unzip since 2.56.1(2). They read `$system`, `uname -s` and `uname -m` joined by a dash, and set `unzip_program`, the
- * system's unzip by its absolute path or nothing (never a function or alias of that name, which `command -v` names
- * first), and `unzip_tar`. The Verus install unpacks its zip this way. This module is ../unzip.ts as it is, kept here
- * because trust-gate.mjs's Verus body is built from this folder's modules alone; verus-environment.test.ts holds the
- * two the same.
+ * unzip since 2.56.1(2). They read `$system`, `uname -s` and `uname -m` joined by a dash, and the sh functions
+ * `system_program` and `system_run` that system.ts's lines define, and set `unzip_program`, the system's unzip by its
+ * absolute path or nothing, and `unzip_tar`. lean-kit's elan and Lean installs and the Verus install unpack their zips
+ * this way.
  */
-const findUnzipLines = [
-    'unzip_program="$(unset -f unzip 2>/dev/null || :; unalias unzip 2>/dev/null || :; command -p -v unzip)" || unzip_program=',
-    'case "$unzip_program" in /*) ;; *) unzip_program= ;; esac',
-    'unzip_tar=; if [ -z "$unzip_program" ]; then case "$system" in MINGW* | MSYS*) unzip_tar="$(command -p cygpath -u -S)/tar.exe"; [ -x "$unzip_tar" ] || unzip_tar= ;; esac; fi',
-];
+function findUnzipLines() {
+    // The unzip finder is two sh lines that take the system's unzip from system_program, and look for Windows' tar.exe in System32 only under Git for Windows or MSYS2 when there is none
+    //@ ensures \result.length === 2
+    //@ ensures \result[0] === "unzip_program=\"$(system_program unzip)\" || unzip_program="
+    //@ ensures \result[1] === "unzip_tar=; if [ -z \"$unzip_program\" ]; then case \"$system\" in MINGW* | MSYS*) unzip_tar=\"$(system_run cygpath -u -S)/tar.exe\"; [ -x \"$unzip_tar\" ] || unzip_tar= ;; esac; fi"
+    return [
+        `unzip_program="$(system_program unzip)" || unzip_program=`,
+        `unzip_tar=; if [ -z "$unzip_program" ]; then case "$system" in MINGW* | MSYS*) unzip_tar="$(system_run cygpath -u -S)/tar.exe"; [ -x "$unzip_tar" ] || unzip_tar= ;; esac; fi`,
+    ];
+}
 /**
- * The one sh command, after `findUnzipLines`, that unpacks the zip `zip` into the folder `into`, which it makes; each
- * is a shell word, such as `"$work/verus.zip"`. It runs `command -p unzip`, which no function of that name replaces, or
- * Windows' tar.exe by its full path. With neither it stops before unpacking anything: under Git for Windows saying
- * where each comes from, elsewhere to install unzip. No entry lands outside `into`: unzip drops a path's `..` and
- * bsdtar refuses an entry with one, and both take an absolute path as one inside `into`.
+ * The one sh command, after `findUnzipLines`, that unpacks the zip `zip` into the folder `into`, which it makes. Each
+ * is a shell word the caller has already quoted, such as `"$work/verus.zip"`: the line holds each as it is spelled, and
+ * quotes nothing itself. It runs the system's unzip by the path `findUnzipLines` found, or Windows' tar.exe by its full
+ * path, on the paths cygpath converts. With neither it stops before unpacking anything: under Git for Windows saying
+ * where each comes from, elsewhere to install unzip. That no entry lands outside `into` is the extractors' doing, not
+ * this text's: unzip drops a path's `..` and bsdtar refuses an entry with one, which the Verus install's tests check on
+ * real zips.
  */
-const unzipLine = (zip, into) => `if [ -n "$unzip_program" ]; then command -p unzip -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then command -p mkdir -p ${into}; "$unzip_tar" -xf "$(command -p cygpath -w ${zip})" -C "$(command -p cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+function unzipLine(zip, into) {
+    // The unzip line is the sh text that runs the unzip the finder found by its path, else Windows' tar.exe by its full path, else exits 1 saying why, with the caller's quoted words as spelled
+    //@ ensures \result === "if [ -n \"$unzip_program\" ]; then \"$unzip_program\" -oq " + zip + " -d " + into + "; elif [ -n \"$unzip_tar\" ]; then system_run mkdir -p " + into + "; \"$unzip_tar\" -xf \"$(system_run cygpath -w " + zip + ")\" -C \"$(system_run cygpath -w " + into + ")\"; else case \"$system\" in MINGW* | MSYS*) echo \"there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip\" ;; *) echo \"there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager\" ;; esac >&2; exit 1; fi"
+    return `if [ -n "$unzip_program" ]; then "$unzip_program" -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then system_run mkdir -p ${into}; "$unzip_tar" -xf "$(system_run cygpath -w ${zip})" -C "$(system_run cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+}
+return { findUnzipLines, unzipLine };
+})();
+
+// rust-text-rules.ts
+const module_backends_verus_rust_text_rules = (() => {
+/**
+ * The rules for reading Rust source as rustc lexes it, as functions of plain values: which code points are a comment, a
+ * string, byte-string, C-string or raw-string literal, or a char literal, and which are code; and, in masked code, which
+ * bracket closes another, which line an offset is on, and which identifier ends at an offset. The caller passes the
+ * source as its code points (what `Array.from` gives) and turns the spans back into offsets in the text.
+ *
+ * The functions marked "a rule" restate a loop as a recursive definition. The contracts use them; the caller never calls them.
+ */
+/** The code point at `i` of `chars`, or "" past its end. */
+function charAt(chars, i) {
+    //@ type i nat
+    return i >= 0 && i < chars.length ? chars.slice(i, i + 1)[0] : "";
+}
+/** Whether `c` is one ASCII letter, digit or underscore. */
+function isAsciiWordChar(c) {
+    return c.length === 1 && (c >= "A" && c <= "Z" || c >= "a" && c <= "z" || c >= "0" && c <= "9" || c === "_");
+}
+/** Whether `c` is one ASCII hexadecimal digit. */
+function isHexDigit(c) {
+    return c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F");
+}
+/** A rule: how many newlines the first `n` code points of `chars` hold. */
+function newlinesBefore(chars, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    return newlinesBefore(chars, n - 1) + (charAt(chars, n - 1) === "\n" ? 1 : 0);
+}
+/** How many of the next `max` code points from `j` are hexadecimal digits or `_` before one that isn't. */
+function hexDigitsFrom(chars, j, max) {
+    //@ type j nat
+    //@ type max nat
+    //@ decreases max
+    if (max === 0)
+        return 0;
+    const c = charAt(chars, j);
+    if (isHexDigit(c) || c === "_")
+        return 1 + hexDigitsFrom(chars, j + 1, max - 1);
+    return 0;
+}
+/**
+ * How many code points the char literal starting at `at` takes, or 0 when none starts there: one code point, or one
+ * escape, between quotes. An escape is `\u{…}` with at most 10 hexadecimal digits and underscores, `\x` with two
+ * hexadecimal digits, or a backslash and any code point but a line break.
+ */
+function charLiteralLength(chars, at) {
+    //@ type at nat
+    if (charAt(chars, at) !== "'")
+        return 0;
+    const first = charAt(chars, at + 1);
+    if (first === "\\") {
+        const kind = charAt(chars, at + 2);
+        if (kind === "u" && charAt(chars, at + 3) === "{") {
+            const digits = hexDigitsFrom(chars, at + 4, 10);
+            if (charAt(chars, at + 4 + digits) === "}" && charAt(chars, at + 5 + digits) === "'")
+                return 6 + digits;
+        }
+        if (kind === "x" && isHexDigit(charAt(chars, at + 3)) && isHexDigit(charAt(chars, at + 4)) && charAt(chars, at + 5) === "'")
+            return 6;
+        if (kind !== "" && kind !== "\n" && kind !== "\r" && kind !== "\u2028" && kind !== "\u2029" && charAt(chars, at + 3) === "'")
+            return 4;
+        return 0;
+    }
+    if (first !== "" && first !== "'" && first !== "\n" && charAt(chars, at + 2) === "'")
+        return 3;
+    return 0;
+}
+/** Whether a comment opens at `i`: `/` and then `/` or `*`. */
+function opensComment(chars, i) {
+    //@ type i nat
+    return charAt(chars, i) === "/" && (charAt(chars, i + 1) === "/" || charAt(chars, i + 1) === "*");
+}
+/** Whether the code point at `i` can be code: no quote is there, and no comment or char literal starts there. */
+function startsNothing(chars, i) {
+    //@ type i nat
+    return charAt(chars, i) !== "\"" && !opensComment(chars, i) && charLiteralLength(chars, i) === 0;
+}
+/** A rule: the first newline from `end` on, or the source's end. */
+function lineEndFrom(chars, end) {
+    //@ type end nat
+    //@ decreases chars.length - end
+    if (end >= chars.length)
+        return chars.length;
+    if (charAt(chars, end) === "\n")
+        return end;
+    return lineEndFrom(chars, end + 1);
+}
+/** A rule: just past the `*` and `/` that bring a block comment `depth` deep back to 0, reading from `end`, or the source's end. */
+function blockEndFrom(chars, end, depth) {
+    //@ type end nat
+    //@ type depth nat
+    //@ decreases chars.length - end
+    if (end >= chars.length)
+        return chars.length;
+    if (charAt(chars, end) === "/" && charAt(chars, end + 1) === "*")
+        return blockEndFrom(chars, end + 2, depth + 1);
+    if (charAt(chars, end) === "*" && charAt(chars, end + 1) === "/") {
+        if (depth <= 1)
+            return end + 2;
+        return blockEndFrom(chars, end + 2, depth - 1);
+    }
+    return blockEndFrom(chars, end + 1, depth);
+}
+/** A rule: just past the first `quote` from `end` on that no backslash escapes, or the source's end. */
+function closeQuoteFrom(chars, quote, end) {
+    //@ type end nat
+    //@ decreases chars.length - end
+    if (end >= chars.length)
+        return chars.length;
+    if (charAt(chars, end) === quote)
+        return end + 1;
+    if (charAt(chars, end) === "\\")
+        return closeQuoteFrom(chars, quote, end + 2);
+    return closeQuoteFrom(chars, quote, end + 1);
+}
+/** A rule: how many `#`s follow one another from `p` on. */
+function hashesFrom(chars, p) {
+    //@ type p nat
+    //@ decreases chars.length - p
+    if (p >= chars.length || charAt(chars, p) !== "#")
+        return 0;
+    return 1 + hashesFrom(chars, p + 1);
+}
+/** A rule: whether the `n` code points from `from` on are all `#`. */
+function allHashes(chars, from, n) {
+    //@ type from nat
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return true;
+    return charAt(chars, from) === "#" && allHashes(chars, from + 1, n - 1);
+}
+/** A rule: just past the first `"` and `hashes` `#`s from `j` on, or the source's end. */
+function rawCloseFrom(chars, j, hashes) {
+    //@ type j nat
+    //@ type hashes nat
+    //@ decreases chars.length - j
+    if (j >= chars.length)
+        return chars.length;
+    if (charAt(chars, j) === "\"" && allHashes(chars, j + 1, hashes))
+        return j + 1 + hashes;
+    return rawCloseFrom(chars, j + 1, hashes);
+}
+/** A rule: where the raw string's `#`s start when one starts at `at` (after `r`, `br` or `cr`), or 0 when none can. */
+function rawPrefixEnd(chars, at) {
+    //@ type at nat
+    const c = charAt(chars, at);
+    if (c === "r")
+        return at + 1;
+    if ((c === "b" || c === "c") && charAt(chars, at + 1) === "r")
+        return at + 2;
+    return 0;
+}
+/**
+ * A rule: the end of the raw string starting at `at` (`r"…"`, `br#"…"#` or `cr#"…"#`, with any number of `#`s and its
+ * opening quote within its first 260 code points), just past its closing quote and `#`s or the source's end, or 0 when none starts there.
+ */
+function rawEndRule(chars, at) {
+    //@ type at nat
+    const hashStart = rawPrefixEnd(chars, at);
+    if (hashStart === 0)
+        return 0;
+    const hashes = hashesFrom(chars, hashStart);
+    if (hashStart + hashes >= at + 260 || charAt(chars, hashStart + hashes) !== "\"")
+        return 0;
+    return rawCloseFrom(chars, hashStart + hashes + 1, hashes);
+}
+/** A rule: whether a byte string, C string or byte char starts at `at`: `b"`, `c"` or `b'`. */
+function opensByteLiteral(chars, at) {
+    //@ type at nat
+    const c = charAt(chars, at);
+    const next = charAt(chars, at + 1);
+    return (c === "b" || c === "c") && next === "\"" || c === "b" && next === "'";
+}
+/** A rule: the comment or literal that starts at `at` as rustc lexes one, or an end of `at` when code starts there. */
+function spanRule(chars, at) {
+    //@ type at nat
+    const c = charAt(chars, at);
+    const next = charAt(chars, at + 1);
+    if (c === "/" && next === "/")
+        return { end: lineEndFrom(chars, at), comment: true, lineComment: true };
+    if (c === "/" && next === "*")
+        return { end: blockEndFrom(chars, at + 2, 1), comment: true, lineComment: false };
+    if ((c === "r" || c === "b" || c === "c") && !(at > 0 && isAsciiWordChar(charAt(chars, at - 1)))) {
+        const raw = rawEndRule(chars, at);
+        if (raw > 0)
+            return { end: raw, comment: false, lineComment: false };
+        if (opensByteLiteral(chars, at))
+            return { end: closeQuoteFrom(chars, charAt(chars, at + 1), at + 2), comment: false, lineComment: false };
+        return { end: at, comment: false, lineComment: false };
+    }
+    if (c === "\"")
+        return { end: closeQuoteFrom(chars, "\"", at + 1), comment: false, lineComment: false };
+    if (c === "'")
+        return { end: at + charLiteralLength(chars, at), comment: false, lineComment: false };
+    return { end: at, comment: false, lineComment: false };
+}
+/** How many newlines `chars` holds from `from` up to `to`. */
+function newlinesBetween(chars, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ type k nat
+    //@ type count nat
+    //@ requires from <= to
+    //@ ensures \result + newlinesBefore(chars, from) === newlinesBefore(chars, to)
+    let count = 0;
+    let k = from;
+    while (k < to) {
+        //@ invariant from <= k && k <= to
+        //@ invariant count + newlinesBefore(chars, from) === newlinesBefore(chars, k)
+        //@ decreases to - k
+        if (charAt(chars, k) === "\n")
+            count = count + 1;
+        k = k + 1;
+    }
+    return count;
+}
+/** The end of the line comment that starts at `at`: the next newline, or the source's end. */
+function lineCommentEnd(chars, at) {
+    //@ type at nat
+    //@ type end nat
+    //@ ensures \result === lineEndFrom(chars, at)
+    let end = at;
+    while (end < chars.length && chars.slice(end, end + 1)[0] !== "\n") {
+        //@ invariant at <= end
+        //@ invariant lineEndFrom(chars, end) === lineEndFrom(chars, at)
+        //@ decreases chars.length - end
+        end = end + 1;
+    }
+    return end < chars.length ? end : chars.length;
+}
+/** Just past the `*` and `/` that close the block comment opening at `at`, block comments nesting, or the source's end. */
+function blockCommentEnd(chars, at) {
+    //@ type at nat
+    //@ type end nat
+    //@ type depth nat
+    //@ ensures \result === blockEndFrom(chars, at + 2, 1)
+    let depth = 1;
+    let end = at + 2;
+    let open = true;
+    while (open && end < chars.length) {
+        //@ invariant depth >= 1
+        //@ invariant open ==> blockEndFrom(chars, end, depth) === blockEndFrom(chars, at + 2, 1)
+        //@ invariant !open ==> end === blockEndFrom(chars, at + 2, 1)
+        //@ decreases chars.length - end
+        // Note: the next character is read before the tests, so lsc's Lean calls charAt on both sides of each && as the proof reads it.
+        const next = charAt(chars, end + 1);
+        if (chars.slice(end, end + 1)[0] === "/" && next === "*") {
+            depth = depth + 1;
+            end = end + 2;
+        }
+        else if (chars.slice(end, end + 1)[0] === "*" && next === "/") {
+            end = end + 2;
+            if (depth === 1)
+                open = false;
+            else
+                depth = depth - 1;
+        }
+        else {
+            end = end + 1;
+        }
+    }
+    return open ? chars.length : end;
+}
+/** Just past the quote that closes the literal opening with the quote at `at`, honouring backslash escapes, or the source's end. */
+function quotedEnd(chars, at) {
+    //@ type at nat
+    //@ type end nat
+    //@ ensures \result === closeQuoteFrom(chars, charAt(chars, at), at + 1)
+    const quote = charAt(chars, at);
+    let end = at + 1;
+    while (end < chars.length && chars.slice(end, end + 1)[0] !== quote) {
+        //@ invariant closeQuoteFrom(chars, quote, end) === closeQuoteFrom(chars, quote, at + 1)
+        //@ decreases chars.length + 1 - end
+        end = chars.slice(end, end + 1)[0] === "\\" ? end + 2 : end + 1;
+    }
+    return end < chars.length ? end + 1 : chars.length;
+}
+/** Whether the `n` code points of `chars` from `from` are all `#`. */
+function hashRun(chars, from, n) {
+    //@ type from nat
+    //@ type n nat
+    //@ type k nat
+    //@ ensures \result === allHashes(chars, from, n)
+    let all = true;
+    let k = 0;
+    while (all && k < n) {
+        //@ invariant k <= n
+        //@ invariant allHashes(chars, from, n) === (all && allHashes(chars, from + k, n - k))
+        //@ decreases n - k
+        if (charAt(chars, from + k) !== "#")
+            all = false;
+        k = k + 1;
+    }
+    return all;
+}
+/** The end of the raw string starting at `at`, just past its closing quote and `#`s or the source's end, or 0 when none starts there. */
+function rawStringEnd(chars, at) {
+    //@ type at nat
+    //@ type p nat
+    //@ type hashes nat
+    //@ type j nat
+    //@ ensures \result === rawEndRule(chars, at)
+    const hashStart = rawPrefixEnd(chars, at);
+    if (hashStart === 0)
+        return 0;
+    let p = hashStart;
+    let hashes = 0;
+    while (p < chars.length && chars.slice(p, p + 1)[0] === "#") {
+        //@ invariant hashStart <= p && p === hashStart + hashes
+        //@ invariant hashesFrom(chars, hashStart) === hashes + hashesFrom(chars, p)
+        //@ decreases chars.length - p
+        p = p + 1;
+        hashes = hashes + 1;
+    }
+    // Note: the quote is read before the test, so lsc's Lean calls charAt on both sides of the || as the proof reads it.
+    const quote = charAt(chars, p);
+    if (p >= at + 260 || quote !== "\"")
+        return 0;
+    let j = p + 1;
+    let closed = false;
+    while (!closed && j < chars.length) {
+        //@ invariant closed ==> j + hashes === rawCloseFrom(chars, p + 1, hashes)
+        //@ invariant !closed ==> rawCloseFrom(chars, j, hashes) === rawCloseFrom(chars, p + 1, hashes)
+        //@ decreases chars.length - j
+        // The run of #s is read only after a quote, so a long raw string costs one pass and not one per #.
+        if (chars.slice(j, j + 1)[0] === "\"") {
+            if (hashRun(chars, j + 1, hashes))
+                closed = true;
+        }
+        j = j + 1;
+    }
+    return closed ? j + hashes : chars.length;
+}
+/** The comment or literal that starts at `at`, which follows code, read as rustc reads it; or an end of `at` when code starts there. */
+function spanEndAt(chars, at) {
+    //@ type at nat
+    //@ ensures \result === spanRule(chars, at)
+    const c = charAt(chars, at);
+    const next = charAt(chars, at + 1);
+    if (c === "/" && next === "/")
+        return { end: lineCommentEnd(chars, at), comment: true, lineComment: true };
+    if (c === "/" && next === "*")
+        return { end: blockCommentEnd(chars, at), comment: true, lineComment: false };
+    // Note: the character before is read before the test, so lsc's Lean calls isAsciiWordChar on both sides of the && as the proof reads it.
+    const wordCharBefore = isAsciiWordChar(charAt(chars, at - 1));
+    if ((c === "r" || c === "b" || c === "c") && !(at > 0 && wordCharBefore)) {
+        const raw = rawStringEnd(chars, at);
+        if (raw > 0)
+            return { end: raw, comment: false, lineComment: false };
+        if (opensByteLiteral(chars, at))
+            return { end: quotedEnd(chars, at + 1), comment: false, lineComment: false };
+        return { end: at, comment: false, lineComment: false };
+    }
+    if (c === "\"")
+        return { end: quotedEnd(chars, at), comment: false, lineComment: false };
+    if (c === "'")
+        return { end: at + charLiteralLength(chars, at), comment: false, lineComment: false };
+    return { end: at, comment: false, lineComment: false };
+}
+/**
+ * Every comment and literal of Rust source `chars`, its code points, in order: line and block comments (block comments
+ * nest), string, byte-string and C-string literals, raw strings and char literals, as rustc lexes them.
+ */
+function rustSpans(chars) {
+    //@ type at nat
+    //@ type line nat
+    // The Rust lexing rule gives its comments and literals in order, each inside the source and none overlapping the next
+    //@ ensures forall(k: nat, k < \result.length ==> \result[k].start < \result[k].end && \result[k].end <= chars.length)
+    //@ ensures forall(k: nat, k + 1 < \result.length ==> \result[k].end <= \result[k + 1].start)
+    // The Rust lexing rule leaves no quote, comment opener or char literal outside the comments and literals it finds
+    //@ ensures forall(i: nat, i < chars.length && !exists(k: nat, k < \result.length && \result[k].start <= i && i < \result[k].end) ==> startsNothing(chars, i))
+    // Each comment and literal the Rust lexing rule finds is the one the lexing rule reads where it starts, and it leaves as code only the points where none starts
+    //@ ensures forall(i: nat, i < chars.length && !exists(k: nat, k < \result.length && \result[k].start <= i && i < \result[k].end) ==> spanRule(chars, i).end === i)
+    //@ ensures forall(k: nat, k < \result.length ==> spanRule(chars, \result[k].start).end === \result[k].end && spanRule(chars, \result[k].start).comment === \result[k].comment && spanRule(chars, \result[k].start).lineComment === \result[k].lineComment)
+    // Each comment and literal's line is one more than the number of newlines before it
+    //@ ensures forall(k: nat, k < \result.length ==> \result[k].line === 1 + newlinesBefore(chars, \result[k].start))
+    const spans = [];
+    let line = 1;
+    let at = 0;
+    while (at < chars.length) {
+        //@ invariant at <= chars.length
+        //@ invariant line === 1 + newlinesBefore(chars, at)
+        //@ invariant forall(k: nat, k < spans.length ==> spans[k].start < spans[k].end && spans[k].end <= at)
+        //@ invariant forall(k: nat, k + 1 < spans.length ==> spans[k].end <= spans[k + 1].start)
+        //@ invariant forall(i: nat, i < at && !exists(k: nat, k < spans.length && spans[k].start <= i && i < spans[k].end) ==> startsNothing(chars, i))
+        //@ invariant forall(i: nat, i < at && !exists(k: nat, k < spans.length && spans[k].start <= i && i < spans[k].end) ==> spanRule(chars, i).end === i)
+        //@ invariant forall(k: nat, k < spans.length ==> spanRule(chars, spans[k].start).end === spans[k].end && spanRule(chars, spans[k].start).comment === spans[k].comment && spanRule(chars, spans[k].start).lineComment === spans[k].lineComment)
+        //@ invariant forall(k: nat, k < spans.length ==> spans[k].line === 1 + newlinesBefore(chars, spans[k].start))
+        //@ decreases chars.length - at
+        const span = spanEndAt(chars, at);
+        if (span.end > at) {
+            spans.push({ start: at, end: span.end, line, comment: span.comment, lineComment: span.lineComment });
+            line = line + newlinesBetween(chars, at, span.end);
+            at = span.end;
+        }
+        else {
+            if (charAt(chars, at) === "\n")
+                line = line + 1;
+            at = at + 1;
+        }
+    }
+    return spans;
+}
+/** Whether `c` opens a bracket: `(`, `[` or `{`. */
+function opensBracket(c) {
+    return c === "(" || c === "[" || c === "{";
+}
+/** Whether `c` closes a bracket: `)`, `]` or `}`. */
+function closesBracket(c) {
+    return c === ")" || c === "]" || c === "}";
+}
+/** The bracket depth of `code` from `from` up to `to`: one more for each opening bracket and one fewer for each closing one. */
+function bracketDepth(code, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ decreases to
+    if (to <= from)
+        return 0;
+    const c = code.slice(to - 1, to);
+    return bracketDepth(code, from, to - 1) + (opensBracket(c) ? 1 : closesBracket(c) ? 0 - 1 : 0);
+}
+/** A rule: just past the first closing bracket from `at` on at which the brackets of `code` from `open` balance, or the code's end. */
+function closeRule(code, open, at) {
+    //@ type open nat
+    //@ type at nat
+    //@ decreases code.length - at
+    if (at >= code.length)
+        return code.length;
+    if (closesBracket(code.slice(at, at + 1)) && bracketDepth(code, open, at + 1) === 0)
+        return at + 1;
+    return closeRule(code, open, at + 1);
+}
+/** The offset just past the bracket that closes the one at `open` in masked code, or the code's end. */
+function closingBracket(code, open) {
+    //@ type open nat
+    //@ type at nat
+    // The bracket rule ends just past the first closing bracket at which the brackets from the opening one balance, or at the code's end when none does
+    //@ ensures \result === code.length || open < \result && \result <= code.length && closesBracket(code.slice(\result - 1, \result)) && bracketDepth(code, open, \result) === 0
+    //@ ensures forall(m: nat, open < m && m <= code.length && m < \result && closesBracket(code.slice(m - 1, m)) ==> bracketDepth(code, open, m) !== 0)
+    //@ ensures \result === closeRule(code, open, open)
+    let depth = 0;
+    let at = open;
+    let found = false;
+    while (!found && at < code.length) {
+        //@ invariant open <= at && at <= code.length || at === open
+        //@ invariant depth === bracketDepth(code, open, at)
+        //@ invariant found ==> open < at && closesBracket(code.slice(at - 1, at)) && depth === 0
+        //@ invariant !found && open < at && closesBracket(code.slice(at - 1, at)) ==> depth !== 0
+        //@ invariant !found ==> closeRule(code, open, at) === closeRule(code, open, open)
+        //@ invariant found ==> at === closeRule(code, open, open)
+        //@ invariant forall(m: nat, open < m && m < at && closesBracket(code.slice(m - 1, m)) ==> bracketDepth(code, open, m) !== 0)
+        //@ decreases code.length - at
+        const c = code.slice(at, at + 1);
+        if (opensBracket(c)) {
+            depth = depth + 1;
+        }
+        else if (closesBracket(c)) {
+            depth = depth - 1;
+            if (depth === 0)
+                found = true;
+        }
+        at = at + 1;
+    }
+    return found ? at : code.length;
+}
+/** How many newlines the first `n` characters of `text` hold: the contracts' measure of lines, never called at run time. */
+function newlinesBeforeText(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    return newlinesBeforeText(text, n - 1) + (n <= text.length && text.slice(n - 1, n) === "\n" ? 1 : 0);
+}
+/** The line (1-based) of offset `at` of `text`. */
+function lineOf(text, at) {
+    //@ type at nat
+    //@ type index nat
+    //@ type line nat
+    // The line rule gives an offset's line as one more than the number of newlines before it
+    //@ ensures \result === 1 + newlinesBeforeText(text, at)
+    let line = 1;
+    let index = 0;
+    while (index < at && index < text.length) {
+        //@ invariant index <= at
+        //@ invariant line === 1 + newlinesBeforeText(text, index)
+        //@ decreases at - index
+        if (text.slice(index, index + 1) === "\n")
+            line = line + 1;
+        index = index + 1;
+    }
+    return line;
+}
+/** The identifier of masked Rust `code` that ends just before offset `stop`, read backwards, or "" when none does. */
+function wordBefore(code, stop) {
+    //@ type stop nat
+    //@ type start nat
+    //@ requires stop <= code.length
+    // The word rule reads back from an offset over ASCII letters, digits and underscores, and stops before the first character that isn't one
+    //@ ensures exists(s: nat, s <= stop && \result === code.slice(s, stop) && forall(j: nat, s <= j && j < stop ==> isAsciiWordChar(code.slice(j, j + 1))) && (s === 0 || !isAsciiWordChar(code.slice(s - 1, s))))
+    let start = stop;
+    let more = true;
+    while (more && start > 0) {
+        //@ invariant start <= stop
+        //@ invariant forall(j: nat, start <= j && j < stop ==> isAsciiWordChar(code.slice(j, j + 1)))
+        //@ invariant !more ==> start > 0 && !isAsciiWordChar(code.slice(start - 1, start))
+        //@ decreases start + (more ? 1 : 0)
+        if (isAsciiWordChar(code.slice(start - 1, start)))
+            start = start - 1;
+        else
+            more = false;
+    }
+    return code.slice(start, stop);
+}
+/** Whether `c` is one character JavaScript's `\s` matches: a JavaScript white space or line terminator. */
+function isJsSpace(c) {
+    return c === "\t" || c === "\n" || c === "\v" || c === "\f" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" ||
+        c.length === 1 && c >= "\u2000" && c <= "\u200a" || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" ||
+        c === "\u3000" || c === "\ufeff";
+}
+/** A rule: the first offset of `code` from `from` on that isn't a space as `\s` reads one, or `from` once past the code's end. */
+function spacesFrom(code, from) {
+    //@ type from nat
+    //@ decreases code.length - from
+    if (from >= code.length)
+        return from;
+    if (isJsSpace(code.slice(from, from + 1)))
+        return spacesFrom(code, from + 1);
+    return from;
+}
+/** The first offset of `code` from `from` on that isn't a space as JavaScript's `\s` reads one, or the code's end. */
+function skipSpaces(code, from) {
+    //@ type from nat
+    //@ type at nat
+    //@ ensures \result === spacesFrom(code, from)
+    let at = from;
+    let more = true;
+    while (more && at < code.length) {
+        //@ invariant from <= at
+        //@ invariant spacesFrom(code, at) === spacesFrom(code, from)
+        //@ invariant !more ==> at === spacesFrom(code, from)
+        //@ decreases code.length - at + (more ? 1 : 0)
+        if (isJsSpace(code.slice(at, at + 1)))
+            at = at + 1;
+        else
+            more = false;
+    }
+    return at;
+}
+/** A rule: the offset of the `{` of a `verus!` macro whose name starts at `i` in masked code, as `\bverus\s*!\s*\{` reads one, or 0 when none starts there. */
+function verusOpenRule(code, i) {
+    //@ type i nat
+    if (i > 0 && isAsciiWordChar(code.slice(i - 1, i)))
+        return 0;
+    if (code.slice(i, i + 5) !== "verus")
+        return 0;
+    const bang = spacesFrom(code, i + 5);
+    if (code.slice(bang, bang + 1) !== "!")
+        return 0;
+    const brace = spacesFrom(code, bang + 1);
+    return code.slice(brace, brace + 1) === "{" ? brace : 0;
+}
+/** The offset of the `{` of a `verus!` macro whose name starts at `i` in masked code, or 0 when none starts there. */
+function verusOpenAt(code, i) {
+    //@ type i nat
+    //@ ensures \result === verusOpenRule(code, i)
+    // Note: the character before is read before the test, so lsc's Lean calls isAsciiWordChar on both sides of the && as the proof reads it.
+    const wordCharBefore = isAsciiWordChar(code.slice(i - 1, i));
+    if (i > 0 && wordCharBefore)
+        return 0;
+    if (code.slice(i, i + 5) !== "verus")
+        return 0;
+    const bang = skipSpaces(code, i + 5);
+    if (code.slice(bang, bang + 1) !== "!")
+        return 0;
+    const brace = skipSpaces(code, bang + 1);
+    return code.slice(brace, brace + 1) === "{" ? brace : 0;
+}
+/** A rule: the offset of the `[` of an attribute whose `#` is at `i` in masked code, as `#\s*!?\s*\[` reads one, or 0 when none starts there. */
+function attributeOpenRule(code, i) {
+    //@ type i nat
+    if (code.slice(i, i + 1) !== "#")
+        return 0;
+    const first = spacesFrom(code, i + 1);
+    const bracket = code.slice(first, first + 1) === "!" ? spacesFrom(code, first + 1) : first;
+    return code.slice(bracket, bracket + 1) === "[" ? bracket : 0;
+}
+/** The offset of the `[` of an attribute (`#[…]` or `#![…]`, spaces allowed after `#` and `!`) whose `#` is at `i` in masked code, or 0 when none starts there. */
+function attributeOpenAt(code, i) {
+    //@ type i nat
+    //@ type bracket nat
+    //@ ensures \result === attributeOpenRule(code, i)
+    if (code.slice(i, i + 1) !== "#")
+        return 0;
+    let bracket = skipSpaces(code, i + 1);
+    if (code.slice(bracket, bracket + 1) === "!")
+        bracket = skipSpaces(code, bracket + 1);
+    return code.slice(bracket, bracket + 1) === "[" ? bracket : 0;
+}
+/** Every `verus! { … }` body in masked code, as offsets, the braces included; a body inside an earlier one is part of it. */
+function verusBlocks(code) {
+    //@ type i nat
+    // The verus block rule gives, in order, each verus! macro body that no earlier one holds, from its brace to the bracket that closes it, and every other such body lies inside one it gives
+    //@ ensures forall(k: nat, k < \result.length ==> exists(n: nat, n < code.length && verusOpenRule(code, n) > 0 && verusOpenRule(code, n) === \result[k].start) && \result[k].end === closeRule(code, \result[k].start, \result[k].start))
+    //@ ensures forall(k: nat, k + 1 < \result.length ==> \result[k].start < \result[k + 1].start)
+    //@ ensures forall(k: nat, forall(j: nat, j < k && k < \result.length ==> !(\result[j].start <= \result[k].start && \result[k].start < \result[j].end)))
+    //@ ensures forall(n: nat, n < code.length && verusOpenRule(code, n) > 0 ==> exists(k: nat, k < \result.length && \result[k].start <= verusOpenRule(code, n) && verusOpenRule(code, n) < \result[k].end))
+    const blocks = [];
+    let i = 0;
+    while (i < code.length) {
+        //@ invariant i <= code.length
+        //@ invariant forall(k: nat, k < blocks.length ==> exists(n: nat, n < i && verusOpenRule(code, n) > 0 && verusOpenRule(code, n) === blocks[k].start) && blocks[k].end === closeRule(code, blocks[k].start, blocks[k].start))
+        //@ invariant forall(k: nat, k + 1 < blocks.length ==> blocks[k].start < blocks[k + 1].start)
+        //@ invariant forall(k: nat, forall(j: nat, j < k && k < blocks.length ==> !(blocks[j].start <= blocks[k].start && blocks[k].start < blocks[j].end)))
+        //@ invariant forall(n: nat, n < i && verusOpenRule(code, n) > 0 ==> exists(k: nat, k < blocks.length && blocks[k].start <= verusOpenRule(code, n) && verusOpenRule(code, n) < blocks[k].end))
+        //@ invariant forall(k: nat, forall(j: nat, j < k && k < blocks.length ==> blocks[j].end <= blocks[k].end))
+        //@ decreases code.length - i
+        const brace = verusOpenAt(code, i);
+        // The bodies found so far are in order and apart, and each brace comes after their starts, so only the last can hold it.
+        if (brace > 0 && (blocks.length === 0 || blocks[blocks.length - 1].end <= brace))
+            blocks.push({ start: brace, end: closingBracket(code, brace) });
+        i = i + 1;
+    }
+    return blocks;
+}
+/** Every outer and inner attribute in masked code, in order, the ones inside another included. */
+function attributeRanges(code) {
+    //@ type i nat
+    // The attribute rule gives every attribute of masked code in order, each from its hash to the bracket that closes its own, and nothing else
+    //@ ensures forall(k: nat, k < \result.length ==> \result[k].start < code.length && \result[k].open === attributeOpenRule(code, \result[k].start) && \result[k].open > 0 && \result[k].end === closeRule(code, \result[k].open, \result[k].open))
+    //@ ensures forall(k: nat, k + 1 < \result.length ==> \result[k].start < \result[k + 1].start)
+    //@ ensures forall(n: nat, n < code.length && attributeOpenRule(code, n) > 0 ==> exists(k: nat, k < \result.length && \result[k].start === n))
+    const found = [];
+    let i = 0;
+    while (i < code.length) {
+        //@ invariant i <= code.length
+        //@ invariant forall(k: nat, k < found.length ==> found[k].start < i && found[k].open === attributeOpenRule(code, found[k].start) && found[k].open > 0 && found[k].end === closeRule(code, found[k].open, found[k].open))
+        //@ invariant forall(k: nat, k + 1 < found.length ==> found[k].start < found[k + 1].start)
+        //@ invariant forall(n: nat, n < i && attributeOpenRule(code, n) > 0 ==> exists(k: nat, k < found.length && found[k].start === n))
+        //@ decreases code.length - i
+        const bracket = attributeOpenAt(code, i);
+        if (bracket > 0)
+            found.push({ start: i, open: bracket, end: closingBracket(code, bracket) });
+        i = i + 1;
+    }
+    return found;
+}
+// The spots sit here, beside the rules their contracts name: lsc writes an imported function's contract into the test
+// module with those rules unqualified and without their module, so it can't build there.
+// pdd_spot: a block comment holding another runs to the close that ends the outer one.
+//@ ensures \result === 17
+function spotNestedComment() {
+    const span = spanEndAt(["/", "*", " ", "a", " ", "/", "*", " ", "b", " ", "*", "/", " ", "c", " ", "*", "/", " ", "d"], 0);
+    return span.end;
+}
+// pdd_spot: a line comment stops before its newline.
+//@ ensures \result === 4
+function spotLineCommentEnd() {
+    const span = spanEndAt(["/", "/", " ", "x", "\n", "y"], 0);
+    return span.end;
+}
+// pdd_spot: a raw string with a hash runs past a plain quote inside it to the quote and hash that close it.
+//@ ensures \result === 8
+function spotRawStringHashes() {
+    const span = spanEndAt(["r", "#", "\"", "a", "\"", "b", "\"", "#", " ", "z"], 0);
+    return span.end;
+}
+// pdd_spot: a string runs past a quote escaped with a backslash.
+//@ ensures \result === 6
+function spotEscapedQuote() {
+    const span = spanEndAt(["\"", "a", "\\", "\"", "b", "\"", " ", "c"], 0);
+    return span.end;
+}
+// pdd_spot: one character between quotes is a char literal.
+//@ ensures \result === 3
+function spotCharLiteral() {
+    const span = spanEndAt(["'", "a", "'", " ", "b"], 0);
+    return span.end;
+}
+// pdd_spot: a quote and a name with no closing quote is a lifetime, which is code.
+//@ ensures \result === 0
+function spotLifetimeIsCode() {
+    const span = spanEndAt(["'", "a", " ", "b"], 0);
+    return span.end;
+}
+// pdd_spot: a Unicode escape between quotes is one char literal.
+//@ ensures \result === 11
+function spotUnicodeEscapeChar() {
+    const span = spanEndAt(["'", "\\", "u", "{", "1", "F", "6", "0", "0", "}", "'", " ", "x"], 0);
+    return span.end;
+}
+// pdd_spot: a hexadecimal escape between quotes is one char literal.
+//@ ensures \result === 6
+function spotHexEscapeChar() {
+    const span = spanEndAt(["'", "\\", "x", "4", "1", "'", " "], 0);
+    return span.end;
+}
+// pdd_spot: a byte raw string with a hash runs to its closing quote and hash.
+//@ ensures \result === 7
+function spotByteRawString() {
+    const span = spanEndAt(["b", "r", "#", "\"", "x", "\"", "#", " "], 0);
+    return span.end;
+}
+// pdd_spot: a C raw string with a hash runs to its closing quote and hash.
+//@ ensures \result === 7
+function spotCRawString() {
+    const span = spanEndAt(["c", "r", "#", "\"", "x", "\"", "#"], 0);
+    return span.end;
+}
+// pdd_spot: a C string runs from its c to its closing quote.
+//@ ensures \result === 4
+function spotCString() {
+    const span = spanEndAt(["c", "\"", "x", "\"", " "], 0);
+    return span.end;
+}
+// pdd_spot: a byte char runs from its b to its closing quote.
+//@ ensures \result === 4
+function spotByteChar() {
+    const span = spanEndAt(["b", "'", "x", "'", " "], 0);
+    return span.end;
+}
+// pdd_spot: an r that ends an identifier opens no raw string.
+//@ ensures \result === 1
+function spotIdentifierEndingInR() {
+    const span = spanEndAt(["a", "r", "\"", "x", "\""], 1);
+    return span.end;
+}
+// pdd_spot: a byte string runs from its b to its closing quote.
+//@ ensures \result === 4
+function spotByteString() {
+    const span = spanEndAt(["b", "\"", "x", "\"", " ", "y"], 0);
+    return span.end;
+}
+// pdd_spot: a string that never closes runs to the source's end.
+//@ ensures \result === 4
+function spotUnclosedString() {
+    const span = spanEndAt(["\"", "a", "b", "c"], 0);
+    return span.end;
+}
+// pdd_spot: code with no quote, comment or char literal has no comments or literals.
+//@ ensures \result === 0
+function spotPlainCodeNoSpans() {
+    const found = rustSpans(["a", "b"]);
+    return found.length;
+}
+// pdd_spot: a whole string is one literal, from its opening quote to just past its closing one.
+//@ ensures \result === 3
+function spotStringSpanEnd() {
+    const spans = rustSpans(["\"", "a", "\""]);
+    return spans.length === 1 ? spans[0].end : 0;
+}
+// pdd_spot: a string after a newline is one literal on the second line.
+//@ ensures \result === 2
+function spotStringOnSecondLine() {
+    const spans = rustSpans(["\n", "\"", "a", "\""]);
+    return spans.length === 1 ? spans[0].line : 0;
+}
+// pdd_spot: the bracket that closes a round one holding a square one is the last round one.
+//@ ensures \result === 6
+function spotClosingBracket() {
+    return closingBracket("(a[b])c", 0);
+}
+// pdd_spot: a bracket that never closes runs to the code's end.
+//@ ensures \result === 2
+function spotUnclosedBracket() {
+    return closingBracket("(a", 0);
+}
+// pdd_spot: an offset after two newlines is on the third line.
+//@ ensures \result === 3
+function spotThirdLine() {
+    return lineOf("a\nb\nc", 4);
+}
+// pdd_spot: the identifier before a space is the word that ends there, without the words before it.
+//@ ensures \result === "foo"
+function spotWordBefore() {
+    return wordBefore("let foo = 1", 7);
+}
+// pdd_spot: a digit is part of the identifier it ends.
+//@ ensures \result === "a9"
+function spotWordWithDigit() {
+    return wordBefore("let a9 = 1", 6);
+}
+// pdd_spot: a verus! macro with a space before its brace opens at the brace.
+//@ ensures \result === 7
+function spotVerusOpen() {
+    return verusOpenAt("verus! {", 0);
+}
+// pdd_spot: a tab and a newline are spaces around a verus! macro's bang.
+//@ ensures \result === 8
+function spotVerusOpenAcrossSpaces() {
+    return verusOpenAt("verus\t!\n{", 0);
+}
+// pdd_spot: verus at the end of a longer identifier is no verus! macro.
+//@ ensures \result === 0
+function spotVerusInsideWord() {
+    return verusOpenAt("xverus!{", 1);
+}
+// pdd_spot: an inner attribute with spaces after its hash and bang opens at its bracket.
+//@ ensures \result === 4
+function spotAttributeOpen() {
+    return attributeOpenAt("# ! [x]", 0);
+}
+// pdd_spot: a verus! body inside another is part of the outer one.
+//@ ensures \result === 1
+function spotOuterBlockOnly() {
+    const found = verusBlocks("verus!{ verus!{} }");
+    return found.length;
+}
+// pdd_spot: an outer and an inner attribute are both attributes.
+//@ ensures \result === 2
+function spotTwoAttributes() {
+    const found = attributeRanges("#[a] #![b]");
+    return found.length;
+}
+// pdd_spot: the outer verus! body runs from its brace at 6 to just past the brace that closes it, at 18.
+//@ ensures \result === [6, 18]
+function spotOuterBlockRange() {
+    const found = verusBlocks("verus!{ verus!{} }");
+    return found.length === 1 ? [found[0].start, found[0].end] : [];
+}
+// pdd_spot: each attribute runs from its hash, through its own bracket, to just past the bracket that closes it.
+//@ ensures \result === [0, 1, 4, 5, 7, 10]
+function spotAttributeRanges() {
+    const found = attributeRanges("#[a] #![b]");
+    return found.length === 2 ? [found[0].start, found[0].open, found[0].end, found[1].start, found[1].open, found[1].end] : [];
+}
+// pdd_spot: the word characters are the ASCII letters, digits and underscore, and the characters either side of each range aren't.
+//@ ensures \result === [true, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false]
+function spotAsciiWordChars() {
+    return [isAsciiWordChar("A"), isAsciiWordChar("Z"), isAsciiWordChar("a"), isAsciiWordChar("z"), isAsciiWordChar("0"),
+        isAsciiWordChar("9"), isAsciiWordChar("_"), isAsciiWordChar("@"), isAsciiWordChar("["), isAsciiWordChar("`"),
+        isAsciiWordChar("{"), isAsciiWordChar("/"), isAsciiWordChar(":"), isAsciiWordChar("é"), isAsciiWordChar("ab"), isAsciiWordChar("")];
+}
+// pdd_spot: the hexadecimal digits are 0 to 9, a to f and A to F, and the characters either side of each range aren't.
+//@ ensures \result === [true, true, true, true, true, true, false, false, false, false, false, false]
+function spotHexDigits() {
+    return [isHexDigit("0"), isHexDigit("9"), isHexDigit("a"), isHexDigit("f"), isHexDigit("A"), isHexDigit("F"), isHexDigit("g"),
+        isHexDigit("G"), isHexDigit("@"), isHexDigit("`"), isHexDigit("/"), isHexDigit(":")];
+}
+// pdd_spot: a backslash before a line break, a line or paragraph separator included, starts no char literal; one before t does.
+//@ ensures \result === [0, 0, 0, 0, 4]
+function spotEscapedLineBreaks() {
+    return [charLiteralLength(["'", "\\", "\u2028", "'"], 0), charLiteralLength(["'", "\\", "\u2029", "'"], 0),
+        charLiteralLength(["'", "\\", "\n", "'"], 0), charLiteralLength(["'", "\\", "\r", "'"], 0), charLiteralLength(["'", "\\", "t", "'"], 0)];
+}
+return { charAt, isAsciiWordChar, isHexDigit, newlinesBefore, hexDigitsFrom, charLiteralLength, opensComment, startsNothing, lineEndFrom, blockEndFrom, closeQuoteFrom, hashesFrom, allHashes, rawCloseFrom, rawPrefixEnd, rawEndRule, opensByteLiteral, spanRule, newlinesBetween, lineCommentEnd, blockCommentEnd, quotedEnd, hashRun, rawStringEnd, spanEndAt, rustSpans, opensBracket, closesBracket, bracketDepth, closeRule, closingBracket, newlinesBeforeText, lineOf, wordBefore, isJsSpace, spacesFrom, skipSpaces, verusOpenRule, verusOpenAt, attributeOpenRule, attributeOpenAt, verusBlocks, attributeRanges, spotNestedComment, spotLineCommentEnd, spotRawStringHashes, spotEscapedQuote, spotCharLiteral, spotLifetimeIsCode, spotUnicodeEscapeChar, spotHexEscapeChar, spotByteRawString, spotCRawString, spotCString, spotByteChar, spotIdentifierEndingInR, spotByteString, spotUnclosedString, spotPlainCodeNoSpans, spotStringSpanEnd, spotStringOnSecondLine, spotClosingBracket, spotUnclosedBracket, spotThirdLine, spotWordBefore, spotWordWithDigit, spotVerusOpen, spotVerusOpenAcrossSpaces, spotVerusInsideWord, spotAttributeOpen, spotOuterBlockOnly, spotTwoAttributes, spotOuterBlockRange, spotAttributeRanges, spotAsciiWordChars, spotHexDigits, spotEscapedLineBreaks };
+})();
 
 // rusttext.ts
+const module_backends_verus_rusttext = (() => {
+const { attributeRanges, rustSpans, wordBefore } = module_backends_verus_rust_text_rules;
 /**
  * Reading Rust source as rustc lexes it, enough for the checks that need to know where code, comments and strings are:
  * line and block comments (block comments nest), string, byte-string, C-string and raw-string literals (`r`, `br` and
@@ -7428,164 +13325,790 @@ const unzipLine = (zip, into) => `if [ -n "$unzip_program" ]; then command -p un
  */
 /** `text` with every comment and literal blanked to spaces (newlines kept, so offsets and lines stay), the comments, and where each literal is. */
 function maskRust(text) {
+    const chars = Array.from(text);
+    const offsets = [0];
+    for (const char of chars)
+        offsets.push(offsets[offsets.length - 1] + char.length);
     const out = text.split("");
     const comments = [];
     const literals = [];
-    const blank = (from, to) => {
-        for (let at = from; at < to; at++)
+    for (const span of rustSpans(chars)) {
+        const start = offsets[span.start];
+        const end = offsets[span.end];
+        for (let at = start; at < end; at++)
             if (out[at] !== "\n")
                 out[at] = " ";
-    };
-    let line = 1;
-    const lineAt = (from, to) => {
-        for (let at = from; at < to; at++)
-            if (text[at] === "\n")
-                line++;
-    };
-    let at = 0;
-    while (at < text.length) {
-        const char = text[at];
-        const next = text[at + 1];
-        if (char === "/" && next === "/") {
-            let end = at;
-            while (end < text.length && text[end] !== "\n")
-                end++;
-            comments.push({ start: at, end, line, lineComment: true, text: text.slice(at, end) });
-            blank(at, end);
-            at = end;
-        }
-        else if (char === "/" && next === "*") {
-            let depth = 0;
-            let end = at;
-            while (end < text.length) {
-                if (text[end] === "/" && text[end + 1] === "*") {
-                    depth++;
-                    end += 2;
-                }
-                else if (text[end] === "*" && text[end + 1] === "/") {
-                    depth--;
-                    end += 2;
-                    if (depth === 0)
-                        break;
-                }
-                else
-                    end++;
-            }
-            comments.push({ start: at, end, line, lineComment: false, text: text.slice(at, end) });
-            blank(at, end);
-            lineAt(at, end);
-            at = end;
-        }
-        else if (/[rbc]/.test(char) && !/[A-Za-z0-9_]/.test(text[at - 1] ?? "")) {
-            // A raw string (`r"…"`, `br#"…"#`, a C string's `cr#"…"#`), a byte string or C string (`b"…"`, `c"…"`), or a byte.
-            const raw = /^(?:br|cr|r)(#*)"/.exec(text.slice(at, at + 260));
-            const byte = /^[bc]"/.exec(text.slice(at, at + 2)) ?? /^b'/.exec(text.slice(at, at + 2));
-            if (raw) {
-                const close = `"${raw[1]}`;
-                const from = at + raw[0].length;
-                const end = text.indexOf(close, from);
-                const stop = end < 0 ? text.length : end + close.length;
-                literals.push({ start: at, end: stop });
-                blank(at, stop);
-                lineAt(at, stop);
-                at = stop;
-            }
-            else if (byte) {
-                const stop = quoted(text, at + 1, text[at + 1]);
-                literals.push({ start: at, end: stop });
-                blank(at, stop);
-                lineAt(at, stop);
-                at = stop;
-            }
-            else {
-                if (char === "\n")
-                    line++;
-                at++;
-            }
-        }
-        else if (char === "\"") {
-            const stop = quoted(text, at, "\"");
-            literals.push({ start: at, end: stop });
-            blank(at, stop);
-            lineAt(at, stop);
-            at = stop;
-        }
-        else if (char === "'") {
-            // A char literal is one character or one escape between quotes; anything else is a lifetime or a label.
-            const literal = /^'(?:\\(?:u\{[0-9a-fA-F_]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/u.exec(text.slice(at, at + 16));
-            if (literal) {
-                literals.push({ start: at, end: at + literal[0].length });
-                blank(at, at + literal[0].length);
-                at += literal[0].length;
-            }
-            else
-                at++;
-        }
-        else {
-            if (char === "\n")
-                line++;
-            at++;
-        }
+        if (span.comment)
+            comments.push({ start, end, line: span.line, lineComment: span.lineComment, text: text.slice(start, end) });
+        else
+            literals.push({ start, end });
     }
     return { code: out.join(""), comments, literals };
 }
-/** Just past the quote that closes the literal opening at `at` with `quote`, honouring backslash escapes. */
-function quoted(text, at, quote) {
-    let end = at + 1;
-    while (end < text.length && text[end] !== quote)
-        end += text[end] === "\\" ? 2 : 1;
-    return Math.min(end + 1, text.length);
-}
-/** The offset just past the bracket that closes the one at `open` in masked code, or the text's end. */
-function closingBracket(code, open) {
-    let depth = 0;
-    for (let at = open; at < code.length; at++) {
-        const char = code[at];
-        if (char === "(" || char === "[" || char === "{")
-            depth++;
-        else if ((char === ")" || char === "]" || char === "}") && --depth === 0)
-            return at + 1;
-    }
-    return code.length;
-}
-/** The line (1-based) of offset `at`. */
-const lineOf = (text, at) => {
-    let line = 1;
-    for (let index = 0; index < at && index < text.length; index++)
-        if (text[index] === "\n")
-            line++;
-    return line;
-};
-/** Every `verus! { … }` body in masked code, as offsets, the braces included. */
-function verusBlocks(code) {
-    const blocks = [];
-    for (const match of code.matchAll(/\bverus\s*!\s*\{/g)) {
-        const open = match.index + match[0].length - 1;
-        if (blocks.some(block => block.start <= open && open < block.end))
-            continue;
-        blocks.push({ start: open, end: closingBracket(code, open) });
-    }
-    return blocks;
-}
 /** Each outer attribute in masked code (`#[…]`, spaces allowed after `#`), with its offsets and its text. */
 function attributes(code) {
-    const found = [];
-    for (const match of code.matchAll(/#\s*!?\s*\[/g)) {
-        const open = match.index + match[0].length - 1;
-        const end = closingBracket(code, open);
-        found.push({ start: match.index, end, inner: code.slice(open + 1, end - 1) });
-    }
-    return found;
+    return attributeRanges(code).map(attribute => ({ start: attribute.start, end: attribute.end, inner: code.slice(attribute.open + 1, attribute.end - 1) }));
 }
 /** The identifier of masked Rust `code` that ends at offset `end`, read backwards, or "" when none does. */
 function wordEndingAt(code, end) {
-    let start = end;
-    while (start >= 0 && /[A-Za-z0-9_]/.test(code[start]))
-        start--;
-    return code.slice(start + 1, end + 1);
+    return end < 0 ? "" : wordBefore(code, Math.min(end + 1, code.length));
 }
+return { maskRust, attributes, wordEndingAt };
+})();
+
+// derive-rules.ts
+const module_backends_verus_derive_rules = (() => {
+/**
+ * The rules the derive account reads rustc's record and a source's derives by, apart from the I/O and maps around them
+ * so that they are proved with LemmaScript: where a derive's list opens and what each of its entries says, which
+ * syntax context an impl's `automatically_derived` names, how a span and a local expansion read, which token a record's
+ * comparison drops, which place lies around a stretch, and where an offset in a marked text came from. The proofs read
+ * strings as Unicode characters and Node reads them as UTF-16 code units. The rules compare characters only with ASCII
+ * or with one-character texts JavaScript's `\s` matches, all of them below U+FFFF. So on a well-formed string the two
+ * readings find the same characters at the same character boundaries, each giving offsets in its own units: in
+ * `😀 derive (X)` the `(` is at 10 in UTF-16 code units and at 9 in characters. The tests check lone surrogates in Node.
+ * A syntax context and an expansion's number come back as their digits, which the caller reads with `Number` as
+ * before; every other number is an offset, a length or an index, whole and below 2^53 where Node counts them exactly.
+ */
+/** Whether `c` is one character JavaScript's `\s` matches: a white space or a line terminator, all that `trim` removes. */
+//@ pure
+function isSpace(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isSpace(c)
+    return c.length === 1 && " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".indexOf(c) >= 0;
+}
+/** Whether `c` is one ASCII letter, digit or `_`, a character `\w` matches. */
+//@ pure
+function isAsciiWordChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isAsciiWordChar(c)
+    return c.length === 1 && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_".indexOf(c) >= 0;
+}
+/** The value of `c` as a decimal digit, or -1 when it is none of 0 to 9. */
+//@ pure
+function digitOf(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === digitOf(c)
+    if (c.length !== 1)
+        return 0 - 1;
+    return "0123456789".indexOf(c);
+}
+/** Where the spaces from `i` of `text` end: the first offset from `i` on that holds no space, or the length of `text`. */
+//@ pure
+function spacesEnd(text, i) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (!isSpace(text.slice(i, i + 1)))
+        return i;
+    return spacesEnd(text, i + 1);
+}
+/** Where the digits from `i` of `text` end: the first offset from `i` on that holds no digit, or the length of `text`. */
+//@ pure
+function digitsEnd(text, i) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (digitOf(text.slice(i, i + 1)) < 0)
+        return i;
+    return digitsEnd(text, i + 1);
+}
+/** The first offset from `i` that holds no space, read with a loop. */
+function skipSpaces(text, i) {
+    //@ type i nat
+    //@ type pos nat
+    // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+    //@ ensures \result === spacesEnd(text, i)
+    let pos = i;
+    let more = pos < text.length && isSpace(text.slice(pos, pos + 1));
+    while (more) {
+        //@ invariant spacesEnd(text, i) === spacesEnd(text, pos)
+        //@ invariant more === (pos < text.length && isSpace(text.slice(pos, pos + 1)))
+        //@ decreases text.length - pos
+        pos = pos + 1;
+        more = pos < text.length && isSpace(text.slice(pos, pos + 1));
+    }
+    return pos;
+}
+/** The first offset from `i` that holds no digit, read with a loop. */
+function skipDigits(text, i) {
+    //@ type i nat
+    //@ type pos nat
+    // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+    //@ ensures \result === digitsEnd(text, i)
+    let pos = i;
+    let more = pos < text.length && digitOf(text.slice(pos, pos + 1)) >= 0;
+    while (more) {
+        //@ invariant digitsEnd(text, i) === digitsEnd(text, pos)
+        //@ invariant more === (pos < text.length && digitOf(text.slice(pos, pos + 1)) >= 0)
+        //@ decreases text.length - pos
+        pos = pos + 1;
+        more = pos < text.length && digitOf(text.slice(pos, pos + 1)) >= 0;
+    }
+    return pos;
+}
+/** Whether the word `derive` starts at `i` of `text`, with no letter, digit or `_` right before or after it. */
+//@ pure
+function deriveWordAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === deriveWordAt(text, i)
+    //@ type i nat
+    return text.slice(i, i + 6) === "derive" && (i === 0 || !isAsciiWordChar(text.slice(i - 1, i))) && !isAsciiWordChar(text.slice(i + 6, i + 7));
+}
+/** Where the list of a `derive` at `at` of masked Rust `text` opens: the `(` after the word and any spaces, or -1. */
+function deriveListOpen(text, at) {
+    //@ type at nat
+    // A derive's list opens at the ( right after the word derive and any spaces, where no letter, digit or _ touches the word
+    //@ ensures deriveWordAt(text, at) && text.slice(spacesEnd(text, at + 6), spacesEnd(text, at + 6) + 1) === "(" ==> \result === spacesEnd(text, at + 6)
+    //@ ensures !(deriveWordAt(text, at) && text.slice(spacesEnd(text, at + 6), spacesEnd(text, at + 6) + 1) === "(") ==> \result === 0 - 1
+    if (!deriveWordAt(text, at))
+        return 0 - 1;
+    const paren = skipSpaces(text, at + 6);
+    if (text.slice(paren, paren + 1) !== "(")
+        return 0 - 1;
+    return paren;
+}
+/** The characters of `text` from `from` to `to` that aren't spaces, in order. */
+//@ pure
+function withoutSpaces(text, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ decreases to
+    if (to <= from)
+        return "";
+    const c = text.slice(to - 1, to);
+    if (isSpace(c))
+        return withoutSpaces(text, from, to - 1);
+    return withoutSpaces(text, from, to - 1) + c;
+}
+/** The first offset from `i` before `to` that holds no space in `text`, or `to` when there is none. */
+//@ pure
+function firstNonSpace(text, i, to) {
+    //@ type i nat
+    //@ type to nat
+    //@ decreases to - i
+    if (i >= to)
+        return i;
+    if (!isSpace(text.slice(i, i + 1)))
+        return i;
+    return firstNonSpace(text, i + 1, to);
+}
+/** Where the spaces that end the stretch of `text` from `from` to `to` start: past its last character that isn't one. */
+//@ pure
+function spacesStart(text, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ decreases to
+    if (to <= from)
+        return to;
+    if (!isSpace(text.slice(to - 1, to)))
+        return to;
+    return spacesStart(text, from, to - 1);
+}
+/** Where the last of `path`'s pieces starts, splitting it at `::` from the left as `split` does, looking from `i` with the piece that starts at `start`. */
+//@ pure
+function lastPieceFrom(path, i, start) {
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return start;
+    if (path.slice(i, i + 2) === "::")
+        return lastPieceFrom(path, i + 2, i + 2);
+    return lastPieceFrom(path, i + 1, start);
+}
+/**
+ * The derive written from `from` to `to` of masked Rust `text`, between two commas of a `derive(…)` list or a comma and
+ * the list's end: its path with the spaces left out, the piece of it after its last `::`, and where it starts and ends.
+ * A stretch of spaces alone reads as an empty path.
+ */
+function entryAt(text, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ type pos nat
+    //@ type start nat
+    //@ type back nat
+    //@ type i nat
+    //@ requires from <= to
+    // A derive's entry is its path with the spaces left out, the piece of it after its last ::, and where its first and last characters that aren't spaces are
+    //@ ensures \result.path === withoutSpaces(text, from, to)
+    //@ ensures \result.name === \result.path.slice(lastPieceFrom(\result.path, 0, 0), \result.path.length)
+    //@ ensures \result.start === firstNonSpace(text, from, to)
+    //@ ensures \result.end === spacesStart(text, from, to)
+    let path = "";
+    let pos = from;
+    while (pos < to) {
+        //@ invariant from <= pos && pos <= to
+        //@ invariant path === withoutSpaces(text, from, pos)
+        //@ decreases to - pos
+        const c = text.slice(pos, pos + 1);
+        if (!isSpace(c))
+            path = path + c;
+        pos = pos + 1;
+    }
+    let start = from;
+    let more = start < to && isSpace(text.slice(start, start + 1));
+    while (more) {
+        //@ invariant firstNonSpace(text, from, to) === firstNonSpace(text, start, to)
+        //@ invariant more === (start < to && isSpace(text.slice(start, start + 1)))
+        //@ decreases to - start
+        start = start + 1;
+        more = start < to && isSpace(text.slice(start, start + 1));
+    }
+    let back = to;
+    let less = back > from && isSpace(text.slice(back - 1, back));
+    while (less) {
+        //@ invariant spacesStart(text, from, to) === spacesStart(text, from, back)
+        //@ invariant less === (back > from && isSpace(text.slice(back - 1, back)))
+        //@ decreases back
+        back = back - 1;
+        less = back > from && isSpace(text.slice(back - 1, back));
+    }
+    let piece = 0;
+    let i = 0;
+    while (i < path.length) {
+        //@ invariant lastPieceFrom(path, 0, 0) === lastPieceFrom(path, i, piece)
+        //@ decreases path.length - i
+        if (path.slice(i, i + 2) === "::") {
+            piece = i + 2;
+            i = i + 2;
+        }
+        else
+            i = i + 1;
+    }
+    return { path: path, name: path.slice(piece, path.length), start: start, end: back };
+}
+/** Whether the word `automatically_derived` starts at `i` of `text`, with no letter, digit or `_` right before it. */
+//@ pure
+function derivedWordAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === derivedWordAt(text, i)
+    //@ type i nat
+    return text.slice(i, i + 21) === "automatically_derived" && (i === 0 || !isAsciiWordChar(text.slice(i - 1, i)));
+}
+/**
+ * What follows the word `automatically_derived`, read from `i` of `text` in `state` with the context's digits so far in
+ * `digits`, as rustc's record writes it: spaces, `/*`, spaces, digits, `#`, the context's digits, spaces, `*\/`, spaces
+ * and `]`. The context's digits, or "" when the text from `i` isn't that shape. The states: 0 spaces before the `/`, 1
+ * the `*`, 2 spaces before the digits, 3 the digits before the `#`, 4 the context's first digit, 5 its digits, 6 spaces
+ * before the `*`, 7 the `/`, 8 spaces before the `]`.
+ */
+//@ pure
+function contextFrom(text, i, state, digits) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return "";
+    const c = text.slice(i, i + 1);
+    const digit = digitOf(c);
+    const space = isSpace(c);
+    if (state === 0 && space)
+        return contextFrom(text, i + 1, 0, digits);
+    if (state === 0 && c === "/")
+        return contextFrom(text, i + 1, 1, digits);
+    if (state === 1 && c === "*")
+        return contextFrom(text, i + 1, 2, digits);
+    if (state === 2 && space)
+        return contextFrom(text, i + 1, 2, digits);
+    if (state === 2 && digit >= 0)
+        return contextFrom(text, i + 1, 3, digits);
+    if (state === 3 && digit >= 0)
+        return contextFrom(text, i + 1, 3, digits);
+    if (state === 3 && c === "#")
+        return contextFrom(text, i + 1, 4, digits);
+    if (state === 4 && digit >= 0)
+        return contextFrom(text, i + 1, 5, c);
+    if (state === 5 && digit >= 0)
+        return contextFrom(text, i + 1, 5, digits + c);
+    if (state === 5 && space)
+        return contextFrom(text, i + 1, 6, digits);
+    if (state === 5 && c === "*")
+        return contextFrom(text, i + 1, 7, digits);
+    if (state === 6 && space)
+        return contextFrom(text, i + 1, 6, digits);
+    if (state === 6 && c === "*")
+        return contextFrom(text, i + 1, 7, digits);
+    if (state === 7 && c === "/")
+        return contextFrom(text, i + 1, 8, digits);
+    if (state === 8 && space)
+        return contextFrom(text, i + 1, 8, digits);
+    if (state === 8 && c === "]")
+        return digits;
+    return "";
+}
+/** The digits of the syntax context the word `automatically_derived` at `i` of `text` names, as contextFrom reads what follows it, or "". */
+//@ pure
+function derivedContextAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === derivedContextAt(text, i)
+    //@ type i nat
+    if (!derivedWordAt(text, i))
+        return "";
+    return contextFrom(text, i + 21, 0, "");
+}
+/** The context at `i`, as derivedContextAt says, read with a loop so that a long text can't exhaust the stack. */
+function readDerivedContextAt(text, i) {
+    //@ type i nat
+    //@ type pos nat
+    // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+    //@ ensures \result === derivedContextAt(text, i)
+    if (!derivedWordAt(text, i))
+        return "";
+    let state = 0;
+    let digits = "";
+    let done = false;
+    let result = "";
+    let pos = i + 21;
+    while (pos < text.length && !done) {
+        //@ invariant contextFrom(text, i + 21, 0, "") === (done ? result : contextFrom(text, pos, state, digits))
+        //@ decreases text.length - pos
+        const c = text.slice(pos, pos + 1);
+        const digit = digitOf(c);
+        const space = isSpace(c);
+        if (state === 0 && space)
+            state = 0;
+        else if (state === 0 && c === "/")
+            state = 1;
+        else if (state === 1 && c === "*")
+            state = 2;
+        else if (state === 2 && space)
+            state = 2;
+        else if (state === 2 && digit >= 0)
+            state = 3;
+        else if (state === 3 && digit >= 0)
+            state = 3;
+        else if (state === 3 && c === "#")
+            state = 4;
+        else if (state === 4 && digit >= 0) {
+            state = 5;
+            digits = c;
+        }
+        else if (state === 5 && digit >= 0)
+            digits = digits + c;
+        else if (state === 5 && space)
+            state = 6;
+        else if (state === 5 && c === "*")
+            state = 7;
+        else if (state === 6 && space)
+            state = 6;
+        else if (state === 6 && c === "*")
+            state = 7;
+        else if (state === 7 && c === "/")
+            state = 8;
+        else if (state === 8 && space)
+            state = 8;
+        else if (state === 8 && c === "]") {
+            result = digits;
+            done = true;
+        }
+        else {
+            result = "";
+            done = true;
+        }
+        pos = pos + 1;
+    }
+    if (!done)
+        return "";
+    return result;
+}
+/** The digits of the syntax context an impl's attributes name after their first `automatically_derived` in that shape, or "". */
+function derivedContext(attributes) {
+    //@ type pos nat
+    // An impl's derive is read from the context's digits after the first automatically_derived its attributes write as automatically_derived /* n#c */ ], c
+    //@ ensures \result !== "" ==> exists(i: nat, i < attributes.length && derivedContextAt(attributes, i) === \result && forall(j: nat, j < i ==> derivedContextAt(attributes, j) === ""))
+    //@ ensures \result === "" ==> forall(j: nat, j < attributes.length ==> derivedContextAt(attributes, j) === "")
+    let found = "";
+    let pos = 0;
+    while (pos < attributes.length && found === "") {
+        //@ invariant pos <= attributes.length
+        //@ invariant found !== "" ==> exists(i: nat, i < pos && derivedContextAt(attributes, i) === found && forall(j: nat, j < i ==> derivedContextAt(attributes, j) === ""))
+        //@ invariant found === "" ==> forall(j: nat, j < pos ==> derivedContextAt(attributes, j) === "")
+        //@ decreases attributes.length - pos
+        found = readDerivedContextAt(attributes, pos);
+        pos = pos + 1;
+    }
+    return found;
+}
+/** Whether `text` is one or more decimal digits. */
+//@ pure
+function allDigits(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === allDigits(text)
+    return text.length > 0 && digitsEnd(text, 0) === text.length;
+}
+/** Whether `c` ends a line for a regular expression's `.`: a line feed, a carriage return, or U+2028 or U+2029. */
+//@ pure
+function isLineEnd(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isLineEnd(c)
+    return c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
+}
+/** Where the run of digits that ends at `to` of `text` starts: the run is all digits, and the character before it, if any, isn't one. */
+function digitRunStart(text, to) {
+    //@ type d nat
+    //@ requires 0 <= to && to <= text.length
+    // Note: one step of reading a span back from its end.
+    //@ ensures 0 <= \result && \result <= to
+    //@ ensures forall(k: nat, \result <= k && k < to ==> digitOf(text.slice(k, k + 1)) >= 0)
+    //@ ensures \result === 0 || digitOf(text.slice(\result - 1, \result)) < 0
+    let d = 0;
+    let more = d < to && digitOf(text.slice(to - d - 1, to - d)) >= 0;
+    while (more) {
+        //@ invariant d <= to
+        //@ invariant forall(k: nat, to - d <= k && k < to ==> digitOf(text.slice(k, k + 1)) >= 0)
+        //@ invariant more === (d < to && digitOf(text.slice(to - d - 1, to - d)) >= 0)
+        //@ decreases text.length - d
+        d = d + 1;
+        more = d < to && digitOf(text.slice(to - d - 1, to - d)) >= 0;
+    }
+    return to - d;
+}
+/** Whether the first `to` characters of `text` hold no line end. */
+function oneLineUpTo(text, to) {
+    //@ type j nat
+    //@ requires 0 <= to && to <= text.length
+    // Note: one step of reading a span's file.
+    //@ ensures \result === forall(k: nat, k < to ==> !isLineEnd(text.slice(k, k + 1)))
+    let oneLine = true;
+    let j = 0;
+    while (j < to) {
+        //@ invariant j <= to
+        //@ invariant oneLine === forall(k: nat, k < j ==> !isLineEnd(text.slice(k, k + 1)))
+        //@ decreases text.length - j
+        if (isLineEnd(text.slice(j, j + 1)))
+            oneLine = false;
+        j = j + 1;
+    }
+    return oneLine;
+}
+/**
+ * `text`, trimmed, read as rustc prints a span, `file:line:column: line:column (#context)`, from its end back: the
+ * file is everything before the colon its four numbers follow.
+ */
+function readSpanText(text) {
+    //@ type n nat
+    // A span reads exactly when the text is file:line:column: line:column (#context) with each number and the context digits and the file one line, and then reads as those
+    //@ ensures \result.ok ==> text === \result.file + ":" + \result.fromLine + ":" + \result.fromColumn + ": " + \result.toLine + ":" + \result.toColumn + " (#" + \result.context + ")"
+    //@ ensures \result.ok ==> allDigits(\result.fromLine) && allDigits(\result.fromColumn) && allDigits(\result.toLine) && allDigits(\result.toColumn) && allDigits(\result.context)
+    //@ ensures \result.ok ==> \result.file.length > 0 && forall(k: nat, k < \result.file.length ==> !isLineEnd(\result.file.slice(k, k + 1)))
+    //@ ensures forall(file: string, forall(a: string, forall(b: string, forall(c: string, forall(d: string, forall(x: string, text === file + ":" + a + ":" + b + ": " + c + ":" + d + " (#" + x + ")" && file.length > 0 && forall(k: nat, k < file.length ==> !isLineEnd(file.slice(k, k + 1))) && allDigits(a) && allDigits(b) && allDigits(c) && allDigits(d) && allDigits(x) ==> \result.ok && \result.file === file && \result.fromLine === a && \result.fromColumn === b && \result.toLine === c && \result.toColumn === d && \result.context === x))))))
+    const none = { ok: false, file: "", fromLine: "", fromColumn: "", toLine: "", toColumn: "", context: "" };
+    const n = text.length;
+    if (n < 1 || text.slice(n - 1, n) !== ")")
+        return none;
+    const c0 = digitRunStart(text, n - 1);
+    if (c0 === n - 1 || c0 < 3 || text.slice(c0 - 3, c0) !== " (#")
+        return none;
+    const t0 = digitRunStart(text, c0 - 3);
+    if (t0 === c0 - 3 || t0 < 1 || text.slice(t0 - 1, t0) !== ":")
+        return none;
+    const l0 = digitRunStart(text, t0 - 1);
+    if (l0 === t0 - 1 || l0 < 2 || text.slice(l0 - 2, l0) !== ": ")
+        return none;
+    const f0 = digitRunStart(text, l0 - 2);
+    if (f0 === l0 - 2 || f0 < 1 || text.slice(f0 - 1, f0) !== ":")
+        return none;
+    const e0 = digitRunStart(text, f0 - 1);
+    if (e0 === f0 - 1 || e0 < 2 || text.slice(e0 - 1, e0) !== ":")
+        return none;
+    if (!oneLineUpTo(text, e0 - 1))
+        return none;
+    return { ok: true, file: text.slice(0, e0 - 1), fromLine: text.slice(e0, f0 - 1), fromColumn: text.slice(f0, l0 - 2), toLine: text.slice(l0, t0 - 1), toColumn: text.slice(t0, c0 - 3), context: text.slice(c0, n - 1) };
+}
+/** The digits of a local expansion's number as rustc prints its id, `crate0::{{expn12}}` with no spaces around it, or "" for another crate's. */
+function localExpansionOf(text) {
+    //@ type n nat
+    // A local expansion's number is read only from crate0::{{expn digits }}, as those digits, and any other id reads as none
+    //@ ensures \result === (text.length > 16 && text.slice(0, 14) === "crate0::{{expn" && text.slice(text.length - 2, text.length) === "}}" && allDigits(text.slice(14, text.length - 2)) ? text.slice(14, text.length - 2) : "")
+    const n = text.length;
+    if (n <= 16 || text.slice(0, 14) !== "crate0::{{expn" || text.slice(n - 2, n) !== "}}")
+        return "";
+    const digits = text.slice(14, n - 2);
+    if (skipDigits(digits, 0) !== digits.length)
+        return "";
+    return digits;
+}
+/** Whether the token at `i` of `tokens` is kept when an expansion is compared: all but a comma right before a closing brace. */
+//@ pure
+function keptToken(tokens, i) {
+    //@ type i nat
+    // An expansion is compared token by token, leaving out only a comma right before a closing brace
+    //@ ensures \result === !(tokens[i] === "," && i + 1 < tokens.length && tokens[i + 1] === "}")
+    return !(tokens[i] === "," && i + 1 < tokens.length && tokens[i + 1] === "}");
+}
+/** How many of the first `n` of `starts` are at or before `offset`. */
+//@ pure
+function countAtOrBefore(starts, offset, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    if (starts[n - 1] <= offset)
+        return countAtOrBefore(starts, offset, n - 1) + 1;
+    return countAtOrBefore(starts, offset, n - 1);
+}
+/** How many of `starts`, which never decrease, are at or before `offset`, found by a binary search. */
+function countStartsUpTo(starts, offset) {
+    //@ type low nat
+    //@ type high nat
+    //@ type middle nat
+    //@ requires forall(k: nat, k + 1 < starts.length ==> starts[k] <= starts[k + 1])
+    // Note: the count the lookups below read, found in log time.
+    //@ ensures \result >= 0 && \result <= starts.length
+    //@ ensures forall(j: nat, j < \result ==> starts[j] <= offset)
+    //@ ensures forall(j: nat, \result <= j && j < starts.length ==> starts[j] > offset)
+    let low = 0;
+    let high = starts.length;
+    while (low < high) {
+        //@ invariant low <= high && high <= starts.length
+        //@ invariant forall(j: nat, j < low ==> starts[j] <= offset)
+        //@ invariant forall(j: nat, high <= j && j < starts.length ==> starts[j] > offset)
+        //@ decreases high - low
+        const middle = Math.floor((low + high) / 2);
+        if (starts[middle] <= offset)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return low;
+}
+/**
+ * For each place, in the order of their starts, the index of the place among it and those before it that differs and
+ * ends last, the first of those that end last, or -1 when none of them differs.
+ */
+function furthestDiffering(ends, differs) {
+    //@ type k nat
+    //@ requires ends.length === differs.length
+    // Note: what the lookup of a place around a stretch reads, built once.
+    //@ ensures \result.length === ends.length
+    //@ ensures forall(k: nat, k < ends.length ==> \result[k] >= 0 - 1 && \result[k] <= k)
+    //@ ensures forall(k: nat, k < ends.length && \result[k] >= 0 ==> differs[\result[k]])
+    //@ ensures forall(k: nat, forall(j: nat, j <= k && k < ends.length && differs[j] ==> \result[k] >= 0 && ends[j] <= ends[\result[k]]))
+    //@ ensures forall(k: nat, forall(j: nat, k < ends.length && j < \result[k] && differs[j] ==> ends[j] < ends[\result[k]]))
+    const result = [];
+    let best = 0 - 1;
+    let k = 0;
+    while (k < ends.length) {
+        //@ invariant k <= ends.length && result.length === k
+        //@ invariant best >= 0 - 1 && best < k
+        //@ invariant best >= 0 ==> differs[best]
+        //@ invariant forall(j: nat, j < k && differs[j] ==> best >= 0 && ends[j] <= ends[best])
+        //@ invariant forall(j: nat, j < best && differs[j] ==> ends[j] < ends[best])
+        //@ invariant forall(i: nat, i < k ==> result[i] >= 0 - 1 && result[i] <= i)
+        //@ invariant forall(i: nat, i < k && result[i] >= 0 ==> differs[result[i]])
+        //@ invariant forall(i: nat, forall(j: nat, j <= i && i < k && differs[j] ==> result[i] >= 0 && ends[j] <= ends[result[i]]))
+        //@ invariant forall(i: nat, forall(j: nat, i < k && j < result[i] && differs[j] ==> ends[j] < ends[result[i]]))
+        //@ decreases ends.length - k
+        if (differs[k] && (best < 0 || ends[k] > ends[best]))
+            best = k;
+        result.push(best);
+        k = k + 1;
+    }
+    return result;
+}
+/**
+ * Among places whose `starts` never decrease, with `furthest` from furthestDiffering, the index of one that differs and
+ * lies around the stretch from `start` to `end`, starting at or before `start` and ending at or after `end`, or -1.
+ */
+function aroundOf(starts, ends, differs, furthest, start, end) {
+    //@ requires ends.length === starts.length && differs.length === starts.length && furthest.length === starts.length
+    //@ requires forall(k: nat, k + 1 < starts.length ==> starts[k] <= starts[k + 1])
+    //@ requires forall(k: nat, k < starts.length ==> furthest[k] >= 0 - 1 && furthest[k] <= k)
+    //@ requires forall(k: nat, k < starts.length && furthest[k] >= 0 ==> differs[furthest[k]])
+    //@ requires forall(k: nat, forall(j: nat, j <= k && k < starts.length && differs[j] ==> furthest[k] >= 0 && ends[j] <= ends[furthest[k]]))
+    // A place lies around a stretch exactly when one that differs starts at or before the stretch's start and ends at or after its end
+    //@ ensures \result >= 0 - 1
+    //@ ensures \result >= 0 ==> \result < starts.length && differs[\result] && starts[\result] <= start && ends[\result] >= end
+    //@ ensures \result < 0 ==> forall(j: nat, j < starts.length && differs[j] && starts[j] <= start ==> ends[j] < end)
+    const count = countStartsUpTo(starts, start);
+    if (count === 0)
+        return 0 - 1;
+    const best = furthest[count - 1];
+    // The key is best - 0, a number by how it is built, for the backend's check of element reads: best comes from a lookup.
+    if (best < 0 || ends[best - 0] < end)
+        return 0 - 1;
+    return best;
+}
+/** The sum of the first `k` of `lengths`. */
+//@ pure
+function lengthsBefore(lengths, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return 0;
+    return lengthsBefore(lengths, k - 1) + lengths[k - 1];
+}
+/** Where each mark starts in the text with the marks put in: its offset in the text without them, plus the lengths of the marks before it. */
+function markedStarts(ats, lengths) {
+    //@ type k nat
+    //@ requires ats.length === lengths.length
+    // Note: what the lookup of an offset in a marked text reads, built once.
+    //@ ensures \result.length === ats.length
+    //@ ensures forall(k: nat, k < ats.length ==> \result[k] === ats[k] + lengthsBefore(lengths, k))
+    const result = [];
+    let shift = 0;
+    let k = 0;
+    while (k < ats.length) {
+        //@ invariant k <= ats.length && result.length === k
+        //@ invariant shift === lengthsBefore(lengths, k)
+        //@ invariant forall(i: nat, i < k ==> result[i] === ats[i] + lengthsBefore(lengths, i))
+        //@ decreases ats.length - k
+        result.push(ats[k] + shift);
+        shift = shift + lengths[k];
+        k = k + 1;
+    }
+    return result;
+}
+/**
+ * For marks put in a text, `ats` and `lengths` in the order of `ats`, with `starts` from markedStarts, the offset in the
+ * text without the marks of `offset` in the text with them, or none when it falls inside a mark.
+ */
+function unmarkedAt(ats, lengths, starts, offset) {
+    //@ requires lengths.length === ats.length && starts.length === ats.length
+    //@ requires forall(k: nat, k < ats.length ==> starts[k] === ats[k] + lengthsBefore(lengths, k))
+    //@ requires forall(k: nat, k + 1 < starts.length ==> starts[k] <= starts[k + 1])
+    // An offset in a marked text reads back as itself less the lengths of the marks that start at or before it, or as none when it is inside the last of them
+    //@ ensures \result.inside === (countAtOrBefore(starts, offset, starts.length) > 0 && offset < starts[countAtOrBefore(starts, offset, starts.length) - 1] + lengths[countAtOrBefore(starts, offset, starts.length) - 1])
+    //@ ensures !\result.inside ==> forall(c: nat, c === countAtOrBefore(starts, offset, starts.length) ==> \result.offset === offset - lengthsBefore(lengths, c))
+    const count = countStartsUpTo(starts, offset);
+    if (count === 0)
+        return { inside: false, offset: offset };
+    const last = count - 1;
+    if (offset < starts[last] + lengths[last])
+        return { inside: true, offset: 0 };
+    return { inside: false, offset: offset - (starts[last] - ats[last]) - lengths[last] };
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by derive-rules.test.ts.
+// They sit here, beside the helpers their contracts name: lsc writes an imported function's contract into another module
+// with those helpers unqualified and without their module, so a spot in derive-rules.test.ts can't build.
+// pdd_spot: a text that isn't one character is no digit.
+//@ ensures \result === 0 - 1
+function spotEmptyIsNoDigit() {
+    return digitOf("");
+}
+// pdd_spot: a derive's list opens at the ( after the word and its spaces.
+//@ ensures \result === 9
+function spotListOpensAfterSpaces() {
+    return deriveListOpen("#[derive (Clone)]", 2);
+}
+// pdd_spot: a word that only ends in derive opens no list.
+//@ ensures \result === 0 - 1
+function spotLongerWordOpensNone() {
+    return deriveListOpen("#[my_derive(Clone)]", 5);
+}
+// pdd_spot: a word character right before derive at 1 keeps it from being the word.
+//@ ensures \result === 0 - 1
+function spotWordCharBeforeOpensNone() {
+    return deriveListOpen("_derive(A)", 1);
+}
+// pdd_spot: the word derive with no ( after it opens no list.
+//@ ensures \result === 0 - 1
+function spotDeriveWithoutListOpensNone() {
+    return deriveListOpen("derive = 1", 0);
+}
+// pdd_spot: an entry's path leaves its spaces out, and its name is the piece after the last ::.
+//@ ensures \result.path === "core::cmp::Eq" && \result.name === "Eq" && \result.start === 1 && \result.end === 18
+function spotEntryPathAndName() {
+    return entryAt(" core :: cmp :: Eq ", 0, 19);
+}
+// pdd_spot: a path split at :: from the left, as split does, keeps the third colon in its last piece.
+//@ ensures \result.name === ":b"
+function spotTripleColonName() {
+    return entryAt("a:::b", 0, 5);
+}
+// pdd_spot: automatically_derived's comment names the syntax context after its #.
+//@ ensures \result === "4"
+function spotDerivedContext() {
+    return derivedContext("#[automatically_derived /* 442#4 */]");
+}
+// pdd_spot: a longer word that ends in automatically_derived names no context.
+//@ ensures \result === ""
+function spotPrefixedWordNamesNone() {
+    return derivedContext("#[not_automatically_derived /* 1#2 */]");
+}
+// pdd_spot: automatically_derived with no comment names no context.
+//@ ensures \result === ""
+function spotNoCommentNamesNone() {
+    return derivedContext("#[automatically_derived]");
+}
+// pdd_spot: a span reads its file, numbers and context from the end back.
+//@ ensures \result.ok && \result.file === "src/lib.rs" && \result.fromLine === "22" && \result.toColumn === "47" && \result.context === "9"
+function spotSpanRead() {
+    return readSpanText("src/lib.rs:22:42: 22:47 (#9)");
+}
+// pdd_spot: a file whose name holds colons keeps them.
+//@ ensures \result.ok && \result.file === "C:/w/a:b.rs"
+function spotSpanFileWithColons() {
+    return readSpanText("C:/w/a:b.rs:3:14: 3:19 (#0)");
+}
+// pdd_spot: a text with no numbers reads as no span.
+//@ ensures !\result.ok
+function spotNoSpan() {
+    return readSpanText("no-location (#0)");
+}
+// pdd_spot: a local expansion's id reads as its number's digits.
+//@ ensures \result === "12"
+function spotLocalExpansion() {
+    return localExpansionOf("crate0::{{expn12}}");
+}
+// pdd_spot: another crate's expansion reads as none.
+//@ ensures \result === ""
+function spotOtherCrateExpansion() {
+    return localExpansionOf("crate1::{{expn12}}");
+}
+// pdd_spot: a comma right before a closing brace is left out.
+//@ ensures \result === false
+function spotCommaBeforeBraceDropped() {
+    return keptToken(["x", ",", "}"], 1);
+}
+// pdd_spot: a comma before anything else is kept.
+//@ ensures \result === true
+function spotCommaBeforeParenKept() {
+    return keptToken([",", ")"], 0);
+}
+// pdd_spot: a place that differs and lies around the stretch is found.
+//@ ensures \result === 1
+function spotPlaceAround() {
+    const ends = [10, 4, 6];
+    const differs = [false, true, true];
+    return aroundOf([0, 2, 5], ends, differs, furthestDiffering(ends, differs), 3, 4);
+}
+// pdd_spot: of places that differ and end alike, the first is the one that ends last.
+//@ ensures \result === 0
+function spotEarliestOfEqualEnds() {
+    const furthest = furthestDiffering([5, 5], [true, true]);
+    return furthest[1];
+}
+// pdd_spot: a place around the stretch that doesn't differ is never found.
+//@ ensures \result === 0 - 1
+function spotSamePlaceNotFound() {
+    const ends = [10, 4, 6];
+    const differs = [false, true, true];
+    return aroundOf([0, 2, 5], ends, differs, furthestDiffering(ends, differs), 3, 5);
+}
+// pdd_spot: an offset after marks reads back less their lengths.
+//@ ensures !\result.inside && \result.offset === 3
+function spotOffsetAfterMarks() {
+    const ats = [0, 3, 3, 10];
+    const lengths = [2, 3, 1, 2];
+    return unmarkedAt(ats, lengths, markedStarts(ats, lengths), 9);
+}
+// pdd_spot: an offset inside a mark reads back as none.
+//@ ensures \result.inside
+function spotOffsetInsideMark() {
+    const ats = [0, 3, 3, 10];
+    const lengths = [2, 3, 1, 2];
+    return unmarkedAt(ats, lengths, markedStarts(ats, lengths), 6);
+}
+return { isSpace, isAsciiWordChar, digitOf, spacesEnd, digitsEnd, skipSpaces, skipDigits, deriveWordAt, deriveListOpen, withoutSpaces, firstNonSpace, spacesStart, lastPieceFrom, entryAt, derivedWordAt, contextFrom, derivedContextAt, readDerivedContextAt, derivedContext, allDigits, isLineEnd, digitRunStart, oneLineUpTo, readSpanText, localExpansionOf, keptToken, countAtOrBefore, countStartsUpTo, furthestDiffering, aroundOf, lengthsBefore, markedStarts, unmarkedAt, spotEmptyIsNoDigit, spotListOpensAfterSpaces, spotLongerWordOpensNone, spotWordCharBeforeOpensNone, spotDeriveWithoutListOpensNone, spotEntryPathAndName, spotTripleColonName, spotDerivedContext, spotPrefixedWordNamesNone, spotNoCommentNamesNone, spotSpanRead, spotSpanFileWithColons, spotNoSpan, spotLocalExpansion, spotOtherCrateExpansion, spotCommaBeforeBraceDropped, spotCommaBeforeParenKept, spotPlaceAround, spotEarliestOfEqualEnds, spotSamePlaceNotFound, spotOffsetAfterMarks, spotOffsetInsideMark };
+})();
 
 // derives.ts
+const module_backends_verus_derives = (() => {
+const { aroundOf, deriveListOpen, derivedContext, entryAt, furthestDiffering, keptToken, localExpansionOf, markedStarts, readSpanText, unmarkedAt } = module_backends_verus_derive_rules;
+const { closingBracket } = module_backends_verus_rust_text_rules;
+const { maskRust } = module_backends_verus_rusttext;
 /**
  * Which macro rustc ran for each derive, read from rustc's own record of its macro expansions: the hygiene data that
  * `-Zunpretty=expanded,hygiene -Zverbose-internals` prints after the expanded crate. For each expansion it records the
@@ -7597,15 +14120,15 @@ function wordEndingAt(code, end) {
  */
 /** `probe/src/lib.rs:6:14: 6:19 (#0)`, as rustc prints a span. */
 function readSpan(text) {
-    const found = /^(.+):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\)$/.exec(text.trim());
-    if (!found)
+    const span = readSpanText(text.trim());
+    if (!span.ok)
         return undefined;
-    return { file: found[1], from: [Number(found[2]), Number(found[3])], to: [Number(found[4]), Number(found[5])], root: found[6] === "0" };
+    return { file: span.file, from: [Number(span.fromLine), Number(span.fromColumn)], to: [Number(span.toLine), Number(span.toColumn)], root: span.context === "0" };
 }
 /** The number of a local expansion as rustc prints its id (`crate0::{{expn12}}`), or none for another crate's. */
 const localExpansion = (text) => {
-    const found = /^crate0::\{\{expn(\d+)\}\}$/.exec(text.trim());
-    return found ? Number(found[1]) : undefined;
+    const found = localExpansionOf(text.trim());
+    return found === "" ? undefined : Number(found);
 };
 /** The leading spaces of a line. */
 const indentOf = (line) => line.length - line.trimStart().length;
@@ -7709,8 +14232,8 @@ function readHygiene(output) {
  * impl's attributes (`#[automatically_derived /* 442#4 *\/]`): the derive that wrote the impl.
  */
 function derivingExpansion(attributes, record) {
-    const context = /\bautomatically_derived\s*\/\*\s*\d+#(\d+)\s*\*\/\s*\]/.exec(attributes)?.[1];
-    const made = context === undefined ? undefined : record.contexts[Number(context)];
+    const context = derivedContext(attributes);
+    const made = context === "" ? undefined : record.contexts[Number(context)];
     return made === undefined ? undefined : record.expansions[made];
 }
 /**
@@ -7721,20 +14244,15 @@ function deriveEntries(code, from, to) {
     const entries = [];
     const attributes = code.slice(from, to);
     for (let found = attributes.indexOf("derive"); found >= 0; found = attributes.indexOf("derive", found + 6)) {
-        if (/[A-Za-z0-9_]/.test(attributes[found - 1] ?? "") || /[A-Za-z0-9_]/.test(attributes[found + 6] ?? ""))
-            continue;
-        let open = found + 6;
-        while (/\s/.test(attributes[open] ?? ""))
-            open++;
-        if (attributes[open] !== "(")
+        const open = deriveListOpen(attributes, found);
+        if (open < 0)
             continue;
         const close = closingBracket(attributes, open);
         let at = open + 1;
         for (const entry of attributes.slice(open + 1, close - 1).split(",")) {
-            const lead = entry.length - entry.trimStart().length;
-            const path = entry.replace(/\s+/g, "");
-            if (path)
-                entries.push({ path, name: path.split("::").at(-1), start: from + at + lead, end: from + at + entry.trimEnd().length });
+            const read = entryAt(attributes, at, at + entry.length);
+            if (read.path)
+                entries.push({ path: read.path, name: read.name, start: from + read.start, end: from + read.end });
             at += entry.length + 1;
         }
     }
@@ -7747,26 +14265,13 @@ function deriveEntries(code, from, to) {
  */
 function aroundLookup(places, differs) {
     const sorted = [...places].sort((a, b) => a.start - b.start);
-    // For each prefix of the places by start, the one that differs and ends last.
-    const furthest = [];
-    let best;
-    for (const place of sorted) {
-        if (differs(place.value) && (best === undefined || place.end > best.end))
-            best = place;
-        furthest.push(best);
-    }
+    const starts = sorted.map(place => place.start);
+    const ends = sorted.map(place => place.end);
+    const flags = sorted.map(place => differs(place.value));
+    const furthest = furthestDiffering(ends, flags);
     return (start, end) => {
-        let low = 0;
-        let high = sorted.length;
-        while (low < high) {
-            const middle = (low + high) >> 1;
-            if (sorted[middle].start <= start)
-                low = middle + 1;
-            else
-                high = middle;
-        }
-        const found = low === 0 ? undefined : furthest[low - 1];
-        return found !== undefined && found.end >= end ? found : undefined;
+        const found = aroundOf(starts, ends, flags, furthest, start, end);
+        return found < 0 ? undefined : sorted[found];
     };
 }
 /**
@@ -7840,7 +14345,7 @@ function rustTokens(text) {
  */
 function recordFreeTokens(text) {
     const found = rustTokens(text);
-    return found.filter((token, index) => !(token === "," && found[index + 1] === "}")).join("\u0000");
+    return found.filter((_, index) => keptToken(found, index)).join("\u0000");
 }
 /**
  * For a text with `marks` put in it (each at the offset `at` of the text before any mark was put in, `length`
@@ -7848,33 +14353,389 @@ function recordFreeTokens(text) {
  * marks of an offset in the text with them, or none for an offset inside a mark. Each answer is one binary search.
  */
 function unmarkedOffset(marks) {
-    const starts = [];
-    const before = [];
-    let shift = 0;
-    for (const mark of marks) {
-        starts.push(mark.at + shift);
-        before.push(shift);
-        shift += mark.length;
-    }
+    const ats = marks.map(mark => mark.at);
+    const lengths = marks.map(mark => mark.length);
+    const starts = markedStarts(ats, lengths);
     return offset => {
-        let low = 0;
-        let high = starts.length;
-        while (low < high) {
-            const middle = (low + high) >> 1;
-            if (starts[middle] <= offset)
-                low = middle + 1;
-            else
-                high = middle;
-        }
-        if (low === 0)
-            return offset;
-        const last = low - 1;
-        const end = starts[last] + marks[last].length;
-        return offset < end ? undefined : offset - before[last] - marks[last].length;
+        const back = unmarkedAt(ats, lengths, starts, offset);
+        return back.inside ? undefined : back.offset;
     };
 }
+return { readSpan, readHygiene, derivingExpansion, deriveEntries, aroundLookup, aroundIndex, rustTokens, recordFreeTokens, unmarkedOffset };
+})();
+
+// ascii-rules.ts
+const module_backends_verus_ascii_rules = (() => {
+/**
+ * The rules for ASCII stand-ins, as functions of plain values: which identifiers of a Rust source's code the identifier
+ * regex `[\p{ID_Start}_][\p{ID_Continue}]*` reads, the source with an identifier replaced by its stand-in, and a text
+ * with each whole stand-in read back as its identifier. The caller passes each text as its code points (what
+ * `Array.from` gives), whether each is in a comment or literal (`masked`), and the code points of the texts that
+ * start or continue an identifier (`startChars` and `partChars`), which it reads from the Unicode tables.
+ *
+ * The functions marked "a rule" restate a loop as a recursive definition. The contracts use them; the caller never calls them.
+ */
+/** Whether the code point at `i` of `text`, outside comments and literals, can start an identifier. */
+function startsAt(text, masked, startChars, i) {
+    //@ type i nat
+    return i < text.length && i < masked.length && !masked[i] && startChars.includes(text[i]);
+}
+/** Whether the code point at `i` of `text`, outside comments and literals, can continue an identifier. */
+function continuesAt(text, masked, partChars, i) {
+    //@ type i nat
+    return i < text.length && i < masked.length && !masked[i] && partChars.includes(text[i]);
+}
+/** Whether the code point at `i` of `text`, wherever it is, is one that can continue an identifier. */
+function identifierPointAt(text, partChars, i) {
+    //@ type i nat
+    return i < text.length && partChars.includes(text[i]);
+}
+/** The code points of `chars`, as a set. */
+function pointSet(chars) {
+    //@ type k nat
+    //@ ensures forall(x: string, \result.has(x) === chars.includes(x))
+    const out = new Set();
+    let k = 0;
+    while (k < chars.length) {
+        //@ invariant k <= chars.length
+        //@ invariant forall(x: string, out.has(x) === chars.slice(0, k).includes(x))
+        //@ decreases chars.length - k
+        out.add(chars[k]);
+        k = k + 1;
+    }
+    return out;
+}
+/** A rule: the first code point from `j` on that continues no identifier, or the text's end. */
+function partEnd(text, masked, partChars, j) {
+    //@ type j nat
+    //@ decreases text.length - j
+    if (j >= text.length)
+        return text.length;
+    if (!continuesAt(text, masked, partChars, j))
+        return j;
+    return partEnd(text, masked, partChars, j + 1);
+}
+/**
+ * A rule: whether the identifier regex, reading on from `i`, finds an identifier that starts at `s`; `inside` says the
+ * code point before `i` belongs to an identifier the regex is reading, which a code point that continues one extends.
+ */
+function identifierAt(text, masked, startChars, partChars, i, inside, s) {
+    //@ type i nat
+    //@ type s nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return false;
+    if (inside && continuesAt(text, masked, partChars, i))
+        return identifierAt(text, masked, startChars, partChars, i + 1, true, s);
+    if (startsAt(text, masked, startChars, i))
+        return i === s || identifierAt(text, masked, startChars, partChars, i + 1, true, s);
+    return identifierAt(text, masked, startChars, partChars, i + 1, false, s);
+}
+/** Just past the identifier code points of `text` from `j` on; `parts` is the set of `partChars`. */
+function partEndAt(text, masked, parts, partChars, j) {
+    //@ type j nat
+    //@ type end nat
+    //@ requires j <= text.length
+    //@ requires forall(x: string, parts.has(x) === partChars.includes(x))
+    //@ ensures \result === partEnd(text, masked, partChars, j)
+    let end = j;
+    let more = true;
+    while (more && end < text.length) {
+        //@ invariant j <= end && end <= text.length
+        //@ invariant partEnd(text, masked, partChars, end) === partEnd(text, masked, partChars, j)
+        //@ invariant !more ==> end === partEnd(text, masked, partChars, j)
+        //@ decreases text.length - end + (more ? 1 : 0)
+        if (end < masked.length && !masked.slice(end, end + 1)[0] && parts.has(text.slice(end, end + 1)[0]))
+            end = end + 1;
+        else
+            more = false;
+    }
+    return end;
+}
+/** A rule: whether `a` and `b` hold the same code points from `j` on, both being as long. */
+function samePointsFrom(a, b, j) {
+    //@ type j nat
+    //@ decreases a.length - j
+    if (a.length !== b.length)
+        return false;
+    if (j >= a.length)
+        return true;
+    return a[j] === b[j] && samePointsFrom(a, b, j + 1);
+}
+/** A rule: the first of `names` from `k` on that is the code points `name`, or how many names there are. */
+function entryFrom(names, name, k) {
+    //@ type k nat
+    //@ decreases names.length - k
+    if (k >= names.length)
+        return names.length;
+    if (samePointsFrom(names[k], name, 0))
+        return k;
+    return entryFrom(names, name, k + 1);
+}
+/** A rule: whether `word` occurs in `text` at `p`, from its code point `j` on. */
+function occursFrom(text, word, p, j) {
+    //@ type p nat
+    //@ type j nat
+    //@ decreases word.length - j
+    if (j >= word.length)
+        return true;
+    return p + j < text.length && text[p + j] === word[j] && occursFrom(text, word, p, j + 1);
+}
+/** A rule: whether `word` occurs whole in `text` at `p`: there, and with no identifier code point just before or just after it. */
+function wholeAt(text, partChars, word, p) {
+    //@ type p nat
+    return word.length > 0 && occursFrom(text, word, p, 0) && (p === 0 || !partChars.includes(text[p - 1])) &&
+        (p + word.length >= text.length || !partChars.includes(text.slice(p + word.length, p + word.length + 1)[0]));
+}
+/** A rule: `text` from `p` on with each whole `word` read as `name`, left to right, the first `skip` code points being the rest of one already read. */
+function replacedFrom(text, partChars, word, name, p, skip) {
+    //@ type p nat
+    //@ type skip nat
+    //@ decreases text.length - p
+    if (p >= text.length)
+        return [];
+    if (skip > 0)
+        return replacedFrom(text, partChars, word, name, p + 1, skip - 1);
+    if (wholeAt(text, partChars, word, p))
+        return [...name, ...replacedFrom(text, partChars, word, name, p + 1, word.length - 1)];
+    return [text[p], ...replacedFrom(text, partChars, word, name, p + 1, 0)];
+}
+/** A rule: `text` with each whole stand-in, from entry `k` on in turn, read as its name. */
+function readBackFrom(text, partChars, names, standIns, k) {
+    //@ type k nat
+    //@ decreases standIns.length - k
+    if (k >= standIns.length || k >= names.length)
+        return text;
+    return readBackFrom(replacedFrom(text, partChars, standIns[k], names[k], 0, 0), partChars, names, standIns, k + 1);
+}
+/**
+ * A rule: `text` from `i` on with each identifier of its code that is one of `names` replaced by that name's stand-in, the
+ * first `skip` code points being the rest of an identifier already written.
+ */
+function standInFrom(text, masked, startChars, partChars, names, standIns, i, skip) {
+    //@ type i nat
+    //@ type skip nat
+    //@ type e nat
+    //@ type k nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return [];
+    if (skip > 0)
+        return standInFrom(text, masked, startChars, partChars, names, standIns, i + 1, skip - 1);
+    if (!startsAt(text, masked, startChars, i))
+        return [text[i], ...standInFrom(text, masked, startChars, partChars, names, standIns, i + 1, 0)];
+    const e = partEnd(text, masked, partChars, i + 1);
+    const k = entryFrom(names, text.slice(i, e), 0);
+    const piece = k < names.length && k < standIns.length ? standIns.slice(k, k + 1)[0] : text.slice(i, e);
+    return [...piece, ...standInFrom(text, masked, startChars, partChars, names, standIns, i + 1, e - i - 1)];
+}
+/** Whether `a` and `b` are the same code points. */
+function samePoints(a, b) {
+    //@ type j nat
+    //@ ensures \result === samePointsFrom(a, b, 0)
+    if (a.length !== b.length)
+        return false;
+    let same = true;
+    let j = 0;
+    while (j < a.length) {
+        //@ invariant j <= a.length
+        //@ invariant samePointsFrom(a, b, 0) === (same && samePointsFrom(a, b, j))
+        //@ decreases a.length - j
+        if (a[j] !== b[j])
+            same = false;
+        j = j + 1;
+    }
+    return same;
+}
+/**
+ * The first of `names` that is the code points `name`, or how many names there are, found through `index`, which maps
+ * each name's text to where it is in `names`.
+ */
+function entryAt(index, names, name) {
+    //@ requires forall(m: nat, m < names.length ==> index.has(names[m].join("")) && index.get(names[m].join("")) === m)
+    //@ ensures \result === entryFrom(names, name, 0)
+    const k = index.get(name.join(""));
+    // A place that isn't a whole number is no place in names, whatever else the caller's map holds. Lean reads every number
+    // as whole, so there Math.trunc(k) is k and the test is JavaScript's alone.
+    if (k === undefined || k < 0 || k >= names.length || Math.trunc(k) !== k)
+        return names.length;
+    // The key is k - 0, a number by how it is built, for the backend's check of element reads: k comes from a lookup.
+    return samePoints(names[k - 0], name) ? k : names.length;
+}
+/** Whether `word` occurs whole in `text` at `p`. */
+function wholeWordAt(text, partChars, word, p) {
+    //@ type p nat
+    //@ type j nat
+    //@ ensures \result === wholeAt(text, partChars, word, p)
+    if (word.length === 0 || p + word.length > text.length)
+        return false;
+    let same = true;
+    let j = 0;
+    while (j < word.length) {
+        //@ invariant j <= word.length
+        //@ invariant occursFrom(text, word, p, 0) === (same && occursFrom(text, word, p, j))
+        //@ decreases word.length - j
+        if (text.slice(p + j, p + j + 1)[0] !== word[j])
+            same = false;
+        j = j + 1;
+    }
+    return same && (p === 0 || !partChars.includes(text[p - 1])) && (p + word.length >= text.length || !partChars.includes(text.slice(p + word.length, p + word.length + 1)[0]));
+}
+/** `text` with each whole `word` read as `name`, left to right. */
+function replaceWhole(text, partChars, word, name) {
+    //@ type p nat
+    //@ type j nat
+    //@ ensures \result === replacedFrom(text, partChars, word, name, 0, 0)
+    const out = [];
+    let p = 0;
+    while (p < text.length) {
+        //@ invariant p <= text.length
+        //@ invariant out.concat(replacedFrom(text, partChars, word, name, p, 0)) === replacedFrom(text, partChars, word, name, 0, 0)
+        //@ decreases text.length - p
+        if (wholeWordAt(text, partChars, word, p)) {
+            let j = 0;
+            while (j < name.length) {
+                //@ invariant j <= name.length
+                //@ invariant p + word.length <= text.length
+                //@ invariant out.concat(name.slice(j, name.length)).concat(replacedFrom(text, partChars, word, name, p + word.length, 0)) === replacedFrom(text, partChars, word, name, 0, 0)
+                //@ decreases name.length - j
+                out.push(name[j]);
+                j = j + 1;
+            }
+            p = p + word.length;
+        }
+        else {
+            out.push(text.slice(p, p + 1)[0]);
+            p = p + 1;
+        }
+    }
+    return out;
+}
+/** `text` with each whole stand-in, entry by entry, read as its name. */
+function readBack(text, partChars, names, standIns) {
+    //@ type k nat
+    //@ ensures \result === readBackFrom(text, partChars, names, standIns, 0)
+    let out = text;
+    let k = 0;
+    while (k < standIns.length && k < names.length) {
+        //@ invariant readBackFrom(out, partChars, names, standIns, k) === readBackFrom(text, partChars, names, standIns, 0)
+        //@ decreases standIns.length - k
+        out = replaceWhole(out, partChars, standIns[k], names[k]);
+        k = k + 1;
+    }
+    return out;
+}
+/**
+ * `text` with each identifier of its code that is one of `names` replaced by that name's stand-in. `index` maps each
+ * name's text to where it is in `names`.
+ */
+function toStandInPoints(text, masked, startChars, partChars, names, index, standIns) {
+    //@ type i nat
+    //@ type e nat
+    //@ type j nat
+    //@ requires forall(m: nat, m < names.length ==> index.has(names[m].join("")) && index.get(names[m].join("")) === m)
+    // The stand-in rule replaces each identifier of the code that is one of the names by that name's stand-in, and keeps every other code point as it is
+    //@ ensures \result === standInFrom(text, masked, startChars, partChars, names, standIns, 0, 0)
+    // Reading stand-ins back gives the original text when the stand-ins are distinct, nowhere in it and made of identifier code points, and no identifier code point touches a replaced identifier
+    //@ ensures names.length === standIns.length && forall(c: nat, c < startChars.length ==> partChars.includes(startChars[c])) && forall(m: nat, m < standIns.length ==> standIns[m].length > 0 && forall(j: nat, j < standIns[m].length ==> partChars.includes(standIns[m][j]))) && forall(m: nat, forall(l: nat, m < l && l < standIns.length ==> !samePointsFrom(standIns[m], standIns[l], 0))) && forall(m: nat, forall(p: nat, m < standIns.length && p <= text.length ==> !occursFrom(text, standIns[m], p, 0))) && forall(s: nat, s < text.length && identifierAt(text, masked, startChars, partChars, 0, false, s) && entryFrom(names, text.slice(s, partEnd(text, masked, partChars, s + 1)), 0) < names.length ==> (s === 0 || !identifierPointAt(text, partChars, s - 1)) && !identifierPointAt(text, partChars, partEnd(text, masked, partChars, s + 1))) ==> readBackFrom(\result, partChars, names, standIns, 0) === text
+    const starts = pointSet(startChars);
+    const parts = pointSet(partChars);
+    const out = [];
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out.concat(standInFrom(text, masked, startChars, partChars, names, standIns, i, 0)) === standInFrom(text, masked, startChars, partChars, names, standIns, 0, 0)
+        //@ invariant forall(x: string, starts.has(x) === startChars.includes(x))
+        //@ invariant forall(x: string, parts.has(x) === partChars.includes(x))
+        //@ decreases text.length - i
+        if (i < masked.length && !masked.slice(i, i + 1)[0] && starts.has(text.slice(i, i + 1)[0])) {
+            const e = partEndAt(text, masked, parts, partChars, i + 1);
+            const k = entryAt(index, names, text.slice(i, e));
+            // The key is k - 0, a number by how it is built, for the backend's check of element reads: k comes from a lookup.
+            const piece = k < names.length && k < standIns.length ? standIns[k - 0] : text.slice(i, e);
+            let j = 0;
+            while (j < piece.length) {
+                //@ invariant j <= piece.length
+                //@ invariant out.concat(piece.slice(j, piece.length)).concat(standInFrom(text, masked, startChars, partChars, names, standIns, e, 0)) === standInFrom(text, masked, startChars, partChars, names, standIns, 0, 0)
+                //@ decreases piece.length - j
+                out.push(piece[j]);
+                j = j + 1;
+            }
+            i = e;
+        }
+        else {
+            out.push(text.slice(i, i + 1)[0]);
+            i = i + 1;
+        }
+    }
+    return out;
+}
+// The spots sit here, beside the rules their contracts name: lsc writes an imported function's contract into the test
+// module with those rules unqualified and without their module, so it can't build there.
+// pdd_spot: an identifier with a stand-in is replaced by it, and the code around it stays.
+//@ ensures \result === ["l", "e", "t", " ", "p", "0", ";"]
+function spotStandInReplaces() {
+    const index = new Map();
+    index.set("é", 0);
+    return toStandInPoints(["l", "e", "t", " ", "é", ";"], [false, false, false, false, false, false], ["l", "e", "t", "é", "p"], ["l", "e", "t", "é", "p", "0"], [["é"]], index, [["p", "0"]]);
+}
+// pdd_spot: the same word in a literal stays as written.
+//@ ensures \result === ["\"", "é", "\""]
+function spotLiteralKept() {
+    const index = new Map();
+    index.set("é", 0);
+    return toStandInPoints(["\"", "é", "\""], [true, true, true], ["é", "p"], ["é", "p", "0"], [["é"]], index, [["p", "0"]]);
+}
+// pdd_spot: an identifier that only begins with a name is not that name.
+//@ ensures \result === ["é", "x"]
+function spotLongerIdentifierKept() {
+    const index = new Map();
+    index.set("é", 0);
+    return toStandInPoints(["é", "x"], [false, false], ["é", "x", "p"], ["é", "x", "p", "0"], [["é"]], index, [["p", "0"]]);
+}
+// pdd_spot: a whole stand-in is read back as its name.
+//@ ensures \result === ["é", " ", "x"]
+function spotReadBack() {
+    return readBack(["p", "0", " ", "x"], ["é", "p", "0", "x"], [["é"]], [["p", "0"]]);
+}
+// pdd_spot: a stand-in that runs on into more identifier code points is not read back.
+//@ ensures \result === ["p", "0", "x"]
+function spotPartOfLongerKept() {
+    return readBack(["p", "0", "x"], ["é", "p", "0", "x"], [["é"]], [["p", "0"]]);
+}
+// pdd_spot: reading back what the stand-in rule wrote gives the source again.
+//@ ensures \result === ["f", "n", " ", "é", "(", ")"]
+function spotRoundTrip() {
+    const index = new Map();
+    index.set("é", 0);
+    const text = ["f", "n", " ", "é", "(", ")"];
+    const written = toStandInPoints(text, [false, false, false, false, false, false], ["f", "n", "é", "p"], ["f", "n", "é", "p", "0"], [["é"]], index, [["p", "0"]]);
+    return readBack(written, ["f", "n", "é", "p", "0"], [["é"]], [["p", "0"]]);
+}
+// pdd_spot: with two names, each identifier gets its own name's stand-in.
+//@ ensures \result === ["p", "0", " ", "p", "1"]
+function spotTwoEntries() {
+    const index = new Map();
+    index.set("é", 0);
+    index.set("未", 1);
+    return toStandInPoints(["é", " ", "未"], [false, false, false], ["é", "未", "p"], ["é", "未", "p", "0", "1"], [["é"], ["未"]], index, [["p", "0"], ["p", "1"]]);
+}
+// pdd_spot: with two names, reading back gives each identifier again.
+//@ ensures \result === ["é", " ", "未"]
+function spotTwoEntriesRoundTrip() {
+    const index = new Map();
+    index.set("é", 0);
+    index.set("未", 1);
+    const written = toStandInPoints(["é", " ", "未"], [false, false, false], ["é", "未", "p"], ["é", "未", "p", "0", "1"], [["é"], ["未"]], index, [["p", "0"], ["p", "1"]]);
+    return readBack(written, ["é", "未", "p", "0", "1"], [["é"], ["未"]], [["p", "0"], ["p", "1"]]);
+}
+return { startsAt, continuesAt, identifierPointAt, pointSet, partEnd, identifierAt, partEndAt, samePointsFrom, entryFrom, occursFrom, wholeAt, replacedFrom, readBackFrom, standInFrom, samePoints, entryAt, wholeWordAt, replaceWhole, readBack, toStandInPoints, spotStandInReplaces, spotLiteralKept, spotLongerIdentifierKept, spotReadBack, spotPartOfLongerKept, spotRoundTrip, spotTwoEntries, spotTwoEntriesRoundTrip };
+})();
 
 // ascii.ts
+const module_backends_verus_ascii = (() => {
+const { readBack, toStandInPoints } = module_backends_verus_ascii_rules;
+const { maskRust } = module_backends_verus_rusttext;
 /**
  * Verus's `--log vir` panics on an identifier that isn't ASCII, such as `fn 未验证`, and leaves a partial log. The vir tool
  * then reads a renamed copy of the crate instead: each non-ASCII identifier becomes an ASCII stand-in in the copy, and every
@@ -7903,35 +14764,842 @@ function asciiStandIns(texts) {
     }
     return standIns;
 }
-const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const whole = (name) => new RegExp(`(?<![\\p{ID_Continue}])${escape(name)}(?![\\p{ID_Continue}])`, "gu");
+const identifierStart = /^[\p{ID_Start}_]$/u;
+const identifierPart = /^\p{ID_Continue}$/u;
+/** The distinct code points of `points` that can start an identifier, and those that can continue one. */
+function identifierTables(points) {
+    const distinct = [...new Set(points)];
+    return { startChars: distinct.filter(point => identifierStart.test(point)), partChars: distinct.filter(point => identifierPart.test(point)) };
+}
 /**
  * Rust source `text` with each identifier of its code in `standIns` replaced by its stand-in, whole identifiers only;
  * its literals and comments stay as written.
  */
 function toStandIns(text, standIns) {
     const { code } = maskRust(text);
-    const pieces = [];
+    const points = Array.from(text);
+    const masked = [];
     let at = 0;
-    for (const match of code.matchAll(identifier)) {
-        const standIn = standIns.get(match[0]);
-        if (standIn === undefined)
-            continue;
-        pieces.push(text.slice(at, match.index), standIn);
-        at = match.index + match[0].length;
+    for (const point of points) {
+        masked.push(code.slice(at, at + point.length) !== point);
+        at += point.length;
     }
-    pieces.push(text.slice(at));
-    return pieces.join("");
+    const { startChars, partChars } = identifierTables(points);
+    const keys = [...standIns.keys()];
+    const names = keys.map(name => Array.from(name));
+    const index = new Map(keys.map((name, place) => [name, place]));
+    const replaced = toStandInPoints(points, masked, startChars, partChars, names, index, [...standIns.values()].map(standIn => Array.from(standIn)));
+    return replaced.join("");
 }
 /** `text` with each stand-in replaced by the identifier it stands for. */
 function fromStandIns(text, standIns) {
-    let out = text;
-    for (const [name, standIn] of standIns)
-        out = out.replace(whole(standIn), name);
-    return out;
+    const points = Array.from(text);
+    const names = [...standIns.keys()].map(name => Array.from(name));
+    const { partChars } = identifierTables([...points, ...names.flat()]);
+    return readBack(points, partChars, names, [...standIns.values()].map(standIn => Array.from(standIn))).join("");
 }
+return { asciiStandIns, toStandIns, fromStandIns };
+})();
+
+// vir-rules.ts
+const module_backends_verus_vir_rules = (() => {
+/**
+ * The decisions of the VIR log reader, as plain functions of text with no regular expression, so each is proved as
+ * written: where one top-level form of the log starts and ends, which tokens it holds and how deep each sits, what a
+ * quoted string's escapes stand for, and how a path splits into its crate and segments. verus/vir.ts builds the log's
+ * nodes from them and words their refusals.
+ */
+/** Whether `c` is a character Verus writes between the log's tokens: a space, a newline, a tab or a carriage return. */
+//@ pure
+function isVirBlank(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isVirBlank(c)
+    return c === " " || c === "\n" || c === "\t" || c === "\r";
+}
+/** Whether `c` ends an atom: a parenthesis, a quote, or a character JavaScript's `\s` matches. */
+//@ pure
+function endsAtom(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === endsAtom(c)
+    return c === "(" || c === ")" || c === "\"" || " \t\n\u000b\u000c\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".indexOf(c) >= 0;
+}
+/** Whether `c` is a control character, U+0000 to U+001F or U+007F, which Verus never writes outside a string. */
+//@ pure
+function isControl(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isControl(c)
+    return "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f".indexOf(c) >= 0;
+}
+/** Whether `c` is printable ASCII, U+0020 to U+007E: the only characters Verus writes inside a string unescaped. */
+//@ pure
+function isPrintable(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isPrintable(c)
+    return c.length === 1 && " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~".indexOf(c) >= 0;
+}
+/** The position `at`. */
+function virStop(at) {
+    //@ type at nat
+    //@ ensures \result.at === at
+    return { at };
+}
+/** Where an atom that starts at `start` ends: the first character from `start` on that ends an atom, or the text's end. */
+function atomEnd(text, start) {
+    //@ type start nat
+    //@ type end nat
+    //@ requires start <= text.length
+    //@ ensures start <= \result.at && \result.at <= text.length
+    //@ ensures forall(p: nat, start <= p && p < \result.at ==> !endsAtom(text.slice(p, p + 1)))
+    //@ ensures \result.at === text.length || endsAtom(text.slice(\result.at, \result.at + 1))
+    let end = start;
+    let found = false;
+    while (!found && end < text.length) {
+        //@ invariant start <= end && end <= text.length
+        //@ invariant forall(p: nat, start <= p && p < end ==> !endsAtom(text.slice(p, p + 1)))
+        //@ invariant found ==> endsAtom(text.slice(end, end + 1))
+        //@ decreases text.length - end + (found ? 0 : 1)
+        if (endsAtom(text.slice(end, end + 1)))
+            found = true;
+        else
+            end = end + 1;
+    }
+    return virStop(end);
+}
+/** The first position from `start` to `end` that holds a control character, or `end` when none does. */
+function firstControl(text, start, end) {
+    //@ type start nat
+    //@ type end nat
+    //@ type at nat
+    //@ requires start <= end && end <= text.length
+    //@ ensures start <= \result.at && \result.at <= end
+    //@ ensures forall(p: nat, start <= p && p < \result.at ==> !isControl(text.slice(p, p + 1)))
+    //@ ensures \result.at === end || isControl(text.slice(\result.at, \result.at + 1))
+    let at = start;
+    let found = false;
+    while (!found && at < end) {
+        //@ invariant start <= at && at <= end
+        //@ invariant forall(p: nat, start <= p && p < at ==> !isControl(text.slice(p, p + 1)))
+        //@ invariant found ==> isControl(text.slice(at, at + 1))
+        //@ decreases end - at + (found ? 0 : 1)
+        if (isControl(text.slice(at, at + 1)))
+            found = true;
+        else
+            at = at + 1;
+    }
+    return virStop(at);
+}
+/**
+ * Where reading the quoted string whose text starts at `at` stops, as Verus's printer writes a string: at the first
+ * quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's
+ * end. A backslash escapes the character after it, unless a backslash escapes the backslash; `escaped` says whether one
+ * escapes the character at `at`.
+ */
+//@ pure
+function stringStop(text, at, escaped) {
+    //@ type at nat
+    //@ decreases text.length - at
+    if (at >= text.length)
+        return text.length;
+    const c = text.slice(at, at + 1);
+    if (!escaped && (c === "\"" || !isPrintable(c)))
+        return at;
+    return stringStop(text, at + 1, c === "\\" && !escaped);
+}
+/** The scan of the string whose quote is at `open`. */
+function scanVirString(text, open) {
+    // Reading a string stops at the first quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's end, and says which of the three it stopped at.
+    //@ type open nat
+    //@ type at nat
+    //@ requires open < text.length && text.slice(open, open + 1) === "\""
+    //@ ensures \result.close === stringStop(text, open + 1, false)
+    //@ ensures \result.closed <==> (\result.close < text.length && text.slice(\result.close, \result.close + 1) === "\"")
+    //@ ensures \result.printable <==> (\result.close === text.length || isPrintable(text.slice(\result.close, \result.close + 1)))
+    let backslash = false;
+    let stop = false;
+    let at = open + 1;
+    while (!stop && at < text.length) {
+        //@ invariant open < at && at <= text.length
+        //@ invariant !stop ==> stringStop(text, open + 1, false) === stringStop(text, at, backslash)
+        //@ invariant stop ==> stringStop(text, open + 1, false) === at && at < text.length
+        //@ decreases text.length - at + (stop ? 0 : 1)
+        const c = text.slice(at, at + 1);
+        if (!backslash && (c === "\"" || !isPrintable(c)))
+            stop = true;
+        else {
+            backslash = c === "\\" && !backslash;
+            at = at + 1;
+        }
+    }
+    const last = text.slice(at, at + 1);
+    return { close: at, closed: at < text.length && last === "\"", printable: at === text.length || isPrintable(last) };
+}
+/** The value of a hexadecimal digit, in either case, or 16 for any other character. */
+//@ pure
+function hexDigit(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === hexDigit(c)
+    //@ ensures 0 <= \result && \result <= 16
+    //@ ensures \result < 16 <==> (c.length === 1 && ("0123456789abcdef".indexOf(c) >= 0 || "0123456789ABCDEF".indexOf(c) >= 0))
+    // A hexadecimal digit's value is its place among 0 to 9 and then a to f, or A to F.
+    //@ ensures \result < 16 ==> "0123456789abcdef".slice(\result, \result + 1) === c || "0123456789ABCDEF".slice(\result, \result + 1) === c
+    if (c.length !== 1)
+        return 16;
+    const lower = "0123456789abcdef".indexOf(c);
+    if (lower >= 0)
+        return lower;
+    const upper = "0123456789ABCDEF".indexOf(c);
+    if (upper >= 0)
+        return upper;
+    return 16;
+}
+/** Where the run of hexadecimal digits that starts at `from` in `raw` ends. */
+//@ pure
+function hexRunEnd(raw, from) {
+    //@ type from nat
+    //@ type \result nat
+    //@ decreases raw.length - from
+    if (from >= raw.length || hexDigit(raw.slice(from, from + 1)) === 16)
+        return from;
+    return hexRunEnd(raw, from + 1);
+}
+/**
+ * The value of the hexadecimal digits of `raw` from `from` to `to`, read from the left. Once it passes U+10FFFF the
+ * digits after it are left unread, so it never grows past what a number holds exactly.
+ */
+//@ pure
+function hexValue(raw, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ decreases to
+    if (to <= from)
+        return 0;
+    const high = hexValue(raw, from, to - 1);
+    if (high > 1114111)
+        return high;
+    return high * 16 + hexDigit(raw.slice(to - 1, to));
+}
+/**
+ * The escapes of `raw` read from its character `at` on, as `VirEscapes` says, after the pieces `texts` and `codes` and
+ * the text `current` read before it.
+ */
+//@ pure
+function escapesFrom(raw, at, current, texts, codes) {
+    //@ type at nat
+    //@ decreases raw.length - at
+    if (at >= raw.length)
+        return { ok: true, texts: [...texts, current], codes };
+    const c = raw.slice(at, at + 1);
+    if (c !== "\\")
+        return escapesFrom(raw, at + 1, current + c, texts, codes);
+    const next = raw.slice(at + 1, at + 2);
+    if (next === "\\")
+        return escapesFrom(raw, at + 2, current + "\\", texts, codes);
+    if (next === "n")
+        return escapesFrom(raw, at + 2, current + "\n", texts, codes);
+    if (next === "u" && raw.slice(at + 2, at + 3) === "{") {
+        const close = hexRunEnd(raw, at + 3);
+        const code = hexValue(raw, at + 3, close);
+        if (close > at + 3 && raw.slice(close, close + 1) === "}" && code <= 1114111 && !(55296 <= code && code <= 57343)) {
+            return escapesFrom(raw, close + 1, "", [...texts, current], [...codes, code]);
+        }
+    }
+    return { ok: false, texts: [], codes: [] };
+}
+/** The escapes of `raw` read, as `VirEscapes` says. */
+function readVirEscapes(raw) {
+    // A string with no backslash reads back as exactly its text.
+    //@ type at nat
+    //@ type close nat
+    //@ ensures \result.ok ==> \result.texts.length === \result.codes.length + 1
+    //@ ensures \result.ok ==> forall(k: nat, k < \result.codes.length ==> 0 <= \result.codes[k] && \result.codes[k] <= 1114111 && !(55296 <= \result.codes[k] && \result.codes[k] <= 57343))
+    //@ ensures raw.indexOf("\\") < 0 ==> \result.ok && \result.texts.length === 1 && \result.texts[0] === raw && \result.codes.length === 0
+    // A string's escapes read as Verus writes them: \\ is a backslash, \n a newline and \u{…} the character of that hexadecimal code, and a string with any other escape is refused.
+    //@ ensures \result === escapesFrom(raw, 0, "", [], [])
+    const texts = [];
+    const codes = [];
+    let current = "";
+    let ok = true;
+    let at = 0;
+    while (ok && at < raw.length) {
+        //@ invariant at <= raw.length
+        //@ invariant texts.length === codes.length
+        //@ invariant forall(k: nat, k < codes.length ==> 0 <= codes[k] && codes[k] <= 1114111 && !(55296 <= codes[k] && codes[k] <= 57343))
+        //@ invariant raw.indexOf("\\") < 0 ==> ok && codes.length === 0 && current === raw.slice(0, at)
+        //@ invariant ok ==> escapesFrom(raw, at, current, texts, codes) === escapesFrom(raw, 0, "", [], [])
+        //@ invariant !ok ==> !escapesFrom(raw, 0, "", [], []).ok && escapesFrom(raw, 0, "", [], []).texts.length === 0 && escapesFrom(raw, 0, "", [], []).codes.length === 0
+        //@ decreases raw.length - at + (ok ? 1 : 0)
+        const c = raw.slice(at, at + 1);
+        if (c !== "\\") {
+            current = current + c;
+            at = at + 1;
+        }
+        else {
+            const next = raw.slice(at + 1, at + 2);
+            if (next === "\\") {
+                current = current + "\\";
+                at = at + 2;
+            }
+            else if (next === "n") {
+                current = current + "\n";
+                at = at + 2;
+            }
+            else if (next === "u" && raw.slice(at + 2, at + 3) === "{") {
+                let close = at + 3;
+                let code = 0;
+                let more = true;
+                while (more && close < raw.length) {
+                    //@ invariant at + 3 <= close && close <= raw.length
+                    //@ invariant 0 <= code
+                    //@ invariant code === hexValue(raw, at + 3, close)
+                    //@ invariant more ==> hexRunEnd(raw, at + 3) === hexRunEnd(raw, close)
+                    //@ invariant !more ==> hexRunEnd(raw, at + 3) === close
+                    //@ decreases raw.length - close + (more ? 1 : 0)
+                    const digit = hexDigit(raw.slice(close, close + 1));
+                    if (digit === 16)
+                        more = false;
+                    else {
+                        if (code <= 1114111)
+                            code = code * 16 + digit;
+                        close = close + 1;
+                    }
+                }
+                if (close === at + 3 || raw.slice(close, close + 1) !== "}" || code > 1114111 || (55296 <= code && code <= 57343))
+                    ok = false;
+                else {
+                    texts.push(current);
+                    codes.push(code);
+                    current = "";
+                    at = close + 1;
+                }
+            }
+            else
+                ok = false;
+        }
+    }
+    if (!ok)
+        return { ok: false, texts: [], codes: [] };
+    texts.push(current);
+    return { ok: true, texts, codes };
+}
+/** A step. */
+function virStep(kind, end, depth, problem, bad) {
+    //@ type end nat
+    //@ type depth nat
+    //@ type bad nat
+    //@ ensures \result.kind === kind && \result.end === end && \result.depth === depth && \result.problem === problem && \result.bad === bad
+    return { kind, end, depth, problem, bad };
+}
+/** What reading `text` at `at`, `depth` lists deep, finds, as `VirStep` says. */
+function readToken(text, at, depth) {
+    //@ type at nat
+    //@ type depth nat
+    //@ requires at < text.length
+    //@ ensures \result.problem === "" || \result.problem === "unbalanced" || \result.problem === "string-char" || \result.problem === "string-end" || \result.problem === "atom-char"
+    //@ ensures \result.problem === "" ==> \result.kind === "blank" || \result.kind === "(" || \result.kind === ")" || \result.kind === "atom" || \result.kind === "str"
+    //@ ensures \result.problem === "" && \result.kind === "blank" ==> isVirBlank(text.slice(at, at + 1))
+    //@ ensures \result.problem === "" && \result.kind !== "blank" ==> at < \result.end && \result.end <= text.length
+    //@ ensures \result.problem === "" && \result.kind === "(" ==> text.slice(at, at + 1) === "(" && \result.end === at + 1 && \result.depth === depth + 1
+    //@ ensures \result.problem === "" && \result.kind === ")" ==> text.slice(at, at + 1) === ")" && \result.end === at + 1 && \result.depth + 1 === depth
+    //@ ensures \result.problem === "" && \result.kind === "str" ==> text.slice(at, at + 1) === "\"" && \result.end === stringStop(text, at + 1, false) + 1 && \result.end <= text.length && text.slice(\result.end - 1, \result.end) === "\"" && \result.depth === depth
+    //@ ensures \result.problem === "" && \result.kind === "atom" ==> forall(p: nat, at <= p && p < \result.end ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && (\result.end === text.length || endsAtom(text.slice(\result.end, \result.end + 1))) && \result.depth === depth
+    //@ ensures \result.problem === "unbalanced" ==> text.slice(at, at + 1) === ")" && depth === 0
+    //@ ensures \result.problem === "string-char" ==> text.slice(at, at + 1) === "\"" && \result.bad === stringStop(text, at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
+    //@ ensures \result.problem === "string-end" ==> text.slice(at, at + 1) === "\"" && stringStop(text, at + 1, false) === text.length
+    //@ ensures \result.problem === "atom-char" ==> at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(at, at + 1)) && text.slice(at, at + 1) !== "(" && text.slice(at, at + 1) !== ")" && text.slice(at, at + 1) !== "\"" && forall(p: nat, at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || (isControl(text.slice(\result.bad, \result.bad + 1)) && !endsAtom(text.slice(\result.bad, \result.bad + 1))))
+    //@ ensures \result.problem === "" && \result.kind === "blank" ==> \result.end === at + 1 && \result.depth === depth
+    //@ ensures \result.problem !== "" ==> \result.kind === "" && \result.end === at && \result.depth === depth
+    //@ ensures \result.problem !== "string-char" && \result.problem !== "atom-char" ==> \result.bad === 0
+    const c = text.slice(at, at + 1);
+    if (isVirBlank(c))
+        return virStep("blank", at + 1, depth, "", 0);
+    if (c === "(")
+        return virStep("(", at + 1, depth + 1, "", 0);
+    if (c === ")") {
+        if (depth === 0)
+            return virStep("", at, depth, "unbalanced", 0);
+        return virStep(")", at + 1, depth - 1, "", 0);
+    }
+    if (c === "\"") {
+        const scan = scanVirString(text, at);
+        if (!scan.printable)
+            return virStep("", at, depth, "string-char", scan.close);
+        if (!scan.closed)
+            return virStep("", at, depth, "string-end", 0);
+        return virStep("str", scan.close + 1, depth, "", 0);
+    }
+    const atom = atomEnd(text, at);
+    const end = atom.at;
+    const first = firstControl(text, at, end);
+    const control = first.at;
+    if (end === at)
+        return virStep("", at, depth, "atom-char", at);
+    if (control < end)
+        return virStep("", at, depth, "atom-char", control);
+    return virStep("atom", end, depth, "", 0);
+}
+/** The next top-level form of `text` from `start`, as `VirFormScan` says. */
+function readVirForm(text, start) {
+    //@ type start nat
+    //@ type at nat
+    //@ type depth nat
+    //@ type where nat
+    //@ type bad nat
+    //@ requires start <= text.length
+    //@ ensures start <= \result.next && \result.next <= text.length
+    //@ ensures \result.starts.length === \result.kinds.length && \result.ends.length === \result.kinds.length && \result.depths.length === \result.kinds.length
+    //@ ensures \result.problem === "" || \result.problem === "unbalanced" || \result.problem === "string-char" || \result.problem === "string-end" || \result.problem === "atom-char" || \result.problem === "unclosed"
+    //@ ensures \result.problem === "" && \result.kinds.length === 0 ==> \result.next === text.length && forall(p: nat, start <= p && p < text.length ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures forall(k: nat, k < \result.kinds.length ==> start <= \result.starts[k] && \result.starts[k] < \result.ends[k] && \result.ends[k] <= \result.next)
+    //@ ensures \result.kinds.length > 0 ==> forall(p: nat, start <= p && p < \result.starts[0] ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.kinds.length > 0 ==> forall(p: nat, \result.ends[\result.kinds.length - 1] <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.kinds.length === 0 ==> forall(p: nat, start <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> \result.ends[k] <= \result.starts[k + 1] && forall(p: nat, \result.ends[k] <= p && p < \result.starts[k + 1] ==> isVirBlank(text.slice(p, p + 1))))
+    //@ ensures \result.problem === "" && \result.kinds.length > 0 ==> \result.next === \result.ends[\result.kinds.length - 1]
+    // Every form the VIR reader reads with no problem spans balanced parentheses: it closes each list it opens, closes none it didn't, and holds only blanks between its tokens.
+    //@ ensures \result.kinds.length > 0 ==> \result.kinds[0] !== ")" && (\result.kinds[0] === "(" ==> \result.depths[0] === 1) && (\result.kinds[0] !== "(" ==> \result.depths[0] === 0)
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> (\result.kinds[k + 1] === "(" ==> \result.depths[k + 1] === \result.depths[k] + 1) && (\result.kinds[k + 1] === ")" ==> \result.depths[k + 1] + 1 === \result.depths[k]) && ((\result.kinds[k + 1] === "atom" || \result.kinds[k + 1] === "str") ==> \result.depths[k + 1] === \result.depths[k]))
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> \result.depths[k] > 0)
+    //@ ensures \result.problem === "" && \result.kinds.length > 0 ==> \result.depths[\result.kinds.length - 1] === 0
+    //@ ensures \result.problem === "unclosed" ==> \result.next === text.length && \result.kinds.length > 0 && \result.depths[\result.kinds.length - 1] > 0
+    // The VIR reader refuses a form where it stops reading: at a ) closing no list, at a string's first character Verus writes escaped or at its missing end, and at an atom's first character no atom holds.
+    //@ ensures \result.problem === "unbalanced" ==> \result.kinds.length === 0 && start <= \result.at && \result.at < text.length && text.slice(\result.at, \result.at + 1) === ")" && forall(p: nat, start <= p && p < \result.at ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.problem === "string-char" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && \result.bad === stringStop(text, \result.at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
+    //@ ensures \result.problem === "string-end" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && stringStop(text, \result.at + 1, false) === text.length
+    //@ ensures \result.problem === "atom-char" ==> \result.at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(\result.at, \result.at + 1)) && text.slice(\result.at, \result.at + 1) !== "(" && text.slice(\result.at, \result.at + 1) !== ")" && text.slice(\result.at, \result.at + 1) !== "\"" && forall(p: nat, \result.at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === \result.at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || (isControl(text.slice(\result.bad, \result.bad + 1)) && !endsAtom(text.slice(\result.bad, \result.bad + 1))))
+    //@ ensures \result.problem !== "" && \result.problem !== "unclosed" ==> \result.next === \result.at
+    //@ ensures forall(k: nat, k < \result.kinds.length ==> \result.kinds[k] === "(" || \result.kinds[k] === ")" || \result.kinds[k] === "atom" || \result.kinds[k] === "str")
+    //@ ensures forall(k: nat, k < \result.kinds.length && (\result.kinds[k] === "(" || \result.kinds[k] === ")") ==> \result.ends[k] === \result.starts[k] + 1 && text.slice(\result.starts[k], \result.ends[k]) === \result.kinds[k])
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "str" ==> text.slice(\result.starts[k], \result.starts[k] + 1) === "\"" && forall(p: nat, p === \result.starts[k] + 1 ==> \result.ends[k] === stringStop(text, p, false) + 1) && \result.ends[k] <= text.length && text.slice(\result.ends[k] - 1, \result.ends[k]) === "\"")
+    // Every atom the VIR reader reads is a whole run of the log's characters with no blank, parenthesis, quote or control character in it, read back exactly as the log wrote it.
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "atom" ==> forall(p: nat, \result.starts[k] <= p && p < \result.ends[k] ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))))
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "atom" ==> \result.ends[k] === text.length || endsAtom(text.slice(\result.ends[k], \result.ends[k] + 1)))
+    //@ ensures \result.problem === "" || \result.problem === "unclosed" ==> \result.at === 0
+    //@ ensures \result.problem !== "string-char" && \result.problem !== "atom-char" ==> \result.bad === 0
+    const kinds = [];
+    const starts = [];
+    const ends = [];
+    const depths = [];
+    let depth = 0;
+    let at = start;
+    let problem = "";
+    let where = 0;
+    let bad = 0;
+    let done = false;
+    while (!done && at < text.length) {
+        //@ invariant start <= at && at <= text.length
+        //@ invariant starts.length === kinds.length && ends.length === kinds.length && depths.length === kinds.length
+        //@ invariant problem === "" || problem === "unbalanced" || problem === "string-char" || problem === "string-end" || problem === "atom-char"
+        //@ invariant problem !== "" ==> done
+        //@ invariant done && problem === "" ==> kinds.length > 0 && depths[kinds.length - 1] === 0 && at === ends[kinds.length - 1]
+        //@ invariant (kinds.length === 0 ==> depth === 0) && (kinds.length > 0 ==> depth === depths[kinds.length - 1])
+        //@ invariant !done && kinds.length > 0 ==> depth > 0
+        //@ invariant kinds.length === 0 ==> forall(p: nat, start <= p && p < at ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant kinds.length > 0 ==> ends[kinds.length - 1] <= at && forall(p: nat, ends[kinds.length - 1] <= p && p < at ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant forall(k: nat, k < kinds.length ==> start <= starts[k] && starts[k] < ends[k] && ends[k] <= at)
+        //@ invariant kinds.length > 0 ==> forall(p: nat, start <= p && p < starts[0] ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> ends[k] <= starts[k + 1] && forall(p: nat, ends[k] <= p && p < starts[k + 1] ==> isVirBlank(text.slice(p, p + 1))))
+        //@ invariant kinds.length > 0 ==> kinds[0] !== ")" && (kinds[0] === "(" ==> depths[0] === 1) && (kinds[0] !== "(" ==> depths[0] === 0)
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> (kinds[k + 1] === "(" ==> depths[k + 1] === depths[k] + 1) && (kinds[k + 1] === ")" ==> depths[k + 1] + 1 === depths[k]) && ((kinds[k + 1] === "atom" || kinds[k + 1] === "str") ==> depths[k + 1] === depths[k]))
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> depths[k] > 0)
+        //@ invariant forall(k: nat, k < kinds.length ==> kinds[k] === "(" || kinds[k] === ")" || kinds[k] === "atom" || kinds[k] === "str")
+        //@ invariant forall(k: nat, k < kinds.length && (kinds[k] === "(" || kinds[k] === ")") ==> ends[k] === starts[k] + 1 && text.slice(starts[k], ends[k]) === kinds[k])
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "str" ==> text.slice(starts[k], starts[k] + 1) === "\"" && forall(p: nat, p === starts[k] + 1 ==> ends[k] === stringStop(text, p, false) + 1) && ends[k] <= text.length && text.slice(ends[k] - 1, ends[k]) === "\"")
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "atom" ==> forall(p: nat, starts[k] <= p && p < ends[k] ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))))
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "atom" ==> ends[k] === text.length || endsAtom(text.slice(ends[k], ends[k] + 1)))
+        //@ invariant problem === "unbalanced" ==> kinds.length === 0 && start <= where && where < text.length && text.slice(where, where + 1) === ")" && forall(p: nat, start <= p && p < where ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant problem === "string-char" ==> where < text.length && text.slice(where, where + 1) === "\"" && bad === stringStop(text, where + 1, false) && bad < text.length && !isPrintable(text.slice(bad, bad + 1))
+        //@ invariant problem === "string-end" ==> where < text.length && text.slice(where, where + 1) === "\"" && stringStop(text, where + 1, false) === text.length
+        //@ invariant problem === "atom-char" ==> where <= bad && bad < text.length && !isVirBlank(text.slice(where, where + 1)) && text.slice(where, where + 1) !== "(" && text.slice(where, where + 1) !== ")" && text.slice(where, where + 1) !== "\"" && forall(p: nat, where <= p && p < bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((bad === where && endsAtom(text.slice(bad, bad + 1))) || (isControl(text.slice(bad, bad + 1)) && !endsAtom(text.slice(bad, bad + 1))))
+        //@ invariant problem !== "" ==> at === where
+        //@ invariant problem === "" ==> where === 0
+        //@ invariant problem !== "string-char" && problem !== "atom-char" ==> bad === 0
+        //@ decreases text.length - at + (done ? 0 : 1)
+        const step = readToken(text, at, depth);
+        if (step.problem !== "") {
+            problem = step.problem;
+            where = at;
+            bad = step.bad;
+            done = true;
+        }
+        else if (step.kind === "blank") {
+            at = at + 1;
+        }
+        else {
+            depth = step.depth;
+            kinds.push(step.kind);
+            starts.push(at);
+            ends.push(step.end);
+            depths.push(depth);
+            at = step.end;
+            done = depth === 0;
+        }
+    }
+    if (problem === "" && depth > 0)
+        problem = "unclosed";
+    return { kinds, starts, ends, depths, next: at, problem, at: where, bad };
+}
+/** Whether `c` is one decimal digit. */
+//@ pure
+function isDecimalDigit(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isDecimalDigit(c)
+    return c.length === 1 && "0123456789".indexOf(c) >= 0;
+}
+/** Where the run of decimal digits that starts at `from` in `text` ends. */
+//@ pure
+function digitRunEnd(text, from) {
+    //@ type from nat
+    //@ decreases text.length - from
+    if (from >= text.length || !isDecimalDigit(text.slice(from, from + 1)))
+        return from;
+    return digitRunEnd(text, from + 1);
+}
+/** Where the run of decimal digits that starts at `from` in `text` ends, as `digitRunEnd` says. */
+function digitRun(text, from) {
+    //@ type from nat
+    //@ type at nat
+    //@ ensures \result.at === digitRunEnd(text, from)
+    let at = from;
+    let more = true;
+    while (more && at < text.length) {
+        //@ invariant from <= at
+        //@ invariant more ==> digitRunEnd(text, from) === digitRunEnd(text, at)
+        //@ invariant !more ==> digitRunEnd(text, from) === at
+        //@ decreases text.length - at + (more ? 1 : 0)
+        if (isDecimalDigit(text.slice(at, at + 1)))
+            at = at + 1;
+        else
+            more = false;
+    }
+    return virStop(at);
+}
+/** Whether `text` starts with `head`. */
+//@ pure
+function startsWithText(text, head) {
+    return text.slice(0, head.length) === head;
+}
+/** A segment read. */
+function segmentRead(kind, type, digits, name, foreign) {
+    //@ ensures \result.kind === kind && \result.type === type && \result.digits === digits && \result.name === name && \result.foreign === foreign
+    return { kind, type, digits, name, foreign };
+}
+/** The mark a segment's text starts with, as the shape of a name or a segment with no name, or `""` for none. */
+//@ pure
+function markOf(text) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === markOf(text)
+    if (startsWithText(text, "t%"))
+        return "t%";
+    if (startsWithText(text, "tdis%"))
+        return "tdis%";
+    if (startsWithText(text, "vdis%"))
+        return "vdis%";
+    if (startsWithText(text, "ctor%"))
+        return "ctor%";
+    if (startsWithText(text, "impl&%"))
+        return "impl&%";
+    if (startsWithText(text, "foreign_mod%"))
+        return "foreign_mod%";
+    if (startsWithText(text, "opaque%"))
+        return "opaque%";
+    if (startsWithText(text, "closure%"))
+        return "closure%";
+    if (startsWithText(text, "anon_const%"))
+        return "anon_const%";
+    return "";
+}
+/** Whether `mark` is the mark of a segment with no name that ends in its number: `impl&%`, `foreign_mod%`, `opaque%`, `closure%` or `anon_const%`. */
+//@ pure
+function isNumberedMark(mark) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isNumberedMark(mark)
+    return mark === "impl&%" || mark === "foreign_mod%" || mark === "opaque%" || mark === "closure%" || mark === "anon_const%";
+}
+/** How `segment` reads, as `VirSegmentRead` says. */
+function readVirSegment(segment) {
+    //@ ensures \result.kind === "name" || \result.kind === "unnamed" || \result.kind === "bad"
+    // A segment of a VIR path reads back as written: its mark, disambiguator and name rejoin to its text, and a text that starts with a mark is read as that mark's shape or refused, never as a plain name.
+    //@ ensures \result.kind === "name" && \result.type && \result.digits === "" ==> segment === "t%" + \result.name
+    //@ ensures \result.kind === "name" && \result.digits !== "" ==> segment === (\result.type ? "tdis%" : "vdis%") + \result.digits + "%" + \result.name
+    //@ ensures \result.kind === "name" && !\result.type && \result.digits === "" ==> segment === \result.name && markOf(segment) === ""
+    //@ ensures \result.kind === "unnamed" ==> \result.name === segment && markOf(segment) !== "" && markOf(segment) !== "t%" && markOf(segment) !== "tdis%" && markOf(segment) !== "vdis%"
+    //@ ensures segment === "" ==> \result.kind === "bad"
+    //@ ensures markOf(segment) === "" && segment !== "" ==> \result.kind === "name" && !\result.type && \result.digits === "" && \result.name === segment
+    //@ ensures markOf(segment) === "t%" ==> (segment.length > 2 ==> \result.kind === "name" && \result.type && \result.digits === "" && \result.name === segment.slice(2, segment.length)) && (segment.length <= 2 ==> \result.kind === "bad")
+    // A disambiguated name is its mark, then digits with no leading zero, then %, then a name that isn't empty.
+    //@ ensures (markOf(segment) === "tdis%" || markOf(segment) === "vdis%") ==> (\result.kind === "name" <==> (digitRunEnd(segment, 5) > 5 && segment.slice(5, 6) !== "0" && segment.slice(digitRunEnd(segment, 5), digitRunEnd(segment, 5) + 1) === "%" && digitRunEnd(segment, 5) + 1 < segment.length)) && \result.kind !== "unnamed"
+    //@ ensures (markOf(segment) === "tdis%" || markOf(segment) === "vdis%") && \result.kind === "name" ==> (\result.type <==> markOf(segment) === "tdis%") && \result.digits === segment.slice(5, digitRunEnd(segment, 5)) && \result.name === segment.slice(digitRunEnd(segment, 5) + 1, segment.length)
+    // A segment with no name is ctor% with digits that have no leading zero, or none, or another mark with digits after it, and nothing else.
+    //@ ensures markOf(segment) === "ctor%" ==> (\result.kind === "unnamed" <==> (segment.slice(5, 6) !== "0" && digitRunEnd(segment, 5) === segment.length)) && \result.kind !== "name"
+    //@ ensures isNumberedMark(markOf(segment)) ==> (\result.kind === "unnamed" <==> (segment.length > markOf(segment).length && digitRunEnd(segment, markOf(segment).length) === segment.length)) && \result.kind !== "name"
+    //@ ensures \result.kind === "unnamed" ==> (\result.foreign <==> markOf(segment) === "foreign_mod%")
+    // A segment that isn't a name has no namespace and no disambiguator and keeps its text, and only a foreign block's is foreign.
+    //@ ensures \result.kind !== "unnamed" ==> !\result.foreign
+    //@ ensures \result.kind !== "name" ==> !\result.type && \result.digits === "" && \result.name === segment
+    const mark = markOf(segment);
+    if (mark === "t%" && segment.length > 2)
+        return segmentRead("name", true, "", segment.slice(2, segment.length), false);
+    if (mark === "tdis%" || mark === "vdis%") {
+        const disRun = digitRun(segment, 5);
+        const end = disRun.at;
+        if (end > 5 && segment.slice(5, 6) !== "0" && segment.slice(end, end + 1) === "%" && end + 1 < segment.length) {
+            return segmentRead("name", mark === "tdis%", segment.slice(5, end), segment.slice(end + 1, segment.length), false);
+        }
+        return segmentRead("bad", false, "", segment, false);
+    }
+    if (mark === "ctor%" && segment.slice(5, 6) !== "0") {
+        const ctorRun = digitRun(segment, 5);
+        if (ctorRun.at === segment.length)
+            return segmentRead("unnamed", false, "", segment, false);
+    }
+    if (isNumberedMark(mark) && segment.length > mark.length) {
+        const numberRun = digitRun(segment, mark.length);
+        if (numberRun.at === segment.length)
+            return segmentRead("unnamed", false, "", segment, mark === "foreign_mod%");
+    }
+    if (segment === "" || mark !== "")
+        return segmentRead("bad", false, "", segment, false);
+    return segmentRead("name", false, "", segment, false);
+}
+/**
+ * The segments of `rest` from its character `at` on, the current one begun at `from`, after `found`: `rest` cut at each
+ * `::` from the left, as JavaScript's `split("::")` cuts it.
+ */
+//@ pure
+function segmentsFrom(rest, at, from, found) {
+    //@ type at nat
+    //@ type from nat
+    //@ decreases rest.length - at
+    if (at >= rest.length)
+        return [...found, rest.slice(from, rest.length)];
+    if (rest.slice(at, at + 2) === "::")
+        return segmentsFrom(rest, at + 2, at + 2, [...found, rest.slice(from, at)]);
+    return segmentsFrom(rest, at + 1, from, found);
+}
+/** The first `n` segments joined by `::`. */
+//@ pure
+function joinSegments(segments, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0 || n > segments.length)
+        return "";
+    if (n === 1)
+        return segments[0];
+    return joinSegments(segments, n - 1) + "::" + segments[n - 1];
+}
+/** The `::`-separated segments of `rest`, as `segmentsFrom` cuts them. */
+function splitSegments(rest) {
+    //@ type at nat
+    //@ type from nat
+    //@ ensures \result === segmentsFrom(rest, 0, 0, [])
+    const segments = [];
+    let at = 0;
+    let from = 0;
+    while (at < rest.length) {
+        //@ invariant from <= at
+        //@ invariant segmentsFrom(rest, at, from, segments) === segmentsFrom(rest, 0, 0, [])
+        //@ decreases rest.length - at
+        if (rest.slice(at, at + 2) === "::") {
+            segments.push(rest.slice(from, at));
+            at = at + 2;
+            from = at;
+        }
+        else
+            at = at + 1;
+    }
+    segments.push(rest.slice(from, rest.length));
+    return segments;
+}
+/** The parts of the path `text`, as `VirPathParts` says. */
+function readVirPathParts(text) {
+    //@ ensures \result.crate <==> text.indexOf("::") > 0
+    //@ ensures \result.crate ==> \result.krate === text.slice(0, text.indexOf("::"))
+    //@ ensures \result.crate ==> (\result.segments.length === 0 <==> text.indexOf("::") + 2 === text.length)
+    //@ ensures \result.crate && \result.segments.length > 0 ==> \result.segments === segmentsFrom(text.slice(text.indexOf("::") + 2, text.length), 0, 0, [])
+    // A VIR path reads back as written: its crate, the text before its first ::, and its segments rejoin to it.
+    //@ ensures \result.crate && \result.segments.length === 0 ==> text === \result.krate + "::"
+    //@ ensures \result.crate && \result.segments.length > 0 ==> text === \result.krate + "::" + joinSegments(\result.segments, \result.segments.length)
+    //@ ensures !\result.crate ==> \result.krate === "" && \result.segments.length === 0
+    const at = text.indexOf("::");
+    if (at <= 0)
+        return { crate: false, krate: "", segments: [] };
+    const rest = text.slice(at + 2, text.length);
+    if (rest === "")
+        return { crate: true, krate: text.slice(0, at), segments: [] };
+    const segments = splitSegments(rest);
+    return { crate: true, krate: text.slice(0, at), segments };
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by vir-rules.test.ts. They
+// sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
+// module with those helpers unqualified and without their module, so a spot in vir-rules.test.ts can't build.
+// pdd_spot: an atom at the top of the log is one form, read whole.
+//@ ensures \result.problem === "" && \result.next === 1 && \result.kinds.length === 1 && \result.at === 0 && \result.bad === 0
+function spotTopAtom() {
+    return readVirForm("a", 0);
+}
+// pdd_spot: an atom ends at the blank after it.
+//@ ensures \result.at === 1
+function spotAtomEnd() {
+    return atomEnd("a b", 0);
+}
+// pdd_spot: only blanks left is no form and no problem.
+//@ ensures \result.problem === "" && \result.kinds.length === 0 && \result.next === 2
+function spotOnlyBlanks() {
+    return readVirForm(" \n", 0);
+}
+// pdd_spot: a ) that closes no list is refused where it is.
+//@ ensures \result.problem === "unbalanced" && \result.at === 1 && \result.bad === 0
+function spotStrayClose() {
+    return readVirForm(" )", 0);
+}
+// pdd_spot: what the reader finds in a ) that closes no list is that problem, and no form.
+//@ ensures \result === "unbalanced"
+function spotStrayCloseProblem() {
+    const scan = readVirForm(" )", 0);
+    return scan.problem;
+}
+// pdd_spot: a blank is one character long and leaves as many lists open as before it.
+//@ ensures \result.problem === "" && \result.kind === "blank" && \result.end === 1 && \result.depth === 1 && \result.bad === 0
+function spotBlankStep() {
+    return readToken(" a", 0, 1);
+}
+// pdd_spot: reading stops at a ) that closes no list, where it is, with no token.
+//@ ensures \result.problem === "unbalanced" && \result.kind === "" && \result.end === 1 && \result.depth === 0 && \result.bad === 0
+function spotStrayCloseStep() {
+    return readToken(" )", 1, 0);
+}
+// pdd_spot: what the reader finds in a vertical tab is a character no atom holds, never a blank.
+//@ ensures \result === "atom-char"
+function spotVerticalTabProblem() {
+    const scan = readVirForm("\u000b", 0);
+    return scan.problem;
+}
+// pdd_spot: a list the text ends inside is refused as never closed.
+//@ ensures \result.problem === "unclosed" && \result.next === 1 && \result.at === 0 && \result.bad === 0
+function spotUnclosedForm() {
+    return readVirForm("(", 0);
+}
+// pdd_spot: a string the text ends inside is refused where it opens.
+//@ ensures \result.problem === "string-end" && \result.at === 0 && \result.bad === 0
+function spotUnclosedString() {
+    return readVirForm("\"ab", 0);
+}
+// pdd_spot: a raw newline inside a string, which Verus writes as \n, is refused where it is.
+//@ ensures \result.problem === "string-char" && \result.at === 0 && \result.bad === 2
+function spotRawNewlineInString() {
+    return readVirForm("\"a\nb\"", 0);
+}
+// pdd_spot: a vertical tab, which JavaScript's \s matches and Verus never writes, is refused where it is, never skipped as a blank.
+//@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 0
+function spotVerticalTab() {
+    return readVirForm("\u000b", 0);
+}
+// pdd_spot: a tab after an atom, which is a control character and a blank, ends the atom and is never refused.
+//@ ensures \result.problem === "" && \result.kinds.length === 1 && \result.next === 1
+function spotTabAfterAtom() {
+    return readVirForm("a\t", 0);
+}
+// pdd_spot: an atom that holds a control character is refused at that character.
+//@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 1
+function spotControlInAtom() {
+    return readVirForm("a\u0000b", 0);
+}
+// pdd_spot: a quote a backslash escapes doesn't close the string, and a space is a character it holds as itself.
+//@ ensures \result.close === 6 && \result.closed === true
+function spotEscapedQuote() {
+    return scanVirString("\"a \\\"b\"", 0);
+}
+// pdd_spot: a string with no backslash reads back as its text.
+//@ ensures \result.ok === true && \result.texts.length === 1 && \result.texts[0] === "a b" && \result.codes.length === 0
+function spotNoBackslash() {
+    return readVirEscapes("a b");
+}
+// pdd_spot: \\ reads as a backslash, \n as a newline, and \u{…} as the character of its code, in either case.
+//@ ensures \result.ok === true && \result.texts.length === 3 && \result.texts[0] === "a\\b\nc" && \result.texts[1] === "d" && \result.texts[2] === "" && \result.codes.length === 2 && \result.codes[0] === 74 && \result.codes[1] === 128512
+function spotEscapes() {
+    return readVirEscapes("a\\\\b\\nc\\u{4A}d\\u{1f600}");
+}
+// pdd_spot: \u{…} with the code of a surrogate, which is no character, is one Verus never writes, and refuses the whole string, with no pieces.
+//@ ensures \result.ok === false && \result.texts.length === 0 && \result.codes.length === 0
+function spotSurrogateEscape() {
+    return readVirEscapes("a\\u{41}b\\u{d800}");
+}
+// pdd_spot: an uppercase hexadecimal digit has its lowercase one's value: B is 11.
+//@ ensures \result === 11
+function spotUppercaseDigit() {
+    return hexDigit("B");
+}
+// pdd_spot: t%io is the name io in the type namespace.
+//@ ensures \result.kind === "name" && \result.type === true && \result.digits === "" && \result.name === "io" && \result.foreign === false
+function spotTypeName() {
+    return readVirSegment("t%io");
+}
+// pdd_spot: t% with no name after it is one Verus never writes.
+//@ ensures \result.kind === "bad" && \result.type === false && \result.digits === "" && \result.name === "t%" && \result.foreign === false
+function spotTypeMarkAlone() {
+    return readVirSegment("t%");
+}
+// pdd_spot: vdis%10%helper is the name helper in the value namespace, with rustc's disambiguator 10.
+//@ ensures \result.kind === "name" && \result.type === false && \result.digits === "10" && \result.name === "helper"
+function spotDisambiguated() {
+    return readVirSegment("vdis%10%helper");
+}
+// pdd_spot: a disambiguator with a leading zero is one Verus never writes.
+//@ ensures \result.kind === "bad"
+function spotLeadingZero() {
+    return readVirSegment("tdis%01%A");
+}
+// pdd_spot: ctor% with no number is a segment with no name.
+//@ ensures \result.kind === "unnamed" && \result.name === "ctor%" && \result.foreign === false
+function spotBareCtor() {
+    return readVirSegment("ctor%");
+}
+// pdd_spot: impl&% with no number is one Verus never writes.
+//@ ensures \result.kind === "bad"
+function spotImplWithoutNumber() {
+    return readVirSegment("impl&%");
+}
+// pdd_spot: a closure's segment has no name, and isn't foreign.
+//@ ensures \result.kind === "unnamed" && \result.name === "closure%2" && \result.foreign === false
+function spotClosure() {
+    return readVirSegment("closure%2");
+}
+// pdd_spot: a foreign block's segment has no name, and is foreign.
+//@ ensures \result.kind === "unnamed" && \result.name === "foreign_mod%3" && \result.foreign === true
+function spotForeignBlock() {
+    return readVirSegment("foreign_mod%3");
+}
+// pdd_spot: a name Verus makes for an item of its own, which holds % but starts with no mark, is a plain name.
+//@ ensures \result.kind === "name" && \result.type === false && \result.digits === "" && \result.name === "clone_clause_autoderived%"
+function spotOwnMarkName() {
+    return readVirSegment("clone_clause_autoderived%");
+}
+// pdd_spot: a crate's root module is its name and ::, with no segment.
+//@ ensures \result.crate === true && \result.krate === "increment" && \result.segments.length === 0
+function spotRootModule() {
+    return readVirPathParts("increment::");
+}
+// pdd_spot: a path splits into its crate and each segment.
+//@ ensures \result.crate === true && \result.krate === "app" && \result.segments.length === 2 && \result.segments[0] === "t%io" && \result.segments[1] === "read_input"
+function spotPathSegments() {
+    return readVirPathParts("app::t%io::read_input");
+}
+// pdd_spot: three colons cut at the first two, as split("::") cuts them.
+//@ ensures \result.crate === true && \result.krate === "a" && \result.segments.length === 1 && \result.segments[0] === ":b"
+function spotTripleColon() {
+    return readVirPathParts("a:::b");
+}
+// pdd_spot: a path with nothing before its first :: names no crate.
+//@ ensures \result.crate === false && \result.krate === "" && \result.segments.length === 0
+function spotNoCrate() {
+    return readVirPathParts("::a");
+}
+return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, hexRunEnd, hexValue, escapesFrom, readVirEscapes, virStep, readToken, readVirForm, isDecimalDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotAtomEnd, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotBlankStep, spotStrayCloseStep, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotTabAfterAtom, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotEscapes, spotSurrogateEscape, spotUppercaseDigit, spotTypeName, spotTypeMarkAlone, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotClosure, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
+})();
 
 // vir.ts
+const module_backends_verus_vir = (() => {
+const { readVirEscapes, readVirForm, readVirPathParts, readVirSegment } = module_backends_verus_vir_rules;
 /**
  * Reader for the VIR log Verus writes with `--log vir`, `crate.vir` in the log directory: the crate Verus verifies, as
  * Verus itself elaborated it, after macro expansion and name resolution, merged with the crates it imports, pruned,
@@ -7950,94 +15618,85 @@ function fromStandIns(text, standIns) {
  */
 class VirLogError extends Error {
 }
-/**
- * A quoted string of the log as it was before Verus escaped it (`air::printer::escape`): `\\` is a backslash, `\n` a
- * newline and `\u{…}` the character of that hexadecimal code, which is how a quote, a tab or a character outside
- * ASCII is written; undefined for any other escape, which `air::printer::unescape` refuses too.
- */
-function unescape(text) {
-    let out = "";
-    for (let at = 0; at < text.length; at++) {
-        if (text[at] !== "\\") {
-            out += text[at];
-            continue;
-        }
-        const next = text[++at];
-        if (next === "\\")
-            out += "\\";
-        else if (next === "n")
-            out += "\n";
-        else if (next === "u" && text[at + 1] === "{") {
-            const end = text.indexOf("}", at + 2);
-            const hex = end === -1 ? "" : text.slice(at + 2, end);
-            const code = Number.parseInt(hex, 16);
-            if (!/^[0-9a-f]+$/i.test(hex) || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
-                return undefined;
-            out += String.fromCodePoint(code);
-            at = end;
-        }
-        else
-            return undefined;
+/** The value of the quoted string of `text` from `start` to `end`, its escapes undone as readVirEscapes reads them, or undefined for an escape the pinned Verus never writes. */
+function stringValue(text, start, end) {
+    const { ok, texts, codes } = readVirEscapes(text.slice(start + 1, end - 1));
+    if (!ok)
+        return undefined;
+    let value = texts[0];
+    for (const [index, code] of codes.entries())
+        value += String.fromCodePoint(code) + texts[index + 1];
+    return value;
+}
+/** The refusal of the quoted string of `text` from `start` to `end`, whose escapes Verus never writes. */
+const escapeProblem = (text, start, end) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${text.slice(start, Math.min(end, start + 200))}`);
+/** Why the log can't be read where `scan` stopped, in words. */
+function formProblem(text, scan) {
+    switch (scan.problem) {
+        case "unbalanced": return `an unbalanced ) at offset ${scan.at}`;
+        case "string-char": return `the string that starts at offset ${scan.at} holds ${JSON.stringify(text[scan.bad])} at offset ${scan.bad}, a character Verus writes escaped`;
+        case "string-end": return `a string that starts at offset ${scan.at} never ends`;
+        case "atom-char": return `${JSON.stringify(text[scan.bad])} at offset ${scan.at} is a character Verus never writes outside a string`;
+        default: return "a form is never closed";
     }
-    return out;
 }
 /**
  * Each top-level form of the S-expressions in `text`, a `(…)` list of atoms, quoted strings (unescaped) and lists, handed
  * to `onForm` as soon as it closes and kept nowhere else, so the log of a large crate is never held as one tree: the
  * shared crate of a large workspace can write a 152 MB log, whose whole tree a CI runner's Node heap doesn't hold.
+ * readVirForm decides where each form ends and what its tokens are, and refuses a log the pinned Verus never writes:
+ * an unbalanced or unterminated form, a string holding a character Verus writes escaped or an escape it never writes,
+ * or an atom that is empty or holds a control character.
  */
 function eachVirForm(text, onForm) {
-    const stack = [[]];
-    const delimiter = /[\s()"]/;
-    const add = (node) => stack.length === 1 ? onForm(node) : stack.at(-1).push(node);
     let index = 0;
     while (index < text.length) {
-        const char = text[index];
-        if (char === " " || char === "\n" || char === "\t" || char === "\r")
-            index++;
-        else if (char === "(") {
-            stack.push([]);
-            index++;
-        }
-        else if (char === ")") {
-            const items = stack.pop();
-            if (!stack.length)
-                throw new VirLogError(`an unbalanced ) at offset ${index}`);
-            add({ t: "list", i: items });
-            index++;
-        }
-        else if (char === "\"") {
-            let end = index + 1;
-            while (end < text.length && text[end] !== "\"") {
-                // `air::printer::escape` writes a string's characters as printable ASCII and spaces, and escapes every other.
-                const code = text.charCodeAt(end);
-                if (code < 0x20 || code > 0x7e)
-                    throw new VirLogError(`the string that starts at offset ${index} holds ${JSON.stringify(text[end])} at offset ${end}, a character Verus writes escaped`);
-                end += text[end] === "\\" ? 2 : 1;
+        const scan = readVirForm(text, index);
+        if (scan.problem !== "") {
+            // Each string read lies before where reading stopped, so a bad escape in one is named before the problem there.
+            for (const [k, kind] of scan.kinds.entries()) {
+                if (kind === "str" && stringValue(text, scan.starts[k], scan.ends[k]) === undefined)
+                    throw escapeProblem(text, scan.starts[k], scan.ends[k]);
             }
-            if (end >= text.length)
-                throw new VirLogError(`a string that starts at offset ${index} never ends`);
-            const value = unescape(text.slice(index + 1, end));
-            if (value === undefined)
-                throw new VirLogError(`the string at offset ${index} has an escape Verus never writes: ${text.slice(index, Math.min(end + 1, index + 200))}`);
-            add({ t: "str", s: value });
-            index = end + 1;
+            throw new VirLogError(formProblem(text, scan));
         }
+        if (!scan.kinds.length)
+            return;
+        onForm(formNode(text, scan));
+        index = scan.next;
+    }
+}
+/**
+ * The node of the form `scan` read whole: built from its last token back, each token taken off `scan`'s lists as it is
+ * read, so a large form's tokens and its nodes are never both held whole. Fails on the form's first string, from its
+ * start, with an escape Verus never writes.
+ */
+function formNode(text, scan) {
+    const { kinds, starts, ends } = scan;
+    scan.depths.length = 0;
+    const stack = [[]];
+    let refused;
+    for (let kind = kinds.pop(); kind !== undefined; kind = kinds.pop()) {
+        const start = starts.pop();
+        const end = ends.pop();
+        if (kind === ")")
+            stack.push([]);
+        else if (kind === "(") {
+            const items = stack.pop().reverse();
+            stack.at(-1).push({ t: "list", i: items });
+        }
+        else if (kind === "atom")
+            stack.at(-1).push({ t: "atom", s: text.slice(start, end) });
         else {
-            let end = index;
-            while (end < text.length && !delimiter.test(text[end]))
-                end++;
-            // Verus separates atoms with spaces and newlines only, and writes no control character outside a string: any other
-            // character is a log this reader can't trust, and is refused rather than read as an empty atom or skipped.
-            const atom = text.slice(index, end);
-            if (!atom || /[\u0000-\u001f\u007f]/.test(atom))
-                throw new VirLogError(`${JSON.stringify(atom ? atom.match(/[\u0000-\u001f\u007f]/)[0] : char)} at offset ${index} is a character Verus never writes outside a string`);
-            add({ t: "atom", s: atom });
-            index = end;
+            const value = stringValue(text, start, end);
+            if (value === undefined)
+                refused = escapeProblem(text, start, end);
+            stack.at(-1).push({ t: "str", s: value ?? "" });
         }
     }
-    if (stack.length !== 1)
-        throw new VirLogError("a form is never closed");
+    if (refused)
+        throw refused;
+    return stack[0][0];
 }
 /** The S-expressions in `text`: each top-level form, a `(…)` list of atoms, quoted strings (unescaped) and lists. */
 function parseVir(text) {
@@ -8071,22 +15730,18 @@ function parseSpan(span) {
  * segment that starts with a mark and isn't that mark's shape fails, so a path is never misread.
  */
 function readVirPath(text) {
-    const at = text.indexOf("::");
-    if (at <= 0)
+    const parts = readVirPathParts(text);
+    if (!parts.crate)
         throw new VirLogError(`a path that names no crate: ${text}`);
-    const rest = text.slice(at + 2);
-    const segments = rest === "" ? [] : rest.split("::").map((segment) => {
-        const marked = /^(?:t%|([tv])dis%([1-9][0-9]*)%)(.+)$/s.exec(segment);
-        if (marked)
-            return { namespace: marked[1] === "v" ? "value" : "type", name: marked[3], disambiguator: Number(marked[2] ?? 0) };
-        const unnamed = /^(?:ctor%(?:[1-9][0-9]*)?|impl&%[0-9]+|(foreign_mod)%[0-9]+|opaque%[0-9]+|closure%[0-9]+|anon_const%[0-9]+)$/.exec(segment);
-        if (unnamed)
-            return { namespace: undefined, text: segment, foreign: unnamed[1] !== undefined };
-        if (segment === "" || /^(?:t%|tdis%|vdis%|ctor%|impl&%|foreign_mod%|opaque%|closure%|anon_const%)/.test(segment))
+    const segments = parts.segments.map((segment) => {
+        const read = readVirSegment(segment);
+        if (read.kind === "bad")
             throw new VirLogError(`a path segment the pinned Verus never writes, ${JSON.stringify(segment)}, in ${text}`);
-        return { namespace: "value", name: segment, disambiguator: 0 };
+        if (read.kind === "unnamed")
+            return { namespace: undefined, text: read.name, foreign: read.foreign };
+        return { namespace: read.type ? "type" : "value", name: read.name, disambiguator: read.digits === "" ? 0 : Number(read.digits) };
     });
-    return { krate: text.slice(0, at), segments };
+    return { krate: parts.krate, segments };
 }
 /** `text`, a name read from Rust code (the crate's source, a build's expansion, rustc's own source or output), as a {@link RustName}; never a path of the log. */
 const rustName = (text) => text;
@@ -8380,8 +16035,13 @@ function ghostPaths(log) {
         ghost.delete(friendlyName(path));
     return ghost;
 }
+return { VirLogError, eachVirForm, parseVir, fieldsOf, atomText, parseSpan, readVirPath, rustName, lastRustSegment, parentPath, friendlyName, printNode, pathText, readVirLog, isVstdPath, readImplNames, ghostTraitPaths, ghostPaths };
+})();
 
 // trust.ts
+const module_backends_verus_trust = (() => {
+const { fieldsOf, friendlyName, isVstdPath, parentPath, printNode } = module_backends_verus_vir;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * The `FunctionAttrs` flags that are proof strategy or Verus's modelling of the function, and never trust; and
  * `no_cheating_trusted`, which `#[verus::trusted]` sets to let `--no-cheating` accept the function's assumptions, each of
@@ -8493,17 +16153,15 @@ function trustItems(log, scope = {}) {
     return items;
 }
 /** One line per item, for a reader: its kind, its full path as Rust names it, where it is, and what Verus does with it. */
-const describeTrustItems = (items) => items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  ${item.detail}`);
-/** The line `trust --expect` ends with when Verus's trust account is exactly the list of trusted pieces. */
-const trustMatches = (file) => `trust account: matches ${file}`;
+const describeTrustItems = (items) => items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  ${item.detail}`);
 /**
  * Verus's account of what it trusts, compared with a trust list, as the earlier layout keeps one beside its crate: one
  * `<id> <path>` per line, such as `external_body app::io::read_input`, blank lines and `#` comments ignored, each path
  * as Rust names it. Each line is one piece: two items Verus keeps apart that Rust names alike (in `mod m` and in `fn m`)
  * need a line each. Every item Verus trusts that the list doesn't name, and every listed piece Verus doesn't trust, is
  * printed; an assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
- * listed, and code Verus ignores that verified code can't reach needs no line. The last line is {@link trustMatches}
- * only when both agree.
+ * listed, and code Verus ignores that verified code can't reach needs no line. Gives back the comparison's heading and
+ * each difference, none when both agree; the account refuses on each.
  */
 function compareTrust(items, expected, file) {
     const listed = new Map();
@@ -8531,23 +16189,1138 @@ function compareTrust(items, expected, file) {
             left.set(key, count - 1);
         taken.set(`${item.id} ${item.path}`, count > 0);
     }
-    const lines = [`--- the trusted items compared with ${file}, the plan's trusted pieces`];
+    const lines = [];
     for (const item of items) {
         const key = `${item.id} ${friendlyName(item.path)}`;
-        const where = item.file ? `${item.file}:${item.line}` : "(no source location)";
+        const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
         if (item.assumption)
-            lines.push(`NOT LISTED ${key}  ${item.file}:${item.line}  an assumption is never a trusted piece`);
+            lines.push(`NOT LISTED ${key}  ${printedPath(item.file)}:${item.line}  an assumption is never a trusted piece`);
         else if (!item.ignored && !taken.get(`${item.id} ${item.path}`))
             lines.push(`NOT LISTED ${key}  ${where}${listed.has(key) ? `  (the list names it ${listed.get(key)} time(s), and Verus keeps ${pieces.get(key).size} item(s) of this name apart: name it once for each)` : ""}`);
     }
     for (const [key, count] of left)
         if (count > 0)
             lines.push(`LISTED BUT NOT FOUND ${key}  (the list names it${listed.get(key) > count ? ` ${listed.get(key)} time(s), more than the ${listed.get(key) - count} item(s) of this name Verus has` : ", and Verus doesn't trust it under that name"})`);
-    lines.push(lines.length === 1 ? trustMatches(file) : `trust account: DIFFERS from ${file}`);
-    return lines;
+    return { header: `--- the trusted items compared with ${printedPath(file)}, the plan's trusted pieces`, differences: lines };
 }
+return { trustItems, describeTrustItems, compareTrust };
+})();
+
+// attribute-rules.ts
+const module_backends_verus_attribute_rules = (() => {
+/**
+ * The rules the Verus trust account reads a Rust attribute by, from its text with comments and literals masked: the
+ * attribute rustc reads, whether it names one of the six linking attributes or can't be read, and whether one the build
+ * alone applies is taken on trust. They are apart from the I/O around them so that they are proved with LemmaScript.
+ * The proofs read strings as Unicode characters and Node reads them as UTF-16 code units. On a well-formed string the
+ * two give the same booleans, the same classifications and the same returned text. An index counts characters in the
+ * proofs and code units in Node, so after an astral character it differs: `segmentStart("\u{1F600}::Trait")` is 3 in
+ * Lean and 4 in Node. justify.ts calls no function that takes or returns an index. The tests check lone surrogates in
+ * Node.
+ */
+/** Whether `c` is an ASCII letter, digit or `_`, a character of an identifier's ASCII spelling. */
+//@ pure
+function isWordChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isWordChar(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_";
+}
+/** Whether `c` is an ASCII letter or `_`, a character an identifier's ASCII spelling may start with. */
+//@ pure
+function isIdentStart(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isIdentStart(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
+}
+/** Whether `c` is a character JavaScript's `\s` matches, the spaces the account's readings skip. */
+//@ pure
+function isSpaceChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isSpaceChar(c)
+    return c === " " || c === "\t" || c === "\n" || c === "\v" || c === "\f" || c === "\r" || c === "\u00a0" || c === "\u1680" ||
+        (c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Whether a raw identifier's `r#` starts at `j` of `text`: not after a word character, and before an identifier's start. */
+//@ pure
+function rawPrefixAt(text, j) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === rawPrefixAt(text, j)
+    //@ type j nat
+    return text.slice(j, j + 2) === "r#" && isIdentStart(text.slice(j + 2, j + 3)) && (j === 0 || !isWordChar(text.slice(j - 1, j)));
+}
+/** Whether rustc's reading keeps the character at `k` of `text`: every one but a raw identifier's `r#`. */
+//@ pure
+function keptAt(text, k) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === keptAt(text, k)
+    //@ type k nat
+    return !rawPrefixAt(text, k) && (k === 0 || !rawPrefixAt(text, k - 1));
+}
+/** The first `n` characters of `text` as rustc reads their names: each raw identifier by its plain name, `r#cfg` as `cfg`. */
+//@ pure
+function plainPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    return plainPrefix(text, n - 1) + (keptAt(text, n - 1) ? text.slice(n - 1, n) : "");
+}
+/** An attribute's `text` as rustc reads its names: each raw identifier by its plain name. */
+function plainAttribute(text) {
+    //@ type k nat
+    // Note: rustc reads `r#path` as `path`, which every rule below reads the attribute by.
+    //@ ensures \result === plainPrefix(text, text.length)
+    let out = "";
+    let k = 0;
+    while (k < text.length) {
+        //@ invariant k <= text.length
+        //@ invariant out === plainPrefix(text, k)
+        //@ decreases text.length - k
+        if (keptAt(text, k))
+            out = out + text.slice(k, k + 1);
+        k = k + 1;
+    }
+    return out;
+}
+/** Whether `name` stands at `i` of `text` as a whole word: no word character just before it or just after it. */
+//@ pure
+function wordAt(text, i, name) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === wordAt(text, i, name)
+    //@ type i nat
+    return text.slice(i, i + name.length) === name && (i === 0 || !isWordChar(text.slice(i - 1, i))) && !isWordChar(text.slice(i + name.length, i + name.length + 1));
+}
+/**
+ * The name of the linking attribute, one of the six the account lists, `no_mangle`, `export_name`, `link_section`,
+ * `global_allocator`, `panic_handler` or `used`, that stands at `i` of `text` as a whole word, or "".
+ */
+//@ pure
+function linkingNameAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === linkingNameAt(text, i)
+    //@ type i nat
+    if (wordAt(text, i, "no_mangle"))
+        return "no_mangle";
+    if (wordAt(text, i, "export_name"))
+        return "export_name";
+    if (wordAt(text, i, "link_section"))
+        return "link_section";
+    if (wordAt(text, i, "global_allocator"))
+        return "global_allocator";
+    if (wordAt(text, i, "panic_handler"))
+        return "panic_handler";
+    if (wordAt(text, i, "used"))
+        return "used";
+    return "";
+}
+/** The linking attribute's name that stands first in `text` as a whole word, or "" when none does. */
+function firstLinkingName(text) {
+    //@ type i nat
+    //@ ensures \result === "" ==> forall(j: nat, j < text.length ==> linkingNameAt(text, j) === "")
+    //@ ensures \result !== "" ==> exists(j: nat, j < text.length && linkingNameAt(text, j) === \result && forall(k: nat, k < j ==> linkingNameAt(text, k) === ""))
+    let found = "";
+    let i = 0;
+    while (i < text.length && found === "") {
+        //@ invariant i <= text.length
+        //@ invariant found === "" ==> forall(j: nat, j < i ==> linkingNameAt(text, j) === "")
+        //@ invariant found !== "" ==> exists(j: nat, j < i && linkingNameAt(text, j) === found && forall(k: nat, k < j ==> linkingNameAt(text, k) === ""))
+        //@ decreases text.length - i
+        found = linkingNameAt(text, i);
+        i = i + 1;
+    }
+    return found;
+}
+/**
+ * Whether `text` from `i` reads as an attribute's path, as `^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)`
+ * reads it: spaces, an optional leading `::`, identifiers joined by `::`, then the end or `=`, `(`, `[` or `{`. `state` is
+ * 0 before the path, 1 where an identifier must start, 2 inside one and 3 in the spaces after one. readsAsPath reads it
+ * with a loop.
+ */
+//@ pure
+function pathFrom(text, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === pathFrom(text, i, state)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return state === 2 || state === 3;
+    const c = text.slice(i, i + 1);
+    if (state === 0 || state === 1) {
+        if (isSpaceChar(c))
+            return pathFrom(text, i + 1, state);
+        if (state === 0 && text.slice(i, i + 2) === "::")
+            return pathFrom(text, i + 2, 1);
+        if (isIdentStart(c))
+            return pathFrom(text, i + 1, 2);
+        return false;
+    }
+    if (state === 2 && isWordChar(c))
+        return pathFrom(text, i + 1, 2);
+    if (isSpaceChar(c))
+        return pathFrom(text, i + 1, 3);
+    if (text.slice(i, i + 2) === "::")
+        return pathFrom(text, i + 2, 1);
+    return c === "=" || c === "(" || c === "[" || c === "{";
+}
+/** Whether `text` reads as an attribute's path, as pathFrom reads it from its start, in a loop, so no length exhausts the stack. */
+function readsAsPath(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === pathFrom(text, 0, 0)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = false;
+    while (i < text.length && !done) {
+        //@ invariant !done ==> pathFrom(text, i, state) === pathFrom(text, 0, 0)
+        //@ invariant done ==> answer === pathFrom(text, 0, 0)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (state === 0 || state === 1) {
+            if (isSpaceChar(c)) {
+                i = i + 1;
+            }
+            else if (state === 0 && text.slice(i, i + 2) === "::") {
+                state = 1;
+                i = i + 2;
+            }
+            else if (isIdentStart(c)) {
+                state = 2;
+                i = i + 1;
+            }
+            else {
+                answer = false;
+                done = true;
+                i = text.length;
+            }
+        }
+        else if (state === 2 && isWordChar(c)) {
+            i = i + 1;
+        }
+        else if (isSpaceChar(c)) {
+            state = 3;
+            i = i + 1;
+        }
+        else if (text.slice(i, i + 2) === "::") {
+            state = 1;
+            i = i + 2;
+        }
+        else {
+            answer = c === "=" || c === "(" || c === "[" || c === "{";
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = state === 2 || state === 3;
+    return answer;
+}
+/**
+ * Whether `text` from `i` reads as the linking attribute `name` itself, as `^\s*(?:unsafe\s*\(\s*)?<name>(?![A-Za-z0-9_])`
+ * reads the whole of it: spaces, then `name` as a whole word, or `unsafe`, spaces, `(`, spaces and `name`. `state` is 0
+ * before `name` or `unsafe`, 1 after `unsafe` and 2 after its `(`.
+ */
+//@ pure
+function appliedFrom(text, i, state, name) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === appliedFrom(text, i, state, name)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return false;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return appliedFrom(text, i + 1, state, name);
+    if (state === 1)
+        return text.slice(i, i + 1) === "(" && appliedFrom(text, i + 1, 2, name);
+    if (wordAt(text, i, name))
+        return true;
+    return state === 0 && text.slice(i, i + 6) === "unsafe" && appliedFrom(text, i + 6, 1, name);
+}
+/** Whether `text` is the linking attribute `name` itself, as appliedFrom reads it from its start, in a loop. */
+function isAppliedAttribute(text, name) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === appliedFrom(text, 0, 0, name)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = false;
+    while (i < text.length && !done) {
+        //@ invariant !done ==> appliedFrom(text, i, state, name) === appliedFrom(text, 0, 0, name)
+        //@ invariant done ==> answer === appliedFrom(text, 0, 0, name)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isSpaceChar(c)) {
+            i = i + 1;
+        }
+        else if (state === 1 && c === "(") {
+            state = 2;
+            i = i + 1;
+        }
+        else if (state === 1) {
+            answer = false;
+            done = true;
+            i = text.length;
+        }
+        else if (wordAt(text, i, name)) {
+            answer = true;
+            done = true;
+            i = text.length;
+        }
+        else if (state === 0 && text.slice(i, i + 6) === "unsafe") {
+            state = 1;
+            i = i + 6;
+        }
+        else {
+            answer = false;
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = false;
+    return answer;
+}
+/** How the attribute whose masked text between its brackets is `text` names one of the six linking attributes, or that it can't be read. */
+function linkingOf(text) {
+    // An attribute that names one of the six linking attributes as a whole word, or can't be read, is never classed as none
+    //@ ensures \result.how === "none" ==> plainPrefix(text, text.length).indexOf("$") < 0 && forall(j: nat, j < plainPrefix(text, text.length).length ==> linkingNameAt(plainPrefix(text, text.length), j) === "")
+    // Note: what is listed, and why.
+    //@ ensures \result.how === "unread" <==> (plainPrefix(text, text.length).indexOf("$") >= 0 || !pathFrom(plainPrefix(text, text.length), 0, 0))
+    //@ ensures \result.how === "none" || \result.how === "unread" || \result.how === "applied" || \result.how === "conditional"
+    //@ ensures (\result.how === "applied" || \result.how === "conditional") ==> \result.name !== "" && exists(j: nat, j < plainPrefix(text, text.length).length && linkingNameAt(plainPrefix(text, text.length), j) === \result.name)
+    //@ ensures \result.how === "applied" <==> (\result.how !== "unread" && \result.name !== "" && appliedFrom(plainPrefix(text, text.length), 0, 0, \result.name))
+    const plain = plainAttribute(text);
+    const readable = readsAsPath(plain);
+    if (plain.indexOf("$") >= 0 || !readable)
+        return { how: "unread", name: "" };
+    const name = firstLinkingName(plain);
+    if (name === "")
+        return { how: "none", name: "" };
+    const applied = isAppliedAttribute(plain, name);
+    return { how: applied ? "applied" : "conditional", name };
+}
+/**
+ * Where the head `cfg_attr(not(verus_keep_ghost),` of `text`, read from `i` with spaces between its tokens, ends: just
+ * after its `,`, or -1 when `text` doesn't start so. `state` counts the tokens read: `cfg_attr`, `(`, `not`, `(`,
+ * `verus_keep_ghost`, `)`, then the `,`.
+ */
+//@ pure
+function cfgAttrHeadFrom(text, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === cfgAttrHeadFrom(text, i, state)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return 0 - 1;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return cfgAttrHeadFrom(text, i + 1, state);
+    if (state === 0 && text.slice(i, i + 8) === "cfg_attr")
+        return cfgAttrHeadFrom(text, i + 8, 1);
+    if ((state === 1 || state === 3) && text.slice(i, i + 1) === "(")
+        return cfgAttrHeadFrom(text, i + 1, state + 1);
+    if (state === 2 && text.slice(i, i + 3) === "not")
+        return cfgAttrHeadFrom(text, i + 3, 3);
+    if (state === 4 && text.slice(i, i + 16) === "verus_keep_ghost")
+        return cfgAttrHeadFrom(text, i + 16, 5);
+    if (state === 5 && text.slice(i, i + 1) === ")")
+        return cfgAttrHeadFrom(text, i + 1, 6);
+    if (state === 6 && text.slice(i, i + 1) === ",")
+        return i + 1;
+    return 0 - 1;
+}
+/** Where the first `n` characters of `text` end once the spaces at their end are left out. */
+//@ pure
+function trailingEnd(text, n) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === trailingEnd(text, n)
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    if (isSpaceChar(text.slice(n - 1, n)))
+        return trailingEnd(text, n - 1);
+    return n;
+}
+/** Where the spaces at `i` of `text` end: the first index from `i` that isn't a space, or the end. */
+//@ pure
+function leadingEnd(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === leadingEnd(text, i)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return leadingEnd(text, i + 1);
+    return i;
+}
+/** `text` without the spaces at its start and end, as JavaScript's `trim` leaves it. */
+//@ pure
+function trimmed(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === trimmed(text)
+    return text.slice(leadingEnd(text, 0), trailingEnd(text, text.length));
+}
+/** Whether the attribute's `text` is one the build alone applies, and the attribute it applies. */
+//@ pure
+function buildOnlyOf(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === buildOnlyOf(text)
+    const head = cfgAttrHeadFrom(text, 0, 0);
+    const close = trailingEnd(text, text.length);
+    if (head < 0 || close - 1 < head || text.slice(close - 1, close) !== ")")
+        return { listed: false, payload: "" };
+    return { listed: true, payload: trimmed(text.slice(head, close - 1)) };
+}
+/**
+ * The attribute path that `text` from `i` starts with, as `^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)`
+ * reads it, with the spaces in it left out, or "" when it starts with none. `acc` is the path read so far; `state` is 0
+ * at the start, 1 after a leading `::`, 2 inside an identifier, 3 in the spaces after one, and 4 after a `::` between
+ * identifiers and the spaces after it.
+ */
+//@ pure
+function pathReadFrom(text, i, state, acc) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === pathReadFrom(text, i, state, acc)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return state >= 2 ? acc : "";
+    const c = text.slice(i, i + 1);
+    if (state === 0 && text.slice(i, i + 2) === "::")
+        return pathReadFrom(text, i + 2, 1, "::");
+    if (state <= 1)
+        return isIdentStart(c) ? pathReadFrom(text, i + 1, 2, acc + c) : "";
+    if (state === 2 && isWordChar(c))
+        return pathReadFrom(text, i + 1, 2, acc + c);
+    if (state === 4) {
+        if (isSpaceChar(c))
+            return pathReadFrom(text, i + 1, 4, acc);
+        return isIdentStart(c) ? pathReadFrom(text, i + 1, 2, acc + "::" + c) : acc;
+    }
+    if (isSpaceChar(c))
+        return pathReadFrom(text, i + 1, 3, acc);
+    if (text.slice(i, i + 2) === "::")
+        return pathReadFrom(text, i + 2, 4, acc);
+    return acc;
+}
+/** Whether `c` is one of the digits 0 to 9. */
+//@ pure
+function isDigit(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isDigit(c)
+    return c >= "0" && c <= "9";
+}
+/**
+ * Where the prelude path `path` starts with, `^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::`, ends, read from `i`, or
+ * 0 when it starts with none: an attribute written by its prelude path, `::core::prelude::v1::test`, is the same one.
+ * `state` is 0 at the start, 1 after a leading `::`, 2 after `core::prelude::` or `std::prelude::` and 3 in an edition's
+ * digits.
+ */
+//@ pure
+function preludeFrom(path, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === preludeFrom(path, i, state)
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return 0;
+    if (state === 0 && path.slice(i, i + 2) === "::")
+        return preludeFrom(path, i + 2, 1);
+    if (state <= 1 && path.slice(i, i + 15) === "core::prelude::")
+        return preludeFrom(path, i + 15, 2);
+    if (state <= 1 && path.slice(i, i + 14) === "std::prelude::")
+        return preludeFrom(path, i + 14, 2);
+    if (state === 2 && path.slice(i, i + 4) === "v1::")
+        return i + 4;
+    if (state === 2 && path.slice(i, i + 5) === "rust_" && isDigit(path.slice(i + 5, i + 6)))
+        return preludeFrom(path, i + 6, 3);
+    if (state === 3 && isDigit(path.slice(i, i + 1)))
+        return preludeFrom(path, i + 1, 3);
+    if (state === 3 && path.slice(i, i + 2) === "::")
+        return i + 2;
+    return 0;
+}
+/** The path of the attribute `payload` applies, its spaces and prelude path left out, or "" when it starts with none. */
+//@ pure
+function attributePath(payload) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === attributePath(payload)
+    const path = pathReadFrom(payload, 0, 0, "");
+    return path.slice(preludeFrom(path, 0, 0), path.length);
+}
+/** Where the head `cfg_attr(not(verus_keep_ghost),` of `text` ends, as cfgAttrHeadFrom reads it from its start, in a loop. */
+function cfgAttrHeadEnd(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === cfgAttrHeadFrom(text, 0, 0)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = 0 - 1;
+    while (i < text.length && !done) {
+        //@ invariant !done ==> cfgAttrHeadFrom(text, i, state) === cfgAttrHeadFrom(text, 0, 0)
+        //@ invariant done ==> answer === cfgAttrHeadFrom(text, 0, 0)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isSpaceChar(c)) {
+            i = i + 1;
+        }
+        else if (state === 0 && text.slice(i, i + 8) === "cfg_attr") {
+            state = 1;
+            i = i + 8;
+        }
+        else if ((state === 1 || state === 3) && c === "(") {
+            state = state + 1;
+            i = i + 1;
+        }
+        else if (state === 2 && text.slice(i, i + 3) === "not") {
+            state = 3;
+            i = i + 3;
+        }
+        else if (state === 4 && text.slice(i, i + 16) === "verus_keep_ghost") {
+            state = 5;
+            i = i + 16;
+        }
+        else if (state === 5 && c === ")") {
+            state = 6;
+            i = i + 1;
+        }
+        else if (state === 6 && c === ",") {
+            answer = i + 1;
+            done = true;
+            i = text.length;
+        }
+        else {
+            answer = 0 - 1;
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = 0 - 1;
+    return answer;
+}
+/** Where the first `n` characters of `text` end without the spaces at their end, as trailingEnd reads it, in a loop. */
+function trailingEndOf(text, n) {
+    //@ type n nat
+    //@ type k nat
+    // Note: the reading that runs.
+    //@ ensures \result === trailingEnd(text, n)
+    let k = n;
+    let done = false;
+    let answer = 0;
+    while (k > 0 && !done) {
+        //@ invariant !done ==> trailingEnd(text, k) === trailingEnd(text, n)
+        //@ invariant done ==> answer === trailingEnd(text, n)
+        //@ decreases k
+        if (isSpaceChar(text.slice(k - 1, k))) {
+            k = k - 1;
+        }
+        else {
+            answer = k;
+            done = true;
+            k = 0;
+        }
+    }
+    if (!done)
+        answer = 0;
+    return answer;
+}
+/** Where the spaces at `i` of `text` end, as leadingEnd reads it, in a loop. */
+function leadingEndOf(text, i) {
+    //@ type i nat
+    //@ type k nat
+    // Note: the reading that runs.
+    //@ ensures \result === leadingEnd(text, i)
+    let k = i;
+    let done = false;
+    let answer = 0;
+    while (k < text.length && !done) {
+        //@ invariant !done ==> leadingEnd(text, k) === leadingEnd(text, i)
+        //@ invariant done ==> answer === leadingEnd(text, i)
+        //@ decreases text.length - k
+        if (isSpaceChar(text.slice(k, k + 1))) {
+            k = k + 1;
+        }
+        else {
+            answer = k;
+            done = true;
+            k = text.length;
+        }
+    }
+    if (!done)
+        answer = k;
+    return answer;
+}
+/** `text` without the spaces at its start and end, as trimmed reads it, in loops. */
+function trimText(text) {
+    // Note: the reading that runs.
+    //@ ensures \result === trimmed(text)
+    const from = leadingEndOf(text, 0);
+    const to = trailingEndOf(text, text.length);
+    return text.slice(from, to);
+}
+/** Whether the attribute's `text` is one the build alone applies, and the attribute it applies, as buildOnlyOf reads it, in loops. */
+function readBuildOnly(text) {
+    // Note: the reading that runs.
+    //@ ensures \result === buildOnlyOf(text)
+    const head = cfgAttrHeadEnd(text);
+    if (head < 0)
+        return { listed: false, payload: "" };
+    const close = trailingEndOf(text, text.length);
+    if (close - 1 < head || text.slice(close - 1, close) !== ")")
+        return { listed: false, payload: "" };
+    const payload = trimText(text.slice(head, close - 1));
+    return { listed: true, payload };
+}
+/** The attribute path `text` starts with, as pathReadFrom reads it from its start, in a loop. */
+function readPath(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === pathReadFrom(text, 0, 0, "")
+    let i = 0;
+    let state = 0;
+    let acc = "";
+    let done = false;
+    let answer = "";
+    while (i < text.length && !done) {
+        //@ invariant !done ==> pathReadFrom(text, i, state, acc) === pathReadFrom(text, 0, 0, "")
+        //@ invariant done ==> answer === pathReadFrom(text, 0, 0, "")
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (state === 0 && text.slice(i, i + 2) === "::") {
+            state = 1;
+            acc = "::";
+            i = i + 2;
+        }
+        else if (state <= 1) {
+            if (isIdentStart(c)) {
+                state = 2;
+                acc = acc + c;
+                i = i + 1;
+            }
+            else {
+                answer = "";
+                done = true;
+                i = text.length;
+            }
+        }
+        else if (state === 2 && isWordChar(c)) {
+            acc = acc + c;
+            i = i + 1;
+        }
+        else if (state === 4) {
+            if (isSpaceChar(c)) {
+                i = i + 1;
+            }
+            else if (isIdentStart(c)) {
+                state = 2;
+                acc = acc + "::" + c;
+                i = i + 1;
+            }
+            else {
+                answer = acc;
+                done = true;
+                i = text.length;
+            }
+        }
+        else if (isSpaceChar(c)) {
+            state = 3;
+            i = i + 1;
+        }
+        else if (text.slice(i, i + 2) === "::") {
+            state = 4;
+            i = i + 2;
+        }
+        else {
+            answer = acc;
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = state >= 2 ? acc : "";
+    return answer;
+}
+/** Where the prelude path `path` starts with ends, as preludeFrom reads it from its start, in a loop. */
+function preludeEnd(path) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === preludeFrom(path, 0, 0)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = 0;
+    while (i < path.length && !done) {
+        //@ invariant !done ==> preludeFrom(path, i, state) === preludeFrom(path, 0, 0)
+        //@ invariant done ==> answer === preludeFrom(path, 0, 0)
+        //@ decreases path.length - i
+        if (state === 0 && path.slice(i, i + 2) === "::") {
+            state = 1;
+            i = i + 2;
+        }
+        else if (state <= 1 && path.slice(i, i + 15) === "core::prelude::") {
+            state = 2;
+            i = i + 15;
+        }
+        else if (state <= 1 && path.slice(i, i + 14) === "std::prelude::") {
+            state = 2;
+            i = i + 14;
+        }
+        else if (state === 2 && path.slice(i, i + 4) === "v1::") {
+            answer = i + 4;
+            done = true;
+            i = path.length;
+        }
+        else if (state === 2 && path.slice(i, i + 5) === "rust_" && isDigit(path.slice(i + 5, i + 6))) {
+            state = 3;
+            i = i + 6;
+        }
+        else if (state === 3 && isDigit(path.slice(i, i + 1))) {
+            i = i + 1;
+        }
+        else if (state === 3 && path.slice(i, i + 2) === "::") {
+            answer = i + 2;
+            done = true;
+            i = path.length;
+        }
+        else {
+            answer = 0;
+            done = true;
+            i = path.length;
+        }
+    }
+    if (!done)
+        answer = 0;
+    return answer;
+}
+/** The path of the attribute `payload` applies, as attributePath reads it, in loops. */
+function attributePathOf(payload) {
+    // Note: the reading that runs.
+    //@ ensures \result === attributePath(payload)
+    const path = readPath(payload);
+    const from = preludeEnd(path);
+    return path.slice(from, path.length);
+}
+/**
+ * Whether `path` names one of rustc's own attributes that can drop the item or a statement (`cfg`, `test`), give a module
+ * another file (`path`), or change what the item links as or how it is laid out.
+ */
+//@ pure
+function isBuiltinAttribute(path) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isBuiltinAttribute(path)
+    return path === "cfg" || path === "cfg_attr" || path === "path" || path === "test" || path === "bench" || path === "ignore" ||
+        path === "should_panic" || path === "automatically_derived" || path === "macro_export" || path === "proc_macro" ||
+        path === "proc_macro_derive" || path === "proc_macro_attribute" || path === "export_name" || path === "link_section" ||
+        path === "no_mangle" || path === "used" || path === "link" || path === "link_name" || path === "link_ordinal" ||
+        path === "repr" || path === "target_feature" || path === "global_allocator" || path === "panic_handler" ||
+        path === "instruction_set" || path === "naked" || path === "unsafe";
+}
+/** How deep in brackets `text` is after its first `n` characters: each `(`, `[` or `{` one deeper, each `)`, `]` or `}` one less. */
+//@ pure
+function depthAfter(text, n) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === depthAfter(text, n)
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    const c = text.slice(n - 1, n);
+    if (c === "(" || c === "[" || c === "{")
+        return depthAfter(text, n - 1) + 1;
+    if (c === ")" || c === "]" || c === "}")
+        return depthAfter(text, n - 1) - 1;
+    return depthAfter(text, n - 1);
+}
+/** Whether `payload` holds a `,` outside every bracket, so that it names more than one attribute. */
+function hasTopLevelComma(payload) {
+    //@ type i nat
+    //@ ensures \result <==> exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0)
+    let depth = 0;
+    let comma = false;
+    let i = 0;
+    while (i < payload.length && !comma) {
+        //@ invariant i <= payload.length
+        //@ invariant depth === depthAfter(payload, i)
+        //@ invariant comma <==> exists(j: nat, j < i && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0)
+        //@ decreases payload.length - i
+        const c = payload.slice(i, i + 1);
+        if (c === "," && depth === 0)
+            comma = true;
+        if (c === "(" || c === "[" || c === "{")
+            depth = depth + 1;
+        if (c === ")" || c === "]" || c === "}")
+            depth = depth - 1;
+        i = i + 1;
+    }
+    return comma;
+}
+/** Where the last segment of `text` from `i` starts, `start` so far: just after the last `::`, read from the left as `split` does. */
+//@ pure
+function segmentStartFrom(text, i, start) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === segmentStartFrom(text, i, start)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return start;
+    if (text.slice(i, i + 2) === "::")
+        return segmentStartFrom(text, i + 2, i + 2);
+    return segmentStartFrom(text, i + 1, start);
+}
+/**
+ * The last segment of a trait or type written in source, as the TRUSTED comment names it: generics left out, the text
+ * after its last `::`, and a raw identifier by its plain name; `core::cmp::PartialEq<Q>` is `PartialEq`.
+ */
+//@ pure
+function lastSegment(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === lastSegment(text)
+    const angle = text.indexOf("<");
+    const generic = angle >= 0 ? text.slice(0, angle) : text;
+    const cut = trimmed(generic);
+    const last = trimmed(cut.slice(segmentStartFrom(cut, 0, 0), cut.length));
+    return last.slice(0, 2) === "r#" ? last.slice(2, last.length) : last;
+}
+/** The last segments of the comma-separated entries of `text` from `i`, the current one starting at `start`, the empty ones left out. */
+//@ pure
+function entryNamesFrom(text, i, start) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === entryNamesFrom(text, i, start)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length) {
+        const lastName = lastSegment(text.slice(start, text.length));
+        return lastName === "" ? [] : [lastName];
+    }
+    if (text.slice(i, i + 1) !== ",")
+        return entryNamesFrom(text, i + 1, start);
+    const name = lastSegment(text.slice(start, i));
+    const rest = entryNamesFrom(text, i + 1, i + 1);
+    return name === "" ? rest : [name].concat(rest);
+}
+/**
+ * The names the TRUSTED comment of an item the build alone applies `payload` to must mention: for a `derive`, each trait
+ * it derives (`derive(Deserialize)` is `Deserialize`), and otherwise the last segment of the attribute's `path`.
+ */
+//@ pure
+function buildOnlyNames(payload, path) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === buildOnlyNames(payload, path)
+    const paren = payload.indexOf("(");
+    if (path === "derive" && paren >= 0 && paren < payload.length - 1 && payload.slice(payload.length - 1, payload.length) === ")") {
+        const derived = entryNamesFrom(payload.slice(paren + 1, payload.length - 1), 0, 0);
+        if (derived.length > 0)
+            return derived;
+    }
+    return [path === "" ? "?" : lastSegment(path)];
+}
+/** Where the last segment of `text` starts, as segmentStartFrom reads it from its start, in a loop. */
+function segmentStart(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === segmentStartFrom(text, 0, 0)
+    let i = 0;
+    let start = 0;
+    while (i < text.length) {
+        //@ invariant segmentStartFrom(text, i, start) === segmentStartFrom(text, 0, 0)
+        //@ decreases text.length - i
+        if (text.slice(i, i + 2) === "::") {
+            start = i + 2;
+            i = i + 2;
+        }
+        else {
+            i = i + 1;
+        }
+    }
+    return start;
+}
+/** The last segment of a trait or type written in source, as lastSegment reads it, in loops. */
+function lastSegmentOf(text) {
+    // Note: the reading that runs.
+    //@ ensures \result === lastSegment(text)
+    const angle = text.indexOf("<");
+    const generic = angle >= 0 ? text.slice(0, angle) : text;
+    const cut = trimText(generic);
+    const from = segmentStart(cut);
+    const last = trimText(cut.slice(from, cut.length));
+    return last.slice(0, 2) === "r#" ? last.slice(2, last.length) : last;
+}
+/** The last segments of the comma-separated entries of `text`, the empty ones left out, as entryNamesFrom reads them, in a loop. */
+function entryNames(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === entryNamesFrom(text, 0, 0)
+    const names = [];
+    let start = 0;
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant names.concat(entryNamesFrom(text, i, start)) === entryNamesFrom(text, 0, 0)
+        //@ decreases text.length - i
+        if (text.slice(i, i + 1) === ",") {
+            const name = lastSegmentOf(text.slice(start, i));
+            if (name !== "")
+                names.push(name);
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    const lastName = lastSegmentOf(text.slice(start, text.length));
+    if (lastName !== "")
+        names.push(lastName);
+    return names;
+}
+/** The names the TRUSTED comment of a build-only attribute must mention, as buildOnlyNames reads them, in loops. */
+function namesOf(payload, path) {
+    // Note: the reading that runs.
+    //@ ensures \result === buildOnlyNames(payload, path)
+    const paren = payload.indexOf("(");
+    if (path === "derive" && paren >= 0 && paren < payload.length - 1 && payload.slice(payload.length - 1, payload.length) === ")") {
+        const derived = entryNames(payload.slice(paren + 1, payload.length - 1));
+        if (derived.length > 0)
+            return derived;
+    }
+    if (path === "")
+        return ["?"];
+    const last = lastSegmentOf(path);
+    return [last];
+}
+/**
+ * Why the attribute `payload`, which the build alone applies to what follows it, can't be taken on trust, or "" when it
+ * can: "several" when it names more than one attribute or none, "builtin" when it is one of rustc's own, and
+ * "statement" when it isn't on an item, so it could change a statement or an expression.
+ */
+function buildOnlyRefusal(payload, path, onItem) {
+    // A build-only attribute that is rustc's own, names several attributes or none, or isn't on an item is refused
+    //@ ensures \result === "" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && !isBuiltinAttribute(path) && onItem)
+    // Note: which refusal it is.
+    //@ ensures \result === "several" <==> (exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) || payload === "" || path === "")
+    //@ ensures \result === "builtin" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && isBuiltinAttribute(path))
+    //@ ensures \result === "statement" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && !isBuiltinAttribute(path) && !onItem)
+    if (hasTopLevelComma(payload) || payload === "" || path === "")
+        return "several";
+    if (isBuiltinAttribute(path))
+        return "builtin";
+    if (!onItem)
+        return "statement";
+    return "";
+}
+/** Whether `name` stands in `text` as a whole word, as `(?<![A-Za-z0-9_])<name>(?![A-Za-z0-9_])` finds it. */
+function mentions(text, name) {
+    //@ type i nat
+    //@ ensures \result <==> exists(j: nat, j <= text.length && wordAt(text, j, name))
+    let found = false;
+    let i = 0;
+    while (i <= text.length && !found) {
+        //@ invariant i <= text.length + 1
+        //@ invariant found <==> exists(j: nat, j < i && wordAt(text, j, name))
+        //@ decreases text.length + 1 - i
+        if (wordAt(text, i, name))
+            found = true;
+        i = i + 1;
+    }
+    return found;
+}
+/** Whether `comment` mentions each of `names` as a whole word. */
+function mentionsAll(comment, names) {
+    //@ type k nat
+    //@ ensures \result <==> forall(j: nat, j < names.length ==> exists(i: nat, i <= comment.length && wordAt(comment, i, names[j])))
+    let all = true;
+    let k = 0;
+    while (k < names.length && all) {
+        //@ invariant k <= names.length
+        //@ invariant all <==> forall(j: nat, j < k ==> exists(i: nat, i <= comment.length && wordAt(comment, i, names[j])))
+        //@ decreases names.length - k
+        if (!mentions(comment, names[k]))
+            all = false;
+        k = k + 1;
+    }
+    return all;
+}
+/**
+ * Whether an attribute the build alone applies is taken on trust: it isn't refused (`refusal` is ""), and one of the
+ * TRUSTED `comments` on its item mentions each of the `names` it must.
+ */
+function takenOnTrust(refusal, comments, names) {
+    //@ type k nat
+    // A build-only attribute is taken on trust only when it isn't refused and one TRUSTED comment on its item names it
+    //@ ensures \result <==> (refusal === "" && exists(c: nat, c < comments.length && forall(j: nat, j < names.length ==> exists(i: nat, i <= comments[c].length && wordAt(comments[c], i, names[j])))))
+    if (refusal !== "")
+        return false;
+    let any = false;
+    let k = 0;
+    while (k < comments.length && !any) {
+        //@ invariant k <= comments.length
+        //@ invariant any <==> exists(c: nat, c < k && forall(j: nat, j < names.length ==> exists(i: nat, i <= comments[c].length && wordAt(comments[c], i, names[j]))))
+        //@ decreases comments.length - k
+        if (mentionsAll(comments[k], names))
+            any = true;
+        k = k + 1;
+    }
+    return any;
+}
+// pdd_spot: rustc reads a raw identifier by its plain name.
+//@ ensures \result === "cfg(a)"
+function spotRawIdentifierPlain() {
+    return plainAttribute("r#cfg(a)");
+}
+// pdd_spot: an r# after a word character is no raw identifier's.
+//@ ensures \result === "br#x"
+function spotRawAfterWordKept() {
+    return plainAttribute("br#x");
+}
+// pdd_spot: a linking attribute written raw is the linking attribute itself.
+//@ ensures \result === "applied"
+function spotRawUsedApplied() {
+    const found = linkingOf("r#used");
+    return found.how;
+}
+// pdd_spot: a linking attribute inside unsafe(…) is the linking attribute itself.
+//@ ensures \result === "applied"
+function spotUnsafeUsedApplied() {
+    const found = linkingOf("unsafe(used)");
+    return found.how;
+}
+// pdd_spot: a linking attribute through cfg_attr is listed, though the build may not apply it.
+//@ ensures \result === "conditional"
+function spotCfgAttrUsedConditional() {
+    const found = linkingOf("cfg_attr(a,used)");
+    return found.how;
+}
+// pdd_spot: an attribute a macro's variable stands for can't be read, so it is listed.
+//@ ensures \result === "unread"
+function spotMacroVariableUnread() {
+    const found = linkingOf("$a");
+    return found.how;
+}
+// pdd_spot: a longer name that holds a linking attribute's is none.
+//@ ensures \result === "none"
+function spotUnusedNone() {
+    const found = linkingOf("unused");
+    return found.how;
+}
+// pdd_spot: the build-only head is read with spaces between its tokens, and the payload trimmed.
+//@ ensures \result === "x"
+function spotBuildOnlyPayload() {
+    const found = readBuildOnly("cfg_attr( not(verus_keep_ghost) , x )");
+    return found.payload;
+}
+// pdd_spot: a path written by its prelude path is the attribute itself.
+//@ ensures \result === "test"
+function spotPreludePath() {
+    return attributePathOf("::std::prelude::v1::test");
+}
+// pdd_spot: rustc's own path attribute is refused as built in.
+//@ ensures \result === "builtin"
+function spotPathRefused() {
+    return buildOnlyRefusal("path = x", "path", true);
+}
+// pdd_spot: an attribute that names two attributes is refused.
+//@ ensures \result === "several"
+function spotTwoAttributesRefused() {
+    return buildOnlyRefusal("a, b", "a", true);
+}
+// pdd_spot: a comma inside brackets names one attribute only, and a framework's macro on an item may be trusted.
+//@ ensures \result === ""
+function spotBracketedCommaKept() {
+    return buildOnlyRefusal("x(a, b)", "x", true);
+}
+// pdd_spot: a derive names each trait it derives by its last segment, generics left out.
+//@ ensures \result.length === 2 && \result[0] === "B" && \result[1] === "C"
+function spotDeriveNames() {
+    return namesOf("derive(a::B, C<T>)", "derive");
+}
+// pdd_spot: a TRUSTED comment that names the attribute takes it on trust.
+//@ ensures \result === true
+function spotNamedTaken() {
+    return takenOnTrust("", ["// TRUSTED: x"], ["x"]);
+}
+// pdd_spot: a TRUSTED comment that doesn't name the attribute takes nothing on trust.
+//@ ensures \result === false
+function spotUnnamedNotTaken() {
+    return takenOnTrust("", ["// TRUSTED: r"], ["path"]);
+}
+// pdd_spot: a refused attribute is never taken on trust, whatever its comment says.
+//@ ensures \result === false
+function spotRefusedNotTaken() {
+    return takenOnTrust("builtin", ["// TRUSTED: path"], ["path"]);
+}
+// pdd_spot: comments that each name some of the attribute's names, none of them all, take nothing on trust.
+//@ ensures \result === false
+function spotSplitNamesNotTaken() {
+    return takenOnTrust("", ["// TRUSTED: B", "// TRUSTED: C"], ["B", "C"]);
+}
+// pdd_spot: each of rustc's own attributes that can drop an item, give a module another file, or change what it links as is built in.
+//@ ensures \result === true
+function spotEveryBuiltin() {
+    return isBuiltinAttribute("cfg") &&
+        isBuiltinAttribute("cfg_attr") &&
+        isBuiltinAttribute("path") &&
+        isBuiltinAttribute("test") &&
+        isBuiltinAttribute("bench") &&
+        isBuiltinAttribute("ignore") &&
+        isBuiltinAttribute("should_panic") &&
+        isBuiltinAttribute("automatically_derived") &&
+        isBuiltinAttribute("macro_export") &&
+        isBuiltinAttribute("proc_macro") &&
+        isBuiltinAttribute("proc_macro_derive") &&
+        isBuiltinAttribute("proc_macro_attribute") &&
+        isBuiltinAttribute("export_name") &&
+        isBuiltinAttribute("link_section") &&
+        isBuiltinAttribute("no_mangle") &&
+        isBuiltinAttribute("used") &&
+        isBuiltinAttribute("link") &&
+        isBuiltinAttribute("link_name") &&
+        isBuiltinAttribute("link_ordinal") &&
+        isBuiltinAttribute("repr") &&
+        isBuiltinAttribute("target_feature") &&
+        isBuiltinAttribute("global_allocator") &&
+        isBuiltinAttribute("panic_handler") &&
+        isBuiltinAttribute("instruction_set") &&
+        isBuiltinAttribute("naked") &&
+        isBuiltinAttribute("unsafe");
+}
+// pdd_spot: each linking attribute's name, standing alone, reads as that linking attribute.
+//@ ensures \result === true
+function spotEveryLinkingName() {
+    return linkingNameAt("no_mangle", 0) === "no_mangle" &&
+        linkingNameAt("export_name", 0) === "export_name" &&
+        linkingNameAt("link_section", 0) === "link_section" &&
+        linkingNameAt("global_allocator", 0) === "global_allocator" &&
+        linkingNameAt("panic_handler", 0) === "panic_handler" &&
+        linkingNameAt("used", 0) === "used";
+}
+// pdd_spot: the character classes' edges: a to z, A to Z and _ start an identifier, 0 to 9 are digits and word characters but start none, and JavaScript's whitespace, U+1680 to U+FEFF included, is space.
+//@ ensures \result === true
+function spotCharacterClasses() {
+    return isIdentStart("a") && isIdentStart("z") && isIdentStart("A") && isIdentStart("Z") && isIdentStart("_") &&
+        !isIdentStart("0") && !isIdentStart("9") && !isIdentStart("$") && !isIdentStart("{") &&
+        isWordChar("0") && isWordChar("9") && isWordChar("z") && !isWordChar("$") && !isWordChar(":") &&
+        isDigit("0") && isDigit("9") && !isDigit("a") && !isDigit("/") &&
+        isSpaceChar(" ") && isSpaceChar("\u1680") && isSpaceChar("\u2000") && isSpaceChar("\u200a") && isSpaceChar("\u2028") &&
+        isSpaceChar("\u3000") && isSpaceChar("\ufeff") && !isSpaceChar("\u200b") && !isSpaceChar("a");
+}
+// pdd_spot: a raw identifier after a bracket is read by its plain name too.
+//@ ensures \result === "x(cfg)"
+function spotRawAfterBracket() {
+    return plainAttribute("x(r#cfg)");
+}
+return { isWordChar, isIdentStart, isSpaceChar, rawPrefixAt, keptAt, plainPrefix, plainAttribute, wordAt, linkingNameAt, firstLinkingName, pathFrom, readsAsPath, appliedFrom, isAppliedAttribute, linkingOf, cfgAttrHeadFrom, trailingEnd, leadingEnd, trimmed, buildOnlyOf, pathReadFrom, isDigit, preludeFrom, attributePath, cfgAttrHeadEnd, trailingEndOf, leadingEndOf, trimText, readBuildOnly, readPath, preludeEnd, attributePathOf, isBuiltinAttribute, depthAfter, hasTopLevelComma, segmentStartFrom, lastSegment, entryNamesFrom, buildOnlyNames, segmentStart, lastSegmentOf, entryNames, namesOf, buildOnlyRefusal, mentions, mentionsAll, takenOnTrust, spotRawIdentifierPlain, spotRawAfterWordKept, spotRawUsedApplied, spotUnsafeUsedApplied, spotCfgAttrUsedConditional, spotMacroVariableUnread, spotUnusedNone, spotBuildOnlyPayload, spotPreludePath, spotPathRefused, spotTwoAttributesRefused, spotBracketedCommaKept, spotDeriveNames, spotNamedTaken, spotUnnamedNotTaken, spotRefusedNotTaken, spotSplitNamesNotTaken, spotEveryBuiltin, spotEveryLinkingName, spotCharacterClasses, spotRawAfterBracket };
+})();
 
 // justify.ts
+const module_backends_verus_justify = (() => {
+const { existsSync, realpathSync } = node_fs;
+const { readFile } = node_fs_promises;
+const { basename, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { attributePathOf, buildOnlyRefusal, firstLinkingName, lastSegmentOf, linkingOf, mentions, namesOf, plainAttribute, readBuildOnly, takenOnTrust } = module_backends_verus_attribute_rules;
+const { closingBracket, lineOf, verusBlocks } = module_backends_verus_rust_text_rules;
+const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { friendlyName } = module_backends_verus_vir;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Whether every assumption a crate's proofs rest on carries its reason where it is written: a `// TRUSTED: <why>` comment
  * in the comments and attributes directly above it, the way Rust's `// SAFETY:` comment sits above an `unsafe` block.
@@ -8622,13 +17395,6 @@ function lineStarts(code) {
         return low + 1;
     };
 }
-/**
- * The last path segment of a trait or type written in source, generics left out and a raw identifier read as its name:
- * `core::cmp::PartialEq<Q>` is `PartialEq`, and `r#Drop` is `Drop`.
- */
-const lastSegment = (path) => path.replace(/<[^]*$/, "").trim().split("::").at(-1).trim().replace(/^r#/, "");
-/** An attribute's masked text with each raw identifier read as rustc reads it, by its plain name: `r#cfg` is `cfg`. */
-const plainAttribute = (inner) => inner.replace(/(?<![A-Za-z0-9_])r#(?=[A-Za-z_])/g, "");
 /** Whether the attribute at `start` of masked `code` is an inner one, `#![…]`, spaces allowed between `#` and `!` as rustc allows them. */
 function isInnerAttribute(code, start) {
     const inner = /#\s*!/y;
@@ -8715,7 +17481,7 @@ function traitImpls(source) {
             continue;
         const line = lines(match.index);
         const external = regions.some(region => region.start <= match.index && match.index < region.end);
-        const written = lastSegment(split[1].replace(/^\s*!/, ""));
+        const written = lastSegmentOf(split[1].replace(/^\s*!/, ""));
         const where = /\bwhere\b/.exec(split[2]);
         found.push({ at: match.index, line, trait: aliases.get(written) ?? written, self: (where === null ? split[2] : split[2].slice(0, where.index)).trim(), outside: !inVerus(source, match.index) || external });
     }
@@ -8733,16 +17499,6 @@ function pastAttributes(code, at) {
     }
 }
 /**
- * rustc's own attributes that can drop the item or a statement (`cfg`, `test`), give a module another file (`path`), or
- * change what the item links as or how it is laid out: one the build alone applied would make what ships differ from
- * what Verus checked in a way no framework's macro needs, so none is taken on trust as a build-only attribute.
- */
-const builtinAttributes = new Set([
-    "cfg", "cfg_attr", "path", "test", "bench", "ignore", "should_panic", "automatically_derived", "macro_export", "proc_macro",
-    "proc_macro_derive", "proc_macro_attribute", "export_name", "link_section", "no_mangle", "used", "link", "link_name", "link_ordinal",
-    "repr", "target_feature", "global_allocator", "panic_handler", "instruction_set", "naked", "unsafe",
-]);
-/**
  * Each `#[cfg_attr(not(verus_keep_ghost), <attribute>)]` of `source` inside `verus!`: an attribute the build applies and
  * Verus never sees, such as a UI framework's `component` macro, which rewrites the item in the shipped build only. One
  * on an item (a function, a type, a module, a static or a const), naming one attribute that isn't rustc's own, may be
@@ -8756,39 +17512,27 @@ function buildOnlyAttributes(source) {
     for (const attribute of attributes(source.code)) {
         if (isInnerAttribute(source.code, attribute.start) || !inVerus(source, attribute.start))
             continue;
-        const listed = /^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,([^]*)\)\s*$/.exec(plainAttribute(attribute.inner));
-        if (!listed)
+        const listed = readBuildOnly(plainAttribute(attribute.inner));
+        if (!listed.listed)
             continue;
-        const payload = listed[1].trim();
-        let depth = 0;
-        let comma = false;
-        for (const char of payload) {
-            if ("([{".includes(char))
-                depth++;
-            else if (")]}".includes(char))
-                depth--;
-            else if (char === "," && depth === 0)
-                comma = true;
-        }
-        // A built-in attribute or derive written by its prelude path, `::core::prelude::v1::test`, is the same one.
-        const path = /^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)/.exec(payload)?.[1]?.replace(/\s+/g, "").replace(/^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::/, "");
+        const payload = listed.payload;
+        const path = attributePathOf(payload);
         const start = pastAttributes(source.code, attribute.end);
         const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*(?:fn|struct|enum|union|trait|type|mod|static|const)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
-        const refused = comma || !payload || path === undefined ? "it names more than one attribute, or none"
-            : !path.includes("::") && builtinAttributes.has(path) ? `#[${path}] is rustc's own attribute, not a framework's macro`
-                : item === null ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
+        const refusal = buildOnlyRefusal(payload, path, item !== null);
+        const refused = refusal === "several" ? "it names more than one attribute, or none"
+            : refusal === "builtin" ? `#[${path}] is rustc's own attribute, not a framework's macro`
+                : refusal === "statement" ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
                     : undefined;
-        const derived = path === "derive" ? /\(([^]*)\)$/.exec(payload)?.[1]?.split(",").map(lastSegment).filter(Boolean) : undefined;
-        const names = derived?.length ? derived : [path === undefined ? "?" : lastSegment(path)];
+        const names = namesOf(payload, path);
         found.push({ start: attribute.start, end: attribute.end, attribute: payload.replace(/\s+/g, " "), names, item: item?.[1] ?? "?", line: lineOf(source.code, item ? start + item[0].length - item[1].length : attribute.end), ...refused === undefined ? {} : { refused } });
     }
     return found;
 }
-const mentions = (text, name) => new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`).test(text);
 /** The build-only attributes of `sources` that aren't refused and whose item carries a TRUSTED comment naming the attribute: the ones the account takes on trust, and the expansions may differ by. */
 function listedBuildOnlyAttributes(sources) {
     return sources.flatMap(source => buildOnlyAttributes(source)
-        .filter(found => found.refused === undefined && trustedBetween(source, blockTop(source, found.line), found.line).some(comment => found.names.every(name => mentions(comment.text, name))))
+        .filter(found => found.refused === undefined && takenOnTrust("", trustedBetween(source, blockTop(source, found.line), found.line).map(comment => comment.text), found.names))
         .map(found => ({ source, ...found })));
 }
 /**
@@ -8819,21 +17563,24 @@ function listedBuildOnlyModules(sources) {
     }
     return names;
 }
-const linkingName = /(?<![A-Za-z0-9_])(no_mangle|export_name|link_section|global_allocator|panic_handler|used)(?![A-Za-z0-9_])/;
 /**
- * What an attribute's masked `inner` text links, read as rustc reads its names: the linking attribute's name, and `how`:
- * `applied` when the attribute is that one itself (`#[no_mangle]`, `#[unsafe(no_mangle)]`), which rustc applies wherever
- * it stands; `conditional` when the name stands elsewhere in it, as in `#[cfg_attr(<cfg>, no_mangle)]`; and `unread` for
- * an attribute whose name this can't read, such as a macro's `#[$attr]`, which may be any attribute, so it counts too.
+ * Whether the attribute at `start` of `source`, with text `inner`, is Verus's trigger for a quantifier, as in
+ * `forall|i: int, j: int| #![trigger es[i], es[j]] …`: an inner attribute inside `verus!`, whose text starts with the word
+ * `trigger`, right after the `|` that ends a quantifier's binders or right after another of the quantifier's triggers, as
+ * Verus chains them (`#![trigger a[i]] #![trigger b[j]]`), comments and spaces between. Verus reads its terms as the
+ * quantifier's own expressions, so it links and installs nothing. The same text anywhere else is no attribute rustc
+ * reads, and stays unread.
  */
-function linkingOf(inner) {
-    const plain = plainAttribute(inner);
-    if (plain.includes("$") || !/^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)/.test(plain))
-        return { name: plain.replace(/\s+/g, " ").trim(), how: "unread" };
-    const name = linkingName.exec(plain)?.[1];
-    if (name === undefined)
-        return undefined;
-    return { name, how: new RegExp(`^\\s*(?:unsafe\\s*\\(\\s*)?${name}(?![A-Za-z0-9_])`).test(plain) ? "applied" : "conditional" };
+function quantifierTrigger(source, start, inner) {
+    if (!isInnerAttribute(source.code, start) || !inVerus(source, start) || !/^\s*trigger(?![A-Za-z0-9_])/.test(plainAttribute(inner)))
+        return false;
+    let before = start - 1;
+    while (before >= 0 && /\s/.test(source.code[before]))
+        before--;
+    if (before >= 0 && source.code[before] === "|")
+        return true;
+    const previous = before >= 0 && source.code[before] === "]" ? attributes(source.code).find(attribute => attribute.end === before + 1) : undefined;
+    return previous !== undefined && quantifierTrigger(source, previous.start, previous.inner);
 }
 /**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
@@ -8841,12 +17588,17 @@ function linkingOf(inner) {
  * code does at link or run time, so it is trust. An attribute counts wherever such a name stands in it as a whole word,
  * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, applied through `cfg_attr`, or written
  * inside its item (`#![no_mangle]` in a function's body) counts too, and so does one whose name can't be read (see
- * linkingOf). `line` is the line of its item.
+ * linkingOf). Verus's trigger for a quantifier (quantifierTrigger) is none. `line` is the line of its item.
  */
 function linkingAttributes(source) {
     return attributes(source.code).flatMap(attribute => {
+        if (quantifierTrigger(source, attribute.start, attribute.inner))
+            return [];
         const found = linkingOf(attribute.inner);
-        return found === undefined ? [] : [{ ...found, line: itemLine(source, lineOf(source.code, attribute.start)) }];
+        if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread")
+            return [];
+        const name = found.how === "unread" ? plainAttribute(attribute.inner).replace(/\s+/g, " ").trim() : found.name;
+        return [{ name, how: found.how, line: itemLine(source, lineOf(source.code, attribute.start)) }];
     });
 }
 /** The inline modules of masked Rust `code`, `mod <name> { … }`, each with where it starts, at its `pub` when it has one, and its braces. */
@@ -8934,8 +17686,8 @@ function linkingPlaces(text) {
     const macros = macroBodies(code);
     return attributes(code).flatMap(attribute => {
         const plain = plainAttribute(attribute.inner);
-        const name = linkingName.exec(plain)?.[1];
-        if (name === undefined)
+        const name = firstLinkingName(plain);
+        if (name === "")
             return [];
         let itemAt;
         let item;
@@ -9025,7 +17777,7 @@ function unmatchedLinking(expanded, sources, roots) {
                 continue;
             const key = `${place.spelled} on ${[...file.modules, ...place.modules, place.item].join("::")}`;
             if (file.guarded || place.guarded)
-                guardedSites.set(key, `${source.path}:${line}`);
+                guardedSites.set(key, `${printedPath(source.path)}:${line}`);
             else
                 listed.set(key, (listed.get(key) ?? 0) + 1);
         }
@@ -9115,13 +17867,19 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
     const byPath = new Map(sources.map(source => [source.path, source]));
     const sites = [];
     const lines = [];
+    /** The indexes in `lines` of the lines that count as missing or stray. */
+    const refused = [];
+    const refuse = (line) => {
+        refused.push(lines.length);
+        lines.push(line);
+    };
     let missing = 0;
     const claimedByAssumptions = new Set();
     const add = (site) => {
         if (!sites.some(other => other.source === site.source && other.line === site.line && other.label === site.label && other.item === site.item))
             sites.push({ ...site, top: blockTop(site.source, site.line) });
     };
-    const where = (source, line) => `${relative(crate, source.path).split(sep).join("/")}:${line}`;
+    const where = (source, line) => `${printedPath(relative(crate, source.path).split(sep).join("/"))}:${line}`;
     for (const item of items) {
         if (item.ignored)
             continue;
@@ -9131,7 +17889,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         if (item.id === "drop") {
             if (!resolved?.drops.has(item.path)) {
                 missing++;
-                lines.push(`MISSING    drop ${friendlyName(item.path)}  (rustc finds a Drop impl for it that Verus ignores, and which impl the build compiles for it is unknown, so it can't be placed)`);
+                refuse(`MISSING    drop ${friendlyName(item.path)}  (rustc finds a Drop impl for it that Verus ignores, and which impl the build compiles for it is unknown, so it can't be placed)`);
             }
             continue;
         }
@@ -9142,12 +17900,12 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
             if (source !== undefined)
                 for (const comment of trustedBetween(source, blockTop(source, item.line), item.line))
                     claimedByAssumptions.add(comment);
-            lines.push(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${item.file}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
+            refuse(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${printedPath(item.file)}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
             continue;
         }
         if (source === undefined) {
             missing++;
-            lines.push(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
+            refuse(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
             continue;
         }
         add({ label: `${item.id} ${friendlyName(item.path)}`, source, line: item.line, item: item.path });
@@ -9156,7 +17914,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         for (const attribute of attributes(source.code)) {
             if (/(?<![A-Za-z0-9_])automatically_derived(?![A-Za-z0-9_])/.test(plainAttribute(attribute.inner))) {
                 missing++;
-                lines.push(`HAND-WRITTEN #[automatically_derived]  ${where(source, lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
+                refuse(`HAND-WRITTEN #[automatically_derived]  ${where(source, lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
             }
             if (!/\bexternal_trait_specification\b/.test(attribute.inner))
                 continue;
@@ -9172,7 +17930,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         for (const found of buildOnlyAttributes(source)) {
             if (found.refused !== undefined) {
                 missing++;
-                lines.push(`REFUSED    #[cfg_attr(not(verus_keep_ghost), ${found.attribute})]  ${where(source, found.line)}  (${found.refused}: only a framework's macro on an item is taken on trust)`);
+                refuse(`REFUSED    #[cfg_attr(not(verus_keep_ghost), ${found.attribute})]  ${where(source, found.line)}  (${found.refused}: only a framework's macro on an item is taken on trust)`);
             }
             else
                 add({ label: `the build applies #[${found.attribute}] to ${found.item}, which Verus doesn't see`, source, line: found.line, item: `build-only ${found.attribute} on ${found.item} ${found.line}`, names: found.names });
@@ -9182,16 +17940,16 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         add({ label: site.label, source: site.source, line: site.line, item: site.item, tags: site.tags });
     for (const line of resolved?.missing ?? []) {
         missing++;
-        lines.push(line);
+        refuse(line);
     }
     for (const script of buildScripts) {
         const source = byPath.get(script);
         if (source === undefined) {
             missing++;
-            lines.push(`MISSING    build script ${relative(crate, script).split(sep).join("/")}  (it can't be read, so its TRUSTED comment can't be checked)`);
+            refuse(`MISSING    build script ${printedPath(relative(crate, script).split(sep).join("/"))}  (it can't be read, so its TRUSTED comment can't be checked)`);
         }
         else
-            add({ label: `build script ${relative(crate, script).split(sep).join("/")}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
+            add({ label: `build script ${printedPath(relative(crate, script).split(sep).join("/"))}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
     }
     let elsewhere = 0;
     const mine = (site) => site.always === true || files === undefined || files.has(site.source.path) || [...files].some(file => file.endsWith(sep) && site.source.path.startsWith(file));
@@ -9232,7 +17990,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
                     : site.names !== undefined && all.length ? `the TRUSTED comment above it doesn't name ${site.names.join(" and ")}, what it takes on trust`
                         : all.length ? "the TRUSTED comment above it is another trusted item's, and each needs its own"
                             : "no \"// TRUSTED: <why>\" in the comments directly above it";
-            lines.push(`MISSING    ${site.label}  ${where(site.source, site.line)}  (${why})`);
+            refuse(`MISSING    ${site.label}  ${where(site.source, site.line)}  (${why})`);
         }
     }
     let stray = 0;
@@ -9247,13 +18005,820 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
                 continue;
             }
             stray++;
-            lines.push(`STRAY      ${where(source, comment.line)}  "${comment.text.trim()}" sits on nothing the verifier takes on trust`);
+            refuse(`STRAY      ${where(source, comment.line)}  "${comment.text.trim()}" sits on nothing the verifier takes on trust`);
         }
     }
-    return { lines, missing, stray, elsewhere };
+    return { lines, missing, stray, elsewhere, refused };
 }
+return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAttributes, listedBuildOnlyAttributes, buildOnlyModules, listedBuildOnlyModules, linkingAttributes, unmatchedLinking, realPathAsStored, resolveFile, justify };
+})();
+
+// expand-rules.ts
+const module_backends_verus_expand_rules = (() => {
+/**
+ * The rules the Verus trust account compares a crate's two expansions by, and reads masked Rust by: which of the
+ * verifier's items the build compiles too, which of the build's items the verifier lacks, which `use` glob-imports or
+ * renames a module only the build compiles, the paths a `use` tree names, and where each item of masked code starts.
+ * They are apart from the I/O around them so that they are proved with LemmaScript. The proofs read strings as Unicode
+ * characters and Node reads them as UTF-16 code units. The rules compare a string only with ASCII text, at ASCII
+ * characters, or with JavaScript's whitespace, all of which is one code unit, and they compare keys only whole. So on a
+ * well-formed string the two readings give the same booleans, counts and returned text. An index counts characters in
+ * the proofs and code units in Node, so after an astral character it differs: `itemHeads("\u{1F600};fn f")` is
+ * `[2]` in Lean and `[3]` in Node, at the same `fn`. The tests check lone surrogates in Node.
+ */
+// The character classes are attribute-rules.ts's, written again here: lsc reads an imported function as an opaque
+// one, whose answers no proof here could compute. The domain test checks that each copy answers as attribute-rules.ts's
+// does on every UTF-16 code unit.
+/** Whether `c` is an ASCII letter, digit or `_`, a character of an identifier's ASCII spelling. */
+//@ pure
+function isNameChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isNameChar(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_";
+}
+/** Whether `c` is an ASCII letter or `_`, a character an identifier's ASCII spelling may start with. */
+//@ pure
+function isNameStart(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isNameStart(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
+}
+/** Whether `c` is a character JavaScript's `\s` matches. */
+//@ pure
+function isSpaceUnit(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isSpaceUnit(c)
+    return c === " " || c === "\t" || c === "\n" || c === "\v" || c === "\f" || c === "\r" || c === "\u00a0" || c === "\u1680" ||
+        (c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** How many of the first `n` of `keys` are `key`. */
+//@ pure
+function countIn(keys, key, n) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === countIn(keys, key, n)
+    //@ type n nat
+    //@ requires n <= keys.length
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    return countIn(keys, key, n - 1) + (keys[n - 1] === key ? 1 : 0);
+}
+/**
+ * Which of the verifier's items (`verifier`, their keys in order) the build compiles too: each is matched by one of the
+ * build's items with its key (`plain`) while one is left, in order.
+ */
+function matchedInOrder(plain, verifier) {
+    //@ type k nat
+    //@ type i nat
+    // A verifier item counts as the build's only while the build has more of its key than the verifier's items before it
+    //@ ensures \result.length === verifier.length
+    //@ ensures forall(i: nat, i < verifier.length ==> (\result[i] <==> countIn(verifier, verifier[i], i) < countIn(plain, verifier[i], plain.length)))
+    const left = new Map();
+    let k = 0;
+    while (k < plain.length) {
+        //@ invariant k <= plain.length
+        //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === countIn(plain, key, k))
+        //@ decreases plain.length - k
+        const key = plain[k];
+        left.set(key, (left.get(key) ?? 0) + 1);
+        k = k + 1;
+    }
+    const matched = [];
+    let i = 0;
+    while (i < verifier.length) {
+        //@ invariant i <= verifier.length
+        //@ invariant matched.length === i
+        //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, i)))
+        //@ invariant forall(j: nat, j < i ==> (matched[j] <==> countIn(verifier, verifier[j], j) < countIn(plain, verifier[j], plain.length)))
+        //@ decreases verifier.length - i
+        const key = verifier[i];
+        const count = left.get(key) ?? 0;
+        if (count > 0) {
+            left.set(key, count - 1);
+            matched.push(true);
+        }
+        else
+            matched.push(false);
+        i = i + 1;
+    }
+    return matched;
+}
+/**
+ * How many times each of the build's items (`plain`, their keys in order) is compiled out under the verifier: at the
+ * first item of each key, how many more items of that key the build has than the verifier (`verifier`), and at every
+ * other item none.
+ */
+function compiledOutCounts(plain, verifier) {
+    //@ type k nat
+    //@ type i nat
+    // Each key the build compiles is reported compiled out as many times as the build has more items of it than the verifier
+    //@ ensures \result.length === plain.length
+    //@ ensures forall(i: nat, i < plain.length ==> \result[i] === (countIn(plain, plain[i], i) === 0 ? Math.max(0, countIn(plain, plain[i], plain.length) - countIn(verifier, plain[i], verifier.length)) : 0))
+    const left = new Map();
+    let k = 0;
+    while (k < plain.length) {
+        //@ invariant k <= plain.length
+        //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === countIn(plain, key, k))
+        //@ decreases plain.length - k
+        const key = plain[k];
+        left.set(key, (left.get(key) ?? 0) + 1);
+        k = k + 1;
+    }
+    let i = 0;
+    while (i < verifier.length) {
+        //@ invariant i <= verifier.length
+        //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, i)))
+        //@ decreases verifier.length - i
+        const key = verifier[i];
+        const count = left.get(key) ?? 0;
+        if (count > 0)
+            left.set(key, count - 1);
+        i = i + 1;
+    }
+    const counts = [];
+    const reported = new Set();
+    k = 0;
+    while (k < plain.length) {
+        //@ invariant k <= plain.length
+        //@ invariant counts.length === k
+        //@ invariant forall(key: string, reported.has(key) <==> countIn(plain, key, k) > 0)
+        //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, verifier.length)))
+        //@ invariant forall(j: nat, j < k ==> counts[j] === (countIn(plain, plain[j], j) === 0 ? Math.max(0, countIn(plain, plain[j], plain.length) - countIn(verifier, plain[j], verifier.length)) : 0))
+        //@ decreases plain.length - k
+        const key = plain[k];
+        if (reported.has(key))
+            counts.push(0);
+        else {
+            reported.add(key);
+            counts.push(left.get(key) ?? 0);
+        }
+        k = k + 1;
+    }
+    return counts;
+}
+/** Where the run of identifier characters (`A`–`Z`, `a`–`z`, `0`–`9`, `_`) that starts at `i` of `text` ends. */
+//@ pure
+function wordRunEnd(text, i) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === wordRunEnd(text, i)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length || !isNameChar(text.slice(i, i + 1)))
+        return i;
+    return wordRunEnd(text, i + 1);
+}
+/** Where the run of identifier characters that starts at `i` of `text` ends, as wordRunEnd reads it, in a loop. */
+function wordRunEndOf(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ type at nat
+    //@ type answer nat
+    // Note: the reading that runs.
+    //@ ensures \result === wordRunEnd(text, i)
+    let at = i;
+    let done = false;
+    let answer = i;
+    while (at < text.length && !done) {
+        //@ invariant !done ==> wordRunEnd(text, at) === wordRunEnd(text, i)
+        //@ invariant done ==> answer === wordRunEnd(text, i)
+        //@ decreases text.length - at
+        if (isNameChar(text.slice(at, at + 1)))
+            at = at + 1;
+        else {
+            answer = at;
+            done = true;
+            at = text.length;
+        }
+    }
+    if (!done)
+        answer = at;
+    return answer;
+}
+/**
+ * Whether the module `name` is glob-imported (`name::*`) or renamed (`name as x`, where `x` isn't a path) at `j` of
+ * `use`, a `use` item's text, as `(?<![A-Za-z0-9_])name::\*|(?<![A-Za-z0-9_])name as (?![A-Za-z0-9_]*::)` finds it.
+ */
+//@ pure
+function globOrRenameAt(use, j, name) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === globOrRenameAt(use, j, name)
+    //@ type j nat
+    const nameEnd = j + name.length;
+    const after = wordRunEnd(use, nameEnd + 4);
+    const named = use.slice(j, nameEnd) === name && !(j > 0 && isNameChar(use.slice(j - 1, j)));
+    return named && (use.slice(nameEnd, nameEnd + 3) === "::*" || (use.slice(nameEnd, nameEnd + 4) === " as " && use.slice(after, after + 2) !== "::"));
+}
+/** Whether `use`, a `use` item's text, glob-imports or renames `name` anywhere, as globOrRenameAt reads it. */
+function globsOrRenames(use, name) {
+    //@ type j nat
+    // A use globs or renames a name exactly when, after no word character, the name is followed by ::* or by ' as ' and no path
+    //@ ensures \result <==> exists(j: nat, j < use.length && globOrRenameAt(use, j, name))
+    let found = false;
+    let j = 0;
+    while (j < use.length && !found) {
+        //@ invariant j <= use.length
+        //@ invariant found <==> exists(k: nat, k < j && globOrRenameAt(use, k, name))
+        //@ decreases use.length - j
+        const nameEnd = j + name.length;
+        if (use.slice(j, nameEnd) === name && !(j > 0 && isNameChar(use.slice(j - 1, j)))) {
+            if (use.slice(nameEnd, nameEnd + 3) === "::*")
+                found = true;
+            else if (use.slice(nameEnd, nameEnd + 4) === " as ") {
+                // The identifier after `as` is read only where the name and ` as ` stand, so each is read once.
+                const after = wordRunEndOf(use, nameEnd + 4);
+                if (use.slice(after, after + 2) !== "::")
+                    found = true;
+            }
+        }
+        j = j + 1;
+    }
+    return found;
+}
+/** `text` without one `::` at its end. */
+//@ pure
+function withoutTrailingColons(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === withoutTrailingColons(text)
+    if (text.length >= 2 && text.slice(text.length - 2, text.length) === "::")
+        return text.slice(0, text.length - 2);
+    return text;
+}
+/**
+ * How many paths the use tree `tree` names from `i` on, `depth` braces deep, with `segment` the name read so far: one
+ * for each name that ends at a `,`, at a `}` or at the tree's end, where a `}` with no brace open ends the tree.
+ */
+//@ pure
+function leavesFrom(tree, i, depth, segment) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === leavesFrom(tree, i, depth, segment)
+    //@ type i nat
+    //@ type depth nat
+    //@ type \result nat
+    //@ decreases tree.length - i
+    const named = segment === "" ? 0 : 1;
+    if (i >= tree.length)
+        return named;
+    const c = tree.slice(i, i + 1);
+    if (c === "{")
+        return leavesFrom(tree, i + 1, depth + 1, "");
+    if (c === ",")
+        return named + leavesFrom(tree, i + 1, depth, "");
+    if (c === "}")
+        return depth === 0 ? named : named + leavesFrom(tree, i + 1, depth - 1, "");
+    return leavesFrom(tree, i + 1, depth, segment + c);
+}
+/**
+ * The paths the use tree `tree` names from `i` on, as useTreePaths reads it: `prefixes` holds the path each open brace
+ * starts its names with, the last one innermost, and `segment` the name read so far.
+ */
+//@ pure
+function pathsFrom(tree, i, prefixes, segment) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === pathsFrom(tree, i, prefixes, segment)
+    //@ type i nat
+    //@ requires prefixes.length >= 1
+    //@ decreases tree.length - i
+    const top = prefixes[prefixes.length - 1];
+    if (i >= tree.length)
+        return segment === "" ? [] : [top + segment];
+    const c = tree.slice(i, i + 1);
+    if (c === "{") {
+        const base = withoutTrailingColons(top + segment);
+        return pathsFrom(tree, i + 1, prefixes.concat([base === "" ? "" : base + "::"]), "");
+    }
+    if (c === "," || c === "}") {
+        const named = segment === "" ? [] : [segment === "self" ? withoutTrailingColons(top) : top + segment];
+        if (c === ",")
+            return named.concat(pathsFrom(tree, i + 1, prefixes, ""));
+        if (prefixes.length === 1)
+            return named;
+        return named.concat(pathsFrom(tree, i + 1, prefixes.slice(0, prefixes.length - 1), ""));
+    }
+    return pathsFrom(tree, i + 1, prefixes, segment + c);
+}
+/** Whether `text` holds a brace or a comma, so that it is more than one path. */
+//@ pure
+function holdsBraceOrComma(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === holdsBraceOrComma(text)
+    return text.indexOf("{") >= 0 || text.indexOf("}") >= 0 || text.indexOf(",") >= 0;
+}
+/**
+ * The paths a use tree, its spaces removed, names: `a::{b,c::d}` is `a::b` and `a::c::d`, and `a::{self,b}` is `a` and
+ * `a::b`. A `}` with no brace open ends the tree.
+ */
+function useTreePaths(tree) {
+    //@ type i nat
+    // A use tree yields one path for each name it ends at a comma, a closing brace or its end
+    //@ ensures \result.length === leavesFrom(tree, 0, 0, "")
+    // Note: each path is one path, never a tree.
+    //@ ensures forall(p: nat, p < \result.length ==> !holdsBraceOrComma(\result[p]))
+    // Note: the reading that runs.
+    //@ ensures \result === pathsFrom(tree, 0, [""], "")
+    const paths = [];
+    const prefixes = [""];
+    let segment = "";
+    let stopped = false;
+    let i = 0;
+    while (i < tree.length && !stopped) {
+        //@ invariant prefixes.length >= 1
+        //@ invariant !stopped ==> paths.concat(pathsFrom(tree, i, prefixes, segment)) === pathsFrom(tree, 0, [""], "")
+        //@ invariant stopped ==> paths === pathsFrom(tree, 0, [""], "")
+        //@ decreases tree.length - i
+        const c = tree.slice(i, i + 1);
+        const top = prefixes[prefixes.length - 1];
+        if (c === "{") {
+            const base = withoutTrailingColons(top + segment);
+            prefixes.push(base === "" ? "" : base + "::");
+            segment = "";
+        }
+        else if (c === "," || c === "}") {
+            if (segment !== "")
+                paths.push(segment === "self" ? withoutTrailingColons(top) : top + segment);
+            segment = "";
+            if (c === "}") {
+                if (prefixes.length === 1)
+                    stopped = true;
+                else
+                    prefixes.pop();
+            }
+        }
+        else
+            segment = segment + c;
+        i = i + 1;
+    }
+    if (!stopped && segment !== "")
+        paths.push(prefixes[prefixes.length - 1] + segment);
+    return paths;
+}
+/** The last character of `code` before `at` that isn't a space, or "" when there is none. */
+//@ pure
+function lastNonSpaceBefore(code, at) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === lastNonSpaceBefore(code, at)
+    //@ type at nat
+    //@ decreases at
+    if (at === 0)
+        return "";
+    const c = code.slice(at - 1, at);
+    if (isSpaceUnit(c))
+        return lastNonSpaceBefore(code, at - 1);
+    return c;
+}
+/** Whether `at` of masked Rust `code` is an item's place: the code's start, or after a `;`, a brace or an attribute's `]`. */
+//@ pure
+function itemPlace(code, at) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === itemPlace(code, at)
+    //@ type at nat
+    const last = lastNonSpaceBefore(code, at);
+    return last === "" || last === ";" || last === "{" || last === "}" || last === "]";
+}
+/** Whether `at` of `code` is an item's place, as itemPlace reads it, looking back over the spaces before it in a loop. */
+function itemPlaceOf(code, at) {
+    //@ type at nat
+    //@ type back nat
+    // Note: the reading that runs.
+    //@ ensures \result === itemPlace(code, at)
+    let back = at;
+    let last = "";
+    while (back > 0) {
+        //@ invariant last === "" ==> lastNonSpaceBefore(code, back) === lastNonSpaceBefore(code, at)
+        //@ invariant last !== "" ==> last === lastNonSpaceBefore(code, at)
+        //@ invariant last !== "" ==> back === 0
+        //@ decreases back
+        const c = code.slice(back - 1, back);
+        if (isSpaceUnit(c))
+            back = back - 1;
+        else {
+            last = c;
+            back = 0;
+        }
+    }
+    return last === "" || last === ";" || last === "{" || last === "}" || last === "]";
+}
+/** Whether `word` is the keyword of an item: `fn`, `struct`, `enum`, `union`, `trait`, `impl`, `mod`, `static`, `type` or `const`. */
+//@ pure
+function isItemKeyword(word) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isItemKeyword(word)
+    return word === "fn" || word === "struct" || word === "enum" || word === "union" || word === "trait" || word === "impl" ||
+        word === "mod" || word === "static" || word === "type" || word === "const";
+}
+/** Whether `word` may qualify an item before its keyword: `const`, `async`, `unsafe`, `default`, `extern` or `auto`. */
+//@ pure
+function isItemQualifier(word) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isItemQualifier(word)
+    return word === "const" || word === "async" || word === "unsafe" || word === "default" || word === "extern" || word === "auto";
+}
+/** Where the spaces at `at` of `code` end: the first index from `at` that isn't a space, or the code's end. */
+//@ pure
+function spacesFrom(code, at) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === spacesFrom(code, at)
+    //@ type at nat
+    //@ decreases code.length - at
+    if (at < code.length && isSpaceUnit(code.slice(at, at + 1)))
+        return spacesFrom(code, at + 1);
+    return at;
+}
+/** Where the spaces at `at` of `code` end, as spacesFrom reads it, in a loop. */
+function spacesEnd(code, at) {
+    //@ type \result nat
+    //@ type at nat
+    //@ type stop nat
+    //@ type answer nat
+    // Note: the reading that runs.
+    //@ ensures \result === spacesFrom(code, at)
+    let stop = at;
+    let done = false;
+    let answer = at;
+    while (stop < code.length && !done) {
+        //@ invariant !done ==> spacesFrom(code, stop) === spacesFrom(code, at)
+        //@ invariant done ==> answer === spacesFrom(code, at)
+        //@ decreases code.length - stop
+        if (isSpaceUnit(code.slice(stop, stop + 1)))
+            stop = stop + 1;
+        else {
+            answer = stop;
+            done = true;
+            stop = code.length;
+        }
+    }
+    if (!done)
+        answer = stop;
+    return answer;
+}
+/** Where the first `)` of `code` from `at` is, or the code's end when there is none. */
+//@ pure
+function closeParenAt(code, at) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === closeParenAt(code, at)
+    //@ type at nat
+    //@ decreases code.length - at
+    if (at >= code.length)
+        return code.length;
+    if (code.slice(at, at + 1) === ")")
+        return at;
+    return closeParenAt(code, at + 1);
+}
+/** Where the first `)` of `code` from `at` is, or the code's end when there is none, as closeParenAt reads it, in a loop. */
+function closeParenFrom(code, at) {
+    //@ type \result nat
+    //@ type at nat
+    //@ type stop nat
+    // Note: the reading that runs.
+    //@ ensures \result === closeParenAt(code, at)
+    let stop = at;
+    while (stop < code.length && code.slice(stop, stop + 1) !== ")") {
+        //@ invariant at <= stop
+        //@ invariant closeParenAt(code, stop) === closeParenAt(code, at)
+        //@ decreases code.length - stop
+        stop = stop + 1;
+    }
+    return stop < code.length ? stop : code.length;
+}
+/**
+ * Where the qualifiers of an item's head that continue at `read` of `code` end: past each qualifier and the spaces after
+ * it, but a `const` that no qualifier or item keyword follows is the item's keyword.
+ */
+//@ pure
+function qualifiedFrom(code, read) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === qualifiedFrom(code, read)
+    //@ type read nat
+    //@ decreases code.length - read
+    const current = code.slice(read, wordRunEnd(code, read));
+    if (read >= code.length)
+        return read;
+    if (!isItemQualifier(current))
+        return read;
+    const after = spacesFrom(code, wordRunEnd(code, read));
+    if (after <= read)
+        return read;
+    const following = code.slice(after, wordRunEnd(code, after));
+    if (current === "const" && !isItemQualifier(following) && !isItemKeyword(following))
+        return read;
+    return qualifiedFrom(code, after);
+}
+/** Where the qualifiers of an item's head that continue at `read` end, as qualifiedFrom reads it, in a loop. */
+function qualifiedEnd(code, read) {
+    //@ type \result nat
+    //@ type read nat
+    //@ type at nat
+    //@ type answer nat
+    // Note: the reading that runs.
+    //@ ensures \result === qualifiedFrom(code, read)
+    let at = read;
+    let done = false;
+    let answer = read;
+    while (at < code.length && !done) {
+        //@ invariant !done ==> qualifiedFrom(code, at) === qualifiedFrom(code, read)
+        //@ invariant done ==> answer === qualifiedFrom(code, read)
+        //@ decreases code.length - at
+        const current = code.slice(at, wordRunEndOf(code, at));
+        const after = spacesEnd(code, wordRunEndOf(code, at));
+        const following = code.slice(after, wordRunEndOf(code, after));
+        if (!isItemQualifier(current) || after <= at || (current === "const" && !isItemQualifier(following) && !isItemKeyword(following))) {
+            answer = at;
+            done = true;
+            at = code.length;
+        }
+        else
+            at = after;
+    }
+    if (!done)
+        answer = at;
+    return answer;
+}
+/** Where the read of an item's head that starts at `start` of `code` stops: past `pub` or `pub(…)`, and the qualifiers. */
+//@ pure
+function headRead(code, start) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === headRead(code, start)
+    //@ type start nat
+    if (code.slice(start, wordRunEnd(code, start)) !== "pub")
+        return qualifiedFrom(code, start);
+    const read = spacesFrom(code, start + 3);
+    if (code.slice(read, read + 1) !== "(")
+        return qualifiedFrom(code, read);
+    const close = closeParenAt(code, read);
+    return qualifiedFrom(code, close >= code.length ? code.length : spacesFrom(code, close + 1));
+}
+/** Where the read of an item's head that starts at `start` stops, as headRead reads it, with loops. */
+function headReadOf(code, start) {
+    //@ type \result nat
+    //@ type start nat
+    // Note: the reading that runs.
+    //@ ensures \result === headRead(code, start)
+    if (code.slice(start, wordRunEndOf(code, start)) !== "pub")
+        return qualifiedEnd(code, start);
+    const read = spacesEnd(code, start + 3);
+    if (code.slice(read, read + 1) !== "(")
+        return qualifiedEnd(code, read);
+    const close = closeParenFrom(code, read);
+    return qualifiedEnd(code, close >= code.length ? code.length : spacesEnd(code, close + 1));
+}
+/** Where a macro's path that continues at `after` of `code` ends: past each `::` and the identifier after it. */
+//@ pure
+function macroPathEnd(code, after) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === macroPathEnd(code, after)
+    //@ type after nat
+    //@ decreases code.length - after
+    if (after >= code.length)
+        return after;
+    if (code.slice(after, after + 2) !== "::" || !isNameStart(code.slice(after + 2, after + 3)))
+        return after;
+    const next = wordRunEnd(code, after + 2);
+    if (next <= after)
+        return after;
+    return macroPathEnd(code, next);
+}
+/** Where a macro's path that continues at `after` ends, as macroPathEnd reads it, in a loop. */
+function macroPathEndOf(code, after) {
+    //@ type \result nat
+    //@ type after nat
+    //@ type at nat
+    //@ type answer nat
+    // Note: the reading that runs.
+    //@ ensures \result === macroPathEnd(code, after)
+    let at = after;
+    let done = false;
+    let answer = after;
+    while (at < code.length && !done) {
+        //@ invariant !done ==> macroPathEnd(code, at) === macroPathEnd(code, after)
+        //@ invariant done ==> answer === macroPathEnd(code, after)
+        //@ decreases code.length - at
+        const pathed = code.slice(at, at + 2) === "::" && isNameStart(code.slice(at + 2, at + 3));
+        const next = wordRunEndOf(code, at + 2);
+        if (!pathed || next <= at) {
+            answer = at;
+            done = true;
+            at = code.length;
+        }
+        else
+            at = next;
+    }
+    if (!done)
+        answer = at;
+    return answer;
+}
+/**
+ * Whether an item's head starts at `start` of masked Rust `code`: once past its visibility and qualifiers, an item's
+ * keyword, or, when there are none, a macro call's path and `!` (but `verus!`'s).
+ */
+//@ pure
+function headAt(code, start) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === headAt(code, start)
+    //@ type start nat
+    const token = code.slice(start, wordRunEnd(code, start));
+    const read = headRead(code, start);
+    const current = code.slice(read, wordRunEnd(code, read));
+    if (isItemKeyword(current))
+        return true;
+    if (current !== token || current === "" || current === "verus")
+        return false;
+    const bang = spacesFrom(code, macroPathEnd(code, read + current.length));
+    return code.slice(bang, bang + 1) === "!";
+}
+/** Whether an item's head starts at `start`, as headAt reads it, with loops, given where its read stops (`read`). */
+function headAtOf(code, start, read) {
+    //@ type start nat
+    //@ type read nat
+    //@ requires read === headRead(code, start)
+    // Note: the reading that runs.
+    //@ ensures \result === headAt(code, start)
+    const token = code.slice(start, wordRunEndOf(code, start));
+    const current = code.slice(read, wordRunEndOf(code, read));
+    if (isItemKeyword(current))
+        return true;
+    if (current !== token || current === "" || current === "verus")
+        return false;
+    const bang = spacesEnd(code, macroPathEndOf(code, read + current.length));
+    return code.slice(bang, bang + 1) === "!";
+}
+/** The later of two offsets. */
+//@ pure
+function later(a, b) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === later(a, b)
+    //@ type a nat
+    //@ type b nat
+    //@ type \result nat
+    return a > b ? a : b;
+}
+/** The heads of masked Rust `code` from `at` on, as itemHeads reads them: see itemHeads. */
+//@ pure
+function headsFrom(code, at) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === headsFrom(code, at)
+    //@ type at nat
+    //@ decreases code.length - at
+    if (at >= code.length)
+        return [];
+    const c = code.slice(at, at + 1);
+    if (isSpaceUnit(c) || !isNameStart(c))
+        return headsFrom(code, at + 1);
+    const tokenEnd = wordRunEnd(code, at);
+    if (tokenEnd <= at)
+        return headsFrom(code, at + 1);
+    if (!itemPlace(code, at))
+        return headsFrom(code, tokenEnd);
+    const next = later(wordRunEnd(code, headRead(code, at)), wordRunEnd(code, at));
+    if (next <= at)
+        return headsFrom(code, at + 1);
+    if (headAt(code, at))
+        return [at].concat(headsFrom(code, next));
+    return headsFrom(code, next);
+}
+/**
+ * Where each item of masked Rust `code` starts that sits at an item's place (the start, or after a `;`, a brace or an
+ * attribute's `]`): a `fn`, `struct`, `enum`, `union`, `trait`, `impl`, `mod`, `static`, `type` or `const`, after its
+ * visibility and qualifiers, and a macro call (but `verus!`'s), read in one pass token by token, so the time it takes
+ * grows with the code's length alone. Literals and comments are spaces in masked code, so `extern "C"` reads as
+ * `extern`.
+ */
+function itemHeads(code) {
+    //@ type at nat
+    // Every head it reports starts an identifier at an item's place, each after the one before it
+    //@ ensures forall(p: nat, p < \result.length ==> \result[p] < code.length && isNameStart(code.slice(\result[p], \result[p] + 1)) && itemPlace(code, \result[p]))
+    //@ ensures forall(p: nat, p + 1 < \result.length ==> \result[p] < \result[p + 1])
+    // Note: the reading that runs.
+    //@ ensures \result === headsFrom(code, 0)
+    const heads = [];
+    let at = 0;
+    while (at < code.length) {
+        //@ invariant heads.concat(headsFrom(code, at)) === headsFrom(code, 0)
+        //@ decreases code.length - at
+        const c = code.slice(at, at + 1);
+        if (isSpaceUnit(c) || !isNameStart(c))
+            at = at + 1;
+        else {
+            const tokenEnd = wordRunEndOf(code, at);
+            if (tokenEnd <= at)
+                at = at + 1;
+            else if (!itemPlaceOf(code, at))
+                at = tokenEnd;
+            else {
+                const read = headReadOf(code, at);
+                const next = later(wordRunEndOf(code, read), tokenEnd);
+                if (next <= at)
+                    at = at + 1;
+                else {
+                    if (headAtOf(code, at, read))
+                        heads.push(at);
+                    at = next;
+                }
+            }
+        }
+    }
+    return heads;
+}
+// pdd_spot: the verifier's second item of a key the build has once isn't the build's, nor is a key the build lacks.
+//@ ensures \result.length === 5
+//@ ensures \result[0]
+//@ ensures !\result[1]
+//@ ensures \result[2]
+//@ ensures !\result[3]
+//@ ensures \result[4]
+function spotMatchedInOrder() {
+    return matchedInOrder(["a", "b", "d"], ["a", "a", "b", "c", "d"]);
+}
+// pdd_spot: a key the build has twice and the verifier once is compiled out once, at its first item, and keys only the build has as often as it has them.
+//@ ensures \result.length === 5
+//@ ensures \result[0] === 1
+//@ ensures \result[1] === 0
+//@ ensures \result[2] === 2
+//@ ensures \result[3] === 0
+//@ ensures \result[4] === 1
+function spotCompiledOutCounts() {
+    return compiledOutCounts(["a", "a", "b", "b", "c"], ["a"]);
+}
+// pdd_spot: a key the verifier has more of than the build is compiled out no times.
+//@ ensures \result.length === 2
+//@ ensures \result[0] === 0
+//@ ensures \result[1] === 1
+function spotVerifierSurplusZero() {
+    return compiledOutCounts(["a", "b"], ["a", "a"]);
+}
+// pdd_spot: a use that glob-imports a build-only module is refused.
+//@ ensures \result === true
+function spotGlobImported() {
+    return globsOrRenames("use crate::routes::*;", "routes");
+}
+// pdd_spot: a use that renames a build-only module is refused.
+//@ ensures \result === true
+function spotRenamed() {
+    return globsOrRenames("use crate::routes as r;", "routes");
+}
+// pdd_spot: a module whose name only ends with the build-only module's is no glob of it.
+//@ ensures \result === false
+function spotLongerNameKept() {
+    return globsOrRenames("use crate::myroutes::*;", "routes");
+}
+// pdd_spot: `as` followed by a path isn't a rename the account reads.
+//@ ensures \result === false
+function spotRenamedPathKept() {
+    return globsOrRenames("use crate::routes as r::x;", "routes");
+}
+// pdd_spot: a nested use tree names each path in full, `self` as the path it is in.
+//@ ensures \result.length === 3
+//@ ensures \result[0] === "a::b"
+//@ ensures \result[1] === "a::c::d"
+//@ ensures \result[2] === "a::c"
+function spotUseTreePaths() {
+    return useTreePaths("a::{b,c::{d,self}}");
+}
+// pdd_spot: a `}` with no brace open ends the use tree.
+//@ ensures \result.length === 1
+//@ ensures \result[0] === "a"
+function spotUseTreeEnds() {
+    return useTreePaths("a}b");
+}
+// pdd_spot: an item's head is found past its visibility and qualifiers, and verus!'s call is no item.
+//@ ensures \result.length === 2
+//@ ensures \result[0] === 0
+//@ ensures \result[1] === 27
+function spotItemHeads() {
+    return itemHeads("pub(crate) unsafe fn f(){} x!(); verus!{}");
+}
+// pdd_spot: a macro called by a qualified path is an item's head.
+//@ ensures \result.length === 1
+//@ ensures \result[0] === 2
+function spotQualifiedMacroHead() {
+    return itemHeads("; a::b!{}");
+}
+// pdd_spot: a const no qualifier or keyword follows is the item's own keyword.
+//@ ensures \result.length === 1
+//@ ensures \result[0] === 2
+function spotConstItem() {
+    return itemHeads("; const X: u8 = 1;");
+}
+// pdd_spot: a keyword after a word is at no item's place.
+//@ ensures \result.length === 0
+function spotNotAtPlace() {
+    return itemHeads("x fn f");
+}
+return { isNameChar, isNameStart, isSpaceUnit, countIn, matchedInOrder, compiledOutCounts, wordRunEnd, wordRunEndOf, globOrRenameAt, globsOrRenames, withoutTrailingColons, leavesFrom, pathsFrom, holdsBraceOrComma, useTreePaths, lastNonSpaceBefore, itemPlace, itemPlaceOf, isItemKeyword, isItemQualifier, spacesFrom, spacesEnd, closeParenAt, closeParenFrom, qualifiedFrom, qualifiedEnd, headRead, headReadOf, macroPathEnd, macroPathEndOf, headAt, headAtOf, later, headsFrom, itemHeads, spotMatchedInOrder, spotCompiledOutCounts, spotVerifierSurplusZero, spotGlobImported, spotRenamed, spotLongerNameKept, spotRenamedPathKept, spotUseTreePaths, spotUseTreeEnds, spotItemHeads, spotQualifiedMacroHead, spotConstItem, spotNotAtPlace };
+})();
 
 // expand.ts
+const module_backends_verus_expand = (() => {
+const { readFile } = node_fs_promises;
+const { mentions } = module_backends_verus_attribute_rules;
+const { compiledOutCounts, globsOrRenames, itemHeads, matchedInOrder, useTreePaths } = module_backends_verus_expand_rules;
+const { closingBracket } = module_backends_verus_rust_text_rules;
+const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { rustName } = module_backends_verus_vir;
 /**
  * Whether the verifier compiles what the build compiles. The crate is expanded twice with rustc's own
  * `-Zunpretty=expanded`: once as a plain build (`cargo rustc`), and once by Verus itself (`cargo verus verify -- -Zunpretty=expanded`),
@@ -9493,39 +19058,11 @@ function erasedLeftover(key) {
 }
 /** An item's key without the `#[allow(…)]` lint attributes it starts with, which change nothing it compiles to. */
 const withoutLints = (key) => key.replace(/^(?:#\[allow\([^()\]]*\)\] ?)+/, "");
-/** Whether a use tree renames anything with `as`. */
-const renames = (tree) => /(?:^|[^A-Za-z0-9_])as(?:$|[^A-Za-z0-9_])/.test(tree.replace(/::|[{},]/g, " "));
-/** The paths a use tree, spaces removed, names: `a::{b,c::d}` is `a::b` and `a::c::d`; undefined for a glob or a rename. */
-function useTreePaths(tree) {
-    if (tree.includes("*") || renames(tree))
-        return undefined;
-    const paths = [];
-    const read = (prefix, at) => {
-        let segment = "";
-        for (; at < tree.length; at++) {
-            const char = tree[at];
-            if (char === "{") {
-                const base = `${prefix}${segment}`.replace(/::$/, "");
-                at = read(base ? `${base}::` : "", at + 1);
-                segment = "";
-                continue;
-            }
-            if (char === "," || char === "}") {
-                if (segment)
-                    paths.push(segment === "self" ? prefix.replace(/::$/, "") : `${prefix}${segment}`);
-                segment = "";
-                if (char === "}")
-                    return at;
-                continue;
-            }
-            segment += char;
-        }
-        if (segment)
-            paths.push(`${prefix}${segment}`);
-        return at;
-    };
-    read("", 0);
-    return paths;
+/** Whether a use tree renames anything with `as`, which stands in it as a whole word. */
+const renames = (tree) => mentions(tree, "as");
+/** The paths a use tree, spaces removed, names (see useTreePaths); undefined for a glob or a rename. */
+function readUseTree(tree) {
+    return tree.includes("*") || renames(tree) ? undefined : useTreePaths(tree);
 }
 /**
  * Where an imported path written in the module `module` (`backend::handlers`, as Rust names it) can lead, as a full path:
@@ -9576,7 +19113,7 @@ const ghostUse = (key, module, scope) => {
         return false;
     if (/^crate::verus_specs(?:::|$)/.test(tree))
         return true;
-    const paths = useTreePaths(tree);
+    const paths = readUseTree(tree);
     if (paths === undefined || scope === undefined || module === undefined)
         return false;
     return paths.length > 0 && paths.every(path => {
@@ -9602,7 +19139,7 @@ function useReason(key, module, scope) {
             return scope === undefined ? "; Verus's log couldn't be read, so what `::vstd` binds here wasn't checked: import its prelude for the build too" : "; `::vstd` here isn't the crates.io vstd the installed `cargo verus new` writes, as the line on what `::vstd` binds says, so import its prelude for the build too";
         return "; write it `use ::vstd::prelude::*;`, with its leading `::`, which only a crate answers: a bare `vstd` is any name the module has first";
     }
-    const paths = useTreePaths(tree);
+    const paths = readUseTree(tree);
     if (paths === undefined)
         return "; a verifier-only use has no glob but `::vstd::prelude::*` and the spec module's";
     if (scope === undefined || module === undefined)
@@ -9644,10 +19181,12 @@ function expansionDifferences(plain, verifier, path = "crate", top = true, scope
     if (top && buildOnly !== undefined)
         buildOnly = { ...buildOnly, modules: new Map(buildOnly.modules), uses: allUses(plain) };
     const out = [];
-    const left = new Map();
-    for (const item of plain)
-        if (item.module === undefined && item.heading === undefined)
-            left.set(item.key, (left.get(item.key) ?? 0) + 1);
+    // The items that are neither a module nor an impl or trait are matched by key, in order (see matchedInOrder).
+    const plainItems = plain.filter(item => item.module === undefined && item.heading === undefined);
+    const verifierKeys = verifier.filter(item => item.module === undefined && item.heading === undefined).map(item => item.key);
+    const matched = matchedInOrder(plainItems.map(item => item.key), verifierKeys);
+    const compiledOut = compiledOutCounts(plainItems.map(item => item.key), verifierKeys);
+    let flat = 0;
     const plainModules = new Map(plain.filter(item => item.module !== undefined).map(item => [item.module, item]));
     // Impls and traits are paired by their heads, in order, and compared member by member.
     const plainContainers = plain.filter(item => item.heading !== undefined);
@@ -9674,15 +19213,14 @@ function expansionDifferences(plain, verifier, path = "crate", top = true, scope
                 out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: mod ${item.module}  (the build never compiles it, so what the verifier checks there isn't what ships)`);
             continue;
         }
-        const count = left.get(item.key) ?? 0;
-        if (count > 0)
-            left.set(item.key, count - 1);
-        else if (!item.ghost && !ghostUse(item.key, module, scope) && !erasedLeftover(item.key))
+        if (matched[flat++])
+            continue;
+        if (!item.ghost && !ghostUse(item.key, module, scope) && !erasedLeftover(item.key))
             out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships${/^(?:pub(?:\s*\([^)]*\))?\s+)?use\b/.test(withoutLints(item.key)) ? useReason(item.key, module, scope) : ""})`);
     }
-    for (const [key, count] of left)
-        for (let index = 0; index < count; index++)
-            out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(key)}  (the build ships it and no proof sees it)`);
+    for (const [index, item] of plainItems.entries())
+        for (let copy = 0; copy < compiledOut[index]; copy++)
+            out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(item.key)}  (the build ships it and no proof sees it)`);
     for (const other of plainContainers)
         out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(other.key)}  (the build ships it and no proof sees it)`);
     for (const [name, other] of plainModules) {
@@ -9743,82 +19281,6 @@ function boundNames(item) {
 function macroDefinitions(code) {
     return [...code.matchAll(/\bmacro_rules\s*!\s*[A-Za-z_][A-Za-z0-9_]*\s*[{([]/g)].map(match => ({ start: match.index, end: closingBracket(code, match.index + match[0].length - 1) }));
 }
-const itemKeywords = new Set(["fn", "struct", "enum", "union", "trait", "impl", "mod", "static", "type", "const"]);
-const itemQualifiers = new Set(["const", "async", "unsafe", "default", "extern", "auto"]);
-/**
- * Where each item of masked Rust `code` starts that sits at an item's place (the start, or after a `;`, a brace or an
- * attribute's `]`): a `fn`, `struct`, `enum`, `union`, `trait`, `impl`, `mod`, `static`, `type` or `const`, after its
- * visibility and qualifiers, and a macro call (but `verus!`'s), read in one pass token by token, so the time it takes
- * grows with the code's length alone. Literals and comments are spaces in masked code, so `extern "C"` reads as
- * `extern`.
- */
-function itemHeads(code) {
-    const heads = [];
-    const length = code.length;
-    const word = (at) => {
-        let end = at;
-        while (end < length && /[A-Za-z0-9_]/.test(code[end]))
-            end++;
-        return code.slice(at, end);
-    };
-    const space = (at) => {
-        while (at < length && /\s/.test(code[at]))
-            at++;
-        return at;
-    };
-    let last = "";
-    for (let at = 0; at < length;) {
-        const char = code[at];
-        if (/\s/.test(char)) {
-            at++;
-            continue;
-        }
-        if (!/[A-Za-z_]/.test(char)) {
-            last = char;
-            at++;
-            continue;
-        }
-        const start = at;
-        let token = word(at);
-        let next = at + token.length;
-        if (last === "" || ";{}]".includes(last)) {
-            // The head: `pub`, `pub(…)`, the qualifiers, then the item's keyword or a macro's path and `!`.
-            let read = start;
-            let current = token;
-            if (current === "pub") {
-                read = space(read + 3);
-                if (code[read] === "(") {
-                    const close = code.indexOf(")", read);
-                    read = close < 0 ? length : space(close + 1);
-                }
-                current = word(read);
-            }
-            while (itemQualifiers.has(current)) {
-                const after = space(read + current.length);
-                const following = word(after);
-                if (current === "const" && !itemQualifiers.has(following) && !itemKeywords.has(following))
-                    break;
-                read = after;
-                current = following;
-            }
-            if (itemKeywords.has(current))
-                heads.push(start);
-            else if (current === token && current !== "" && current !== "verus") {
-                // A macro call: a path of identifiers joined by `::`, then `!`.
-                let after = read + current.length;
-                while (code.startsWith("::", after) && /[A-Za-z_]/.test(code[after + 2] ?? ""))
-                    after += 2 + word(after + 2).length;
-                if (code[space(after)] === "!")
-                    heads.push(start);
-            }
-            next = Math.max(next, read + current.length);
-            token = current;
-        }
-        last = code[next - 1] ?? "";
-        at = next;
-    }
-    return heads;
-}
 /**
  * How many functions masked Rust `code` holds directly between offsets `open` (a body's `{`) and `close` (its `}`): an
  * impl's or a trait's own `fn` items, never one in a function's body. One pass over the body.
@@ -9877,7 +19339,7 @@ function placesOf(code, positions) {
     const wanted = [...new Set([...mods.map(mod => mod.at), ...positions])].sort((a, b) => a - b);
     const stack = [];
     let next = 0;
-    for (let at = 0; at <= code.length && next < wanted.length; at++) {
+    const settle = (at) => {
         while (next < wanted.length && wanted[next] === at) {
             let inner;
             for (let index = stack.length - 1; index >= 0 && inner === undefined; index--)
@@ -9885,11 +19347,15 @@ function placesOf(code, positions) {
                     inner = stack[index];
             enclosing.set(wanted[next++], inner);
         }
+    };
+    for (let at = 0; at < code.length && next < wanted.length; at++) {
+        settle(at);
         if (code[at] === "{")
             stack.push(at);
         else if (code[at] === "}")
             stack.pop();
     }
+    settle(code.length);
     const moduleBraces = new Map();
     for (const mod of mods) {
         const around = enclosing.get(mod.at);
@@ -10054,7 +19520,7 @@ function buildOnlyProblems(name, module, siblings, path, uses) {
     if (linking !== undefined)
         out.push(`${where}: ${short(linking)} carries an attribute that links or installs it outside Rust's names  ${why}`);
     for (const use of uses) {
-        if (new RegExp(`(?<![A-Za-z0-9_])${name}::\\*|(?<![A-Za-z0-9_])${name} as (?![A-Za-z0-9_]*::)`).test(use))
+        if (globsOrRenames(use, name))
             out.push(`${where}: ${short(use)} glob-imports or renames it  ${why}`);
     }
     return out;
@@ -10092,8 +19558,11 @@ async function buildScriptProblem(path) {
     const match = lookingForVerus.exec(maskRust(text).code.replace(/\s+/g, " ") + text.replace(/\s+/g, " "));
     return match ? `BUILD SCRIPT ${path} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
 }
+return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, expansionDifferences, macroDefinitions, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, implTrait, buildScriptProblem };
+})();
 
-// readers/verus-run.ts
+// verus-run.ts
+const module_readers_verus_run = (() => {
 /** The records cargo's `--message-format=json` writes that say nothing a refutation reads. */
 const quietReasons = new Set(["compiler-artifact", "build-script-executed", "build-finished"]);
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -10126,7 +19595,9 @@ function documentOf(value) {
     const results = value["verification-results"];
     if (!isCount(results.verified) || !isCount(results.errors) || typeof results["encountered-vir-error"] !== "boolean")
         return undefined;
-    return { functions: Object.keys(value["func-details"]), verified: results.verified, errors: results.errors, virError: results["encountered-vir-error"] };
+    if (typeof results["is-verifying-entire-crate"] !== "boolean" || (results.success !== undefined && typeof results.success !== "boolean"))
+        return undefined;
+    return { functions: Object.keys(value["func-details"]), verified: results.verified, errors: results.errors, virError: results["encountered-vir-error"], entire: results["is-verifying-entire-crate"], success: results.success === true };
 }
 /**
  * The standard output of `cargo verus verify --message-format=json -- --output-json`, read whole. It holds these lines,
@@ -10137,9 +19608,9 @@ function documentOf(value) {
  * - Verus's plain `verification results:: N verified, M errors` line for a crate it wasn't given that flag for, such as
  *   vstd, and blank lines.
  * Every other line, a record of another reason, and a record or document that doesn't hold what it must, is unread,
- * named in the words the caller prints.
+ * named in the words the caller prints. `quiet` is the reasons of the records read as saying nothing.
  */
-function readVerusRun(stdout) {
+function readVerusRun(stdout, quiet = quietReasons) {
     const diagnostics = [];
     const documents = [];
     const unread = [];
@@ -10180,7 +19651,7 @@ function readVerusRun(stdout) {
             unread.push(`"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`);
             continue;
         }
-        if (quietReasons.has(record.reason))
+        if (quiet.has(record.reason))
             continue;
         if (record.reason !== "compiler-message") {
             unread.push(`a cargo record of reason "${record.reason}"`);
@@ -10194,8 +19665,509 @@ function readVerusRun(stdout) {
     }
     return { records: { diagnostics, documents }, unread };
 }
+/**
+ * The standard output of a plain `cargo verus verify -- --output-json` run, whose root package's crates alone are given
+ * `--output-json`, read whole: Verus's JSON document of each crate it was given the flag for, over many lines from a
+ * line `{` to a line `}`, and the plain `verification results:: N verified, M errors` lines of the crates of other
+ * packages. A cargo record of any reason or any other line, which a plain run's standard output never holds, is unread.
+ */
+function readVerusDocuments(stdout) {
+    const read = readVerusRun(stdout, new Set());
+    return { records: read.records.documents, unread: [...read.unread, ...read.records.diagnostics.map(diagnostic => `a cargo compiler-message, which a plain run never prints there: ${diagnostic.message.slice(0, 200)}`)] };
+}
+/**
+ * The atoms the pinned Verus's VIR printer stopped on, from a run's standard error read whole: each is its sise
+ * serializer's panic, Rust's `thread '…' panicked at …/sise-0.8.0/src/serializer.rs:146:9:` line (the pinned sise's
+ * `assert!(crate::check_atom(atom), "invalid atom {:?}", atom)`), and then, on the next line, `invalid atom "<atom>"`,
+ * the atom as Rust's Debug writes a string. Any other line, `invalid atom` without that panic before it among them,
+ * is none.
+ */
+function readPrinterStops(stderr) {
+    const lines = stderr.split(/\r?\n/);
+    return lines.flatMap((line, at) => {
+        if (!/^thread '[^']*'(?: \(\d+\))? panicked at .*[\\/]sise-0\.8\.0[\\/]src[\\/]serializer\.rs:146:9:$/.test(line))
+            return [];
+        const atom = /^invalid atom "((?:[^"\\]|\\.)*)"$/.exec(lines[at + 1] ?? "");
+        return atom === null ? [] : [atom[1]];
+    });
+}
+return { readVerusRun, readVerusDocuments, readPrinterStops };
+})();
+
+// ledger-rules.ts
+const module_trust_ledger_rules = (() => {
+/**
+ * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
+ * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
+ * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
+ * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
+ * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
+ */
+/** Whether `among` holds a fact of `fact`'s kind and key. */
+function hasMatch(fact, among) {
+    //@ type k nat
+    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
+    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
+    let found = false;
+    let k = 0;
+    while (k < among.length) {
+        //@ invariant k <= among.length
+        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
+        //@ decreases among.length - k
+        if (among[k].kind === fact.kind && among[k].key === fact.key)
+            found = true;
+        k = k + 1;
+    }
+    return found;
+}
+/** How many of `facts` have no fact of their kind and key in `among`. */
+function unmatchedCount(facts, among) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+    let count = 0;
+    let i = 0;
+    while (i < facts.length) {
+        //@ invariant i <= facts.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+        //@ decreases facts.length - i
+        if (!hasMatch(facts[i], among))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
+function accountedFor(name, obligations, empty) {
+    //@ type k nat
+    //@ type d nat
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
+    let found = false;
+    let k = 0;
+    while (k < obligations.length) {
+        //@ invariant k <= obligations.length
+        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
+        //@ decreases obligations.length - k
+        if (obligations[k].source === name)
+            found = true;
+        k = k + 1;
+    }
+    let listed = false;
+    let d = 0;
+    while (d < empty.length) {
+        //@ invariant d <= empty.length
+        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
+        //@ decreases empty.length - d
+        if (empty[d] === name)
+            listed = true;
+        d = d + 1;
+    }
+    return found || listed;
+}
+/** How many of `sources` aren't accounted for. */
+function unaccountedCount(sources, obligations, empty) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+    let count = 0;
+    let i = 0;
+    while (i < sources.length) {
+        //@ invariant i <= sources.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+        //@ decreases sources.length - i
+        if (!accountedFor(sources[i], obligations, empty))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/**
+ * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
+ * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
+ * evidence with no obligation.
+ */
+function problemCount(ledger) {
+    // Note: a count, never negative, which the verdict's last line names.
+    //@ ensures \result >= 0
+    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    let missing = 0;
+    if (ledger.sources.length === 0)
+        missing = 1;
+    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
+    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
+    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
+    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
+}
+/** Whether the account is justified: it has no problem at all. */
+function justified(ledger) {
+    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    return problemCount(ledger) === 0;
+}
+return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
+})();
+
+// ledger.ts
+const module_trust_ledger = (() => {
+const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+const { printedPath } = module_workflows_lib_printed_path;
+/**
+ * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
+ * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
+ * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
+ * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
+ * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
+ * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
+ * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
+ * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ */
+/** The last line of an account that holds, which the prove command and CI read. */
+const justifiedLine = "trust account: justified";
+/** The line for an obligation no evidence covers. */
+const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+/**
+ * An entry a reader couldn't read, as an account prints it: without the control sequences and characters a terminal acts
+ * on (an ESC or 8-bit CSI sequence whole, then each C0 or C1 control and DEL), and at most 300 code points, ending in `…`
+ * when cut, so a line a tool printed can neither drive the terminal nor flood the account.
+ */
+function displayed(entry) {
+    // One pass that keeps at most 300 code points and stops at the 301st, so an entry's size never sets what it allocates.
+    const csi = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/y;
+    let shown = "";
+    let kept = 0;
+    for (let at = 0; at < entry.length;) {
+        csi.lastIndex = at;
+        if (csi.test(entry)) {
+            at = csi.lastIndex;
+            continue;
+        }
+        const point = entry.codePointAt(at);
+        const width = point > 0xffff ? 2 : 1;
+        if (point > 0x1f && (point < 0x7f || point > 0x9f)) {
+            if (kept === 300)
+                return `${shown}…`;
+            shown += entry.slice(at, at + width);
+            kept++;
+        }
+        at += width;
+    }
+    return shown;
+}
+/** The line for evidence that covers no obligation. */
+const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
+/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
+class TrustLedger {
+    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
+    /**
+     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
+     * by its obligation source's word that it holds nothing to check.
+     */
+    source(name) {
+        this.#facts.sources.push(name);
+    }
+    /**
+     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
+     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
+     * account wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    obligation(from, kind, key, where) {
+        this.#facts.obligations.push({ kind, key, source: from, where });
+        return this.#unknown(from);
+    }
+    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
+    evidence(kind, key, where) {
+        this.#facts.evidence.push({ kind, key, source: "", where });
+    }
+    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
+    refusal(line) {
+        this.#facts.refusals.push(line);
+        return line;
+    }
+    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
+    unread(line) {
+        this.#facts.unread.push(line);
+        return line;
+    }
+    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
+    incomplete(line) {
+        this.#facts.incomplete.push(line);
+        return line;
+    }
+    /**
+     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
+     * and `subject` before the reader's own words, added to `lines` for the account to print.
+     */
+    records(read, subject, lines) {
+        return this.readWhole(read, subject, lines).records;
+    }
+    /**
+     * What a tool-output reader read, whole but for the entries it couldn't read, for a reader whose result holds more than
+     * its records: each such entry is recorded as unread, its line, `UNREAD` and `subject` before the reader's own words as
+     * an account can show them (`displayed`), added to `lines` for the account to print, and the rest of the result comes
+     * back without them, so no account can count or fold them into another reason, with `complete`, whether there was
+     * none: a caller that must not build on a reading in part stops on it.
+     */
+    readWhole(read, subject, lines) {
+        const { unread, ...rest } = read;
+        for (const entry of unread)
+            lines.push(this.unread(`UNREAD     ${subject}: ${displayed(entry)}`));
+        return { ...rest, complete: unread.length === 0 };
+    }
+    /**
+     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
+     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
+     * wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    nothingToCheck(name) {
+        this.#facts.empty.push(name);
+        return this.#unknown(name);
+    }
+    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
+    #unknown(name) {
+        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+    }
+    /**
+     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
+     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
+     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
+     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
+     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
+     */
+    verdict(against) {
+        const facts = this.#facts;
+        const lines = [];
+        if (facts.sources.length === 0)
+            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
+        for (const name of facts.sources)
+            if (!accountedFor(name, facts.obligations, facts.empty))
+                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
+        for (const fact of facts.obligations)
+            if (!hasMatch(fact, facts.evidence))
+                lines.push(uncoveredLine(fact));
+        for (const fact of facts.evidence)
+            if (!hasMatch(fact, facts.obligations))
+                lines.push(strayLine(fact));
+        const holds = justified(facts);
+        if (against !== undefined)
+            lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
+        else
+            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        return { lines, justified: holds };
+    }
+}
+return { justifiedLine, TrustLedger };
+})();
+
+// protocol-rules.ts
+const module_mcp_protocol_rules = (() => {
+/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
+/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
+function negotiateVersion(versions, requested) {
+    //@ requires versions.length > 0
+    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
+    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
+    if (versions.includes(requested))
+        return requested;
+    return versions[0];
+}
+/**
+ * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
+ * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
+ * the segment; a folder named `..cache` is a folder like any other.
+ */
+function insideFolder(relativePath, isAbsolute) {
+    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
+    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
+    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
+    const start = relativePath.slice(0, 3);
+    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
+}
+return { negotiateVersion, insideFolder };
+})();
+
+// path-rules.ts
+const module_path_rules = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/** The first `n` characters of `text`, each `separator` among them written as `/`. */
+//@ pure
+function slashedPrefix(text, separator, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const char = text.slice(n - 1, n);
+    return slashedPrefix(text, separator, n - 1) + (char === separator ? "/" : char);
+}
+/**
+ * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
+ * absolute, and the separator the system writes between names, `/` or `\` as `path.sep` gives it: `.` for the folder
+ * itself, undefined for a path the folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * The proof reads strings as Unicode characters and Node as UTF-16 code units; they agree on well-formed strings with
+ * either separator.
+ */
+function fromRelative(relativePath, isAbsolute, separator) {
+    //@ type at nat
+    //@ requires separator === "/" || separator === "\\"
+    // A path as a repository shows it is . for the folder itself, nothing for a path the folder rule counts as outside, and otherwise its names with / for the separator
+    //@ ensures relativePath === "" ==> \result === "."
+    //@ ensures relativePath !== "" && !insideFolder(relativePath, isAbsolute) ==> \result === undefined
+    //@ ensures relativePath !== "" && insideFolder(relativePath, isAbsolute) ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
+    if (relativePath === "")
+        return ".";
+    if (!insideFolder(relativePath, isAbsolute))
+        return undefined;
+    let shown = "";
+    let at = 0;
+    while (at < relativePath.length) {
+        //@ invariant at <= relativePath.length
+        //@ invariant shown === slashedPrefix(relativePath, separator, at)
+        //@ decreases relativePath.length - at
+        const char = relativePath.slice(at, at + 1);
+        shown = shown + (char === separator ? "/" : char);
+        at = at + 1;
+    }
+    return shown;
+}
+// pdd_spot: the folder itself shows as ".".
+//@ ensures \result === "."
+function spotFolderItself() {
+    return fromRelative("", false, "/");
+}
+// pdd_spot: a path inside the folder keeps its names, already joined by "/".
+//@ ensures \result === "src/a.ts"
+function spotPosixPath() {
+    return fromRelative("src/a.ts", false, "/");
+}
+// pdd_spot: Windows' separator becomes "/".
+//@ ensures \result === "src/a.ts"
+function spotWindowsSeparator() {
+    return fromRelative("src\\a.ts", false, "\\");
+}
+// pdd_spot: a name that merely starts with two dots, such as ..cache, is inside.
+//@ ensures \result === "..cache/a"
+function spotDotDotNameInside() {
+    return fromRelative("..cache/a", false, "/");
+}
+// pdd_spot: a path whose first segment is .. is outside.
+//@ ensures \result === undefined
+function spotParentOutside() {
+    return fromRelative("../a.ts", false, "/");
+}
+// pdd_spot: .. itself is outside.
+//@ ensures \result === undefined
+function spotParentItselfOutside() {
+    return fromRelative("..", false, "/");
+}
+// pdd_spot: an absolute path, such as one on another drive, is outside.
+//@ ensures \result === undefined
+function spotAbsoluteOutside() {
+    return fromRelative("D:\\a", true, "\\");
+}
+// pdd_spot: on POSIX, a first name that starts with ..\ is outside too, as the folder rule says.
+//@ ensures \result === undefined
+function spotBackslashParentOnPosix() {
+    return fromRelative("..\\a.c", false, "/");
+}
+return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
+})();
+
+// repository-paths.ts
+const module_workflows_lib_repository_paths = (() => {
+const { realpathSync } = node_fs;
+const { isAbsolute, relative, resolve, sep } = node_path;
+const { fromRelative } = module_path_rules;
+const { printedPath } = module_workflows_lib_printed_path;
+/**
+ * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
+ * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
+ * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
+ * imports only Node's own modules, the pure path rules and printed-path.ts, since the committed trust gate carries it.
+ */
+/**
+ * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
+ * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
+ * short names, every spelling of one file gives the same path, which a comparison for trust or containment needs:
+ * Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's is used, and a path
+ * neither resolves throws, as realpathSync does. With `systemOnly`, only the system's own lookup is asked, and its error
+ * is thrown: for a link whose end must be where the file system says it is, never where Node's reading of its parts,
+ * which can settle a `..` before the folder before it is known, would put it.
+ */
+function realPathAsStored(path, systemOnly = false) {
+    try {
+        return realpathSync.native(path);
+    }
+    catch (error) {
+        if (systemOnly)
+            throw error;
+        return realpathSync(path);
+    }
+}
+/**
+ * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
+ * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
+ * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
+ * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
+ * them alike.
+ */
+function repositoryPath(root, path) {
+    let from;
+    try {
+        from = relative(realPathAsStored(root), realPathAsStored(path));
+    }
+    catch {
+        return undefined;
+    }
+    return fromRelative(from, isAbsolute(from), sep);
+}
+/**
+ * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
+ * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * reached through none) names files by this, never by their real path, which would name the link's target instead.
+ */
+function pathFrom(root, path) {
+    const from = relative(resolve(root), resolve(path));
+    return (fromRelative(from, isAbsolute(from), sep) ?? path);
+}
+/**
+ * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
+ * resolve, its path from `root` as written. Either is printed as printedPath gives it.
+ */
+const shownPath = (root, path) => printedPath(repositoryPath(root, path) ?? pathFrom(root, path));
+return { realPathAsStored, repositoryPath, pathFrom, shownPath };
+})();
 
 // account.ts
+const module_backends_verus_account = (() => {
+const { spawn } = node_child_process;
+const { createHash, randomBytes } = node_crypto;
+const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } = node_fs;
+const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
+const { homedir, tmpdir } = node_os;
+const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { shQuote } = module_shell_words;
+const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
+const { pathFrom } = module_workflows_lib_repository_paths;
+const { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } = module_backends_verus_system;
+const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
+const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
+const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
+const { itemHeads } = module_backends_verus_expand_rules;
+const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
+const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
+const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { readPrinterStops, readVerusDocuments, readVerusRun } = module_readers_verus_run;
+const { compareTrust, describeTrustItems, trustItems } = module_backends_verus_trust;
+const { TrustLedger } = module_trust_ledger;
+const { printedPath } = module_workflows_lib_printed_path;
+const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
  * Verus's trust account of a crate compared with the plan's list of trusted pieces, as `pdd-kit tool verus trust` prints
  * it and as `node .github/pdd-kit/trust-gate.mjs verus`, the trust gate a project commits, runs it in CI. Both run this code: the
@@ -10219,6 +20191,8 @@ function readVerusRun(stdout) {
  * so every `P.<extension>` any of them may add, in the crate's folder or anywhere on PATH, is one such file.
  */
 const quickTimeoutMs = 120_000;
+/** How long a command's output is read once it has exited, for a process it started that may still hold its output open. */
+const outputGraceMs = 1_000;
 const builtKinds = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
 const lastChars = (text, length) => text.length > length ? text.slice(-length) : text;
 async function cargoMetadata(crate, run, graph) {
@@ -10228,8 +20202,8 @@ async function cargoMetadata(crate, run, graph) {
         // A cargo that didn't start says nothing on stderr: the reason is the error starting it, and the fix is Rust's install.
         // One that started and was stopped by a signal has no exit code either, and no error starting it.
         if (result.error !== undefined)
-            return { error: `cargo couldn't start in ${crate} (${said}): install Rust with rustup (the pdd-setup skill installs the toolchain Verus pins), then run this again` };
-        return { error: `cargo metadata failed in ${crate}${result.timed_out ? ", timed out" : result.exit_code === null ? ", stopped by a signal" : ""}: ${said || `${result.exit_code === null ? "no exit code" : `exit ${result.exit_code}`}, with nothing on stderr`}` };
+            return { error: `cargo couldn't start in ${printedPath(crate)} (${said}): install Rust with rustup (the pdd-setup skill installs the toolchain Verus pins), then run this again` };
+        return { error: `cargo metadata failed in ${printedPath(crate)}${result.timed_out ? ", timed out" : result.exit_code === null ? ", stopped by a signal" : ""}: ${said || `${result.exit_code === null ? "no exit code" : `exit ${result.exit_code}`}, with nothing on stderr`}` };
     }
     return { metadata: JSON.parse(result.stdout) };
 }
@@ -10329,7 +20303,7 @@ function accountTargetPlace(crate, metadata) {
     if (inside !== undefined)
         return { target: join(inside, "pdd-kit-account", checkout) };
     const first = join(candidates[0], "pdd-kit-account");
-    return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${first}/${checkout} and those beside it, aren't all inside the checkout ${project} below a folder named target where they really are, with links followed (${physicalPath(join(first, checkout)) ?? "a link there leads nowhere"}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
+    return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${printedPath(first)}/${checkout} and those beside it, aren't all inside the checkout ${printedPath(project)} below a folder named target where they really are, with links followed (${printedPath(physicalPath(join(first, checkout)) ?? "a link there leads nowhere")}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
 }
 /**
  * Whether `path` really is build output of the checkout at `root` (a real path): with its links followed, it is inside
@@ -10377,11 +20351,18 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
     const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-vir-"));
     try {
         await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: crate });
-        const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--log", "vir", "--log", "impl-names", "--log-dir", logs];
-        const result = await run(command, { cwd: crate });
+        // Only the crates of the target's package, the root, get `--output-json`: each writes its JSON document on standard
+        // output, whatever a crate of another package prints of its own.
+        const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--output-json", "--log", "vir", "--log", "impl-names", "--log-dir", logs];
+        // In the C locale, as the reader reads what the tools print.
+        const result = await run(command, { cwd: crate, env: { LC_ALL: "C" } });
         const output = `${result.stdout}${result.stderr}`;
-        const outcome = { exit: result.exit_code, output, ...verificationErrors(output) === undefined ? {} : { errors: verificationErrors(output) } };
-        const lines = [`$ ${command.join(" ")}   (in ${crate})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
+        const lines = [`$ ${command.map(printedPath).join(" ")}   (in ${printedPath(crate)})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
+        // Its standard output is read into the ledger only for the account the caller keeps (see settled).
+        // The atoms Verus's VIR printer stopped on (see renamedAccount): only from a run that exited 101, as cargo does when a
+        // panic stops the compiler, with its standard error kept whole.
+        const printerStops = result.exit_code === 101 && result.stderr_truncated !== true ? readPrinterStops(result.stderr) : [];
+        const outcome = { exit: result.exit_code, output, stdout: result.stdout, truncated: result.stdout_truncated === true, subject: `${packageName} ${flags.join(" ")}`, printerStops };
         const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
         if (text === undefined)
             return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
@@ -10390,7 +20371,7 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
             const own = log.functions.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName);
             lines.push(`--- ${own.length} function(s) Verus checked or trusts in ${crateName} (a function marked #[verifier::external], or outside verus!, is not in the log; a verified crate it depends on is audited on its own)`);
             for (const fn of own)
-                lines.push(`${fn.span.file}:${fn.span.line} ${fn.mode} ${friendlyName(fn.path)}`);
+                lines.push(`${printedPath(fn.span.file)}:${fn.span.line} ${fn.mode} ${friendlyName(fn.path)}`);
             const names = await readFile(join(logs, "crate.impl_names"), "utf8").then(names => readImplNames(names, log)).catch((error) => error instanceof VirLogError ? error : undefined);
             if (!(names instanceof Map))
                 lines.push(`Verus's impl names (--log impl-names) can't be read${names === undefined ? "" : `: ${names.message}`}, so no trait impl Verus ignores has a place for its TRUSTED comment`);
@@ -10400,7 +20381,12 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
             const verified = new Set([...own.map(fn => `${fn.path} ${fn.span.file}`), ...log.datatypes.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName).map(entry => `${entry.path} ${entry.span.file}`)]);
             const resolutions = await checkResolutions(text, log, own, crate, project, crateName, packageName, flags, run, target, verusArgs, metadata);
             lines.push(...resolutions.lines);
-            return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, vir: virFacts(log, crateName), problems: resolutions.problems };
+            // The crate's own functions whose bodies Verus checked: no spec function, no assume_specification, no external_body,
+            // and none holding an assumption, each where its declaration starts. One whose start the log doesn't place to the
+            // column can't be told from another on its line, so it is none.
+            const checked = own.filter(fn => fn.mode !== "Spec" && fn.proxy === undefined && fn.attributes.get("is_external_body") !== "true" && !fn.assumptions.length)
+                .flatMap(fn => fn.span.column === undefined ? [] : [{ file: fn.span.file, line: fn.span.line, column: fn.span.column, name: lastRustSegment(friendlyName(fn.path)) }]);
+            return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName), problems: resolutions.problems };
         }
         catch (error) {
             const why = error instanceof VirLogError ? error.message : String(error);
@@ -10435,7 +20421,7 @@ async function checkResolutions(text, log, functions, crate, project, crateName,
         return { lines: [], problems: [] };
     const label = `${packageName} ${flags.join(" ")}`;
     const count = inferred.reduce((sum, fn) => sum + fn.resolutions.length, 0);
-    const problems = inferred.filter(fn => fn.attributes.get("no_cheating_trusted") === "true").map(fn => `TRUSTED RESOLUTION ${label}: ${friendlyName(fn.path)} (${fn.span.file}:${fn.span.line}) is #[verus::trusted], which lets --no-cheating accept its assumes, and holds an assume(has_resolved(…)) at ${fn.resolutions.map(at => `${at.file}:${at.line}`).join(", ")} that reads as Verus's own resolution inference, which a macro can write alike: take #[verus::trusted] off it`);
+    const problems = inferred.filter(fn => fn.attributes.get("no_cheating_trusted") === "true").map(fn => `TRUSTED RESOLUTION ${label}: ${friendlyName(fn.path)} (${printedPath(fn.span.file)}:${fn.span.line}) is #[verus::trusted], which lets --no-cheating accept its assumes, and holds an assume(has_resolved(…)) at ${fn.resolutions.map(at => `${printedPath(at.file)}:${at.line}`).join(", ")} that reads as Verus's own resolution inference, which a macro can write alike: take #[verus::trusted] off it`);
     const shown = functions.filter(fn => fn.attributes.get("no_cheating_trusted") !== "true").reduce((sum, fn) => sum + fn.assumptions.length, 0);
     const lines = [];
     const noCheating = async (where, shownAs) => {
@@ -10448,14 +20434,14 @@ async function checkResolutions(text, log, functions, crate, project, crateName,
             const written = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
             const reported = output.split("`assume`/`admit` not allowed with `--no-cheating`").length - 1;
             const cut = cutShort(result);
-            lines.push(`$ ${command.join(" ")}   (${shownAs}): ${cut !== undefined ? cut : written === undefined ? `stopped before checking every function (exit ${result.exit_code ?? "none"})` : `${reported} assume or admit written in the crate, beside the ${count} assume(has_resolved(…)) the log reads as Verus's own resolution inference`}`);
+            lines.push(`$ ${command.map(printedPath).join(" ")}   (${shownAs}): ${cut !== undefined ? cut : written === undefined ? `stopped before checking every function (exit ${result.exit_code ?? "none"})` : `${reported} assume or admit written in the crate, beside the ${count} assume(has_resolved(…)) the log reads as Verus's own resolution inference`}`);
             return { output, reported, log: written, cut };
         }
         finally {
             await rm(logs, { recursive: true, force: true });
         }
     };
-    let pass = await noCheating(crate, `in ${crate}`);
+    let pass = await noCheating(crate, `in ${printedPath(crate)}`);
     let unchecked;
     // A run counts only when it ran to its end: Verus writes its log before the diagnostics it defers, so a run stopped
     // after the log can have left refusals unprinted. And its log counts only when it reads whole and is the crate's.
@@ -10513,7 +20499,7 @@ function cutShort(result) {
         return `it was stopped${result.timed_out ? " at its deadline" : " by a signal"} before it ran to its end`;
     // The runner keeps only so much output: a count of refusals read from part of it says nothing.
     if (result.stdout_truncated || result.stderr_truncated)
-        return "its output was more than the runner keeps, so the errors it printed can't all be counted";
+        return "the runner cut its output short, so the errors it printed can't all be counted";
     if (result.exit_code === 0)
         return undefined;
     const output = `${result.stdout}${result.stderr}`;
@@ -10684,7 +20670,7 @@ async function markedSpecs(crate, project, run, log, crateName, metadata) {
             marks.set(source.path, { source, at: new Set() });
         marks.get(source.path).at.add(at);
     };
-    const where = (path, code, at) => `${relative(build.base, realPath(path)).split(sep).join("/")}:${lineOf(code, at)}`;
+    const where = (path, code, at) => `${printedPath(relative(build.base, realPath(path)).split(sep).join("/"))}:${lineOf(code, at)}`;
     for (const folder of build.packages) {
         for (const path of await rustSources(folder)) {
             const source = await readSource(path);
@@ -10768,7 +20754,7 @@ async function copyBuild(build) {
     const at = (path) => {
         const place = relative(build.base, realPath(path));
         if (place === ".." || place.startsWith(`..${sep}`) || isAbsolute(place))
-            throw new Error(`${path} isn't under ${build.base}, the folder a copy of the build is of`);
+            throw new Error(`${printedPath(path)} isn't under ${printedPath(build.base)}, the folder a copy of the build is of`);
         return join(root, place);
     };
     const copy = { at, original: text => text.split(root).join(build.base), remove: () => rm(root, { recursive: true, force: true }) };
@@ -10797,16 +20783,37 @@ async function rustSources(dir) {
     return found;
 }
 /**
+ * The account the caller keeps, with its run's standard output read into the ledger: Verus's JSON documents of the
+ * package's crates, read whole, each line that can't be read unread; output the runner cut short incomplete, and none of
+ * it read as a document. The errors Verus counted are in the plain lines of the crates of other packages and in the
+ * documents of the package's.
+ */
+function settled(ledger, { stdout, truncated, subject, printerStops: _, ...account }) {
+    const lines = [...account.lines];
+    const documents = ledger.records(readVerusDocuments(stdout), `${subject}'s output`, lines);
+    if (truncated) {
+        lines.push(ledger.incomplete(`INCOMPLETE ${subject}: the runner cut its standard output short, so Verus's results for it can't be read whole`));
+        documents.length = 0;
+    }
+    const counted = [verificationErrors(account.output), ...documents.map(document => document.errors)].filter((count) => count !== undefined);
+    return { ...account, lines, documents, ...counted.length ? { errors: counted.reduce((sum, count) => sum + count, 0) } : {} };
+}
+/**
  * The same target's account from a copy of the project in which every non-ASCII identifier has an ASCII stand-in, since
  * Verus's VIR logger panics on such an identifier; every printed line names the source's own identifiers again. The copy
- * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along.
+ * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along. Only a first run
+ * the printer stopped on an atom that holds one of those identifiers (its `printerStops`, see readPrinterStops) is set
+ * aside for it: any other failure stays the account's, and this gives back undefined.
  */
-async function renamedAccount(crate, packageName, crateName, flags, run, verusVersion, metadata) {
+async function renamedAccount(crate, packageName, crateName, flags, run, verusVersion, metadata, printerStops) {
     const build = buildFolders(crate, metadata);
     const sources = (await Promise.all(build.folders.map(rustSources))).flat();
     const texts = await Promise.all(sources.map(path => readFile(path, "utf8")));
     const standIns = asciiStandIns(texts);
-    if (!standIns.size)
+    // The identifier the printer stopped on, whole, compared as rustc spells it, in NFC, whatever spelling the source uses
+    // (the copy renames the source's own): never one that is only part of a longer name in the atom.
+    const names = (atom, name) => new RegExp(`(?<!\\p{ID_Continue})${name.normalize("NFC").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{ID_Continue})`, "u").test(atom.normalize("NFC"));
+    if (!printerStops.some(atom => [...standIns.keys()].some(name => names(atom, name))))
         return undefined;
     const copy = await copyBuild(build);
     try {
@@ -10816,12 +20823,13 @@ async function renamedAccount(crate, packageName, crateName, flags, run, verusVe
         const account = await targetAccount(copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
         const back = (text) => fromStandIns(copy.original(text), standIns);
         return {
-            exit: account.exit, output: account.output, ...account.errors === undefined ? {} : { errors: account.errors },
+            exit: account.exit, output: account.output, stdout: back(account.stdout), truncated: account.truncated, subject: account.subject, printerStops: account.printerStops.map(back),
             lines: [`Verus's VIR log could not be read for ${packageName}, and its sources have ${standIns.size} non-ASCII identifier(s) (${[...standIns.keys()].join(", ")}), which this Verus's --log vir didn't get past. Read instead from a copy in which each has an ASCII stand-in; every name below is mapped back:`, ...account.lines.map(back)],
             ...account.items === undefined ? {} : { items: account.items.map(item => ({ ...item, path: back(item.path), file: back(item.file), detail: back(item.detail) })) },
             ...account.ghost === undefined ? {} : { ghost: new Set([...account.ghost].map(back)) },
             ...account.ghostTraits === undefined ? {} : { ghostTraits: new Set([...account.ghostTraits].map(back)) },
             ...account.verified === undefined ? {} : { verified: new Set([...account.verified].map(back)) },
+            ...account.checked === undefined ? {} : { checked: account.checked.map(fn => ({ ...fn, file: back(fn.file), name: back(fn.name) })) },
             ...account.vir === undefined ? {} : { vir: { traits: new Set([...account.vir.traits].map(back)), types: new Set([...account.vir.types].map(back)), methods: account.vir.methods.map(method => ({ ...method, file: back(method.file), impl: back(method.impl), trait: back(method.trait), ...method.self === undefined ? {} : { self: back(method.self) } })) } },
             ...account.problems === undefined ? {} : { problems: account.problems.map(back) },
             ...account.unreadable === undefined ? {} : { unreadable: account.unreadable },
@@ -10843,8 +20851,6 @@ const specModulePaths = [`src/${specModuleName}.rs`, `src/${specModuleName}/`];
 const absoluteFiles = (crate, files) => new Set(files.map(file => /[\\/]$/.test(file) ? `${resolve(crate, file)}${sep}` : resolve(crate, file)));
 /** The ids of the specs of code outside `verus!`, which belong in the crate's spec module. */
 const outsideSpecs = new Set(["assume_specification", "external_type_specification", "external_trait_specification"]);
-/** `text` as one word of a POSIX shell command: as it is when nothing in it is special to the shell, else in single quotes. */
-const shellWord = (text) => /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 /** Whether a package is one Verus verifies: `verify = true` under `[package.metadata.verus]`, or nothing known of it. */
 const verifies = (entry) => entry.metadata === undefined || entry.metadata?.verus?.verify === true;
 /** The project the crate at `dir` belongs to: the nearest folder at or above it with a `.git`, or `dir` itself. */
@@ -11135,7 +21141,7 @@ async function trustedExterns(packageName, flags, run, metadata, root, names, ed
         const target = entry.targets?.find(candidate => candidate.kind.some(kind => builtKinds.includes(kind)));
         return target === undefined ? undefined : crateNameOf(target.name);
     };
-    const described = (entry) => entry === undefined ? "a package cargo metadata doesn't list" : `${entry.name} ${entry.version ?? ""} from ${entry.source ?? (entry.manifest_path === undefined ? "a path" : dirname(entry.manifest_path))}`;
+    const described = (entry) => entry === undefined ? "a package cargo metadata doesn't list" : `${entry.name} ${entry.version ?? ""} from ${entry.source ?? (entry.manifest_path === undefined ? "a path" : printedPath(dirname(entry.manifest_path)))}`;
     const own = metadata.packages.find(entry => entry.name === packageName && metadata.workspace_members?.includes(entry.id ?? ""));
     const node = metadata.resolve?.nodes.find(candidate => candidate.id === own?.id);
     // Every `extern crate X as N;` among the root's items: any item that ends so is one, whatever attributes it has.
@@ -11452,7 +21458,7 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
         // Each mark comes back once at most, but an impl's in a `macro_rules!` body's, once per call.
         for (const [index, count] of seen)
             if (count > 1 && !sites[index].inMacro)
-                return { error: `the ${sites[index].kind === "site" ? "impl" : "item"} written at ${relative(project, sites[index].source.path)}:${sites[index].line} comes back ${count} times, so where each impl is written can't be told` };
+                return { error: `the ${sites[index].kind === "site" ? "impl" : "item"} written at ${printedPath(relative(project, sites[index].source.path))}:${sites[index].line} comes back ${count} times, so where each impl is written can't be told` };
         const text = expanded.stdout;
         const mask = maskRust(text);
         const region = regions(sites, marks, mask.code);
@@ -11741,17 +21747,17 @@ function writtenByBuiltin(record, copyCrate, copied, packageDir) {
         if (!sourceLines.has(site.source))
             sourceLines.set(site.source, lineIndex(site.source.text));
         const lines = sourceLines.get(site.source);
-        const where = (entry) => `#[derive(${entry.path})] at ${relative(packageDir, site.source.path).split(sep).join("/")}:${lines.lineOf(entry.start)}`;
+        const where = (entry) => `#[derive(${entry.path})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
         const named = deriveEntriesOf(site, name).filter(entry => entry.name === writer.name);
         // Another attribute macro around a derive of that name could hand rustc's built-in derive tokens placed where the
         // code wrote the derive, and so pass for it.
         for (const entry of named) {
             const other = attributeMacros(site.source.path, entry.start, entry.end, writer.attribute);
             if (other !== undefined)
-                return { refused: `the attribute written around ${where(entry)} ran ${other.value.macro === undefined ? "no macro rustc found" : other.value.macro.path}, not rustc's built-in derive` };
+                return { refused: `the attribute written around ${where(entry)} ran ${printedPath(other.value.macro === undefined ? "no macro rustc found" : other.value.macro.path)}, not rustc's built-in derive` };
         }
         if (producer === undefined || producer.kind !== "Derive")
-            return { refused: producer === undefined ? "rustc's record doesn't say which macro wrote it" : `rustc's record shows ${producer.macro === undefined ? "a macro" : producer.macro.path} wrote it, not a derive` };
+            return { refused: producer === undefined ? "rustc's record doesn't say which macro wrote it" : `rustc's record shows ${printedPath(producer.macro === undefined ? "a macro" : producer.macro.path)} wrote it, not a derive` };
         const at = placeOf(producer);
         const entry = at === undefined || at.source !== site.source ? undefined : named.find(found => found.start === at.start && found.end === at.end);
         if (entry === undefined)
@@ -11759,11 +21765,11 @@ function writtenByBuiltin(record, copyCrate, copied, packageDir) {
         if (!at.root)
             return { refused: `rustc's record shows a macro wrote ${where(entry)}` };
         if (producer.name !== entry.path || producer.macro?.identity !== writer.identity)
-            return { refused: `rustc ran ${producer.macro === undefined ? "no macro it found" : producer.macro.path} for ${where(entry)}, not its built-in ${writer.path}` };
+            return { refused: `rustc ran ${printedPath(producer.macro === undefined ? "no macro it found" : producer.macro.path)} for ${where(entry)}, not its built-in ${printedPath(writer.path)}` };
         const attribute = producer.parent === undefined ? undefined : record?.expansions[producer.parent];
         const around = placeOf(attribute);
         if (attribute?.kind !== "Attr" || attribute.macro?.identity !== writer.attribute || around === undefined || !around.root || around.source !== site.source || around.start > entry.start || entry.end > around.end) {
-            return { refused: `the derive attribute that ran ${where(entry)} is ${attribute?.macro === undefined ? "no macro rustc found" : attribute.macro.path}${attribute?.macro?.identity === writer.attribute ? " invoked from another place" : ""}, not rustc's built-in derive written there` };
+            return { refused: `the derive attribute that ran ${where(entry)} is ${printedPath(attribute?.macro === undefined ? "no macro rustc found" : attribute.macro.path)}${attribute?.macro?.identity === writer.attribute ? " invoked from another place" : ""}, not rustc's built-in derive written there` };
         }
         return { derive: `#[derive(${entry.path})]`, macro: writer.path, source: site.source, line: lines.lineOf(entry.start) };
     };
@@ -11805,7 +21811,7 @@ async function langTraits(run, cwd) {
             const crates = await Promise.all(["core", "alloc", "std"].map(async (crate) => ({ crate, files: await rustSources(join(library, crate, "src")) })));
             const empty = crates.filter(entry => !entry.files.length).map(entry => entry.crate);
             if (empty.length)
-                return { error: `the standard library's source of ${toolchain} (${empty.join(", ")}) isn't installed in ${library}: run \`rustup component add rust-src --toolchain ${toolchain}\`` };
+                return { error: `the standard library's source of ${toolchain} (${empty.join(", ")}) isn't installed in ${printedPath(library)}: run \`rustup component add rust-src --toolchain ${toolchain}\`` };
             const files = crates.flatMap(entry => entry.files);
             const traits = new Set();
             const found = new Map();
@@ -11837,7 +21843,7 @@ async function langTraits(run, cwd) {
             // A whole source has lang-item and auto traits in core, and lang-item or auto traits in std: one that hasn't is cut short.
             const core = found.get("core");
             if (!core?.lang || !core.auto || !(found.get("std")?.lang || found.get("std")?.auto))
-                return { error: `the standard library's source in ${library} has ${core?.lang ?? 0} lang-item and ${core?.auto ?? 0} auto trait(s) in core and ${(found.get("std")?.lang ?? 0) + (found.get("std")?.auto ?? 0)} in std, so it isn't whole, and the traits rustc uses on its own can't be told: run \`rustup component add rust-src --toolchain ${toolchain}\` again` };
+                return { error: `the standard library's source in ${printedPath(library)} has ${core?.lang ?? 0} lang-item and ${core?.auto ?? 0} auto trait(s) in core and ${(found.get("std")?.lang ?? 0) + (found.get("std")?.auto ?? 0)} in std, so it isn't whole, and the traits rustc uses on its own can't be told: run \`rustup component add rust-src --toolchain ${toolchain}\` again` };
             return traits;
         })());
     return rustcTraits.get(toolchain);
@@ -11932,7 +21938,7 @@ function judgeRefute(run, at, items) {
     if (exitCode === null || exitCode >= 126)
         return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
     if (run.truncated)
-        return { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" };
+        return { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" };
     if (read.unread.length)
         return { verdict: "unattributed", why: `its output holds ${read.unread.length} record(s) that can't be read, each shown as UNREAD` };
     const { crate } = at;
@@ -11995,8 +22001,11 @@ const verdictOrder = ["rejected", "absent", "interrupted", "unattributed", "veri
  * Each refuted test of `items` enabled alone in each test target of the package `entry` at `crate`, until one target's
  * run rejects it (judgeRefute): its lines and problems as the account prints them, and what the runs came to over all
  * the tests: refuted when Verus rejected each; else verified when it verified one in a target that compiles it; else
- * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. `targetDir`, when given, is where cargo builds, cleaned of the package
- * before each run; else cargo builds where its environment says.
+ * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. A test runs
+ * first in the target whose root file holds it, where it is compiled, then in each other target in refuteTargets'
+ * order; the order changes only how many runs it takes, since the first rejection ends the test's runs and the other
+ * outcomes count by verdictOrder whatever their order. `targetDir`, when given, is where cargo builds, cleaned of the
+ * package before each run; else cargo builds where its environment says.
  */
 async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
     const lines = [];
@@ -12014,7 +22023,7 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
         // Under --cfg pdd_refute="<name>" every item so gated changes: a name on two tests can't tell whose error it is.
         const named = items.filter(item => item.name === name);
         if (named.length > 1) {
-            problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${relative(crate, item.file)} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
+            problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${printedPath(relative(crate, item.file))} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
             if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome))
                 outcome = "unattributed";
             continue;
@@ -12023,7 +22032,8 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
         /** The runs whose output wasn't read whole (a record that can't be read, or cut short): with one, no outcome of the test's runs is taken as whole. */
         const partialRuns = [];
         let found;
-        for (const { target, crate: crateName, flags, shared } of targets) {
+        const holdsTest = (entry) => entry.target.src_path !== undefined && named.some(item => resolve(entry.target.src_path) === item.file);
+        for (const { target, crate: crateName, flags, shared } of [...targets.filter(holdsTest), ...targets.filter(entry => !holdsTest(entry))]) {
             const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
             // In the C locale, as the reader reads what the tools print.
             const verify = async (verusArgs, functions) => {
@@ -12050,7 +22060,7 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
                 for (const entry of run.read.unread)
                     problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
                 if (run.truncated)
-                    problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: its output was more than the runner keeps, so it wasn't read whole`);
+                    problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: the runner cut its output short, so it wasn't read whole`);
                 if (run.read.unread.length || run.truncated)
                     partialRuns.push(flags.join(" "));
             };
@@ -12103,14 +22113,14 @@ const refuteNameProblem = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? unde
  * anywhere; and each refuted one (`#[cfg(pdd_refute = "<name>")]`, off by default) enabled alone, which Verus must
  * reject in some test target: a refuted test that verifies means the contract allows an answer it was meant to rule out.
  */
-async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
+async function proofTests(ledger, crate, entry, sources, run, verusVersion, metadata) {
     const packageName = entry.name;
     const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
-    const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
+    const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${printedPath(source.path)} ${line}`));
     const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
     const refutes = [...new Set(gated.map(item => item.name))].sort();
     if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
-        return { lines: [], problems: [], items: [], complete: true };
+        return { lines: [], problems: [], items: [], complete: true, verified: [] };
     const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
     const testTargets = [...entry.targets ?? []]
         .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
@@ -12120,15 +22130,32 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
     const lines = [];
     const problems = [...unsupported];
     const items = [];
+    /** Each function whose body a test target's run checked, with no error and its log read: its file, read from the crate, where it starts, and its name. */
+    const verified = [];
     let complete = true;
     for (const { name, flags } of testTargets) {
-        const account = await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata);
+        // Each test build's run is a target that must verify too: its crate verified whole, whatever SPOT it holds.
+        const label = `${packageName} ${flags.join(" ")}`;
+        const unknownTarget = targetObligation(ledger, label);
+        if (unknownTarget !== undefined)
+            lines.push(unknownTarget);
+        const account = settled(ledger, await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata));
         lines.push(...account.lines);
         problems.push(...account.problems ?? []);
         if (account.items === undefined)
             complete = false;
         else
             items.push(...account.items);
+        // A run that shows each crate it builds verified whole (see verifiedWhole) shows the bodies its log says Verus checked
+        // verified. Each function's name is as Rust code names it: Verus's path may add a disambiguator (`vdis%1%spot_x`).
+        if (verifiedWhole(account, flags, entry)) {
+            ledger.evidence("verified", label, `Verus's run of ${label}`);
+            for (const fn of account.checked ?? []) {
+                const file = resolveFile(fn.file, crate, projectRootOf(crate));
+                if (file !== undefined)
+                    verified.push({ ...fn, file });
+            }
+        }
         if (account.exit !== 0 || account.errors !== 0)
             problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
     }
@@ -12137,7 +22164,71 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
         lines.push(...refuted.lines);
         problems.push(...refuted.problems);
     }
-    return { lines, problems, items, complete };
+    return { lines, problems, items, complete, verified };
+}
+/**
+ * The proof-oriented tests the sources mark, each a function whose doc comment opens `/// pdd_spot`: the file, the
+ * function's name and the line its doc comment is on; or, for a mark with no function after it, that line, `refused`.
+ */
+function spotsIn(source) {
+    const spots = [];
+    // The code with each attribute blanked, nested brackets and all: only attributes, other comments and a function's
+    // qualifiers stand between the mark and its function.
+    // In UTF-16 code units, as the attribute ranges and comment offsets count; only the column is counted in characters.
+    const blank = source.code.split("");
+    for (const attribute of attributes(source.code))
+        blank.fill(" ", attribute.start, attribute.end);
+    const code = blank.join("");
+    for (const comment of source.comments) {
+        if (!/^\/\/\/\s*pdd_spot\b/.test(comment.text.trim()))
+            continue;
+        // A function's head as refutedItems reads one, its name any Unicode identifier, raw (`r#type`) or not.
+        const fn = /^(\s*)(?:(pub(?:\s*\([^)]*\))?)\s+)?((?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?|exec|proof|spec|open|closed|default)\s+)*)fn\s+(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/u.exec(code.slice(comment.end));
+        if (fn === null)
+            spots.push({ refused: comment.line });
+        else {
+            // Where its declaration starts, past its attributes, as Verus's log places a function: at its visibility; with none,
+            // at its first Rust qualifier (const, async, unsafe, extern, default), or at `fn`, past Verus's own exec, proof,
+            // spec, open or closed. Its line, and its column in characters from 1.
+            const rust = /\b(?:const|async|unsafe|extern|default)\b/.exec(fn[3]);
+            const start = comment.end + fn[1].length + (fn[2] !== undefined ? 0 : rust !== null ? rust.index : fn[3].length);
+            const before = source.text.slice(0, start).split("\n");
+            spots.push({ file: source.path, name: fn[4].normalize("NFC"), line: comment.line, at: { line: before.length, column: [...before.at(-1)].length + 1 } });
+        }
+    }
+    return spots;
+}
+/** A SPOT's key: its file, the line and column its declaration starts at, and its name, so no other item of its file can stand for it. */
+const spotKey = (file, line, column, name) => `${file}:${line}:${column}::${name}`;
+/**
+ * The obligations of the proof-oriented tests in a package's sources: each SPOT, keyed by its file, as the account
+ * shows it, the line and column its declaration starts at and its name (see spotKey), which only a test target's run
+ * that checked its body, with no error and its log read, is evidence of. A SPOT no test target compiles, or one outside
+ * verus!, which Verus never verifies, stays unproved. Each file that marks one is a source of the account. Gives back
+ * the lines to print, and the keys of the SPOTs.
+ */
+function spotObligations(ledger, sources, show) {
+    const lines = [];
+    const keys = new Set();
+    for (const source of sources) {
+        const spots = spotsIn(source);
+        // Each file by its path from the crate, with `/` between names on every system, as the account shows it.
+        const from = show(source.path);
+        if (spots.length)
+            ledger.source(from);
+        for (const spot of spots) {
+            if ("refused" in spot) {
+                lines.push(ledger.refusal(`SPOT FORM  ${from}:${spot.refused}  a /// pdd_spot doc line that no function follows, so no proof-oriented test is there for Verus to verify`));
+                continue;
+            }
+            const key = spotKey(show(spot.file), spot.at.line, spot.at.column, spot.name);
+            keys.add(key);
+            const unknown = ledger.obligation(from, "spot", key, `${show(spot.file)}:${spot.line}`);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+    }
+    return { lines, keys };
 }
 /** The `-C` keys of rustflags that change only how code is generated or which warnings rustc gives, never what it compiles. */
 const codegenKeys = new Set(["target-cpu", "opt-level", "debuginfo", "codegen-units", "split-debuginfo", "strip", "force-frame-pointers", "incremental", "lto"]);
@@ -12223,6 +22314,7 @@ const passedVariables = /^(?:HOME|USER|LOGNAME|USERNAME|LANG|TMPDIR|TMP|TEMP|Sys
  */
 function buildEnvironment(crate, verusVersion, env = process.env, platform = process.platform) {
     const problems = [];
+    const refused = [];
     const lines = [];
     const windows = platform === "win32";
     // The caller's temporary folder, as os.tmpdir() reads it from the environment.
@@ -12238,9 +22330,9 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     // Windows they don't agree: Rust's Command takes `<name>.exe` only, cmd and PowerShell take PATHEXT's extensions in its
     // order (PowerShell `.ps1` too), Node's child_process `.com` or `.exe`, and cmd and Node look in the current folder,
     // the crate's, before PATH. So on Windows every file any of them could take there is held to it, wherever on PATH.
-    const fix = (folder) => `install it under ${trusted.join(", ")}, or take ${folder} off PATH`;
+    const fix = (folder) => `install it under ${trusted.map(printedPath).join(", ")}, or take ${printedPath(folder)} off PATH`;
     // On Windows cmd and Node look in the current folder, the crate's, before PATH: what is there runs whatever PATH says.
-    const inCrate = (program, found, as) => `BUILD ENV PATH: ${program} is ${found}${as}, in the crate's own folder, which cmd and Node search before PATH on Windows, so the build that ships here may not be what Verus checked: remove it from the crate's folder`;
+    const inCrate = (program, found, as) => `BUILD ENV PATH: ${program} is ${printedPath(found)}${as}, in the crate's own folder, which cmd and Node search before PATH on Windows, so the build that ships here may not be what Verus checked: remove it from the crate's folder`;
     const seen = new Set();
     const kept = [];
     const reported = new Set();
@@ -12277,16 +22369,18 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
                 if (!variant)
                     seen.add(program);
             }
-            const as = found === file ? "" : ` (${file})`;
+            const as = found === file ? "" : ` (${printedPath(file)})`;
             // The folder PATH names and the program it gives, each where it really is: a link elsewhere is as trusted as the
             // folder it sits in, which can point it at anything later, and the account's own PATH keeps only trusted folders.
             const problem = entry === undefined ? inCrate(program, found, as)
-                : inside(real) || inside(found) ? `BUILD ENV PATH: ${program} is ${found}${as}, in a folder of the project or the temporary folder, so the build that ships here may not be what Verus checked: ${fix(named)}`
-                    : !isTrusted(real) || !isTrusted(found) ? `BUILD ENV PATH: ${program} is ${found}${as}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so the build that ships here may not be what Verus checked: ${fix(named)}`
+                : inside(real) || inside(found) ? `BUILD ENV PATH: ${program} is ${printedPath(found)}${as}, in a folder of the project or the temporary folder, so the build that ships here may not be what Verus checked: ${fix(named)}`
+                    : !isTrusted(real) || !isTrusted(found) ? `BUILD ENV PATH: ${program} is ${printedPath(found)}${as}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so the build that ships here may not be what Verus checked: ${fix(named)}`
                         : undefined;
             if (problem !== undefined && !reported.has(problem)) {
                 reported.add(problem);
                 problems.push(problem);
+                if (entry !== undefined && /^verus(?:\.exe)?$/i.test(program))
+                    refused.push({ found, file, reason: inside(real) || inside(found) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in" });
             }
         }
     }
@@ -12339,9 +22433,11 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
         if (beside === undefined)
             return false;
         const real = realPath(beside);
-        const problem = `BUILD ENV PATH: verus is ${found}${found === file ? "" : ` (${file})`}, whose ${basename(beside)} beside it, ${real}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install Verus in pdd-kit's tools folder with its own ${basename(beside)}`;
-        if (!problems.includes(problem))
+        const problem = `BUILD ENV PATH: verus is ${printedPath(found)}${found === file ? "" : ` (${printedPath(file)})`}, whose ${printedPath(basename(beside))} beside it, ${printedPath(real)}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install Verus in pdd-kit's tools folder with its own ${printedPath(basename(beside))}`;
+        if (!problems.includes(problem)) {
             problems.push(problem);
+            refused.push({ found, file, reason: `whose ${printedPath(basename(beside))} beside it, ${printedPath(real)}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}` });
+        }
         return true;
     }).some(Boolean);
     // Fail closed: a trusted folder holding a program the account's own PATH would run that really is somewhere not trusted
@@ -12373,18 +22469,18 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     const beside = z3 !== undefined && existsSync(z3) ? realPath(z3) : undefined;
     // The Z3 is run by name too, through VERUS_Z3_PATH: it is held to the same folders as every other program.
     if (beside !== undefined && !isTrusted(beside))
-        problems.push(`BUILD ENV z3: the Z3 beside ${verus}, ${beside}, is ${inside(beside) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the account doesn't run Verus with it: install Verus in pdd-kit's tools folder with its own Z3`);
+        problems.push(`BUILD ENV z3: the Z3 beside ${printedPath(verus)}, ${printedPath(beside)}, is ${inside(beside) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the account doesn't run Verus with it: install Verus in pdd-kit's tools folder with its own Z3`);
     const bundled = beside !== undefined && isTrusted(beside) ? beside : undefined;
     const variable = (name) => env[name] === undefined || env[name] === "" ? undefined : env[name];
     if (variable("VERUS_Z3_PATH") !== undefined && realPath(variable("VERUS_Z3_PATH")) !== bundled)
-        problems.push(`BUILD ENV VERUS_Z3_PATH=${variable("VERUS_Z3_PATH")} isn't the Z3 of the Verus on PATH${bundled === undefined ? "" : `, ${bundled}`}: the account checks with that one, and anything else this environment runs Verus with may answer otherwise`);
+        problems.push(`BUILD ENV VERUS_Z3_PATH=${printedPath(variable("VERUS_Z3_PATH"))} isn't the Z3 of the Verus on PATH${bundled === undefined ? "" : `, ${printedPath(bundled)}`}: the account checks with that one, and anything else this environment runs Verus with may answer otherwise`);
     for (const name of ["CARGO_HOME", "RUSTUP_HOME"])
         if (variable(name) !== undefined && inside(realPath(variable(name))))
-            problems.push(`BUILD ENV ${name}=${variable(name)} is a folder of the project or the temporary folder, whose configuration, crates or toolchains a committed file can be`);
+            problems.push(`BUILD ENV ${name}=${printedPath(variable(name))} is a folder of the project or the temporary folder, whose configuration, crates or toolchains a committed file can be`);
     for (const [name, value] of Object.entries(env)) {
         if (value === undefined || value === "")
             continue;
-        const refuse = (why) => problems.push(`BUILD ENV ${name}=${value}: ${why}, so the build that ships here may not be what Verus checked`);
+        const refuse = (why) => problems.push(`BUILD ENV ${name}=${printedPath(value)}: ${why}, so the build that ships here may not be what Verus checked`);
         if (["RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"].includes(name))
             refuse("cargo runs it in place of rustc or around it");
         else if (name === "CARGO_ENCODED_RUSTFLAGS")
@@ -12396,7 +22492,7 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
                 refuse("links with a program other than a standard linker");
         }
         else if (/^CARGO_TARGET_.+_RUNNER$/.test(name))
-            lines.push(`note: ${name}=${value} runs the built binaries; it changes nothing that is built`);
+            lines.push(`note: ${name}=${printedPath(value)} runs the built binaries; it changes nothing that is built`);
         else if (/^CARGO_PROFILE_[A-Z0-9_]+_(?:PANIC|RPATH|DEBUG_ASSERTIONS)$/.test(name) || (/^CARGO_PROFILE_[A-Z0-9_]+_OVERFLOW_CHECKS$/.test(name) && value !== "true"))
             refuse("changes how the code runs, beyond how it is generated");
         else if (name === "CARGO_BUILD_TARGET" && /\.json$|^\[/.test(value.trim()))
@@ -12417,7 +22513,7 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
         clean.PATHEXT = cleanPathExtensions;
     if (bundled !== undefined)
         clean.VERUS_Z3_PATH = bundled;
-    return { env: clean, untrusted, trusted, problems, lines };
+    return { env: clean, untrusted, trusted, problems, lines, refused };
 }
 /**
  * The name Verus gives its release bundle for a platform, as Node names the platform: the processor (`x86` for x64),
@@ -12448,7 +22544,7 @@ const verusPlatforms = (release) => Object.keys(release.sha256).filter(platform 
  * install, by which `pdd-kit uninstall --purge` knows the folder is PDD Kit's to remove. A repair takes the old mark away
  * before it touches the bundle, so an uninstall that listed the folder while the repair ran keeps what the repair put
  * there. A folder that was there before without the mark stays unmarked, and so does one whose id couldn't be read from
- * /dev/urandom. Every program it runs is the system's own (`command -p`, and Windows' own curl under Git for Windows),
+ * /dev/urandom. Every program it runs is the system's own (system.ts's `system_run`, and Windows' own curl under Git for Windows),
  * never one PATH names. VERUS_RELEASES_URL names a mirror in GitHub's layout, which the checksum holds to as well.
  */
 function verusInstallLines(release, only) {
@@ -12463,26 +22559,27 @@ function verusInstallLines(release, only) {
     const markId = `s/^{"tool":"verus","version":"${release.version.replace(/[.[\]*^$\\/]/g, "\\$&")}","id":"\\([0-9a-f-]\\{1,\\}\\)"}$/\\1/p`;
     return [
         "set -eu",
+        systemProgramLine,
         `version=${release.version}`,
         systemLine,
         `case "$system" in ${bundles.join(" ")} *) echo "Verus $version has no build for ${only ?? "this machine ($system)"}, so nothing was installed: pdd-kit installs it on ${platformsText(platforms)}" >&2; exit 1 ;; esac`,
-        'work="$(command -p mktemp -d)"',
-        "trap 'command -p rm -rf \"$work\"' EXIT",
+        'work="$(system_run mktemp -d)"',
+        "trap 'system_run rm -rf \"$work\"' EXIT",
         'zip="$work/verus.zip"',
         // Git for Windows' own folders hold no curl: Windows' is the system's own there.
-        `case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
+        `case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
         `"$curl" --proto '=https,file' --tlsv1.2 -sSfL -o "$zip" "\${VERUS_RELEASES_URL:-https://github.com/verus-lang/verus/releases/download}/release/$version/verus-$version-$bundle.zip"`,
-        'sum="$(command -p sha256sum "$zip" 2>/dev/null || command -p shasum -a 256 "$zip")"',
+        'sum="$(system_run sha256sum "$zip" 2>/dev/null || system_run shasum -a 256 "$zip")"',
         `[ "\${sum%% *}" = "$pinned" ] || { echo "verus-$version-$bundle.zip has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
-        ...findUnzipLines,
+        ...findUnzipLines(),
         unzipLine('"$zip"', '"$work/.verus"'),
         'dest="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/$version"',
         'mark="$dest/.pdd-kit-tool.json"',
-        'command -p mkdir -p "${dest%/*}"',
-        `if command -p mkdir "$dest" 2>/dev/null; then own=yes; elif [ -f "$mark" ] && [ ! -L "$mark" ] && old="$(command -p sed -n '${markId}' "$mark")" && [ -n "$old" ] && command -p printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$old" | command -p cmp -s - "$mark"; then own=yes; command -p rm -f "$mark"; else own=no; fi`,
-        'command -p rm -rf "$dest/.verus"',
-        'command -p mv "$work/.verus" "$dest/.verus"',
-        `if [ "$own" = yes ] && id="$(command -p od -An -N16 -tx1 /dev/urandom | command -p tr -d ' \\n')" && [ -n "$id" ]; then command -p printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$id" > "$mark"; fi`,
+        'system_run mkdir -p "${dest%/*}"',
+        `if system_run mkdir "$dest" 2>/dev/null; then own=yes; elif [ -f "$mark" ] && [ ! -L "$mark" ] && old="$(system_run sed -n '${markId}' "$mark")" && [ -n "$old" ] && printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$old" | system_run cmp -s - "$mark"; then own=yes; system_run rm -f "$mark"; else own=no; fi`,
+        'system_run rm -rf "$dest/.verus"',
+        'system_run mv "$work/.verus" "$dest/.verus"',
+        `if [ "$own" = yes ] && id="$(system_run od -An -N16 -tx1 /dev/urandom | system_run tr -d ' \\n')" && [ -n "$id" ]; then printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$id" > "$mark"; fi`,
     ];
 }
 /** The folder of pdd-kit's tools folder that holds `version`'s bundle for a platform, as a shell word. */
@@ -12496,12 +22593,12 @@ const verusToolsBundle = (version, platform = process.platform, arch = process.a
 function missingVerus(environment, release, platform = process.platform) {
     if (accountVerus(environment, platform) !== undefined)
         return undefined;
-    const refused = environment.problems.map(line => /^BUILD ENV PATH: verus(?:\.exe)? is (.+?)(?: \(([^)]*)\))?, (in a folder of the project or the temporary folder|outside the folders the system, the Rust toolchain and PDD Kit install programs in|whose \S+ beside it, .+? is (?:in a folder of the project or the temporary folder|outside the folders the system, the Rust toolchain and PDD Kit install programs in)), /.exec(line)).find(found => found !== null);
+    const refused = environment.refused[0];
     const why = refused === undefined ? "there is no verus on PATH"
-        : refused[3].startsWith("whose ") ? `the verus on PATH, ${refused[1]}, would run ${refused[3].slice("whose ".length).replace(/ beside it, /, " from beside it, ")}, where the account never runs a program`
-            : `the verus on PATH, ${refused[1]}, is ${refused[3]}, where the account never runs a program`;
+        : refused.reason.startsWith("whose ") ? `the verus on PATH, ${printedPath(refused.found)}, would run ${refused.reason.slice("whose ".length).replace(/ beside it, /, " from beside it, ")}, where the account never runs a program`
+            : `the verus on PATH, ${printedPath(refused.found)}, is ${refused.reason}, where the account never runs a program`;
     // The account finds the release in pdd-kit's tools folder itself: PATH needs nothing, but a Verus it refuses has to leave it.
-    const leave = refused === undefined ? "" : `Take ${dirname(refused[2] ?? refused[1])} off PATH, and i`;
+    const leave = refused === undefined ? "" : `Take ${printedPath(dirname(refused.file))} off PATH, and i`;
     // A platform the release has no bundle for, such as a Linux whose C library is musl, has nothing to install.
     const here = hostPlatform(platform);
     if (!verusPlatforms(release).includes(here))
@@ -12667,7 +22764,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
     const ask = async (format) => run(["cargo", "config", "get", "-Zunstable-options", ...format], { cwd: crate, timeoutMs: quickTimeoutMs, env: { RUSTC_BOOTSTRAP: "1" } });
     const [json, shown] = [await ask(["--format", "json"]), await ask(["--show-origin"])];
     if (json.exit_code !== 0)
-        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${crate}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stderr.trim(), 400)}`] };
+        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${printedPath(crate)}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stderr.trim(), 400)}`] };
     // Where each key was set: the file `--show-origin` names on its line; for an array, which cargo merges from every file
     // that sets it, the file of each element.
     const origins = new Map();
@@ -12684,7 +22781,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
         parsed = JSON.parse(json.stdout);
     }
     catch {
-        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${crate} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stdout.trim(), 200)}`] };
+        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${printedPath(crate)} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stdout.trim(), 200)}`] };
     }
     const keys = [];
     const flatten = (value, path) => {
@@ -12696,7 +22793,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
     };
     flatten(parsed, []);
     const originOf = (path) => origins.get(JSON.stringify(path)) ?? origins.get(JSON.stringify([...path, "value"]));
-    const from = (path) => `${path.join(".")} (${originOf(path) ?? "cargo's configuration"})`;
+    const from = (path) => `${path.join(".")} (${printedPath(originOf(path) ?? "cargo's configuration")})`;
     const variables = new Set();
     const strings = (value) => Array.isArray(value) ? value.map(String) : String(value).split(/\s+/).filter(Boolean);
     // The linkers the build that ships here runs by name, each with where it was set and, when it was set for one target,
@@ -12731,7 +22828,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
             refuse("makes `cargo verus` run something else");
         else if ((head === "build" || head === "host" || head === "target" || head === "profile") && path.at(-1) === "rustflags") {
             const flags = strings(value);
-            problems.push(...rustflagProblems(flags, index => `${path.join(".")} (${elements.get(JSON.stringify(path))?.[index] ?? originOf(path) ?? "cargo's configuration"})`));
+            problems.push(...rustflagProblems(flags, index => `${path.join(".")} (${printedPath(elements.get(JSON.stringify(path))?.[index] ?? originOf(path) ?? "cargo's configuration")})`));
             for (const name of linkersIn(flags))
                 linkers.push({ name, where: `CONFIG ${from(path)}`, triple: tripleOf(path) });
         }
@@ -12783,16 +22880,16 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
         // Any other is refused as it is (see plainLinker, plainLinkArg).
         if (!plainLinker(name) && !/^ld\.(?:lld|mold|gold|bfd)$/.test(name))
             continue;
-        const fix = `install ${name} under ${trusted.join(", ")}, or ${where.startsWith("ENV") ? "unset the variable" : "remove the key"}`;
+        const fix = `install ${name} under ${trusted.map(printedPath).join(", ")}, or ${where.startsWith("ENV") ? "unset the variable" : "remove the key"}`;
         const found = onPath(name, env);
         if (found === undefined) {
             if (triple === undefined || triples.size === 0 || triples.has(snake(triple)))
                 problems.push(`BUILD ${where}: the linker ${name} isn't on PATH, so which program links what ships here isn't known: ${fix}`);
         }
         else if (inside(found))
-            problems.push(`BUILD ${where}: the linker ${name} is ${found}, a program of the project or the temporary folder, so what ships may not be what Verus checked: ${fix}`);
+            problems.push(`BUILD ${where}: the linker ${name} is ${printedPath(found)}, a program of the project or the temporary folder, so what ships may not be what Verus checked: ${fix}`);
         else if (!under(found, trusted))
-            problems.push(`BUILD ${where}: the linker ${name} is ${found}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so what ships may not be what Verus checked: ${fix}`);
+            problems.push(`BUILD ${where}: the linker ${name} is ${printedPath(found)}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so what ships may not be what Verus checked: ${fix}`);
     }
     // The toolchains rustup's proxies run, with their links followed: the crate's own build's (the caller's
     // RUSTUP_TOOLCHAIN when it names one, else the crate's rust-toolchain.toml or the default) and Verus's.
@@ -12805,7 +22902,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
             continue;
         const found = realPath(sysroot);
         if (inside(found) || !under(found, trusted))
-            problems.push(`BUILD ENV rustc: ${whose} compiles with the toolchain at ${found}, ${inside(found) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install it under ${trusted.join(", ")}`);
+            problems.push(`BUILD ENV rustc: ${whose} compiles with the toolchain at ${printedPath(found)}, ${inside(found) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install it under ${trusted.map(printedPath).join(", ")}`);
     }
     return { lines, problems };
 }
@@ -12837,8 +22934,6 @@ function configEntries(text) {
     }
     return entries;
 }
-/** The line `trust` ends with when every assumption carries its TRUSTED comment and nothing is compiled differently for the verifier. */
-const trustJustified = "trust account: justified";
 /**
  * The trusted items of one target's log (`items`) that are methods of an impl that target's build compiles and the
  * account trusts as the compiler's (`compilers`, each with its type, its trait and the place rustc's record gives the
@@ -12871,6 +22966,30 @@ function compilersItemsOf(items, implNames, compilers, crate, root) {
         return implsOf.get(key) === 1 && name.trait === friendlyName(item.trait) && path !== undefined && credited.has(`${key}\0${path}\0${name.line}`);
     });
 }
+/** The crate types Cargo links into a package's other targets (its `is_linkable`), so their runs build the library too. */
+const linkedKinds = ["lib", "rlib", "dylib", "proc-macro"];
+/**
+ * Whether the run of the target `flags` name, in `entry`, shows each crate it builds verified whole. `cargo verus` gives
+ * `--output-json` to every crate of the target's package the run builds, and each writes its own document: the
+ * target's and, for any target but the library, the library's when the target links it (a cdylib or staticlib alone it
+ * doesn't). A document names no crate and the crates may finish in either order, so there must be exactly one for each
+ * crate, each of the entire crate, a success with no error, from a run that exits 0 with its log read: then the
+ * target's is one of them. A run whose standard output the runner cut short holds none.
+ */
+function verifiedWhole(account, flags, entry) {
+    const documents = account.documents ?? [];
+    const linked = flags[0] !== "--lib" && (entry.targets ?? []).some(target => target.kind.some(kind => linkedKinds.includes(kind)));
+    return account.exit === 0 && account.items !== undefined && documents.length === (linked ? 2 : 1) && documents.every(each => each.entire && each.success && each.errors === 0 && !each.virError);
+}
+/**
+ * The obligation of one target the account runs Verus on, a library or binary, or a test build when its sources hold a
+ * SPOT or a refuted test, its source: `verified`, which only a run that shows each crate it builds verified whole (see
+ * verifiedWhole) is evidence of, whatever a crate of another package prints.
+ */
+function targetObligation(ledger, target) {
+    ledger.source(target);
+    return ledger.obligation(target, "verified", target, target);
+}
 /**
  * Verus's own account of what it trusts in each library and binary target of the crate at `opened`, read from its VIR log
  * (from a renamed copy when its logger panics on a non-ASCII identifier), with every check that keeps that account whole:
@@ -12890,9 +23009,14 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     const crate = realPath(opened);
     const { run, environment } = accountRunner(crate, spawner, verusVersion);
     // Without a verus it trusts, the account reads no log: say where the verus is, or that there is none, and the install.
+    // Without a trust list, the account's last line is its ledger's verdict: justified only on Verus's own evidence for
+    // every target it runs, with nothing refused, unread or incomplete.
+    const ledger = new TrustLedger();
+    /** The account of a crate whose VIR logs weren't read at all, for the reason `line` gives. */
+    const unread = (line) => ({ lines: [ledger.incomplete(line), ...ledger.verdict(expectFile).lines], matches: false });
     const noVerus = missingVerus(environment, release);
     if (noVerus !== undefined)
-        return { lines: [`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return unread(`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`);
     // Cargo's metadata of the build graph, read once: the workspace's packages, and the folders every copy of it holds.
     const found = await cargoMetadata(crate, run, true);
     if (found.error !== undefined)
@@ -12900,13 +23024,13 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     // The folder the account builds and cleans in must be one it may use, before anything builds there.
     const placement = accountTargetProblem(crate, found.metadata);
     if (placement !== undefined)
-        return { lines: [placement, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return unread(placement);
     const members = new Set(found.metadata.workspace_members ?? found.metadata.packages.map(entry => entry.id));
     const workspace = found.metadata.packages.filter(entry => entry.id === undefined || members.has(entry.id));
     const here = workspace.filter(entry => entry.manifest_path === undefined || resolve(dirname(entry.manifest_path)) === resolve(crate));
     // A crate scaffold hasn't set up: Verus would check nothing in it, so say how to set it up instead of checking it.
     if (here.length && !here.some(verifies))
-        return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shellWord(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return unread(`NOT SET UP ${printedPath(crate)}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${printedPath(shQuote(crate))}, which sets it up, then run this again.`);
     const lines = [];
     const packages = here.length ? here : workspace.filter(entry => {
         if (verifies(entry))
@@ -12953,9 +23077,13 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
             }
             if (flags === undefined)
                 continue;
-            let account = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
-            if (account.unreadable !== undefined)
-                account = await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata) ?? account;
+            const label = `${entry.name} ${flags.join(" ")}`;
+            const unknownTarget = targetObligation(ledger, label);
+            if (unknownTarget !== undefined)
+                lines.push(unknownTarget);
+            const first = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
+            // Only the run kept goes into the ledger: one set aside for a renamed copy's records nothing.
+            const account = settled(ledger, first.unreadable === undefined ? first : await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata, first.printerStops) ?? first);
             lines.push(...account.lines);
             problems.push(...account.problems ?? []);
             // The crate must verify: a log Verus wrote before it failed is no account of verified code, and Verus writes none
@@ -12964,6 +23092,12 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 refusedTargets++;
             if ((account.errors ?? 0) > 0)
                 failedTargets++;
+            // Verus's own account of the target is in the documents its run writes (see verifiedWhole); results of part of any
+            // crate say nothing of the rest.
+            if ((account.documents ?? []).some(each => !each.entire))
+                problems.push(`PARTIAL    ${label}: Verus verified only part of a crate (a --verify-* flag), so its results say nothing of the rest`);
+            if (verifiedWhole(account, flags, entry))
+                ledger.evidence("verified", label, `Verus's run of ${label}`);
             if (account.exit !== 0 || (account.errors ?? 0) > 0)
                 problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
             if (account.items === undefined)
@@ -13013,7 +23147,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 problems.push(`UNREAD ${entry.name} ${flags.join(" ")}: Verus's log wasn't read, so which impls it verified is unknown`);
             else {
                 const vir = account.vir;
-                const where = (source, line) => `${relative(dir, source.path).split(sep).join("/")}:${line}`;
+                const where = (source, line) => `${printedPath(relative(dir, source.path).split(sep).join("/"))}:${line}`;
                 // Verified: the compiler's own record says Verus checked it. Each impl path in the log whose every method starts
                 // inside this impl's exact span (and in no impl written inside it) belongs to it alone; the impl is verified
                 // when as many paths belong to it as the expansion has copies of it (one per call of the macro_rules! it is
@@ -13158,20 +23292,32 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     continue;
                 const path = resolveFile(item.file, dir, root);
                 if (path === undefined || !specFiles.includes(path))
-                    problems.push(`OUTSIDE THE SPEC MODULE ${item.id} ${friendlyName(item.path)}  ${item.file}:${item.line}  (a spec of code outside verus! goes in ${relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/")}, the one place for it: Verus refuses a second spec of one type, and two plans writing one each pass alone and break the crate together)`);
+                    problems.push(`OUTSIDE THE SPEC MODULE ${item.id} ${friendlyName(item.path)}  ${printedPath(item.file)}:${item.line}  (a spec of code outside verus! goes in ${printedPath(relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/"))}, the one place for it: Verus refuses a second spec of one type, and two plans writing one each pass alone and break the crate together)`);
             }
             for (const source of packageSources.filter(source => specFiles.includes(source.path))) {
                 if (/\bmacro_rules\s*!|#\s*\[\s*macro_export\b/.test(source.code))
-                    problems.push(`MACRO IN THE SPEC MODULE ${relative(dir, source.path).split(sep).join("/")}: a macro defined there writes its specs wherever it is called, out of the one place for them`);
+                    problems.push(`MACRO IN THE SPEC MODULE ${printedPath(relative(dir, source.path).split(sep).join("/"))}: a macro defined there writes its specs wherever it is called, out of the one place for them`);
             }
             // A trait's spec with no method leaves no item in Verus's log, so its place is read from the source.
             for (const source of packageSources.filter(source => !specFiles.includes(source.path))) {
                 for (const match of source.code.matchAll(/#\s*\[\s*verifier\s*(?:::|\()\s*external_trait_specification\b/g))
-                    problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${relative(dir, source.path).split(sep).join("/")}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/")}, the one place for it)`);
+                    problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${printedPath(relative(dir, source.path).split(sep).join("/"))}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${printedPath(relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/"))}, the one place for it)`);
             }
         }
-        const tests = await proofTests(dir, entry, packageSources, run, verusVersion, found.metadata);
+        const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata);
         lines.push(...tests.lines);
+        // Without a trust list, each SPOT the package's sources mark is an obligation, and a test target's verified run that
+        // holds it its evidence.
+        if (expectFile === undefined) {
+            const show = (path) => pathFrom(crate, path);
+            const spots = spotObligations(ledger, packageSources, show);
+            lines.push(...spots.lines);
+            for (const fn of tests.verified) {
+                const key = spotKey(show(fn.file), fn.line, fn.column, fn.name);
+                if (spots.keys.has(key))
+                    ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
+            }
+        }
         problems.push(...tests.problems);
         if (!tests.complete)
             complete = false;
@@ -13186,17 +23332,17 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
             }
     }
     if (!lines.length)
-        return { lines: [`${crate} builds no library or binary crate.`], matches: false };
+        return { lines: [`${printedPath(crate)} builds no library or binary crate.`], matches: false };
     // An account with nothing verified holds no assumption only because there is nothing to check: it fails, never passes.
     if (verifiedTargets === 0 && complete)
-        problems.push(`NOTHING VERIFIED ${crate}: no target of it holds a function or a type of its own that Verus verifies, so its account has nothing to hold`);
+        problems.push(`NOTHING VERIFIED ${printedPath(crate)}: no target of it holds a function or a type of its own that Verus verifies, so its account has nothing to hold`);
     const declared = all.filter(item => outsideSpecs.has(item.id));
     if (declared.length)
         lines.push("--- outside specs the crate declares (a plan reuses these and never declares one again)", ...declared.map(item => `declared   ${item.id} ${friendlyName(item.path)}`));
     if (glue.length)
         lines.push(`--- ${glue.length} target(s) of unverified glue, trusted as a whole`, ...glue);
     if (problems.length)
-        lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...problems);
+        lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...problems.map(problem => ledger.refusal(problem)));
     const ignored = all.filter(item => item.ignored);
     if (ignored.length)
         lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
@@ -13204,17 +23350,18 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     if (expectFile !== undefined) {
         const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
         if (expected === undefined)
-            lines.push(`--- ${expectFile} can't be read, so nothing was compared`, `trust account: DIFFERS from ${expectFile}`);
+            lines.push(ledger.incomplete(`--- ${printedPath(expectFile)} can't be read, so nothing was compared`));
         else if (!complete)
-            lines.push(`--- a VIR log above couldn't be read, so the trust account is incomplete`, `trust account: DIFFERS from ${expectFile}`);
+            lines.push(ledger.incomplete(`--- a VIR log above couldn't be read, so the trust account is incomplete`));
         else {
+            // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
+            // target's run verified whole too.
             const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile);
-            if (problems.length && compared.at(-1) === trustMatches(expectFile))
-                compared[compared.length - 1] = `trust account: DIFFERS from ${expectFile}`;
-            lines.push(...compared);
+            lines.push(compared.header, ...compared.differences.map(difference => ledger.refusal(difference)));
         }
-        const matches = lines.at(-1) === trustMatches(expectFile);
-        return { lines, matches, ...matches ? {} : refusal };
+        const verdict = ledger.verdict(expectFile);
+        lines.push(...verdict.lines);
+        return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
     }
     // A file Verus places an item in, under the project but outside the crate's folder (a #[path] module), is read too.
     const known = new Set(sources.map(source => source.path));
@@ -13232,18 +23379,22 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     // A listed file or folder that holds no source read here would leave nothing to hold to its comments: a typo, or a
     // file a plan names that moved, fails, as justify decides what a file owns.
     const read = sources.map(source => source.path);
-    const unread = (files ?? []).filter(file => {
+    const unlisted = (files ?? []).filter(file => {
         const path = [...absoluteFiles(crate, [file])][0];
         return !read.some(source => source === path || (path.endsWith(sep) && source.startsWith(path)));
     });
     const listed = read.filter(path => path.startsWith(`${resolve(crate)}${sep}`)).map(path => relative(crate, path).split(sep).join("/")).sort();
-    for (const file of unread)
-        lines.push(`FILES      ${file} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`);
+    for (const file of unlisted)
+        lines.push(ledger.refusal(`FILES      ${printedPath(file)} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).map(printedPath).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`));
     const justified = justify(all, sources, resolve(crate), root, files === undefined ? undefined : absoluteFiles(crate, files), buildScripts, resolved, complete);
-    lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines);
-    const ok = complete && !problems.length && !unread.length && justified.missing === 0 && justified.stray === 0;
-    lines.push(ok ? trustJustified : `trust account: NOT JUSTIFIED${complete ? "" : " (a VIR log couldn't be read)"}`);
-    return { lines, matches: ok, ...ok ? {} : refusal };
+    // Each assumption with no TRUSTED comment of its own, and each TRUSTED comment that sits on nothing, is refused.
+    const refused = new Set(justified.refused);
+    lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.map(printedPath).join(", ")}`}`, ...justified.lines.map((line, index) => refused.has(index) ? ledger.refusal(line) : line));
+    if (!complete)
+        lines.push(ledger.incomplete("INCOMPLETE a VIR log above couldn't be read, so what Verus verified and takes on trust there is unknown"));
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
 }
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
 const spawnCommand = (argv, options) => new Promise(done => {
@@ -13272,17 +23423,44 @@ const spawnCommand = (argv, options) => new Promise(done => {
     const stdout = [];
     const stderr = [];
     let timedOut = false;
+    let exited;
+    let grace;
+    let settled = false;
+    const ended = { stdout: false, stderr: false };
     const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
         timedOut = true;
-        child.kill("SIGKILL");
+        // Once the command has exited, what holds its output is a process it started, which killing it wouldn't end.
+        if (exited === undefined)
+            child.kill("SIGKILL");
+        else
+            finish(exited.code);
     }, options.timeoutMs);
     child.stdout.on("data", (chunk) => stdout.push(chunk));
     child.stderr.on("data", (chunk) => stderr.push(chunk));
+    child.stdout.on("end", () => { ended.stdout = true; });
+    child.stderr.on("end", () => { ended.stderr = true; });
+    // Output a process the command started still held open when reading stopped is cut short.
     const finish = (code, error) => {
+        if (settled)
+            return;
+        settled = true;
         clearTimeout(timer);
-        done({ exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut, ...error === undefined ? {} : { error: error.message } });
+        clearTimeout(grace);
+        child.stdout.destroy();
+        child.stderr.destroy();
+        const cut = error === undefined && exited !== undefined;
+        done({
+            exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut,
+            ...cut && !ended.stdout ? { stdout_truncated: true } : {}, ...cut && !ended.stderr ? { stderr_truncated: true } : {},
+            ...error === undefined ? {} : { error: error.message },
+        });
     };
     child.on("error", error => finish(null, error));
+    // Once the command has exited, its output is read for a short grace only.
+    child.on("exit", code => {
+        exited = { code };
+        grace = setTimeout(() => finish(code), outputGraceMs);
+    });
     child.on("close", code => finish(code));
 });
 /** How the committed gate is called for Verus. */
@@ -13368,7 +23546,7 @@ async function checkTrust(args, release) {
     }
     const crate = resolve(options.crate ?? process.cwd());
     if (!(await stat(crate).catch(() => undefined))?.isDirectory()) {
-        process.stderr.write(`trust-gate.mjs verus: --crate ${crate} isn't a folder.\n${verusGateUsage}\n`);
+        process.stderr.write(`trust-gate.mjs verus: --crate ${printedPath(crate)} isn't a folder.\n${verusGateUsage}\n`);
         return 2;
     }
     const { run, environment } = accountRunner(crate, spawnCommand, verusVersion);
@@ -13388,7 +23566,11 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
-return { checkTrust };
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+})();
+
+const verusGateModule = module_backends_verus_account;
+return verusGateModule;
 })();
 
 const served = ["lemmascript","verus"];
@@ -13401,7 +23583,7 @@ else if (backend === "--help" || backend === "-h") {
 }
 else if (backend === "verus") process.exitCode = await verusGate.checkTrust(rest, {"version":"0.2026.11.29.f823b28","sha256":{"linux-x64":"1cb9ec46bb68674a46697f1abb50b2471eda7bd91604cc5fca616821678acb16","linux-arm64":"04d4734090552428266cf1b15435f0b604603c4b9ec02dbb1dd1120e62bc3e09","darwin-arm64":"ba1f2414ad310b244e5ce69d92346cce69f63d03a3ebb74e452f5e064335e45d","darwin-x64":"41e7fc6f9b479404c2b62eaaa3ba3ea818e0b5aa7841afb51cafc5419f2d989c","win32-x64":"40e564b0cb5d2407185a1f0a8c5598734ca2c13878284b53b055fe9cc13002e4","win32-arm64":"8d693ef5bcbd53623bf91251f98807dd63fa3f30a5b9e6555f43ddf71877e34e"}});
 else if (served.includes(backend) || (backend === "pulse-csharp-files" && served.includes("pulse-csharp"))) {
-  const gateResult = await kitGate.trustGate(process.argv.slice(2), decodeURIComponent(new URL("./PddKitAudit.lean", import.meta.url).pathname));
+  const gateResult = await kitGate.trustGate(process.argv.slice(2), fileURLToPath(new URL("./PddKitAudit.lean", import.meta.url)));
   if (gateResult.exitCode === 2) console.error(gateResult.text);
   else console.log(gateResult.text);
   process.exitCode = gateResult.exitCode;

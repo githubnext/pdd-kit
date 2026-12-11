@@ -1,16 +1,16 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { delimiter, dirname, join, sep } from "node:path";
 import { test } from "node:test";
 import { promisify } from "node:util";
 
 import { systemLine } from "../src/backends/system.ts";
-import { findUnzipLines, unzipLine } from "../src/backends/unzip.ts";
-import { elanInstallLines, leanToolchainInstallLines, pinnedLeanChildEnvironment, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
+import { findUnzipLines, unzipLine } from "../src/backends/unzip-rules.ts";
+import { elanInstallLines, leanToolchainInstallLines, pinnedLeanEnvironment, pinnedLeanInstalled, pinnedLeanLines, pinnedLeanPackageLines } from "../src/backends/lean-kit/elan.ts";
 import { elanPin, leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
 import { lscPin } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascript } from "../src/backends/lemmascript/index.ts";
@@ -28,9 +28,9 @@ test("setup and CI install the pinned elan from its release archive, checked by 
   assert.ok(script.includes(releases), "it downloads from the pinned release");
   assert.doesNotMatch(script, /elan-init\.sh|raw\.githubusercontent|master/, "never elan's unpinned installer script");
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("tar -xzf"), "the checksum is checked before anything is unpacked");
-  assert.ok(script.includes(`${findUnzipLines.join("\n")}\n`) && script.includes(`*.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;;`), "Windows' zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
+  assert.ok(script.includes(`${findUnzipLines().join("\n")}\n`) && script.includes(`*.zip) ${unzipLine('"$work/$archive"', '"$work/elan"')} ;;`), "Windows' zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
   assert.match(script, /"\$curl" --disable --proto '=https' --tlsv1\.2 /, "curl reads no configuration file: --disable is its first argument");
-  assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["npm", "/bin/sh", "/bin/sh", "/bin/sh"]);
+  assert.deepEqual(lemmascript.ci.install.map(step => step.run.argv[0]), ["/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"]);
   assert.equal(lemmascript.ci.install[1]!.run, lemmascript.setup.install[1]);
   assert.match(lemmascript.ci.install[1]!.name, /pinned elan/);
   assert.ok(lemmascript.setup.pins.some(pin => pin.tool === "elan" && pin.version === elanPin.version));
@@ -45,7 +45,7 @@ test("setup and CI install the pinned Lean toolchain from its release zip, check
   }
   assert.ok(script.includes(`https://github.com/leanprover/lean4/releases/download/v${leanToolchainPin.version}/$archive`));
   assert.ok(script.indexOf("not the $pinned pdd-kit pins") < script.indexOf("unzip"), "the checksum is checked before anything is unpacked");
-  assert.ok(script.includes(`${findUnzipLines.join("\n")}\n${unzipLine('"$work/$archive"', '"$work/lean"')}\n`), "the zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
+  assert.ok(script.includes(`${findUnzipLines().join("\n")}\n${unzipLine('"$work/$archive"', '"$work/lean"')}\n`), "the zip is unpacked as the Verus install unpacks its own: unzip, else Windows' tar.exe, else a stop naming both");
   assert.equal(lemmascript.ci.install[2]!.run, lemmascript.setup.install[2]);
   for (const command of [...lemmascript.setup.install, ...lemmascript.ci.install.map(step => step.run)]) {
     assert.doesNotMatch(command.argv.join(" "), /elan toolchain install|elan-init\.sh/, "no unpinned download");
@@ -81,7 +81,7 @@ async function fakeRelease(root: string): Promise<{ folder: string; sha256: stri
 const exists = (path: string) => stat(path).then(() => true, () => false);
 
 test("an archive whose SHA-256 isn't the pinned one stops the install before it is unpacked or run", { skip: skipWithoutShell }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-elan-"));
+  const root = temporary("pdd-kit-elan-");
   try {
     const { folder, ran } = await fakeRelease(root);
     const failed = await run("sh", ["-c", localScript(folder)], { env: { PATH: "/usr/bin:/bin", HOME: root } }).then(() => undefined, (error: { code: number; stderr: string }) => error);
@@ -94,7 +94,7 @@ test("an archive whose SHA-256 isn't the pinned one stops the install before it 
 });
 
 test("the pinned archive's elan-init runs as elan's own installer runs it, and GitHub Actions' later steps find elan", { skip: skipWithoutShell }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-elan-"));
+  const root = temporary("pdd-kit-elan-");
   try {
     const { folder, sha256, ran } = await fakeRelease(root);
     const pinned = Object.fromEntries(Object.values(elanPin.archives).map(({ sha256: pin }) => [`pinned=${pin}`, `pinned=${sha256}`]));
@@ -110,7 +110,7 @@ test("the pinned archive's elan-init runs as elan's own installer runs it, and G
 });
 
 test("a machine the pin has no archive for stops before anything is downloaded, and an elan already on PATH is left as it is", { skip: skipWithoutShell }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-elan-"));
+  const root = temporary("pdd-kit-elan-");
   try {
     const { folder, ran } = await fakeRelease(root);
     // elan is installed for the pinned Lean alone, so a machine Lean has no build for stops it first.
@@ -154,7 +154,7 @@ const leanScript = (folder: string, sha256?: string) => {
 };
 
 test("a Lean zip whose SHA-256 isn't the pinned one stops the install before it is unpacked, and nothing lands in elan's toolchains", { skip: skipWithoutZip }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-"));
+  const root = temporary("pdd-kit-lean-");
   try {
     const { folder } = await fakeLeanRelease(root);
     const elanHome = join(root, "elan-home");
@@ -168,7 +168,7 @@ test("a Lean zip whose SHA-256 isn't the pinned one stops the install before it 
 });
 
 test("the pinned Lean zip's toolchain moves to the folder elan names leanprover/lean4:v4.34.0, with no elan on PATH, and a folder already there is left as it is", { skip: skipWithoutZip }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-"));
+  const root = temporary("pdd-kit-lean-");
   try {
     const { folder, sha256 } = await fakeLeanRelease(root);
     const elanHome = join(root, "elan-home");
@@ -186,7 +186,7 @@ test("the pinned Lean zip's toolchain moves to the folder elan names leanprover/
 });
 
 test("a checked Lean zip without one toolchain folder holding bin/lean installs nothing", { skip: skipWithoutZip }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-"));
+  const root = temporary("pdd-kit-lean-");
   try {
     const { folder, sha256 } = await fakeLeanRelease(root, false);
     const elanHome = join(root, "elan-home");
@@ -200,14 +200,14 @@ test("a checked Lean zip without one toolchain folder holding bin/lean installs 
 });
 
 test("an install that loses the race for the toolchain folder uses the winner's when it holds bin/lean, stops when it doesn't, and never writes into it", { skip: skipWithoutZip }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-"));
+  const root = temporary("pdd-kit-lean-");
   try {
     const { folder, sha256 } = await fakeLeanRelease(root);
     const elanHome = join(root, "elan-home");
     const toolchains = join(elanHome, "toolchains");
     const toolchain = join(toolchains, "leanprover--lean4---v4.34.0");
     const env = { PATH: "/usr/bin:/bin", HOME: root, ELAN_HOME: elanHome };
-    const place = 'command -p mv "$work/place/${dest##*/}" "$toolchains/"';
+    const place = 'system_run mv "$work/place/${dest##*/}" "$toolchains/"';
     assert.ok(leanScript(folder, sha256).includes(place));
     // Another install puts its toolchain there between the run's look and its move: the move fails, and the run uses
     // that one, as it made it.
@@ -235,7 +235,7 @@ test("an install that loses the race for the toolchain folder uses the winner's 
 });
 
 test("two installs of the pinned Lean toolchain at once leave one toolchain and none of their own folders, and both succeed", { skip: skipWithoutZip }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-"));
+  const root = temporary("pdd-kit-lean-");
   try {
     const { folder, sha256 } = await fakeLeanRelease(root);
     const elanHome = join(root, "elan-home");
@@ -291,7 +291,7 @@ const ranPinned = (elanHome: string) => `the pinned lake\nleanprover/lean4:v4.34
 const guardedBuild = [...pinnedLeanLines(), 'cd "$1"', ...pinnedLeanPackageLines(), "lake build"].join("\n");
 
 test("a build runs the installed pinned toolchain's own lake, never one PATH names, with ELAN_TOOLCHAIN naming it, so elan selects nothing it would download", { skip: skipWithoutShell }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-guard-"));
+  const root = temporary("pdd-kit-lean-guard-");
   try {
     const { pkg, bin, ran } = await guardedPackage(root, "leanprover/lean4:v4.34.0\r\n");
     const elanHome = join(root, "elan-home");
@@ -304,7 +304,7 @@ test("a build runs the installed pinned toolchain's own lake, never one PATH nam
 });
 
 test("a Lake package whose lean-toolchain names another toolchain, or none, stops before lake, and so does a machine without the pinned toolchain installed", { skip: skipWithoutShell }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-guard-"));
+  const root = temporary("pdd-kit-lean-guard-");
   try {
     const elanHome = join(root, "elan-home");
     await fakeToolchain(elanHome);
@@ -339,7 +339,7 @@ test("a Lake package whose lean-toolchain names another toolchain, or none, stop
 });
 
 test("a build runs only with an absolute elan home, the one it checked, and hands lake that home: an ELAN_HOME set but empty or relative stops it", { skip: skipWithoutShell }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-home-"));
+  const root = temporary("pdd-kit-lean-home-");
   try {
     // The pinned toolchain under root/elan-home and under root/.elan: a relative ELAN_HOME of elan-home names the first
     // from root, where the build starts, and nothing from the package, where lake runs and elan would read it.
@@ -378,7 +378,7 @@ test("a build runs only with an absolute elan home, the one it checked, and hand
 });
 
 test("a pinned lake that isn't executable, or has only another system's name, stops the build, which never runs a lake PATH names in its place", { skip: skipWithoutShell }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-lake-"));
+  const root = temporary("pdd-kit-lean-lake-");
   try {
     const elanHome = join(root, "elan-home");
     await fakeToolchain(elanHome);
@@ -405,7 +405,7 @@ test("a pinned lake that isn't executable, or has only another system's name, st
 });
 
 test("a build hands the pinned lake no spelling of an inherited Lake override, ELAN_HOME or ELAN_TOOLCHAIN, only the pinned toolchain's own", { skip: skipWithoutShell }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-override-"));
+  const root = temporary("pdd-kit-lean-override-");
   try {
     const elanHome = join(root, "elan-home");
     // The pinned lake records every variable Lake reads to pick a toolchain or a program, and every one elan reads to pick
@@ -422,7 +422,7 @@ test("a build hands the pinned lake no spelling of an inherited Lake override, E
 });
 
 test("in a Turkish locale too, a build hands the pinned lake only the pinned toolchain's own ELAN_HOME, ELAN_TOOLCHAIN and LAKE_OVERRIDE_LEAN", { skip: skipWithoutShell }, async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-locale-"));
+  const root = temporary("pdd-kit-lean-locale-");
   try {
     // In tr_TR, `i` and `I` aren't each other's other case, so a case-insensitive match in that locale misses
     // Elan_Toolchain and Lake_Override_Lean. The locale is made in this test's own folder.
@@ -441,19 +441,19 @@ test("in a Turkish locale too, a build hands the pinned lake only the pinned too
   }
 });
 
-test("a build stops before lake when the environment's variable names can't be listed or matched, even after part of the list, rather than keep a spelling it couldn't see", { skip: skipWithoutShell }, async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-names-"));
+test("a build stops before lake when the environment's variable names can't be listed or matched, even after part of the list, rather than keep a spelling it couldn't see", { skip: skipWithoutShell }, async () => {
+  const root = temporary("pdd-kit-lean-names-");
   try {
     const elanHome = join(root, "elan-home");
     await fakeToolchain(elanHome);
     const { pkg, bin, ran } = await guardedPackage(root, "leanprover/lean4:v4.34.0\n");
-    // bash takes a function from its environment (BASH_FUNC_<name>%%), and this one stands in for the `command` builtin:
-    // awk or grep then fails as a broken system's would, after writing part of its output.
-    const failing = '() { if [ "$1" = -p ] && [ "$2" = "$FAILING_PROGRAM" ]; then printf \'%s\\n\' PATH pdd_kit_names_end; return "$FAILING_STATUS"; fi; builtin command "$@"; }';
-    const taken = await run("bash", ["--norc", "--noprofile", "-c", "type -t command"], { env: { PATH: "/usr/bin:/bin", HOME: root, "BASH_FUNC_command%%": failing } }).then(({ stdout }) => stdout.trim(), () => "");
-    if (taken !== "function") return t.skip("this bash takes no function from its environment");
-    for (const [program, status] of [["awk", "2"], ["grep", "2"]] as const) {
-      const stopped = await run("bash", ["--norc", "--noprofile", "-c", guardedBuild, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, Elan_Toolchain: "leanprover/lean4:v4.29.0", "BASH_FUNC_command%%": failing, FAILING_PROGRAM: program, FAILING_STATUS: status } }).then(() => undefined, (error: { code?: number; stderr?: string }) => error);
+    // awk or grep then fails as a broken system's would, after writing part of its output: a function in the place of the
+    // system's program, where the build runs it.
+    const failing = "pdd_failing() { printf '%s\\n' PATH pdd_kit_names_end; return 2; }";
+    for (const program of ["awk", "grep"] as const) {
+      const build = guardedBuild.replace(`system_run ${program} `, "pdd_failing ");
+      assert.notEqual(build, guardedBuild, `the build runs the system's ${program}`);
+      const stopped = await run("bash", ["--norc", "--noprofile", "-c", `${failing}\n${build}`, "guard", pkg], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: root, ELAN_HOME: elanHome, LAKE_RAN: ran, Elan_Toolchain: "leanprover/lean4:v4.29.0" } }).then(() => undefined, (error: { code?: number; stderr?: string }) => error);
       assert.equal(stopped?.code, 1, `${program} failing stops the build`);
       assert.match(stopped?.stderr ?? "", /^the environment's variable names can't be read, so elan didn't run and downloaded nothing$/m);
       assert.equal(await stat(ran).then(() => true, () => false), false, `${program} failing: no lake ran`);
@@ -464,7 +464,7 @@ test("a build stops before lake when the environment's variable names can't be l
 });
 
 test("a trace of a build shows no value the environment holds for a variable the lines drop or don't use", { skip: skipWithoutShell }, async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-trace-"));
+  const root = temporary("pdd-kit-lean-trace-");
   try {
     const elanHome = join(root, "elan-home");
     await fakeToolchain(elanHome);
@@ -480,7 +480,7 @@ test("a trace of a build shows no value the environment holds for a variable the
 });
 
 test("pdd-kit's own Lean runs get the same answer: ELAN_HOME and ELAN_TOOLCHAIN naming the home checked and the pinned toolchain, or why not", async () => {
-  const root = await mkdtemp(join(tmpdir(), "pdd-kit-lean-guard-"));
+  const root = temporary("pdd-kit-lean-guard-");
   try {
     const elanHome = join(root, "elan-home");
     await fakeToolchain(elanHome);
@@ -499,11 +499,6 @@ test("pdd-kit's own Lean runs get the same answer: ELAN_HOME and ELAN_TOOLCHAIN 
     const missing = await pinnedLeanEnvironment(root, { ELAN_HOME: join(root, "empty") });
     assert.ok("problem" in missing && missing.problem.startsWith("Lean 4.34.0 isn't where elan finds it"));
     const relative = "isn't an absolute path on this system";
-    // The one environment every Lean and Lake process gets, from a Windows environment with every spelling.
-    const pinnedToolchain = { home: "C:\\elan", folder: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0", bin: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0\\bin", lean: "C:\\elan\\toolchains\\leanprover--lean4---v4.34.0\\bin\\lean.exe" };
-    const windowsEnv = { Path: "C:\\Windows", lake_override_lean: "true", Lake_Override_Lean: "true", LAKE_OVERRIDE_LEAN: "true", lean_sysroot: "D:\\other", Elan_Home: "D:\\other", elan_toolchain: "other", Lean_CC: "D:\\cc.exe", curl: "D:\\curl.exe", KEPT: "yes" };
-    const child = pinnedLeanChildEnvironment(windowsEnv, pinnedToolchain, "win32");
-    assert.deepEqual(child, { KEPT: "yes", Path: `${pinnedToolchain.bin};C:\\Windows`, ELAN_HOME: "C:\\elan", ELAN_TOOLCHAIN: "leanprover/lean4:v4.34.0", LAKE_OVERRIDE_LEAN: "false", LEAN: pinnedToolchain.lean, LEAN_SYSROOT: pinnedToolchain.folder, ELAN: "" });
     // On Linux and macOS, by their rules.
     for (const [env, says] of [[{ ELAN_HOME: "" }, "ELAN_HOME is set but empty"], [{ ELAN_HOME: "elan-home" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "C:/elan-home" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "\\\\server\\share" }, `ELAN_HOME ${relative}`], [{ ELAN_HOME: "/x/elan-home\n" }, "ELAN_HOME holds a control character"], [{ ELAN_HOME: "/x/elan-home:/usr/bin" }, "ELAN_HOME holds PATH's separator"], [{ HOME: "" }, "ELAN_HOME isn't set and HOME is empty"], [{}, "ELAN_HOME isn't set and HOME is empty"], [{ HOME: "home" }, `HOME ${relative}`]] as const) {
       const refused = await pinnedLeanInstalled(env, "linux");

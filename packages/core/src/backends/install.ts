@@ -1,5 +1,4 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync } from "node:fs";
 import { access, lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -9,11 +8,14 @@ import { fileURLToPath } from "node:url";
 import { BUILD_COMMAND, loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { processFailure, runProcess, shellQuote, type ProcessOptions, type ProcessResult } from "../workflows/lib/processes.ts";
-import { shProgram } from "./sh.ts";
+import { commandProgram, invocation, launchArgs, programAt, programEnvironment, spawnProgramSync, type ResolvedProgram } from "../program-launch.ts";
+import { posixSh, shProgram } from "./sh.ts";
 import { buildHere, hostPlatform, platformsText } from "./system.ts";
 import { isMarkFor, isPlainName, markLine } from "./tool-mark.ts";
 import { toolsHome } from "./tools-home.ts";
 import type { Command } from "./types.ts";
+import { jobRecordOf, takeover, type JobRecord } from "./install-lock-rules.ts";
+import { glibcAllows, glibcAtLeast, installRemedy as remedyText, isOneFolder, isPortableName } from "./install-rules.ts";
 
 /**
  * A backend's tool couldn't be installed at the version pdd-kit pins, so nothing about the unit can be checked. Its
@@ -137,9 +139,7 @@ const defaultInstallTimeoutMs = 60 * 60_000;
  * pin: a unit that needs such a tool is checked on Linux.
  */
 export function installRemedy(tool: Pick<PinnedTool, "tool" | "version" | "hosts" | "remedy">, platform: NodeJS.Platform): string {
-  const network = `Its install downloads from ${tool.hosts.join(", ")}: when a network or sandbox blocks them, allow them; otherwise ${tool.remedy ?? "check the network, or install it with pdd-setup"}. Then run this again.`;
-  if (platform !== "win32") return network;
-  return `This is Windows, and its install ran here as it is: when what it said is ${tool.tool} ${tool.version} itself not installing on Windows, check this unit on Linux, such as in WSL. ${network}`;
+  return remedyText(tool.tool, tool.version, [...tool.hosts], tool.remedy !== undefined, tool.remedy ?? "", platform === "win32");
 }
 
 /** Whether the agent session runs offline (ATOMIC_OFFLINE or PI_OFFLINE is set), so pdd-kit downloads nothing. */
@@ -159,18 +159,8 @@ function hostGlibc(): string | undefined {
   const header = (process.report.getReport() as { header?: { glibcVersionRuntime?: string } }).header;
   if (header?.glibcVersionRuntime) return header.glibcVersionRuntime;
   const ldd = ["/usr/bin/ldd", "/bin/ldd"].find(path => existsSync(path));
-  const first = ldd === undefined ? "" : spawnSync(ldd, ["--version"], { encoding: "utf8" }).stdout?.split("\n")[0] ?? "";
+  const first = ldd === undefined ? "" : spawnProgramSync(programAt(ldd), ["--version"], { encoding: "utf8" }).stdout?.split("\n")[0] ?? "";
   return /GLIBC|GNU libc/.test(first) ? /(\d+\.\d+)\s*$/.exec(first)?.[1] : undefined;
-}
-
-/** Whether glibc `version` is at least `floor`, each compared a number at a time. */
-function glibcAtLeast(version: string, floor: string): boolean {
-  const [have, need] = [version, floor].map(text => text.split(".").map(Number));
-  for (let index = 0; index < Math.max(have!.length, need!.length); index++) {
-    const [a, b] = [have![index] ?? 0, need![index] ?? 0];
-    if (a !== b) return a > b;
-  }
-  return true;
 }
 
 /**
@@ -190,9 +180,10 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
   const parts: readonly Artifact[] = Array.isArray(row) ? row : [row as Artifact];
   const floors = parts.flatMap(part => part.glibc === undefined ? [] : [part.glibc]);
   if (process.platform === "linux" && floors.length > 0) {
-    const floor = floors.reduce((a, b) => glibcAtLeast(a, b) ? a : b);
     const host = hostGlibc();
-    if (host === undefined || !glibcAtLeast(host, floor)) {
+    if (!glibcAllows(host !== undefined, host ?? "", floors)) {
+      // The floor the stop names: the highest of the parts', which the machine's glibc would have to reach.
+      const floor = floors.reduce((a, b) => glibcAtLeast(a, b) ? a : b);
       throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed, and its build for ${here} needs glibc ${floor} or later, and this machine has ${host === undefined ? "no glibc pdd-kit can find" : `glibc ${host}`}: check this unit on a Linux with glibc ${floor} or later.`);
     }
   }
@@ -201,7 +192,8 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
 
 /**
  * The folder holding `tool` at its pinned version in `toolsHome()`, installing it there first when it isn't: a copy a
- * previous run installed is reused. A tool whose name or version isn't plain (see plainTool), a platform the tool has no
+ * previous run installed is reused. A tool whose name or version isn't plain (see plainTool), isn't one path component
+ * (see isOneFolder) or isn't of the portable-name syntax (see isPortableName), a platform the tool has no
  * archive for, and an offline session (ATOMIC_OFFLINE or PI_OFFLINE set) install nothing. An install that fails, or
  * that finishes without the tool, throws ToolInstallStop. It leaves no empty folder it made behind, which would hide a
  * copy installed later. Installs of one tool at one version take turns, by the lock `takeInstallLock` takes: one that
@@ -211,6 +203,12 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
 export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Promise<string> {
   if (!plainTool(tool)) {
     throw new ToolInstallStop(tool.tool, tool.version, `${JSON.stringify(tool.tool)} ${JSON.stringify(tool.version)}: PDD Kit marks the folders it installs only for a tool name and version of printable ASCII without " or \\, so it can tell them as its own later: nothing was installed.`);
+  }
+  if (!isOneFolder(tool.tool) || !isOneFolder(tool.version)) {
+    throw new ToolInstallStop(tool.tool, tool.version, `${JSON.stringify(tool.tool)} ${JSON.stringify(tool.version)}: PDD Kit installs a tool only into <tools home>/<tool>/<version>, so its name and version must each name one folder: not empty, . or .., and without / or \\: nothing was installed.`);
+  }
+  if (!isPortableName(tool.tool) || !isPortableName(tool.version)) {
+    throw new ToolInstallStop(tool.tool, tool.version, `${JSON.stringify(tool.tool)} ${JSON.stringify(tool.version)}: PDD Kit installs a tool only under a name and version of lowercase ASCII letters, digits, . _ - and + only, not ending in ., and not a Windows device name such as con or nul, with or without an extension: nothing was installed.`);
   }
   const dir = join(toolsHome(), tool.tool, tool.version);
   if (await usable(tool, dir, signal)) return dir;
@@ -288,6 +286,55 @@ export async function pinnedToolHome(tool: PinnedTool, signal: AbortSignal): Pro
     if (!installed) {
       for (const folder of made) if (!await removeEmptyFolder(folder)) break;
     }
+  }
+}
+
+/** The script pdd-setup runs an install command through when the command names the tool it installs (`Command.lock`). */
+const installLockScript = fileURLToPath(new URL("../../scripts/install-lock.mjs", import.meta.url));
+
+/**
+ * `command` as pdd-setup runs it: when it names the pinned tool it installs, through `scripts/install-lock.mjs`, which
+ * runs it holding that tool's install lock ({@link runUnderInstallLock}); else as it is.
+ */
+export function setupCommand(command: Command): Command {
+  if (command.lock === undefined) return command;
+  return { ...command, argv: ["node", installLockScript, command.lock.tool, command.lock.version, "--", ...command.argv] };
+}
+
+/**
+ * Runs `argv` in this process's folder while holding the install lock of `tool` at `version`, the lock pdd-kit's own
+ * install of that tool takes, and waits as that install does for what the command leaves running. Its output is passed
+ * on; the result is its exit status. It stops with ToolInstallStop, whatever the command's status, when `tool` or
+ * `version` isn't a portable name (see isPortableName), as a tool pdd-kit installs must be, when `signal` ends the
+ * command or the wait for what it started, and when the lock file was removed or replaced while it ran.
+ */
+export async function runUnderInstallLock(tool: string, version: string, argv: readonly string[], signal: AbortSignal): Promise<number> {
+  // Both name the lock's folder and file under the tools folder, as they name the tool's own folder (pinnedToolHome).
+  // A portable name has no separator and doesn't end in `.`, so it names one file there, and on Windows no device.
+  if (!isPortableName(tool) || !isPortableName(version)) {
+    throw new ToolInstallStop(tool, version, `${JSON.stringify(tool)} ${JSON.stringify(version)}: an install lock is named only by a tool name and version of lowercase ASCII letters, digits, . _ - and + only, not ending in ., and not a Windows device name such as con or nul, with or without an extension.`);
+  }
+  const pin: PinnedTool = { tool, version, installed: async () => false, install: () => [], hosts: [], relocatable: true };
+  const lock = await takeInstallLock(pin, signal, async () => false);
+  if (lock === "installed") return 0;
+  const stopped = () => new ToolInstallStop(tool, version, `${tool} ${version}'s install was stopped (${signal.reason instanceof Error ? signal.reason.message : String(signal.reason)}) before it and what it started had ended, so it isn't known to be done. Run it again.`);
+  try {
+    let ran: Awaited<ReturnType<InstallLock["run"]>>;
+    try {
+      ran = await lock.run(argv, { cwd: process.cwd(), signal, env: process.env, maxStderrChars: 1_000_000 });
+    } catch (error) {
+      if (signal.aborted) throw stopped();
+      throw error;
+    }
+    const { result, ended } = ran;
+    process.stdout.write(result.stdout);
+    process.stderr.write(result.stderr);
+    if (result.error !== undefined) process.stderr.write(`${argv[0]} didn't run: ${result.error}\n`);
+    if (signal.aborted || !ended) throw stopped();
+    lock.check();
+    return result.exit_code ?? 1;
+  } finally {
+    await lock.release();
   }
 }
 
@@ -441,11 +488,54 @@ type InstallLock = {
 };
 
 /**
- * What a command run under the lock on Windows starts as: it waits for one line on its stdin, which the install sends
- * once the command is in the install's job, and only then runs the command, `$@`; without that line it exits 97 and
- * runs nothing.
+ * What a command run under the lock on Windows starts as: Node, which waits for one line on its stdin, which the install
+ * sends once Node is in the install's job, and only then starts the command, `verbatim file …args` after `--`, with the
+ * rest of its stdin, and exits with its status; without that line it exits 97 and starts nothing. The gate is Node, not
+ * Git for Windows' sh, which globs an argument such as git's sparse pattern `/*` and rewrites one that looks like a
+ * POSIX path: the command starts as the install would start it itself.
  */
-const jobGate = 'IFS= read -r _gate || exit 97; exec "$@"';
+const jobGate = [
+  'const { readSync } = require("node:fs");',
+  'const { spawnSync } = require("node:child_process");',
+  "const byte = Buffer.alloc(1);",
+  'const read = () => { try { return readSync(0, byte, 0, 1, null); } catch (error) { if (error.code === "EOF") return 0; throw error; } };',
+  "do { if (read() === 0) process.exit(97); } while (byte[0] !== 10);",
+  "const [verbatim, file, ...args] = process.argv.slice(1);",
+  'const run = spawnSync(file, args, { stdio: "inherit", windowsHide: true, windowsVerbatimArguments: verbatim === "1" });',
+  'if (run.error) { console.error(`${file} wasn\'t started: ${run.error.message}`); process.exit(127); }',
+  "process.exit(run.status ?? 1);",
+].join("\n");
+
+/**
+ * The gate of a command whose program only a shell's search finds, such as npm's `npm.cmd` and shell shim: Git for
+ * Windows' sh, with every argument excluded from its rewriting of paths (`MSYS2_ARG_CONV_EXCL`).
+ */
+const shGate = 'IFS= read -r _gate || exit 97; exec "$@"';
+
+/**
+ * The file `jobGate` starts for `program` on Windows. `sh` and `posixSh`, the names pdd-kit's install commands give the
+ * shell, are Git for Windows' sh by its full path (`shProgram`), which PATH may not name when it holds only Git's `cmd`
+ * folder; any other program is the file `commandProgram` finds, as `runProcess` finds one. Undefined when there is none,
+ * such as for npm, whose `npm.cmd` and shell shim only a shell's search finds.
+ */
+function gateFile(program: string, sh: string | undefined, cwd: string, env: NodeJS.ProcessEnv): ResolvedProgram | undefined {
+  if (program === "sh" || program === posixSh) return sh === undefined ? undefined : programAt(sh);
+  return commandProgram(program, cwd, env);
+}
+
+/**
+ * What an install's command `argv` starts as on Windows, behind the gate that waits for the install's job, and the
+ * environment it starts in: `jobGate`, which starts `file`, the program `gateFile` found, as the door would, an `sh -c`
+ * script to the sh pdd-kit selects in its environment as `launchArgs` gives it, which the gate's Node passes on whole,
+ * since Git for Windows' sh cuts a script on its command line at 8,191 characters; or, for one only a shell finds, `sh`,
+ * Git for Windows' sh, with every argument excluded from its rewriting of paths.
+ */
+export function gatedCommand(argv: readonly string[], file: ResolvedProgram | undefined, sh: string | undefined, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform, exists?: (path: string) => boolean): { argv: string[]; env: NodeJS.ProcessEnv } {
+  if (file === undefined) return { argv: [sh!, "-c", shGate, "sh", ...argv], env: { ...env, MSYS2_ARG_CONV_EXCL: "*" } };
+  const launch = launchArgs(file, argv.slice(1), programEnvironment(env, platform), platform, exists);
+  const started = invocation(file, launch.args, launch.env, platform);
+  return { argv: [process.execPath, "-e", jobGate, "--", started.verbatim ? "1" : "0", started.file, ...started.args], env: launch.env };
+}
 
 /**
  * Takes the lock of installing `tool`: an exclusive lock, which the system holds, on the file `<version>.lock` in
@@ -475,9 +565,6 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   }
   const windows = process.platform === "win32";
   const sh = windows ? shProgram() : undefined;
-  if (windows && sh === undefined) {
-    throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its install runs its commands through Git for Windows' sh, and there is none here. Install Git for Windows, then run this again.`);
-  }
   // Windows: this process's session, which a job's name belongs to.
   const session = windows ? native.installSession() : 0;
   const folder = recordsFolder(tool);
@@ -501,19 +588,15 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
   };
   /**
    * Windows: the job of the install that holds the lock, or last held it while what its commands started could still
-   * run, and that install's session, from `<version>.job` in `recordsFolder`: `<session> <job name>`. `"none"` when the
-   * file isn't there or is empty, as an install leaves it once its commands' processes all ended; `"unknown"` when it
-   * can't be read, or holds anything else.
+   * run, and that install's session, from `<version>.job` in `recordsFolder`: `<session> <job name>`, as jobRecordOf
+   * reads it. Kind 0 when the file isn't there or is empty, as an install leaves it once its commands' processes all
+   * ended; kind 1 when it can't be read, or holds anything else.
    */
-  const recordedJob = async (): Promise<"none" | "unknown" | { session: number; name: string }> => {
+  const recordedJob = async (): Promise<JobRecord> => {
     const read = await readRecord(jobRecord);
-    if (read.kind !== "text") return read.kind;
-    const text = read.text;
-    if (text === "") return "none";
-    // Only what an install writes, byte for byte: a session number Windows can have, a job name of the form this
-    // install makes, and a newline.
-    const [, number, name] = /^(0|[1-9]\d{0,9}) (Local\\pdd-kit-install-[0-9a-f]+-[0-9a-f]+-[0-9a-f]{16})\n$/.exec(text) ?? [];
-    return number === undefined || name === undefined || Number(number) > 0xffff_ffff ? "unknown" : { session: Number(number), name };
+    // Only the form an install writes, byte for byte: a session number Windows can have, a job name of the form an
+    // install makes, and a newline. Whose job it is, the prefix of its name says, which takeover compares.
+    return read.kind === "text" ? jobRecordOf(read.text) : { kind: read.kind === "none" ? 0 : 1, session: 0, name: "" };
   };
   // Windows: the recorded job, which an install holds open while it waits, so that it isn't ended if its install is
   // killed meanwhile: the install that takes the lock next ends its processes and waits until none runs. It is only
@@ -535,7 +618,7 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       fd = await open(path);
       if (windows) {
         const recorded = await recordedJob();
-        if (typeof recorded === "object" && recorded.session === session && recorded.name.startsWith(jobPrefix(fd)) && held?.name !== recorded.name) {
+        if (recorded.kind === 2 && recorded.session === session && recorded.name.startsWith(jobPrefix(fd)) && held?.name !== recorded.name) {
           closeHeld();
           const found = native.installJobFind(recorded.name);
           if (found !== null) held = { name: recorded.name, id: found };
@@ -640,17 +723,21 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       // or `signal` stops the wait.
       quiet = await settle(Number.POSITIVE_INFINITY, signal, 0) !== "running";
     } else {
-      // The job an install that held the lock recorded, with what its commands started that may still run.
-      // A record names a job of this lock file, or it is one no install of it wrote.
-      const read = await recordedJob();
-      const recorded = typeof read === "object" && !read.name.startsWith(jobPrefix(fd)) ? "unknown" : read;
-      if (recorded === "unknown") {
+      // The job an install that held the lock recorded, with what its commands started that may still run. A record
+      // that names no job of this lock file is one no install of it wrote. takeover decides; ending a same-session
+      // job's processes and waiting for them is done here.
+      const recorded = await recordedJob();
+      const prefix = jobPrefix(fd);
+      // Windows is asked whether the session of a job of this lock file's is live only when it is another session.
+      const live = recorded.kind === 2 && recorded.name.startsWith(prefix) && recorded.session !== session && native.installSessionLive(recorded.session);
+      const decision = takeover(recorded, prefix, session, live);
+      if (decision === 2) {
         unknown = true;
-      } else if (recorded !== "none" && recorded.session !== session && native.installSessionLive(recorded.session)) {
+      } else if (decision === 3) {
         elsewhere = recorded.session;
       } else {
         quiet = true;
-        if (recorded !== "none" && recorded.session === session) {
+        if (decision === 1) {
           // A job this install held open while it waited, or that another waiting install holds, is that install's own:
           // its processes are ended, and waited for, at most jobEndWaitMs. A job no process held any more ended when its
           // last handle closed, and the system ended its processes then.
@@ -722,7 +809,15 @@ async function takeInstallLock(tool: PinnedTool, signal: AbortSignal, installed:
       // Until the wait after it says otherwise, what the command starts may write the folder.
       quiet = false;
       try {
-        result = await runProcess(windows ? [sh!, "-c", jobGate, "sh", ...argv] : argv, { ...options, ...windows ? { gate } : { inherit: [writers] } });
+        // On Windows a command always starts behind a gate that waits for the job: Node starting the command's program by
+        // its file, or, for one only a shell finds, sh; with neither, it doesn't start at all.
+        const file = windows ? gateFile(argv[0]!, sh, options.cwd, options.env ?? process.env) : undefined;
+        if (windows && file === undefined && sh === undefined) {
+          throw new ToolInstallStop(tool.tool, tool.version, `${tool.tool} ${tool.version} isn't installed: its command ${argv[0]} is no program file PATH names, and Git for Windows' sh, whose search would look for it, isn't here, so it didn't start. Install Git for Windows, or put ${argv[0]} on PATH, then run this again.`);
+        }
+        // The gate starts the command as the door would: its program file, or cmd.exe for a .cmd file, and Windows' quoting.
+        const command = windows ? gatedCommand(argv, file, sh, options.env ?? process.env) : { argv: [...argv], env: options.env };
+        result = await runProcess(command.argv, { ...options, env: command.env, ...windows ? { gate } : { inherit: [writers] } });
       } finally {
         settled = await settle(options.timeoutMs === undefined ? Number.POSITIVE_INFINITY : start + options.timeoutMs, options.signal);
         quiet = settled !== "running";

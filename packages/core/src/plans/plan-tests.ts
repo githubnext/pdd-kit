@@ -25,19 +25,27 @@
  *   skips a contract whose tool's source can't be read, offline.
  */
 
-import { execFile } from "node:child_process";
 import { mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, relative, resolve, sep } from "node:path";
-import { promisify } from "node:util";
 
+import { containedWrites, type ContainedWrites } from "../backends/contained-writes.ts";
+import { execProgram, notOnPath, resolveProgram } from "../program-launch.ts";
 import { nodesOfKinds } from "../tools/ast-grep.ts";
 import { annotated, type AnnotationReads, type Annotations, grammars, modelDeclarations, readAnnotations } from "./contract-names.ts";
 import { ranTags, testMarkers, testName } from "./fold-shape.ts";
 import { planTests, type ShapeProblem } from "./plan-shape.ts";
+import {
+  canState, commentSyntax, firstPlace, holdsOne, hostedTail, isMarkedAbove, isMissingTest, isTestsFile, isUnknownTest, lastPart, nextPlace,
+} from "./plan-test-rules.ts";
 import { commentsOf, holds, isNote, sentence } from "./promise-comments.ts";
 
-const run = promisify(execFile);
+/** git's output for `args`, run by the path PATH's absolute folders give it; rejects when git fails or there is none. */
+const git = (args: readonly string[], options: { signal: AbortSignal; maxBuffer?: number }) => new Promise<string>((done, fail) => {
+  const program = resolveProgram("git");
+  if (program === undefined) fail(new Error(notOnPath("git")));
+  else execProgram(program, args, options, (error, stdout) => error ? fail(error) : done(stdout));
+});
 
 /** Where a plan's tests are read: its repository, and the folder its relative links start from. */
 export interface TestsPlace {
@@ -67,42 +75,39 @@ const skipped = new Set(["node_modules", "target", "dist", "build", "out"]);
 /** A file larger than this is generated or data, never a file of tests. */
 const largest = 4 * 1024 * 1024;
 
-/** The repository's files, relative to its root with `/`: the ones git tracks or would, else every file in it. */
-async function repositoryFiles(repo: string, signal: AbortSignal): Promise<string[]> {
+/**
+ * The repository's files, relative to its root with `/`: the ones git tracks or would, else every file in it, listed
+ * through `files`, the repository's folder handles, and never through a link.
+ */
+async function repositoryFiles(repo: string, files: ContainedWrites, signal: AbortSignal): Promise<string[]> {
   try {
-    const { stdout } = await run("git", ["-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { maxBuffer: 1 << 28, signal });
+    const stdout = await git(["-C", repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { maxBuffer: 1 << 28, signal });
     return stdout.split("\0").filter(Boolean);
   } catch (error) {
     if (signal.aborted) throw error;
   }
-  const files: string[] = [];
+  const found: string[] = [];
   const walk = async (dir: string): Promise<void> => {
-    for (const entry of await readdir(join(repo, dir), { withFileTypes: true })) {
+    for (const entry of await files.list(join(repo, dir)) ?? []) {
       if (entry.name.startsWith(".") || skipped.has(entry.name)) continue;
       const path = dir ? `${dir}/${entry.name}` : entry.name;
-      if (entry.isDirectory()) await walk(path);
-      else if (entry.isFile()) files.push(path);
+      if (entry.kind === "folder") await walk(path);
+      else if (entry.kind === "file") found.push(path);
     }
   };
   await walk("");
-  return files;
+  return found;
 }
 
-/** Whether the comment and attribute lines right above a declaration carry a test's marker. */
-function markedAbove(lines: readonly string[], line: number): boolean {
-  const opens = /^(?:\/\*|\(\*)/;
-  let text = "";
-  let inBlock = false;
-  for (let at = line - 2; at >= 0; at--) {
-    const above = lines[at]!.trim();
-    if (inBlock || /(?:\*\/|\*\))$/.test(above)) {
-      text += above;
-      inBlock = !opens.test(above);
-    } else if (/^(?:\/\/|#!?\[|\[|\\\*)/.test(above)) text += above;
-    else break;
-  }
-  return testMarkers.some(marker => text.includes(marker));
-}
+/** The comment and attribute syntax read above a declaration, in every language a test may be in. */
+const syntax = commentSyntax();
+
+/** The markers a test may carry above it, and the statuses of a scenario whose check ran. */
+const markers = [...testMarkers];
+const ran = [...ranTags];
+
+/** Whether the comment and attribute lines right above the declaration on 1-based line `line` carry a test's marker. */
+const markedAbove = (trimmed: string[], line: number) => isMarkedAbove(trimmed, line - 1, markers, syntax);
 
 /** A declaration of a file: its name, the 1-based line it starts on, whether it is a test, and its code. */
 interface Declaration {
@@ -153,13 +158,24 @@ async function declarationsOf(repo: string, files: ReadonlyMap<string, string>, 
     const grammar = grammars[language];
     if (grammar) byGrammar.set(language, [...byGrammar.get(language) ?? [], file]);
     else {
-      const lines = text.split("\n");
+      const trimmed = text.split("\n").map(line => line.trim());
       declared.set(file, modelDeclarations(text, language).map(({ name, line }) =>
-        ({ name, line, test: testName(name.split(".").at(-1)!) || markedAbove(lines, line), language })));
+        ({ name, line, test: testName(lastPart(name)) || markedAbove(trimmed, line), language })));
     }
   }
   // The native search reports each file by its real path, so files are named from where the repository really is.
   const realRepo = await realpath(repo);
+  // Each file's lines, as written and trimmed, split once for all its declarations.
+  const split = new Map<string, { lines: string[]; trimmed: string[] }>();
+  const linesIn = (file: string) => {
+    let found = split.get(file);
+    if (!found) {
+      const lines = files.get(file)?.split("\n") ?? [];
+      found = { lines, trimmed: lines.map(line => line.trim()) };
+      split.set(file, found);
+    }
+    return found;
+  };
   for (const [language, paths] of byGrammar) {
     const grammar = grammars[language]!;
     const { matches } = await nodesOfKinds(grammar.declarations, grammar.fields, paths.map(path => join(repo, path)), signal);
@@ -167,10 +183,10 @@ async function declarationsOf(repo: string, files: ReadonlyMap<string, string>, 
       const name = grammar.declared(match);
       if (name === undefined) continue;
       const file = relative(realRepo, match.path).split(sep).join("/");
-      const lines = files.get(file)?.split("\n") ?? [];
+      const { lines, trimmed } = linesIn(file);
       const found = declared.get(file) ?? [];
       found.push({
-        name, line: match.startLine, test: testName(name) || markedAbove(lines, match.startLine), language,
+        name, line: match.startLine, test: testName(name) || markedAbove(trimmed, match.startLine), language,
         text: [...linesAbove(lines, match.startLine), ...linesOf(lines, match.startLine, match.text, language)].join("\n"),
       });
       declared.set(file, found);
@@ -183,7 +199,7 @@ async function declarationsOf(repo: string, files: ReadonlyMap<string, string>, 
  * The repository file a formal group's link names: the path after a GitHub link's `blob/<ref>/`, whatever slashes its ref
  * holds, or a relative link from the plan's folder or the repository's root.
  */
-function linkedFile(target: string, place: Required<Pick<TestsPlace, "repo">> & TestsPlace, known: ReadonlySet<string>): string | undefined {
+function linkedFile(target: string, place: Required<Pick<TestsPlace, "repo">> & TestsPlace, known: Set<string>): string | undefined {
   if (URL.canParse(target)) {
     const parsed = new URL(target);
     const azureDevOps = /(?:^|\.)dev\.azure\.com$/i.test(parsed.hostname) || /\.visualstudio\.com$/i.test(parsed.hostname);
@@ -195,8 +211,8 @@ function linkedFile(target: string, place: Required<Pick<TestsPlace, "repo">> & 
   const hosted = /^https?:\/\/[^/\s]+\/(?:[^\s]*?\/)?(?:-\/)?(?:blob|src|tree|raw)\/(.+?)(?:[?#].*)?$/.exec(target);
   if (hosted) {
     const parts = decodeURIComponent(hosted[1]!).split("/");
-    for (let at = 1; at < parts.length; at++) if (known.has(parts.slice(at).join("/"))) return parts.slice(at).join("/");
-    return undefined;
+    const at = hostedTail(parts, known);
+    return at === 0 ? undefined : parts.slice(at).join("/");
   }
   if (/^[a-z]+:/i.test(target)) return undefined;
   const starts = [...place.planDir ? [place.planDir] : [], place.repo];
@@ -222,9 +238,28 @@ export async function planTestProblems(
     return { problems: [], unread: "the plan's file isn't in a git repository, and no repository was named: name it with --repo <dir>" };
   }
   const repo = place.repo;
+  // The repository's files are read through folder handles bound at its top (or, outside git, at the folder above it,
+  // so its own folder can be listed), so a file it commits as a link, or one swapped in while the check reads, is never
+  // read as one of its own.
+  let files: ContainedWrites;
+  try {
+    files = await containedWrites(repo);
+  } catch (error) {
+    return { problems: [], unread: `its repository ${repo} couldn't be read (${error instanceof Error ? error.message : String(error)})` };
+  }
+  try {
+    return await testProblemsIn(repo, files, { scenarios, links, bare }, place, signal);
+  } finally {
+    files.close();
+  }
+}
+
+/** {@link planTestProblems} on the repository `repo`, whose files are read through `files`. */
+async function testProblemsIn(repo: string, files: ContainedWrites, tests: ReturnType<typeof planTests>, place: TestsPlace, signal: AbortSignal): Promise<TestsCheck> {
+  const { scenarios, links, bare } = tests;
   let all: string[];
   try {
-    all = await repositoryFiles(repo, signal);
+    all = await repositoryFiles(repo, files, signal);
   } catch (error) {
     if (signal.aborted) throw error;
     return { problems: [], unread: `its repository ${repo} couldn't be read (${error instanceof Error ? error.message : String(error)})` };
@@ -234,27 +269,29 @@ export async function planTestProblems(
   const entrypoints = new Set(bare.flatMap(({ names }) => names));
   const linked = new Set(links.flatMap(target => linkedFile(target, { ...place, repo }, known) ?? []));
   // Only the files that mention a name a scenario gives, and the linked ones, are read for their declarations.
+  const mentioned = [...named, ...entrypoints];
   const read = new Map<string, string>();
   const texts = new Map<string, string>();
   for (const file of all) {
     if (!languages[extname(file)]) continue;
-    const text = await readFile(join(repo, file), "utf8").catch(() => undefined);
+    // A file it can't read through the handles, a link included, is none of the repository's tests.
+    const text = await files.read(join(repo, file)).then(found => found?.text, () => undefined);
     if (text === undefined || text.length > largest) continue;
     texts.set(file, text);
-    if (linked.has(file) || [...named, ...entrypoints].some(name => text.includes(name))) read.set(file, text);
+    if (linked.has(file) || holdsOne(text, mentioned)) read.set(file, text);
   }
   const declared = await declarationsOf(repo, read, signal);
-  const declares = (file: string, name: string) =>
-    (declared.get(file) ?? []).some(declaration => declaration.name === name || declaration.name.split(".").at(-1) === name);
+  const namesIn = (file: string) => (declared.get(file) ?? []).map(({ name }) => name);
+  const declaredNames = [...declared.keys()].map(namesIn);
+  const scenarioTests = [...named];
   const problems: ShapeProblem[] = [];
   for (const { at, tags, names } of scenarios) {
-    if (names.length !== 1 || !tags.some(tag => ranTags.includes(tag))) continue;
-    if (![...declared.keys()].some(file => declares(file, names[0]!))) problems.push({ at, problem: "test-unknown", found: names[0]! });
+    if (isUnknownTest(tags, ran, names, declaredNames)) problems.push({ at, problem: "test-unknown", found: names[0]! });
   }
-  const testsFiles = [...declared.keys()].filter(file => linked.has(file) || [...named].some(name => declares(file, name))).sort();
+  const testsFiles = [...declared.keys()].filter(file => isTestsFile(linked.has(file), namesIn(file), scenarioTests)).sort();
   for (const file of testsFiles) {
     for (const { name, line, test } of declared.get(file)!) {
-      if (test && !named.has(name) && !named.has(name.split(".").at(-1)!)) {
+      if (isMissingTest(test, name, lastPart(name), scenarioTests)) {
         problems.push({ at: "plan", problem: "test-missing", found: name, expected: `${file}:${line}` });
       }
     }
@@ -283,7 +320,7 @@ function statedIn(bare: readonly { at: string }[], texts: ReadonlyMap<string, st
     const model = !grammars[language];
     for (const comment of commentsOf(text, language)) {
       // A model marks no promise of its own: there, any comment that reads as the sentence states it.
-      if ((!model && !comment.promise) || isNote(comment)) continue;
+      if (!canState(model, comment.promise, isNote(comment))) continue;
       for (const { at } of wanted) if (!stated.has(at) && holds(comment.lines, at)) stated.set(at, `${file}:${comment.at[0]! + 1}`);
     }
   }
@@ -310,7 +347,7 @@ async function unannotatedContracts(
     const names = new Set(bare.flatMap(({ names }) => names));
     for (const [file, declarations] of [...declared].sort(([a], [b]) => a < b ? -1 : 1)) {
       for (const { name, line, test, text, language } of declarations) {
-        const short = name.split(".").at(-1)!;
+        const short = lastPart(name);
         const grammar = grammars[language];
         // A name some declaration already annotates needs no question, wherever else it is declared, as in a probe.
         if (test || text === undefined || !grammar || contracted.get(short) === "" || !names.has(short)) continue;
@@ -329,16 +366,15 @@ async function unannotatedContracts(
         if (read !== text) await writeFile(code, read);
         if (!await grammar.contract({ file: code, text: read, annotations, signal, clauseFile })) continue;
         // A contract whose promises are annotated states the invariants its comments name, and this one is none of them.
-        const annotatedPromise = commentsOf(text, language).some(comment => comment.promise && !isNote(comment));
-        if (annotatedPromise) contracted.set(short, "");
-        else if (!contracted.has(short)) contracted.set(short, `${file}:${line}`);
+        const annotatedPromise = commentsOf(text, language).some(comment => canState(false, comment.promise, isNote(comment)));
+        contracted.set(short, nextPlace(contracted.has(short), contracted.get(short) ?? "", annotatedPromise, `${file}:${line}`));
       }
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
   return bare.flatMap(({ at, names }) => {
-    const where = names.map(name => contracted.get(name)).find(Boolean);
+    const where = firstPlace(names.map(name => contracted.get(name) ?? ""));
     return where ? [`"${at}": \`${where}\` has a contract with no invariant comments; does it state this invariant? If it does, write the invariant's sentence above the clause that states it, and show the contract in this invariant's fold.`] : [];
   });
 }
@@ -346,7 +382,7 @@ async function unannotatedContracts(
 /** The root of the git repository a folder is in, or nothing when it is in none. */
 export async function repositoryRoot(dir: string, signal: AbortSignal = new AbortController().signal): Promise<string | undefined> {
   try {
-    const { stdout } = await run("git", ["-C", dir, "rev-parse", "--show-toplevel"], { signal });
+    const stdout = await git(["-C", dir, "rev-parse", "--show-toplevel"], { signal });
     return stdout.trim() || undefined;
   } catch (error) {
     if (signal.aborted) throw error;

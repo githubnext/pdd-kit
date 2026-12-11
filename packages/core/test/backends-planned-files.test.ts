@@ -1,7 +1,7 @@
+import { setVariables, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -34,7 +34,7 @@ async function selectBackends(cwd: string, units: readonly SelectionUnit[], sign
 
 /** A repository with no verified/ folder and nothing the plan names, as a project gets before its first plan. */
 async function freshRepository(t: TestContext): Promise<string> {
-    const cwd = await mkdtemp(join(tmpdir(), "pdd-kit-planned-files-"));
+    const cwd = temporary("pdd-kit-planned-files-");
     t.after(() => rm(cwd, { recursive: true, force: true }));
     return cwd;
 }
@@ -44,19 +44,9 @@ async function put(cwd: string, path: string, text: string) {
     await writeFile(join(cwd, path), text);
 }
 
-/** Sets an environment variable for one test, restored after it. */
-function environment(t: TestContext, name: string, value: string) {
-    const saved = process.env[name];
-    process.env[name] = value;
-    t.after(() => {
-        if (saved === undefined) delete process.env[name];
-        else process.env[name] = saved;
-    });
-}
-
 /** A built PAL and palcs, as pdd-setup leaves them: the fakes the backend tests run, with PAL's argv logged to `palLog`. */
 async function builtTools(t: TestContext): Promise<{ palLog: string }> {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-planned-tools-"));
+    const root = temporary("pdd-kit-planned-tools-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const wrapper = (script: string) => `#!/bin/sh\nexec "${process.execPath}" "${join(fixtures, script)}" "$@"\n`;
     const pal = join(root, "pal", "target", "debug", "pal");
@@ -73,9 +63,7 @@ async function builtTools(t: TestContext): Promise<{ palLog: string }> {
         await writeFile(join(home, ".git", "HEAD"), `${commit}\n`);
     }
     const palLog = join(root, "pal.log");
-    environment(t, "PDD_KIT_PAL_HOME", join(root, "pal"));
-    environment(t, "PDD_KIT_PALCS_HOME", join(root, "pal-csharp"));
-    environment(t, "FAKE_PAL_LOG", palLog);
+    setVariables(t, { PDD_KIT_PAL_HOME: join(root, "pal"), PDD_KIT_PALCS_HOME: join(root, "pal-csharp"), FAKE_PAL_LOG: palLog });
     return { palLog };
 }
 

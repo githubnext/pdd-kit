@@ -1,11 +1,350 @@
-import { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, realpathSync, statSync } from "node:fs";
-import { cp, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
-import { homedir, tmpdir } from "node:os";
+import * as node_child_process from "node:child_process";
+import * as node_crypto from "node:crypto";
+import * as node_fs from "node:fs";
+import * as node_fs_promises from "node:fs/promises";
+import * as node_os from "node:os";
+import * as node_path from "node:path";
+
+// printed-path.ts
+const module_workflows_lib_printed_path = (() => {
+/**
+ * How an account prints a path a project chose. It imports nothing, since the committed trust gates carry it.
+ */
+/**
+ * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
+ * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
+ * name can't drive the terminal, and no two paths print alike.
+ */
+function printedPath(path) {
+    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
+        return path;
+    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+return { printedPath };
+})();
+
+// shell-words.ts
+const module_shell_words = (() => {
+/**
+ * How `pdd-kit tool env` writes a path or a value so a shell reads it back unchanged, proved with LemmaScript.
+ *
+ * Each runtime function is a loop over the text's characters. The readers below are the specification: what a POSIX
+ * shell and what PowerShell make of the words these functions write. The readers run only in this file's proofs and
+ * tests.
+ */
+/**
+ * What a POSIX shell reads from `word`, starting at index `i`, as quote removal does: `'…'` keeps every character
+ * inside it, `\c` outside quotes is the character `c` (but a backslash before a newline joins lines instead), `:` is
+ * itself, and `"$PATH"` is the value `path` of PATH. `state` is 0 outside quotes, 1 inside single quotes and 2 after a
+ * backslash; `acc` is what was read before `i`. It fails (`ok` false) for anything else: an unquoted space, `$`, `~`
+ * or any other character a shell might expand or split, and a word that ends inside quotes or after a backslash.
+ */
+//@ pure
+function readShFrom(word, i, state, acc, path) {
+    //@ type i nat
+    //@ decreases word.length - i
+    if (i >= word.length)
+        return state === 0 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = word.slice(i, i + 1);
+    if (state === 1) {
+        if (c === "'")
+            return readShFrom(word, i + 1, 0, acc, path);
+        return readShFrom(word, i + 1, 1, acc + c, path);
+    }
+    if (state === 2) {
+        if (c === "\n")
+            return { ok: false, text: "" };
+        return readShFrom(word, i + 1, 0, acc + c, path);
+    }
+    if (c === "'")
+        return readShFrom(word, i + 1, 1, acc, path);
+    if (c === "\\")
+        return readShFrom(word, i + 1, 2, acc, path);
+    if (c === ":")
+        return readShFrom(word, i + 1, 0, acc + ":", path);
+    if (word.slice(i, i + 7) === "\"$PATH\"")
+        return readShFrom(word, i + 7, 0, acc + path, path);
+    return { ok: false, text: "" };
+}
+/** What a POSIX shell reads from the whole of `word`, with `path` the value of PATH. */
+//@ pure
+function readShWord(word, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShWord(word, path)
+    return readShFrom(word, 0, 0, "", path);
+}
+/** The value an sh line `export PATH=…` gives PATH, when the shell's PATH was `path`. */
+//@ pure
+function readShPathLine(line, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readShPathLine(line, path)
+    if (line.slice(0, 12) !== "export PATH=")
+        return { ok: false, text: "" };
+    return readShFrom(line, 12, 0, "", path);
+}
+/** PowerShell reads ‘ ’ ‚ ‛ as single quotes too. */
+//@ pure
+function isPowershellQuote(c) {
+    // Note: the call is the function itself, which the quoting loop's proof relies on.
+    //@ ensures \result === isPowershellQuote(c)
+    return c === "'" || c === "‘" || c === "’" || c === "‚" || c === "‛";
+}
+/**
+ * What PowerShell makes of the expression `expr` from index `i`: single-quoted strings, where two quotes in a row are
+ * the second of them, `[IO.Path]::PathSeparator` (the value `separator`) and `$env:PATH` (the value `path`), joined by
+ * ` + `. `state` is 0 where a term starts, 1 inside a string and 2 after a term; `acc` is the value so far. It fails
+ * (`ok` false) for anything else, and for an expression that doesn't end after a term.
+ */
+//@ pure
+function readPowershellFrom(expr, i, state, acc, separator, path) {
+    //@ type i nat
+    //@ decreases expr.length - i
+    if (i >= expr.length)
+        return state === 2 ? { ok: true, text: acc } : { ok: false, text: "" };
+    const c = expr.slice(i, i + 1);
+    if (state === 1) {
+        if (isPowershellQuote(c)) {
+            const next = expr.slice(i + 1, i + 2);
+            if (isPowershellQuote(next))
+                return readPowershellFrom(expr, i + 2, 1, acc + next, separator, path);
+            return readPowershellFrom(expr, i + 1, 2, acc, separator, path);
+        }
+        return readPowershellFrom(expr, i + 1, 1, acc + c, separator, path);
+    }
+    if (state === 2) {
+        if (expr.slice(i, i + 3) === " + ")
+            return readPowershellFrom(expr, i + 3, 0, acc, separator, path);
+        return { ok: false, text: "" };
+    }
+    if (isPowershellQuote(c))
+        return readPowershellFrom(expr, i + 1, 1, acc, separator, path);
+    if (expr.slice(i, i + 24) === "[IO.Path]::PathSeparator")
+        return readPowershellFrom(expr, i + 24, 2, acc + separator, separator, path);
+    if (expr.slice(i, i + 9) === "$env:PATH")
+        return readPowershellFrom(expr, i + 9, 2, acc + path, separator, path);
+    return { ok: false, text: "" };
+}
+/** What PowerShell makes of the whole of `expr`. */
+//@ pure
+function readPowershellExpression(expr, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellExpression(expr, separator, path)
+    return readPowershellFrom(expr, 0, 0, "", separator, path);
+}
+/** The value a PowerShell line `$env:PATH = …` gives PATH, when the path separator is `separator` and PATH was `path`. */
+//@ pure
+function readPowershellPathLine(line, separator, path) {
+    // Note: a call is the reader itself, which the spot functions below rely on.
+    //@ ensures \result === readPowershellPathLine(line, separator, path)
+    if (line.slice(0, 12) !== "$env:PATH = ")
+        return { ok: false, text: "" };
+    return readPowershellFrom(line, 12, 0, "", separator, path);
+}
+/** The inside of `text`'s first `n` characters as sh quoting writes them: each `'` as `'\''`. */
+//@ pure
+function shQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return shQuotedPrefix(text, n - 1) + (c === "'" ? "'\\''" : c);
+}
+/** The inside of `text`'s first `n` characters as PowerShell quoting writes them: each quote twice. */
+//@ pure
+function powershellQuotedPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const c = text.slice(n - 1, n);
+    return powershellQuotedPrefix(text, n - 1) + (isPowershellQuote(c) ? c + c : c);
+}
+/** The first `k` folders of an sh PATH line, after `export PATH=`, as `shPathLine` writes them. */
+//@ pure
+function shPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "export PATH=";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return shPathPrefix(folders, k - 1) + (k > 1 ? ":" : "") + "'" + shQuotedPrefix(folder, folder.length) + "'";
+}
+/** The first `k` folders of a PowerShell PATH line, after `$env:PATH = `, as `powershellPathLine` writes them. */
+//@ pure
+function powershellPathPrefix(folders, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return "$env:PATH = ";
+    const folder = k <= folders.length ? folders[k - 1] : "";
+    return powershellPathPrefix(folders, k - 1) + "'" + powershellQuotedPrefix(folder, folder.length) + "' + [IO.Path]::PathSeparator + ";
+}
+/** `text` as one sh word: inside single quotes, with each `'` written as `'\''`. */
+function shQuote(text) {
+    //@ type i nat
+    // The sh quoting turns each path or value into one sh word that sh reads back as exactly that text
+    //@ ensures forall(p: string, readShWord(\result, p).ok && readShWord(\result, p).text === text)
+    // Note: the exact word, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + shQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + shQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (c === "'")
+            out = out + "'\\''";
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** `text` as one PowerShell string: inside single quotes, with each quote written twice. */
+function powershellQuote(text) {
+    //@ type i nat
+    // The PowerShell quoting turns each path or value into one string that PowerShell reads back as exactly that text
+    //@ ensures forall(s: string, forall(p: string, readPowershellExpression(\result, s, p).ok && readPowershellExpression(\result, s, p).text === text))
+    // Note: the exact string, which the PATH line's proof builds on.
+    //@ ensures \result === "'" + powershellQuotedPrefix(text, text.length) + "'"
+    let out = "'";
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out === "'" + powershellQuotedPrefix(text, i)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isPowershellQuote(c))
+            out = out + c + c;
+        else
+            out = out + c;
+        i = i + 1;
+    }
+    return out + "'";
+}
+/** The sh line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function shPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(p: string, readShPathLine(\result, p).ok && readShPathLine(\result, p).text === folders.join(":") + ":" + p)
+    let out = "export PATH=";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === shPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        if (k > 0)
+            out = out + ":";
+        out = out + shQuote(folders[k]);
+        k = k + 1;
+    }
+    return out + ":\"$PATH\"";
+}
+/** The PowerShell line that puts `folders` first on PATH, in order, before the PATH the shell had. */
+function powershellPathLine(folders) {
+    //@ type k nat
+    //@ requires folders.length > 0
+    // The PATH line puts the given folders first, in order, and keeps the PATH the shell had after them
+    //@ ensures forall(s: string, forall(p: string, readPowershellPathLine(\result, s, p).ok && readPowershellPathLine(\result, s, p).text === folders.join(s) + s + p))
+    let out = "$env:PATH = ";
+    let k = 0;
+    while (k < folders.length) {
+        //@ invariant k <= folders.length
+        //@ invariant out === powershellPathPrefix(folders, k)
+        //@ decreases folders.length - k
+        out = out + powershellQuote(folders[k]) + " + [IO.Path]::PathSeparator + ";
+        k = k + 1;
+    }
+    return out + "$env:PATH";
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by shell-words.test.ts.
+// They sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
+// module with those helpers unqualified and without their module, so a spot in shell-words.test.ts can't build.
+// pdd_spot: an apostrophe ends the quotes, adds an escaped apostrophe and starts them again.
+//@ ensures \result === "'it'\\''s'"
+function spotShQuoteApostrophe() {
+    return shQuote("it's");
+}
+// pdd_spot: an empty value is still one word, two quotes.
+//@ ensures \result === "''"
+function spotShQuoteEmpty() {
+    return shQuote("");
+}
+// pdd_spot: a right single quotation mark, which PowerShell reads as a quote, is written twice.
+//@ ensures \result === "'a’’b'"
+function spotPowershellQuoteSmartQuote() {
+    return powershellQuote("a’b");
+}
+// pdd_spot: sh reads the PATH line as the folders first, in order, then the PATH it had.
+//@ ensures \result === "/a b:/c:/usr/bin"
+function spotShPathLineOrder() {
+    const line = shPathLine(["/a b", "/c"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads its PATH line as the folders first, in order, each followed by the separator, then the PATH it had.
+//@ ensures \result === "C:/a;D:/b;C:/Windows"
+function spotPowershellPathLineOrder() {
+    const line = powershellPathLine(["C:/a", "D:/b"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: sh reads a quoted value with an apostrophe and a space back exactly.
+//@ ensures \result === "a'b c"
+function spotShQuoteRoundTrip() {
+    const word = shQuote("a'b c");
+    const reading = readShWord(word, "/p");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: PowerShell reads a quoted value with smart quotes back exactly.
+//@ ensures \result === "O‘Neil’s"
+function spotPowershellQuoteRoundTrip() {
+    const word = powershellQuote("O‘Neil’s");
+    const reading = readPowershellExpression(word, ";", "C:/x");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for an sh PATH line.
+//@ ensures \result === "/x:/usr/bin"
+function spotShPathLineOneFolder() {
+    const line = shPathLine(["/x"]);
+    const reading = readShPathLine(line, "/usr/bin");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: one folder is enough for a PowerShell PATH line.
+//@ ensures \result === "C:/x;C:/Windows"
+function spotPowershellPathLineOneFolder() {
+    const line = powershellPathLine(["C:/x"]);
+    const reading = readPowershellPathLine(line, ";", "C:/Windows");
+    return reading.ok ? reading.text : "refused";
+}
+// pdd_spot: the sh reader refuses an unquoted space, which a shell would split on.
+//@ ensures \result === false
+function spotShReaderRefusesSpace() {
+    return readShWord("a b", "").ok;
+}
+// pdd_spot: the sh PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotShPathLineReaderRefusesOtherLine() {
+    return readShPathLine("export PATHS='/x'", "/usr/bin").ok;
+}
+// pdd_spot: the PowerShell PATH line reader refuses a line that sets another variable.
+//@ ensures \result === false
+function spotPowershellPathLineReaderRefusesOtherLine() {
+    return readPowershellPathLine("$env:PATHS = '/x'", ";", "C:/Windows").ok;
+}
+// pdd_spot: the sh reader reads a quoted word, a colon and "$PATH" as the shell does.
+//@ ensures \result === "x:/p"
+function spotShReaderPath() {
+    return readShWord("'x':\"$PATH\"", "/p").text;
+}
+return { readShFrom, readShWord, readShPathLine, isPowershellQuote, readPowershellFrom, readPowershellExpression, readPowershellPathLine, shQuotedPrefix, powershellQuotedPrefix, shPathPrefix, powershellPathPrefix, shQuote, powershellQuote, shPathLine, powershellPathLine, spotShQuoteApostrophe, spotShQuoteEmpty, spotPowershellQuoteSmartQuote, spotShPathLineOrder, spotPowershellPathLineOrder, spotShQuoteRoundTrip, spotPowershellQuoteRoundTrip, spotShPathLineOneFolder, spotPowershellPathLineOneFolder, spotShReaderRefusesSpace, spotShPathLineReaderRefusesOtherLine, spotPowershellPathLineReaderRefusesOtherLine, spotShReaderPath };
+})();
 
 // platform-rules.ts
+const module_backends_verus_platform_rules = (() => {
 /**
  * The rules system.ts applies to name a machine's platform and to choose a pinned tool's build for it, apart from asking
  * the machine, which Node's report and the sh lines in system.ts do: the name a platform gets, the one of a pin's builds
@@ -65,8 +404,12 @@ function platformLabel(platform) {
         return platform + " with glibc";
     return platform;
 }
+return { platformName, buildFor, rowFor, platformLabel };
+})();
 
 // system.ts
+const module_backends_verus_system = (() => {
+const { buildFor, platformLabel, platformName, rowFor } = module_backends_verus_platform_rules;
 /**
  * The machine a tool's install runs on, as pdd-kit names it to choose the tool's build: Node's `<platform>-<arch>`
  * (`linux-x64`, `darwin-arm64`, `win32-x64`, ...), with `-musl` after it on a Linux whose C library is musl, such as
@@ -90,17 +433,30 @@ function onMusl() {
  */
 const hostPlatform = (platform = process.platform, arch = process.arch, musl = platform === "linux" && onMusl()) => platformName(platform, arch, musl);
 /**
+ * The sh line that defines `system_program` and `system_run`, for a script that runs the system's own programs, never
+ * one PATH names. `system_program NAME` prints the file NAME in the system's default PATH by its absolute path, and
+ * fails when no folder there holds one. The folders are the ones `getconf PATH` prints, with getconf run as
+ * /usr/bin/getconf or /bin/getconf, or else /usr/bin and /bin; an entry that isn't absolute is skipped. `system_run NAME
+ * ARGS…` runs that file with ARGS, or says there is none and returns 127. Neither reads the caller's PATH or the folder
+ * the script runs in, and the file runs by its path, so no function, alias, builtin or remembered path of that name
+ * stands in for it. They use only what Bash 3.2, Bash 5, dash and zsh read alike: `[`, `printf`, `case` and `${x%%:*}`.
+ * They replace `command -p`. Bash 3.2, which is macOS's /bin/sh, answers `command -p -v` before it switches to the
+ * default PATH (bash-3.2/builtins/command.def), so it names the caller's PATH's file. When it runs a program under
+ * `command -p`, it keeps the paths it remembered from the caller's PATH.
+ */
+const systemProgramLine = `system_program() { (pdd_dirs=; for pdd_getconf in /usr/bin/getconf /bin/getconf; do if [ -x "$pdd_getconf" ]; then pdd_dirs="$("$pdd_getconf" PATH 2>/dev/null)" || pdd_dirs=; break; fi; done; [ -n "$pdd_dirs" ] || pdd_dirs=/usr/bin:/bin; pdd_rest="$pdd_dirs:"; while [ -n "$pdd_rest" ]; do pdd_dir="\${pdd_rest%%:*}"; pdd_rest="\${pdd_rest#*:}"; case "$pdd_dir" in /*) if [ -f "$pdd_dir/$1" ] && [ -x "$pdd_dir/$1" ]; then printf '%s\\n' "$pdd_dir/$1"; exit 0; fi ;; esac; done; exit 1); }; system_run() { pdd_program="$(system_program "$1")" || { printf '%s\\n' "there is no $1 in the system's folders, so it didn't run" >&2; return 127; }; shift; "$pdd_program" "$@"; }`;
+/**
  * The sh line that sets `$system` to what `uname -s` and `uname -m` print, joined by a dash, with `-musl` after it on a
  * Linux whose C library is musl. musl's `ldd --version` prints its name on stderr and exits 1, so its words are read,
  * never its exit status; glibc's names GNU libc or GLIBC. With no ldd that says either, the dynamic loaders decide: a
  * musl one alone (`/lib/ld-musl-*.so.1`) is musl, glibc's alone (`ld-linux*.so.*` in /lib or /lib64) glibc, and both or
  * neither `-unknown-libc`, which no build is for, so an install stops rather than guess. `run` comes before each
- * program's name: `command -p `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
+ * program's name: `system_run `, the system's own, for {@link systemLine}, or nothing, for a script that runs every
  * program from PATH.
  */
 const systemLineOf = (run) => `system="$(${run}uname -s)-$(${run}uname -m)"; case "$system" in Linux-*) case "$(${run}ldd --version 2>&1 || :)" in *musl*) system="$system-musl" ;; *GLIBC* | *"GNU libc"*) ;; *) libc=; for loader in /lib/ld-musl-*.so.1 /lib/ld-linux*.so.* /lib64/ld-linux*.so.*; do [ -e "$loader" ] || continue; case "$loader" in */ld-musl-*) libc="$libc musl" ;; *) libc="$libc glibc" ;; esac; done; case "$libc" in " musl") system="$system-musl" ;; *musl* | "") system="$system-unknown-libc" ;; esac ;; esac ;; esac`;
-/** {@link systemLineOf} with the system's own uname and ldd (`command -p`), never one PATH names. */
-const systemLine = systemLineOf("command -p ");
+/** {@link systemLineOf} with the system's own uname and ldd ({@link systemProgramLine}'s `system_run`), never one PATH names. */
+const systemLine = systemLineOf("system_run ");
 /**
  * Each platform with the `case` patterns of `$system` (see systemLine) on its machines, in the order they are tried.
  * On Windows they are Git for Windows' or MSYS2's, whose `uname -s` reads like `MINGW64_NT-10.0-26100`. On an ARM64
@@ -140,33 +496,901 @@ const buildHere = (platforms, here = hostPlatform()) => {
     const pick = buildFor([...platforms], here);
     return pick.found ? pick.build : undefined;
 };
+return { hostPlatform, systemProgramLine, systemLineOf, systemLine, systemPatterns, platformsText, buildGuardLine, patternsOf, buildHere };
+})();
 
-// unzip.ts
+// unzip-rules.ts
+const module_backends_unzip_rules = (() => {
 /**
  * The sh lines that find what unpacks a zip on this machine, for `unzipLine`: the system's own unzip where there is
  * one; else, under Git for Windows or MSYS2 (`MINGW*`, `MSYS*`), Windows' own tar.exe, a bsdtar that reads zips from
  * Windows 10 1803 on, named by its full path in System32 (`cygpath -u -S`) as curl.exe is. Git for Windows ships no
- * unzip since 2.56.1(2). They read `$system`, `uname -s` and `uname -m` joined by a dash, and set `unzip_program`, the
- * system's unzip by its absolute path or nothing (never a function or alias of that name, which `command -v` names
- * first), and `unzip_tar`. The Verus install unpacks its zip this way. This module is ../unzip.ts as it is, kept here
- * because trust-gate.mjs's Verus body is built from this folder's modules alone; verus-environment.test.ts holds the
- * two the same.
+ * unzip since 2.56.1(2). They read `$system`, `uname -s` and `uname -m` joined by a dash, and the sh functions
+ * `system_program` and `system_run` that system.ts's lines define, and set `unzip_program`, the system's unzip by its
+ * absolute path or nothing, and `unzip_tar`. lean-kit's elan and Lean installs and the Verus install unpack their zips
+ * this way.
  */
-const findUnzipLines = [
-    'unzip_program="$(unset -f unzip 2>/dev/null || :; unalias unzip 2>/dev/null || :; command -p -v unzip)" || unzip_program=',
-    'case "$unzip_program" in /*) ;; *) unzip_program= ;; esac',
-    'unzip_tar=; if [ -z "$unzip_program" ]; then case "$system" in MINGW* | MSYS*) unzip_tar="$(command -p cygpath -u -S)/tar.exe"; [ -x "$unzip_tar" ] || unzip_tar= ;; esac; fi',
-];
+function findUnzipLines() {
+    // The unzip finder is two sh lines that take the system's unzip from system_program, and look for Windows' tar.exe in System32 only under Git for Windows or MSYS2 when there is none
+    //@ ensures \result.length === 2
+    //@ ensures \result[0] === "unzip_program=\"$(system_program unzip)\" || unzip_program="
+    //@ ensures \result[1] === "unzip_tar=; if [ -z \"$unzip_program\" ]; then case \"$system\" in MINGW* | MSYS*) unzip_tar=\"$(system_run cygpath -u -S)/tar.exe\"; [ -x \"$unzip_tar\" ] || unzip_tar= ;; esac; fi"
+    return [
+        `unzip_program="$(system_program unzip)" || unzip_program=`,
+        `unzip_tar=; if [ -z "$unzip_program" ]; then case "$system" in MINGW* | MSYS*) unzip_tar="$(system_run cygpath -u -S)/tar.exe"; [ -x "$unzip_tar" ] || unzip_tar= ;; esac; fi`,
+    ];
+}
 /**
- * The one sh command, after `findUnzipLines`, that unpacks the zip `zip` into the folder `into`, which it makes; each
- * is a shell word, such as `"$work/verus.zip"`. It runs `command -p unzip`, which no function of that name replaces, or
- * Windows' tar.exe by its full path. With neither it stops before unpacking anything: under Git for Windows saying
- * where each comes from, elsewhere to install unzip. No entry lands outside `into`: unzip drops a path's `..` and
- * bsdtar refuses an entry with one, and both take an absolute path as one inside `into`.
+ * The one sh command, after `findUnzipLines`, that unpacks the zip `zip` into the folder `into`, which it makes. Each
+ * is a shell word the caller has already quoted, such as `"$work/verus.zip"`: the line holds each as it is spelled, and
+ * quotes nothing itself. It runs the system's unzip by the path `findUnzipLines` found, or Windows' tar.exe by its full
+ * path, on the paths cygpath converts. With neither it stops before unpacking anything: under Git for Windows saying
+ * where each comes from, elsewhere to install unzip. That no entry lands outside `into` is the extractors' doing, not
+ * this text's: unzip drops a path's `..` and bsdtar refuses an entry with one, which the Verus install's tests check on
+ * real zips.
  */
-const unzipLine = (zip, into) => `if [ -n "$unzip_program" ]; then command -p unzip -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then command -p mkdir -p ${into}; "$unzip_tar" -xf "$(command -p cygpath -w ${zip})" -C "$(command -p cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+function unzipLine(zip, into) {
+    // The unzip line is the sh text that runs the unzip the finder found by its path, else Windows' tar.exe by its full path, else exits 1 saying why, with the caller's quoted words as spelled
+    //@ ensures \result === "if [ -n \"$unzip_program\" ]; then \"$unzip_program\" -oq " + zip + " -d " + into + "; elif [ -n \"$unzip_tar\" ]; then system_run mkdir -p " + into + "; \"$unzip_tar\" -xf \"$(system_run cygpath -w " + zip + ")\" -C \"$(system_run cygpath -w " + into + ")\"; else case \"$system\" in MINGW* | MSYS*) echo \"there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip\" ;; *) echo \"there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager\" ;; esac >&2; exit 1; fi"
+    return `if [ -n "$unzip_program" ]; then "$unzip_program" -oq ${zip} -d ${into}; elif [ -n "$unzip_tar" ]; then system_run mkdir -p ${into}; "$unzip_tar" -xf "$(system_run cygpath -w ${zip})" -C "$(system_run cygpath -w ${into})"; else case "$system" in MINGW* | MSYS*) echo "there is no unzip in the system's folders, so nothing was installed: on Windows, Git for Windows 2.56.1(2) and later ship no unzip, and Windows 10 1803 and later have their own tar.exe in System32, which unpacks a zip" ;; *) echo "there is no unzip in the system's folders, so nothing was installed: install unzip with the system's package manager" ;; esac >&2; exit 1; fi`;
+}
+return { findUnzipLines, unzipLine };
+})();
+
+// rust-text-rules.ts
+const module_backends_verus_rust_text_rules = (() => {
+/**
+ * The rules for reading Rust source as rustc lexes it, as functions of plain values: which code points are a comment, a
+ * string, byte-string, C-string or raw-string literal, or a char literal, and which are code; and, in masked code, which
+ * bracket closes another, which line an offset is on, and which identifier ends at an offset. The caller passes the
+ * source as its code points (what `Array.from` gives) and turns the spans back into offsets in the text.
+ *
+ * The functions marked "a rule" restate a loop as a recursive definition. The contracts use them; the caller never calls them.
+ */
+/** The code point at `i` of `chars`, or "" past its end. */
+function charAt(chars, i) {
+    //@ type i nat
+    return i >= 0 && i < chars.length ? chars.slice(i, i + 1)[0] : "";
+}
+/** Whether `c` is one ASCII letter, digit or underscore. */
+function isAsciiWordChar(c) {
+    return c.length === 1 && (c >= "A" && c <= "Z" || c >= "a" && c <= "z" || c >= "0" && c <= "9" || c === "_");
+}
+/** Whether `c` is one ASCII hexadecimal digit. */
+function isHexDigit(c) {
+    return c.length === 1 && (c >= "0" && c <= "9" || c >= "a" && c <= "f" || c >= "A" && c <= "F");
+}
+/** A rule: how many newlines the first `n` code points of `chars` hold. */
+function newlinesBefore(chars, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    return newlinesBefore(chars, n - 1) + (charAt(chars, n - 1) === "\n" ? 1 : 0);
+}
+/** How many of the next `max` code points from `j` are hexadecimal digits or `_` before one that isn't. */
+function hexDigitsFrom(chars, j, max) {
+    //@ type j nat
+    //@ type max nat
+    //@ decreases max
+    if (max === 0)
+        return 0;
+    const c = charAt(chars, j);
+    if (isHexDigit(c) || c === "_")
+        return 1 + hexDigitsFrom(chars, j + 1, max - 1);
+    return 0;
+}
+/**
+ * How many code points the char literal starting at `at` takes, or 0 when none starts there: one code point, or one
+ * escape, between quotes. An escape is `\u{…}` with at most 10 hexadecimal digits and underscores, `\x` with two
+ * hexadecimal digits, or a backslash and any code point but a line break.
+ */
+function charLiteralLength(chars, at) {
+    //@ type at nat
+    if (charAt(chars, at) !== "'")
+        return 0;
+    const first = charAt(chars, at + 1);
+    if (first === "\\") {
+        const kind = charAt(chars, at + 2);
+        if (kind === "u" && charAt(chars, at + 3) === "{") {
+            const digits = hexDigitsFrom(chars, at + 4, 10);
+            if (charAt(chars, at + 4 + digits) === "}" && charAt(chars, at + 5 + digits) === "'")
+                return 6 + digits;
+        }
+        if (kind === "x" && isHexDigit(charAt(chars, at + 3)) && isHexDigit(charAt(chars, at + 4)) && charAt(chars, at + 5) === "'")
+            return 6;
+        if (kind !== "" && kind !== "\n" && kind !== "\r" && kind !== "\u2028" && kind !== "\u2029" && charAt(chars, at + 3) === "'")
+            return 4;
+        return 0;
+    }
+    if (first !== "" && first !== "'" && first !== "\n" && charAt(chars, at + 2) === "'")
+        return 3;
+    return 0;
+}
+/** Whether a comment opens at `i`: `/` and then `/` or `*`. */
+function opensComment(chars, i) {
+    //@ type i nat
+    return charAt(chars, i) === "/" && (charAt(chars, i + 1) === "/" || charAt(chars, i + 1) === "*");
+}
+/** Whether the code point at `i` can be code: no quote is there, and no comment or char literal starts there. */
+function startsNothing(chars, i) {
+    //@ type i nat
+    return charAt(chars, i) !== "\"" && !opensComment(chars, i) && charLiteralLength(chars, i) === 0;
+}
+/** A rule: the first newline from `end` on, or the source's end. */
+function lineEndFrom(chars, end) {
+    //@ type end nat
+    //@ decreases chars.length - end
+    if (end >= chars.length)
+        return chars.length;
+    if (charAt(chars, end) === "\n")
+        return end;
+    return lineEndFrom(chars, end + 1);
+}
+/** A rule: just past the `*` and `/` that bring a block comment `depth` deep back to 0, reading from `end`, or the source's end. */
+function blockEndFrom(chars, end, depth) {
+    //@ type end nat
+    //@ type depth nat
+    //@ decreases chars.length - end
+    if (end >= chars.length)
+        return chars.length;
+    if (charAt(chars, end) === "/" && charAt(chars, end + 1) === "*")
+        return blockEndFrom(chars, end + 2, depth + 1);
+    if (charAt(chars, end) === "*" && charAt(chars, end + 1) === "/") {
+        if (depth <= 1)
+            return end + 2;
+        return blockEndFrom(chars, end + 2, depth - 1);
+    }
+    return blockEndFrom(chars, end + 1, depth);
+}
+/** A rule: just past the first `quote` from `end` on that no backslash escapes, or the source's end. */
+function closeQuoteFrom(chars, quote, end) {
+    //@ type end nat
+    //@ decreases chars.length - end
+    if (end >= chars.length)
+        return chars.length;
+    if (charAt(chars, end) === quote)
+        return end + 1;
+    if (charAt(chars, end) === "\\")
+        return closeQuoteFrom(chars, quote, end + 2);
+    return closeQuoteFrom(chars, quote, end + 1);
+}
+/** A rule: how many `#`s follow one another from `p` on. */
+function hashesFrom(chars, p) {
+    //@ type p nat
+    //@ decreases chars.length - p
+    if (p >= chars.length || charAt(chars, p) !== "#")
+        return 0;
+    return 1 + hashesFrom(chars, p + 1);
+}
+/** A rule: whether the `n` code points from `from` on are all `#`. */
+function allHashes(chars, from, n) {
+    //@ type from nat
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return true;
+    return charAt(chars, from) === "#" && allHashes(chars, from + 1, n - 1);
+}
+/** A rule: just past the first `"` and `hashes` `#`s from `j` on, or the source's end. */
+function rawCloseFrom(chars, j, hashes) {
+    //@ type j nat
+    //@ type hashes nat
+    //@ decreases chars.length - j
+    if (j >= chars.length)
+        return chars.length;
+    if (charAt(chars, j) === "\"" && allHashes(chars, j + 1, hashes))
+        return j + 1 + hashes;
+    return rawCloseFrom(chars, j + 1, hashes);
+}
+/** A rule: where the raw string's `#`s start when one starts at `at` (after `r`, `br` or `cr`), or 0 when none can. */
+function rawPrefixEnd(chars, at) {
+    //@ type at nat
+    const c = charAt(chars, at);
+    if (c === "r")
+        return at + 1;
+    if ((c === "b" || c === "c") && charAt(chars, at + 1) === "r")
+        return at + 2;
+    return 0;
+}
+/**
+ * A rule: the end of the raw string starting at `at` (`r"…"`, `br#"…"#` or `cr#"…"#`, with any number of `#`s and its
+ * opening quote within its first 260 code points), just past its closing quote and `#`s or the source's end, or 0 when none starts there.
+ */
+function rawEndRule(chars, at) {
+    //@ type at nat
+    const hashStart = rawPrefixEnd(chars, at);
+    if (hashStart === 0)
+        return 0;
+    const hashes = hashesFrom(chars, hashStart);
+    if (hashStart + hashes >= at + 260 || charAt(chars, hashStart + hashes) !== "\"")
+        return 0;
+    return rawCloseFrom(chars, hashStart + hashes + 1, hashes);
+}
+/** A rule: whether a byte string, C string or byte char starts at `at`: `b"`, `c"` or `b'`. */
+function opensByteLiteral(chars, at) {
+    //@ type at nat
+    const c = charAt(chars, at);
+    const next = charAt(chars, at + 1);
+    return (c === "b" || c === "c") && next === "\"" || c === "b" && next === "'";
+}
+/** A rule: the comment or literal that starts at `at` as rustc lexes one, or an end of `at` when code starts there. */
+function spanRule(chars, at) {
+    //@ type at nat
+    const c = charAt(chars, at);
+    const next = charAt(chars, at + 1);
+    if (c === "/" && next === "/")
+        return { end: lineEndFrom(chars, at), comment: true, lineComment: true };
+    if (c === "/" && next === "*")
+        return { end: blockEndFrom(chars, at + 2, 1), comment: true, lineComment: false };
+    if ((c === "r" || c === "b" || c === "c") && !(at > 0 && isAsciiWordChar(charAt(chars, at - 1)))) {
+        const raw = rawEndRule(chars, at);
+        if (raw > 0)
+            return { end: raw, comment: false, lineComment: false };
+        if (opensByteLiteral(chars, at))
+            return { end: closeQuoteFrom(chars, charAt(chars, at + 1), at + 2), comment: false, lineComment: false };
+        return { end: at, comment: false, lineComment: false };
+    }
+    if (c === "\"")
+        return { end: closeQuoteFrom(chars, "\"", at + 1), comment: false, lineComment: false };
+    if (c === "'")
+        return { end: at + charLiteralLength(chars, at), comment: false, lineComment: false };
+    return { end: at, comment: false, lineComment: false };
+}
+/** How many newlines `chars` holds from `from` up to `to`. */
+function newlinesBetween(chars, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ type k nat
+    //@ type count nat
+    //@ requires from <= to
+    //@ ensures \result + newlinesBefore(chars, from) === newlinesBefore(chars, to)
+    let count = 0;
+    let k = from;
+    while (k < to) {
+        //@ invariant from <= k && k <= to
+        //@ invariant count + newlinesBefore(chars, from) === newlinesBefore(chars, k)
+        //@ decreases to - k
+        if (charAt(chars, k) === "\n")
+            count = count + 1;
+        k = k + 1;
+    }
+    return count;
+}
+/** The end of the line comment that starts at `at`: the next newline, or the source's end. */
+function lineCommentEnd(chars, at) {
+    //@ type at nat
+    //@ type end nat
+    //@ ensures \result === lineEndFrom(chars, at)
+    let end = at;
+    while (end < chars.length && chars.slice(end, end + 1)[0] !== "\n") {
+        //@ invariant at <= end
+        //@ invariant lineEndFrom(chars, end) === lineEndFrom(chars, at)
+        //@ decreases chars.length - end
+        end = end + 1;
+    }
+    return end < chars.length ? end : chars.length;
+}
+/** Just past the `*` and `/` that close the block comment opening at `at`, block comments nesting, or the source's end. */
+function blockCommentEnd(chars, at) {
+    //@ type at nat
+    //@ type end nat
+    //@ type depth nat
+    //@ ensures \result === blockEndFrom(chars, at + 2, 1)
+    let depth = 1;
+    let end = at + 2;
+    let open = true;
+    while (open && end < chars.length) {
+        //@ invariant depth >= 1
+        //@ invariant open ==> blockEndFrom(chars, end, depth) === blockEndFrom(chars, at + 2, 1)
+        //@ invariant !open ==> end === blockEndFrom(chars, at + 2, 1)
+        //@ decreases chars.length - end
+        // Note: the next character is read before the tests, so lsc's Lean calls charAt on both sides of each && as the proof reads it.
+        const next = charAt(chars, end + 1);
+        if (chars.slice(end, end + 1)[0] === "/" && next === "*") {
+            depth = depth + 1;
+            end = end + 2;
+        }
+        else if (chars.slice(end, end + 1)[0] === "*" && next === "/") {
+            end = end + 2;
+            if (depth === 1)
+                open = false;
+            else
+                depth = depth - 1;
+        }
+        else {
+            end = end + 1;
+        }
+    }
+    return open ? chars.length : end;
+}
+/** Just past the quote that closes the literal opening with the quote at `at`, honouring backslash escapes, or the source's end. */
+function quotedEnd(chars, at) {
+    //@ type at nat
+    //@ type end nat
+    //@ ensures \result === closeQuoteFrom(chars, charAt(chars, at), at + 1)
+    const quote = charAt(chars, at);
+    let end = at + 1;
+    while (end < chars.length && chars.slice(end, end + 1)[0] !== quote) {
+        //@ invariant closeQuoteFrom(chars, quote, end) === closeQuoteFrom(chars, quote, at + 1)
+        //@ decreases chars.length + 1 - end
+        end = chars.slice(end, end + 1)[0] === "\\" ? end + 2 : end + 1;
+    }
+    return end < chars.length ? end + 1 : chars.length;
+}
+/** Whether the `n` code points of `chars` from `from` are all `#`. */
+function hashRun(chars, from, n) {
+    //@ type from nat
+    //@ type n nat
+    //@ type k nat
+    //@ ensures \result === allHashes(chars, from, n)
+    let all = true;
+    let k = 0;
+    while (all && k < n) {
+        //@ invariant k <= n
+        //@ invariant allHashes(chars, from, n) === (all && allHashes(chars, from + k, n - k))
+        //@ decreases n - k
+        if (charAt(chars, from + k) !== "#")
+            all = false;
+        k = k + 1;
+    }
+    return all;
+}
+/** The end of the raw string starting at `at`, just past its closing quote and `#`s or the source's end, or 0 when none starts there. */
+function rawStringEnd(chars, at) {
+    //@ type at nat
+    //@ type p nat
+    //@ type hashes nat
+    //@ type j nat
+    //@ ensures \result === rawEndRule(chars, at)
+    const hashStart = rawPrefixEnd(chars, at);
+    if (hashStart === 0)
+        return 0;
+    let p = hashStart;
+    let hashes = 0;
+    while (p < chars.length && chars.slice(p, p + 1)[0] === "#") {
+        //@ invariant hashStart <= p && p === hashStart + hashes
+        //@ invariant hashesFrom(chars, hashStart) === hashes + hashesFrom(chars, p)
+        //@ decreases chars.length - p
+        p = p + 1;
+        hashes = hashes + 1;
+    }
+    // Note: the quote is read before the test, so lsc's Lean calls charAt on both sides of the || as the proof reads it.
+    const quote = charAt(chars, p);
+    if (p >= at + 260 || quote !== "\"")
+        return 0;
+    let j = p + 1;
+    let closed = false;
+    while (!closed && j < chars.length) {
+        //@ invariant closed ==> j + hashes === rawCloseFrom(chars, p + 1, hashes)
+        //@ invariant !closed ==> rawCloseFrom(chars, j, hashes) === rawCloseFrom(chars, p + 1, hashes)
+        //@ decreases chars.length - j
+        // The run of #s is read only after a quote, so a long raw string costs one pass and not one per #.
+        if (chars.slice(j, j + 1)[0] === "\"") {
+            if (hashRun(chars, j + 1, hashes))
+                closed = true;
+        }
+        j = j + 1;
+    }
+    return closed ? j + hashes : chars.length;
+}
+/** The comment or literal that starts at `at`, which follows code, read as rustc reads it; or an end of `at` when code starts there. */
+function spanEndAt(chars, at) {
+    //@ type at nat
+    //@ ensures \result === spanRule(chars, at)
+    const c = charAt(chars, at);
+    const next = charAt(chars, at + 1);
+    if (c === "/" && next === "/")
+        return { end: lineCommentEnd(chars, at), comment: true, lineComment: true };
+    if (c === "/" && next === "*")
+        return { end: blockCommentEnd(chars, at), comment: true, lineComment: false };
+    // Note: the character before is read before the test, so lsc's Lean calls isAsciiWordChar on both sides of the && as the proof reads it.
+    const wordCharBefore = isAsciiWordChar(charAt(chars, at - 1));
+    if ((c === "r" || c === "b" || c === "c") && !(at > 0 && wordCharBefore)) {
+        const raw = rawStringEnd(chars, at);
+        if (raw > 0)
+            return { end: raw, comment: false, lineComment: false };
+        if (opensByteLiteral(chars, at))
+            return { end: quotedEnd(chars, at + 1), comment: false, lineComment: false };
+        return { end: at, comment: false, lineComment: false };
+    }
+    if (c === "\"")
+        return { end: quotedEnd(chars, at), comment: false, lineComment: false };
+    if (c === "'")
+        return { end: at + charLiteralLength(chars, at), comment: false, lineComment: false };
+    return { end: at, comment: false, lineComment: false };
+}
+/**
+ * Every comment and literal of Rust source `chars`, its code points, in order: line and block comments (block comments
+ * nest), string, byte-string and C-string literals, raw strings and char literals, as rustc lexes them.
+ */
+function rustSpans(chars) {
+    //@ type at nat
+    //@ type line nat
+    // The Rust lexing rule gives its comments and literals in order, each inside the source and none overlapping the next
+    //@ ensures forall(k: nat, k < \result.length ==> \result[k].start < \result[k].end && \result[k].end <= chars.length)
+    //@ ensures forall(k: nat, k + 1 < \result.length ==> \result[k].end <= \result[k + 1].start)
+    // The Rust lexing rule leaves no quote, comment opener or char literal outside the comments and literals it finds
+    //@ ensures forall(i: nat, i < chars.length && !exists(k: nat, k < \result.length && \result[k].start <= i && i < \result[k].end) ==> startsNothing(chars, i))
+    // Each comment and literal the Rust lexing rule finds is the one the lexing rule reads where it starts, and it leaves as code only the points where none starts
+    //@ ensures forall(i: nat, i < chars.length && !exists(k: nat, k < \result.length && \result[k].start <= i && i < \result[k].end) ==> spanRule(chars, i).end === i)
+    //@ ensures forall(k: nat, k < \result.length ==> spanRule(chars, \result[k].start).end === \result[k].end && spanRule(chars, \result[k].start).comment === \result[k].comment && spanRule(chars, \result[k].start).lineComment === \result[k].lineComment)
+    // Each comment and literal's line is one more than the number of newlines before it
+    //@ ensures forall(k: nat, k < \result.length ==> \result[k].line === 1 + newlinesBefore(chars, \result[k].start))
+    const spans = [];
+    let line = 1;
+    let at = 0;
+    while (at < chars.length) {
+        //@ invariant at <= chars.length
+        //@ invariant line === 1 + newlinesBefore(chars, at)
+        //@ invariant forall(k: nat, k < spans.length ==> spans[k].start < spans[k].end && spans[k].end <= at)
+        //@ invariant forall(k: nat, k + 1 < spans.length ==> spans[k].end <= spans[k + 1].start)
+        //@ invariant forall(i: nat, i < at && !exists(k: nat, k < spans.length && spans[k].start <= i && i < spans[k].end) ==> startsNothing(chars, i))
+        //@ invariant forall(i: nat, i < at && !exists(k: nat, k < spans.length && spans[k].start <= i && i < spans[k].end) ==> spanRule(chars, i).end === i)
+        //@ invariant forall(k: nat, k < spans.length ==> spanRule(chars, spans[k].start).end === spans[k].end && spanRule(chars, spans[k].start).comment === spans[k].comment && spanRule(chars, spans[k].start).lineComment === spans[k].lineComment)
+        //@ invariant forall(k: nat, k < spans.length ==> spans[k].line === 1 + newlinesBefore(chars, spans[k].start))
+        //@ decreases chars.length - at
+        const span = spanEndAt(chars, at);
+        if (span.end > at) {
+            spans.push({ start: at, end: span.end, line, comment: span.comment, lineComment: span.lineComment });
+            line = line + newlinesBetween(chars, at, span.end);
+            at = span.end;
+        }
+        else {
+            if (charAt(chars, at) === "\n")
+                line = line + 1;
+            at = at + 1;
+        }
+    }
+    return spans;
+}
+/** Whether `c` opens a bracket: `(`, `[` or `{`. */
+function opensBracket(c) {
+    return c === "(" || c === "[" || c === "{";
+}
+/** Whether `c` closes a bracket: `)`, `]` or `}`. */
+function closesBracket(c) {
+    return c === ")" || c === "]" || c === "}";
+}
+/** The bracket depth of `code` from `from` up to `to`: one more for each opening bracket and one fewer for each closing one. */
+function bracketDepth(code, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ decreases to
+    if (to <= from)
+        return 0;
+    const c = code.slice(to - 1, to);
+    return bracketDepth(code, from, to - 1) + (opensBracket(c) ? 1 : closesBracket(c) ? 0 - 1 : 0);
+}
+/** A rule: just past the first closing bracket from `at` on at which the brackets of `code` from `open` balance, or the code's end. */
+function closeRule(code, open, at) {
+    //@ type open nat
+    //@ type at nat
+    //@ decreases code.length - at
+    if (at >= code.length)
+        return code.length;
+    if (closesBracket(code.slice(at, at + 1)) && bracketDepth(code, open, at + 1) === 0)
+        return at + 1;
+    return closeRule(code, open, at + 1);
+}
+/** The offset just past the bracket that closes the one at `open` in masked code, or the code's end. */
+function closingBracket(code, open) {
+    //@ type open nat
+    //@ type at nat
+    // The bracket rule ends just past the first closing bracket at which the brackets from the opening one balance, or at the code's end when none does
+    //@ ensures \result === code.length || open < \result && \result <= code.length && closesBracket(code.slice(\result - 1, \result)) && bracketDepth(code, open, \result) === 0
+    //@ ensures forall(m: nat, open < m && m <= code.length && m < \result && closesBracket(code.slice(m - 1, m)) ==> bracketDepth(code, open, m) !== 0)
+    //@ ensures \result === closeRule(code, open, open)
+    let depth = 0;
+    let at = open;
+    let found = false;
+    while (!found && at < code.length) {
+        //@ invariant open <= at && at <= code.length || at === open
+        //@ invariant depth === bracketDepth(code, open, at)
+        //@ invariant found ==> open < at && closesBracket(code.slice(at - 1, at)) && depth === 0
+        //@ invariant !found && open < at && closesBracket(code.slice(at - 1, at)) ==> depth !== 0
+        //@ invariant !found ==> closeRule(code, open, at) === closeRule(code, open, open)
+        //@ invariant found ==> at === closeRule(code, open, open)
+        //@ invariant forall(m: nat, open < m && m < at && closesBracket(code.slice(m - 1, m)) ==> bracketDepth(code, open, m) !== 0)
+        //@ decreases code.length - at
+        const c = code.slice(at, at + 1);
+        if (opensBracket(c)) {
+            depth = depth + 1;
+        }
+        else if (closesBracket(c)) {
+            depth = depth - 1;
+            if (depth === 0)
+                found = true;
+        }
+        at = at + 1;
+    }
+    return found ? at : code.length;
+}
+/** How many newlines the first `n` characters of `text` hold: the contracts' measure of lines, never called at run time. */
+function newlinesBeforeText(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    return newlinesBeforeText(text, n - 1) + (n <= text.length && text.slice(n - 1, n) === "\n" ? 1 : 0);
+}
+/** The line (1-based) of offset `at` of `text`. */
+function lineOf(text, at) {
+    //@ type at nat
+    //@ type index nat
+    //@ type line nat
+    // The line rule gives an offset's line as one more than the number of newlines before it
+    //@ ensures \result === 1 + newlinesBeforeText(text, at)
+    let line = 1;
+    let index = 0;
+    while (index < at && index < text.length) {
+        //@ invariant index <= at
+        //@ invariant line === 1 + newlinesBeforeText(text, index)
+        //@ decreases at - index
+        if (text.slice(index, index + 1) === "\n")
+            line = line + 1;
+        index = index + 1;
+    }
+    return line;
+}
+/** The identifier of masked Rust `code` that ends just before offset `stop`, read backwards, or "" when none does. */
+function wordBefore(code, stop) {
+    //@ type stop nat
+    //@ type start nat
+    //@ requires stop <= code.length
+    // The word rule reads back from an offset over ASCII letters, digits and underscores, and stops before the first character that isn't one
+    //@ ensures exists(s: nat, s <= stop && \result === code.slice(s, stop) && forall(j: nat, s <= j && j < stop ==> isAsciiWordChar(code.slice(j, j + 1))) && (s === 0 || !isAsciiWordChar(code.slice(s - 1, s))))
+    let start = stop;
+    let more = true;
+    while (more && start > 0) {
+        //@ invariant start <= stop
+        //@ invariant forall(j: nat, start <= j && j < stop ==> isAsciiWordChar(code.slice(j, j + 1)))
+        //@ invariant !more ==> start > 0 && !isAsciiWordChar(code.slice(start - 1, start))
+        //@ decreases start + (more ? 1 : 0)
+        if (isAsciiWordChar(code.slice(start - 1, start)))
+            start = start - 1;
+        else
+            more = false;
+    }
+    return code.slice(start, stop);
+}
+/** Whether `c` is one character JavaScript's `\s` matches: a JavaScript white space or line terminator. */
+function isJsSpace(c) {
+    return c === "\t" || c === "\n" || c === "\v" || c === "\f" || c === "\r" || c === " " || c === "\u00a0" || c === "\u1680" ||
+        c.length === 1 && c >= "\u2000" && c <= "\u200a" || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" ||
+        c === "\u3000" || c === "\ufeff";
+}
+/** A rule: the first offset of `code` from `from` on that isn't a space as `\s` reads one, or `from` once past the code's end. */
+function spacesFrom(code, from) {
+    //@ type from nat
+    //@ decreases code.length - from
+    if (from >= code.length)
+        return from;
+    if (isJsSpace(code.slice(from, from + 1)))
+        return spacesFrom(code, from + 1);
+    return from;
+}
+/** The first offset of `code` from `from` on that isn't a space as JavaScript's `\s` reads one, or the code's end. */
+function skipSpaces(code, from) {
+    //@ type from nat
+    //@ type at nat
+    //@ ensures \result === spacesFrom(code, from)
+    let at = from;
+    let more = true;
+    while (more && at < code.length) {
+        //@ invariant from <= at
+        //@ invariant spacesFrom(code, at) === spacesFrom(code, from)
+        //@ invariant !more ==> at === spacesFrom(code, from)
+        //@ decreases code.length - at + (more ? 1 : 0)
+        if (isJsSpace(code.slice(at, at + 1)))
+            at = at + 1;
+        else
+            more = false;
+    }
+    return at;
+}
+/** A rule: the offset of the `{` of a `verus!` macro whose name starts at `i` in masked code, as `\bverus\s*!\s*\{` reads one, or 0 when none starts there. */
+function verusOpenRule(code, i) {
+    //@ type i nat
+    if (i > 0 && isAsciiWordChar(code.slice(i - 1, i)))
+        return 0;
+    if (code.slice(i, i + 5) !== "verus")
+        return 0;
+    const bang = spacesFrom(code, i + 5);
+    if (code.slice(bang, bang + 1) !== "!")
+        return 0;
+    const brace = spacesFrom(code, bang + 1);
+    return code.slice(brace, brace + 1) === "{" ? brace : 0;
+}
+/** The offset of the `{` of a `verus!` macro whose name starts at `i` in masked code, or 0 when none starts there. */
+function verusOpenAt(code, i) {
+    //@ type i nat
+    //@ ensures \result === verusOpenRule(code, i)
+    // Note: the character before is read before the test, so lsc's Lean calls isAsciiWordChar on both sides of the && as the proof reads it.
+    const wordCharBefore = isAsciiWordChar(code.slice(i - 1, i));
+    if (i > 0 && wordCharBefore)
+        return 0;
+    if (code.slice(i, i + 5) !== "verus")
+        return 0;
+    const bang = skipSpaces(code, i + 5);
+    if (code.slice(bang, bang + 1) !== "!")
+        return 0;
+    const brace = skipSpaces(code, bang + 1);
+    return code.slice(brace, brace + 1) === "{" ? brace : 0;
+}
+/** A rule: the offset of the `[` of an attribute whose `#` is at `i` in masked code, as `#\s*!?\s*\[` reads one, or 0 when none starts there. */
+function attributeOpenRule(code, i) {
+    //@ type i nat
+    if (code.slice(i, i + 1) !== "#")
+        return 0;
+    const first = spacesFrom(code, i + 1);
+    const bracket = code.slice(first, first + 1) === "!" ? spacesFrom(code, first + 1) : first;
+    return code.slice(bracket, bracket + 1) === "[" ? bracket : 0;
+}
+/** The offset of the `[` of an attribute (`#[…]` or `#![…]`, spaces allowed after `#` and `!`) whose `#` is at `i` in masked code, or 0 when none starts there. */
+function attributeOpenAt(code, i) {
+    //@ type i nat
+    //@ type bracket nat
+    //@ ensures \result === attributeOpenRule(code, i)
+    if (code.slice(i, i + 1) !== "#")
+        return 0;
+    let bracket = skipSpaces(code, i + 1);
+    if (code.slice(bracket, bracket + 1) === "!")
+        bracket = skipSpaces(code, bracket + 1);
+    return code.slice(bracket, bracket + 1) === "[" ? bracket : 0;
+}
+/** Every `verus! { … }` body in masked code, as offsets, the braces included; a body inside an earlier one is part of it. */
+function verusBlocks(code) {
+    //@ type i nat
+    // The verus block rule gives, in order, each verus! macro body that no earlier one holds, from its brace to the bracket that closes it, and every other such body lies inside one it gives
+    //@ ensures forall(k: nat, k < \result.length ==> exists(n: nat, n < code.length && verusOpenRule(code, n) > 0 && verusOpenRule(code, n) === \result[k].start) && \result[k].end === closeRule(code, \result[k].start, \result[k].start))
+    //@ ensures forall(k: nat, k + 1 < \result.length ==> \result[k].start < \result[k + 1].start)
+    //@ ensures forall(k: nat, forall(j: nat, j < k && k < \result.length ==> !(\result[j].start <= \result[k].start && \result[k].start < \result[j].end)))
+    //@ ensures forall(n: nat, n < code.length && verusOpenRule(code, n) > 0 ==> exists(k: nat, k < \result.length && \result[k].start <= verusOpenRule(code, n) && verusOpenRule(code, n) < \result[k].end))
+    const blocks = [];
+    let i = 0;
+    while (i < code.length) {
+        //@ invariant i <= code.length
+        //@ invariant forall(k: nat, k < blocks.length ==> exists(n: nat, n < i && verusOpenRule(code, n) > 0 && verusOpenRule(code, n) === blocks[k].start) && blocks[k].end === closeRule(code, blocks[k].start, blocks[k].start))
+        //@ invariant forall(k: nat, k + 1 < blocks.length ==> blocks[k].start < blocks[k + 1].start)
+        //@ invariant forall(k: nat, forall(j: nat, j < k && k < blocks.length ==> !(blocks[j].start <= blocks[k].start && blocks[k].start < blocks[j].end)))
+        //@ invariant forall(n: nat, n < i && verusOpenRule(code, n) > 0 ==> exists(k: nat, k < blocks.length && blocks[k].start <= verusOpenRule(code, n) && verusOpenRule(code, n) < blocks[k].end))
+        //@ invariant forall(k: nat, forall(j: nat, j < k && k < blocks.length ==> blocks[j].end <= blocks[k].end))
+        //@ decreases code.length - i
+        const brace = verusOpenAt(code, i);
+        // The bodies found so far are in order and apart, and each brace comes after their starts, so only the last can hold it.
+        if (brace > 0 && (blocks.length === 0 || blocks[blocks.length - 1].end <= brace))
+            blocks.push({ start: brace, end: closingBracket(code, brace) });
+        i = i + 1;
+    }
+    return blocks;
+}
+/** Every outer and inner attribute in masked code, in order, the ones inside another included. */
+function attributeRanges(code) {
+    //@ type i nat
+    // The attribute rule gives every attribute of masked code in order, each from its hash to the bracket that closes its own, and nothing else
+    //@ ensures forall(k: nat, k < \result.length ==> \result[k].start < code.length && \result[k].open === attributeOpenRule(code, \result[k].start) && \result[k].open > 0 && \result[k].end === closeRule(code, \result[k].open, \result[k].open))
+    //@ ensures forall(k: nat, k + 1 < \result.length ==> \result[k].start < \result[k + 1].start)
+    //@ ensures forall(n: nat, n < code.length && attributeOpenRule(code, n) > 0 ==> exists(k: nat, k < \result.length && \result[k].start === n))
+    const found = [];
+    let i = 0;
+    while (i < code.length) {
+        //@ invariant i <= code.length
+        //@ invariant forall(k: nat, k < found.length ==> found[k].start < i && found[k].open === attributeOpenRule(code, found[k].start) && found[k].open > 0 && found[k].end === closeRule(code, found[k].open, found[k].open))
+        //@ invariant forall(k: nat, k + 1 < found.length ==> found[k].start < found[k + 1].start)
+        //@ invariant forall(n: nat, n < i && attributeOpenRule(code, n) > 0 ==> exists(k: nat, k < found.length && found[k].start === n))
+        //@ decreases code.length - i
+        const bracket = attributeOpenAt(code, i);
+        if (bracket > 0)
+            found.push({ start: i, open: bracket, end: closingBracket(code, bracket) });
+        i = i + 1;
+    }
+    return found;
+}
+// The spots sit here, beside the rules their contracts name: lsc writes an imported function's contract into the test
+// module with those rules unqualified and without their module, so it can't build there.
+// pdd_spot: a block comment holding another runs to the close that ends the outer one.
+//@ ensures \result === 17
+function spotNestedComment() {
+    const span = spanEndAt(["/", "*", " ", "a", " ", "/", "*", " ", "b", " ", "*", "/", " ", "c", " ", "*", "/", " ", "d"], 0);
+    return span.end;
+}
+// pdd_spot: a line comment stops before its newline.
+//@ ensures \result === 4
+function spotLineCommentEnd() {
+    const span = spanEndAt(["/", "/", " ", "x", "\n", "y"], 0);
+    return span.end;
+}
+// pdd_spot: a raw string with a hash runs past a plain quote inside it to the quote and hash that close it.
+//@ ensures \result === 8
+function spotRawStringHashes() {
+    const span = spanEndAt(["r", "#", "\"", "a", "\"", "b", "\"", "#", " ", "z"], 0);
+    return span.end;
+}
+// pdd_spot: a string runs past a quote escaped with a backslash.
+//@ ensures \result === 6
+function spotEscapedQuote() {
+    const span = spanEndAt(["\"", "a", "\\", "\"", "b", "\"", " ", "c"], 0);
+    return span.end;
+}
+// pdd_spot: one character between quotes is a char literal.
+//@ ensures \result === 3
+function spotCharLiteral() {
+    const span = spanEndAt(["'", "a", "'", " ", "b"], 0);
+    return span.end;
+}
+// pdd_spot: a quote and a name with no closing quote is a lifetime, which is code.
+//@ ensures \result === 0
+function spotLifetimeIsCode() {
+    const span = spanEndAt(["'", "a", " ", "b"], 0);
+    return span.end;
+}
+// pdd_spot: a Unicode escape between quotes is one char literal.
+//@ ensures \result === 11
+function spotUnicodeEscapeChar() {
+    const span = spanEndAt(["'", "\\", "u", "{", "1", "F", "6", "0", "0", "}", "'", " ", "x"], 0);
+    return span.end;
+}
+// pdd_spot: a hexadecimal escape between quotes is one char literal.
+//@ ensures \result === 6
+function spotHexEscapeChar() {
+    const span = spanEndAt(["'", "\\", "x", "4", "1", "'", " "], 0);
+    return span.end;
+}
+// pdd_spot: a byte raw string with a hash runs to its closing quote and hash.
+//@ ensures \result === 7
+function spotByteRawString() {
+    const span = spanEndAt(["b", "r", "#", "\"", "x", "\"", "#", " "], 0);
+    return span.end;
+}
+// pdd_spot: a C raw string with a hash runs to its closing quote and hash.
+//@ ensures \result === 7
+function spotCRawString() {
+    const span = spanEndAt(["c", "r", "#", "\"", "x", "\"", "#"], 0);
+    return span.end;
+}
+// pdd_spot: a C string runs from its c to its closing quote.
+//@ ensures \result === 4
+function spotCString() {
+    const span = spanEndAt(["c", "\"", "x", "\"", " "], 0);
+    return span.end;
+}
+// pdd_spot: a byte char runs from its b to its closing quote.
+//@ ensures \result === 4
+function spotByteChar() {
+    const span = spanEndAt(["b", "'", "x", "'", " "], 0);
+    return span.end;
+}
+// pdd_spot: an r that ends an identifier opens no raw string.
+//@ ensures \result === 1
+function spotIdentifierEndingInR() {
+    const span = spanEndAt(["a", "r", "\"", "x", "\""], 1);
+    return span.end;
+}
+// pdd_spot: a byte string runs from its b to its closing quote.
+//@ ensures \result === 4
+function spotByteString() {
+    const span = spanEndAt(["b", "\"", "x", "\"", " ", "y"], 0);
+    return span.end;
+}
+// pdd_spot: a string that never closes runs to the source's end.
+//@ ensures \result === 4
+function spotUnclosedString() {
+    const span = spanEndAt(["\"", "a", "b", "c"], 0);
+    return span.end;
+}
+// pdd_spot: code with no quote, comment or char literal has no comments or literals.
+//@ ensures \result === 0
+function spotPlainCodeNoSpans() {
+    const found = rustSpans(["a", "b"]);
+    return found.length;
+}
+// pdd_spot: a whole string is one literal, from its opening quote to just past its closing one.
+//@ ensures \result === 3
+function spotStringSpanEnd() {
+    const spans = rustSpans(["\"", "a", "\""]);
+    return spans.length === 1 ? spans[0].end : 0;
+}
+// pdd_spot: a string after a newline is one literal on the second line.
+//@ ensures \result === 2
+function spotStringOnSecondLine() {
+    const spans = rustSpans(["\n", "\"", "a", "\""]);
+    return spans.length === 1 ? spans[0].line : 0;
+}
+// pdd_spot: the bracket that closes a round one holding a square one is the last round one.
+//@ ensures \result === 6
+function spotClosingBracket() {
+    return closingBracket("(a[b])c", 0);
+}
+// pdd_spot: a bracket that never closes runs to the code's end.
+//@ ensures \result === 2
+function spotUnclosedBracket() {
+    return closingBracket("(a", 0);
+}
+// pdd_spot: an offset after two newlines is on the third line.
+//@ ensures \result === 3
+function spotThirdLine() {
+    return lineOf("a\nb\nc", 4);
+}
+// pdd_spot: the identifier before a space is the word that ends there, without the words before it.
+//@ ensures \result === "foo"
+function spotWordBefore() {
+    return wordBefore("let foo = 1", 7);
+}
+// pdd_spot: a digit is part of the identifier it ends.
+//@ ensures \result === "a9"
+function spotWordWithDigit() {
+    return wordBefore("let a9 = 1", 6);
+}
+// pdd_spot: a verus! macro with a space before its brace opens at the brace.
+//@ ensures \result === 7
+function spotVerusOpen() {
+    return verusOpenAt("verus! {", 0);
+}
+// pdd_spot: a tab and a newline are spaces around a verus! macro's bang.
+//@ ensures \result === 8
+function spotVerusOpenAcrossSpaces() {
+    return verusOpenAt("verus\t!\n{", 0);
+}
+// pdd_spot: verus at the end of a longer identifier is no verus! macro.
+//@ ensures \result === 0
+function spotVerusInsideWord() {
+    return verusOpenAt("xverus!{", 1);
+}
+// pdd_spot: an inner attribute with spaces after its hash and bang opens at its bracket.
+//@ ensures \result === 4
+function spotAttributeOpen() {
+    return attributeOpenAt("# ! [x]", 0);
+}
+// pdd_spot: a verus! body inside another is part of the outer one.
+//@ ensures \result === 1
+function spotOuterBlockOnly() {
+    const found = verusBlocks("verus!{ verus!{} }");
+    return found.length;
+}
+// pdd_spot: an outer and an inner attribute are both attributes.
+//@ ensures \result === 2
+function spotTwoAttributes() {
+    const found = attributeRanges("#[a] #![b]");
+    return found.length;
+}
+// pdd_spot: the outer verus! body runs from its brace at 6 to just past the brace that closes it, at 18.
+//@ ensures \result === [6, 18]
+function spotOuterBlockRange() {
+    const found = verusBlocks("verus!{ verus!{} }");
+    return found.length === 1 ? [found[0].start, found[0].end] : [];
+}
+// pdd_spot: each attribute runs from its hash, through its own bracket, to just past the bracket that closes it.
+//@ ensures \result === [0, 1, 4, 5, 7, 10]
+function spotAttributeRanges() {
+    const found = attributeRanges("#[a] #![b]");
+    return found.length === 2 ? [found[0].start, found[0].open, found[0].end, found[1].start, found[1].open, found[1].end] : [];
+}
+// pdd_spot: the word characters are the ASCII letters, digits and underscore, and the characters either side of each range aren't.
+//@ ensures \result === [true, true, true, true, true, true, true, false, false, false, false, false, false, false, false, false]
+function spotAsciiWordChars() {
+    return [isAsciiWordChar("A"), isAsciiWordChar("Z"), isAsciiWordChar("a"), isAsciiWordChar("z"), isAsciiWordChar("0"),
+        isAsciiWordChar("9"), isAsciiWordChar("_"), isAsciiWordChar("@"), isAsciiWordChar("["), isAsciiWordChar("`"),
+        isAsciiWordChar("{"), isAsciiWordChar("/"), isAsciiWordChar(":"), isAsciiWordChar("é"), isAsciiWordChar("ab"), isAsciiWordChar("")];
+}
+// pdd_spot: the hexadecimal digits are 0 to 9, a to f and A to F, and the characters either side of each range aren't.
+//@ ensures \result === [true, true, true, true, true, true, false, false, false, false, false, false]
+function spotHexDigits() {
+    return [isHexDigit("0"), isHexDigit("9"), isHexDigit("a"), isHexDigit("f"), isHexDigit("A"), isHexDigit("F"), isHexDigit("g"),
+        isHexDigit("G"), isHexDigit("@"), isHexDigit("`"), isHexDigit("/"), isHexDigit(":")];
+}
+// pdd_spot: a backslash before a line break, a line or paragraph separator included, starts no char literal; one before t does.
+//@ ensures \result === [0, 0, 0, 0, 4]
+function spotEscapedLineBreaks() {
+    return [charLiteralLength(["'", "\\", "\u2028", "'"], 0), charLiteralLength(["'", "\\", "\u2029", "'"], 0),
+        charLiteralLength(["'", "\\", "\n", "'"], 0), charLiteralLength(["'", "\\", "\r", "'"], 0), charLiteralLength(["'", "\\", "t", "'"], 0)];
+}
+return { charAt, isAsciiWordChar, isHexDigit, newlinesBefore, hexDigitsFrom, charLiteralLength, opensComment, startsNothing, lineEndFrom, blockEndFrom, closeQuoteFrom, hashesFrom, allHashes, rawCloseFrom, rawPrefixEnd, rawEndRule, opensByteLiteral, spanRule, newlinesBetween, lineCommentEnd, blockCommentEnd, quotedEnd, hashRun, rawStringEnd, spanEndAt, rustSpans, opensBracket, closesBracket, bracketDepth, closeRule, closingBracket, newlinesBeforeText, lineOf, wordBefore, isJsSpace, spacesFrom, skipSpaces, verusOpenRule, verusOpenAt, attributeOpenRule, attributeOpenAt, verusBlocks, attributeRanges, spotNestedComment, spotLineCommentEnd, spotRawStringHashes, spotEscapedQuote, spotCharLiteral, spotLifetimeIsCode, spotUnicodeEscapeChar, spotHexEscapeChar, spotByteRawString, spotCRawString, spotCString, spotByteChar, spotIdentifierEndingInR, spotByteString, spotUnclosedString, spotPlainCodeNoSpans, spotStringSpanEnd, spotStringOnSecondLine, spotClosingBracket, spotUnclosedBracket, spotThirdLine, spotWordBefore, spotWordWithDigit, spotVerusOpen, spotVerusOpenAcrossSpaces, spotVerusInsideWord, spotAttributeOpen, spotOuterBlockOnly, spotTwoAttributes, spotOuterBlockRange, spotAttributeRanges, spotAsciiWordChars, spotHexDigits, spotEscapedLineBreaks };
+})();
 
 // rusttext.ts
+const module_backends_verus_rusttext = (() => {
+const { attributeRanges, rustSpans, wordBefore } = module_backends_verus_rust_text_rules;
 /**
  * Reading Rust source as rustc lexes it, enough for the checks that need to know where code, comments and strings are:
  * line and block comments (block comments nest), string, byte-string, C-string and raw-string literals (`r`, `br` and
@@ -174,164 +1398,790 @@ const unzipLine = (zip, into) => `if [ -n "$unzip_program" ]; then command -p un
  */
 /** `text` with every comment and literal blanked to spaces (newlines kept, so offsets and lines stay), the comments, and where each literal is. */
 function maskRust(text) {
+    const chars = Array.from(text);
+    const offsets = [0];
+    for (const char of chars)
+        offsets.push(offsets[offsets.length - 1] + char.length);
     const out = text.split("");
     const comments = [];
     const literals = [];
-    const blank = (from, to) => {
-        for (let at = from; at < to; at++)
+    for (const span of rustSpans(chars)) {
+        const start = offsets[span.start];
+        const end = offsets[span.end];
+        for (let at = start; at < end; at++)
             if (out[at] !== "\n")
                 out[at] = " ";
-    };
-    let line = 1;
-    const lineAt = (from, to) => {
-        for (let at = from; at < to; at++)
-            if (text[at] === "\n")
-                line++;
-    };
-    let at = 0;
-    while (at < text.length) {
-        const char = text[at];
-        const next = text[at + 1];
-        if (char === "/" && next === "/") {
-            let end = at;
-            while (end < text.length && text[end] !== "\n")
-                end++;
-            comments.push({ start: at, end, line, lineComment: true, text: text.slice(at, end) });
-            blank(at, end);
-            at = end;
-        }
-        else if (char === "/" && next === "*") {
-            let depth = 0;
-            let end = at;
-            while (end < text.length) {
-                if (text[end] === "/" && text[end + 1] === "*") {
-                    depth++;
-                    end += 2;
-                }
-                else if (text[end] === "*" && text[end + 1] === "/") {
-                    depth--;
-                    end += 2;
-                    if (depth === 0)
-                        break;
-                }
-                else
-                    end++;
-            }
-            comments.push({ start: at, end, line, lineComment: false, text: text.slice(at, end) });
-            blank(at, end);
-            lineAt(at, end);
-            at = end;
-        }
-        else if (/[rbc]/.test(char) && !/[A-Za-z0-9_]/.test(text[at - 1] ?? "")) {
-            // A raw string (`r"…"`, `br#"…"#`, a C string's `cr#"…"#`), a byte string or C string (`b"…"`, `c"…"`), or a byte.
-            const raw = /^(?:br|cr|r)(#*)"/.exec(text.slice(at, at + 260));
-            const byte = /^[bc]"/.exec(text.slice(at, at + 2)) ?? /^b'/.exec(text.slice(at, at + 2));
-            if (raw) {
-                const close = `"${raw[1]}`;
-                const from = at + raw[0].length;
-                const end = text.indexOf(close, from);
-                const stop = end < 0 ? text.length : end + close.length;
-                literals.push({ start: at, end: stop });
-                blank(at, stop);
-                lineAt(at, stop);
-                at = stop;
-            }
-            else if (byte) {
-                const stop = quoted(text, at + 1, text[at + 1]);
-                literals.push({ start: at, end: stop });
-                blank(at, stop);
-                lineAt(at, stop);
-                at = stop;
-            }
-            else {
-                if (char === "\n")
-                    line++;
-                at++;
-            }
-        }
-        else if (char === "\"") {
-            const stop = quoted(text, at, "\"");
-            literals.push({ start: at, end: stop });
-            blank(at, stop);
-            lineAt(at, stop);
-            at = stop;
-        }
-        else if (char === "'") {
-            // A char literal is one character or one escape between quotes; anything else is a lifetime or a label.
-            const literal = /^'(?:\\(?:u\{[0-9a-fA-F_]*\}|x[0-9a-fA-F]{2}|.)|[^\\'\n])'/u.exec(text.slice(at, at + 16));
-            if (literal) {
-                literals.push({ start: at, end: at + literal[0].length });
-                blank(at, at + literal[0].length);
-                at += literal[0].length;
-            }
-            else
-                at++;
-        }
-        else {
-            if (char === "\n")
-                line++;
-            at++;
-        }
+        if (span.comment)
+            comments.push({ start, end, line: span.line, lineComment: span.lineComment, text: text.slice(start, end) });
+        else
+            literals.push({ start, end });
     }
     return { code: out.join(""), comments, literals };
 }
-/** Just past the quote that closes the literal opening at `at` with `quote`, honouring backslash escapes. */
-function quoted(text, at, quote) {
-    let end = at + 1;
-    while (end < text.length && text[end] !== quote)
-        end += text[end] === "\\" ? 2 : 1;
-    return Math.min(end + 1, text.length);
-}
-/** The offset just past the bracket that closes the one at `open` in masked code, or the text's end. */
-function closingBracket(code, open) {
-    let depth = 0;
-    for (let at = open; at < code.length; at++) {
-        const char = code[at];
-        if (char === "(" || char === "[" || char === "{")
-            depth++;
-        else if ((char === ")" || char === "]" || char === "}") && --depth === 0)
-            return at + 1;
-    }
-    return code.length;
-}
-/** The line (1-based) of offset `at`. */
-const lineOf = (text, at) => {
-    let line = 1;
-    for (let index = 0; index < at && index < text.length; index++)
-        if (text[index] === "\n")
-            line++;
-    return line;
-};
-/** Every `verus! { … }` body in masked code, as offsets, the braces included. */
-function verusBlocks(code) {
-    const blocks = [];
-    for (const match of code.matchAll(/\bverus\s*!\s*\{/g)) {
-        const open = match.index + match[0].length - 1;
-        if (blocks.some(block => block.start <= open && open < block.end))
-            continue;
-        blocks.push({ start: open, end: closingBracket(code, open) });
-    }
-    return blocks;
-}
 /** Each outer attribute in masked code (`#[…]`, spaces allowed after `#`), with its offsets and its text. */
 function attributes(code) {
-    const found = [];
-    for (const match of code.matchAll(/#\s*!?\s*\[/g)) {
-        const open = match.index + match[0].length - 1;
-        const end = closingBracket(code, open);
-        found.push({ start: match.index, end, inner: code.slice(open + 1, end - 1) });
-    }
-    return found;
+    return attributeRanges(code).map(attribute => ({ start: attribute.start, end: attribute.end, inner: code.slice(attribute.open + 1, attribute.end - 1) }));
 }
 /** The identifier of masked Rust `code` that ends at offset `end`, read backwards, or "" when none does. */
 function wordEndingAt(code, end) {
-    let start = end;
-    while (start >= 0 && /[A-Za-z0-9_]/.test(code[start]))
-        start--;
-    return code.slice(start + 1, end + 1);
+    return end < 0 ? "" : wordBefore(code, Math.min(end + 1, code.length));
 }
+return { maskRust, attributes, wordEndingAt };
+})();
+
+// derive-rules.ts
+const module_backends_verus_derive_rules = (() => {
+/**
+ * The rules the derive account reads rustc's record and a source's derives by, apart from the I/O and maps around them
+ * so that they are proved with LemmaScript: where a derive's list opens and what each of its entries says, which
+ * syntax context an impl's `automatically_derived` names, how a span and a local expansion read, which token a record's
+ * comparison drops, which place lies around a stretch, and where an offset in a marked text came from. The proofs read
+ * strings as Unicode characters and Node reads them as UTF-16 code units. The rules compare characters only with ASCII
+ * or with one-character texts JavaScript's `\s` matches, all of them below U+FFFF. So on a well-formed string the two
+ * readings find the same characters at the same character boundaries, each giving offsets in its own units: in
+ * `😀 derive (X)` the `(` is at 10 in UTF-16 code units and at 9 in characters. The tests check lone surrogates in Node.
+ * A syntax context and an expansion's number come back as their digits, which the caller reads with `Number` as
+ * before; every other number is an offset, a length or an index, whole and below 2^53 where Node counts them exactly.
+ */
+/** Whether `c` is one character JavaScript's `\s` matches: a white space or a line terminator, all that `trim` removes. */
+//@ pure
+function isSpace(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isSpace(c)
+    return c.length === 1 && " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".indexOf(c) >= 0;
+}
+/** Whether `c` is one ASCII letter, digit or `_`, a character `\w` matches. */
+//@ pure
+function isAsciiWordChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isAsciiWordChar(c)
+    return c.length === 1 && "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_".indexOf(c) >= 0;
+}
+/** The value of `c` as a decimal digit, or -1 when it is none of 0 to 9. */
+//@ pure
+function digitOf(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === digitOf(c)
+    if (c.length !== 1)
+        return 0 - 1;
+    return "0123456789".indexOf(c);
+}
+/** Where the spaces from `i` of `text` end: the first offset from `i` on that holds no space, or the length of `text`. */
+//@ pure
+function spacesEnd(text, i) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (!isSpace(text.slice(i, i + 1)))
+        return i;
+    return spacesEnd(text, i + 1);
+}
+/** Where the digits from `i` of `text` end: the first offset from `i` on that holds no digit, or the length of `text`. */
+//@ pure
+function digitsEnd(text, i) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (digitOf(text.slice(i, i + 1)) < 0)
+        return i;
+    return digitsEnd(text, i + 1);
+}
+/** The first offset from `i` that holds no space, read with a loop. */
+function skipSpaces(text, i) {
+    //@ type i nat
+    //@ type pos nat
+    // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+    //@ ensures \result === spacesEnd(text, i)
+    let pos = i;
+    let more = pos < text.length && isSpace(text.slice(pos, pos + 1));
+    while (more) {
+        //@ invariant spacesEnd(text, i) === spacesEnd(text, pos)
+        //@ invariant more === (pos < text.length && isSpace(text.slice(pos, pos + 1)))
+        //@ decreases text.length - pos
+        pos = pos + 1;
+        more = pos < text.length && isSpace(text.slice(pos, pos + 1));
+    }
+    return pos;
+}
+/** The first offset from `i` that holds no digit, read with a loop. */
+function skipDigits(text, i) {
+    //@ type i nat
+    //@ type pos nat
+    // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+    //@ ensures \result === digitsEnd(text, i)
+    let pos = i;
+    let more = pos < text.length && digitOf(text.slice(pos, pos + 1)) >= 0;
+    while (more) {
+        //@ invariant digitsEnd(text, i) === digitsEnd(text, pos)
+        //@ invariant more === (pos < text.length && digitOf(text.slice(pos, pos + 1)) >= 0)
+        //@ decreases text.length - pos
+        pos = pos + 1;
+        more = pos < text.length && digitOf(text.slice(pos, pos + 1)) >= 0;
+    }
+    return pos;
+}
+/** Whether the word `derive` starts at `i` of `text`, with no letter, digit or `_` right before or after it. */
+//@ pure
+function deriveWordAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === deriveWordAt(text, i)
+    //@ type i nat
+    return text.slice(i, i + 6) === "derive" && (i === 0 || !isAsciiWordChar(text.slice(i - 1, i))) && !isAsciiWordChar(text.slice(i + 6, i + 7));
+}
+/** Where the list of a `derive` at `at` of masked Rust `text` opens: the `(` after the word and any spaces, or -1. */
+function deriveListOpen(text, at) {
+    //@ type at nat
+    // A derive's list opens at the ( right after the word derive and any spaces, where no letter, digit or _ touches the word
+    //@ ensures deriveWordAt(text, at) && text.slice(spacesEnd(text, at + 6), spacesEnd(text, at + 6) + 1) === "(" ==> \result === spacesEnd(text, at + 6)
+    //@ ensures !(deriveWordAt(text, at) && text.slice(spacesEnd(text, at + 6), spacesEnd(text, at + 6) + 1) === "(") ==> \result === 0 - 1
+    if (!deriveWordAt(text, at))
+        return 0 - 1;
+    const paren = skipSpaces(text, at + 6);
+    if (text.slice(paren, paren + 1) !== "(")
+        return 0 - 1;
+    return paren;
+}
+/** The characters of `text` from `from` to `to` that aren't spaces, in order. */
+//@ pure
+function withoutSpaces(text, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ decreases to
+    if (to <= from)
+        return "";
+    const c = text.slice(to - 1, to);
+    if (isSpace(c))
+        return withoutSpaces(text, from, to - 1);
+    return withoutSpaces(text, from, to - 1) + c;
+}
+/** The first offset from `i` before `to` that holds no space in `text`, or `to` when there is none. */
+//@ pure
+function firstNonSpace(text, i, to) {
+    //@ type i nat
+    //@ type to nat
+    //@ decreases to - i
+    if (i >= to)
+        return i;
+    if (!isSpace(text.slice(i, i + 1)))
+        return i;
+    return firstNonSpace(text, i + 1, to);
+}
+/** Where the spaces that end the stretch of `text` from `from` to `to` start: past its last character that isn't one. */
+//@ pure
+function spacesStart(text, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ decreases to
+    if (to <= from)
+        return to;
+    if (!isSpace(text.slice(to - 1, to)))
+        return to;
+    return spacesStart(text, from, to - 1);
+}
+/** Where the last of `path`'s pieces starts, splitting it at `::` from the left as `split` does, looking from `i` with the piece that starts at `start`. */
+//@ pure
+function lastPieceFrom(path, i, start) {
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return start;
+    if (path.slice(i, i + 2) === "::")
+        return lastPieceFrom(path, i + 2, i + 2);
+    return lastPieceFrom(path, i + 1, start);
+}
+/**
+ * The derive written from `from` to `to` of masked Rust `text`, between two commas of a `derive(…)` list or a comma and
+ * the list's end: its path with the spaces left out, the piece of it after its last `::`, and where it starts and ends.
+ * A stretch of spaces alone reads as an empty path.
+ */
+function entryAt(text, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ type pos nat
+    //@ type start nat
+    //@ type back nat
+    //@ type i nat
+    //@ requires from <= to
+    // A derive's entry is its path with the spaces left out, the piece of it after its last ::, and where its first and last characters that aren't spaces are
+    //@ ensures \result.path === withoutSpaces(text, from, to)
+    //@ ensures \result.name === \result.path.slice(lastPieceFrom(\result.path, 0, 0), \result.path.length)
+    //@ ensures \result.start === firstNonSpace(text, from, to)
+    //@ ensures \result.end === spacesStart(text, from, to)
+    let path = "";
+    let pos = from;
+    while (pos < to) {
+        //@ invariant from <= pos && pos <= to
+        //@ invariant path === withoutSpaces(text, from, pos)
+        //@ decreases to - pos
+        const c = text.slice(pos, pos + 1);
+        if (!isSpace(c))
+            path = path + c;
+        pos = pos + 1;
+    }
+    let start = from;
+    let more = start < to && isSpace(text.slice(start, start + 1));
+    while (more) {
+        //@ invariant firstNonSpace(text, from, to) === firstNonSpace(text, start, to)
+        //@ invariant more === (start < to && isSpace(text.slice(start, start + 1)))
+        //@ decreases to - start
+        start = start + 1;
+        more = start < to && isSpace(text.slice(start, start + 1));
+    }
+    let back = to;
+    let less = back > from && isSpace(text.slice(back - 1, back));
+    while (less) {
+        //@ invariant spacesStart(text, from, to) === spacesStart(text, from, back)
+        //@ invariant less === (back > from && isSpace(text.slice(back - 1, back)))
+        //@ decreases back
+        back = back - 1;
+        less = back > from && isSpace(text.slice(back - 1, back));
+    }
+    let piece = 0;
+    let i = 0;
+    while (i < path.length) {
+        //@ invariant lastPieceFrom(path, 0, 0) === lastPieceFrom(path, i, piece)
+        //@ decreases path.length - i
+        if (path.slice(i, i + 2) === "::") {
+            piece = i + 2;
+            i = i + 2;
+        }
+        else
+            i = i + 1;
+    }
+    return { path: path, name: path.slice(piece, path.length), start: start, end: back };
+}
+/** Whether the word `automatically_derived` starts at `i` of `text`, with no letter, digit or `_` right before it. */
+//@ pure
+function derivedWordAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === derivedWordAt(text, i)
+    //@ type i nat
+    return text.slice(i, i + 21) === "automatically_derived" && (i === 0 || !isAsciiWordChar(text.slice(i - 1, i)));
+}
+/**
+ * What follows the word `automatically_derived`, read from `i` of `text` in `state` with the context's digits so far in
+ * `digits`, as rustc's record writes it: spaces, `/*`, spaces, digits, `#`, the context's digits, spaces, `*\/`, spaces
+ * and `]`. The context's digits, or "" when the text from `i` isn't that shape. The states: 0 spaces before the `/`, 1
+ * the `*`, 2 spaces before the digits, 3 the digits before the `#`, 4 the context's first digit, 5 its digits, 6 spaces
+ * before the `*`, 7 the `/`, 8 spaces before the `]`.
+ */
+//@ pure
+function contextFrom(text, i, state, digits) {
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return "";
+    const c = text.slice(i, i + 1);
+    const digit = digitOf(c);
+    const space = isSpace(c);
+    if (state === 0 && space)
+        return contextFrom(text, i + 1, 0, digits);
+    if (state === 0 && c === "/")
+        return contextFrom(text, i + 1, 1, digits);
+    if (state === 1 && c === "*")
+        return contextFrom(text, i + 1, 2, digits);
+    if (state === 2 && space)
+        return contextFrom(text, i + 1, 2, digits);
+    if (state === 2 && digit >= 0)
+        return contextFrom(text, i + 1, 3, digits);
+    if (state === 3 && digit >= 0)
+        return contextFrom(text, i + 1, 3, digits);
+    if (state === 3 && c === "#")
+        return contextFrom(text, i + 1, 4, digits);
+    if (state === 4 && digit >= 0)
+        return contextFrom(text, i + 1, 5, c);
+    if (state === 5 && digit >= 0)
+        return contextFrom(text, i + 1, 5, digits + c);
+    if (state === 5 && space)
+        return contextFrom(text, i + 1, 6, digits);
+    if (state === 5 && c === "*")
+        return contextFrom(text, i + 1, 7, digits);
+    if (state === 6 && space)
+        return contextFrom(text, i + 1, 6, digits);
+    if (state === 6 && c === "*")
+        return contextFrom(text, i + 1, 7, digits);
+    if (state === 7 && c === "/")
+        return contextFrom(text, i + 1, 8, digits);
+    if (state === 8 && space)
+        return contextFrom(text, i + 1, 8, digits);
+    if (state === 8 && c === "]")
+        return digits;
+    return "";
+}
+/** The digits of the syntax context the word `automatically_derived` at `i` of `text` names, as contextFrom reads what follows it, or "". */
+//@ pure
+function derivedContextAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === derivedContextAt(text, i)
+    //@ type i nat
+    if (!derivedWordAt(text, i))
+        return "";
+    return contextFrom(text, i + 21, 0, "");
+}
+/** The context at `i`, as derivedContextAt says, read with a loop so that a long text can't exhaust the stack. */
+function readDerivedContextAt(text, i) {
+    //@ type i nat
+    //@ type pos nat
+    // Note: the rule itself, read with a loop so that a long text can't exhaust the stack.
+    //@ ensures \result === derivedContextAt(text, i)
+    if (!derivedWordAt(text, i))
+        return "";
+    let state = 0;
+    let digits = "";
+    let done = false;
+    let result = "";
+    let pos = i + 21;
+    while (pos < text.length && !done) {
+        //@ invariant contextFrom(text, i + 21, 0, "") === (done ? result : contextFrom(text, pos, state, digits))
+        //@ decreases text.length - pos
+        const c = text.slice(pos, pos + 1);
+        const digit = digitOf(c);
+        const space = isSpace(c);
+        if (state === 0 && space)
+            state = 0;
+        else if (state === 0 && c === "/")
+            state = 1;
+        else if (state === 1 && c === "*")
+            state = 2;
+        else if (state === 2 && space)
+            state = 2;
+        else if (state === 2 && digit >= 0)
+            state = 3;
+        else if (state === 3 && digit >= 0)
+            state = 3;
+        else if (state === 3 && c === "#")
+            state = 4;
+        else if (state === 4 && digit >= 0) {
+            state = 5;
+            digits = c;
+        }
+        else if (state === 5 && digit >= 0)
+            digits = digits + c;
+        else if (state === 5 && space)
+            state = 6;
+        else if (state === 5 && c === "*")
+            state = 7;
+        else if (state === 6 && space)
+            state = 6;
+        else if (state === 6 && c === "*")
+            state = 7;
+        else if (state === 7 && c === "/")
+            state = 8;
+        else if (state === 8 && space)
+            state = 8;
+        else if (state === 8 && c === "]") {
+            result = digits;
+            done = true;
+        }
+        else {
+            result = "";
+            done = true;
+        }
+        pos = pos + 1;
+    }
+    if (!done)
+        return "";
+    return result;
+}
+/** The digits of the syntax context an impl's attributes name after their first `automatically_derived` in that shape, or "". */
+function derivedContext(attributes) {
+    //@ type pos nat
+    // An impl's derive is read from the context's digits after the first automatically_derived its attributes write as automatically_derived /* n#c */ ], c
+    //@ ensures \result !== "" ==> exists(i: nat, i < attributes.length && derivedContextAt(attributes, i) === \result && forall(j: nat, j < i ==> derivedContextAt(attributes, j) === ""))
+    //@ ensures \result === "" ==> forall(j: nat, j < attributes.length ==> derivedContextAt(attributes, j) === "")
+    let found = "";
+    let pos = 0;
+    while (pos < attributes.length && found === "") {
+        //@ invariant pos <= attributes.length
+        //@ invariant found !== "" ==> exists(i: nat, i < pos && derivedContextAt(attributes, i) === found && forall(j: nat, j < i ==> derivedContextAt(attributes, j) === ""))
+        //@ invariant found === "" ==> forall(j: nat, j < pos ==> derivedContextAt(attributes, j) === "")
+        //@ decreases attributes.length - pos
+        found = readDerivedContextAt(attributes, pos);
+        pos = pos + 1;
+    }
+    return found;
+}
+/** Whether `text` is one or more decimal digits. */
+//@ pure
+function allDigits(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === allDigits(text)
+    return text.length > 0 && digitsEnd(text, 0) === text.length;
+}
+/** Whether `c` ends a line for a regular expression's `.`: a line feed, a carriage return, or U+2028 or U+2029. */
+//@ pure
+function isLineEnd(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isLineEnd(c)
+    return c === "\n" || c === "\r" || c === "\u2028" || c === "\u2029";
+}
+/** Where the run of digits that ends at `to` of `text` starts: the run is all digits, and the character before it, if any, isn't one. */
+function digitRunStart(text, to) {
+    //@ type d nat
+    //@ requires 0 <= to && to <= text.length
+    // Note: one step of reading a span back from its end.
+    //@ ensures 0 <= \result && \result <= to
+    //@ ensures forall(k: nat, \result <= k && k < to ==> digitOf(text.slice(k, k + 1)) >= 0)
+    //@ ensures \result === 0 || digitOf(text.slice(\result - 1, \result)) < 0
+    let d = 0;
+    let more = d < to && digitOf(text.slice(to - d - 1, to - d)) >= 0;
+    while (more) {
+        //@ invariant d <= to
+        //@ invariant forall(k: nat, to - d <= k && k < to ==> digitOf(text.slice(k, k + 1)) >= 0)
+        //@ invariant more === (d < to && digitOf(text.slice(to - d - 1, to - d)) >= 0)
+        //@ decreases text.length - d
+        d = d + 1;
+        more = d < to && digitOf(text.slice(to - d - 1, to - d)) >= 0;
+    }
+    return to - d;
+}
+/** Whether the first `to` characters of `text` hold no line end. */
+function oneLineUpTo(text, to) {
+    //@ type j nat
+    //@ requires 0 <= to && to <= text.length
+    // Note: one step of reading a span's file.
+    //@ ensures \result === forall(k: nat, k < to ==> !isLineEnd(text.slice(k, k + 1)))
+    let oneLine = true;
+    let j = 0;
+    while (j < to) {
+        //@ invariant j <= to
+        //@ invariant oneLine === forall(k: nat, k < j ==> !isLineEnd(text.slice(k, k + 1)))
+        //@ decreases text.length - j
+        if (isLineEnd(text.slice(j, j + 1)))
+            oneLine = false;
+        j = j + 1;
+    }
+    return oneLine;
+}
+/**
+ * `text`, trimmed, read as rustc prints a span, `file:line:column: line:column (#context)`, from its end back: the
+ * file is everything before the colon its four numbers follow.
+ */
+function readSpanText(text) {
+    //@ type n nat
+    // A span reads exactly when the text is file:line:column: line:column (#context) with each number and the context digits and the file one line, and then reads as those
+    //@ ensures \result.ok ==> text === \result.file + ":" + \result.fromLine + ":" + \result.fromColumn + ": " + \result.toLine + ":" + \result.toColumn + " (#" + \result.context + ")"
+    //@ ensures \result.ok ==> allDigits(\result.fromLine) && allDigits(\result.fromColumn) && allDigits(\result.toLine) && allDigits(\result.toColumn) && allDigits(\result.context)
+    //@ ensures \result.ok ==> \result.file.length > 0 && forall(k: nat, k < \result.file.length ==> !isLineEnd(\result.file.slice(k, k + 1)))
+    //@ ensures forall(file: string, forall(a: string, forall(b: string, forall(c: string, forall(d: string, forall(x: string, text === file + ":" + a + ":" + b + ": " + c + ":" + d + " (#" + x + ")" && file.length > 0 && forall(k: nat, k < file.length ==> !isLineEnd(file.slice(k, k + 1))) && allDigits(a) && allDigits(b) && allDigits(c) && allDigits(d) && allDigits(x) ==> \result.ok && \result.file === file && \result.fromLine === a && \result.fromColumn === b && \result.toLine === c && \result.toColumn === d && \result.context === x))))))
+    const none = { ok: false, file: "", fromLine: "", fromColumn: "", toLine: "", toColumn: "", context: "" };
+    const n = text.length;
+    if (n < 1 || text.slice(n - 1, n) !== ")")
+        return none;
+    const c0 = digitRunStart(text, n - 1);
+    if (c0 === n - 1 || c0 < 3 || text.slice(c0 - 3, c0) !== " (#")
+        return none;
+    const t0 = digitRunStart(text, c0 - 3);
+    if (t0 === c0 - 3 || t0 < 1 || text.slice(t0 - 1, t0) !== ":")
+        return none;
+    const l0 = digitRunStart(text, t0 - 1);
+    if (l0 === t0 - 1 || l0 < 2 || text.slice(l0 - 2, l0) !== ": ")
+        return none;
+    const f0 = digitRunStart(text, l0 - 2);
+    if (f0 === l0 - 2 || f0 < 1 || text.slice(f0 - 1, f0) !== ":")
+        return none;
+    const e0 = digitRunStart(text, f0 - 1);
+    if (e0 === f0 - 1 || e0 < 2 || text.slice(e0 - 1, e0) !== ":")
+        return none;
+    if (!oneLineUpTo(text, e0 - 1))
+        return none;
+    return { ok: true, file: text.slice(0, e0 - 1), fromLine: text.slice(e0, f0 - 1), fromColumn: text.slice(f0, l0 - 2), toLine: text.slice(l0, t0 - 1), toColumn: text.slice(t0, c0 - 3), context: text.slice(c0, n - 1) };
+}
+/** The digits of a local expansion's number as rustc prints its id, `crate0::{{expn12}}` with no spaces around it, or "" for another crate's. */
+function localExpansionOf(text) {
+    //@ type n nat
+    // A local expansion's number is read only from crate0::{{expn digits }}, as those digits, and any other id reads as none
+    //@ ensures \result === (text.length > 16 && text.slice(0, 14) === "crate0::{{expn" && text.slice(text.length - 2, text.length) === "}}" && allDigits(text.slice(14, text.length - 2)) ? text.slice(14, text.length - 2) : "")
+    const n = text.length;
+    if (n <= 16 || text.slice(0, 14) !== "crate0::{{expn" || text.slice(n - 2, n) !== "}}")
+        return "";
+    const digits = text.slice(14, n - 2);
+    if (skipDigits(digits, 0) !== digits.length)
+        return "";
+    return digits;
+}
+/** Whether the token at `i` of `tokens` is kept when an expansion is compared: all but a comma right before a closing brace. */
+//@ pure
+function keptToken(tokens, i) {
+    //@ type i nat
+    // An expansion is compared token by token, leaving out only a comma right before a closing brace
+    //@ ensures \result === !(tokens[i] === "," && i + 1 < tokens.length && tokens[i + 1] === "}")
+    return !(tokens[i] === "," && i + 1 < tokens.length && tokens[i + 1] === "}");
+}
+/** How many of the first `n` of `starts` are at or before `offset`. */
+//@ pure
+function countAtOrBefore(starts, offset, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    if (starts[n - 1] <= offset)
+        return countAtOrBefore(starts, offset, n - 1) + 1;
+    return countAtOrBefore(starts, offset, n - 1);
+}
+/** How many of `starts`, which never decrease, are at or before `offset`, found by a binary search. */
+function countStartsUpTo(starts, offset) {
+    //@ type low nat
+    //@ type high nat
+    //@ type middle nat
+    //@ requires forall(k: nat, k + 1 < starts.length ==> starts[k] <= starts[k + 1])
+    // Note: the count the lookups below read, found in log time.
+    //@ ensures \result >= 0 && \result <= starts.length
+    //@ ensures forall(j: nat, j < \result ==> starts[j] <= offset)
+    //@ ensures forall(j: nat, \result <= j && j < starts.length ==> starts[j] > offset)
+    let low = 0;
+    let high = starts.length;
+    while (low < high) {
+        //@ invariant low <= high && high <= starts.length
+        //@ invariant forall(j: nat, j < low ==> starts[j] <= offset)
+        //@ invariant forall(j: nat, high <= j && j < starts.length ==> starts[j] > offset)
+        //@ decreases high - low
+        const middle = Math.floor((low + high) / 2);
+        if (starts[middle] <= offset)
+            low = middle + 1;
+        else
+            high = middle;
+    }
+    return low;
+}
+/**
+ * For each place, in the order of their starts, the index of the place among it and those before it that differs and
+ * ends last, the first of those that end last, or -1 when none of them differs.
+ */
+function furthestDiffering(ends, differs) {
+    //@ type k nat
+    //@ requires ends.length === differs.length
+    // Note: what the lookup of a place around a stretch reads, built once.
+    //@ ensures \result.length === ends.length
+    //@ ensures forall(k: nat, k < ends.length ==> \result[k] >= 0 - 1 && \result[k] <= k)
+    //@ ensures forall(k: nat, k < ends.length && \result[k] >= 0 ==> differs[\result[k]])
+    //@ ensures forall(k: nat, forall(j: nat, j <= k && k < ends.length && differs[j] ==> \result[k] >= 0 && ends[j] <= ends[\result[k]]))
+    //@ ensures forall(k: nat, forall(j: nat, k < ends.length && j < \result[k] && differs[j] ==> ends[j] < ends[\result[k]]))
+    const result = [];
+    let best = 0 - 1;
+    let k = 0;
+    while (k < ends.length) {
+        //@ invariant k <= ends.length && result.length === k
+        //@ invariant best >= 0 - 1 && best < k
+        //@ invariant best >= 0 ==> differs[best]
+        //@ invariant forall(j: nat, j < k && differs[j] ==> best >= 0 && ends[j] <= ends[best])
+        //@ invariant forall(j: nat, j < best && differs[j] ==> ends[j] < ends[best])
+        //@ invariant forall(i: nat, i < k ==> result[i] >= 0 - 1 && result[i] <= i)
+        //@ invariant forall(i: nat, i < k && result[i] >= 0 ==> differs[result[i]])
+        //@ invariant forall(i: nat, forall(j: nat, j <= i && i < k && differs[j] ==> result[i] >= 0 && ends[j] <= ends[result[i]]))
+        //@ invariant forall(i: nat, forall(j: nat, i < k && j < result[i] && differs[j] ==> ends[j] < ends[result[i]]))
+        //@ decreases ends.length - k
+        if (differs[k] && (best < 0 || ends[k] > ends[best]))
+            best = k;
+        result.push(best);
+        k = k + 1;
+    }
+    return result;
+}
+/**
+ * Among places whose `starts` never decrease, with `furthest` from furthestDiffering, the index of one that differs and
+ * lies around the stretch from `start` to `end`, starting at or before `start` and ending at or after `end`, or -1.
+ */
+function aroundOf(starts, ends, differs, furthest, start, end) {
+    //@ requires ends.length === starts.length && differs.length === starts.length && furthest.length === starts.length
+    //@ requires forall(k: nat, k + 1 < starts.length ==> starts[k] <= starts[k + 1])
+    //@ requires forall(k: nat, k < starts.length ==> furthest[k] >= 0 - 1 && furthest[k] <= k)
+    //@ requires forall(k: nat, k < starts.length && furthest[k] >= 0 ==> differs[furthest[k]])
+    //@ requires forall(k: nat, forall(j: nat, j <= k && k < starts.length && differs[j] ==> furthest[k] >= 0 && ends[j] <= ends[furthest[k]]))
+    // A place lies around a stretch exactly when one that differs starts at or before the stretch's start and ends at or after its end
+    //@ ensures \result >= 0 - 1
+    //@ ensures \result >= 0 ==> \result < starts.length && differs[\result] && starts[\result] <= start && ends[\result] >= end
+    //@ ensures \result < 0 ==> forall(j: nat, j < starts.length && differs[j] && starts[j] <= start ==> ends[j] < end)
+    const count = countStartsUpTo(starts, start);
+    if (count === 0)
+        return 0 - 1;
+    const best = furthest[count - 1];
+    // The key is best - 0, a number by how it is built, for the backend's check of element reads: best comes from a lookup.
+    if (best < 0 || ends[best - 0] < end)
+        return 0 - 1;
+    return best;
+}
+/** The sum of the first `k` of `lengths`. */
+//@ pure
+function lengthsBefore(lengths, k) {
+    //@ type k nat
+    //@ decreases k
+    if (k === 0)
+        return 0;
+    return lengthsBefore(lengths, k - 1) + lengths[k - 1];
+}
+/** Where each mark starts in the text with the marks put in: its offset in the text without them, plus the lengths of the marks before it. */
+function markedStarts(ats, lengths) {
+    //@ type k nat
+    //@ requires ats.length === lengths.length
+    // Note: what the lookup of an offset in a marked text reads, built once.
+    //@ ensures \result.length === ats.length
+    //@ ensures forall(k: nat, k < ats.length ==> \result[k] === ats[k] + lengthsBefore(lengths, k))
+    const result = [];
+    let shift = 0;
+    let k = 0;
+    while (k < ats.length) {
+        //@ invariant k <= ats.length && result.length === k
+        //@ invariant shift === lengthsBefore(lengths, k)
+        //@ invariant forall(i: nat, i < k ==> result[i] === ats[i] + lengthsBefore(lengths, i))
+        //@ decreases ats.length - k
+        result.push(ats[k] + shift);
+        shift = shift + lengths[k];
+        k = k + 1;
+    }
+    return result;
+}
+/**
+ * For marks put in a text, `ats` and `lengths` in the order of `ats`, with `starts` from markedStarts, the offset in the
+ * text without the marks of `offset` in the text with them, or none when it falls inside a mark.
+ */
+function unmarkedAt(ats, lengths, starts, offset) {
+    //@ requires lengths.length === ats.length && starts.length === ats.length
+    //@ requires forall(k: nat, k < ats.length ==> starts[k] === ats[k] + lengthsBefore(lengths, k))
+    //@ requires forall(k: nat, k + 1 < starts.length ==> starts[k] <= starts[k + 1])
+    // An offset in a marked text reads back as itself less the lengths of the marks that start at or before it, or as none when it is inside the last of them
+    //@ ensures \result.inside === (countAtOrBefore(starts, offset, starts.length) > 0 && offset < starts[countAtOrBefore(starts, offset, starts.length) - 1] + lengths[countAtOrBefore(starts, offset, starts.length) - 1])
+    //@ ensures !\result.inside ==> forall(c: nat, c === countAtOrBefore(starts, offset, starts.length) ==> \result.offset === offset - lengthsBefore(lengths, c))
+    const count = countStartsUpTo(starts, offset);
+    if (count === 0)
+        return { inside: false, offset: offset };
+    const last = count - 1;
+    if (offset < starts[last] + lengths[last])
+        return { inside: true, offset: 0 };
+    return { inside: false, offset: offset - (starts[last] - ats[last]) - lengths[last] };
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by derive-rules.test.ts.
+// They sit here, beside the helpers their contracts name: lsc writes an imported function's contract into another module
+// with those helpers unqualified and without their module, so a spot in derive-rules.test.ts can't build.
+// pdd_spot: a text that isn't one character is no digit.
+//@ ensures \result === 0 - 1
+function spotEmptyIsNoDigit() {
+    return digitOf("");
+}
+// pdd_spot: a derive's list opens at the ( after the word and its spaces.
+//@ ensures \result === 9
+function spotListOpensAfterSpaces() {
+    return deriveListOpen("#[derive (Clone)]", 2);
+}
+// pdd_spot: a word that only ends in derive opens no list.
+//@ ensures \result === 0 - 1
+function spotLongerWordOpensNone() {
+    return deriveListOpen("#[my_derive(Clone)]", 5);
+}
+// pdd_spot: a word character right before derive at 1 keeps it from being the word.
+//@ ensures \result === 0 - 1
+function spotWordCharBeforeOpensNone() {
+    return deriveListOpen("_derive(A)", 1);
+}
+// pdd_spot: the word derive with no ( after it opens no list.
+//@ ensures \result === 0 - 1
+function spotDeriveWithoutListOpensNone() {
+    return deriveListOpen("derive = 1", 0);
+}
+// pdd_spot: an entry's path leaves its spaces out, and its name is the piece after the last ::.
+//@ ensures \result.path === "core::cmp::Eq" && \result.name === "Eq" && \result.start === 1 && \result.end === 18
+function spotEntryPathAndName() {
+    return entryAt(" core :: cmp :: Eq ", 0, 19);
+}
+// pdd_spot: a path split at :: from the left, as split does, keeps the third colon in its last piece.
+//@ ensures \result.name === ":b"
+function spotTripleColonName() {
+    return entryAt("a:::b", 0, 5);
+}
+// pdd_spot: automatically_derived's comment names the syntax context after its #.
+//@ ensures \result === "4"
+function spotDerivedContext() {
+    return derivedContext("#[automatically_derived /* 442#4 */]");
+}
+// pdd_spot: a longer word that ends in automatically_derived names no context.
+//@ ensures \result === ""
+function spotPrefixedWordNamesNone() {
+    return derivedContext("#[not_automatically_derived /* 1#2 */]");
+}
+// pdd_spot: automatically_derived with no comment names no context.
+//@ ensures \result === ""
+function spotNoCommentNamesNone() {
+    return derivedContext("#[automatically_derived]");
+}
+// pdd_spot: a span reads its file, numbers and context from the end back.
+//@ ensures \result.ok && \result.file === "src/lib.rs" && \result.fromLine === "22" && \result.toColumn === "47" && \result.context === "9"
+function spotSpanRead() {
+    return readSpanText("src/lib.rs:22:42: 22:47 (#9)");
+}
+// pdd_spot: a file whose name holds colons keeps them.
+//@ ensures \result.ok && \result.file === "C:/w/a:b.rs"
+function spotSpanFileWithColons() {
+    return readSpanText("C:/w/a:b.rs:3:14: 3:19 (#0)");
+}
+// pdd_spot: a text with no numbers reads as no span.
+//@ ensures !\result.ok
+function spotNoSpan() {
+    return readSpanText("no-location (#0)");
+}
+// pdd_spot: a local expansion's id reads as its number's digits.
+//@ ensures \result === "12"
+function spotLocalExpansion() {
+    return localExpansionOf("crate0::{{expn12}}");
+}
+// pdd_spot: another crate's expansion reads as none.
+//@ ensures \result === ""
+function spotOtherCrateExpansion() {
+    return localExpansionOf("crate1::{{expn12}}");
+}
+// pdd_spot: a comma right before a closing brace is left out.
+//@ ensures \result === false
+function spotCommaBeforeBraceDropped() {
+    return keptToken(["x", ",", "}"], 1);
+}
+// pdd_spot: a comma before anything else is kept.
+//@ ensures \result === true
+function spotCommaBeforeParenKept() {
+    return keptToken([",", ")"], 0);
+}
+// pdd_spot: a place that differs and lies around the stretch is found.
+//@ ensures \result === 1
+function spotPlaceAround() {
+    const ends = [10, 4, 6];
+    const differs = [false, true, true];
+    return aroundOf([0, 2, 5], ends, differs, furthestDiffering(ends, differs), 3, 4);
+}
+// pdd_spot: of places that differ and end alike, the first is the one that ends last.
+//@ ensures \result === 0
+function spotEarliestOfEqualEnds() {
+    const furthest = furthestDiffering([5, 5], [true, true]);
+    return furthest[1];
+}
+// pdd_spot: a place around the stretch that doesn't differ is never found.
+//@ ensures \result === 0 - 1
+function spotSamePlaceNotFound() {
+    const ends = [10, 4, 6];
+    const differs = [false, true, true];
+    return aroundOf([0, 2, 5], ends, differs, furthestDiffering(ends, differs), 3, 5);
+}
+// pdd_spot: an offset after marks reads back less their lengths.
+//@ ensures !\result.inside && \result.offset === 3
+function spotOffsetAfterMarks() {
+    const ats = [0, 3, 3, 10];
+    const lengths = [2, 3, 1, 2];
+    return unmarkedAt(ats, lengths, markedStarts(ats, lengths), 9);
+}
+// pdd_spot: an offset inside a mark reads back as none.
+//@ ensures \result.inside
+function spotOffsetInsideMark() {
+    const ats = [0, 3, 3, 10];
+    const lengths = [2, 3, 1, 2];
+    return unmarkedAt(ats, lengths, markedStarts(ats, lengths), 6);
+}
+return { isSpace, isAsciiWordChar, digitOf, spacesEnd, digitsEnd, skipSpaces, skipDigits, deriveWordAt, deriveListOpen, withoutSpaces, firstNonSpace, spacesStart, lastPieceFrom, entryAt, derivedWordAt, contextFrom, derivedContextAt, readDerivedContextAt, derivedContext, allDigits, isLineEnd, digitRunStart, oneLineUpTo, readSpanText, localExpansionOf, keptToken, countAtOrBefore, countStartsUpTo, furthestDiffering, aroundOf, lengthsBefore, markedStarts, unmarkedAt, spotEmptyIsNoDigit, spotListOpensAfterSpaces, spotLongerWordOpensNone, spotWordCharBeforeOpensNone, spotDeriveWithoutListOpensNone, spotEntryPathAndName, spotTripleColonName, spotDerivedContext, spotPrefixedWordNamesNone, spotNoCommentNamesNone, spotSpanRead, spotSpanFileWithColons, spotNoSpan, spotLocalExpansion, spotOtherCrateExpansion, spotCommaBeforeBraceDropped, spotCommaBeforeParenKept, spotPlaceAround, spotEarliestOfEqualEnds, spotSamePlaceNotFound, spotOffsetAfterMarks, spotOffsetInsideMark };
+})();
 
 // derives.ts
+const module_backends_verus_derives = (() => {
+const { aroundOf, deriveListOpen, derivedContext, entryAt, furthestDiffering, keptToken, localExpansionOf, markedStarts, readSpanText, unmarkedAt } = module_backends_verus_derive_rules;
+const { closingBracket } = module_backends_verus_rust_text_rules;
+const { maskRust } = module_backends_verus_rusttext;
 /**
  * Which macro rustc ran for each derive, read from rustc's own record of its macro expansions: the hygiene data that
  * `-Zunpretty=expanded,hygiene -Zverbose-internals` prints after the expanded crate. For each expansion it records the
@@ -343,15 +2193,15 @@ function wordEndingAt(code, end) {
  */
 /** `probe/src/lib.rs:6:14: 6:19 (#0)`, as rustc prints a span. */
 function readSpan(text) {
-    const found = /^(.+):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\)$/.exec(text.trim());
-    if (!found)
+    const span = readSpanText(text.trim());
+    if (!span.ok)
         return undefined;
-    return { file: found[1], from: [Number(found[2]), Number(found[3])], to: [Number(found[4]), Number(found[5])], root: found[6] === "0" };
+    return { file: span.file, from: [Number(span.fromLine), Number(span.fromColumn)], to: [Number(span.toLine), Number(span.toColumn)], root: span.context === "0" };
 }
 /** The number of a local expansion as rustc prints its id (`crate0::{{expn12}}`), or none for another crate's. */
 const localExpansion = (text) => {
-    const found = /^crate0::\{\{expn(\d+)\}\}$/.exec(text.trim());
-    return found ? Number(found[1]) : undefined;
+    const found = localExpansionOf(text.trim());
+    return found === "" ? undefined : Number(found);
 };
 /** The leading spaces of a line. */
 const indentOf = (line) => line.length - line.trimStart().length;
@@ -455,8 +2305,8 @@ function readHygiene(output) {
  * impl's attributes (`#[automatically_derived /* 442#4 *\/]`): the derive that wrote the impl.
  */
 function derivingExpansion(attributes, record) {
-    const context = /\bautomatically_derived\s*\/\*\s*\d+#(\d+)\s*\*\/\s*\]/.exec(attributes)?.[1];
-    const made = context === undefined ? undefined : record.contexts[Number(context)];
+    const context = derivedContext(attributes);
+    const made = context === "" ? undefined : record.contexts[Number(context)];
     return made === undefined ? undefined : record.expansions[made];
 }
 /**
@@ -467,20 +2317,15 @@ function deriveEntries(code, from, to) {
     const entries = [];
     const attributes = code.slice(from, to);
     for (let found = attributes.indexOf("derive"); found >= 0; found = attributes.indexOf("derive", found + 6)) {
-        if (/[A-Za-z0-9_]/.test(attributes[found - 1] ?? "") || /[A-Za-z0-9_]/.test(attributes[found + 6] ?? ""))
-            continue;
-        let open = found + 6;
-        while (/\s/.test(attributes[open] ?? ""))
-            open++;
-        if (attributes[open] !== "(")
+        const open = deriveListOpen(attributes, found);
+        if (open < 0)
             continue;
         const close = closingBracket(attributes, open);
         let at = open + 1;
         for (const entry of attributes.slice(open + 1, close - 1).split(",")) {
-            const lead = entry.length - entry.trimStart().length;
-            const path = entry.replace(/\s+/g, "");
-            if (path)
-                entries.push({ path, name: path.split("::").at(-1), start: from + at + lead, end: from + at + entry.trimEnd().length });
+            const read = entryAt(attributes, at, at + entry.length);
+            if (read.path)
+                entries.push({ path: read.path, name: read.name, start: from + read.start, end: from + read.end });
             at += entry.length + 1;
         }
     }
@@ -493,26 +2338,13 @@ function deriveEntries(code, from, to) {
  */
 function aroundLookup(places, differs) {
     const sorted = [...places].sort((a, b) => a.start - b.start);
-    // For each prefix of the places by start, the one that differs and ends last.
-    const furthest = [];
-    let best;
-    for (const place of sorted) {
-        if (differs(place.value) && (best === undefined || place.end > best.end))
-            best = place;
-        furthest.push(best);
-    }
+    const starts = sorted.map(place => place.start);
+    const ends = sorted.map(place => place.end);
+    const flags = sorted.map(place => differs(place.value));
+    const furthest = furthestDiffering(ends, flags);
     return (start, end) => {
-        let low = 0;
-        let high = sorted.length;
-        while (low < high) {
-            const middle = (low + high) >> 1;
-            if (sorted[middle].start <= start)
-                low = middle + 1;
-            else
-                high = middle;
-        }
-        const found = low === 0 ? undefined : furthest[low - 1];
-        return found !== undefined && found.end >= end ? found : undefined;
+        const found = aroundOf(starts, ends, flags, furthest, start, end);
+        return found < 0 ? undefined : sorted[found];
     };
 }
 /**
@@ -586,7 +2418,7 @@ function rustTokens(text) {
  */
 function recordFreeTokens(text) {
     const found = rustTokens(text);
-    return found.filter((token, index) => !(token === "," && found[index + 1] === "}")).join("\u0000");
+    return found.filter((_, index) => keptToken(found, index)).join("\u0000");
 }
 /**
  * For a text with `marks` put in it (each at the offset `at` of the text before any mark was put in, `length`
@@ -594,33 +2426,389 @@ function recordFreeTokens(text) {
  * marks of an offset in the text with them, or none for an offset inside a mark. Each answer is one binary search.
  */
 function unmarkedOffset(marks) {
-    const starts = [];
-    const before = [];
-    let shift = 0;
-    for (const mark of marks) {
-        starts.push(mark.at + shift);
-        before.push(shift);
-        shift += mark.length;
-    }
+    const ats = marks.map(mark => mark.at);
+    const lengths = marks.map(mark => mark.length);
+    const starts = markedStarts(ats, lengths);
     return offset => {
-        let low = 0;
-        let high = starts.length;
-        while (low < high) {
-            const middle = (low + high) >> 1;
-            if (starts[middle] <= offset)
-                low = middle + 1;
-            else
-                high = middle;
-        }
-        if (low === 0)
-            return offset;
-        const last = low - 1;
-        const end = starts[last] + marks[last].length;
-        return offset < end ? undefined : offset - before[last] - marks[last].length;
+        const back = unmarkedAt(ats, lengths, starts, offset);
+        return back.inside ? undefined : back.offset;
     };
 }
+return { readSpan, readHygiene, derivingExpansion, deriveEntries, aroundLookup, aroundIndex, rustTokens, recordFreeTokens, unmarkedOffset };
+})();
+
+// ascii-rules.ts
+const module_backends_verus_ascii_rules = (() => {
+/**
+ * The rules for ASCII stand-ins, as functions of plain values: which identifiers of a Rust source's code the identifier
+ * regex `[\p{ID_Start}_][\p{ID_Continue}]*` reads, the source with an identifier replaced by its stand-in, and a text
+ * with each whole stand-in read back as its identifier. The caller passes each text as its code points (what
+ * `Array.from` gives), whether each is in a comment or literal (`masked`), and the code points of the texts that
+ * start or continue an identifier (`startChars` and `partChars`), which it reads from the Unicode tables.
+ *
+ * The functions marked "a rule" restate a loop as a recursive definition. The contracts use them; the caller never calls them.
+ */
+/** Whether the code point at `i` of `text`, outside comments and literals, can start an identifier. */
+function startsAt(text, masked, startChars, i) {
+    //@ type i nat
+    return i < text.length && i < masked.length && !masked[i] && startChars.includes(text[i]);
+}
+/** Whether the code point at `i` of `text`, outside comments and literals, can continue an identifier. */
+function continuesAt(text, masked, partChars, i) {
+    //@ type i nat
+    return i < text.length && i < masked.length && !masked[i] && partChars.includes(text[i]);
+}
+/** Whether the code point at `i` of `text`, wherever it is, is one that can continue an identifier. */
+function identifierPointAt(text, partChars, i) {
+    //@ type i nat
+    return i < text.length && partChars.includes(text[i]);
+}
+/** The code points of `chars`, as a set. */
+function pointSet(chars) {
+    //@ type k nat
+    //@ ensures forall(x: string, \result.has(x) === chars.includes(x))
+    const out = new Set();
+    let k = 0;
+    while (k < chars.length) {
+        //@ invariant k <= chars.length
+        //@ invariant forall(x: string, out.has(x) === chars.slice(0, k).includes(x))
+        //@ decreases chars.length - k
+        out.add(chars[k]);
+        k = k + 1;
+    }
+    return out;
+}
+/** A rule: the first code point from `j` on that continues no identifier, or the text's end. */
+function partEnd(text, masked, partChars, j) {
+    //@ type j nat
+    //@ decreases text.length - j
+    if (j >= text.length)
+        return text.length;
+    if (!continuesAt(text, masked, partChars, j))
+        return j;
+    return partEnd(text, masked, partChars, j + 1);
+}
+/**
+ * A rule: whether the identifier regex, reading on from `i`, finds an identifier that starts at `s`; `inside` says the
+ * code point before `i` belongs to an identifier the regex is reading, which a code point that continues one extends.
+ */
+function identifierAt(text, masked, startChars, partChars, i, inside, s) {
+    //@ type i nat
+    //@ type s nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return false;
+    if (inside && continuesAt(text, masked, partChars, i))
+        return identifierAt(text, masked, startChars, partChars, i + 1, true, s);
+    if (startsAt(text, masked, startChars, i))
+        return i === s || identifierAt(text, masked, startChars, partChars, i + 1, true, s);
+    return identifierAt(text, masked, startChars, partChars, i + 1, false, s);
+}
+/** Just past the identifier code points of `text` from `j` on; `parts` is the set of `partChars`. */
+function partEndAt(text, masked, parts, partChars, j) {
+    //@ type j nat
+    //@ type end nat
+    //@ requires j <= text.length
+    //@ requires forall(x: string, parts.has(x) === partChars.includes(x))
+    //@ ensures \result === partEnd(text, masked, partChars, j)
+    let end = j;
+    let more = true;
+    while (more && end < text.length) {
+        //@ invariant j <= end && end <= text.length
+        //@ invariant partEnd(text, masked, partChars, end) === partEnd(text, masked, partChars, j)
+        //@ invariant !more ==> end === partEnd(text, masked, partChars, j)
+        //@ decreases text.length - end + (more ? 1 : 0)
+        if (end < masked.length && !masked.slice(end, end + 1)[0] && parts.has(text.slice(end, end + 1)[0]))
+            end = end + 1;
+        else
+            more = false;
+    }
+    return end;
+}
+/** A rule: whether `a` and `b` hold the same code points from `j` on, both being as long. */
+function samePointsFrom(a, b, j) {
+    //@ type j nat
+    //@ decreases a.length - j
+    if (a.length !== b.length)
+        return false;
+    if (j >= a.length)
+        return true;
+    return a[j] === b[j] && samePointsFrom(a, b, j + 1);
+}
+/** A rule: the first of `names` from `k` on that is the code points `name`, or how many names there are. */
+function entryFrom(names, name, k) {
+    //@ type k nat
+    //@ decreases names.length - k
+    if (k >= names.length)
+        return names.length;
+    if (samePointsFrom(names[k], name, 0))
+        return k;
+    return entryFrom(names, name, k + 1);
+}
+/** A rule: whether `word` occurs in `text` at `p`, from its code point `j` on. */
+function occursFrom(text, word, p, j) {
+    //@ type p nat
+    //@ type j nat
+    //@ decreases word.length - j
+    if (j >= word.length)
+        return true;
+    return p + j < text.length && text[p + j] === word[j] && occursFrom(text, word, p, j + 1);
+}
+/** A rule: whether `word` occurs whole in `text` at `p`: there, and with no identifier code point just before or just after it. */
+function wholeAt(text, partChars, word, p) {
+    //@ type p nat
+    return word.length > 0 && occursFrom(text, word, p, 0) && (p === 0 || !partChars.includes(text[p - 1])) &&
+        (p + word.length >= text.length || !partChars.includes(text.slice(p + word.length, p + word.length + 1)[0]));
+}
+/** A rule: `text` from `p` on with each whole `word` read as `name`, left to right, the first `skip` code points being the rest of one already read. */
+function replacedFrom(text, partChars, word, name, p, skip) {
+    //@ type p nat
+    //@ type skip nat
+    //@ decreases text.length - p
+    if (p >= text.length)
+        return [];
+    if (skip > 0)
+        return replacedFrom(text, partChars, word, name, p + 1, skip - 1);
+    if (wholeAt(text, partChars, word, p))
+        return [...name, ...replacedFrom(text, partChars, word, name, p + 1, word.length - 1)];
+    return [text[p], ...replacedFrom(text, partChars, word, name, p + 1, 0)];
+}
+/** A rule: `text` with each whole stand-in, from entry `k` on in turn, read as its name. */
+function readBackFrom(text, partChars, names, standIns, k) {
+    //@ type k nat
+    //@ decreases standIns.length - k
+    if (k >= standIns.length || k >= names.length)
+        return text;
+    return readBackFrom(replacedFrom(text, partChars, standIns[k], names[k], 0, 0), partChars, names, standIns, k + 1);
+}
+/**
+ * A rule: `text` from `i` on with each identifier of its code that is one of `names` replaced by that name's stand-in, the
+ * first `skip` code points being the rest of an identifier already written.
+ */
+function standInFrom(text, masked, startChars, partChars, names, standIns, i, skip) {
+    //@ type i nat
+    //@ type skip nat
+    //@ type e nat
+    //@ type k nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return [];
+    if (skip > 0)
+        return standInFrom(text, masked, startChars, partChars, names, standIns, i + 1, skip - 1);
+    if (!startsAt(text, masked, startChars, i))
+        return [text[i], ...standInFrom(text, masked, startChars, partChars, names, standIns, i + 1, 0)];
+    const e = partEnd(text, masked, partChars, i + 1);
+    const k = entryFrom(names, text.slice(i, e), 0);
+    const piece = k < names.length && k < standIns.length ? standIns.slice(k, k + 1)[0] : text.slice(i, e);
+    return [...piece, ...standInFrom(text, masked, startChars, partChars, names, standIns, i + 1, e - i - 1)];
+}
+/** Whether `a` and `b` are the same code points. */
+function samePoints(a, b) {
+    //@ type j nat
+    //@ ensures \result === samePointsFrom(a, b, 0)
+    if (a.length !== b.length)
+        return false;
+    let same = true;
+    let j = 0;
+    while (j < a.length) {
+        //@ invariant j <= a.length
+        //@ invariant samePointsFrom(a, b, 0) === (same && samePointsFrom(a, b, j))
+        //@ decreases a.length - j
+        if (a[j] !== b[j])
+            same = false;
+        j = j + 1;
+    }
+    return same;
+}
+/**
+ * The first of `names` that is the code points `name`, or how many names there are, found through `index`, which maps
+ * each name's text to where it is in `names`.
+ */
+function entryAt(index, names, name) {
+    //@ requires forall(m: nat, m < names.length ==> index.has(names[m].join("")) && index.get(names[m].join("")) === m)
+    //@ ensures \result === entryFrom(names, name, 0)
+    const k = index.get(name.join(""));
+    // A place that isn't a whole number is no place in names, whatever else the caller's map holds. Lean reads every number
+    // as whole, so there Math.trunc(k) is k and the test is JavaScript's alone.
+    if (k === undefined || k < 0 || k >= names.length || Math.trunc(k) !== k)
+        return names.length;
+    // The key is k - 0, a number by how it is built, for the backend's check of element reads: k comes from a lookup.
+    return samePoints(names[k - 0], name) ? k : names.length;
+}
+/** Whether `word` occurs whole in `text` at `p`. */
+function wholeWordAt(text, partChars, word, p) {
+    //@ type p nat
+    //@ type j nat
+    //@ ensures \result === wholeAt(text, partChars, word, p)
+    if (word.length === 0 || p + word.length > text.length)
+        return false;
+    let same = true;
+    let j = 0;
+    while (j < word.length) {
+        //@ invariant j <= word.length
+        //@ invariant occursFrom(text, word, p, 0) === (same && occursFrom(text, word, p, j))
+        //@ decreases word.length - j
+        if (text.slice(p + j, p + j + 1)[0] !== word[j])
+            same = false;
+        j = j + 1;
+    }
+    return same && (p === 0 || !partChars.includes(text[p - 1])) && (p + word.length >= text.length || !partChars.includes(text.slice(p + word.length, p + word.length + 1)[0]));
+}
+/** `text` with each whole `word` read as `name`, left to right. */
+function replaceWhole(text, partChars, word, name) {
+    //@ type p nat
+    //@ type j nat
+    //@ ensures \result === replacedFrom(text, partChars, word, name, 0, 0)
+    const out = [];
+    let p = 0;
+    while (p < text.length) {
+        //@ invariant p <= text.length
+        //@ invariant out.concat(replacedFrom(text, partChars, word, name, p, 0)) === replacedFrom(text, partChars, word, name, 0, 0)
+        //@ decreases text.length - p
+        if (wholeWordAt(text, partChars, word, p)) {
+            let j = 0;
+            while (j < name.length) {
+                //@ invariant j <= name.length
+                //@ invariant p + word.length <= text.length
+                //@ invariant out.concat(name.slice(j, name.length)).concat(replacedFrom(text, partChars, word, name, p + word.length, 0)) === replacedFrom(text, partChars, word, name, 0, 0)
+                //@ decreases name.length - j
+                out.push(name[j]);
+                j = j + 1;
+            }
+            p = p + word.length;
+        }
+        else {
+            out.push(text.slice(p, p + 1)[0]);
+            p = p + 1;
+        }
+    }
+    return out;
+}
+/** `text` with each whole stand-in, entry by entry, read as its name. */
+function readBack(text, partChars, names, standIns) {
+    //@ type k nat
+    //@ ensures \result === readBackFrom(text, partChars, names, standIns, 0)
+    let out = text;
+    let k = 0;
+    while (k < standIns.length && k < names.length) {
+        //@ invariant readBackFrom(out, partChars, names, standIns, k) === readBackFrom(text, partChars, names, standIns, 0)
+        //@ decreases standIns.length - k
+        out = replaceWhole(out, partChars, standIns[k], names[k]);
+        k = k + 1;
+    }
+    return out;
+}
+/**
+ * `text` with each identifier of its code that is one of `names` replaced by that name's stand-in. `index` maps each
+ * name's text to where it is in `names`.
+ */
+function toStandInPoints(text, masked, startChars, partChars, names, index, standIns) {
+    //@ type i nat
+    //@ type e nat
+    //@ type j nat
+    //@ requires forall(m: nat, m < names.length ==> index.has(names[m].join("")) && index.get(names[m].join("")) === m)
+    // The stand-in rule replaces each identifier of the code that is one of the names by that name's stand-in, and keeps every other code point as it is
+    //@ ensures \result === standInFrom(text, masked, startChars, partChars, names, standIns, 0, 0)
+    // Reading stand-ins back gives the original text when the stand-ins are distinct, nowhere in it and made of identifier code points, and no identifier code point touches a replaced identifier
+    //@ ensures names.length === standIns.length && forall(c: nat, c < startChars.length ==> partChars.includes(startChars[c])) && forall(m: nat, m < standIns.length ==> standIns[m].length > 0 && forall(j: nat, j < standIns[m].length ==> partChars.includes(standIns[m][j]))) && forall(m: nat, forall(l: nat, m < l && l < standIns.length ==> !samePointsFrom(standIns[m], standIns[l], 0))) && forall(m: nat, forall(p: nat, m < standIns.length && p <= text.length ==> !occursFrom(text, standIns[m], p, 0))) && forall(s: nat, s < text.length && identifierAt(text, masked, startChars, partChars, 0, false, s) && entryFrom(names, text.slice(s, partEnd(text, masked, partChars, s + 1)), 0) < names.length ==> (s === 0 || !identifierPointAt(text, partChars, s - 1)) && !identifierPointAt(text, partChars, partEnd(text, masked, partChars, s + 1))) ==> readBackFrom(\result, partChars, names, standIns, 0) === text
+    const starts = pointSet(startChars);
+    const parts = pointSet(partChars);
+    const out = [];
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant i <= text.length
+        //@ invariant out.concat(standInFrom(text, masked, startChars, partChars, names, standIns, i, 0)) === standInFrom(text, masked, startChars, partChars, names, standIns, 0, 0)
+        //@ invariant forall(x: string, starts.has(x) === startChars.includes(x))
+        //@ invariant forall(x: string, parts.has(x) === partChars.includes(x))
+        //@ decreases text.length - i
+        if (i < masked.length && !masked.slice(i, i + 1)[0] && starts.has(text.slice(i, i + 1)[0])) {
+            const e = partEndAt(text, masked, parts, partChars, i + 1);
+            const k = entryAt(index, names, text.slice(i, e));
+            // The key is k - 0, a number by how it is built, for the backend's check of element reads: k comes from a lookup.
+            const piece = k < names.length && k < standIns.length ? standIns[k - 0] : text.slice(i, e);
+            let j = 0;
+            while (j < piece.length) {
+                //@ invariant j <= piece.length
+                //@ invariant out.concat(piece.slice(j, piece.length)).concat(standInFrom(text, masked, startChars, partChars, names, standIns, e, 0)) === standInFrom(text, masked, startChars, partChars, names, standIns, 0, 0)
+                //@ decreases piece.length - j
+                out.push(piece[j]);
+                j = j + 1;
+            }
+            i = e;
+        }
+        else {
+            out.push(text.slice(i, i + 1)[0]);
+            i = i + 1;
+        }
+    }
+    return out;
+}
+// The spots sit here, beside the rules their contracts name: lsc writes an imported function's contract into the test
+// module with those rules unqualified and without their module, so it can't build there.
+// pdd_spot: an identifier with a stand-in is replaced by it, and the code around it stays.
+//@ ensures \result === ["l", "e", "t", " ", "p", "0", ";"]
+function spotStandInReplaces() {
+    const index = new Map();
+    index.set("é", 0);
+    return toStandInPoints(["l", "e", "t", " ", "é", ";"], [false, false, false, false, false, false], ["l", "e", "t", "é", "p"], ["l", "e", "t", "é", "p", "0"], [["é"]], index, [["p", "0"]]);
+}
+// pdd_spot: the same word in a literal stays as written.
+//@ ensures \result === ["\"", "é", "\""]
+function spotLiteralKept() {
+    const index = new Map();
+    index.set("é", 0);
+    return toStandInPoints(["\"", "é", "\""], [true, true, true], ["é", "p"], ["é", "p", "0"], [["é"]], index, [["p", "0"]]);
+}
+// pdd_spot: an identifier that only begins with a name is not that name.
+//@ ensures \result === ["é", "x"]
+function spotLongerIdentifierKept() {
+    const index = new Map();
+    index.set("é", 0);
+    return toStandInPoints(["é", "x"], [false, false], ["é", "x", "p"], ["é", "x", "p", "0"], [["é"]], index, [["p", "0"]]);
+}
+// pdd_spot: a whole stand-in is read back as its name.
+//@ ensures \result === ["é", " ", "x"]
+function spotReadBack() {
+    return readBack(["p", "0", " ", "x"], ["é", "p", "0", "x"], [["é"]], [["p", "0"]]);
+}
+// pdd_spot: a stand-in that runs on into more identifier code points is not read back.
+//@ ensures \result === ["p", "0", "x"]
+function spotPartOfLongerKept() {
+    return readBack(["p", "0", "x"], ["é", "p", "0", "x"], [["é"]], [["p", "0"]]);
+}
+// pdd_spot: reading back what the stand-in rule wrote gives the source again.
+//@ ensures \result === ["f", "n", " ", "é", "(", ")"]
+function spotRoundTrip() {
+    const index = new Map();
+    index.set("é", 0);
+    const text = ["f", "n", " ", "é", "(", ")"];
+    const written = toStandInPoints(text, [false, false, false, false, false, false], ["f", "n", "é", "p"], ["f", "n", "é", "p", "0"], [["é"]], index, [["p", "0"]]);
+    return readBack(written, ["f", "n", "é", "p", "0"], [["é"]], [["p", "0"]]);
+}
+// pdd_spot: with two names, each identifier gets its own name's stand-in.
+//@ ensures \result === ["p", "0", " ", "p", "1"]
+function spotTwoEntries() {
+    const index = new Map();
+    index.set("é", 0);
+    index.set("未", 1);
+    return toStandInPoints(["é", " ", "未"], [false, false, false], ["é", "未", "p"], ["é", "未", "p", "0", "1"], [["é"], ["未"]], index, [["p", "0"], ["p", "1"]]);
+}
+// pdd_spot: with two names, reading back gives each identifier again.
+//@ ensures \result === ["é", " ", "未"]
+function spotTwoEntriesRoundTrip() {
+    const index = new Map();
+    index.set("é", 0);
+    index.set("未", 1);
+    const written = toStandInPoints(["é", " ", "未"], [false, false, false], ["é", "未", "p"], ["é", "未", "p", "0", "1"], [["é"], ["未"]], index, [["p", "0"], ["p", "1"]]);
+    return readBack(written, ["é", "未", "p", "0", "1"], [["é"], ["未"]], [["p", "0"], ["p", "1"]]);
+}
+return { startsAt, continuesAt, identifierPointAt, pointSet, partEnd, identifierAt, partEndAt, samePointsFrom, entryFrom, occursFrom, wholeAt, replacedFrom, readBackFrom, standInFrom, samePoints, entryAt, wholeWordAt, replaceWhole, readBack, toStandInPoints, spotStandInReplaces, spotLiteralKept, spotLongerIdentifierKept, spotReadBack, spotPartOfLongerKept, spotRoundTrip, spotTwoEntries, spotTwoEntriesRoundTrip };
+})();
 
 // ascii.ts
+const module_backends_verus_ascii = (() => {
+const { readBack, toStandInPoints } = module_backends_verus_ascii_rules;
+const { maskRust } = module_backends_verus_rusttext;
 /**
  * Verus's `--log vir` panics on an identifier that isn't ASCII, such as `fn 未验证`, and leaves a partial log. The vir tool
  * then reads a renamed copy of the crate instead: each non-ASCII identifier becomes an ASCII stand-in in the copy, and every
@@ -649,35 +2837,842 @@ function asciiStandIns(texts) {
     }
     return standIns;
 }
-const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const whole = (name) => new RegExp(`(?<![\\p{ID_Continue}])${escape(name)}(?![\\p{ID_Continue}])`, "gu");
+const identifierStart = /^[\p{ID_Start}_]$/u;
+const identifierPart = /^\p{ID_Continue}$/u;
+/** The distinct code points of `points` that can start an identifier, and those that can continue one. */
+function identifierTables(points) {
+    const distinct = [...new Set(points)];
+    return { startChars: distinct.filter(point => identifierStart.test(point)), partChars: distinct.filter(point => identifierPart.test(point)) };
+}
 /**
  * Rust source `text` with each identifier of its code in `standIns` replaced by its stand-in, whole identifiers only;
  * its literals and comments stay as written.
  */
 function toStandIns(text, standIns) {
     const { code } = maskRust(text);
-    const pieces = [];
+    const points = Array.from(text);
+    const masked = [];
     let at = 0;
-    for (const match of code.matchAll(identifier)) {
-        const standIn = standIns.get(match[0]);
-        if (standIn === undefined)
-            continue;
-        pieces.push(text.slice(at, match.index), standIn);
-        at = match.index + match[0].length;
+    for (const point of points) {
+        masked.push(code.slice(at, at + point.length) !== point);
+        at += point.length;
     }
-    pieces.push(text.slice(at));
-    return pieces.join("");
+    const { startChars, partChars } = identifierTables(points);
+    const keys = [...standIns.keys()];
+    const names = keys.map(name => Array.from(name));
+    const index = new Map(keys.map((name, place) => [name, place]));
+    const replaced = toStandInPoints(points, masked, startChars, partChars, names, index, [...standIns.values()].map(standIn => Array.from(standIn)));
+    return replaced.join("");
 }
 /** `text` with each stand-in replaced by the identifier it stands for. */
 function fromStandIns(text, standIns) {
-    let out = text;
-    for (const [name, standIn] of standIns)
-        out = out.replace(whole(standIn), name);
-    return out;
+    const points = Array.from(text);
+    const names = [...standIns.keys()].map(name => Array.from(name));
+    const { partChars } = identifierTables([...points, ...names.flat()]);
+    return readBack(points, partChars, names, [...standIns.values()].map(standIn => Array.from(standIn))).join("");
 }
+return { asciiStandIns, toStandIns, fromStandIns };
+})();
+
+// vir-rules.ts
+const module_backends_verus_vir_rules = (() => {
+/**
+ * The decisions of the VIR log reader, as plain functions of text with no regular expression, so each is proved as
+ * written: where one top-level form of the log starts and ends, which tokens it holds and how deep each sits, what a
+ * quoted string's escapes stand for, and how a path splits into its crate and segments. verus/vir.ts builds the log's
+ * nodes from them and words their refusals.
+ */
+/** Whether `c` is a character Verus writes between the log's tokens: a space, a newline, a tab or a carriage return. */
+//@ pure
+function isVirBlank(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isVirBlank(c)
+    return c === " " || c === "\n" || c === "\t" || c === "\r";
+}
+/** Whether `c` ends an atom: a parenthesis, a quote, or a character JavaScript's `\s` matches. */
+//@ pure
+function endsAtom(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === endsAtom(c)
+    return c === "(" || c === ")" || c === "\"" || " \t\n\u000b\u000c\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff".indexOf(c) >= 0;
+}
+/** Whether `c` is a control character, U+0000 to U+001F or U+007F, which Verus never writes outside a string. */
+//@ pure
+function isControl(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isControl(c)
+    return "\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u0009\u000a\u000b\u000c\u000d\u000e\u000f\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f\u007f".indexOf(c) >= 0;
+}
+/** Whether `c` is printable ASCII, U+0020 to U+007E: the only characters Verus writes inside a string unescaped. */
+//@ pure
+function isPrintable(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isPrintable(c)
+    return c.length === 1 && " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~".indexOf(c) >= 0;
+}
+/** The position `at`. */
+function virStop(at) {
+    //@ type at nat
+    //@ ensures \result.at === at
+    return { at };
+}
+/** Where an atom that starts at `start` ends: the first character from `start` on that ends an atom, or the text's end. */
+function atomEnd(text, start) {
+    //@ type start nat
+    //@ type end nat
+    //@ requires start <= text.length
+    //@ ensures start <= \result.at && \result.at <= text.length
+    //@ ensures forall(p: nat, start <= p && p < \result.at ==> !endsAtom(text.slice(p, p + 1)))
+    //@ ensures \result.at === text.length || endsAtom(text.slice(\result.at, \result.at + 1))
+    let end = start;
+    let found = false;
+    while (!found && end < text.length) {
+        //@ invariant start <= end && end <= text.length
+        //@ invariant forall(p: nat, start <= p && p < end ==> !endsAtom(text.slice(p, p + 1)))
+        //@ invariant found ==> endsAtom(text.slice(end, end + 1))
+        //@ decreases text.length - end + (found ? 0 : 1)
+        if (endsAtom(text.slice(end, end + 1)))
+            found = true;
+        else
+            end = end + 1;
+    }
+    return virStop(end);
+}
+/** The first position from `start` to `end` that holds a control character, or `end` when none does. */
+function firstControl(text, start, end) {
+    //@ type start nat
+    //@ type end nat
+    //@ type at nat
+    //@ requires start <= end && end <= text.length
+    //@ ensures start <= \result.at && \result.at <= end
+    //@ ensures forall(p: nat, start <= p && p < \result.at ==> !isControl(text.slice(p, p + 1)))
+    //@ ensures \result.at === end || isControl(text.slice(\result.at, \result.at + 1))
+    let at = start;
+    let found = false;
+    while (!found && at < end) {
+        //@ invariant start <= at && at <= end
+        //@ invariant forall(p: nat, start <= p && p < at ==> !isControl(text.slice(p, p + 1)))
+        //@ invariant found ==> isControl(text.slice(at, at + 1))
+        //@ decreases end - at + (found ? 0 : 1)
+        if (isControl(text.slice(at, at + 1)))
+            found = true;
+        else
+            at = at + 1;
+    }
+    return virStop(at);
+}
+/**
+ * Where reading the quoted string whose text starts at `at` stops, as Verus's printer writes a string: at the first
+ * quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's
+ * end. A backslash escapes the character after it, unless a backslash escapes the backslash; `escaped` says whether one
+ * escapes the character at `at`.
+ */
+//@ pure
+function stringStop(text, at, escaped) {
+    //@ type at nat
+    //@ decreases text.length - at
+    if (at >= text.length)
+        return text.length;
+    const c = text.slice(at, at + 1);
+    if (!escaped && (c === "\"" || !isPrintable(c)))
+        return at;
+    return stringStop(text, at + 1, c === "\\" && !escaped);
+}
+/** The scan of the string whose quote is at `open`. */
+function scanVirString(text, open) {
+    // Reading a string stops at the first quote no backslash escapes, at the first character no backslash escapes that isn't printable ASCII, or at the text's end, and says which of the three it stopped at.
+    //@ type open nat
+    //@ type at nat
+    //@ requires open < text.length && text.slice(open, open + 1) === "\""
+    //@ ensures \result.close === stringStop(text, open + 1, false)
+    //@ ensures \result.closed <==> (\result.close < text.length && text.slice(\result.close, \result.close + 1) === "\"")
+    //@ ensures \result.printable <==> (\result.close === text.length || isPrintable(text.slice(\result.close, \result.close + 1)))
+    let backslash = false;
+    let stop = false;
+    let at = open + 1;
+    while (!stop && at < text.length) {
+        //@ invariant open < at && at <= text.length
+        //@ invariant !stop ==> stringStop(text, open + 1, false) === stringStop(text, at, backslash)
+        //@ invariant stop ==> stringStop(text, open + 1, false) === at && at < text.length
+        //@ decreases text.length - at + (stop ? 0 : 1)
+        const c = text.slice(at, at + 1);
+        if (!backslash && (c === "\"" || !isPrintable(c)))
+            stop = true;
+        else {
+            backslash = c === "\\" && !backslash;
+            at = at + 1;
+        }
+    }
+    const last = text.slice(at, at + 1);
+    return { close: at, closed: at < text.length && last === "\"", printable: at === text.length || isPrintable(last) };
+}
+/** The value of a hexadecimal digit, in either case, or 16 for any other character. */
+//@ pure
+function hexDigit(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === hexDigit(c)
+    //@ ensures 0 <= \result && \result <= 16
+    //@ ensures \result < 16 <==> (c.length === 1 && ("0123456789abcdef".indexOf(c) >= 0 || "0123456789ABCDEF".indexOf(c) >= 0))
+    // A hexadecimal digit's value is its place among 0 to 9 and then a to f, or A to F.
+    //@ ensures \result < 16 ==> "0123456789abcdef".slice(\result, \result + 1) === c || "0123456789ABCDEF".slice(\result, \result + 1) === c
+    if (c.length !== 1)
+        return 16;
+    const lower = "0123456789abcdef".indexOf(c);
+    if (lower >= 0)
+        return lower;
+    const upper = "0123456789ABCDEF".indexOf(c);
+    if (upper >= 0)
+        return upper;
+    return 16;
+}
+/** Where the run of hexadecimal digits that starts at `from` in `raw` ends. */
+//@ pure
+function hexRunEnd(raw, from) {
+    //@ type from nat
+    //@ type \result nat
+    //@ decreases raw.length - from
+    if (from >= raw.length || hexDigit(raw.slice(from, from + 1)) === 16)
+        return from;
+    return hexRunEnd(raw, from + 1);
+}
+/**
+ * The value of the hexadecimal digits of `raw` from `from` to `to`, read from the left. Once it passes U+10FFFF the
+ * digits after it are left unread, so it never grows past what a number holds exactly.
+ */
+//@ pure
+function hexValue(raw, from, to) {
+    //@ type from nat
+    //@ type to nat
+    //@ decreases to
+    if (to <= from)
+        return 0;
+    const high = hexValue(raw, from, to - 1);
+    if (high > 1114111)
+        return high;
+    return high * 16 + hexDigit(raw.slice(to - 1, to));
+}
+/**
+ * The escapes of `raw` read from its character `at` on, as `VirEscapes` says, after the pieces `texts` and `codes` and
+ * the text `current` read before it.
+ */
+//@ pure
+function escapesFrom(raw, at, current, texts, codes) {
+    //@ type at nat
+    //@ decreases raw.length - at
+    if (at >= raw.length)
+        return { ok: true, texts: [...texts, current], codes };
+    const c = raw.slice(at, at + 1);
+    if (c !== "\\")
+        return escapesFrom(raw, at + 1, current + c, texts, codes);
+    const next = raw.slice(at + 1, at + 2);
+    if (next === "\\")
+        return escapesFrom(raw, at + 2, current + "\\", texts, codes);
+    if (next === "n")
+        return escapesFrom(raw, at + 2, current + "\n", texts, codes);
+    if (next === "u" && raw.slice(at + 2, at + 3) === "{") {
+        const close = hexRunEnd(raw, at + 3);
+        const code = hexValue(raw, at + 3, close);
+        if (close > at + 3 && raw.slice(close, close + 1) === "}" && code <= 1114111 && !(55296 <= code && code <= 57343)) {
+            return escapesFrom(raw, close + 1, "", [...texts, current], [...codes, code]);
+        }
+    }
+    return { ok: false, texts: [], codes: [] };
+}
+/** The escapes of `raw` read, as `VirEscapes` says. */
+function readVirEscapes(raw) {
+    // A string with no backslash reads back as exactly its text.
+    //@ type at nat
+    //@ type close nat
+    //@ ensures \result.ok ==> \result.texts.length === \result.codes.length + 1
+    //@ ensures \result.ok ==> forall(k: nat, k < \result.codes.length ==> 0 <= \result.codes[k] && \result.codes[k] <= 1114111 && !(55296 <= \result.codes[k] && \result.codes[k] <= 57343))
+    //@ ensures raw.indexOf("\\") < 0 ==> \result.ok && \result.texts.length === 1 && \result.texts[0] === raw && \result.codes.length === 0
+    // A string's escapes read as Verus writes them: \\ is a backslash, \n a newline and \u{…} the character of that hexadecimal code, and a string with any other escape is refused.
+    //@ ensures \result === escapesFrom(raw, 0, "", [], [])
+    const texts = [];
+    const codes = [];
+    let current = "";
+    let ok = true;
+    let at = 0;
+    while (ok && at < raw.length) {
+        //@ invariant at <= raw.length
+        //@ invariant texts.length === codes.length
+        //@ invariant forall(k: nat, k < codes.length ==> 0 <= codes[k] && codes[k] <= 1114111 && !(55296 <= codes[k] && codes[k] <= 57343))
+        //@ invariant raw.indexOf("\\") < 0 ==> ok && codes.length === 0 && current === raw.slice(0, at)
+        //@ invariant ok ==> escapesFrom(raw, at, current, texts, codes) === escapesFrom(raw, 0, "", [], [])
+        //@ invariant !ok ==> !escapesFrom(raw, 0, "", [], []).ok && escapesFrom(raw, 0, "", [], []).texts.length === 0 && escapesFrom(raw, 0, "", [], []).codes.length === 0
+        //@ decreases raw.length - at + (ok ? 1 : 0)
+        const c = raw.slice(at, at + 1);
+        if (c !== "\\") {
+            current = current + c;
+            at = at + 1;
+        }
+        else {
+            const next = raw.slice(at + 1, at + 2);
+            if (next === "\\") {
+                current = current + "\\";
+                at = at + 2;
+            }
+            else if (next === "n") {
+                current = current + "\n";
+                at = at + 2;
+            }
+            else if (next === "u" && raw.slice(at + 2, at + 3) === "{") {
+                let close = at + 3;
+                let code = 0;
+                let more = true;
+                while (more && close < raw.length) {
+                    //@ invariant at + 3 <= close && close <= raw.length
+                    //@ invariant 0 <= code
+                    //@ invariant code === hexValue(raw, at + 3, close)
+                    //@ invariant more ==> hexRunEnd(raw, at + 3) === hexRunEnd(raw, close)
+                    //@ invariant !more ==> hexRunEnd(raw, at + 3) === close
+                    //@ decreases raw.length - close + (more ? 1 : 0)
+                    const digit = hexDigit(raw.slice(close, close + 1));
+                    if (digit === 16)
+                        more = false;
+                    else {
+                        if (code <= 1114111)
+                            code = code * 16 + digit;
+                        close = close + 1;
+                    }
+                }
+                if (close === at + 3 || raw.slice(close, close + 1) !== "}" || code > 1114111 || (55296 <= code && code <= 57343))
+                    ok = false;
+                else {
+                    texts.push(current);
+                    codes.push(code);
+                    current = "";
+                    at = close + 1;
+                }
+            }
+            else
+                ok = false;
+        }
+    }
+    if (!ok)
+        return { ok: false, texts: [], codes: [] };
+    texts.push(current);
+    return { ok: true, texts, codes };
+}
+/** A step. */
+function virStep(kind, end, depth, problem, bad) {
+    //@ type end nat
+    //@ type depth nat
+    //@ type bad nat
+    //@ ensures \result.kind === kind && \result.end === end && \result.depth === depth && \result.problem === problem && \result.bad === bad
+    return { kind, end, depth, problem, bad };
+}
+/** What reading `text` at `at`, `depth` lists deep, finds, as `VirStep` says. */
+function readToken(text, at, depth) {
+    //@ type at nat
+    //@ type depth nat
+    //@ requires at < text.length
+    //@ ensures \result.problem === "" || \result.problem === "unbalanced" || \result.problem === "string-char" || \result.problem === "string-end" || \result.problem === "atom-char"
+    //@ ensures \result.problem === "" ==> \result.kind === "blank" || \result.kind === "(" || \result.kind === ")" || \result.kind === "atom" || \result.kind === "str"
+    //@ ensures \result.problem === "" && \result.kind === "blank" ==> isVirBlank(text.slice(at, at + 1))
+    //@ ensures \result.problem === "" && \result.kind !== "blank" ==> at < \result.end && \result.end <= text.length
+    //@ ensures \result.problem === "" && \result.kind === "(" ==> text.slice(at, at + 1) === "(" && \result.end === at + 1 && \result.depth === depth + 1
+    //@ ensures \result.problem === "" && \result.kind === ")" ==> text.slice(at, at + 1) === ")" && \result.end === at + 1 && \result.depth + 1 === depth
+    //@ ensures \result.problem === "" && \result.kind === "str" ==> text.slice(at, at + 1) === "\"" && \result.end === stringStop(text, at + 1, false) + 1 && \result.end <= text.length && text.slice(\result.end - 1, \result.end) === "\"" && \result.depth === depth
+    //@ ensures \result.problem === "" && \result.kind === "atom" ==> forall(p: nat, at <= p && p < \result.end ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && (\result.end === text.length || endsAtom(text.slice(\result.end, \result.end + 1))) && \result.depth === depth
+    //@ ensures \result.problem === "unbalanced" ==> text.slice(at, at + 1) === ")" && depth === 0
+    //@ ensures \result.problem === "string-char" ==> text.slice(at, at + 1) === "\"" && \result.bad === stringStop(text, at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
+    //@ ensures \result.problem === "string-end" ==> text.slice(at, at + 1) === "\"" && stringStop(text, at + 1, false) === text.length
+    //@ ensures \result.problem === "atom-char" ==> at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(at, at + 1)) && text.slice(at, at + 1) !== "(" && text.slice(at, at + 1) !== ")" && text.slice(at, at + 1) !== "\"" && forall(p: nat, at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || (isControl(text.slice(\result.bad, \result.bad + 1)) && !endsAtom(text.slice(\result.bad, \result.bad + 1))))
+    //@ ensures \result.problem === "" && \result.kind === "blank" ==> \result.end === at + 1 && \result.depth === depth
+    //@ ensures \result.problem !== "" ==> \result.kind === "" && \result.end === at && \result.depth === depth
+    //@ ensures \result.problem !== "string-char" && \result.problem !== "atom-char" ==> \result.bad === 0
+    const c = text.slice(at, at + 1);
+    if (isVirBlank(c))
+        return virStep("blank", at + 1, depth, "", 0);
+    if (c === "(")
+        return virStep("(", at + 1, depth + 1, "", 0);
+    if (c === ")") {
+        if (depth === 0)
+            return virStep("", at, depth, "unbalanced", 0);
+        return virStep(")", at + 1, depth - 1, "", 0);
+    }
+    if (c === "\"") {
+        const scan = scanVirString(text, at);
+        if (!scan.printable)
+            return virStep("", at, depth, "string-char", scan.close);
+        if (!scan.closed)
+            return virStep("", at, depth, "string-end", 0);
+        return virStep("str", scan.close + 1, depth, "", 0);
+    }
+    const atom = atomEnd(text, at);
+    const end = atom.at;
+    const first = firstControl(text, at, end);
+    const control = first.at;
+    if (end === at)
+        return virStep("", at, depth, "atom-char", at);
+    if (control < end)
+        return virStep("", at, depth, "atom-char", control);
+    return virStep("atom", end, depth, "", 0);
+}
+/** The next top-level form of `text` from `start`, as `VirFormScan` says. */
+function readVirForm(text, start) {
+    //@ type start nat
+    //@ type at nat
+    //@ type depth nat
+    //@ type where nat
+    //@ type bad nat
+    //@ requires start <= text.length
+    //@ ensures start <= \result.next && \result.next <= text.length
+    //@ ensures \result.starts.length === \result.kinds.length && \result.ends.length === \result.kinds.length && \result.depths.length === \result.kinds.length
+    //@ ensures \result.problem === "" || \result.problem === "unbalanced" || \result.problem === "string-char" || \result.problem === "string-end" || \result.problem === "atom-char" || \result.problem === "unclosed"
+    //@ ensures \result.problem === "" && \result.kinds.length === 0 ==> \result.next === text.length && forall(p: nat, start <= p && p < text.length ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures forall(k: nat, k < \result.kinds.length ==> start <= \result.starts[k] && \result.starts[k] < \result.ends[k] && \result.ends[k] <= \result.next)
+    //@ ensures \result.kinds.length > 0 ==> forall(p: nat, start <= p && p < \result.starts[0] ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.kinds.length > 0 ==> forall(p: nat, \result.ends[\result.kinds.length - 1] <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.kinds.length === 0 ==> forall(p: nat, start <= p && p < \result.next ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> \result.ends[k] <= \result.starts[k + 1] && forall(p: nat, \result.ends[k] <= p && p < \result.starts[k + 1] ==> isVirBlank(text.slice(p, p + 1))))
+    //@ ensures \result.problem === "" && \result.kinds.length > 0 ==> \result.next === \result.ends[\result.kinds.length - 1]
+    // Every form the VIR reader reads with no problem spans balanced parentheses: it closes each list it opens, closes none it didn't, and holds only blanks between its tokens.
+    //@ ensures \result.kinds.length > 0 ==> \result.kinds[0] !== ")" && (\result.kinds[0] === "(" ==> \result.depths[0] === 1) && (\result.kinds[0] !== "(" ==> \result.depths[0] === 0)
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> (\result.kinds[k + 1] === "(" ==> \result.depths[k + 1] === \result.depths[k] + 1) && (\result.kinds[k + 1] === ")" ==> \result.depths[k + 1] + 1 === \result.depths[k]) && ((\result.kinds[k + 1] === "atom" || \result.kinds[k + 1] === "str") ==> \result.depths[k + 1] === \result.depths[k]))
+    //@ ensures forall(k: nat, k + 1 < \result.kinds.length ==> \result.depths[k] > 0)
+    //@ ensures \result.problem === "" && \result.kinds.length > 0 ==> \result.depths[\result.kinds.length - 1] === 0
+    //@ ensures \result.problem === "unclosed" ==> \result.next === text.length && \result.kinds.length > 0 && \result.depths[\result.kinds.length - 1] > 0
+    // The VIR reader refuses a form where it stops reading: at a ) closing no list, at a string's first character Verus writes escaped or at its missing end, and at an atom's first character no atom holds.
+    //@ ensures \result.problem === "unbalanced" ==> \result.kinds.length === 0 && start <= \result.at && \result.at < text.length && text.slice(\result.at, \result.at + 1) === ")" && forall(p: nat, start <= p && p < \result.at ==> isVirBlank(text.slice(p, p + 1)))
+    //@ ensures \result.problem === "string-char" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && \result.bad === stringStop(text, \result.at + 1, false) && \result.bad < text.length && !isPrintable(text.slice(\result.bad, \result.bad + 1))
+    //@ ensures \result.problem === "string-end" ==> \result.at < text.length && text.slice(\result.at, \result.at + 1) === "\"" && stringStop(text, \result.at + 1, false) === text.length
+    //@ ensures \result.problem === "atom-char" ==> \result.at <= \result.bad && \result.bad < text.length && !isVirBlank(text.slice(\result.at, \result.at + 1)) && text.slice(\result.at, \result.at + 1) !== "(" && text.slice(\result.at, \result.at + 1) !== ")" && text.slice(\result.at, \result.at + 1) !== "\"" && forall(p: nat, \result.at <= p && p < \result.bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((\result.bad === \result.at && endsAtom(text.slice(\result.bad, \result.bad + 1))) || (isControl(text.slice(\result.bad, \result.bad + 1)) && !endsAtom(text.slice(\result.bad, \result.bad + 1))))
+    //@ ensures \result.problem !== "" && \result.problem !== "unclosed" ==> \result.next === \result.at
+    //@ ensures forall(k: nat, k < \result.kinds.length ==> \result.kinds[k] === "(" || \result.kinds[k] === ")" || \result.kinds[k] === "atom" || \result.kinds[k] === "str")
+    //@ ensures forall(k: nat, k < \result.kinds.length && (\result.kinds[k] === "(" || \result.kinds[k] === ")") ==> \result.ends[k] === \result.starts[k] + 1 && text.slice(\result.starts[k], \result.ends[k]) === \result.kinds[k])
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "str" ==> text.slice(\result.starts[k], \result.starts[k] + 1) === "\"" && forall(p: nat, p === \result.starts[k] + 1 ==> \result.ends[k] === stringStop(text, p, false) + 1) && \result.ends[k] <= text.length && text.slice(\result.ends[k] - 1, \result.ends[k]) === "\"")
+    // Every atom the VIR reader reads is a whole run of the log's characters with no blank, parenthesis, quote or control character in it, read back exactly as the log wrote it.
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "atom" ==> forall(p: nat, \result.starts[k] <= p && p < \result.ends[k] ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))))
+    //@ ensures forall(k: nat, k < \result.kinds.length && \result.kinds[k] === "atom" ==> \result.ends[k] === text.length || endsAtom(text.slice(\result.ends[k], \result.ends[k] + 1)))
+    //@ ensures \result.problem === "" || \result.problem === "unclosed" ==> \result.at === 0
+    //@ ensures \result.problem !== "string-char" && \result.problem !== "atom-char" ==> \result.bad === 0
+    const kinds = [];
+    const starts = [];
+    const ends = [];
+    const depths = [];
+    let depth = 0;
+    let at = start;
+    let problem = "";
+    let where = 0;
+    let bad = 0;
+    let done = false;
+    while (!done && at < text.length) {
+        //@ invariant start <= at && at <= text.length
+        //@ invariant starts.length === kinds.length && ends.length === kinds.length && depths.length === kinds.length
+        //@ invariant problem === "" || problem === "unbalanced" || problem === "string-char" || problem === "string-end" || problem === "atom-char"
+        //@ invariant problem !== "" ==> done
+        //@ invariant done && problem === "" ==> kinds.length > 0 && depths[kinds.length - 1] === 0 && at === ends[kinds.length - 1]
+        //@ invariant (kinds.length === 0 ==> depth === 0) && (kinds.length > 0 ==> depth === depths[kinds.length - 1])
+        //@ invariant !done && kinds.length > 0 ==> depth > 0
+        //@ invariant kinds.length === 0 ==> forall(p: nat, start <= p && p < at ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant kinds.length > 0 ==> ends[kinds.length - 1] <= at && forall(p: nat, ends[kinds.length - 1] <= p && p < at ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant forall(k: nat, k < kinds.length ==> start <= starts[k] && starts[k] < ends[k] && ends[k] <= at)
+        //@ invariant kinds.length > 0 ==> forall(p: nat, start <= p && p < starts[0] ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> ends[k] <= starts[k + 1] && forall(p: nat, ends[k] <= p && p < starts[k + 1] ==> isVirBlank(text.slice(p, p + 1))))
+        //@ invariant kinds.length > 0 ==> kinds[0] !== ")" && (kinds[0] === "(" ==> depths[0] === 1) && (kinds[0] !== "(" ==> depths[0] === 0)
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> (kinds[k + 1] === "(" ==> depths[k + 1] === depths[k] + 1) && (kinds[k + 1] === ")" ==> depths[k + 1] + 1 === depths[k]) && ((kinds[k + 1] === "atom" || kinds[k + 1] === "str") ==> depths[k + 1] === depths[k]))
+        //@ invariant forall(k: nat, k + 1 < kinds.length ==> depths[k] > 0)
+        //@ invariant forall(k: nat, k < kinds.length ==> kinds[k] === "(" || kinds[k] === ")" || kinds[k] === "atom" || kinds[k] === "str")
+        //@ invariant forall(k: nat, k < kinds.length && (kinds[k] === "(" || kinds[k] === ")") ==> ends[k] === starts[k] + 1 && text.slice(starts[k], ends[k]) === kinds[k])
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "str" ==> text.slice(starts[k], starts[k] + 1) === "\"" && forall(p: nat, p === starts[k] + 1 ==> ends[k] === stringStop(text, p, false) + 1) && ends[k] <= text.length && text.slice(ends[k] - 1, ends[k]) === "\"")
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "atom" ==> forall(p: nat, starts[k] <= p && p < ends[k] ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))))
+        //@ invariant forall(k: nat, k < kinds.length && kinds[k] === "atom" ==> ends[k] === text.length || endsAtom(text.slice(ends[k], ends[k] + 1)))
+        //@ invariant problem === "unbalanced" ==> kinds.length === 0 && start <= where && where < text.length && text.slice(where, where + 1) === ")" && forall(p: nat, start <= p && p < where ==> isVirBlank(text.slice(p, p + 1)))
+        //@ invariant problem === "string-char" ==> where < text.length && text.slice(where, where + 1) === "\"" && bad === stringStop(text, where + 1, false) && bad < text.length && !isPrintable(text.slice(bad, bad + 1))
+        //@ invariant problem === "string-end" ==> where < text.length && text.slice(where, where + 1) === "\"" && stringStop(text, where + 1, false) === text.length
+        //@ invariant problem === "atom-char" ==> where <= bad && bad < text.length && !isVirBlank(text.slice(where, where + 1)) && text.slice(where, where + 1) !== "(" && text.slice(where, where + 1) !== ")" && text.slice(where, where + 1) !== "\"" && forall(p: nat, where <= p && p < bad ==> !endsAtom(text.slice(p, p + 1)) && !isControl(text.slice(p, p + 1))) && ((bad === where && endsAtom(text.slice(bad, bad + 1))) || (isControl(text.slice(bad, bad + 1)) && !endsAtom(text.slice(bad, bad + 1))))
+        //@ invariant problem !== "" ==> at === where
+        //@ invariant problem === "" ==> where === 0
+        //@ invariant problem !== "string-char" && problem !== "atom-char" ==> bad === 0
+        //@ decreases text.length - at + (done ? 0 : 1)
+        const step = readToken(text, at, depth);
+        if (step.problem !== "") {
+            problem = step.problem;
+            where = at;
+            bad = step.bad;
+            done = true;
+        }
+        else if (step.kind === "blank") {
+            at = at + 1;
+        }
+        else {
+            depth = step.depth;
+            kinds.push(step.kind);
+            starts.push(at);
+            ends.push(step.end);
+            depths.push(depth);
+            at = step.end;
+            done = depth === 0;
+        }
+    }
+    if (problem === "" && depth > 0)
+        problem = "unclosed";
+    return { kinds, starts, ends, depths, next: at, problem, at: where, bad };
+}
+/** Whether `c` is one decimal digit. */
+//@ pure
+function isDecimalDigit(c) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isDecimalDigit(c)
+    return c.length === 1 && "0123456789".indexOf(c) >= 0;
+}
+/** Where the run of decimal digits that starts at `from` in `text` ends. */
+//@ pure
+function digitRunEnd(text, from) {
+    //@ type from nat
+    //@ decreases text.length - from
+    if (from >= text.length || !isDecimalDigit(text.slice(from, from + 1)))
+        return from;
+    return digitRunEnd(text, from + 1);
+}
+/** Where the run of decimal digits that starts at `from` in `text` ends, as `digitRunEnd` says. */
+function digitRun(text, from) {
+    //@ type from nat
+    //@ type at nat
+    //@ ensures \result.at === digitRunEnd(text, from)
+    let at = from;
+    let more = true;
+    while (more && at < text.length) {
+        //@ invariant from <= at
+        //@ invariant more ==> digitRunEnd(text, from) === digitRunEnd(text, at)
+        //@ invariant !more ==> digitRunEnd(text, from) === at
+        //@ decreases text.length - at + (more ? 1 : 0)
+        if (isDecimalDigit(text.slice(at, at + 1)))
+            at = at + 1;
+        else
+            more = false;
+    }
+    return virStop(at);
+}
+/** Whether `text` starts with `head`. */
+//@ pure
+function startsWithText(text, head) {
+    return text.slice(0, head.length) === head;
+}
+/** A segment read. */
+function segmentRead(kind, type, digits, name, foreign) {
+    //@ ensures \result.kind === kind && \result.type === type && \result.digits === digits && \result.name === name && \result.foreign === foreign
+    return { kind, type, digits, name, foreign };
+}
+/** The mark a segment's text starts with, as the shape of a name or a segment with no name, or `""` for none. */
+//@ pure
+function markOf(text) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === markOf(text)
+    if (startsWithText(text, "t%"))
+        return "t%";
+    if (startsWithText(text, "tdis%"))
+        return "tdis%";
+    if (startsWithText(text, "vdis%"))
+        return "vdis%";
+    if (startsWithText(text, "ctor%"))
+        return "ctor%";
+    if (startsWithText(text, "impl&%"))
+        return "impl&%";
+    if (startsWithText(text, "foreign_mod%"))
+        return "foreign_mod%";
+    if (startsWithText(text, "opaque%"))
+        return "opaque%";
+    if (startsWithText(text, "closure%"))
+        return "closure%";
+    if (startsWithText(text, "anon_const%"))
+        return "anon_const%";
+    return "";
+}
+/** Whether `mark` is the mark of a segment with no name that ends in its number: `impl&%`, `foreign_mod%`, `opaque%`, `closure%` or `anon_const%`. */
+//@ pure
+function isNumberedMark(mark) {
+    // Note: the rule itself, so a caller's proof can apply it to the value it calls it with.
+    //@ ensures \result === isNumberedMark(mark)
+    return mark === "impl&%" || mark === "foreign_mod%" || mark === "opaque%" || mark === "closure%" || mark === "anon_const%";
+}
+/** How `segment` reads, as `VirSegmentRead` says. */
+function readVirSegment(segment) {
+    //@ ensures \result.kind === "name" || \result.kind === "unnamed" || \result.kind === "bad"
+    // A segment of a VIR path reads back as written: its mark, disambiguator and name rejoin to its text, and a text that starts with a mark is read as that mark's shape or refused, never as a plain name.
+    //@ ensures \result.kind === "name" && \result.type && \result.digits === "" ==> segment === "t%" + \result.name
+    //@ ensures \result.kind === "name" && \result.digits !== "" ==> segment === (\result.type ? "tdis%" : "vdis%") + \result.digits + "%" + \result.name
+    //@ ensures \result.kind === "name" && !\result.type && \result.digits === "" ==> segment === \result.name && markOf(segment) === ""
+    //@ ensures \result.kind === "unnamed" ==> \result.name === segment && markOf(segment) !== "" && markOf(segment) !== "t%" && markOf(segment) !== "tdis%" && markOf(segment) !== "vdis%"
+    //@ ensures segment === "" ==> \result.kind === "bad"
+    //@ ensures markOf(segment) === "" && segment !== "" ==> \result.kind === "name" && !\result.type && \result.digits === "" && \result.name === segment
+    //@ ensures markOf(segment) === "t%" ==> (segment.length > 2 ==> \result.kind === "name" && \result.type && \result.digits === "" && \result.name === segment.slice(2, segment.length)) && (segment.length <= 2 ==> \result.kind === "bad")
+    // A disambiguated name is its mark, then digits with no leading zero, then %, then a name that isn't empty.
+    //@ ensures (markOf(segment) === "tdis%" || markOf(segment) === "vdis%") ==> (\result.kind === "name" <==> (digitRunEnd(segment, 5) > 5 && segment.slice(5, 6) !== "0" && segment.slice(digitRunEnd(segment, 5), digitRunEnd(segment, 5) + 1) === "%" && digitRunEnd(segment, 5) + 1 < segment.length)) && \result.kind !== "unnamed"
+    //@ ensures (markOf(segment) === "tdis%" || markOf(segment) === "vdis%") && \result.kind === "name" ==> (\result.type <==> markOf(segment) === "tdis%") && \result.digits === segment.slice(5, digitRunEnd(segment, 5)) && \result.name === segment.slice(digitRunEnd(segment, 5) + 1, segment.length)
+    // A segment with no name is ctor% with digits that have no leading zero, or none, or another mark with digits after it, and nothing else.
+    //@ ensures markOf(segment) === "ctor%" ==> (\result.kind === "unnamed" <==> (segment.slice(5, 6) !== "0" && digitRunEnd(segment, 5) === segment.length)) && \result.kind !== "name"
+    //@ ensures isNumberedMark(markOf(segment)) ==> (\result.kind === "unnamed" <==> (segment.length > markOf(segment).length && digitRunEnd(segment, markOf(segment).length) === segment.length)) && \result.kind !== "name"
+    //@ ensures \result.kind === "unnamed" ==> (\result.foreign <==> markOf(segment) === "foreign_mod%")
+    // A segment that isn't a name has no namespace and no disambiguator and keeps its text, and only a foreign block's is foreign.
+    //@ ensures \result.kind !== "unnamed" ==> !\result.foreign
+    //@ ensures \result.kind !== "name" ==> !\result.type && \result.digits === "" && \result.name === segment
+    const mark = markOf(segment);
+    if (mark === "t%" && segment.length > 2)
+        return segmentRead("name", true, "", segment.slice(2, segment.length), false);
+    if (mark === "tdis%" || mark === "vdis%") {
+        const disRun = digitRun(segment, 5);
+        const end = disRun.at;
+        if (end > 5 && segment.slice(5, 6) !== "0" && segment.slice(end, end + 1) === "%" && end + 1 < segment.length) {
+            return segmentRead("name", mark === "tdis%", segment.slice(5, end), segment.slice(end + 1, segment.length), false);
+        }
+        return segmentRead("bad", false, "", segment, false);
+    }
+    if (mark === "ctor%" && segment.slice(5, 6) !== "0") {
+        const ctorRun = digitRun(segment, 5);
+        if (ctorRun.at === segment.length)
+            return segmentRead("unnamed", false, "", segment, false);
+    }
+    if (isNumberedMark(mark) && segment.length > mark.length) {
+        const numberRun = digitRun(segment, mark.length);
+        if (numberRun.at === segment.length)
+            return segmentRead("unnamed", false, "", segment, mark === "foreign_mod%");
+    }
+    if (segment === "" || mark !== "")
+        return segmentRead("bad", false, "", segment, false);
+    return segmentRead("name", false, "", segment, false);
+}
+/**
+ * The segments of `rest` from its character `at` on, the current one begun at `from`, after `found`: `rest` cut at each
+ * `::` from the left, as JavaScript's `split("::")` cuts it.
+ */
+//@ pure
+function segmentsFrom(rest, at, from, found) {
+    //@ type at nat
+    //@ type from nat
+    //@ decreases rest.length - at
+    if (at >= rest.length)
+        return [...found, rest.slice(from, rest.length)];
+    if (rest.slice(at, at + 2) === "::")
+        return segmentsFrom(rest, at + 2, at + 2, [...found, rest.slice(from, at)]);
+    return segmentsFrom(rest, at + 1, from, found);
+}
+/** The first `n` segments joined by `::`. */
+//@ pure
+function joinSegments(segments, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0 || n > segments.length)
+        return "";
+    if (n === 1)
+        return segments[0];
+    return joinSegments(segments, n - 1) + "::" + segments[n - 1];
+}
+/** The `::`-separated segments of `rest`, as `segmentsFrom` cuts them. */
+function splitSegments(rest) {
+    //@ type at nat
+    //@ type from nat
+    //@ ensures \result === segmentsFrom(rest, 0, 0, [])
+    const segments = [];
+    let at = 0;
+    let from = 0;
+    while (at < rest.length) {
+        //@ invariant from <= at
+        //@ invariant segmentsFrom(rest, at, from, segments) === segmentsFrom(rest, 0, 0, [])
+        //@ decreases rest.length - at
+        if (rest.slice(at, at + 2) === "::") {
+            segments.push(rest.slice(from, at));
+            at = at + 2;
+            from = at;
+        }
+        else
+            at = at + 1;
+    }
+    segments.push(rest.slice(from, rest.length));
+    return segments;
+}
+/** The parts of the path `text`, as `VirPathParts` says. */
+function readVirPathParts(text) {
+    //@ ensures \result.crate <==> text.indexOf("::") > 0
+    //@ ensures \result.crate ==> \result.krate === text.slice(0, text.indexOf("::"))
+    //@ ensures \result.crate ==> (\result.segments.length === 0 <==> text.indexOf("::") + 2 === text.length)
+    //@ ensures \result.crate && \result.segments.length > 0 ==> \result.segments === segmentsFrom(text.slice(text.indexOf("::") + 2, text.length), 0, 0, [])
+    // A VIR path reads back as written: its crate, the text before its first ::, and its segments rejoin to it.
+    //@ ensures \result.crate && \result.segments.length === 0 ==> text === \result.krate + "::"
+    //@ ensures \result.crate && \result.segments.length > 0 ==> text === \result.krate + "::" + joinSegments(\result.segments, \result.segments.length)
+    //@ ensures !\result.crate ==> \result.krate === "" && \result.segments.length === 0
+    const at = text.indexOf("::");
+    if (at <= 0)
+        return { crate: false, krate: "", segments: [] };
+    const rest = text.slice(at + 2, text.length);
+    if (rest === "")
+        return { crate: true, krate: text.slice(0, at), segments: [] };
+    const segments = splitSegments(rest);
+    return { crate: true, krate: text.slice(0, at), segments };
+}
+// The spot functions: exact answers, each proved from the contracts above alone, and each run by vir-rules.test.ts. They
+// sit here, beside the helpers their contracts name: lsc 0.6.6 writes an imported function's contract into another
+// module with those helpers unqualified and without their module, so a spot in vir-rules.test.ts can't build.
+// pdd_spot: an atom at the top of the log is one form, read whole.
+//@ ensures \result.problem === "" && \result.next === 1 && \result.kinds.length === 1 && \result.at === 0 && \result.bad === 0
+function spotTopAtom() {
+    return readVirForm("a", 0);
+}
+// pdd_spot: an atom ends at the blank after it.
+//@ ensures \result.at === 1
+function spotAtomEnd() {
+    return atomEnd("a b", 0);
+}
+// pdd_spot: only blanks left is no form and no problem.
+//@ ensures \result.problem === "" && \result.kinds.length === 0 && \result.next === 2
+function spotOnlyBlanks() {
+    return readVirForm(" \n", 0);
+}
+// pdd_spot: a ) that closes no list is refused where it is.
+//@ ensures \result.problem === "unbalanced" && \result.at === 1 && \result.bad === 0
+function spotStrayClose() {
+    return readVirForm(" )", 0);
+}
+// pdd_spot: what the reader finds in a ) that closes no list is that problem, and no form.
+//@ ensures \result === "unbalanced"
+function spotStrayCloseProblem() {
+    const scan = readVirForm(" )", 0);
+    return scan.problem;
+}
+// pdd_spot: a blank is one character long and leaves as many lists open as before it.
+//@ ensures \result.problem === "" && \result.kind === "blank" && \result.end === 1 && \result.depth === 1 && \result.bad === 0
+function spotBlankStep() {
+    return readToken(" a", 0, 1);
+}
+// pdd_spot: reading stops at a ) that closes no list, where it is, with no token.
+//@ ensures \result.problem === "unbalanced" && \result.kind === "" && \result.end === 1 && \result.depth === 0 && \result.bad === 0
+function spotStrayCloseStep() {
+    return readToken(" )", 1, 0);
+}
+// pdd_spot: what the reader finds in a vertical tab is a character no atom holds, never a blank.
+//@ ensures \result === "atom-char"
+function spotVerticalTabProblem() {
+    const scan = readVirForm("\u000b", 0);
+    return scan.problem;
+}
+// pdd_spot: a list the text ends inside is refused as never closed.
+//@ ensures \result.problem === "unclosed" && \result.next === 1 && \result.at === 0 && \result.bad === 0
+function spotUnclosedForm() {
+    return readVirForm("(", 0);
+}
+// pdd_spot: a string the text ends inside is refused where it opens.
+//@ ensures \result.problem === "string-end" && \result.at === 0 && \result.bad === 0
+function spotUnclosedString() {
+    return readVirForm("\"ab", 0);
+}
+// pdd_spot: a raw newline inside a string, which Verus writes as \n, is refused where it is.
+//@ ensures \result.problem === "string-char" && \result.at === 0 && \result.bad === 2
+function spotRawNewlineInString() {
+    return readVirForm("\"a\nb\"", 0);
+}
+// pdd_spot: a vertical tab, which JavaScript's \s matches and Verus never writes, is refused where it is, never skipped as a blank.
+//@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 0
+function spotVerticalTab() {
+    return readVirForm("\u000b", 0);
+}
+// pdd_spot: a tab after an atom, which is a control character and a blank, ends the atom and is never refused.
+//@ ensures \result.problem === "" && \result.kinds.length === 1 && \result.next === 1
+function spotTabAfterAtom() {
+    return readVirForm("a\t", 0);
+}
+// pdd_spot: an atom that holds a control character is refused at that character.
+//@ ensures \result.problem === "atom-char" && \result.at === 0 && \result.bad === 1
+function spotControlInAtom() {
+    return readVirForm("a\u0000b", 0);
+}
+// pdd_spot: a quote a backslash escapes doesn't close the string, and a space is a character it holds as itself.
+//@ ensures \result.close === 6 && \result.closed === true
+function spotEscapedQuote() {
+    return scanVirString("\"a \\\"b\"", 0);
+}
+// pdd_spot: a string with no backslash reads back as its text.
+//@ ensures \result.ok === true && \result.texts.length === 1 && \result.texts[0] === "a b" && \result.codes.length === 0
+function spotNoBackslash() {
+    return readVirEscapes("a b");
+}
+// pdd_spot: \\ reads as a backslash, \n as a newline, and \u{…} as the character of its code, in either case.
+//@ ensures \result.ok === true && \result.texts.length === 3 && \result.texts[0] === "a\\b\nc" && \result.texts[1] === "d" && \result.texts[2] === "" && \result.codes.length === 2 && \result.codes[0] === 74 && \result.codes[1] === 128512
+function spotEscapes() {
+    return readVirEscapes("a\\\\b\\nc\\u{4A}d\\u{1f600}");
+}
+// pdd_spot: \u{…} with the code of a surrogate, which is no character, is one Verus never writes, and refuses the whole string, with no pieces.
+//@ ensures \result.ok === false && \result.texts.length === 0 && \result.codes.length === 0
+function spotSurrogateEscape() {
+    return readVirEscapes("a\\u{41}b\\u{d800}");
+}
+// pdd_spot: an uppercase hexadecimal digit has its lowercase one's value: B is 11.
+//@ ensures \result === 11
+function spotUppercaseDigit() {
+    return hexDigit("B");
+}
+// pdd_spot: t%io is the name io in the type namespace.
+//@ ensures \result.kind === "name" && \result.type === true && \result.digits === "" && \result.name === "io" && \result.foreign === false
+function spotTypeName() {
+    return readVirSegment("t%io");
+}
+// pdd_spot: t% with no name after it is one Verus never writes.
+//@ ensures \result.kind === "bad" && \result.type === false && \result.digits === "" && \result.name === "t%" && \result.foreign === false
+function spotTypeMarkAlone() {
+    return readVirSegment("t%");
+}
+// pdd_spot: vdis%10%helper is the name helper in the value namespace, with rustc's disambiguator 10.
+//@ ensures \result.kind === "name" && \result.type === false && \result.digits === "10" && \result.name === "helper"
+function spotDisambiguated() {
+    return readVirSegment("vdis%10%helper");
+}
+// pdd_spot: a disambiguator with a leading zero is one Verus never writes.
+//@ ensures \result.kind === "bad"
+function spotLeadingZero() {
+    return readVirSegment("tdis%01%A");
+}
+// pdd_spot: ctor% with no number is a segment with no name.
+//@ ensures \result.kind === "unnamed" && \result.name === "ctor%" && \result.foreign === false
+function spotBareCtor() {
+    return readVirSegment("ctor%");
+}
+// pdd_spot: impl&% with no number is one Verus never writes.
+//@ ensures \result.kind === "bad"
+function spotImplWithoutNumber() {
+    return readVirSegment("impl&%");
+}
+// pdd_spot: a closure's segment has no name, and isn't foreign.
+//@ ensures \result.kind === "unnamed" && \result.name === "closure%2" && \result.foreign === false
+function spotClosure() {
+    return readVirSegment("closure%2");
+}
+// pdd_spot: a foreign block's segment has no name, and is foreign.
+//@ ensures \result.kind === "unnamed" && \result.name === "foreign_mod%3" && \result.foreign === true
+function spotForeignBlock() {
+    return readVirSegment("foreign_mod%3");
+}
+// pdd_spot: a name Verus makes for an item of its own, which holds % but starts with no mark, is a plain name.
+//@ ensures \result.kind === "name" && \result.type === false && \result.digits === "" && \result.name === "clone_clause_autoderived%"
+function spotOwnMarkName() {
+    return readVirSegment("clone_clause_autoderived%");
+}
+// pdd_spot: a crate's root module is its name and ::, with no segment.
+//@ ensures \result.crate === true && \result.krate === "increment" && \result.segments.length === 0
+function spotRootModule() {
+    return readVirPathParts("increment::");
+}
+// pdd_spot: a path splits into its crate and each segment.
+//@ ensures \result.crate === true && \result.krate === "app" && \result.segments.length === 2 && \result.segments[0] === "t%io" && \result.segments[1] === "read_input"
+function spotPathSegments() {
+    return readVirPathParts("app::t%io::read_input");
+}
+// pdd_spot: three colons cut at the first two, as split("::") cuts them.
+//@ ensures \result.crate === true && \result.krate === "a" && \result.segments.length === 1 && \result.segments[0] === ":b"
+function spotTripleColon() {
+    return readVirPathParts("a:::b");
+}
+// pdd_spot: a path with nothing before its first :: names no crate.
+//@ ensures \result.crate === false && \result.krate === "" && \result.segments.length === 0
+function spotNoCrate() {
+    return readVirPathParts("::a");
+}
+return { isVirBlank, endsAtom, isControl, isPrintable, virStop, atomEnd, firstControl, stringStop, scanVirString, hexDigit, hexRunEnd, hexValue, escapesFrom, readVirEscapes, virStep, readToken, readVirForm, isDecimalDigit, digitRunEnd, digitRun, startsWithText, segmentRead, markOf, isNumberedMark, readVirSegment, segmentsFrom, joinSegments, splitSegments, readVirPathParts, spotTopAtom, spotAtomEnd, spotOnlyBlanks, spotStrayClose, spotStrayCloseProblem, spotBlankStep, spotStrayCloseStep, spotVerticalTabProblem, spotUnclosedForm, spotUnclosedString, spotRawNewlineInString, spotVerticalTab, spotTabAfterAtom, spotControlInAtom, spotEscapedQuote, spotNoBackslash, spotEscapes, spotSurrogateEscape, spotUppercaseDigit, spotTypeName, spotTypeMarkAlone, spotDisambiguated, spotLeadingZero, spotBareCtor, spotImplWithoutNumber, spotClosure, spotForeignBlock, spotOwnMarkName, spotRootModule, spotPathSegments, spotTripleColon, spotNoCrate };
+})();
 
 // vir.ts
+const module_backends_verus_vir = (() => {
+const { readVirEscapes, readVirForm, readVirPathParts, readVirSegment } = module_backends_verus_vir_rules;
 /**
  * Reader for the VIR log Verus writes with `--log vir`, `crate.vir` in the log directory: the crate Verus verifies, as
  * Verus itself elaborated it, after macro expansion and name resolution, merged with the crates it imports, pruned,
@@ -696,94 +3691,85 @@ function fromStandIns(text, standIns) {
  */
 class VirLogError extends Error {
 }
-/**
- * A quoted string of the log as it was before Verus escaped it (`air::printer::escape`): `\\` is a backslash, `\n` a
- * newline and `\u{…}` the character of that hexadecimal code, which is how a quote, a tab or a character outside
- * ASCII is written; undefined for any other escape, which `air::printer::unescape` refuses too.
- */
-function unescape(text) {
-    let out = "";
-    for (let at = 0; at < text.length; at++) {
-        if (text[at] !== "\\") {
-            out += text[at];
-            continue;
-        }
-        const next = text[++at];
-        if (next === "\\")
-            out += "\\";
-        else if (next === "n")
-            out += "\n";
-        else if (next === "u" && text[at + 1] === "{") {
-            const end = text.indexOf("}", at + 2);
-            const hex = end === -1 ? "" : text.slice(at + 2, end);
-            const code = Number.parseInt(hex, 16);
-            if (!/^[0-9a-f]+$/i.test(hex) || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff))
-                return undefined;
-            out += String.fromCodePoint(code);
-            at = end;
-        }
-        else
-            return undefined;
+/** The value of the quoted string of `text` from `start` to `end`, its escapes undone as readVirEscapes reads them, or undefined for an escape the pinned Verus never writes. */
+function stringValue(text, start, end) {
+    const { ok, texts, codes } = readVirEscapes(text.slice(start + 1, end - 1));
+    if (!ok)
+        return undefined;
+    let value = texts[0];
+    for (const [index, code] of codes.entries())
+        value += String.fromCodePoint(code) + texts[index + 1];
+    return value;
+}
+/** The refusal of the quoted string of `text` from `start` to `end`, whose escapes Verus never writes. */
+const escapeProblem = (text, start, end) => new VirLogError(`the string at offset ${start} has an escape Verus never writes: ${text.slice(start, Math.min(end, start + 200))}`);
+/** Why the log can't be read where `scan` stopped, in words. */
+function formProblem(text, scan) {
+    switch (scan.problem) {
+        case "unbalanced": return `an unbalanced ) at offset ${scan.at}`;
+        case "string-char": return `the string that starts at offset ${scan.at} holds ${JSON.stringify(text[scan.bad])} at offset ${scan.bad}, a character Verus writes escaped`;
+        case "string-end": return `a string that starts at offset ${scan.at} never ends`;
+        case "atom-char": return `${JSON.stringify(text[scan.bad])} at offset ${scan.at} is a character Verus never writes outside a string`;
+        default: return "a form is never closed";
     }
-    return out;
 }
 /**
  * Each top-level form of the S-expressions in `text`, a `(…)` list of atoms, quoted strings (unescaped) and lists, handed
  * to `onForm` as soon as it closes and kept nowhere else, so the log of a large crate is never held as one tree: the
  * shared crate of a large workspace can write a 152 MB log, whose whole tree a CI runner's Node heap doesn't hold.
+ * readVirForm decides where each form ends and what its tokens are, and refuses a log the pinned Verus never writes:
+ * an unbalanced or unterminated form, a string holding a character Verus writes escaped or an escape it never writes,
+ * or an atom that is empty or holds a control character.
  */
 function eachVirForm(text, onForm) {
-    const stack = [[]];
-    const delimiter = /[\s()"]/;
-    const add = (node) => stack.length === 1 ? onForm(node) : stack.at(-1).push(node);
     let index = 0;
     while (index < text.length) {
-        const char = text[index];
-        if (char === " " || char === "\n" || char === "\t" || char === "\r")
-            index++;
-        else if (char === "(") {
-            stack.push([]);
-            index++;
-        }
-        else if (char === ")") {
-            const items = stack.pop();
-            if (!stack.length)
-                throw new VirLogError(`an unbalanced ) at offset ${index}`);
-            add({ t: "list", i: items });
-            index++;
-        }
-        else if (char === "\"") {
-            let end = index + 1;
-            while (end < text.length && text[end] !== "\"") {
-                // `air::printer::escape` writes a string's characters as printable ASCII and spaces, and escapes every other.
-                const code = text.charCodeAt(end);
-                if (code < 0x20 || code > 0x7e)
-                    throw new VirLogError(`the string that starts at offset ${index} holds ${JSON.stringify(text[end])} at offset ${end}, a character Verus writes escaped`);
-                end += text[end] === "\\" ? 2 : 1;
+        const scan = readVirForm(text, index);
+        if (scan.problem !== "") {
+            // Each string read lies before where reading stopped, so a bad escape in one is named before the problem there.
+            for (const [k, kind] of scan.kinds.entries()) {
+                if (kind === "str" && stringValue(text, scan.starts[k], scan.ends[k]) === undefined)
+                    throw escapeProblem(text, scan.starts[k], scan.ends[k]);
             }
-            if (end >= text.length)
-                throw new VirLogError(`a string that starts at offset ${index} never ends`);
-            const value = unescape(text.slice(index + 1, end));
-            if (value === undefined)
-                throw new VirLogError(`the string at offset ${index} has an escape Verus never writes: ${text.slice(index, Math.min(end + 1, index + 200))}`);
-            add({ t: "str", s: value });
-            index = end + 1;
+            throw new VirLogError(formProblem(text, scan));
         }
+        if (!scan.kinds.length)
+            return;
+        onForm(formNode(text, scan));
+        index = scan.next;
+    }
+}
+/**
+ * The node of the form `scan` read whole: built from its last token back, each token taken off `scan`'s lists as it is
+ * read, so a large form's tokens and its nodes are never both held whole. Fails on the form's first string, from its
+ * start, with an escape Verus never writes.
+ */
+function formNode(text, scan) {
+    const { kinds, starts, ends } = scan;
+    scan.depths.length = 0;
+    const stack = [[]];
+    let refused;
+    for (let kind = kinds.pop(); kind !== undefined; kind = kinds.pop()) {
+        const start = starts.pop();
+        const end = ends.pop();
+        if (kind === ")")
+            stack.push([]);
+        else if (kind === "(") {
+            const items = stack.pop().reverse();
+            stack.at(-1).push({ t: "list", i: items });
+        }
+        else if (kind === "atom")
+            stack.at(-1).push({ t: "atom", s: text.slice(start, end) });
         else {
-            let end = index;
-            while (end < text.length && !delimiter.test(text[end]))
-                end++;
-            // Verus separates atoms with spaces and newlines only, and writes no control character outside a string: any other
-            // character is a log this reader can't trust, and is refused rather than read as an empty atom or skipped.
-            const atom = text.slice(index, end);
-            if (!atom || /[\u0000-\u001f\u007f]/.test(atom))
-                throw new VirLogError(`${JSON.stringify(atom ? atom.match(/[\u0000-\u001f\u007f]/)[0] : char)} at offset ${index} is a character Verus never writes outside a string`);
-            add({ t: "atom", s: atom });
-            index = end;
+            const value = stringValue(text, start, end);
+            if (value === undefined)
+                refused = escapeProblem(text, start, end);
+            stack.at(-1).push({ t: "str", s: value ?? "" });
         }
     }
-    if (stack.length !== 1)
-        throw new VirLogError("a form is never closed");
+    if (refused)
+        throw refused;
+    return stack[0][0];
 }
 /** The S-expressions in `text`: each top-level form, a `(…)` list of atoms, quoted strings (unescaped) and lists. */
 function parseVir(text) {
@@ -817,22 +3803,18 @@ function parseSpan(span) {
  * segment that starts with a mark and isn't that mark's shape fails, so a path is never misread.
  */
 function readVirPath(text) {
-    const at = text.indexOf("::");
-    if (at <= 0)
+    const parts = readVirPathParts(text);
+    if (!parts.crate)
         throw new VirLogError(`a path that names no crate: ${text}`);
-    const rest = text.slice(at + 2);
-    const segments = rest === "" ? [] : rest.split("::").map((segment) => {
-        const marked = /^(?:t%|([tv])dis%([1-9][0-9]*)%)(.+)$/s.exec(segment);
-        if (marked)
-            return { namespace: marked[1] === "v" ? "value" : "type", name: marked[3], disambiguator: Number(marked[2] ?? 0) };
-        const unnamed = /^(?:ctor%(?:[1-9][0-9]*)?|impl&%[0-9]+|(foreign_mod)%[0-9]+|opaque%[0-9]+|closure%[0-9]+|anon_const%[0-9]+)$/.exec(segment);
-        if (unnamed)
-            return { namespace: undefined, text: segment, foreign: unnamed[1] !== undefined };
-        if (segment === "" || /^(?:t%|tdis%|vdis%|ctor%|impl&%|foreign_mod%|opaque%|closure%|anon_const%)/.test(segment))
+    const segments = parts.segments.map((segment) => {
+        const read = readVirSegment(segment);
+        if (read.kind === "bad")
             throw new VirLogError(`a path segment the pinned Verus never writes, ${JSON.stringify(segment)}, in ${text}`);
-        return { namespace: "value", name: segment, disambiguator: 0 };
+        if (read.kind === "unnamed")
+            return { namespace: undefined, text: read.name, foreign: read.foreign };
+        return { namespace: read.type ? "type" : "value", name: read.name, disambiguator: read.digits === "" ? 0 : Number(read.digits) };
     });
-    return { krate: text.slice(0, at), segments };
+    return { krate: parts.krate, segments };
 }
 /** `text`, a name read from Rust code (the crate's source, a build's expansion, rustc's own source or output), as a {@link RustName}; never a path of the log. */
 const rustName = (text) => text;
@@ -1126,8 +4108,13 @@ function ghostPaths(log) {
         ghost.delete(friendlyName(path));
     return ghost;
 }
+return { VirLogError, eachVirForm, parseVir, fieldsOf, atomText, parseSpan, readVirPath, rustName, lastRustSegment, parentPath, friendlyName, printNode, pathText, readVirLog, isVstdPath, readImplNames, ghostTraitPaths, ghostPaths };
+})();
 
 // trust.ts
+const module_backends_verus_trust = (() => {
+const { fieldsOf, friendlyName, isVstdPath, parentPath, printNode } = module_backends_verus_vir;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * The `FunctionAttrs` flags that are proof strategy or Verus's modelling of the function, and never trust; and
  * `no_cheating_trusted`, which `#[verus::trusted]` sets to let `--no-cheating` accept the function's assumptions, each of
@@ -1239,17 +4226,15 @@ function trustItems(log, scope = {}) {
     return items;
 }
 /** One line per item, for a reader: its kind, its full path as Rust names it, where it is, and what Verus does with it. */
-const describeTrustItems = (items) => items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  ${item.detail}`);
-/** The line `trust --expect` ends with when Verus's trust account is exactly the list of trusted pieces. */
-const trustMatches = (file) => `trust account: matches ${file}`;
+const describeTrustItems = (items) => items.map(item => `${item.assumption ? "ASSUMPTION" : item.ignored ? "ignored   " : "trusted   "} ${item.id}  ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  ${item.detail}`);
 /**
  * Verus's account of what it trusts, compared with a trust list, as the earlier layout keeps one beside its crate: one
  * `<id> <path>` per line, such as `external_body app::io::read_input`, blank lines and `#` comments ignored, each path
  * as Rust names it. Each line is one piece: two items Verus keeps apart that Rust names alike (in `mod m` and in `fn m`)
  * need a line each. Every item Verus trusts that the list doesn't name, and every listed piece Verus doesn't trust, is
  * printed; an assumption (`assume`, `admit`, `assume_termination`) is never a trusted piece, so it differs even when
- * listed, and code Verus ignores that verified code can't reach needs no line. The last line is {@link trustMatches}
- * only when both agree.
+ * listed, and code Verus ignores that verified code can't reach needs no line. Gives back the comparison's heading and
+ * each difference, none when both agree; the account refuses on each.
  */
 function compareTrust(items, expected, file) {
     const listed = new Map();
@@ -1277,23 +4262,1138 @@ function compareTrust(items, expected, file) {
             left.set(key, count - 1);
         taken.set(`${item.id} ${item.path}`, count > 0);
     }
-    const lines = [`--- the trusted items compared with ${file}, the plan's trusted pieces`];
+    const lines = [];
     for (const item of items) {
         const key = `${item.id} ${friendlyName(item.path)}`;
-        const where = item.file ? `${item.file}:${item.line}` : "(no source location)";
+        const where = item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)";
         if (item.assumption)
-            lines.push(`NOT LISTED ${key}  ${item.file}:${item.line}  an assumption is never a trusted piece`);
+            lines.push(`NOT LISTED ${key}  ${printedPath(item.file)}:${item.line}  an assumption is never a trusted piece`);
         else if (!item.ignored && !taken.get(`${item.id} ${item.path}`))
             lines.push(`NOT LISTED ${key}  ${where}${listed.has(key) ? `  (the list names it ${listed.get(key)} time(s), and Verus keeps ${pieces.get(key).size} item(s) of this name apart: name it once for each)` : ""}`);
     }
     for (const [key, count] of left)
         if (count > 0)
             lines.push(`LISTED BUT NOT FOUND ${key}  (the list names it${listed.get(key) > count ? ` ${listed.get(key)} time(s), more than the ${listed.get(key) - count} item(s) of this name Verus has` : ", and Verus doesn't trust it under that name"})`);
-    lines.push(lines.length === 1 ? trustMatches(file) : `trust account: DIFFERS from ${file}`);
-    return lines;
+    return { header: `--- the trusted items compared with ${printedPath(file)}, the plan's trusted pieces`, differences: lines };
 }
+return { trustItems, describeTrustItems, compareTrust };
+})();
+
+// attribute-rules.ts
+const module_backends_verus_attribute_rules = (() => {
+/**
+ * The rules the Verus trust account reads a Rust attribute by, from its text with comments and literals masked: the
+ * attribute rustc reads, whether it names one of the six linking attributes or can't be read, and whether one the build
+ * alone applies is taken on trust. They are apart from the I/O around them so that they are proved with LemmaScript.
+ * The proofs read strings as Unicode characters and Node reads them as UTF-16 code units. On a well-formed string the
+ * two give the same booleans, the same classifications and the same returned text. An index counts characters in the
+ * proofs and code units in Node, so after an astral character it differs: `segmentStart("\u{1F600}::Trait")` is 3 in
+ * Lean and 4 in Node. justify.ts calls no function that takes or returns an index. The tests check lone surrogates in
+ * Node.
+ */
+/** Whether `c` is an ASCII letter, digit or `_`, a character of an identifier's ASCII spelling. */
+//@ pure
+function isWordChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isWordChar(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_";
+}
+/** Whether `c` is an ASCII letter or `_`, a character an identifier's ASCII spelling may start with. */
+//@ pure
+function isIdentStart(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isIdentStart(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
+}
+/** Whether `c` is a character JavaScript's `\s` matches, the spaces the account's readings skip. */
+//@ pure
+function isSpaceChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isSpaceChar(c)
+    return c === " " || c === "\t" || c === "\n" || c === "\v" || c === "\f" || c === "\r" || c === "\u00a0" || c === "\u1680" ||
+        (c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** Whether a raw identifier's `r#` starts at `j` of `text`: not after a word character, and before an identifier's start. */
+//@ pure
+function rawPrefixAt(text, j) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === rawPrefixAt(text, j)
+    //@ type j nat
+    return text.slice(j, j + 2) === "r#" && isIdentStart(text.slice(j + 2, j + 3)) && (j === 0 || !isWordChar(text.slice(j - 1, j)));
+}
+/** Whether rustc's reading keeps the character at `k` of `text`: every one but a raw identifier's `r#`. */
+//@ pure
+function keptAt(text, k) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === keptAt(text, k)
+    //@ type k nat
+    return !rawPrefixAt(text, k) && (k === 0 || !rawPrefixAt(text, k - 1));
+}
+/** The first `n` characters of `text` as rustc reads their names: each raw identifier by its plain name, `r#cfg` as `cfg`. */
+//@ pure
+function plainPrefix(text, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    return plainPrefix(text, n - 1) + (keptAt(text, n - 1) ? text.slice(n - 1, n) : "");
+}
+/** An attribute's `text` as rustc reads its names: each raw identifier by its plain name. */
+function plainAttribute(text) {
+    //@ type k nat
+    // Note: rustc reads `r#path` as `path`, which every rule below reads the attribute by.
+    //@ ensures \result === plainPrefix(text, text.length)
+    let out = "";
+    let k = 0;
+    while (k < text.length) {
+        //@ invariant k <= text.length
+        //@ invariant out === plainPrefix(text, k)
+        //@ decreases text.length - k
+        if (keptAt(text, k))
+            out = out + text.slice(k, k + 1);
+        k = k + 1;
+    }
+    return out;
+}
+/** Whether `name` stands at `i` of `text` as a whole word: no word character just before it or just after it. */
+//@ pure
+function wordAt(text, i, name) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === wordAt(text, i, name)
+    //@ type i nat
+    return text.slice(i, i + name.length) === name && (i === 0 || !isWordChar(text.slice(i - 1, i))) && !isWordChar(text.slice(i + name.length, i + name.length + 1));
+}
+/**
+ * The name of the linking attribute, one of the six the account lists, `no_mangle`, `export_name`, `link_section`,
+ * `global_allocator`, `panic_handler` or `used`, that stands at `i` of `text` as a whole word, or "".
+ */
+//@ pure
+function linkingNameAt(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === linkingNameAt(text, i)
+    //@ type i nat
+    if (wordAt(text, i, "no_mangle"))
+        return "no_mangle";
+    if (wordAt(text, i, "export_name"))
+        return "export_name";
+    if (wordAt(text, i, "link_section"))
+        return "link_section";
+    if (wordAt(text, i, "global_allocator"))
+        return "global_allocator";
+    if (wordAt(text, i, "panic_handler"))
+        return "panic_handler";
+    if (wordAt(text, i, "used"))
+        return "used";
+    return "";
+}
+/** The linking attribute's name that stands first in `text` as a whole word, or "" when none does. */
+function firstLinkingName(text) {
+    //@ type i nat
+    //@ ensures \result === "" ==> forall(j: nat, j < text.length ==> linkingNameAt(text, j) === "")
+    //@ ensures \result !== "" ==> exists(j: nat, j < text.length && linkingNameAt(text, j) === \result && forall(k: nat, k < j ==> linkingNameAt(text, k) === ""))
+    let found = "";
+    let i = 0;
+    while (i < text.length && found === "") {
+        //@ invariant i <= text.length
+        //@ invariant found === "" ==> forall(j: nat, j < i ==> linkingNameAt(text, j) === "")
+        //@ invariant found !== "" ==> exists(j: nat, j < i && linkingNameAt(text, j) === found && forall(k: nat, k < j ==> linkingNameAt(text, k) === ""))
+        //@ decreases text.length - i
+        found = linkingNameAt(text, i);
+        i = i + 1;
+    }
+    return found;
+}
+/**
+ * Whether `text` from `i` reads as an attribute's path, as `^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)`
+ * reads it: spaces, an optional leading `::`, identifiers joined by `::`, then the end or `=`, `(`, `[` or `{`. `state` is
+ * 0 before the path, 1 where an identifier must start, 2 inside one and 3 in the spaces after one. readsAsPath reads it
+ * with a loop.
+ */
+//@ pure
+function pathFrom(text, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === pathFrom(text, i, state)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return state === 2 || state === 3;
+    const c = text.slice(i, i + 1);
+    if (state === 0 || state === 1) {
+        if (isSpaceChar(c))
+            return pathFrom(text, i + 1, state);
+        if (state === 0 && text.slice(i, i + 2) === "::")
+            return pathFrom(text, i + 2, 1);
+        if (isIdentStart(c))
+            return pathFrom(text, i + 1, 2);
+        return false;
+    }
+    if (state === 2 && isWordChar(c))
+        return pathFrom(text, i + 1, 2);
+    if (isSpaceChar(c))
+        return pathFrom(text, i + 1, 3);
+    if (text.slice(i, i + 2) === "::")
+        return pathFrom(text, i + 2, 1);
+    return c === "=" || c === "(" || c === "[" || c === "{";
+}
+/** Whether `text` reads as an attribute's path, as pathFrom reads it from its start, in a loop, so no length exhausts the stack. */
+function readsAsPath(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === pathFrom(text, 0, 0)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = false;
+    while (i < text.length && !done) {
+        //@ invariant !done ==> pathFrom(text, i, state) === pathFrom(text, 0, 0)
+        //@ invariant done ==> answer === pathFrom(text, 0, 0)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (state === 0 || state === 1) {
+            if (isSpaceChar(c)) {
+                i = i + 1;
+            }
+            else if (state === 0 && text.slice(i, i + 2) === "::") {
+                state = 1;
+                i = i + 2;
+            }
+            else if (isIdentStart(c)) {
+                state = 2;
+                i = i + 1;
+            }
+            else {
+                answer = false;
+                done = true;
+                i = text.length;
+            }
+        }
+        else if (state === 2 && isWordChar(c)) {
+            i = i + 1;
+        }
+        else if (isSpaceChar(c)) {
+            state = 3;
+            i = i + 1;
+        }
+        else if (text.slice(i, i + 2) === "::") {
+            state = 1;
+            i = i + 2;
+        }
+        else {
+            answer = c === "=" || c === "(" || c === "[" || c === "{";
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = state === 2 || state === 3;
+    return answer;
+}
+/**
+ * Whether `text` from `i` reads as the linking attribute `name` itself, as `^\s*(?:unsafe\s*\(\s*)?<name>(?![A-Za-z0-9_])`
+ * reads the whole of it: spaces, then `name` as a whole word, or `unsafe`, spaces, `(`, spaces and `name`. `state` is 0
+ * before `name` or `unsafe`, 1 after `unsafe` and 2 after its `(`.
+ */
+//@ pure
+function appliedFrom(text, i, state, name) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === appliedFrom(text, i, state, name)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return false;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return appliedFrom(text, i + 1, state, name);
+    if (state === 1)
+        return text.slice(i, i + 1) === "(" && appliedFrom(text, i + 1, 2, name);
+    if (wordAt(text, i, name))
+        return true;
+    return state === 0 && text.slice(i, i + 6) === "unsafe" && appliedFrom(text, i + 6, 1, name);
+}
+/** Whether `text` is the linking attribute `name` itself, as appliedFrom reads it from its start, in a loop. */
+function isAppliedAttribute(text, name) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === appliedFrom(text, 0, 0, name)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = false;
+    while (i < text.length && !done) {
+        //@ invariant !done ==> appliedFrom(text, i, state, name) === appliedFrom(text, 0, 0, name)
+        //@ invariant done ==> answer === appliedFrom(text, 0, 0, name)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isSpaceChar(c)) {
+            i = i + 1;
+        }
+        else if (state === 1 && c === "(") {
+            state = 2;
+            i = i + 1;
+        }
+        else if (state === 1) {
+            answer = false;
+            done = true;
+            i = text.length;
+        }
+        else if (wordAt(text, i, name)) {
+            answer = true;
+            done = true;
+            i = text.length;
+        }
+        else if (state === 0 && text.slice(i, i + 6) === "unsafe") {
+            state = 1;
+            i = i + 6;
+        }
+        else {
+            answer = false;
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = false;
+    return answer;
+}
+/** How the attribute whose masked text between its brackets is `text` names one of the six linking attributes, or that it can't be read. */
+function linkingOf(text) {
+    // An attribute that names one of the six linking attributes as a whole word, or can't be read, is never classed as none
+    //@ ensures \result.how === "none" ==> plainPrefix(text, text.length).indexOf("$") < 0 && forall(j: nat, j < plainPrefix(text, text.length).length ==> linkingNameAt(plainPrefix(text, text.length), j) === "")
+    // Note: what is listed, and why.
+    //@ ensures \result.how === "unread" <==> (plainPrefix(text, text.length).indexOf("$") >= 0 || !pathFrom(plainPrefix(text, text.length), 0, 0))
+    //@ ensures \result.how === "none" || \result.how === "unread" || \result.how === "applied" || \result.how === "conditional"
+    //@ ensures (\result.how === "applied" || \result.how === "conditional") ==> \result.name !== "" && exists(j: nat, j < plainPrefix(text, text.length).length && linkingNameAt(plainPrefix(text, text.length), j) === \result.name)
+    //@ ensures \result.how === "applied" <==> (\result.how !== "unread" && \result.name !== "" && appliedFrom(plainPrefix(text, text.length), 0, 0, \result.name))
+    const plain = plainAttribute(text);
+    const readable = readsAsPath(plain);
+    if (plain.indexOf("$") >= 0 || !readable)
+        return { how: "unread", name: "" };
+    const name = firstLinkingName(plain);
+    if (name === "")
+        return { how: "none", name: "" };
+    const applied = isAppliedAttribute(plain, name);
+    return { how: applied ? "applied" : "conditional", name };
+}
+/**
+ * Where the head `cfg_attr(not(verus_keep_ghost),` of `text`, read from `i` with spaces between its tokens, ends: just
+ * after its `,`, or -1 when `text` doesn't start so. `state` counts the tokens read: `cfg_attr`, `(`, `not`, `(`,
+ * `verus_keep_ghost`, `)`, then the `,`.
+ */
+//@ pure
+function cfgAttrHeadFrom(text, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === cfgAttrHeadFrom(text, i, state)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return 0 - 1;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return cfgAttrHeadFrom(text, i + 1, state);
+    if (state === 0 && text.slice(i, i + 8) === "cfg_attr")
+        return cfgAttrHeadFrom(text, i + 8, 1);
+    if ((state === 1 || state === 3) && text.slice(i, i + 1) === "(")
+        return cfgAttrHeadFrom(text, i + 1, state + 1);
+    if (state === 2 && text.slice(i, i + 3) === "not")
+        return cfgAttrHeadFrom(text, i + 3, 3);
+    if (state === 4 && text.slice(i, i + 16) === "verus_keep_ghost")
+        return cfgAttrHeadFrom(text, i + 16, 5);
+    if (state === 5 && text.slice(i, i + 1) === ")")
+        return cfgAttrHeadFrom(text, i + 1, 6);
+    if (state === 6 && text.slice(i, i + 1) === ",")
+        return i + 1;
+    return 0 - 1;
+}
+/** Where the first `n` characters of `text` end once the spaces at their end are left out. */
+//@ pure
+function trailingEnd(text, n) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === trailingEnd(text, n)
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    if (isSpaceChar(text.slice(n - 1, n)))
+        return trailingEnd(text, n - 1);
+    return n;
+}
+/** Where the spaces at `i` of `text` end: the first index from `i` that isn't a space, or the end. */
+//@ pure
+function leadingEnd(text, i) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === leadingEnd(text, i)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return i;
+    if (isSpaceChar(text.slice(i, i + 1)))
+        return leadingEnd(text, i + 1);
+    return i;
+}
+/** `text` without the spaces at its start and end, as JavaScript's `trim` leaves it. */
+//@ pure
+function trimmed(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === trimmed(text)
+    return text.slice(leadingEnd(text, 0), trailingEnd(text, text.length));
+}
+/** Whether the attribute's `text` is one the build alone applies, and the attribute it applies. */
+//@ pure
+function buildOnlyOf(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === buildOnlyOf(text)
+    const head = cfgAttrHeadFrom(text, 0, 0);
+    const close = trailingEnd(text, text.length);
+    if (head < 0 || close - 1 < head || text.slice(close - 1, close) !== ")")
+        return { listed: false, payload: "" };
+    return { listed: true, payload: trimmed(text.slice(head, close - 1)) };
+}
+/**
+ * The attribute path that `text` from `i` starts with, as `^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)`
+ * reads it, with the spaces in it left out, or "" when it starts with none. `acc` is the path read so far; `state` is 0
+ * at the start, 1 after a leading `::`, 2 inside an identifier, 3 in the spaces after one, and 4 after a `::` between
+ * identifiers and the spaces after it.
+ */
+//@ pure
+function pathReadFrom(text, i, state, acc) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === pathReadFrom(text, i, state, acc)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return state >= 2 ? acc : "";
+    const c = text.slice(i, i + 1);
+    if (state === 0 && text.slice(i, i + 2) === "::")
+        return pathReadFrom(text, i + 2, 1, "::");
+    if (state <= 1)
+        return isIdentStart(c) ? pathReadFrom(text, i + 1, 2, acc + c) : "";
+    if (state === 2 && isWordChar(c))
+        return pathReadFrom(text, i + 1, 2, acc + c);
+    if (state === 4) {
+        if (isSpaceChar(c))
+            return pathReadFrom(text, i + 1, 4, acc);
+        return isIdentStart(c) ? pathReadFrom(text, i + 1, 2, acc + "::" + c) : acc;
+    }
+    if (isSpaceChar(c))
+        return pathReadFrom(text, i + 1, 3, acc);
+    if (text.slice(i, i + 2) === "::")
+        return pathReadFrom(text, i + 2, 4, acc);
+    return acc;
+}
+/** Whether `c` is one of the digits 0 to 9. */
+//@ pure
+function isDigit(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isDigit(c)
+    return c >= "0" && c <= "9";
+}
+/**
+ * Where the prelude path `path` starts with, `^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::`, ends, read from `i`, or
+ * 0 when it starts with none: an attribute written by its prelude path, `::core::prelude::v1::test`, is the same one.
+ * `state` is 0 at the start, 1 after a leading `::`, 2 after `core::prelude::` or `std::prelude::` and 3 in an edition's
+ * digits.
+ */
+//@ pure
+function preludeFrom(path, i, state) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === preludeFrom(path, i, state)
+    //@ type i nat
+    //@ decreases path.length - i
+    if (i >= path.length)
+        return 0;
+    if (state === 0 && path.slice(i, i + 2) === "::")
+        return preludeFrom(path, i + 2, 1);
+    if (state <= 1 && path.slice(i, i + 15) === "core::prelude::")
+        return preludeFrom(path, i + 15, 2);
+    if (state <= 1 && path.slice(i, i + 14) === "std::prelude::")
+        return preludeFrom(path, i + 14, 2);
+    if (state === 2 && path.slice(i, i + 4) === "v1::")
+        return i + 4;
+    if (state === 2 && path.slice(i, i + 5) === "rust_" && isDigit(path.slice(i + 5, i + 6)))
+        return preludeFrom(path, i + 6, 3);
+    if (state === 3 && isDigit(path.slice(i, i + 1)))
+        return preludeFrom(path, i + 1, 3);
+    if (state === 3 && path.slice(i, i + 2) === "::")
+        return i + 2;
+    return 0;
+}
+/** The path of the attribute `payload` applies, its spaces and prelude path left out, or "" when it starts with none. */
+//@ pure
+function attributePath(payload) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === attributePath(payload)
+    const path = pathReadFrom(payload, 0, 0, "");
+    return path.slice(preludeFrom(path, 0, 0), path.length);
+}
+/** Where the head `cfg_attr(not(verus_keep_ghost),` of `text` ends, as cfgAttrHeadFrom reads it from its start, in a loop. */
+function cfgAttrHeadEnd(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === cfgAttrHeadFrom(text, 0, 0)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = 0 - 1;
+    while (i < text.length && !done) {
+        //@ invariant !done ==> cfgAttrHeadFrom(text, i, state) === cfgAttrHeadFrom(text, 0, 0)
+        //@ invariant done ==> answer === cfgAttrHeadFrom(text, 0, 0)
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (isSpaceChar(c)) {
+            i = i + 1;
+        }
+        else if (state === 0 && text.slice(i, i + 8) === "cfg_attr") {
+            state = 1;
+            i = i + 8;
+        }
+        else if ((state === 1 || state === 3) && c === "(") {
+            state = state + 1;
+            i = i + 1;
+        }
+        else if (state === 2 && text.slice(i, i + 3) === "not") {
+            state = 3;
+            i = i + 3;
+        }
+        else if (state === 4 && text.slice(i, i + 16) === "verus_keep_ghost") {
+            state = 5;
+            i = i + 16;
+        }
+        else if (state === 5 && c === ")") {
+            state = 6;
+            i = i + 1;
+        }
+        else if (state === 6 && c === ",") {
+            answer = i + 1;
+            done = true;
+            i = text.length;
+        }
+        else {
+            answer = 0 - 1;
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = 0 - 1;
+    return answer;
+}
+/** Where the first `n` characters of `text` end without the spaces at their end, as trailingEnd reads it, in a loop. */
+function trailingEndOf(text, n) {
+    //@ type n nat
+    //@ type k nat
+    // Note: the reading that runs.
+    //@ ensures \result === trailingEnd(text, n)
+    let k = n;
+    let done = false;
+    let answer = 0;
+    while (k > 0 && !done) {
+        //@ invariant !done ==> trailingEnd(text, k) === trailingEnd(text, n)
+        //@ invariant done ==> answer === trailingEnd(text, n)
+        //@ decreases k
+        if (isSpaceChar(text.slice(k - 1, k))) {
+            k = k - 1;
+        }
+        else {
+            answer = k;
+            done = true;
+            k = 0;
+        }
+    }
+    if (!done)
+        answer = 0;
+    return answer;
+}
+/** Where the spaces at `i` of `text` end, as leadingEnd reads it, in a loop. */
+function leadingEndOf(text, i) {
+    //@ type i nat
+    //@ type k nat
+    // Note: the reading that runs.
+    //@ ensures \result === leadingEnd(text, i)
+    let k = i;
+    let done = false;
+    let answer = 0;
+    while (k < text.length && !done) {
+        //@ invariant !done ==> leadingEnd(text, k) === leadingEnd(text, i)
+        //@ invariant done ==> answer === leadingEnd(text, i)
+        //@ decreases text.length - k
+        if (isSpaceChar(text.slice(k, k + 1))) {
+            k = k + 1;
+        }
+        else {
+            answer = k;
+            done = true;
+            k = text.length;
+        }
+    }
+    if (!done)
+        answer = k;
+    return answer;
+}
+/** `text` without the spaces at its start and end, as trimmed reads it, in loops. */
+function trimText(text) {
+    // Note: the reading that runs.
+    //@ ensures \result === trimmed(text)
+    const from = leadingEndOf(text, 0);
+    const to = trailingEndOf(text, text.length);
+    return text.slice(from, to);
+}
+/** Whether the attribute's `text` is one the build alone applies, and the attribute it applies, as buildOnlyOf reads it, in loops. */
+function readBuildOnly(text) {
+    // Note: the reading that runs.
+    //@ ensures \result === buildOnlyOf(text)
+    const head = cfgAttrHeadEnd(text);
+    if (head < 0)
+        return { listed: false, payload: "" };
+    const close = trailingEndOf(text, text.length);
+    if (close - 1 < head || text.slice(close - 1, close) !== ")")
+        return { listed: false, payload: "" };
+    const payload = trimText(text.slice(head, close - 1));
+    return { listed: true, payload };
+}
+/** The attribute path `text` starts with, as pathReadFrom reads it from its start, in a loop. */
+function readPath(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === pathReadFrom(text, 0, 0, "")
+    let i = 0;
+    let state = 0;
+    let acc = "";
+    let done = false;
+    let answer = "";
+    while (i < text.length && !done) {
+        //@ invariant !done ==> pathReadFrom(text, i, state, acc) === pathReadFrom(text, 0, 0, "")
+        //@ invariant done ==> answer === pathReadFrom(text, 0, 0, "")
+        //@ decreases text.length - i
+        const c = text.slice(i, i + 1);
+        if (state === 0 && text.slice(i, i + 2) === "::") {
+            state = 1;
+            acc = "::";
+            i = i + 2;
+        }
+        else if (state <= 1) {
+            if (isIdentStart(c)) {
+                state = 2;
+                acc = acc + c;
+                i = i + 1;
+            }
+            else {
+                answer = "";
+                done = true;
+                i = text.length;
+            }
+        }
+        else if (state === 2 && isWordChar(c)) {
+            acc = acc + c;
+            i = i + 1;
+        }
+        else if (state === 4) {
+            if (isSpaceChar(c)) {
+                i = i + 1;
+            }
+            else if (isIdentStart(c)) {
+                state = 2;
+                acc = acc + "::" + c;
+                i = i + 1;
+            }
+            else {
+                answer = acc;
+                done = true;
+                i = text.length;
+            }
+        }
+        else if (isSpaceChar(c)) {
+            state = 3;
+            i = i + 1;
+        }
+        else if (text.slice(i, i + 2) === "::") {
+            state = 4;
+            i = i + 2;
+        }
+        else {
+            answer = acc;
+            done = true;
+            i = text.length;
+        }
+    }
+    if (!done)
+        answer = state >= 2 ? acc : "";
+    return answer;
+}
+/** Where the prelude path `path` starts with ends, as preludeFrom reads it from its start, in a loop. */
+function preludeEnd(path) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === preludeFrom(path, 0, 0)
+    let i = 0;
+    let state = 0;
+    let done = false;
+    let answer = 0;
+    while (i < path.length && !done) {
+        //@ invariant !done ==> preludeFrom(path, i, state) === preludeFrom(path, 0, 0)
+        //@ invariant done ==> answer === preludeFrom(path, 0, 0)
+        //@ decreases path.length - i
+        if (state === 0 && path.slice(i, i + 2) === "::") {
+            state = 1;
+            i = i + 2;
+        }
+        else if (state <= 1 && path.slice(i, i + 15) === "core::prelude::") {
+            state = 2;
+            i = i + 15;
+        }
+        else if (state <= 1 && path.slice(i, i + 14) === "std::prelude::") {
+            state = 2;
+            i = i + 14;
+        }
+        else if (state === 2 && path.slice(i, i + 4) === "v1::") {
+            answer = i + 4;
+            done = true;
+            i = path.length;
+        }
+        else if (state === 2 && path.slice(i, i + 5) === "rust_" && isDigit(path.slice(i + 5, i + 6))) {
+            state = 3;
+            i = i + 6;
+        }
+        else if (state === 3 && isDigit(path.slice(i, i + 1))) {
+            i = i + 1;
+        }
+        else if (state === 3 && path.slice(i, i + 2) === "::") {
+            answer = i + 2;
+            done = true;
+            i = path.length;
+        }
+        else {
+            answer = 0;
+            done = true;
+            i = path.length;
+        }
+    }
+    if (!done)
+        answer = 0;
+    return answer;
+}
+/** The path of the attribute `payload` applies, as attributePath reads it, in loops. */
+function attributePathOf(payload) {
+    // Note: the reading that runs.
+    //@ ensures \result === attributePath(payload)
+    const path = readPath(payload);
+    const from = preludeEnd(path);
+    return path.slice(from, path.length);
+}
+/**
+ * Whether `path` names one of rustc's own attributes that can drop the item or a statement (`cfg`, `test`), give a module
+ * another file (`path`), or change what the item links as or how it is laid out.
+ */
+//@ pure
+function isBuiltinAttribute(path) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isBuiltinAttribute(path)
+    return path === "cfg" || path === "cfg_attr" || path === "path" || path === "test" || path === "bench" || path === "ignore" ||
+        path === "should_panic" || path === "automatically_derived" || path === "macro_export" || path === "proc_macro" ||
+        path === "proc_macro_derive" || path === "proc_macro_attribute" || path === "export_name" || path === "link_section" ||
+        path === "no_mangle" || path === "used" || path === "link" || path === "link_name" || path === "link_ordinal" ||
+        path === "repr" || path === "target_feature" || path === "global_allocator" || path === "panic_handler" ||
+        path === "instruction_set" || path === "naked" || path === "unsafe";
+}
+/** How deep in brackets `text` is after its first `n` characters: each `(`, `[` or `{` one deeper, each `)`, `]` or `}` one less. */
+//@ pure
+function depthAfter(text, n) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === depthAfter(text, n)
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    const c = text.slice(n - 1, n);
+    if (c === "(" || c === "[" || c === "{")
+        return depthAfter(text, n - 1) + 1;
+    if (c === ")" || c === "]" || c === "}")
+        return depthAfter(text, n - 1) - 1;
+    return depthAfter(text, n - 1);
+}
+/** Whether `payload` holds a `,` outside every bracket, so that it names more than one attribute. */
+function hasTopLevelComma(payload) {
+    //@ type i nat
+    //@ ensures \result <==> exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0)
+    let depth = 0;
+    let comma = false;
+    let i = 0;
+    while (i < payload.length && !comma) {
+        //@ invariant i <= payload.length
+        //@ invariant depth === depthAfter(payload, i)
+        //@ invariant comma <==> exists(j: nat, j < i && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0)
+        //@ decreases payload.length - i
+        const c = payload.slice(i, i + 1);
+        if (c === "," && depth === 0)
+            comma = true;
+        if (c === "(" || c === "[" || c === "{")
+            depth = depth + 1;
+        if (c === ")" || c === "]" || c === "}")
+            depth = depth - 1;
+        i = i + 1;
+    }
+    return comma;
+}
+/** Where the last segment of `text` from `i` starts, `start` so far: just after the last `::`, read from the left as `split` does. */
+//@ pure
+function segmentStartFrom(text, i, start) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === segmentStartFrom(text, i, start)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length)
+        return start;
+    if (text.slice(i, i + 2) === "::")
+        return segmentStartFrom(text, i + 2, i + 2);
+    return segmentStartFrom(text, i + 1, start);
+}
+/**
+ * The last segment of a trait or type written in source, as the TRUSTED comment names it: generics left out, the text
+ * after its last `::`, and a raw identifier by its plain name; `core::cmp::PartialEq<Q>` is `PartialEq`.
+ */
+//@ pure
+function lastSegment(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === lastSegment(text)
+    const angle = text.indexOf("<");
+    const generic = angle >= 0 ? text.slice(0, angle) : text;
+    const cut = trimmed(generic);
+    const last = trimmed(cut.slice(segmentStartFrom(cut, 0, 0), cut.length));
+    return last.slice(0, 2) === "r#" ? last.slice(2, last.length) : last;
+}
+/** The last segments of the comma-separated entries of `text` from `i`, the current one starting at `start`, the empty ones left out. */
+//@ pure
+function entryNamesFrom(text, i, start) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === entryNamesFrom(text, i, start)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length) {
+        const lastName = lastSegment(text.slice(start, text.length));
+        return lastName === "" ? [] : [lastName];
+    }
+    if (text.slice(i, i + 1) !== ",")
+        return entryNamesFrom(text, i + 1, start);
+    const name = lastSegment(text.slice(start, i));
+    const rest = entryNamesFrom(text, i + 1, i + 1);
+    return name === "" ? rest : [name].concat(rest);
+}
+/**
+ * The names the TRUSTED comment of an item the build alone applies `payload` to must mention: for a `derive`, each trait
+ * it derives (`derive(Deserialize)` is `Deserialize`), and otherwise the last segment of the attribute's `path`.
+ */
+//@ pure
+function buildOnlyNames(payload, path) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === buildOnlyNames(payload, path)
+    const paren = payload.indexOf("(");
+    if (path === "derive" && paren >= 0 && paren < payload.length - 1 && payload.slice(payload.length - 1, payload.length) === ")") {
+        const derived = entryNamesFrom(payload.slice(paren + 1, payload.length - 1), 0, 0);
+        if (derived.length > 0)
+            return derived;
+    }
+    return [path === "" ? "?" : lastSegment(path)];
+}
+/** Where the last segment of `text` starts, as segmentStartFrom reads it from its start, in a loop. */
+function segmentStart(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === segmentStartFrom(text, 0, 0)
+    let i = 0;
+    let start = 0;
+    while (i < text.length) {
+        //@ invariant segmentStartFrom(text, i, start) === segmentStartFrom(text, 0, 0)
+        //@ decreases text.length - i
+        if (text.slice(i, i + 2) === "::") {
+            start = i + 2;
+            i = i + 2;
+        }
+        else {
+            i = i + 1;
+        }
+    }
+    return start;
+}
+/** The last segment of a trait or type written in source, as lastSegment reads it, in loops. */
+function lastSegmentOf(text) {
+    // Note: the reading that runs.
+    //@ ensures \result === lastSegment(text)
+    const angle = text.indexOf("<");
+    const generic = angle >= 0 ? text.slice(0, angle) : text;
+    const cut = trimText(generic);
+    const from = segmentStart(cut);
+    const last = trimText(cut.slice(from, cut.length));
+    return last.slice(0, 2) === "r#" ? last.slice(2, last.length) : last;
+}
+/** The last segments of the comma-separated entries of `text`, the empty ones left out, as entryNamesFrom reads them, in a loop. */
+function entryNames(text) {
+    //@ type i nat
+    // Note: the reading that runs.
+    //@ ensures \result === entryNamesFrom(text, 0, 0)
+    const names = [];
+    let start = 0;
+    let i = 0;
+    while (i < text.length) {
+        //@ invariant names.concat(entryNamesFrom(text, i, start)) === entryNamesFrom(text, 0, 0)
+        //@ decreases text.length - i
+        if (text.slice(i, i + 1) === ",") {
+            const name = lastSegmentOf(text.slice(start, i));
+            if (name !== "")
+                names.push(name);
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    const lastName = lastSegmentOf(text.slice(start, text.length));
+    if (lastName !== "")
+        names.push(lastName);
+    return names;
+}
+/** The names the TRUSTED comment of a build-only attribute must mention, as buildOnlyNames reads them, in loops. */
+function namesOf(payload, path) {
+    // Note: the reading that runs.
+    //@ ensures \result === buildOnlyNames(payload, path)
+    const paren = payload.indexOf("(");
+    if (path === "derive" && paren >= 0 && paren < payload.length - 1 && payload.slice(payload.length - 1, payload.length) === ")") {
+        const derived = entryNames(payload.slice(paren + 1, payload.length - 1));
+        if (derived.length > 0)
+            return derived;
+    }
+    if (path === "")
+        return ["?"];
+    const last = lastSegmentOf(path);
+    return [last];
+}
+/**
+ * Why the attribute `payload`, which the build alone applies to what follows it, can't be taken on trust, or "" when it
+ * can: "several" when it names more than one attribute or none, "builtin" when it is one of rustc's own, and
+ * "statement" when it isn't on an item, so it could change a statement or an expression.
+ */
+function buildOnlyRefusal(payload, path, onItem) {
+    // A build-only attribute that is rustc's own, names several attributes or none, or isn't on an item is refused
+    //@ ensures \result === "" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && !isBuiltinAttribute(path) && onItem)
+    // Note: which refusal it is.
+    //@ ensures \result === "several" <==> (exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) || payload === "" || path === "")
+    //@ ensures \result === "builtin" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && isBuiltinAttribute(path))
+    //@ ensures \result === "statement" <==> (!exists(j: nat, j < payload.length && payload.slice(j, j + 1) === "," && depthAfter(payload, j) === 0) && payload !== "" && path !== "" && !isBuiltinAttribute(path) && !onItem)
+    if (hasTopLevelComma(payload) || payload === "" || path === "")
+        return "several";
+    if (isBuiltinAttribute(path))
+        return "builtin";
+    if (!onItem)
+        return "statement";
+    return "";
+}
+/** Whether `name` stands in `text` as a whole word, as `(?<![A-Za-z0-9_])<name>(?![A-Za-z0-9_])` finds it. */
+function mentions(text, name) {
+    //@ type i nat
+    //@ ensures \result <==> exists(j: nat, j <= text.length && wordAt(text, j, name))
+    let found = false;
+    let i = 0;
+    while (i <= text.length && !found) {
+        //@ invariant i <= text.length + 1
+        //@ invariant found <==> exists(j: nat, j < i && wordAt(text, j, name))
+        //@ decreases text.length + 1 - i
+        if (wordAt(text, i, name))
+            found = true;
+        i = i + 1;
+    }
+    return found;
+}
+/** Whether `comment` mentions each of `names` as a whole word. */
+function mentionsAll(comment, names) {
+    //@ type k nat
+    //@ ensures \result <==> forall(j: nat, j < names.length ==> exists(i: nat, i <= comment.length && wordAt(comment, i, names[j])))
+    let all = true;
+    let k = 0;
+    while (k < names.length && all) {
+        //@ invariant k <= names.length
+        //@ invariant all <==> forall(j: nat, j < k ==> exists(i: nat, i <= comment.length && wordAt(comment, i, names[j])))
+        //@ decreases names.length - k
+        if (!mentions(comment, names[k]))
+            all = false;
+        k = k + 1;
+    }
+    return all;
+}
+/**
+ * Whether an attribute the build alone applies is taken on trust: it isn't refused (`refusal` is ""), and one of the
+ * TRUSTED `comments` on its item mentions each of the `names` it must.
+ */
+function takenOnTrust(refusal, comments, names) {
+    //@ type k nat
+    // A build-only attribute is taken on trust only when it isn't refused and one TRUSTED comment on its item names it
+    //@ ensures \result <==> (refusal === "" && exists(c: nat, c < comments.length && forall(j: nat, j < names.length ==> exists(i: nat, i <= comments[c].length && wordAt(comments[c], i, names[j])))))
+    if (refusal !== "")
+        return false;
+    let any = false;
+    let k = 0;
+    while (k < comments.length && !any) {
+        //@ invariant k <= comments.length
+        //@ invariant any <==> exists(c: nat, c < k && forall(j: nat, j < names.length ==> exists(i: nat, i <= comments[c].length && wordAt(comments[c], i, names[j]))))
+        //@ decreases comments.length - k
+        if (mentionsAll(comments[k], names))
+            any = true;
+        k = k + 1;
+    }
+    return any;
+}
+// pdd_spot: rustc reads a raw identifier by its plain name.
+//@ ensures \result === "cfg(a)"
+function spotRawIdentifierPlain() {
+    return plainAttribute("r#cfg(a)");
+}
+// pdd_spot: an r# after a word character is no raw identifier's.
+//@ ensures \result === "br#x"
+function spotRawAfterWordKept() {
+    return plainAttribute("br#x");
+}
+// pdd_spot: a linking attribute written raw is the linking attribute itself.
+//@ ensures \result === "applied"
+function spotRawUsedApplied() {
+    const found = linkingOf("r#used");
+    return found.how;
+}
+// pdd_spot: a linking attribute inside unsafe(…) is the linking attribute itself.
+//@ ensures \result === "applied"
+function spotUnsafeUsedApplied() {
+    const found = linkingOf("unsafe(used)");
+    return found.how;
+}
+// pdd_spot: a linking attribute through cfg_attr is listed, though the build may not apply it.
+//@ ensures \result === "conditional"
+function spotCfgAttrUsedConditional() {
+    const found = linkingOf("cfg_attr(a,used)");
+    return found.how;
+}
+// pdd_spot: an attribute a macro's variable stands for can't be read, so it is listed.
+//@ ensures \result === "unread"
+function spotMacroVariableUnread() {
+    const found = linkingOf("$a");
+    return found.how;
+}
+// pdd_spot: a longer name that holds a linking attribute's is none.
+//@ ensures \result === "none"
+function spotUnusedNone() {
+    const found = linkingOf("unused");
+    return found.how;
+}
+// pdd_spot: the build-only head is read with spaces between its tokens, and the payload trimmed.
+//@ ensures \result === "x"
+function spotBuildOnlyPayload() {
+    const found = readBuildOnly("cfg_attr( not(verus_keep_ghost) , x )");
+    return found.payload;
+}
+// pdd_spot: a path written by its prelude path is the attribute itself.
+//@ ensures \result === "test"
+function spotPreludePath() {
+    return attributePathOf("::std::prelude::v1::test");
+}
+// pdd_spot: rustc's own path attribute is refused as built in.
+//@ ensures \result === "builtin"
+function spotPathRefused() {
+    return buildOnlyRefusal("path = x", "path", true);
+}
+// pdd_spot: an attribute that names two attributes is refused.
+//@ ensures \result === "several"
+function spotTwoAttributesRefused() {
+    return buildOnlyRefusal("a, b", "a", true);
+}
+// pdd_spot: a comma inside brackets names one attribute only, and a framework's macro on an item may be trusted.
+//@ ensures \result === ""
+function spotBracketedCommaKept() {
+    return buildOnlyRefusal("x(a, b)", "x", true);
+}
+// pdd_spot: a derive names each trait it derives by its last segment, generics left out.
+//@ ensures \result.length === 2 && \result[0] === "B" && \result[1] === "C"
+function spotDeriveNames() {
+    return namesOf("derive(a::B, C<T>)", "derive");
+}
+// pdd_spot: a TRUSTED comment that names the attribute takes it on trust.
+//@ ensures \result === true
+function spotNamedTaken() {
+    return takenOnTrust("", ["// TRUSTED: x"], ["x"]);
+}
+// pdd_spot: a TRUSTED comment that doesn't name the attribute takes nothing on trust.
+//@ ensures \result === false
+function spotUnnamedNotTaken() {
+    return takenOnTrust("", ["// TRUSTED: r"], ["path"]);
+}
+// pdd_spot: a refused attribute is never taken on trust, whatever its comment says.
+//@ ensures \result === false
+function spotRefusedNotTaken() {
+    return takenOnTrust("builtin", ["// TRUSTED: path"], ["path"]);
+}
+// pdd_spot: comments that each name some of the attribute's names, none of them all, take nothing on trust.
+//@ ensures \result === false
+function spotSplitNamesNotTaken() {
+    return takenOnTrust("", ["// TRUSTED: B", "// TRUSTED: C"], ["B", "C"]);
+}
+// pdd_spot: each of rustc's own attributes that can drop an item, give a module another file, or change what it links as is built in.
+//@ ensures \result === true
+function spotEveryBuiltin() {
+    return isBuiltinAttribute("cfg") &&
+        isBuiltinAttribute("cfg_attr") &&
+        isBuiltinAttribute("path") &&
+        isBuiltinAttribute("test") &&
+        isBuiltinAttribute("bench") &&
+        isBuiltinAttribute("ignore") &&
+        isBuiltinAttribute("should_panic") &&
+        isBuiltinAttribute("automatically_derived") &&
+        isBuiltinAttribute("macro_export") &&
+        isBuiltinAttribute("proc_macro") &&
+        isBuiltinAttribute("proc_macro_derive") &&
+        isBuiltinAttribute("proc_macro_attribute") &&
+        isBuiltinAttribute("export_name") &&
+        isBuiltinAttribute("link_section") &&
+        isBuiltinAttribute("no_mangle") &&
+        isBuiltinAttribute("used") &&
+        isBuiltinAttribute("link") &&
+        isBuiltinAttribute("link_name") &&
+        isBuiltinAttribute("link_ordinal") &&
+        isBuiltinAttribute("repr") &&
+        isBuiltinAttribute("target_feature") &&
+        isBuiltinAttribute("global_allocator") &&
+        isBuiltinAttribute("panic_handler") &&
+        isBuiltinAttribute("instruction_set") &&
+        isBuiltinAttribute("naked") &&
+        isBuiltinAttribute("unsafe");
+}
+// pdd_spot: each linking attribute's name, standing alone, reads as that linking attribute.
+//@ ensures \result === true
+function spotEveryLinkingName() {
+    return linkingNameAt("no_mangle", 0) === "no_mangle" &&
+        linkingNameAt("export_name", 0) === "export_name" &&
+        linkingNameAt("link_section", 0) === "link_section" &&
+        linkingNameAt("global_allocator", 0) === "global_allocator" &&
+        linkingNameAt("panic_handler", 0) === "panic_handler" &&
+        linkingNameAt("used", 0) === "used";
+}
+// pdd_spot: the character classes' edges: a to z, A to Z and _ start an identifier, 0 to 9 are digits and word characters but start none, and JavaScript's whitespace, U+1680 to U+FEFF included, is space.
+//@ ensures \result === true
+function spotCharacterClasses() {
+    return isIdentStart("a") && isIdentStart("z") && isIdentStart("A") && isIdentStart("Z") && isIdentStart("_") &&
+        !isIdentStart("0") && !isIdentStart("9") && !isIdentStart("$") && !isIdentStart("{") &&
+        isWordChar("0") && isWordChar("9") && isWordChar("z") && !isWordChar("$") && !isWordChar(":") &&
+        isDigit("0") && isDigit("9") && !isDigit("a") && !isDigit("/") &&
+        isSpaceChar(" ") && isSpaceChar("\u1680") && isSpaceChar("\u2000") && isSpaceChar("\u200a") && isSpaceChar("\u2028") &&
+        isSpaceChar("\u3000") && isSpaceChar("\ufeff") && !isSpaceChar("\u200b") && !isSpaceChar("a");
+}
+// pdd_spot: a raw identifier after a bracket is read by its plain name too.
+//@ ensures \result === "x(cfg)"
+function spotRawAfterBracket() {
+    return plainAttribute("x(r#cfg)");
+}
+return { isWordChar, isIdentStart, isSpaceChar, rawPrefixAt, keptAt, plainPrefix, plainAttribute, wordAt, linkingNameAt, firstLinkingName, pathFrom, readsAsPath, appliedFrom, isAppliedAttribute, linkingOf, cfgAttrHeadFrom, trailingEnd, leadingEnd, trimmed, buildOnlyOf, pathReadFrom, isDigit, preludeFrom, attributePath, cfgAttrHeadEnd, trailingEndOf, leadingEndOf, trimText, readBuildOnly, readPath, preludeEnd, attributePathOf, isBuiltinAttribute, depthAfter, hasTopLevelComma, segmentStartFrom, lastSegment, entryNamesFrom, buildOnlyNames, segmentStart, lastSegmentOf, entryNames, namesOf, buildOnlyRefusal, mentions, mentionsAll, takenOnTrust, spotRawIdentifierPlain, spotRawAfterWordKept, spotRawUsedApplied, spotUnsafeUsedApplied, spotCfgAttrUsedConditional, spotMacroVariableUnread, spotUnusedNone, spotBuildOnlyPayload, spotPreludePath, spotPathRefused, spotTwoAttributesRefused, spotBracketedCommaKept, spotDeriveNames, spotNamedTaken, spotUnnamedNotTaken, spotRefusedNotTaken, spotSplitNamesNotTaken, spotEveryBuiltin, spotEveryLinkingName, spotCharacterClasses, spotRawAfterBracket };
+})();
 
 // justify.ts
+const module_backends_verus_justify = (() => {
+const { existsSync, realpathSync } = node_fs;
+const { readFile } = node_fs_promises;
+const { basename, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { attributePathOf, buildOnlyRefusal, firstLinkingName, lastSegmentOf, linkingOf, mentions, namesOf, plainAttribute, readBuildOnly, takenOnTrust } = module_backends_verus_attribute_rules;
+const { closingBracket, lineOf, verusBlocks } = module_backends_verus_rust_text_rules;
+const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { friendlyName } = module_backends_verus_vir;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Whether every assumption a crate's proofs rest on carries its reason where it is written: a `// TRUSTED: <why>` comment
  * in the comments and attributes directly above it, the way Rust's `// SAFETY:` comment sits above an `unsafe` block.
@@ -1368,13 +5468,6 @@ function lineStarts(code) {
         return low + 1;
     };
 }
-/**
- * The last path segment of a trait or type written in source, generics left out and a raw identifier read as its name:
- * `core::cmp::PartialEq<Q>` is `PartialEq`, and `r#Drop` is `Drop`.
- */
-const lastSegment = (path) => path.replace(/<[^]*$/, "").trim().split("::").at(-1).trim().replace(/^r#/, "");
-/** An attribute's masked text with each raw identifier read as rustc reads it, by its plain name: `r#cfg` is `cfg`. */
-const plainAttribute = (inner) => inner.replace(/(?<![A-Za-z0-9_])r#(?=[A-Za-z_])/g, "");
 /** Whether the attribute at `start` of masked `code` is an inner one, `#![…]`, spaces allowed between `#` and `!` as rustc allows them. */
 function isInnerAttribute(code, start) {
     const inner = /#\s*!/y;
@@ -1461,7 +5554,7 @@ function traitImpls(source) {
             continue;
         const line = lines(match.index);
         const external = regions.some(region => region.start <= match.index && match.index < region.end);
-        const written = lastSegment(split[1].replace(/^\s*!/, ""));
+        const written = lastSegmentOf(split[1].replace(/^\s*!/, ""));
         const where = /\bwhere\b/.exec(split[2]);
         found.push({ at: match.index, line, trait: aliases.get(written) ?? written, self: (where === null ? split[2] : split[2].slice(0, where.index)).trim(), outside: !inVerus(source, match.index) || external });
     }
@@ -1479,16 +5572,6 @@ function pastAttributes(code, at) {
     }
 }
 /**
- * rustc's own attributes that can drop the item or a statement (`cfg`, `test`), give a module another file (`path`), or
- * change what the item links as or how it is laid out: one the build alone applied would make what ships differ from
- * what Verus checked in a way no framework's macro needs, so none is taken on trust as a build-only attribute.
- */
-const builtinAttributes = new Set([
-    "cfg", "cfg_attr", "path", "test", "bench", "ignore", "should_panic", "automatically_derived", "macro_export", "proc_macro",
-    "proc_macro_derive", "proc_macro_attribute", "export_name", "link_section", "no_mangle", "used", "link", "link_name", "link_ordinal",
-    "repr", "target_feature", "global_allocator", "panic_handler", "instruction_set", "naked", "unsafe",
-]);
-/**
  * Each `#[cfg_attr(not(verus_keep_ghost), <attribute>)]` of `source` inside `verus!`: an attribute the build applies and
  * Verus never sees, such as a UI framework's `component` macro, which rewrites the item in the shipped build only. One
  * on an item (a function, a type, a module, a static or a const), naming one attribute that isn't rustc's own, may be
@@ -1502,39 +5585,27 @@ function buildOnlyAttributes(source) {
     for (const attribute of attributes(source.code)) {
         if (isInnerAttribute(source.code, attribute.start) || !inVerus(source, attribute.start))
             continue;
-        const listed = /^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,([^]*)\)\s*$/.exec(plainAttribute(attribute.inner));
-        if (!listed)
+        const listed = readBuildOnly(plainAttribute(attribute.inner));
+        if (!listed.listed)
             continue;
-        const payload = listed[1].trim();
-        let depth = 0;
-        let comma = false;
-        for (const char of payload) {
-            if ("([{".includes(char))
-                depth++;
-            else if (")]}".includes(char))
-                depth--;
-            else if (char === "," && depth === 0)
-                comma = true;
-        }
-        // A built-in attribute or derive written by its prelude path, `::core::prelude::v1::test`, is the same one.
-        const path = /^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)/.exec(payload)?.[1]?.replace(/\s+/g, "").replace(/^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::/, "");
+        const payload = listed.payload;
+        const path = attributePathOf(payload);
         const start = pastAttributes(source.code, attribute.end);
         const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*(?:fn|struct|enum|union|trait|type|mod|static|const)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
-        const refused = comma || !payload || path === undefined ? "it names more than one attribute, or none"
-            : !path.includes("::") && builtinAttributes.has(path) ? `#[${path}] is rustc's own attribute, not a framework's macro`
-                : item === null ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
+        const refusal = buildOnlyRefusal(payload, path, item !== null);
+        const refused = refusal === "several" ? "it names more than one attribute, or none"
+            : refusal === "builtin" ? `#[${path}] is rustc's own attribute, not a framework's macro`
+                : refusal === "statement" ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
                     : undefined;
-        const derived = path === "derive" ? /\(([^]*)\)$/.exec(payload)?.[1]?.split(",").map(lastSegment).filter(Boolean) : undefined;
-        const names = derived?.length ? derived : [path === undefined ? "?" : lastSegment(path)];
+        const names = namesOf(payload, path);
         found.push({ start: attribute.start, end: attribute.end, attribute: payload.replace(/\s+/g, " "), names, item: item?.[1] ?? "?", line: lineOf(source.code, item ? start + item[0].length - item[1].length : attribute.end), ...refused === undefined ? {} : { refused } });
     }
     return found;
 }
-const mentions = (text, name) => new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`).test(text);
 /** The build-only attributes of `sources` that aren't refused and whose item carries a TRUSTED comment naming the attribute: the ones the account takes on trust, and the expansions may differ by. */
 function listedBuildOnlyAttributes(sources) {
     return sources.flatMap(source => buildOnlyAttributes(source)
-        .filter(found => found.refused === undefined && trustedBetween(source, blockTop(source, found.line), found.line).some(comment => found.names.every(name => mentions(comment.text, name))))
+        .filter(found => found.refused === undefined && takenOnTrust("", trustedBetween(source, blockTop(source, found.line), found.line).map(comment => comment.text), found.names))
         .map(found => ({ source, ...found })));
 }
 /**
@@ -1565,21 +5636,24 @@ function listedBuildOnlyModules(sources) {
     }
     return names;
 }
-const linkingName = /(?<![A-Za-z0-9_])(no_mangle|export_name|link_section|global_allocator|panic_handler|used)(?![A-Za-z0-9_])/;
 /**
- * What an attribute's masked `inner` text links, read as rustc reads its names: the linking attribute's name, and `how`:
- * `applied` when the attribute is that one itself (`#[no_mangle]`, `#[unsafe(no_mangle)]`), which rustc applies wherever
- * it stands; `conditional` when the name stands elsewhere in it, as in `#[cfg_attr(<cfg>, no_mangle)]`; and `unread` for
- * an attribute whose name this can't read, such as a macro's `#[$attr]`, which may be any attribute, so it counts too.
+ * Whether the attribute at `start` of `source`, with text `inner`, is Verus's trigger for a quantifier, as in
+ * `forall|i: int, j: int| #![trigger es[i], es[j]] …`: an inner attribute inside `verus!`, whose text starts with the word
+ * `trigger`, right after the `|` that ends a quantifier's binders or right after another of the quantifier's triggers, as
+ * Verus chains them (`#![trigger a[i]] #![trigger b[j]]`), comments and spaces between. Verus reads its terms as the
+ * quantifier's own expressions, so it links and installs nothing. The same text anywhere else is no attribute rustc
+ * reads, and stays unread.
  */
-function linkingOf(inner) {
-    const plain = plainAttribute(inner);
-    if (plain.includes("$") || !/^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)/.test(plain))
-        return { name: plain.replace(/\s+/g, " ").trim(), how: "unread" };
-    const name = linkingName.exec(plain)?.[1];
-    if (name === undefined)
-        return undefined;
-    return { name, how: new RegExp(`^\\s*(?:unsafe\\s*\\(\\s*)?${name}(?![A-Za-z0-9_])`).test(plain) ? "applied" : "conditional" };
+function quantifierTrigger(source, start, inner) {
+    if (!isInnerAttribute(source.code, start) || !inVerus(source, start) || !/^\s*trigger(?![A-Za-z0-9_])/.test(plainAttribute(inner)))
+        return false;
+    let before = start - 1;
+    while (before >= 0 && /\s/.test(source.code[before]))
+        before--;
+    if (before >= 0 && source.code[before] === "|")
+        return true;
+    const previous = before >= 0 && source.code[before] === "]" ? attributes(source.code).find(attribute => attribute.end === before + 1) : undefined;
+    return previous !== undefined && quantifierTrigger(source, previous.start, previous.inner);
 }
 /**
  * Each attribute of `source` that links or installs its item by other means than its name (`#[no_mangle]`,
@@ -1587,12 +5661,17 @@ function linkingOf(inner) {
  * code does at link or run time, so it is trust. An attribute counts wherever such a name stands in it as a whole word,
  * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, applied through `cfg_attr`, or written
  * inside its item (`#![no_mangle]` in a function's body) counts too, and so does one whose name can't be read (see
- * linkingOf). `line` is the line of its item.
+ * linkingOf). Verus's trigger for a quantifier (quantifierTrigger) is none. `line` is the line of its item.
  */
 function linkingAttributes(source) {
     return attributes(source.code).flatMap(attribute => {
+        if (quantifierTrigger(source, attribute.start, attribute.inner))
+            return [];
         const found = linkingOf(attribute.inner);
-        return found === undefined ? [] : [{ ...found, line: itemLine(source, lineOf(source.code, attribute.start)) }];
+        if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread")
+            return [];
+        const name = found.how === "unread" ? plainAttribute(attribute.inner).replace(/\s+/g, " ").trim() : found.name;
+        return [{ name, how: found.how, line: itemLine(source, lineOf(source.code, attribute.start)) }];
     });
 }
 /** The inline modules of masked Rust `code`, `mod <name> { … }`, each with where it starts, at its `pub` when it has one, and its braces. */
@@ -1680,8 +5759,8 @@ function linkingPlaces(text) {
     const macros = macroBodies(code);
     return attributes(code).flatMap(attribute => {
         const plain = plainAttribute(attribute.inner);
-        const name = linkingName.exec(plain)?.[1];
-        if (name === undefined)
+        const name = firstLinkingName(plain);
+        if (name === "")
             return [];
         let itemAt;
         let item;
@@ -1771,7 +5850,7 @@ function unmatchedLinking(expanded, sources, roots) {
                 continue;
             const key = `${place.spelled} on ${[...file.modules, ...place.modules, place.item].join("::")}`;
             if (file.guarded || place.guarded)
-                guardedSites.set(key, `${source.path}:${line}`);
+                guardedSites.set(key, `${printedPath(source.path)}:${line}`);
             else
                 listed.set(key, (listed.get(key) ?? 0) + 1);
         }
@@ -1861,13 +5940,19 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
     const byPath = new Map(sources.map(source => [source.path, source]));
     const sites = [];
     const lines = [];
+    /** The indexes in `lines` of the lines that count as missing or stray. */
+    const refused = [];
+    const refuse = (line) => {
+        refused.push(lines.length);
+        lines.push(line);
+    };
     let missing = 0;
     const claimedByAssumptions = new Set();
     const add = (site) => {
         if (!sites.some(other => other.source === site.source && other.line === site.line && other.label === site.label && other.item === site.item))
             sites.push({ ...site, top: blockTop(site.source, site.line) });
     };
-    const where = (source, line) => `${relative(crate, source.path).split(sep).join("/")}:${line}`;
+    const where = (source, line) => `${printedPath(relative(crate, source.path).split(sep).join("/"))}:${line}`;
     for (const item of items) {
         if (item.ignored)
             continue;
@@ -1877,7 +5962,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         if (item.id === "drop") {
             if (!resolved?.drops.has(item.path)) {
                 missing++;
-                lines.push(`MISSING    drop ${friendlyName(item.path)}  (rustc finds a Drop impl for it that Verus ignores, and which impl the build compiles for it is unknown, so it can't be placed)`);
+                refuse(`MISSING    drop ${friendlyName(item.path)}  (rustc finds a Drop impl for it that Verus ignores, and which impl the build compiles for it is unknown, so it can't be placed)`);
             }
             continue;
         }
@@ -1888,12 +5973,12 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
             if (source !== undefined)
                 for (const comment of trustedBetween(source, blockTop(source, item.line), item.line))
                     claimedByAssumptions.add(comment);
-            lines.push(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${item.file}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
+            refuse(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${printedPath(item.file)}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
             continue;
         }
         if (source === undefined) {
             missing++;
-            lines.push(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
+            refuse(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
             continue;
         }
         add({ label: `${item.id} ${friendlyName(item.path)}`, source, line: item.line, item: item.path });
@@ -1902,7 +5987,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         for (const attribute of attributes(source.code)) {
             if (/(?<![A-Za-z0-9_])automatically_derived(?![A-Za-z0-9_])/.test(plainAttribute(attribute.inner))) {
                 missing++;
-                lines.push(`HAND-WRITTEN #[automatically_derived]  ${where(source, lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
+                refuse(`HAND-WRITTEN #[automatically_derived]  ${where(source, lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
             }
             if (!/\bexternal_trait_specification\b/.test(attribute.inner))
                 continue;
@@ -1918,7 +6003,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         for (const found of buildOnlyAttributes(source)) {
             if (found.refused !== undefined) {
                 missing++;
-                lines.push(`REFUSED    #[cfg_attr(not(verus_keep_ghost), ${found.attribute})]  ${where(source, found.line)}  (${found.refused}: only a framework's macro on an item is taken on trust)`);
+                refuse(`REFUSED    #[cfg_attr(not(verus_keep_ghost), ${found.attribute})]  ${where(source, found.line)}  (${found.refused}: only a framework's macro on an item is taken on trust)`);
             }
             else
                 add({ label: `the build applies #[${found.attribute}] to ${found.item}, which Verus doesn't see`, source, line: found.line, item: `build-only ${found.attribute} on ${found.item} ${found.line}`, names: found.names });
@@ -1928,16 +6013,16 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
         add({ label: site.label, source: site.source, line: site.line, item: site.item, tags: site.tags });
     for (const line of resolved?.missing ?? []) {
         missing++;
-        lines.push(line);
+        refuse(line);
     }
     for (const script of buildScripts) {
         const source = byPath.get(script);
         if (source === undefined) {
             missing++;
-            lines.push(`MISSING    build script ${relative(crate, script).split(sep).join("/")}  (it can't be read, so its TRUSTED comment can't be checked)`);
+            refuse(`MISSING    build script ${printedPath(relative(crate, script).split(sep).join("/"))}  (it can't be read, so its TRUSTED comment can't be checked)`);
         }
         else
-            add({ label: `build script ${relative(crate, script).split(sep).join("/")}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
+            add({ label: `build script ${printedPath(relative(crate, script).split(sep).join("/"))}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
     }
     let elsewhere = 0;
     const mine = (site) => site.always === true || files === undefined || files.has(site.source.path) || [...files].some(file => file.endsWith(sep) && site.source.path.startsWith(file));
@@ -1978,7 +6063,7 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
                     : site.names !== undefined && all.length ? `the TRUSTED comment above it doesn't name ${site.names.join(" and ")}, what it takes on trust`
                         : all.length ? "the TRUSTED comment above it is another trusted item's, and each needs its own"
                             : "no \"// TRUSTED: <why>\" in the comments directly above it";
-            lines.push(`MISSING    ${site.label}  ${where(site.source, site.line)}  (${why})`);
+            refuse(`MISSING    ${site.label}  ${where(site.source, site.line)}  (${why})`);
         }
     }
     let stray = 0;
@@ -1993,13 +6078,820 @@ function justify(items, sources, crate, root, files, buildScripts = [], resolved
                 continue;
             }
             stray++;
-            lines.push(`STRAY      ${where(source, comment.line)}  "${comment.text.trim()}" sits on nothing the verifier takes on trust`);
+            refuse(`STRAY      ${where(source, comment.line)}  "${comment.text.trim()}" sits on nothing the verifier takes on trust`);
         }
     }
-    return { lines, missing, stray, elsewhere };
+    return { lines, missing, stray, elsewhere, refused };
 }
+return { readSource, blockTop, itemLine, traitImpls, pastAttributes, buildOnlyAttributes, listedBuildOnlyAttributes, buildOnlyModules, listedBuildOnlyModules, linkingAttributes, unmatchedLinking, realPathAsStored, resolveFile, justify };
+})();
+
+// expand-rules.ts
+const module_backends_verus_expand_rules = (() => {
+/**
+ * The rules the Verus trust account compares a crate's two expansions by, and reads masked Rust by: which of the
+ * verifier's items the build compiles too, which of the build's items the verifier lacks, which `use` glob-imports or
+ * renames a module only the build compiles, the paths a `use` tree names, and where each item of masked code starts.
+ * They are apart from the I/O around them so that they are proved with LemmaScript. The proofs read strings as Unicode
+ * characters and Node reads them as UTF-16 code units. The rules compare a string only with ASCII text, at ASCII
+ * characters, or with JavaScript's whitespace, all of which is one code unit, and they compare keys only whole. So on a
+ * well-formed string the two readings give the same booleans, counts and returned text. An index counts characters in
+ * the proofs and code units in Node, so after an astral character it differs: `itemHeads("\u{1F600};fn f")` is
+ * `[2]` in Lean and `[3]` in Node, at the same `fn`. The tests check lone surrogates in Node.
+ */
+// The character classes are attribute-rules.ts's, written again here: lsc reads an imported function as an opaque
+// one, whose answers no proof here could compute. The domain test checks that each copy answers as attribute-rules.ts's
+// does on every UTF-16 code unit.
+/** Whether `c` is an ASCII letter, digit or `_`, a character of an identifier's ASCII spelling. */
+//@ pure
+function isNameChar(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isNameChar(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_";
+}
+/** Whether `c` is an ASCII letter or `_`, a character an identifier's ASCII spelling may start with. */
+//@ pure
+function isNameStart(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isNameStart(c)
+    return (c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || c === "_";
+}
+/** Whether `c` is a character JavaScript's `\s` matches. */
+//@ pure
+function isSpaceUnit(c) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isSpaceUnit(c)
+    return c === " " || c === "\t" || c === "\n" || c === "\v" || c === "\f" || c === "\r" || c === "\u00a0" || c === "\u1680" ||
+        (c >= "\u2000" && c <= "\u200a") || c === "\u2028" || c === "\u2029" || c === "\u202f" || c === "\u205f" || c === "\u3000" || c === "\ufeff";
+}
+/** How many of the first `n` of `keys` are `key`. */
+//@ pure
+function countIn(keys, key, n) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === countIn(keys, key, n)
+    //@ type n nat
+    //@ requires n <= keys.length
+    //@ decreases n
+    if (n === 0)
+        return 0;
+    return countIn(keys, key, n - 1) + (keys[n - 1] === key ? 1 : 0);
+}
+/**
+ * Which of the verifier's items (`verifier`, their keys in order) the build compiles too: each is matched by one of the
+ * build's items with its key (`plain`) while one is left, in order.
+ */
+function matchedInOrder(plain, verifier) {
+    //@ type k nat
+    //@ type i nat
+    // A verifier item counts as the build's only while the build has more of its key than the verifier's items before it
+    //@ ensures \result.length === verifier.length
+    //@ ensures forall(i: nat, i < verifier.length ==> (\result[i] <==> countIn(verifier, verifier[i], i) < countIn(plain, verifier[i], plain.length)))
+    const left = new Map();
+    let k = 0;
+    while (k < plain.length) {
+        //@ invariant k <= plain.length
+        //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === countIn(plain, key, k))
+        //@ decreases plain.length - k
+        const key = plain[k];
+        left.set(key, (left.get(key) ?? 0) + 1);
+        k = k + 1;
+    }
+    const matched = [];
+    let i = 0;
+    while (i < verifier.length) {
+        //@ invariant i <= verifier.length
+        //@ invariant matched.length === i
+        //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, i)))
+        //@ invariant forall(j: nat, j < i ==> (matched[j] <==> countIn(verifier, verifier[j], j) < countIn(plain, verifier[j], plain.length)))
+        //@ decreases verifier.length - i
+        const key = verifier[i];
+        const count = left.get(key) ?? 0;
+        if (count > 0) {
+            left.set(key, count - 1);
+            matched.push(true);
+        }
+        else
+            matched.push(false);
+        i = i + 1;
+    }
+    return matched;
+}
+/**
+ * How many times each of the build's items (`plain`, their keys in order) is compiled out under the verifier: at the
+ * first item of each key, how many more items of that key the build has than the verifier (`verifier`), and at every
+ * other item none.
+ */
+function compiledOutCounts(plain, verifier) {
+    //@ type k nat
+    //@ type i nat
+    // Each key the build compiles is reported compiled out as many times as the build has more items of it than the verifier
+    //@ ensures \result.length === plain.length
+    //@ ensures forall(i: nat, i < plain.length ==> \result[i] === (countIn(plain, plain[i], i) === 0 ? Math.max(0, countIn(plain, plain[i], plain.length) - countIn(verifier, plain[i], verifier.length)) : 0))
+    const left = new Map();
+    let k = 0;
+    while (k < plain.length) {
+        //@ invariant k <= plain.length
+        //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === countIn(plain, key, k))
+        //@ decreases plain.length - k
+        const key = plain[k];
+        left.set(key, (left.get(key) ?? 0) + 1);
+        k = k + 1;
+    }
+    let i = 0;
+    while (i < verifier.length) {
+        //@ invariant i <= verifier.length
+        //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, i)))
+        //@ decreases verifier.length - i
+        const key = verifier[i];
+        const count = left.get(key) ?? 0;
+        if (count > 0)
+            left.set(key, count - 1);
+        i = i + 1;
+    }
+    const counts = [];
+    const reported = new Set();
+    k = 0;
+    while (k < plain.length) {
+        //@ invariant k <= plain.length
+        //@ invariant counts.length === k
+        //@ invariant forall(key: string, reported.has(key) <==> countIn(plain, key, k) > 0)
+        //@ invariant forall(key: string, (left.has(key) ? left.get(key) : 0) === Math.max(0, countIn(plain, key, plain.length) - countIn(verifier, key, verifier.length)))
+        //@ invariant forall(j: nat, j < k ==> counts[j] === (countIn(plain, plain[j], j) === 0 ? Math.max(0, countIn(plain, plain[j], plain.length) - countIn(verifier, plain[j], verifier.length)) : 0))
+        //@ decreases plain.length - k
+        const key = plain[k];
+        if (reported.has(key))
+            counts.push(0);
+        else {
+            reported.add(key);
+            counts.push(left.get(key) ?? 0);
+        }
+        k = k + 1;
+    }
+    return counts;
+}
+/** Where the run of identifier characters (`A`–`Z`, `a`–`z`, `0`–`9`, `_`) that starts at `i` of `text` ends. */
+//@ pure
+function wordRunEnd(text, i) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === wordRunEnd(text, i)
+    //@ type i nat
+    //@ decreases text.length - i
+    if (i >= text.length || !isNameChar(text.slice(i, i + 1)))
+        return i;
+    return wordRunEnd(text, i + 1);
+}
+/** Where the run of identifier characters that starts at `i` of `text` ends, as wordRunEnd reads it, in a loop. */
+function wordRunEndOf(text, i) {
+    //@ type \result nat
+    //@ type i nat
+    //@ type at nat
+    //@ type answer nat
+    // Note: the reading that runs.
+    //@ ensures \result === wordRunEnd(text, i)
+    let at = i;
+    let done = false;
+    let answer = i;
+    while (at < text.length && !done) {
+        //@ invariant !done ==> wordRunEnd(text, at) === wordRunEnd(text, i)
+        //@ invariant done ==> answer === wordRunEnd(text, i)
+        //@ decreases text.length - at
+        if (isNameChar(text.slice(at, at + 1)))
+            at = at + 1;
+        else {
+            answer = at;
+            done = true;
+            at = text.length;
+        }
+    }
+    if (!done)
+        answer = at;
+    return answer;
+}
+/**
+ * Whether the module `name` is glob-imported (`name::*`) or renamed (`name as x`, where `x` isn't a path) at `j` of
+ * `use`, a `use` item's text, as `(?<![A-Za-z0-9_])name::\*|(?<![A-Za-z0-9_])name as (?![A-Za-z0-9_]*::)` finds it.
+ */
+//@ pure
+function globOrRenameAt(use, j, name) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === globOrRenameAt(use, j, name)
+    //@ type j nat
+    const nameEnd = j + name.length;
+    const after = wordRunEnd(use, nameEnd + 4);
+    const named = use.slice(j, nameEnd) === name && !(j > 0 && isNameChar(use.slice(j - 1, j)));
+    return named && (use.slice(nameEnd, nameEnd + 3) === "::*" || (use.slice(nameEnd, nameEnd + 4) === " as " && use.slice(after, after + 2) !== "::"));
+}
+/** Whether `use`, a `use` item's text, glob-imports or renames `name` anywhere, as globOrRenameAt reads it. */
+function globsOrRenames(use, name) {
+    //@ type j nat
+    // A use globs or renames a name exactly when, after no word character, the name is followed by ::* or by ' as ' and no path
+    //@ ensures \result <==> exists(j: nat, j < use.length && globOrRenameAt(use, j, name))
+    let found = false;
+    let j = 0;
+    while (j < use.length && !found) {
+        //@ invariant j <= use.length
+        //@ invariant found <==> exists(k: nat, k < j && globOrRenameAt(use, k, name))
+        //@ decreases use.length - j
+        const nameEnd = j + name.length;
+        if (use.slice(j, nameEnd) === name && !(j > 0 && isNameChar(use.slice(j - 1, j)))) {
+            if (use.slice(nameEnd, nameEnd + 3) === "::*")
+                found = true;
+            else if (use.slice(nameEnd, nameEnd + 4) === " as ") {
+                // The identifier after `as` is read only where the name and ` as ` stand, so each is read once.
+                const after = wordRunEndOf(use, nameEnd + 4);
+                if (use.slice(after, after + 2) !== "::")
+                    found = true;
+            }
+        }
+        j = j + 1;
+    }
+    return found;
+}
+/** `text` without one `::` at its end. */
+//@ pure
+function withoutTrailingColons(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === withoutTrailingColons(text)
+    if (text.length >= 2 && text.slice(text.length - 2, text.length) === "::")
+        return text.slice(0, text.length - 2);
+    return text;
+}
+/**
+ * How many paths the use tree `tree` names from `i` on, `depth` braces deep, with `segment` the name read so far: one
+ * for each name that ends at a `,`, at a `}` or at the tree's end, where a `}` with no brace open ends the tree.
+ */
+//@ pure
+function leavesFrom(tree, i, depth, segment) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === leavesFrom(tree, i, depth, segment)
+    //@ type i nat
+    //@ type depth nat
+    //@ type \result nat
+    //@ decreases tree.length - i
+    const named = segment === "" ? 0 : 1;
+    if (i >= tree.length)
+        return named;
+    const c = tree.slice(i, i + 1);
+    if (c === "{")
+        return leavesFrom(tree, i + 1, depth + 1, "");
+    if (c === ",")
+        return named + leavesFrom(tree, i + 1, depth, "");
+    if (c === "}")
+        return depth === 0 ? named : named + leavesFrom(tree, i + 1, depth - 1, "");
+    return leavesFrom(tree, i + 1, depth, segment + c);
+}
+/**
+ * The paths the use tree `tree` names from `i` on, as useTreePaths reads it: `prefixes` holds the path each open brace
+ * starts its names with, the last one innermost, and `segment` the name read so far.
+ */
+//@ pure
+function pathsFrom(tree, i, prefixes, segment) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === pathsFrom(tree, i, prefixes, segment)
+    //@ type i nat
+    //@ requires prefixes.length >= 1
+    //@ decreases tree.length - i
+    const top = prefixes[prefixes.length - 1];
+    if (i >= tree.length)
+        return segment === "" ? [] : [top + segment];
+    const c = tree.slice(i, i + 1);
+    if (c === "{") {
+        const base = withoutTrailingColons(top + segment);
+        return pathsFrom(tree, i + 1, prefixes.concat([base === "" ? "" : base + "::"]), "");
+    }
+    if (c === "," || c === "}") {
+        const named = segment === "" ? [] : [segment === "self" ? withoutTrailingColons(top) : top + segment];
+        if (c === ",")
+            return named.concat(pathsFrom(tree, i + 1, prefixes, ""));
+        if (prefixes.length === 1)
+            return named;
+        return named.concat(pathsFrom(tree, i + 1, prefixes.slice(0, prefixes.length - 1), ""));
+    }
+    return pathsFrom(tree, i + 1, prefixes, segment + c);
+}
+/** Whether `text` holds a brace or a comma, so that it is more than one path. */
+//@ pure
+function holdsBraceOrComma(text) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === holdsBraceOrComma(text)
+    return text.indexOf("{") >= 0 || text.indexOf("}") >= 0 || text.indexOf(",") >= 0;
+}
+/**
+ * The paths a use tree, its spaces removed, names: `a::{b,c::d}` is `a::b` and `a::c::d`, and `a::{self,b}` is `a` and
+ * `a::b`. A `}` with no brace open ends the tree.
+ */
+function useTreePaths(tree) {
+    //@ type i nat
+    // A use tree yields one path for each name it ends at a comma, a closing brace or its end
+    //@ ensures \result.length === leavesFrom(tree, 0, 0, "")
+    // Note: each path is one path, never a tree.
+    //@ ensures forall(p: nat, p < \result.length ==> !holdsBraceOrComma(\result[p]))
+    // Note: the reading that runs.
+    //@ ensures \result === pathsFrom(tree, 0, [""], "")
+    const paths = [];
+    const prefixes = [""];
+    let segment = "";
+    let stopped = false;
+    let i = 0;
+    while (i < tree.length && !stopped) {
+        //@ invariant prefixes.length >= 1
+        //@ invariant !stopped ==> paths.concat(pathsFrom(tree, i, prefixes, segment)) === pathsFrom(tree, 0, [""], "")
+        //@ invariant stopped ==> paths === pathsFrom(tree, 0, [""], "")
+        //@ decreases tree.length - i
+        const c = tree.slice(i, i + 1);
+        const top = prefixes[prefixes.length - 1];
+        if (c === "{") {
+            const base = withoutTrailingColons(top + segment);
+            prefixes.push(base === "" ? "" : base + "::");
+            segment = "";
+        }
+        else if (c === "," || c === "}") {
+            if (segment !== "")
+                paths.push(segment === "self" ? withoutTrailingColons(top) : top + segment);
+            segment = "";
+            if (c === "}") {
+                if (prefixes.length === 1)
+                    stopped = true;
+                else
+                    prefixes.pop();
+            }
+        }
+        else
+            segment = segment + c;
+        i = i + 1;
+    }
+    if (!stopped && segment !== "")
+        paths.push(prefixes[prefixes.length - 1] + segment);
+    return paths;
+}
+/** The last character of `code` before `at` that isn't a space, or "" when there is none. */
+//@ pure
+function lastNonSpaceBefore(code, at) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === lastNonSpaceBefore(code, at)
+    //@ type at nat
+    //@ decreases at
+    if (at === 0)
+        return "";
+    const c = code.slice(at - 1, at);
+    if (isSpaceUnit(c))
+        return lastNonSpaceBefore(code, at - 1);
+    return c;
+}
+/** Whether `at` of masked Rust `code` is an item's place: the code's start, or after a `;`, a brace or an attribute's `]`. */
+//@ pure
+function itemPlace(code, at) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === itemPlace(code, at)
+    //@ type at nat
+    const last = lastNonSpaceBefore(code, at);
+    return last === "" || last === ";" || last === "{" || last === "}" || last === "]";
+}
+/** Whether `at` of `code` is an item's place, as itemPlace reads it, looking back over the spaces before it in a loop. */
+function itemPlaceOf(code, at) {
+    //@ type at nat
+    //@ type back nat
+    // Note: the reading that runs.
+    //@ ensures \result === itemPlace(code, at)
+    let back = at;
+    let last = "";
+    while (back > 0) {
+        //@ invariant last === "" ==> lastNonSpaceBefore(code, back) === lastNonSpaceBefore(code, at)
+        //@ invariant last !== "" ==> last === lastNonSpaceBefore(code, at)
+        //@ invariant last !== "" ==> back === 0
+        //@ decreases back
+        const c = code.slice(back - 1, back);
+        if (isSpaceUnit(c))
+            back = back - 1;
+        else {
+            last = c;
+            back = 0;
+        }
+    }
+    return last === "" || last === ";" || last === "{" || last === "}" || last === "]";
+}
+/** Whether `word` is the keyword of an item: `fn`, `struct`, `enum`, `union`, `trait`, `impl`, `mod`, `static`, `type` or `const`. */
+//@ pure
+function isItemKeyword(word) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isItemKeyword(word)
+    return word === "fn" || word === "struct" || word === "enum" || word === "union" || word === "trait" || word === "impl" ||
+        word === "mod" || word === "static" || word === "type" || word === "const";
+}
+/** Whether `word` may qualify an item before its keyword: `const`, `async`, `unsafe`, `default`, `extern` or `auto`. */
+//@ pure
+function isItemQualifier(word) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === isItemQualifier(word)
+    return word === "const" || word === "async" || word === "unsafe" || word === "default" || word === "extern" || word === "auto";
+}
+/** Where the spaces at `at` of `code` end: the first index from `at` that isn't a space, or the code's end. */
+//@ pure
+function spacesFrom(code, at) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === spacesFrom(code, at)
+    //@ type at nat
+    //@ decreases code.length - at
+    if (at < code.length && isSpaceUnit(code.slice(at, at + 1)))
+        return spacesFrom(code, at + 1);
+    return at;
+}
+/** Where the spaces at `at` of `code` end, as spacesFrom reads it, in a loop. */
+function spacesEnd(code, at) {
+    //@ type \result nat
+    //@ type at nat
+    //@ type stop nat
+    //@ type answer nat
+    // Note: the reading that runs.
+    //@ ensures \result === spacesFrom(code, at)
+    let stop = at;
+    let done = false;
+    let answer = at;
+    while (stop < code.length && !done) {
+        //@ invariant !done ==> spacesFrom(code, stop) === spacesFrom(code, at)
+        //@ invariant done ==> answer === spacesFrom(code, at)
+        //@ decreases code.length - stop
+        if (isSpaceUnit(code.slice(stop, stop + 1)))
+            stop = stop + 1;
+        else {
+            answer = stop;
+            done = true;
+            stop = code.length;
+        }
+    }
+    if (!done)
+        answer = stop;
+    return answer;
+}
+/** Where the first `)` of `code` from `at` is, or the code's end when there is none. */
+//@ pure
+function closeParenAt(code, at) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === closeParenAt(code, at)
+    //@ type at nat
+    //@ decreases code.length - at
+    if (at >= code.length)
+        return code.length;
+    if (code.slice(at, at + 1) === ")")
+        return at;
+    return closeParenAt(code, at + 1);
+}
+/** Where the first `)` of `code` from `at` is, or the code's end when there is none, as closeParenAt reads it, in a loop. */
+function closeParenFrom(code, at) {
+    //@ type \result nat
+    //@ type at nat
+    //@ type stop nat
+    // Note: the reading that runs.
+    //@ ensures \result === closeParenAt(code, at)
+    let stop = at;
+    while (stop < code.length && code.slice(stop, stop + 1) !== ")") {
+        //@ invariant at <= stop
+        //@ invariant closeParenAt(code, stop) === closeParenAt(code, at)
+        //@ decreases code.length - stop
+        stop = stop + 1;
+    }
+    return stop < code.length ? stop : code.length;
+}
+/**
+ * Where the qualifiers of an item's head that continue at `read` of `code` end: past each qualifier and the spaces after
+ * it, but a `const` that no qualifier or item keyword follows is the item's keyword.
+ */
+//@ pure
+function qualifiedFrom(code, read) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === qualifiedFrom(code, read)
+    //@ type read nat
+    //@ decreases code.length - read
+    const current = code.slice(read, wordRunEnd(code, read));
+    if (read >= code.length)
+        return read;
+    if (!isItemQualifier(current))
+        return read;
+    const after = spacesFrom(code, wordRunEnd(code, read));
+    if (after <= read)
+        return read;
+    const following = code.slice(after, wordRunEnd(code, after));
+    if (current === "const" && !isItemQualifier(following) && !isItemKeyword(following))
+        return read;
+    return qualifiedFrom(code, after);
+}
+/** Where the qualifiers of an item's head that continue at `read` end, as qualifiedFrom reads it, in a loop. */
+function qualifiedEnd(code, read) {
+    //@ type \result nat
+    //@ type read nat
+    //@ type at nat
+    //@ type answer nat
+    // Note: the reading that runs.
+    //@ ensures \result === qualifiedFrom(code, read)
+    let at = read;
+    let done = false;
+    let answer = read;
+    while (at < code.length && !done) {
+        //@ invariant !done ==> qualifiedFrom(code, at) === qualifiedFrom(code, read)
+        //@ invariant done ==> answer === qualifiedFrom(code, read)
+        //@ decreases code.length - at
+        const current = code.slice(at, wordRunEndOf(code, at));
+        const after = spacesEnd(code, wordRunEndOf(code, at));
+        const following = code.slice(after, wordRunEndOf(code, after));
+        if (!isItemQualifier(current) || after <= at || (current === "const" && !isItemQualifier(following) && !isItemKeyword(following))) {
+            answer = at;
+            done = true;
+            at = code.length;
+        }
+        else
+            at = after;
+    }
+    if (!done)
+        answer = at;
+    return answer;
+}
+/** Where the read of an item's head that starts at `start` of `code` stops: past `pub` or `pub(…)`, and the qualifiers. */
+//@ pure
+function headRead(code, start) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === headRead(code, start)
+    //@ type start nat
+    if (code.slice(start, wordRunEnd(code, start)) !== "pub")
+        return qualifiedFrom(code, start);
+    const read = spacesFrom(code, start + 3);
+    if (code.slice(read, read + 1) !== "(")
+        return qualifiedFrom(code, read);
+    const close = closeParenAt(code, read);
+    return qualifiedFrom(code, close >= code.length ? code.length : spacesFrom(code, close + 1));
+}
+/** Where the read of an item's head that starts at `start` stops, as headRead reads it, with loops. */
+function headReadOf(code, start) {
+    //@ type \result nat
+    //@ type start nat
+    // Note: the reading that runs.
+    //@ ensures \result === headRead(code, start)
+    if (code.slice(start, wordRunEndOf(code, start)) !== "pub")
+        return qualifiedEnd(code, start);
+    const read = spacesEnd(code, start + 3);
+    if (code.slice(read, read + 1) !== "(")
+        return qualifiedEnd(code, read);
+    const close = closeParenFrom(code, read);
+    return qualifiedEnd(code, close >= code.length ? code.length : spacesEnd(code, close + 1));
+}
+/** Where a macro's path that continues at `after` of `code` ends: past each `::` and the identifier after it. */
+//@ pure
+function macroPathEnd(code, after) {
+    //@ type \result nat
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === macroPathEnd(code, after)
+    //@ type after nat
+    //@ decreases code.length - after
+    if (after >= code.length)
+        return after;
+    if (code.slice(after, after + 2) !== "::" || !isNameStart(code.slice(after + 2, after + 3)))
+        return after;
+    const next = wordRunEnd(code, after + 2);
+    if (next <= after)
+        return after;
+    return macroPathEnd(code, next);
+}
+/** Where a macro's path that continues at `after` ends, as macroPathEnd reads it, in a loop. */
+function macroPathEndOf(code, after) {
+    //@ type \result nat
+    //@ type after nat
+    //@ type at nat
+    //@ type answer nat
+    // Note: the reading that runs.
+    //@ ensures \result === macroPathEnd(code, after)
+    let at = after;
+    let done = false;
+    let answer = after;
+    while (at < code.length && !done) {
+        //@ invariant !done ==> macroPathEnd(code, at) === macroPathEnd(code, after)
+        //@ invariant done ==> answer === macroPathEnd(code, after)
+        //@ decreases code.length - at
+        const pathed = code.slice(at, at + 2) === "::" && isNameStart(code.slice(at + 2, at + 3));
+        const next = wordRunEndOf(code, at + 2);
+        if (!pathed || next <= at) {
+            answer = at;
+            done = true;
+            at = code.length;
+        }
+        else
+            at = next;
+    }
+    if (!done)
+        answer = at;
+    return answer;
+}
+/**
+ * Whether an item's head starts at `start` of masked Rust `code`: once past its visibility and qualifiers, an item's
+ * keyword, or, when there are none, a macro call's path and `!` (but `verus!`'s).
+ */
+//@ pure
+function headAt(code, start) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === headAt(code, start)
+    //@ type start nat
+    const token = code.slice(start, wordRunEnd(code, start));
+    const read = headRead(code, start);
+    const current = code.slice(read, wordRunEnd(code, read));
+    if (isItemKeyword(current))
+        return true;
+    if (current !== token || current === "" || current === "verus")
+        return false;
+    const bang = spacesFrom(code, macroPathEnd(code, read + current.length));
+    return code.slice(bang, bang + 1) === "!";
+}
+/** Whether an item's head starts at `start`, as headAt reads it, with loops, given where its read stops (`read`). */
+function headAtOf(code, start, read) {
+    //@ type start nat
+    //@ type read nat
+    //@ requires read === headRead(code, start)
+    // Note: the reading that runs.
+    //@ ensures \result === headAt(code, start)
+    const token = code.slice(start, wordRunEndOf(code, start));
+    const current = code.slice(read, wordRunEndOf(code, read));
+    if (isItemKeyword(current))
+        return true;
+    if (current !== token || current === "" || current === "verus")
+        return false;
+    const bang = spacesEnd(code, macroPathEndOf(code, read + current.length));
+    return code.slice(bang, bang + 1) === "!";
+}
+/** The later of two offsets. */
+//@ pure
+function later(a, b) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === later(a, b)
+    //@ type a nat
+    //@ type b nat
+    //@ type \result nat
+    return a > b ? a : b;
+}
+/** The heads of masked Rust `code` from `at` on, as itemHeads reads them: see itemHeads. */
+//@ pure
+function headsFrom(code, at) {
+    // Note: a call is the rule itself, which the proofs that call it rely on.
+    //@ ensures \result === headsFrom(code, at)
+    //@ type at nat
+    //@ decreases code.length - at
+    if (at >= code.length)
+        return [];
+    const c = code.slice(at, at + 1);
+    if (isSpaceUnit(c) || !isNameStart(c))
+        return headsFrom(code, at + 1);
+    const tokenEnd = wordRunEnd(code, at);
+    if (tokenEnd <= at)
+        return headsFrom(code, at + 1);
+    if (!itemPlace(code, at))
+        return headsFrom(code, tokenEnd);
+    const next = later(wordRunEnd(code, headRead(code, at)), wordRunEnd(code, at));
+    if (next <= at)
+        return headsFrom(code, at + 1);
+    if (headAt(code, at))
+        return [at].concat(headsFrom(code, next));
+    return headsFrom(code, next);
+}
+/**
+ * Where each item of masked Rust `code` starts that sits at an item's place (the start, or after a `;`, a brace or an
+ * attribute's `]`): a `fn`, `struct`, `enum`, `union`, `trait`, `impl`, `mod`, `static`, `type` or `const`, after its
+ * visibility and qualifiers, and a macro call (but `verus!`'s), read in one pass token by token, so the time it takes
+ * grows with the code's length alone. Literals and comments are spaces in masked code, so `extern "C"` reads as
+ * `extern`.
+ */
+function itemHeads(code) {
+    //@ type at nat
+    // Every head it reports starts an identifier at an item's place, each after the one before it
+    //@ ensures forall(p: nat, p < \result.length ==> \result[p] < code.length && isNameStart(code.slice(\result[p], \result[p] + 1)) && itemPlace(code, \result[p]))
+    //@ ensures forall(p: nat, p + 1 < \result.length ==> \result[p] < \result[p + 1])
+    // Note: the reading that runs.
+    //@ ensures \result === headsFrom(code, 0)
+    const heads = [];
+    let at = 0;
+    while (at < code.length) {
+        //@ invariant heads.concat(headsFrom(code, at)) === headsFrom(code, 0)
+        //@ decreases code.length - at
+        const c = code.slice(at, at + 1);
+        if (isSpaceUnit(c) || !isNameStart(c))
+            at = at + 1;
+        else {
+            const tokenEnd = wordRunEndOf(code, at);
+            if (tokenEnd <= at)
+                at = at + 1;
+            else if (!itemPlaceOf(code, at))
+                at = tokenEnd;
+            else {
+                const read = headReadOf(code, at);
+                const next = later(wordRunEndOf(code, read), tokenEnd);
+                if (next <= at)
+                    at = at + 1;
+                else {
+                    if (headAtOf(code, at, read))
+                        heads.push(at);
+                    at = next;
+                }
+            }
+        }
+    }
+    return heads;
+}
+// pdd_spot: the verifier's second item of a key the build has once isn't the build's, nor is a key the build lacks.
+//@ ensures \result.length === 5
+//@ ensures \result[0]
+//@ ensures !\result[1]
+//@ ensures \result[2]
+//@ ensures !\result[3]
+//@ ensures \result[4]
+function spotMatchedInOrder() {
+    return matchedInOrder(["a", "b", "d"], ["a", "a", "b", "c", "d"]);
+}
+// pdd_spot: a key the build has twice and the verifier once is compiled out once, at its first item, and keys only the build has as often as it has them.
+//@ ensures \result.length === 5
+//@ ensures \result[0] === 1
+//@ ensures \result[1] === 0
+//@ ensures \result[2] === 2
+//@ ensures \result[3] === 0
+//@ ensures \result[4] === 1
+function spotCompiledOutCounts() {
+    return compiledOutCounts(["a", "a", "b", "b", "c"], ["a"]);
+}
+// pdd_spot: a key the verifier has more of than the build is compiled out no times.
+//@ ensures \result.length === 2
+//@ ensures \result[0] === 0
+//@ ensures \result[1] === 1
+function spotVerifierSurplusZero() {
+    return compiledOutCounts(["a", "b"], ["a", "a"]);
+}
+// pdd_spot: a use that glob-imports a build-only module is refused.
+//@ ensures \result === true
+function spotGlobImported() {
+    return globsOrRenames("use crate::routes::*;", "routes");
+}
+// pdd_spot: a use that renames a build-only module is refused.
+//@ ensures \result === true
+function spotRenamed() {
+    return globsOrRenames("use crate::routes as r;", "routes");
+}
+// pdd_spot: a module whose name only ends with the build-only module's is no glob of it.
+//@ ensures \result === false
+function spotLongerNameKept() {
+    return globsOrRenames("use crate::myroutes::*;", "routes");
+}
+// pdd_spot: `as` followed by a path isn't a rename the account reads.
+//@ ensures \result === false
+function spotRenamedPathKept() {
+    return globsOrRenames("use crate::routes as r::x;", "routes");
+}
+// pdd_spot: a nested use tree names each path in full, `self` as the path it is in.
+//@ ensures \result.length === 3
+//@ ensures \result[0] === "a::b"
+//@ ensures \result[1] === "a::c::d"
+//@ ensures \result[2] === "a::c"
+function spotUseTreePaths() {
+    return useTreePaths("a::{b,c::{d,self}}");
+}
+// pdd_spot: a `}` with no brace open ends the use tree.
+//@ ensures \result.length === 1
+//@ ensures \result[0] === "a"
+function spotUseTreeEnds() {
+    return useTreePaths("a}b");
+}
+// pdd_spot: an item's head is found past its visibility and qualifiers, and verus!'s call is no item.
+//@ ensures \result.length === 2
+//@ ensures \result[0] === 0
+//@ ensures \result[1] === 27
+function spotItemHeads() {
+    return itemHeads("pub(crate) unsafe fn f(){} x!(); verus!{}");
+}
+// pdd_spot: a macro called by a qualified path is an item's head.
+//@ ensures \result.length === 1
+//@ ensures \result[0] === 2
+function spotQualifiedMacroHead() {
+    return itemHeads("; a::b!{}");
+}
+// pdd_spot: a const no qualifier or keyword follows is the item's own keyword.
+//@ ensures \result.length === 1
+//@ ensures \result[0] === 2
+function spotConstItem() {
+    return itemHeads("; const X: u8 = 1;");
+}
+// pdd_spot: a keyword after a word is at no item's place.
+//@ ensures \result.length === 0
+function spotNotAtPlace() {
+    return itemHeads("x fn f");
+}
+return { isNameChar, isNameStart, isSpaceUnit, countIn, matchedInOrder, compiledOutCounts, wordRunEnd, wordRunEndOf, globOrRenameAt, globsOrRenames, withoutTrailingColons, leavesFrom, pathsFrom, holdsBraceOrComma, useTreePaths, lastNonSpaceBefore, itemPlace, itemPlaceOf, isItemKeyword, isItemQualifier, spacesFrom, spacesEnd, closeParenAt, closeParenFrom, qualifiedFrom, qualifiedEnd, headRead, headReadOf, macroPathEnd, macroPathEndOf, headAt, headAtOf, later, headsFrom, itemHeads, spotMatchedInOrder, spotCompiledOutCounts, spotVerifierSurplusZero, spotGlobImported, spotRenamed, spotLongerNameKept, spotRenamedPathKept, spotUseTreePaths, spotUseTreeEnds, spotItemHeads, spotQualifiedMacroHead, spotConstItem, spotNotAtPlace };
+})();
 
 // expand.ts
+const module_backends_verus_expand = (() => {
+const { readFile } = node_fs_promises;
+const { mentions } = module_backends_verus_attribute_rules;
+const { compiledOutCounts, globsOrRenames, itemHeads, matchedInOrder, useTreePaths } = module_backends_verus_expand_rules;
+const { closingBracket } = module_backends_verus_rust_text_rules;
+const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { rustName } = module_backends_verus_vir;
 /**
  * Whether the verifier compiles what the build compiles. The crate is expanded twice with rustc's own
  * `-Zunpretty=expanded`: once as a plain build (`cargo rustc`), and once by Verus itself (`cargo verus verify -- -Zunpretty=expanded`),
@@ -2239,39 +7131,11 @@ function erasedLeftover(key) {
 }
 /** An item's key without the `#[allow(…)]` lint attributes it starts with, which change nothing it compiles to. */
 const withoutLints = (key) => key.replace(/^(?:#\[allow\([^()\]]*\)\] ?)+/, "");
-/** Whether a use tree renames anything with `as`. */
-const renames = (tree) => /(?:^|[^A-Za-z0-9_])as(?:$|[^A-Za-z0-9_])/.test(tree.replace(/::|[{},]/g, " "));
-/** The paths a use tree, spaces removed, names: `a::{b,c::d}` is `a::b` and `a::c::d`; undefined for a glob or a rename. */
-function useTreePaths(tree) {
-    if (tree.includes("*") || renames(tree))
-        return undefined;
-    const paths = [];
-    const read = (prefix, at) => {
-        let segment = "";
-        for (; at < tree.length; at++) {
-            const char = tree[at];
-            if (char === "{") {
-                const base = `${prefix}${segment}`.replace(/::$/, "");
-                at = read(base ? `${base}::` : "", at + 1);
-                segment = "";
-                continue;
-            }
-            if (char === "," || char === "}") {
-                if (segment)
-                    paths.push(segment === "self" ? prefix.replace(/::$/, "") : `${prefix}${segment}`);
-                segment = "";
-                if (char === "}")
-                    return at;
-                continue;
-            }
-            segment += char;
-        }
-        if (segment)
-            paths.push(`${prefix}${segment}`);
-        return at;
-    };
-    read("", 0);
-    return paths;
+/** Whether a use tree renames anything with `as`, which stands in it as a whole word. */
+const renames = (tree) => mentions(tree, "as");
+/** The paths a use tree, spaces removed, names (see useTreePaths); undefined for a glob or a rename. */
+function readUseTree(tree) {
+    return tree.includes("*") || renames(tree) ? undefined : useTreePaths(tree);
 }
 /**
  * Where an imported path written in the module `module` (`backend::handlers`, as Rust names it) can lead, as a full path:
@@ -2322,7 +7186,7 @@ const ghostUse = (key, module, scope) => {
         return false;
     if (/^crate::verus_specs(?:::|$)/.test(tree))
         return true;
-    const paths = useTreePaths(tree);
+    const paths = readUseTree(tree);
     if (paths === undefined || scope === undefined || module === undefined)
         return false;
     return paths.length > 0 && paths.every(path => {
@@ -2348,7 +7212,7 @@ function useReason(key, module, scope) {
             return scope === undefined ? "; Verus's log couldn't be read, so what `::vstd` binds here wasn't checked: import its prelude for the build too" : "; `::vstd` here isn't the crates.io vstd the installed `cargo verus new` writes, as the line on what `::vstd` binds says, so import its prelude for the build too";
         return "; write it `use ::vstd::prelude::*;`, with its leading `::`, which only a crate answers: a bare `vstd` is any name the module has first";
     }
-    const paths = useTreePaths(tree);
+    const paths = readUseTree(tree);
     if (paths === undefined)
         return "; a verifier-only use has no glob but `::vstd::prelude::*` and the spec module's";
     if (scope === undefined || module === undefined)
@@ -2390,10 +7254,12 @@ function expansionDifferences(plain, verifier, path = "crate", top = true, scope
     if (top && buildOnly !== undefined)
         buildOnly = { ...buildOnly, modules: new Map(buildOnly.modules), uses: allUses(plain) };
     const out = [];
-    const left = new Map();
-    for (const item of plain)
-        if (item.module === undefined && item.heading === undefined)
-            left.set(item.key, (left.get(item.key) ?? 0) + 1);
+    // The items that are neither a module nor an impl or trait are matched by key, in order (see matchedInOrder).
+    const plainItems = plain.filter(item => item.module === undefined && item.heading === undefined);
+    const verifierKeys = verifier.filter(item => item.module === undefined && item.heading === undefined).map(item => item.key);
+    const matched = matchedInOrder(plainItems.map(item => item.key), verifierKeys);
+    const compiledOut = compiledOutCounts(plainItems.map(item => item.key), verifierKeys);
+    let flat = 0;
     const plainModules = new Map(plain.filter(item => item.module !== undefined).map(item => [item.module, item]));
     // Impls and traits are paired by their heads, in order, and compared member by member.
     const plainContainers = plain.filter(item => item.heading !== undefined);
@@ -2420,15 +7286,14 @@ function expansionDifferences(plain, verifier, path = "crate", top = true, scope
                 out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: mod ${item.module}  (the build never compiles it, so what the verifier checks there isn't what ships)`);
             continue;
         }
-        const count = left.get(item.key) ?? 0;
-        if (count > 0)
-            left.set(item.key, count - 1);
-        else if (!item.ghost && !ghostUse(item.key, module, scope) && !erasedLeftover(item.key))
+        if (matched[flat++])
+            continue;
+        if (!item.ghost && !ghostUse(item.key, module, scope) && !erasedLeftover(item.key))
             out.push(`COMPILED ONLY FOR THE VERIFIER ${path}: ${short(item.key)}  (the build compiles something else here, so what the verifier checks isn't what ships${/^(?:pub(?:\s*\([^)]*\))?\s+)?use\b/.test(withoutLints(item.key)) ? useReason(item.key, module, scope) : ""})`);
     }
-    for (const [key, count] of left)
-        for (let index = 0; index < count; index++)
-            out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(key)}  (the build ships it and no proof sees it)`);
+    for (const [index, item] of plainItems.entries())
+        for (let copy = 0; copy < compiledOut[index]; copy++)
+            out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(item.key)}  (the build ships it and no proof sees it)`);
     for (const other of plainContainers)
         out.push(`COMPILED OUT UNDER THE VERIFIER ${path}: ${short(other.key)}  (the build ships it and no proof sees it)`);
     for (const [name, other] of plainModules) {
@@ -2489,82 +7354,6 @@ function boundNames(item) {
 function macroDefinitions(code) {
     return [...code.matchAll(/\bmacro_rules\s*!\s*[A-Za-z_][A-Za-z0-9_]*\s*[{([]/g)].map(match => ({ start: match.index, end: closingBracket(code, match.index + match[0].length - 1) }));
 }
-const itemKeywords = new Set(["fn", "struct", "enum", "union", "trait", "impl", "mod", "static", "type", "const"]);
-const itemQualifiers = new Set(["const", "async", "unsafe", "default", "extern", "auto"]);
-/**
- * Where each item of masked Rust `code` starts that sits at an item's place (the start, or after a `;`, a brace or an
- * attribute's `]`): a `fn`, `struct`, `enum`, `union`, `trait`, `impl`, `mod`, `static`, `type` or `const`, after its
- * visibility and qualifiers, and a macro call (but `verus!`'s), read in one pass token by token, so the time it takes
- * grows with the code's length alone. Literals and comments are spaces in masked code, so `extern "C"` reads as
- * `extern`.
- */
-function itemHeads(code) {
-    const heads = [];
-    const length = code.length;
-    const word = (at) => {
-        let end = at;
-        while (end < length && /[A-Za-z0-9_]/.test(code[end]))
-            end++;
-        return code.slice(at, end);
-    };
-    const space = (at) => {
-        while (at < length && /\s/.test(code[at]))
-            at++;
-        return at;
-    };
-    let last = "";
-    for (let at = 0; at < length;) {
-        const char = code[at];
-        if (/\s/.test(char)) {
-            at++;
-            continue;
-        }
-        if (!/[A-Za-z_]/.test(char)) {
-            last = char;
-            at++;
-            continue;
-        }
-        const start = at;
-        let token = word(at);
-        let next = at + token.length;
-        if (last === "" || ";{}]".includes(last)) {
-            // The head: `pub`, `pub(…)`, the qualifiers, then the item's keyword or a macro's path and `!`.
-            let read = start;
-            let current = token;
-            if (current === "pub") {
-                read = space(read + 3);
-                if (code[read] === "(") {
-                    const close = code.indexOf(")", read);
-                    read = close < 0 ? length : space(close + 1);
-                }
-                current = word(read);
-            }
-            while (itemQualifiers.has(current)) {
-                const after = space(read + current.length);
-                const following = word(after);
-                if (current === "const" && !itemQualifiers.has(following) && !itemKeywords.has(following))
-                    break;
-                read = after;
-                current = following;
-            }
-            if (itemKeywords.has(current))
-                heads.push(start);
-            else if (current === token && current !== "" && current !== "verus") {
-                // A macro call: a path of identifiers joined by `::`, then `!`.
-                let after = read + current.length;
-                while (code.startsWith("::", after) && /[A-Za-z_]/.test(code[after + 2] ?? ""))
-                    after += 2 + word(after + 2).length;
-                if (code[space(after)] === "!")
-                    heads.push(start);
-            }
-            next = Math.max(next, read + current.length);
-            token = current;
-        }
-        last = code[next - 1] ?? "";
-        at = next;
-    }
-    return heads;
-}
 /**
  * How many functions masked Rust `code` holds directly between offsets `open` (a body's `{`) and `close` (its `}`): an
  * impl's or a trait's own `fn` items, never one in a function's body. One pass over the body.
@@ -2623,7 +7412,7 @@ function placesOf(code, positions) {
     const wanted = [...new Set([...mods.map(mod => mod.at), ...positions])].sort((a, b) => a - b);
     const stack = [];
     let next = 0;
-    for (let at = 0; at <= code.length && next < wanted.length; at++) {
+    const settle = (at) => {
         while (next < wanted.length && wanted[next] === at) {
             let inner;
             for (let index = stack.length - 1; index >= 0 && inner === undefined; index--)
@@ -2631,11 +7420,15 @@ function placesOf(code, positions) {
                     inner = stack[index];
             enclosing.set(wanted[next++], inner);
         }
+    };
+    for (let at = 0; at < code.length && next < wanted.length; at++) {
+        settle(at);
         if (code[at] === "{")
             stack.push(at);
         else if (code[at] === "}")
             stack.pop();
     }
+    settle(code.length);
     const moduleBraces = new Map();
     for (const mod of mods) {
         const around = enclosing.get(mod.at);
@@ -2800,7 +7593,7 @@ function buildOnlyProblems(name, module, siblings, path, uses) {
     if (linking !== undefined)
         out.push(`${where}: ${short(linking)} carries an attribute that links or installs it outside Rust's names  ${why}`);
     for (const use of uses) {
-        if (new RegExp(`(?<![A-Za-z0-9_])${name}::\\*|(?<![A-Za-z0-9_])${name} as (?![A-Za-z0-9_]*::)`).test(use))
+        if (globsOrRenames(use, name))
             out.push(`${where}: ${short(use)} glob-imports or renames it  ${why}`);
     }
     return out;
@@ -2838,8 +7631,11 @@ async function buildScriptProblem(path) {
     const match = lookingForVerus.exec(maskRust(text).code.replace(/\s+/g, " ") + text.replace(/\s+/g, " "));
     return match ? `BUILD SCRIPT ${path} mentions \`${match[0]}\`: a build script that can tell a verifier run from a build can hand the verifier other cfgs or code than what ships` : undefined;
 }
+return { expandedItems, ghostNames, firstPass, withoutGenerics, erasedPass, expansionDifferences, macroDefinitions, functionCount, placesOf, implsIn, implTraitWritten, implSelfWritten, implTrait, buildScriptProblem };
+})();
 
-// readers/verus-run.ts
+// verus-run.ts
+const module_readers_verus_run = (() => {
 /** The records cargo's `--message-format=json` writes that say nothing a refutation reads. */
 const quietReasons = new Set(["compiler-artifact", "build-script-executed", "build-finished"]);
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -2872,7 +7668,9 @@ function documentOf(value) {
     const results = value["verification-results"];
     if (!isCount(results.verified) || !isCount(results.errors) || typeof results["encountered-vir-error"] !== "boolean")
         return undefined;
-    return { functions: Object.keys(value["func-details"]), verified: results.verified, errors: results.errors, virError: results["encountered-vir-error"] };
+    if (typeof results["is-verifying-entire-crate"] !== "boolean" || (results.success !== undefined && typeof results.success !== "boolean"))
+        return undefined;
+    return { functions: Object.keys(value["func-details"]), verified: results.verified, errors: results.errors, virError: results["encountered-vir-error"], entire: results["is-verifying-entire-crate"], success: results.success === true };
 }
 /**
  * The standard output of `cargo verus verify --message-format=json -- --output-json`, read whole. It holds these lines,
@@ -2883,9 +7681,9 @@ function documentOf(value) {
  * - Verus's plain `verification results:: N verified, M errors` line for a crate it wasn't given that flag for, such as
  *   vstd, and blank lines.
  * Every other line, a record of another reason, and a record or document that doesn't hold what it must, is unread,
- * named in the words the caller prints.
+ * named in the words the caller prints. `quiet` is the reasons of the records read as saying nothing.
  */
-function readVerusRun(stdout) {
+function readVerusRun(stdout, quiet = quietReasons) {
     const diagnostics = [];
     const documents = [];
     const unread = [];
@@ -2926,7 +7724,7 @@ function readVerusRun(stdout) {
             unread.push(`"${line.length > 200 ? `${line.slice(0, 200)}…` : line}"`);
             continue;
         }
-        if (quietReasons.has(record.reason))
+        if (quiet.has(record.reason))
             continue;
         if (record.reason !== "compiler-message") {
             unread.push(`a cargo record of reason "${record.reason}"`);
@@ -2940,8 +7738,509 @@ function readVerusRun(stdout) {
     }
     return { records: { diagnostics, documents }, unread };
 }
+/**
+ * The standard output of a plain `cargo verus verify -- --output-json` run, whose root package's crates alone are given
+ * `--output-json`, read whole: Verus's JSON document of each crate it was given the flag for, over many lines from a
+ * line `{` to a line `}`, and the plain `verification results:: N verified, M errors` lines of the crates of other
+ * packages. A cargo record of any reason or any other line, which a plain run's standard output never holds, is unread.
+ */
+function readVerusDocuments(stdout) {
+    const read = readVerusRun(stdout, new Set());
+    return { records: read.records.documents, unread: [...read.unread, ...read.records.diagnostics.map(diagnostic => `a cargo compiler-message, which a plain run never prints there: ${diagnostic.message.slice(0, 200)}`)] };
+}
+/**
+ * The atoms the pinned Verus's VIR printer stopped on, from a run's standard error read whole: each is its sise
+ * serializer's panic, Rust's `thread '…' panicked at …/sise-0.8.0/src/serializer.rs:146:9:` line (the pinned sise's
+ * `assert!(crate::check_atom(atom), "invalid atom {:?}", atom)`), and then, on the next line, `invalid atom "<atom>"`,
+ * the atom as Rust's Debug writes a string. Any other line, `invalid atom` without that panic before it among them,
+ * is none.
+ */
+function readPrinterStops(stderr) {
+    const lines = stderr.split(/\r?\n/);
+    return lines.flatMap((line, at) => {
+        if (!/^thread '[^']*'(?: \(\d+\))? panicked at .*[\\/]sise-0\.8\.0[\\/]src[\\/]serializer\.rs:146:9:$/.test(line))
+            return [];
+        const atom = /^invalid atom "((?:[^"\\]|\\.)*)"$/.exec(lines[at + 1] ?? "");
+        return atom === null ? [] : [atom[1]];
+    });
+}
+return { readVerusRun, readVerusDocuments, readPrinterStops };
+})();
+
+// ledger-rules.ts
+const module_trust_ledger_rules = (() => {
+/**
+ * The decision behind every trust account's verdict, on plain data. An account records the inputs it was given
+ * (sources), what it had to check in them (obligations), what the tools' own output shows was checked (evidence), what
+ * it found wrong (refusals), the tool records it couldn't read (unread) and the sources it couldn't read whole
+ * (incomplete). It is justified only on positive evidence for every obligation, with every source accounted for:
+ * noticing nothing wrong is never enough. ledger.ts prints the lines; this file only decides, so LemmaScript proves it.
+ */
+/** Whether `among` holds a fact of `fact`'s kind and key. */
+function hasMatch(fact, among) {
+    //@ type k nat
+    // Note: the match rule itself, by kind and key, so a proof that imports this file can apply it.
+    //@ ensures \result <==> exists(j: nat, j < among.length && among[j].kind === fact.kind && among[j].key === fact.key)
+    let found = false;
+    let k = 0;
+    while (k < among.length) {
+        //@ invariant k <= among.length
+        //@ invariant found <==> exists(j: nat, j < k && among[j].kind === fact.kind && among[j].key === fact.key)
+        //@ decreases among.length - k
+        if (among[k].kind === fact.kind && among[k].key === fact.key)
+            found = true;
+        k = k + 1;
+    }
+    return found;
+}
+/** How many of `facts` have no fact of their kind and key in `among`. */
+function unmatchedCount(facts, among) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every fact has a match, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(m: nat, m < facts.length ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+    let count = 0;
+    let i = 0;
+    while (i < facts.length) {
+        //@ invariant i <= facts.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(m: nat, m < i ==> exists(j: nat, j < among.length && among[j].kind === facts[m].kind && among[j].key === facts[m].key))
+        //@ decreases facts.length - i
+        if (!hasMatch(facts[i], among))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/** Whether the source `name` is accounted for: an obligation was enumerated from it, or `empty` lists it. */
+function accountedFor(name, obligations, empty) {
+    //@ type k nat
+    //@ type d nat
+    // Note: the rule itself, so a proof that imports this file can apply it.
+    //@ ensures \result <==> (exists(j: nat, j < obligations.length && obligations[j].source === name) || exists(d: nat, d < empty.length && empty[d] === name))
+    let found = false;
+    let k = 0;
+    while (k < obligations.length) {
+        //@ invariant k <= obligations.length
+        //@ invariant found <==> exists(j: nat, j < k && obligations[j].source === name)
+        //@ decreases obligations.length - k
+        if (obligations[k].source === name)
+            found = true;
+        k = k + 1;
+    }
+    let listed = false;
+    let d = 0;
+    while (d < empty.length) {
+        //@ invariant d <= empty.length
+        //@ invariant listed <==> exists(e: nat, e < d && empty[e] === name)
+        //@ decreases empty.length - d
+        if (empty[d] === name)
+            listed = true;
+        d = d + 1;
+    }
+    return found || listed;
+}
+/** How many of `sources` aren't accounted for. */
+function unaccountedCount(sources, obligations, empty) {
+    //@ type i nat
+    // Note: a count, never negative, that is 0 exactly when every source is accounted for, which problemCount's proof uses.
+    //@ ensures \result >= 0
+    //@ ensures \result === 0 <==> forall(s: nat, s < sources.length ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+    let count = 0;
+    let i = 0;
+    while (i < sources.length) {
+        //@ invariant i <= sources.length
+        //@ invariant count >= 0
+        //@ invariant count === 0 <==> forall(s: nat, s < i ==> (exists(j: nat, j < obligations.length && obligations[j].source === sources[s]) || exists(d: nat, d < empty.length && empty[d] === sources[s])))
+        //@ decreases sources.length - i
+        if (!accountedFor(sources[i], obligations, empty))
+            count = count + 1;
+        i = i + 1;
+    }
+    return count;
+}
+/**
+ * How many problems the account's verdict names: each refusal, unread record and incomplete source, a missing set of
+ * sources, each source not accounted for, each obligation with no evidence of its kind and key, and each piece of
+ * evidence with no obligation.
+ */
+function problemCount(ledger) {
+    // Note: a count, never negative, which the verdict's last line names.
+    //@ ensures \result >= 0
+    // A trust account counts no problem when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result === 0 <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    let missing = 0;
+    if (ledger.sources.length === 0)
+        missing = 1;
+    const unaccounted = unaccountedCount(ledger.sources, ledger.obligations, ledger.empty);
+    const uncovered = unmatchedCount(ledger.obligations, ledger.evidence);
+    const stray = unmatchedCount(ledger.evidence, ledger.obligations);
+    return ledger.refusals.length + ledger.unread.length + ledger.incomplete.length + missing + unaccounted + uncovered + stray;
+}
+/** Whether the account is justified: it has no problem at all. */
+function justified(ledger) {
+    // A trust account is justified when, and only when, nothing was refused, left unread or read only in part, it has sources, each accounted for, and its obligations and evidence match
+    //@ ensures \result <==> (ledger.refusals.length === 0 && ledger.unread.length === 0 && ledger.incomplete.length === 0 && ledger.sources.length > 0 && forall(s: nat, s < ledger.sources.length ==> (exists(j: nat, j < ledger.obligations.length && ledger.obligations[j].source === ledger.sources[s]) || exists(d: nat, d < ledger.empty.length && ledger.empty[d] === ledger.sources[s]))) && forall(m: nat, m < ledger.obligations.length ==> exists(j: nat, j < ledger.evidence.length && ledger.evidence[j].kind === ledger.obligations[m].kind && ledger.evidence[j].key === ledger.obligations[m].key)) && forall(j: nat, j < ledger.evidence.length ==> exists(m: nat, m < ledger.obligations.length && ledger.obligations[m].kind === ledger.evidence[j].kind && ledger.obligations[m].key === ledger.evidence[j].key)))
+    return problemCount(ledger) === 0;
+}
+return { hasMatch, unmatchedCount, accountedFor, unaccountedCount, problemCount, justified };
+})();
+
+// ledger.ts
+const module_trust_ledger = (() => {
+const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+const { printedPath } = module_workflows_lib_printed_path;
+/**
+ * The ledger a trust account fills as it reads, and the verdict it ends with. An account records each input it was
+ * given (a source), each obligation it has to check, which names the source it was enumerated from, and each piece of
+ * evidence the tools' own output shows; each problem it finds, each tool record it can't read and each source it can't
+ * read whole, printing their lines as it goes. The verdict adds a line for a missing set of sources, each source not
+ * accounted for, each obligation with no evidence and each piece of evidence with no obligation, then the last line,
+ * which ledger-rules.ts decides: `trust account: justified` only on positive evidence for every obligation, with every
+ * source accounted for. A ledger's facts are private to it, so only this module adds to them or reads them, and only a
+ * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
+ */
+/** The last line of an account that holds, which the prove command and CI read. */
+const justifiedLine = "trust account: justified";
+/** The line for an obligation no evidence covers. */
+const uncoveredLine = (fact) => `UNPROVED   ${fact.where}  ${fact.kind} ${fact.key}: the tools' output holds no evidence for it`;
+/**
+ * An entry a reader couldn't read, as an account prints it: without the control sequences and characters a terminal acts
+ * on (an ESC or 8-bit CSI sequence whole, then each C0 or C1 control and DEL), and at most 300 code points, ending in `…`
+ * when cut, so a line a tool printed can neither drive the terminal nor flood the account.
+ */
+function displayed(entry) {
+    // One pass that keeps at most 300 code points and stops at the 301st, so an entry's size never sets what it allocates.
+    const csi = /(?:\u001b\[|\u009b)[0-?]*[ -/]*[@-~]/y;
+    let shown = "";
+    let kept = 0;
+    for (let at = 0; at < entry.length;) {
+        csi.lastIndex = at;
+        if (csi.test(entry)) {
+            at = csi.lastIndex;
+            continue;
+        }
+        const point = entry.codePointAt(at);
+        const width = point > 0xffff ? 2 : 1;
+        if (point > 0x1f && (point < 0x7f || point > 0x9f)) {
+            if (kept === 300)
+                return `${shown}…`;
+            shown += entry.slice(at, at + width);
+            kept++;
+        }
+        at += width;
+    }
+    return shown;
+}
+/** The line for evidence that covers no obligation. */
+const strayLine = (fact) => `STRAY      ${fact.where}  ${fact.kind} ${fact.key}: evidence for nothing the account had to check`;
+/** One trust account's ledger. A new one has no source, so nothing it could be justified on. */
+class TrustLedger {
+    #facts = { sources: [], empty: [], obligations: [], evidence: [], refusals: [], unread: [], incomplete: [] };
+    /**
+     * Records `name`, an input the account was given, which it must account for: by an obligation enumerated from it, or
+     * by its obligation source's word that it holds nothing to check.
+     */
+    source(name) {
+        this.#facts.sources.push(name);
+    }
+    /**
+     * Records something the account has to check, enumerated from the source `from`: `kind` names what checks it, `key`
+     * which one, so that evidence of the same kind and key, and only that, covers it; `where` is only shown. A source the
+     * account wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    obligation(from, kind, key, where) {
+        this.#facts.obligations.push({ kind, key, source: from, where });
+        return this.#unknown(from);
+    }
+    /** Records what the tools' own output shows was checked, for the obligation of the same kind and key. */
+    evidence(kind, key, where) {
+        this.#facts.evidence.push({ kind, key, source: "", where });
+    }
+    /** Records a problem the account found, and gives back `line`, its line, for the account to print. */
+    refusal(line) {
+        this.#facts.refusals.push(line);
+        return line;
+    }
+    /** Records a tool record the account can't read, and gives back `line`, its line, for the account to print. */
+    unread(line) {
+        this.#facts.unread.push(line);
+        return line;
+    }
+    /** Records a source the account couldn't read whole, and gives back `line`, its line, for the account to print. */
+    incomplete(line) {
+        this.#facts.incomplete.push(line);
+        return line;
+    }
+    /**
+     * The records a tool-output reader read, after recording each record it couldn't read as unread, its line, `UNREAD`
+     * and `subject` before the reader's own words, added to `lines` for the account to print.
+     */
+    records(read, subject, lines) {
+        return this.readWhole(read, subject, lines).records;
+    }
+    /**
+     * What a tool-output reader read, whole but for the entries it couldn't read, for a reader whose result holds more than
+     * its records: each such entry is recorded as unread, its line, `UNREAD` and `subject` before the reader's own words as
+     * an account can show them (`displayed`), added to `lines` for the account to print, and the rest of the result comes
+     * back without them, so no account can count or fold them into another reason, with `complete`, whether there was
+     * none: a caller that must not build on a reading in part stops on it.
+     */
+    readWhole(read, subject, lines) {
+        const { unread, ...rest } = read;
+        for (const entry of unread)
+            lines.push(this.unread(`UNREAD     ${subject}: ${displayed(entry)}`));
+        return { ...rest, complete: unread.length === 0 };
+    }
+    /**
+     * Says that the obligation source read all of the source `name` and found nothing in it to check. Only that source
+     * calls it, after reading everything: a read that fails records the source as incomplete instead. A source the account
+     * wasn't given is a problem, and the line naming it comes back for the account to print.
+     */
+    nothingToCheck(name) {
+        this.#facts.empty.push(name);
+        return this.#unknown(name);
+    }
+    /** The refusal of a source the account wasn't given, which an obligation or a declaration named: its line. */
+    #unknown(name) {
+        return this.#facts.sources.includes(name) ? undefined : this.refusal(`UNKNOWN    ${name}: not a source the account was given`);
+    }
+    /**
+     * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
+     * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
+     * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
+     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
+     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
+     */
+    verdict(against) {
+        const facts = this.#facts;
+        const lines = [];
+        if (facts.sources.length === 0)
+            lines.push("EMPTY      the account was given nothing to check: an account with no source proves nothing");
+        for (const name of facts.sources)
+            if (!accountedFor(name, facts.obligations, facts.empty))
+                lines.push(`SKIPPED    ${name}: no obligation was enumerated from it, and nothing says it holds none`);
+        for (const fact of facts.obligations)
+            if (!hasMatch(fact, facts.evidence))
+                lines.push(uncoveredLine(fact));
+        for (const fact of facts.evidence)
+            if (!hasMatch(fact, facts.obligations))
+                lines.push(strayLine(fact));
+        const holds = justified(facts);
+        if (against !== undefined)
+            lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
+        else
+            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        return { lines, justified: holds };
+    }
+}
+return { justifiedLine, TrustLedger };
+})();
+
+// protocol-rules.ts
+const module_mcp_protocol_rules = (() => {
+/** The decisions `pdd-kit mcp` makes on plain values, kept apart from its I/O so that they are proved. */
+/** The protocol version initialize answers with: `requested` when `versions` holds it, else `versions[0]`, the newest. */
+function negotiateVersion(versions, requested) {
+    //@ requires versions.length > 0
+    // The version rule returns the client's protocol version when the server speaks it, and the server's newest version otherwise
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === requested
+    //@ ensures !exists(i: nat, i < versions.length && versions[i] === requested) ==> \result === versions[0]
+    //@ ensures exists(i: nat, i < versions.length && versions[i] === \result)
+    if (versions.includes(requested))
+        return requested;
+    return versions[0];
+}
+/**
+ * Whether a folder counts as a root folder or inside it, read from `relativePath`, what `path.relative(root, folder)`
+ * gives, and whether that is absolute. A relative path whose first segment is `..` is outside, with `/` or `\` ending
+ * the segment; a folder named `..cache` is a folder like any other.
+ */
+function insideFolder(relativePath, isAbsolute) {
+    // The roots rule counts a path as inside a root only when its path relative to that root is empty, or is relative and its first segment, up to the first / or \, isn't ..
+    //@ ensures \result ==> (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0))
+    //@ ensures (relativePath === "" || (!isAbsolute && relativePath !== ".." && relativePath.indexOf("../") !== 0 && relativePath.indexOf("..\\") !== 0)) ==> \result
+    const start = relativePath.slice(0, 3);
+    return relativePath === "" || (!isAbsolute && relativePath !== ".." && start !== "../" && start !== "..\\");
+}
+return { negotiateVersion, insideFolder };
+})();
+
+// path-rules.ts
+const module_path_rules = (() => {
+const { insideFolder } = module_mcp_protocol_rules;
+/** The first `n` characters of `text`, each `separator` among them written as `/`. */
+//@ pure
+function slashedPrefix(text, separator, n) {
+    //@ type n nat
+    //@ decreases n
+    if (n === 0)
+        return "";
+    const char = text.slice(n - 1, n);
+    return slashedPrefix(text, separator, n - 1) + (char === separator ? "/" : char);
+}
+/**
+ * A path as a repository shows it, read from `relativePath`, what `path.relative(folder, path)` gives, whether that is
+ * absolute, and the separator the system writes between names, `/` or `\` as `path.sep` gives it: `.` for the folder
+ * itself, undefined for a path the folder rule counts as outside it, and otherwise the same names with `/` between them.
+ * The proof reads strings as Unicode characters and Node as UTF-16 code units; they agree on well-formed strings with
+ * either separator.
+ */
+function fromRelative(relativePath, isAbsolute, separator) {
+    //@ type at nat
+    //@ requires separator === "/" || separator === "\\"
+    // A path as a repository shows it is . for the folder itself, nothing for a path the folder rule counts as outside, and otherwise its names with / for the separator
+    //@ ensures relativePath === "" ==> \result === "."
+    //@ ensures relativePath !== "" && !insideFolder(relativePath, isAbsolute) ==> \result === undefined
+    //@ ensures relativePath !== "" && insideFolder(relativePath, isAbsolute) ==> \result === slashedPrefix(relativePath, separator, relativePath.length)
+    if (relativePath === "")
+        return ".";
+    if (!insideFolder(relativePath, isAbsolute))
+        return undefined;
+    let shown = "";
+    let at = 0;
+    while (at < relativePath.length) {
+        //@ invariant at <= relativePath.length
+        //@ invariant shown === slashedPrefix(relativePath, separator, at)
+        //@ decreases relativePath.length - at
+        const char = relativePath.slice(at, at + 1);
+        shown = shown + (char === separator ? "/" : char);
+        at = at + 1;
+    }
+    return shown;
+}
+// pdd_spot: the folder itself shows as ".".
+//@ ensures \result === "."
+function spotFolderItself() {
+    return fromRelative("", false, "/");
+}
+// pdd_spot: a path inside the folder keeps its names, already joined by "/".
+//@ ensures \result === "src/a.ts"
+function spotPosixPath() {
+    return fromRelative("src/a.ts", false, "/");
+}
+// pdd_spot: Windows' separator becomes "/".
+//@ ensures \result === "src/a.ts"
+function spotWindowsSeparator() {
+    return fromRelative("src\\a.ts", false, "\\");
+}
+// pdd_spot: a name that merely starts with two dots, such as ..cache, is inside.
+//@ ensures \result === "..cache/a"
+function spotDotDotNameInside() {
+    return fromRelative("..cache/a", false, "/");
+}
+// pdd_spot: a path whose first segment is .. is outside.
+//@ ensures \result === undefined
+function spotParentOutside() {
+    return fromRelative("../a.ts", false, "/");
+}
+// pdd_spot: .. itself is outside.
+//@ ensures \result === undefined
+function spotParentItselfOutside() {
+    return fromRelative("..", false, "/");
+}
+// pdd_spot: an absolute path, such as one on another drive, is outside.
+//@ ensures \result === undefined
+function spotAbsoluteOutside() {
+    return fromRelative("D:\\a", true, "\\");
+}
+// pdd_spot: on POSIX, a first name that starts with ..\ is outside too, as the folder rule says.
+//@ ensures \result === undefined
+function spotBackslashParentOnPosix() {
+    return fromRelative("..\\a.c", false, "/");
+}
+return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
+})();
+
+// repository-paths.ts
+const module_workflows_lib_repository_paths = (() => {
+const { realpathSync } = node_fs;
+const { isAbsolute, relative, resolve, sep } = node_path;
+const { fromRelative } = module_path_rules;
+const { printedPath } = module_workflows_lib_printed_path;
+/**
+ * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
+ * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
+ * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
+ * imports only Node's own modules, the pure path rules and printed-path.ts, since the committed trust gate carries it.
+ */
+/**
+ * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
+ * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
+ * short names, every spelling of one file gives the same path, which a comparison for trust or containment needs:
+ * Node's realpathSync keeps the spelling it was given. Where the system's own lookup fails, Node's is used, and a path
+ * neither resolves throws, as realpathSync does. With `systemOnly`, only the system's own lookup is asked, and its error
+ * is thrown: for a link whose end must be where the file system says it is, never where Node's reading of its parts,
+ * which can settle a `..` before the folder before it is known, would put it.
+ */
+function realPathAsStored(path, systemOnly = false) {
+    try {
+        return realpathSync.native(path);
+    }
+    catch (error) {
+        if (systemOnly)
+            throw error;
+        return realpathSync(path);
+    }
+}
+/**
+ * `path` as the repository at `root` names it: from the repository's real top to `path`'s real path, each name as its
+ * folder holds it, with `/` between names on every system. Undefined when either real path can't be read or `path`
+ * is outside, as the folder rule decides. Every spelling of one file (through a link, in another case on a case-blind
+ * file system, or by its Windows 8.3 short name) gives one repository path, so a trust account compares and shows
+ * them alike.
+ */
+function repositoryPath(root, path) {
+    let from;
+    try {
+        from = relative(realPathAsStored(root), realPathAsStored(path));
+    }
+    catch {
+        return undefined;
+    }
+    return fromRelative(from, isAbsolute(from), sep);
+}
+/**
+ * `path` from `root` as written, no link followed, with `/` between names on every system; the path as given when it is
+ * outside `root`, as the folder rule decides. A tool that must not act through a link (mutate writes only to a file
+ * reached through none) names files by this, never by their real path, which would name the link's target instead.
+ */
+function pathFrom(root, path) {
+    const from = relative(resolve(root), resolve(path));
+    return (fromRelative(from, isAbsolute(from), sep) ?? path);
+}
+/**
+ * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
+ * resolve, its path from `root` as written. Either is printed as printedPath gives it.
+ */
+const shownPath = (root, path) => printedPath(repositoryPath(root, path) ?? pathFrom(root, path));
+return { realPathAsStored, repositoryPath, pathFrom, shownPath };
+})();
 
 // account.ts
+const module_backends_verus_account = (() => {
+const { spawn } = node_child_process;
+const { createHash, randomBytes } = node_crypto;
+const { accessSync, constants, existsSync, lstatSync, readdirSync, readlinkSync, statSync } = node_fs;
+const { cp, mkdtemp, readdir, readFile, rm, stat, writeFile } = node_fs_promises;
+const { homedir, tmpdir } = node_os;
+const { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } = node_path;
+const { shQuote } = module_shell_words;
+const { asciiStandIns, fromStandIns, toStandIns } = module_backends_verus_ascii;
+const { pathFrom } = module_workflows_lib_repository_paths;
+const { hostPlatform, patternsOf, platformsText, systemLine, systemProgramLine } = module_backends_verus_system;
+const { findUnzipLines, unzipLine } = module_backends_unzip_rules;
+const { aroundIndex, deriveEntries, derivingExpansion, readHygiene, recordFreeTokens, unmarkedOffset } = module_backends_verus_derives;
+const { buildScriptProblem, erasedPass, expandedItems, expansionDifferences, firstPass, functionCount, ghostNames, implSelfWritten, implsIn, implTrait, implTraitWritten, macroDefinitions, placesOf, withoutGenerics } = module_backends_verus_expand;
+const { itemHeads } = module_backends_verus_expand_rules;
+const { justify, listedBuildOnlyAttributes, listedBuildOnlyModules, pastAttributes, readSource, realPathAsStored, resolveFile, traitImpls, unmatchedLinking } = module_backends_verus_justify;
+const { closingBracket, lineOf } = module_backends_verus_rust_text_rules;
+const { attributes, maskRust, wordEndingAt } = module_backends_verus_rusttext;
+const { readPrinterStops, readVerusDocuments, readVerusRun } = module_readers_verus_run;
+const { compareTrust, describeTrustItems, trustItems } = module_backends_verus_trust;
+const { TrustLedger } = module_trust_ledger;
+const { printedPath } = module_workflows_lib_printed_path;
+const { eachVirForm, fieldsOf, friendlyName, ghostPaths, ghostTraitPaths, isVstdPath, lastRustSegment, parentPath, pathText, printNode, readImplNames, readVirLog, rustName, VirLogError } = module_backends_verus_vir;
 /**
  * Verus's trust account of a crate compared with the plan's list of trusted pieces, as `pdd-kit tool verus trust` prints
  * it and as `node .github/pdd-kit/trust-gate.mjs verus`, the trust gate a project commits, runs it in CI. Both run this code: the
@@ -2965,6 +8264,8 @@ function readVerusRun(stdout) {
  * so every `P.<extension>` any of them may add, in the crate's folder or anywhere on PATH, is one such file.
  */
 const quickTimeoutMs = 120_000;
+/** How long a command's output is read once it has exited, for a process it started that may still hold its output open. */
+const outputGraceMs = 1_000;
 const builtKinds = ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"];
 const lastChars = (text, length) => text.length > length ? text.slice(-length) : text;
 async function cargoMetadata(crate, run, graph) {
@@ -2974,8 +8275,8 @@ async function cargoMetadata(crate, run, graph) {
         // A cargo that didn't start says nothing on stderr: the reason is the error starting it, and the fix is Rust's install.
         // One that started and was stopped by a signal has no exit code either, and no error starting it.
         if (result.error !== undefined)
-            return { error: `cargo couldn't start in ${crate} (${said}): install Rust with rustup (the pdd-setup skill installs the toolchain Verus pins), then run this again` };
-        return { error: `cargo metadata failed in ${crate}${result.timed_out ? ", timed out" : result.exit_code === null ? ", stopped by a signal" : ""}: ${said || `${result.exit_code === null ? "no exit code" : `exit ${result.exit_code}`}, with nothing on stderr`}` };
+            return { error: `cargo couldn't start in ${printedPath(crate)} (${said}): install Rust with rustup (the pdd-setup skill installs the toolchain Verus pins), then run this again` };
+        return { error: `cargo metadata failed in ${printedPath(crate)}${result.timed_out ? ", timed out" : result.exit_code === null ? ", stopped by a signal" : ""}: ${said || `${result.exit_code === null ? "no exit code" : `exit ${result.exit_code}`}, with nothing on stderr`}` };
     }
     return { metadata: JSON.parse(result.stdout) };
 }
@@ -3075,7 +8376,7 @@ function accountTargetPlace(crate, metadata) {
     if (inside !== undefined)
         return { target: join(inside, "pdd-kit-account", checkout) };
     const first = join(candidates[0], "pdd-kit-account");
-    return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${first}/${checkout} and those beside it, aren't all inside the checkout ${project} below a folder named target where they really are, with links followed (${physicalPath(join(first, checkout)) ?? "a link there leads nowhere"}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
+    return { problem: `ACCOUNT TARGET: the folders the account would build and clean in, ${printedPath(first)}/${checkout} and those beside it, aren't all inside the checkout ${printedPath(project)} below a folder named target where they really are, with links followed (${printedPath(physicalPath(join(first, checkout)) ?? "a link there leads nowhere")}): set CARGO_TARGET_DIR to a folder for the account's builds, or keep the crate's target folder a real folder inside the checkout` };
 }
 /**
  * Whether `path` really is build output of the checkout at `root` (a real path): with its links followed, it is inside
@@ -3123,11 +8424,18 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
     const logs = await mkdtemp(join(tmpdir(), "pdd-kit-verus-vir-"));
     try {
         await run(["cargo", "clean", "-p", packageName, "--target-dir", target], { cwd: crate });
-        const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--log", "vir", "--log", "impl-names", "--log-dir", logs];
-        const result = await run(command, { cwd: crate });
+        // Only the crates of the target's package, the root, get `--output-json`: each writes its JSON document on standard
+        // output, whatever a crate of another package prints of its own.
+        const command = ["cargo", "verus", "verify", "--target-dir", target, "--fwd-verus-args-to", "roots", "-p", packageName, ...flags, "--", ...verusArgs, "--output-json", "--log", "vir", "--log", "impl-names", "--log-dir", logs];
+        // In the C locale, as the reader reads what the tools print.
+        const result = await run(command, { cwd: crate, env: { LC_ALL: "C" } });
         const output = `${result.stdout}${result.stderr}`;
-        const outcome = { exit: result.exit_code, output, ...verificationErrors(output) === undefined ? {} : { errors: verificationErrors(output) } };
-        const lines = [`$ ${command.join(" ")}   (in ${crate})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
+        const lines = [`$ ${command.map(printedPath).join(" ")}   (in ${printedPath(crate)})`, `exit ${result.exit_code ?? "none"}${result.timed_out ? ", timed out" : ""}`];
+        // Its standard output is read into the ledger only for the account the caller keeps (see settled).
+        // The atoms Verus's VIR printer stopped on (see renamedAccount): only from a run that exited 101, as cargo does when a
+        // panic stops the compiler, with its standard error kept whole.
+        const printerStops = result.exit_code === 101 && result.stderr_truncated !== true ? readPrinterStops(result.stderr) : [];
+        const outcome = { exit: result.exit_code, output, stdout: result.stdout, truncated: result.stdout_truncated === true, subject: `${packageName} ${flags.join(" ")}`, printerStops };
         const text = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
         if (text === undefined)
             return { ...outcome, lines: [...lines, "Verus wrote no VIR log, so nothing was read. Last output:", lastChars(output, 1_500)], unreadable: "no log" };
@@ -3136,7 +8444,7 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
             const own = log.functions.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName);
             lines.push(`--- ${own.length} function(s) Verus checked or trusts in ${crateName} (a function marked #[verifier::external], or outside verus!, is not in the log; a verified crate it depends on is audited on its own)`);
             for (const fn of own)
-                lines.push(`${fn.span.file}:${fn.span.line} ${fn.mode} ${friendlyName(fn.path)}`);
+                lines.push(`${printedPath(fn.span.file)}:${fn.span.line} ${fn.mode} ${friendlyName(fn.path)}`);
             const names = await readFile(join(logs, "crate.impl_names"), "utf8").then(names => readImplNames(names, log)).catch((error) => error instanceof VirLogError ? error : undefined);
             if (!(names instanceof Map))
                 lines.push(`Verus's impl names (--log impl-names) can't be read${names === undefined ? "" : `: ${names.message}`}, so no trait impl Verus ignores has a place for its TRUSTED comment`);
@@ -3146,7 +8454,12 @@ async function targetAccount(crate, packageName, crateName, flags, run, verusVer
             const verified = new Set([...own.map(fn => `${fn.path} ${fn.span.file}`), ...log.datatypes.filter(entry => !isVstdPath(entry.owningModule) && entry.owningModule.split("::")[0] === crateName).map(entry => `${entry.path} ${entry.span.file}`)]);
             const resolutions = await checkResolutions(text, log, own, crate, project, crateName, packageName, flags, run, target, verusArgs, metadata);
             lines.push(...resolutions.lines);
-            return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, vir: virFacts(log, crateName), problems: resolutions.problems };
+            // The crate's own functions whose bodies Verus checked: no spec function, no assume_specification, no external_body,
+            // and none holding an assumption, each where its declaration starts. One whose start the log doesn't place to the
+            // column can't be told from another on its line, so it is none.
+            const checked = own.filter(fn => fn.mode !== "Spec" && fn.proxy === undefined && fn.attributes.get("is_external_body") !== "true" && !fn.assumptions.length)
+                .flatMap(fn => fn.span.column === undefined ? [] : [{ file: fn.span.file, line: fn.span.line, column: fn.span.column, name: lastRustSegment(friendlyName(fn.path)) }]);
+            return { ...outcome, lines, items, ...names instanceof Map ? { implNames: names } : {}, ghost: ghostPaths(log), ghostTraits: ghostTraitPaths(log), verified, checked, vir: virFacts(log, crateName), problems: resolutions.problems };
         }
         catch (error) {
             const why = error instanceof VirLogError ? error.message : String(error);
@@ -3181,7 +8494,7 @@ async function checkResolutions(text, log, functions, crate, project, crateName,
         return { lines: [], problems: [] };
     const label = `${packageName} ${flags.join(" ")}`;
     const count = inferred.reduce((sum, fn) => sum + fn.resolutions.length, 0);
-    const problems = inferred.filter(fn => fn.attributes.get("no_cheating_trusted") === "true").map(fn => `TRUSTED RESOLUTION ${label}: ${friendlyName(fn.path)} (${fn.span.file}:${fn.span.line}) is #[verus::trusted], which lets --no-cheating accept its assumes, and holds an assume(has_resolved(…)) at ${fn.resolutions.map(at => `${at.file}:${at.line}`).join(", ")} that reads as Verus's own resolution inference, which a macro can write alike: take #[verus::trusted] off it`);
+    const problems = inferred.filter(fn => fn.attributes.get("no_cheating_trusted") === "true").map(fn => `TRUSTED RESOLUTION ${label}: ${friendlyName(fn.path)} (${printedPath(fn.span.file)}:${fn.span.line}) is #[verus::trusted], which lets --no-cheating accept its assumes, and holds an assume(has_resolved(…)) at ${fn.resolutions.map(at => `${printedPath(at.file)}:${at.line}`).join(", ")} that reads as Verus's own resolution inference, which a macro can write alike: take #[verus::trusted] off it`);
     const shown = functions.filter(fn => fn.attributes.get("no_cheating_trusted") !== "true").reduce((sum, fn) => sum + fn.assumptions.length, 0);
     const lines = [];
     const noCheating = async (where, shownAs) => {
@@ -3194,14 +8507,14 @@ async function checkResolutions(text, log, functions, crate, project, crateName,
             const written = await readFile(join(logs, "crate.vir"), "utf8").catch(() => undefined);
             const reported = output.split("`assume`/`admit` not allowed with `--no-cheating`").length - 1;
             const cut = cutShort(result);
-            lines.push(`$ ${command.join(" ")}   (${shownAs}): ${cut !== undefined ? cut : written === undefined ? `stopped before checking every function (exit ${result.exit_code ?? "none"})` : `${reported} assume or admit written in the crate, beside the ${count} assume(has_resolved(…)) the log reads as Verus's own resolution inference`}`);
+            lines.push(`$ ${command.map(printedPath).join(" ")}   (${shownAs}): ${cut !== undefined ? cut : written === undefined ? `stopped before checking every function (exit ${result.exit_code ?? "none"})` : `${reported} assume or admit written in the crate, beside the ${count} assume(has_resolved(…)) the log reads as Verus's own resolution inference`}`);
             return { output, reported, log: written, cut };
         }
         finally {
             await rm(logs, { recursive: true, force: true });
         }
     };
-    let pass = await noCheating(crate, `in ${crate}`);
+    let pass = await noCheating(crate, `in ${printedPath(crate)}`);
     let unchecked;
     // A run counts only when it ran to its end: Verus writes its log before the diagnostics it defers, so a run stopped
     // after the log can have left refusals unprinted. And its log counts only when it reads whole and is the crate's.
@@ -3259,7 +8572,7 @@ function cutShort(result) {
         return `it was stopped${result.timed_out ? " at its deadline" : " by a signal"} before it ran to its end`;
     // The runner keeps only so much output: a count of refusals read from part of it says nothing.
     if (result.stdout_truncated || result.stderr_truncated)
-        return "its output was more than the runner keeps, so the errors it printed can't all be counted";
+        return "the runner cut its output short, so the errors it printed can't all be counted";
     if (result.exit_code === 0)
         return undefined;
     const output = `${result.stdout}${result.stderr}`;
@@ -3430,7 +8743,7 @@ async function markedSpecs(crate, project, run, log, crateName, metadata) {
             marks.set(source.path, { source, at: new Set() });
         marks.get(source.path).at.add(at);
     };
-    const where = (path, code, at) => `${relative(build.base, realPath(path)).split(sep).join("/")}:${lineOf(code, at)}`;
+    const where = (path, code, at) => `${printedPath(relative(build.base, realPath(path)).split(sep).join("/"))}:${lineOf(code, at)}`;
     for (const folder of build.packages) {
         for (const path of await rustSources(folder)) {
             const source = await readSource(path);
@@ -3514,7 +8827,7 @@ async function copyBuild(build) {
     const at = (path) => {
         const place = relative(build.base, realPath(path));
         if (place === ".." || place.startsWith(`..${sep}`) || isAbsolute(place))
-            throw new Error(`${path} isn't under ${build.base}, the folder a copy of the build is of`);
+            throw new Error(`${printedPath(path)} isn't under ${printedPath(build.base)}, the folder a copy of the build is of`);
         return join(root, place);
     };
     const copy = { at, original: text => text.split(root).join(build.base), remove: () => rm(root, { recursive: true, force: true }) };
@@ -3543,16 +8856,37 @@ async function rustSources(dir) {
     return found;
 }
 /**
+ * The account the caller keeps, with its run's standard output read into the ledger: Verus's JSON documents of the
+ * package's crates, read whole, each line that can't be read unread; output the runner cut short incomplete, and none of
+ * it read as a document. The errors Verus counted are in the plain lines of the crates of other packages and in the
+ * documents of the package's.
+ */
+function settled(ledger, { stdout, truncated, subject, printerStops: _, ...account }) {
+    const lines = [...account.lines];
+    const documents = ledger.records(readVerusDocuments(stdout), `${subject}'s output`, lines);
+    if (truncated) {
+        lines.push(ledger.incomplete(`INCOMPLETE ${subject}: the runner cut its standard output short, so Verus's results for it can't be read whole`));
+        documents.length = 0;
+    }
+    const counted = [verificationErrors(account.output), ...documents.map(document => document.errors)].filter((count) => count !== undefined);
+    return { ...account, lines, documents, ...counted.length ? { errors: counted.reduce((sum, count) => sum + count, 0) } : {} };
+}
+/**
  * The same target's account from a copy of the project in which every non-ASCII identifier has an ASCII stand-in, since
  * Verus's VIR logger panics on such an identifier; every printed line names the source's own identifiers again. The copy
- * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along.
+ * is of the crate's build (see buildFolders), so `#[path]` modules and path dependencies come along. Only a first run
+ * the printer stopped on an atom that holds one of those identifiers (its `printerStops`, see readPrinterStops) is set
+ * aside for it: any other failure stays the account's, and this gives back undefined.
  */
-async function renamedAccount(crate, packageName, crateName, flags, run, verusVersion, metadata) {
+async function renamedAccount(crate, packageName, crateName, flags, run, verusVersion, metadata, printerStops) {
     const build = buildFolders(crate, metadata);
     const sources = (await Promise.all(build.folders.map(rustSources))).flat();
     const texts = await Promise.all(sources.map(path => readFile(path, "utf8")));
     const standIns = asciiStandIns(texts);
-    if (!standIns.size)
+    // The identifier the printer stopped on, whole, compared as rustc spells it, in NFC, whatever spelling the source uses
+    // (the copy renames the source's own): never one that is only part of a longer name in the atom.
+    const names = (atom, name) => new RegExp(`(?<!\\p{ID_Continue})${name.normalize("NFC").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\p{ID_Continue})`, "u").test(atom.normalize("NFC"));
+    if (!printerStops.some(atom => [...standIns.keys()].some(name => names(atom, name))))
         return undefined;
     const copy = await copyBuild(build);
     try {
@@ -3562,12 +8896,13 @@ async function renamedAccount(crate, packageName, crateName, flags, run, verusVe
         const account = await targetAccount(copy.at(crate), packageName, crateName, flags, run, verusVersion, `${accountTarget(crate, metadata)}-ascii`, [], copy.at(projectRootOf(crate)));
         const back = (text) => fromStandIns(copy.original(text), standIns);
         return {
-            exit: account.exit, output: account.output, ...account.errors === undefined ? {} : { errors: account.errors },
+            exit: account.exit, output: account.output, stdout: back(account.stdout), truncated: account.truncated, subject: account.subject, printerStops: account.printerStops.map(back),
             lines: [`Verus's VIR log could not be read for ${packageName}, and its sources have ${standIns.size} non-ASCII identifier(s) (${[...standIns.keys()].join(", ")}), which this Verus's --log vir didn't get past. Read instead from a copy in which each has an ASCII stand-in; every name below is mapped back:`, ...account.lines.map(back)],
             ...account.items === undefined ? {} : { items: account.items.map(item => ({ ...item, path: back(item.path), file: back(item.file), detail: back(item.detail) })) },
             ...account.ghost === undefined ? {} : { ghost: new Set([...account.ghost].map(back)) },
             ...account.ghostTraits === undefined ? {} : { ghostTraits: new Set([...account.ghostTraits].map(back)) },
             ...account.verified === undefined ? {} : { verified: new Set([...account.verified].map(back)) },
+            ...account.checked === undefined ? {} : { checked: account.checked.map(fn => ({ ...fn, file: back(fn.file), name: back(fn.name) })) },
             ...account.vir === undefined ? {} : { vir: { traits: new Set([...account.vir.traits].map(back)), types: new Set([...account.vir.types].map(back)), methods: account.vir.methods.map(method => ({ ...method, file: back(method.file), impl: back(method.impl), trait: back(method.trait), ...method.self === undefined ? {} : { self: back(method.self) } })) } },
             ...account.problems === undefined ? {} : { problems: account.problems.map(back) },
             ...account.unreadable === undefined ? {} : { unreadable: account.unreadable },
@@ -3589,8 +8924,6 @@ const specModulePaths = [`src/${specModuleName}.rs`, `src/${specModuleName}/`];
 const absoluteFiles = (crate, files) => new Set(files.map(file => /[\\/]$/.test(file) ? `${resolve(crate, file)}${sep}` : resolve(crate, file)));
 /** The ids of the specs of code outside `verus!`, which belong in the crate's spec module. */
 const outsideSpecs = new Set(["assume_specification", "external_type_specification", "external_trait_specification"]);
-/** `text` as one word of a POSIX shell command: as it is when nothing in it is special to the shell, else in single quotes. */
-const shellWord = (text) => /^[\w@%+=:,./-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`;
 /** Whether a package is one Verus verifies: `verify = true` under `[package.metadata.verus]`, or nothing known of it. */
 const verifies = (entry) => entry.metadata === undefined || entry.metadata?.verus?.verify === true;
 /** The project the crate at `dir` belongs to: the nearest folder at or above it with a `.git`, or `dir` itself. */
@@ -3881,7 +9214,7 @@ async function trustedExterns(packageName, flags, run, metadata, root, names, ed
         const target = entry.targets?.find(candidate => candidate.kind.some(kind => builtKinds.includes(kind)));
         return target === undefined ? undefined : crateNameOf(target.name);
     };
-    const described = (entry) => entry === undefined ? "a package cargo metadata doesn't list" : `${entry.name} ${entry.version ?? ""} from ${entry.source ?? (entry.manifest_path === undefined ? "a path" : dirname(entry.manifest_path))}`;
+    const described = (entry) => entry === undefined ? "a package cargo metadata doesn't list" : `${entry.name} ${entry.version ?? ""} from ${entry.source ?? (entry.manifest_path === undefined ? "a path" : printedPath(dirname(entry.manifest_path)))}`;
     const own = metadata.packages.find(entry => entry.name === packageName && metadata.workspace_members?.includes(entry.id ?? ""));
     const node = metadata.resolve?.nodes.find(candidate => candidate.id === own?.id);
     // Every `extern crate X as N;` among the root's items: any item that ends so is one, whatever attributes it has.
@@ -4198,7 +9531,7 @@ async function compiledImpls(crate, packageName, crateName, flags, edition, run,
         // Each mark comes back once at most, but an impl's in a `macro_rules!` body's, once per call.
         for (const [index, count] of seen)
             if (count > 1 && !sites[index].inMacro)
-                return { error: `the ${sites[index].kind === "site" ? "impl" : "item"} written at ${relative(project, sites[index].source.path)}:${sites[index].line} comes back ${count} times, so where each impl is written can't be told` };
+                return { error: `the ${sites[index].kind === "site" ? "impl" : "item"} written at ${printedPath(relative(project, sites[index].source.path))}:${sites[index].line} comes back ${count} times, so where each impl is written can't be told` };
         const text = expanded.stdout;
         const mask = maskRust(text);
         const region = regions(sites, marks, mask.code);
@@ -4487,17 +9820,17 @@ function writtenByBuiltin(record, copyCrate, copied, packageDir) {
         if (!sourceLines.has(site.source))
             sourceLines.set(site.source, lineIndex(site.source.text));
         const lines = sourceLines.get(site.source);
-        const where = (entry) => `#[derive(${entry.path})] at ${relative(packageDir, site.source.path).split(sep).join("/")}:${lines.lineOf(entry.start)}`;
+        const where = (entry) => `#[derive(${entry.path})] at ${printedPath(relative(packageDir, site.source.path).split(sep).join("/"))}:${lines.lineOf(entry.start)}`;
         const named = deriveEntriesOf(site, name).filter(entry => entry.name === writer.name);
         // Another attribute macro around a derive of that name could hand rustc's built-in derive tokens placed where the
         // code wrote the derive, and so pass for it.
         for (const entry of named) {
             const other = attributeMacros(site.source.path, entry.start, entry.end, writer.attribute);
             if (other !== undefined)
-                return { refused: `the attribute written around ${where(entry)} ran ${other.value.macro === undefined ? "no macro rustc found" : other.value.macro.path}, not rustc's built-in derive` };
+                return { refused: `the attribute written around ${where(entry)} ran ${printedPath(other.value.macro === undefined ? "no macro rustc found" : other.value.macro.path)}, not rustc's built-in derive` };
         }
         if (producer === undefined || producer.kind !== "Derive")
-            return { refused: producer === undefined ? "rustc's record doesn't say which macro wrote it" : `rustc's record shows ${producer.macro === undefined ? "a macro" : producer.macro.path} wrote it, not a derive` };
+            return { refused: producer === undefined ? "rustc's record doesn't say which macro wrote it" : `rustc's record shows ${printedPath(producer.macro === undefined ? "a macro" : producer.macro.path)} wrote it, not a derive` };
         const at = placeOf(producer);
         const entry = at === undefined || at.source !== site.source ? undefined : named.find(found => found.start === at.start && found.end === at.end);
         if (entry === undefined)
@@ -4505,11 +9838,11 @@ function writtenByBuiltin(record, copyCrate, copied, packageDir) {
         if (!at.root)
             return { refused: `rustc's record shows a macro wrote ${where(entry)}` };
         if (producer.name !== entry.path || producer.macro?.identity !== writer.identity)
-            return { refused: `rustc ran ${producer.macro === undefined ? "no macro it found" : producer.macro.path} for ${where(entry)}, not its built-in ${writer.path}` };
+            return { refused: `rustc ran ${printedPath(producer.macro === undefined ? "no macro it found" : producer.macro.path)} for ${where(entry)}, not its built-in ${printedPath(writer.path)}` };
         const attribute = producer.parent === undefined ? undefined : record?.expansions[producer.parent];
         const around = placeOf(attribute);
         if (attribute?.kind !== "Attr" || attribute.macro?.identity !== writer.attribute || around === undefined || !around.root || around.source !== site.source || around.start > entry.start || entry.end > around.end) {
-            return { refused: `the derive attribute that ran ${where(entry)} is ${attribute?.macro === undefined ? "no macro rustc found" : attribute.macro.path}${attribute?.macro?.identity === writer.attribute ? " invoked from another place" : ""}, not rustc's built-in derive written there` };
+            return { refused: `the derive attribute that ran ${where(entry)} is ${printedPath(attribute?.macro === undefined ? "no macro rustc found" : attribute.macro.path)}${attribute?.macro?.identity === writer.attribute ? " invoked from another place" : ""}, not rustc's built-in derive written there` };
         }
         return { derive: `#[derive(${entry.path})]`, macro: writer.path, source: site.source, line: lines.lineOf(entry.start) };
     };
@@ -4551,7 +9884,7 @@ async function langTraits(run, cwd) {
             const crates = await Promise.all(["core", "alloc", "std"].map(async (crate) => ({ crate, files: await rustSources(join(library, crate, "src")) })));
             const empty = crates.filter(entry => !entry.files.length).map(entry => entry.crate);
             if (empty.length)
-                return { error: `the standard library's source of ${toolchain} (${empty.join(", ")}) isn't installed in ${library}: run \`rustup component add rust-src --toolchain ${toolchain}\`` };
+                return { error: `the standard library's source of ${toolchain} (${empty.join(", ")}) isn't installed in ${printedPath(library)}: run \`rustup component add rust-src --toolchain ${toolchain}\`` };
             const files = crates.flatMap(entry => entry.files);
             const traits = new Set();
             const found = new Map();
@@ -4583,7 +9916,7 @@ async function langTraits(run, cwd) {
             // A whole source has lang-item and auto traits in core, and lang-item or auto traits in std: one that hasn't is cut short.
             const core = found.get("core");
             if (!core?.lang || !core.auto || !(found.get("std")?.lang || found.get("std")?.auto))
-                return { error: `the standard library's source in ${library} has ${core?.lang ?? 0} lang-item and ${core?.auto ?? 0} auto trait(s) in core and ${(found.get("std")?.lang ?? 0) + (found.get("std")?.auto ?? 0)} in std, so it isn't whole, and the traits rustc uses on its own can't be told: run \`rustup component add rust-src --toolchain ${toolchain}\` again` };
+                return { error: `the standard library's source in ${printedPath(library)} has ${core?.lang ?? 0} lang-item and ${core?.auto ?? 0} auto trait(s) in core and ${(found.get("std")?.lang ?? 0) + (found.get("std")?.auto ?? 0)} in std, so it isn't whole, and the traits rustc uses on its own can't be told: run \`rustup component add rust-src --toolchain ${toolchain}\` again` };
             return traits;
         })());
     return rustcTraits.get(toolchain);
@@ -4678,7 +10011,7 @@ function judgeRefute(run, at, items) {
     if (exitCode === null || exitCode >= 126)
         return { verdict: "interrupted", why: exitCode === null ? "the run was stopped by a signal" : `the run exited ${exitCode}, a program that couldn't run` };
     if (run.truncated)
-        return { verdict: "unattributed", why: "its output was more than the runner keeps, so it can't be read whole" };
+        return { verdict: "unattributed", why: "the runner cut its output short, so it can't be read whole" };
     if (read.unread.length)
         return { verdict: "unattributed", why: `its output holds ${read.unread.length} record(s) that can't be read, each shown as UNREAD` };
     const { crate } = at;
@@ -4741,8 +10074,11 @@ const verdictOrder = ["rejected", "absent", "interrupted", "unattributed", "veri
  * Each refuted test of `items` enabled alone in each test target of the package `entry` at `crate`, until one target's
  * run rejects it (judgeRefute): its lines and problems as the account prints them, and what the runs came to over all
  * the tests: refuted when Verus rejected each; else verified when it verified one in a target that compiles it; else
- * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. `targetDir`, when given, is where cargo builds, cleaned of the package
- * before each run; else cargo builds where its environment says.
+ * unattributed when one's failure can't be told to be its own, or no target compiles one; else interrupted. A test runs
+ * first in the target whose root file holds it, where it is compiled, then in each other target in refuteTargets'
+ * order; the order changes only how many runs it takes, since the first rejection ends the test's runs and the other
+ * outcomes count by verdictOrder whatever their order. `targetDir`, when given, is where cargo builds, cleaned of the
+ * package before each run; else cargo builds where its environment says.
  */
 async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
     const lines = [];
@@ -4760,7 +10096,7 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
         // Under --cfg pdd_refute="<name>" every item so gated changes: a name on two tests can't tell whose error it is.
         const named = items.filter(item => item.name === name);
         if (named.length > 1) {
-            problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${relative(crate, item.file)} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
+            problems.push(`REFUTE NAME "${name}" names ${named.length} refuted tests (${named.map(item => `${printedPath(relative(crate, item.file))} line ${item.start.line}`).join(", ")}): give each its own name, so Verus's error can be told to be one test's`);
             if (verdictOrder.indexOf("unattributed") > verdictOrder.indexOf(outcome))
                 outcome = "unattributed";
             continue;
@@ -4769,7 +10105,8 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
         /** The runs whose output wasn't read whole (a record that can't be read, or cut short): with one, no outcome of the test's runs is taken as whole. */
         const partialRuns = [];
         let found;
-        for (const { target, crate: crateName, flags, shared } of targets) {
+        const holdsTest = (entry) => entry.target.src_path !== undefined && named.some(item => resolve(entry.target.src_path) === item.file);
+        for (const { target, crate: crateName, flags, shared } of [...targets.filter(holdsTest), ...targets.filter(entry => !holdsTest(entry))]) {
             const dir = targetDir === undefined ? [] : ["--target-dir", targetDir];
             // In the C locale, as the reader reads what the tools print.
             const verify = async (verusArgs, functions) => {
@@ -4796,7 +10133,7 @@ async function refuteRuns(crate, entry, items, run, workspace, targetDir) {
                 for (const entry of run.read.unread)
                     problems.push(`UNREAD     ${flags.join(" ")} run of ${name}: ${entry}`);
                 if (run.truncated)
-                    problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: its output was more than the runner keeps, so it wasn't read whole`);
+                    problems.push(`INCOMPLETE ${flags.join(" ")} run of ${name}: the runner cut its output short, so it wasn't read whole`);
                 if (run.read.unread.length || run.truncated)
                     partialRuns.push(flags.join(" "));
             };
@@ -4849,14 +10186,14 @@ const refuteNameProblem = (name) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? unde
  * anywhere; and each refuted one (`#[cfg(pdd_refute = "<name>")]`, off by default) enabled alone, which Verus must
  * reject in some test target: a refuted test that verifies means the contract allows an answer it was meant to rule out.
  */
-async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
+async function proofTests(ledger, crate, entry, sources, run, verusVersion, metadata) {
     const packageName = entry.name;
     const refuted = sources.map(source => ({ source, ...refutedItems(source.text) }));
-    const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${source.path} ${line}`));
+    const unsupported = refuted.flatMap(({ source, unsupported: lines }) => lines.map(line => `REFUTE FORM ${printedPath(source.path)} ${line}`));
     const gated = refuted.flatMap(({ source, items: found }) => found.map(item => ({ ...item, file: source.path })));
     const refutes = [...new Set(gated.map(item => item.name))].sort();
     if (!refutes.length && !unsupported.length && !sources.some(source => /\bpdd_spot\b/.test(source.text)))
-        return { lines: [], problems: [], items: [], complete: true };
+        return { lines: [], problems: [], items: [], complete: true, verified: [] };
     const isLib = (target) => target.kind.some(kind => kind !== "bin" && builtKinds.includes(kind));
     const testTargets = [...entry.targets ?? []]
         .sort((a, b) => Number(isLib(b)) - Number(isLib(a)))
@@ -4866,15 +10203,32 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
     const lines = [];
     const problems = [...unsupported];
     const items = [];
+    /** Each function whose body a test target's run checked, with no error and its log read: its file, read from the crate, where it starts, and its name. */
+    const verified = [];
     let complete = true;
     for (const { name, flags } of testTargets) {
-        const account = await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata);
+        // Each test build's run is a target that must verify too: its crate verified whole, whatever SPOT it holds.
+        const label = `${packageName} ${flags.join(" ")}`;
+        const unknownTarget = targetObligation(ledger, label);
+        if (unknownTarget !== undefined)
+            lines.push(unknownTarget);
+        const account = settled(ledger, await targetAccount(crate, packageName, name, flags, run, verusVersion, accountTarget(crate, metadata), [], projectRootOf(crate), metadata));
         lines.push(...account.lines);
         problems.push(...account.problems ?? []);
         if (account.items === undefined)
             complete = false;
         else
             items.push(...account.items);
+        // A run that shows each crate it builds verified whole (see verifiedWhole) shows the bodies its log says Verus checked
+        // verified. Each function's name is as Rust code names it: Verus's path may add a disambiguator (`vdis%1%spot_x`).
+        if (verifiedWhole(account, flags, entry)) {
+            ledger.evidence("verified", label, `Verus's run of ${label}`);
+            for (const fn of account.checked ?? []) {
+                const file = resolveFile(fn.file, crate, projectRootOf(crate));
+                if (file !== undefined)
+                    verified.push({ ...fn, file });
+            }
+        }
         if (account.exit !== 0 || account.errors !== 0)
             problems.push(`SPOTS FAIL ${packageName} ${flags.join(" ")}: with its tests compiled, the crate doesn't verify, so a proof-oriented test's answer doesn't follow from the contracts: ${lastChars(account.output.trim(), 800)}`);
     }
@@ -4883,7 +10237,71 @@ async function proofTests(crate, entry, sources, run, verusVersion, metadata) {
         lines.push(...refuted.lines);
         problems.push(...refuted.problems);
     }
-    return { lines, problems, items, complete };
+    return { lines, problems, items, complete, verified };
+}
+/**
+ * The proof-oriented tests the sources mark, each a function whose doc comment opens `/// pdd_spot`: the file, the
+ * function's name and the line its doc comment is on; or, for a mark with no function after it, that line, `refused`.
+ */
+function spotsIn(source) {
+    const spots = [];
+    // The code with each attribute blanked, nested brackets and all: only attributes, other comments and a function's
+    // qualifiers stand between the mark and its function.
+    // In UTF-16 code units, as the attribute ranges and comment offsets count; only the column is counted in characters.
+    const blank = source.code.split("");
+    for (const attribute of attributes(source.code))
+        blank.fill(" ", attribute.start, attribute.end);
+    const code = blank.join("");
+    for (const comment of source.comments) {
+        if (!/^\/\/\/\s*pdd_spot\b/.test(comment.text.trim()))
+            continue;
+        // A function's head as refutedItems reads one, its name any Unicode identifier, raw (`r#type`) or not.
+        const fn = /^(\s*)(?:(pub(?:\s*\([^)]*\))?)\s+)?((?:(?:const|async|unsafe|extern(?:\s*"[^"]*")?|exec|proof|spec|open|closed|default)\s+)*)fn\s+(?:r#)?([\p{XID_Start}_]\p{XID_Continue}*)/u.exec(code.slice(comment.end));
+        if (fn === null)
+            spots.push({ refused: comment.line });
+        else {
+            // Where its declaration starts, past its attributes, as Verus's log places a function: at its visibility; with none,
+            // at its first Rust qualifier (const, async, unsafe, extern, default), or at `fn`, past Verus's own exec, proof,
+            // spec, open or closed. Its line, and its column in characters from 1.
+            const rust = /\b(?:const|async|unsafe|extern|default)\b/.exec(fn[3]);
+            const start = comment.end + fn[1].length + (fn[2] !== undefined ? 0 : rust !== null ? rust.index : fn[3].length);
+            const before = source.text.slice(0, start).split("\n");
+            spots.push({ file: source.path, name: fn[4].normalize("NFC"), line: comment.line, at: { line: before.length, column: [...before.at(-1)].length + 1 } });
+        }
+    }
+    return spots;
+}
+/** A SPOT's key: its file, the line and column its declaration starts at, and its name, so no other item of its file can stand for it. */
+const spotKey = (file, line, column, name) => `${file}:${line}:${column}::${name}`;
+/**
+ * The obligations of the proof-oriented tests in a package's sources: each SPOT, keyed by its file, as the account
+ * shows it, the line and column its declaration starts at and its name (see spotKey), which only a test target's run
+ * that checked its body, with no error and its log read, is evidence of. A SPOT no test target compiles, or one outside
+ * verus!, which Verus never verifies, stays unproved. Each file that marks one is a source of the account. Gives back
+ * the lines to print, and the keys of the SPOTs.
+ */
+function spotObligations(ledger, sources, show) {
+    const lines = [];
+    const keys = new Set();
+    for (const source of sources) {
+        const spots = spotsIn(source);
+        // Each file by its path from the crate, with `/` between names on every system, as the account shows it.
+        const from = show(source.path);
+        if (spots.length)
+            ledger.source(from);
+        for (const spot of spots) {
+            if ("refused" in spot) {
+                lines.push(ledger.refusal(`SPOT FORM  ${from}:${spot.refused}  a /// pdd_spot doc line that no function follows, so no proof-oriented test is there for Verus to verify`));
+                continue;
+            }
+            const key = spotKey(show(spot.file), spot.at.line, spot.at.column, spot.name);
+            keys.add(key);
+            const unknown = ledger.obligation(from, "spot", key, `${show(spot.file)}:${spot.line}`);
+            if (unknown !== undefined)
+                lines.push(unknown);
+        }
+    }
+    return { lines, keys };
 }
 /** The `-C` keys of rustflags that change only how code is generated or which warnings rustc gives, never what it compiles. */
 const codegenKeys = new Set(["target-cpu", "opt-level", "debuginfo", "codegen-units", "split-debuginfo", "strip", "force-frame-pointers", "incremental", "lto"]);
@@ -4969,6 +10387,7 @@ const passedVariables = /^(?:HOME|USER|LOGNAME|USERNAME|LANG|TMPDIR|TMP|TEMP|Sys
  */
 function buildEnvironment(crate, verusVersion, env = process.env, platform = process.platform) {
     const problems = [];
+    const refused = [];
     const lines = [];
     const windows = platform === "win32";
     // The caller's temporary folder, as os.tmpdir() reads it from the environment.
@@ -4984,9 +10403,9 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     // Windows they don't agree: Rust's Command takes `<name>.exe` only, cmd and PowerShell take PATHEXT's extensions in its
     // order (PowerShell `.ps1` too), Node's child_process `.com` or `.exe`, and cmd and Node look in the current folder,
     // the crate's, before PATH. So on Windows every file any of them could take there is held to it, wherever on PATH.
-    const fix = (folder) => `install it under ${trusted.join(", ")}, or take ${folder} off PATH`;
+    const fix = (folder) => `install it under ${trusted.map(printedPath).join(", ")}, or take ${printedPath(folder)} off PATH`;
     // On Windows cmd and Node look in the current folder, the crate's, before PATH: what is there runs whatever PATH says.
-    const inCrate = (program, found, as) => `BUILD ENV PATH: ${program} is ${found}${as}, in the crate's own folder, which cmd and Node search before PATH on Windows, so the build that ships here may not be what Verus checked: remove it from the crate's folder`;
+    const inCrate = (program, found, as) => `BUILD ENV PATH: ${program} is ${printedPath(found)}${as}, in the crate's own folder, which cmd and Node search before PATH on Windows, so the build that ships here may not be what Verus checked: remove it from the crate's folder`;
     const seen = new Set();
     const kept = [];
     const reported = new Set();
@@ -5023,16 +10442,18 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
                 if (!variant)
                     seen.add(program);
             }
-            const as = found === file ? "" : ` (${file})`;
+            const as = found === file ? "" : ` (${printedPath(file)})`;
             // The folder PATH names and the program it gives, each where it really is: a link elsewhere is as trusted as the
             // folder it sits in, which can point it at anything later, and the account's own PATH keeps only trusted folders.
             const problem = entry === undefined ? inCrate(program, found, as)
-                : inside(real) || inside(found) ? `BUILD ENV PATH: ${program} is ${found}${as}, in a folder of the project or the temporary folder, so the build that ships here may not be what Verus checked: ${fix(named)}`
-                    : !isTrusted(real) || !isTrusted(found) ? `BUILD ENV PATH: ${program} is ${found}${as}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so the build that ships here may not be what Verus checked: ${fix(named)}`
+                : inside(real) || inside(found) ? `BUILD ENV PATH: ${program} is ${printedPath(found)}${as}, in a folder of the project or the temporary folder, so the build that ships here may not be what Verus checked: ${fix(named)}`
+                    : !isTrusted(real) || !isTrusted(found) ? `BUILD ENV PATH: ${program} is ${printedPath(found)}${as}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so the build that ships here may not be what Verus checked: ${fix(named)}`
                         : undefined;
             if (problem !== undefined && !reported.has(problem)) {
                 reported.add(problem);
                 problems.push(problem);
+                if (entry !== undefined && /^verus(?:\.exe)?$/i.test(program))
+                    refused.push({ found, file, reason: inside(real) || inside(found) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in" });
             }
         }
     }
@@ -5085,9 +10506,11 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
         if (beside === undefined)
             return false;
         const real = realPath(beside);
-        const problem = `BUILD ENV PATH: verus is ${found}${found === file ? "" : ` (${file})`}, whose ${basename(beside)} beside it, ${real}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install Verus in pdd-kit's tools folder with its own ${basename(beside)}`;
-        if (!problems.includes(problem))
+        const problem = `BUILD ENV PATH: verus is ${printedPath(found)}${found === file ? "" : ` (${printedPath(file)})`}, whose ${printedPath(basename(beside))} beside it, ${printedPath(real)}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install Verus in pdd-kit's tools folder with its own ${printedPath(basename(beside))}`;
+        if (!problems.includes(problem)) {
             problems.push(problem);
+            refused.push({ found, file, reason: `whose ${printedPath(basename(beside))} beside it, ${printedPath(real)}, is ${inside(real) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}` });
+        }
         return true;
     }).some(Boolean);
     // Fail closed: a trusted folder holding a program the account's own PATH would run that really is somewhere not trusted
@@ -5119,18 +10542,18 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
     const beside = z3 !== undefined && existsSync(z3) ? realPath(z3) : undefined;
     // The Z3 is run by name too, through VERUS_Z3_PATH: it is held to the same folders as every other program.
     if (beside !== undefined && !isTrusted(beside))
-        problems.push(`BUILD ENV z3: the Z3 beside ${verus}, ${beside}, is ${inside(beside) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the account doesn't run Verus with it: install Verus in pdd-kit's tools folder with its own Z3`);
+        problems.push(`BUILD ENV z3: the Z3 beside ${printedPath(verus)}, ${printedPath(beside)}, is ${inside(beside) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the account doesn't run Verus with it: install Verus in pdd-kit's tools folder with its own Z3`);
     const bundled = beside !== undefined && isTrusted(beside) ? beside : undefined;
     const variable = (name) => env[name] === undefined || env[name] === "" ? undefined : env[name];
     if (variable("VERUS_Z3_PATH") !== undefined && realPath(variable("VERUS_Z3_PATH")) !== bundled)
-        problems.push(`BUILD ENV VERUS_Z3_PATH=${variable("VERUS_Z3_PATH")} isn't the Z3 of the Verus on PATH${bundled === undefined ? "" : `, ${bundled}`}: the account checks with that one, and anything else this environment runs Verus with may answer otherwise`);
+        problems.push(`BUILD ENV VERUS_Z3_PATH=${printedPath(variable("VERUS_Z3_PATH"))} isn't the Z3 of the Verus on PATH${bundled === undefined ? "" : `, ${printedPath(bundled)}`}: the account checks with that one, and anything else this environment runs Verus with may answer otherwise`);
     for (const name of ["CARGO_HOME", "RUSTUP_HOME"])
         if (variable(name) !== undefined && inside(realPath(variable(name))))
-            problems.push(`BUILD ENV ${name}=${variable(name)} is a folder of the project or the temporary folder, whose configuration, crates or toolchains a committed file can be`);
+            problems.push(`BUILD ENV ${name}=${printedPath(variable(name))} is a folder of the project or the temporary folder, whose configuration, crates or toolchains a committed file can be`);
     for (const [name, value] of Object.entries(env)) {
         if (value === undefined || value === "")
             continue;
-        const refuse = (why) => problems.push(`BUILD ENV ${name}=${value}: ${why}, so the build that ships here may not be what Verus checked`);
+        const refuse = (why) => problems.push(`BUILD ENV ${name}=${printedPath(value)}: ${why}, so the build that ships here may not be what Verus checked`);
         if (["RUSTC", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_BUILD_RUSTC", "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"].includes(name))
             refuse("cargo runs it in place of rustc or around it");
         else if (name === "CARGO_ENCODED_RUSTFLAGS")
@@ -5142,7 +10565,7 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
                 refuse("links with a program other than a standard linker");
         }
         else if (/^CARGO_TARGET_.+_RUNNER$/.test(name))
-            lines.push(`note: ${name}=${value} runs the built binaries; it changes nothing that is built`);
+            lines.push(`note: ${name}=${printedPath(value)} runs the built binaries; it changes nothing that is built`);
         else if (/^CARGO_PROFILE_[A-Z0-9_]+_(?:PANIC|RPATH|DEBUG_ASSERTIONS)$/.test(name) || (/^CARGO_PROFILE_[A-Z0-9_]+_OVERFLOW_CHECKS$/.test(name) && value !== "true"))
             refuse("changes how the code runs, beyond how it is generated");
         else if (name === "CARGO_BUILD_TARGET" && /\.json$|^\[/.test(value.trim()))
@@ -5163,7 +10586,7 @@ function buildEnvironment(crate, verusVersion, env = process.env, platform = pro
         clean.PATHEXT = cleanPathExtensions;
     if (bundled !== undefined)
         clean.VERUS_Z3_PATH = bundled;
-    return { env: clean, untrusted, trusted, problems, lines };
+    return { env: clean, untrusted, trusted, problems, lines, refused };
 }
 /**
  * The name Verus gives its release bundle for a platform, as Node names the platform: the processor (`x86` for x64),
@@ -5194,7 +10617,7 @@ const verusPlatforms = (release) => Object.keys(release.sha256).filter(platform 
  * install, by which `pdd-kit uninstall --purge` knows the folder is PDD Kit's to remove. A repair takes the old mark away
  * before it touches the bundle, so an uninstall that listed the folder while the repair ran keeps what the repair put
  * there. A folder that was there before without the mark stays unmarked, and so does one whose id couldn't be read from
- * /dev/urandom. Every program it runs is the system's own (`command -p`, and Windows' own curl under Git for Windows),
+ * /dev/urandom. Every program it runs is the system's own (system.ts's `system_run`, and Windows' own curl under Git for Windows),
  * never one PATH names. VERUS_RELEASES_URL names a mirror in GitHub's layout, which the checksum holds to as well.
  */
 function verusInstallLines(release, only) {
@@ -5209,26 +10632,27 @@ function verusInstallLines(release, only) {
     const markId = `s/^{"tool":"verus","version":"${release.version.replace(/[.[\]*^$\\/]/g, "\\$&")}","id":"\\([0-9a-f-]\\{1,\\}\\)"}$/\\1/p`;
     return [
         "set -eu",
+        systemProgramLine,
         `version=${release.version}`,
         systemLine,
         `case "$system" in ${bundles.join(" ")} *) echo "Verus $version has no build for ${only ?? "this machine ($system)"}, so nothing was installed: pdd-kit installs it on ${platformsText(platforms)}" >&2; exit 1 ;; esac`,
-        'work="$(command -p mktemp -d)"',
-        "trap 'command -p rm -rf \"$work\"' EXIT",
+        'work="$(system_run mktemp -d)"',
+        "trap 'system_run rm -rf \"$work\"' EXIT",
         'zip="$work/verus.zip"',
         // Git for Windows' own folders hold no curl: Windows' is the system's own there.
-        `case "$system" in MINGW* | MSYS*) curl="$(command -p cygpath -u -S)/curl.exe" ;; *) curl="$(command -p -v curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
+        `case "$system" in MINGW* | MSYS*) curl="$(system_run cygpath -u -S)/curl.exe" ;; *) curl="$(system_program curl)" || { echo "there is no curl in the system's folders, so nothing was installed" >&2; exit 1; } ;; esac`,
         `"$curl" --proto '=https,file' --tlsv1.2 -sSfL -o "$zip" "\${VERUS_RELEASES_URL:-https://github.com/verus-lang/verus/releases/download}/release/$version/verus-$version-$bundle.zip"`,
-        'sum="$(command -p sha256sum "$zip" 2>/dev/null || command -p shasum -a 256 "$zip")"',
+        'sum="$(system_run sha256sum "$zip" 2>/dev/null || system_run shasum -a 256 "$zip")"',
         `[ "\${sum%% *}" = "$pinned" ] || { echo "verus-$version-$bundle.zip has SHA-256 \${sum%% *}, not the $pinned pdd-kit pins, so nothing was installed" >&2; exit 1; }`,
-        ...findUnzipLines,
+        ...findUnzipLines(),
         unzipLine('"$zip"', '"$work/.verus"'),
         'dest="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/$version"',
         'mark="$dest/.pdd-kit-tool.json"',
-        'command -p mkdir -p "${dest%/*}"',
-        `if command -p mkdir "$dest" 2>/dev/null; then own=yes; elif [ -f "$mark" ] && [ ! -L "$mark" ] && old="$(command -p sed -n '${markId}' "$mark")" && [ -n "$old" ] && command -p printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$old" | command -p cmp -s - "$mark"; then own=yes; command -p rm -f "$mark"; else own=no; fi`,
-        'command -p rm -rf "$dest/.verus"',
-        'command -p mv "$work/.verus" "$dest/.verus"',
-        `if [ "$own" = yes ] && id="$(command -p od -An -N16 -tx1 /dev/urandom | command -p tr -d ' \\n')" && [ -n "$id" ]; then command -p printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$id" > "$mark"; fi`,
+        'system_run mkdir -p "${dest%/*}"',
+        `if system_run mkdir "$dest" 2>/dev/null; then own=yes; elif [ -f "$mark" ] && [ ! -L "$mark" ] && old="$(system_run sed -n '${markId}' "$mark")" && [ -n "$old" ] && printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$old" | system_run cmp -s - "$mark"; then own=yes; system_run rm -f "$mark"; else own=no; fi`,
+        'system_run rm -rf "$dest/.verus"',
+        'system_run mv "$work/.verus" "$dest/.verus"',
+        `if [ "$own" = yes ] && id="$(system_run od -An -N16 -tx1 /dev/urandom | system_run tr -d ' \\n')" && [ -n "$id" ]; then printf '{"tool":"verus","version":"%s","id":"%s"}\\n' "$version" "$id" > "$mark"; fi`,
     ];
 }
 /** The folder of pdd-kit's tools folder that holds `version`'s bundle for a platform, as a shell word. */
@@ -5242,12 +10666,12 @@ const verusToolsBundle = (version, platform = process.platform, arch = process.a
 function missingVerus(environment, release, platform = process.platform) {
     if (accountVerus(environment, platform) !== undefined)
         return undefined;
-    const refused = environment.problems.map(line => /^BUILD ENV PATH: verus(?:\.exe)? is (.+?)(?: \(([^)]*)\))?, (in a folder of the project or the temporary folder|outside the folders the system, the Rust toolchain and PDD Kit install programs in|whose \S+ beside it, .+? is (?:in a folder of the project or the temporary folder|outside the folders the system, the Rust toolchain and PDD Kit install programs in)), /.exec(line)).find(found => found !== null);
+    const refused = environment.refused[0];
     const why = refused === undefined ? "there is no verus on PATH"
-        : refused[3].startsWith("whose ") ? `the verus on PATH, ${refused[1]}, would run ${refused[3].slice("whose ".length).replace(/ beside it, /, " from beside it, ")}, where the account never runs a program`
-            : `the verus on PATH, ${refused[1]}, is ${refused[3]}, where the account never runs a program`;
+        : refused.reason.startsWith("whose ") ? `the verus on PATH, ${printedPath(refused.found)}, would run ${refused.reason.slice("whose ".length).replace(/ beside it, /, " from beside it, ")}, where the account never runs a program`
+            : `the verus on PATH, ${printedPath(refused.found)}, is ${refused.reason}, where the account never runs a program`;
     // The account finds the release in pdd-kit's tools folder itself: PATH needs nothing, but a Verus it refuses has to leave it.
-    const leave = refused === undefined ? "" : `Take ${dirname(refused[2] ?? refused[1])} off PATH, and i`;
+    const leave = refused === undefined ? "" : `Take ${printedPath(dirname(refused.file))} off PATH, and i`;
     // A platform the release has no bundle for, such as a Linux whose C library is musl, has nothing to install.
     const here = hostPlatform(platform);
     if (!verusPlatforms(release).includes(here))
@@ -5413,7 +10837,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
     const ask = async (format) => run(["cargo", "config", "get", "-Zunstable-options", ...format], { cwd: crate, timeoutMs: quickTimeoutMs, env: { RUSTC_BOOTSTRAP: "1" } });
     const [json, shown] = [await ask(["--format", "json"]), await ask(["--show-origin"])];
     if (json.exit_code !== 0)
-        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${crate}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stderr.trim(), 400)}`] };
+        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` failed in ${printedPath(crate)}, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stderr.trim(), 400)}`] };
     // Where each key was set: the file `--show-origin` names on its line; for an array, which cargo merges from every file
     // that sets it, the file of each element.
     const origins = new Map();
@@ -5430,7 +10854,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
         parsed = JSON.parse(json.stdout);
     }
     catch {
-        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${crate} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stdout.trim(), 200)}`] };
+        return { lines, problems: [`UNREAD build configuration: \`cargo config get\` in ${printedPath(crate)} printed no configuration, so whether it hands rustc other code or flags than cargo metadata shows is unknown: ${lastChars(json.stdout.trim(), 200)}`] };
     }
     const keys = [];
     const flatten = (value, path) => {
@@ -5442,7 +10866,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
     };
     flatten(parsed, []);
     const originOf = (path) => origins.get(JSON.stringify(path)) ?? origins.get(JSON.stringify([...path, "value"]));
-    const from = (path) => `${path.join(".")} (${originOf(path) ?? "cargo's configuration"})`;
+    const from = (path) => `${path.join(".")} (${printedPath(originOf(path) ?? "cargo's configuration")})`;
     const variables = new Set();
     const strings = (value) => Array.isArray(value) ? value.map(String) : String(value).split(/\s+/).filter(Boolean);
     // The linkers the build that ships here runs by name, each with where it was set and, when it was set for one target,
@@ -5477,7 +10901,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
             refuse("makes `cargo verus` run something else");
         else if ((head === "build" || head === "host" || head === "target" || head === "profile") && path.at(-1) === "rustflags") {
             const flags = strings(value);
-            problems.push(...rustflagProblems(flags, index => `${path.join(".")} (${elements.get(JSON.stringify(path))?.[index] ?? originOf(path) ?? "cargo's configuration"})`));
+            problems.push(...rustflagProblems(flags, index => `${path.join(".")} (${printedPath(elements.get(JSON.stringify(path))?.[index] ?? originOf(path) ?? "cargo's configuration")})`));
             for (const name of linkersIn(flags))
                 linkers.push({ name, where: `CONFIG ${from(path)}`, triple: tripleOf(path) });
         }
@@ -5529,16 +10953,16 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
         // Any other is refused as it is (see plainLinker, plainLinkArg).
         if (!plainLinker(name) && !/^ld\.(?:lld|mold|gold|bfd)$/.test(name))
             continue;
-        const fix = `install ${name} under ${trusted.join(", ")}, or ${where.startsWith("ENV") ? "unset the variable" : "remove the key"}`;
+        const fix = `install ${name} under ${trusted.map(printedPath).join(", ")}, or ${where.startsWith("ENV") ? "unset the variable" : "remove the key"}`;
         const found = onPath(name, env);
         if (found === undefined) {
             if (triple === undefined || triples.size === 0 || triples.has(snake(triple)))
                 problems.push(`BUILD ${where}: the linker ${name} isn't on PATH, so which program links what ships here isn't known: ${fix}`);
         }
         else if (inside(found))
-            problems.push(`BUILD ${where}: the linker ${name} is ${found}, a program of the project or the temporary folder, so what ships may not be what Verus checked: ${fix}`);
+            problems.push(`BUILD ${where}: the linker ${name} is ${printedPath(found)}, a program of the project or the temporary folder, so what ships may not be what Verus checked: ${fix}`);
         else if (!under(found, trusted))
-            problems.push(`BUILD ${where}: the linker ${name} is ${found}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so what ships may not be what Verus checked: ${fix}`);
+            problems.push(`BUILD ${where}: the linker ${name} is ${printedPath(found)}, outside the folders the system, the Rust toolchain and PDD Kit install programs in, so what ships may not be what Verus checked: ${fix}`);
     }
     // The toolchains rustup's proxies run, with their links followed: the crate's own build's (the caller's
     // RUSTUP_TOOLCHAIN when it names one, else the crate's rust-toolchain.toml or the default) and Verus's.
@@ -5551,7 +10975,7 @@ async function buildConfigProblems(crate, run, environment, env = process.env) {
             continue;
         const found = realPath(sysroot);
         if (inside(found) || !under(found, trusted))
-            problems.push(`BUILD ENV rustc: ${whose} compiles with the toolchain at ${found}, ${inside(found) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install it under ${trusted.join(", ")}`);
+            problems.push(`BUILD ENV rustc: ${whose} compiles with the toolchain at ${printedPath(found)}, ${inside(found) ? "in a folder of the project or the temporary folder" : "outside the folders the system, the Rust toolchain and PDD Kit install programs in"}, so the build that ships here may not be what Verus checked: install it under ${trusted.map(printedPath).join(", ")}`);
     }
     return { lines, problems };
 }
@@ -5583,8 +11007,6 @@ function configEntries(text) {
     }
     return entries;
 }
-/** The line `trust` ends with when every assumption carries its TRUSTED comment and nothing is compiled differently for the verifier. */
-const trustJustified = "trust account: justified";
 /**
  * The trusted items of one target's log (`items`) that are methods of an impl that target's build compiles and the
  * account trusts as the compiler's (`compilers`, each with its type, its trait and the place rustc's record gives the
@@ -5617,6 +11039,30 @@ function compilersItemsOf(items, implNames, compilers, crate, root) {
         return implsOf.get(key) === 1 && name.trait === friendlyName(item.trait) && path !== undefined && credited.has(`${key}\0${path}\0${name.line}`);
     });
 }
+/** The crate types Cargo links into a package's other targets (its `is_linkable`), so their runs build the library too. */
+const linkedKinds = ["lib", "rlib", "dylib", "proc-macro"];
+/**
+ * Whether the run of the target `flags` name, in `entry`, shows each crate it builds verified whole. `cargo verus` gives
+ * `--output-json` to every crate of the target's package the run builds, and each writes its own document: the
+ * target's and, for any target but the library, the library's when the target links it (a cdylib or staticlib alone it
+ * doesn't). A document names no crate and the crates may finish in either order, so there must be exactly one for each
+ * crate, each of the entire crate, a success with no error, from a run that exits 0 with its log read: then the
+ * target's is one of them. A run whose standard output the runner cut short holds none.
+ */
+function verifiedWhole(account, flags, entry) {
+    const documents = account.documents ?? [];
+    const linked = flags[0] !== "--lib" && (entry.targets ?? []).some(target => target.kind.some(kind => linkedKinds.includes(kind)));
+    return account.exit === 0 && account.items !== undefined && documents.length === (linked ? 2 : 1) && documents.every(each => each.entire && each.success && each.errors === 0 && !each.virError);
+}
+/**
+ * The obligation of one target the account runs Verus on, a library or binary, or a test build when its sources hold a
+ * SPOT or a refuted test, its source: `verified`, which only a run that shows each crate it builds verified whole (see
+ * verifiedWhole) is evidence of, whatever a crate of another package prints.
+ */
+function targetObligation(ledger, target) {
+    ledger.source(target);
+    return ledger.obligation(target, "verified", target, target);
+}
 /**
  * Verus's own account of what it trusts in each library and binary target of the crate at `opened`, read from its VIR log
  * (from a renamed copy when its logger panics on a non-ASCII identifier), with every check that keeps that account whole:
@@ -5636,9 +11082,14 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     const crate = realPath(opened);
     const { run, environment } = accountRunner(crate, spawner, verusVersion);
     // Without a verus it trusts, the account reads no log: say where the verus is, or that there is none, and the install.
+    // Without a trust list, the account's last line is its ledger's verdict: justified only on Verus's own evidence for
+    // every target it runs, with nothing refused, unread or incomplete.
+    const ledger = new TrustLedger();
+    /** The account of a crate whose VIR logs weren't read at all, for the reason `line` gives. */
+    const unread = (line) => ({ lines: [ledger.incomplete(line), ...ledger.verdict(expectFile).lines], matches: false });
     const noVerus = missingVerus(environment, release);
     if (noVerus !== undefined)
-        return { lines: [`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return unread(`VERUS: ${noVerus.why}, so no VIR log was read. ${noVerus.fix}`);
     // Cargo's metadata of the build graph, read once: the workspace's packages, and the folders every copy of it holds.
     const found = await cargoMetadata(crate, run, true);
     if (found.error !== undefined)
@@ -5646,13 +11097,13 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     // The folder the account builds and cleans in must be one it may use, before anything builds there.
     const placement = accountTargetProblem(crate, found.metadata);
     if (placement !== undefined)
-        return { lines: [placement, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return unread(placement);
     const members = new Set(found.metadata.workspace_members ?? found.metadata.packages.map(entry => entry.id));
     const workspace = found.metadata.packages.filter(entry => entry.id === undefined || members.has(entry.id));
     const here = workspace.filter(entry => entry.manifest_path === undefined || resolve(dirname(entry.manifest_path)) === resolve(crate));
     // A crate scaffold hasn't set up: Verus would check nothing in it, so say how to set it up instead of checking it.
     if (here.length && !here.some(verifies))
-        return { lines: [`NOT SET UP ${crate}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${shellWord(crate)}, which sets it up, then run this again.`, expectFile === undefined ? "trust account: NOT JUSTIFIED (no VIR log was read)" : `trust account: DIFFERS from ${expectFile}`], matches: false };
+        return unread(`NOT SET UP ${printedPath(crate)}: package ${here.map(entry => entry.name).join(", ")} doesn't set verify = true under [package.metadata.verus], so Verus would check nothing in it. Run pdd-kit tool verus scaffold --crate ${printedPath(shQuote(crate))}, which sets it up, then run this again.`);
     const lines = [];
     const packages = here.length ? here : workspace.filter(entry => {
         if (verifies(entry))
@@ -5699,9 +11150,13 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
             }
             if (flags === undefined)
                 continue;
-            let account = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
-            if (account.unreadable !== undefined)
-                account = await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata) ?? account;
+            const label = `${entry.name} ${flags.join(" ")}`;
+            const unknownTarget = targetObligation(ledger, label);
+            if (unknownTarget !== undefined)
+                lines.push(unknownTarget);
+            const first = await targetAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, accountTarget(crate, found.metadata), [], projectRootOf(crate), found.metadata);
+            // Only the run kept goes into the ledger: one set aside for a renamed copy's records nothing.
+            const account = settled(ledger, first.unreadable === undefined ? first : await renamedAccount(crate, entry.name, crateNameOf(target.name), flags, run, verusVersion, found.metadata, first.printerStops) ?? first);
             lines.push(...account.lines);
             problems.push(...account.problems ?? []);
             // The crate must verify: a log Verus wrote before it failed is no account of verified code, and Verus writes none
@@ -5710,6 +11165,12 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 refusedTargets++;
             if ((account.errors ?? 0) > 0)
                 failedTargets++;
+            // Verus's own account of the target is in the documents its run writes (see verifiedWhole); results of part of any
+            // crate say nothing of the rest.
+            if ((account.documents ?? []).some(each => !each.entire))
+                problems.push(`PARTIAL    ${label}: Verus verified only part of a crate (a --verify-* flag), so its results say nothing of the rest`);
+            if (verifiedWhole(account, flags, entry))
+                ledger.evidence("verified", label, `Verus's run of ${label}`);
             if (account.exit !== 0 || (account.errors ?? 0) > 0)
                 problems.push(`NOT VERIFIED ${entry.name} ${flags.join(" ")}: cargo verus verify exits ${account.exit ?? "with no code"}${account.errors === undefined ? "" : ` with ${account.errors} verification error(s)`}${account.items === undefined ? "" : ", so its log accounts for code Verus didn't verify"}: ${lastChars(account.output.trim(), 600)}`);
             if (account.items === undefined)
@@ -5759,7 +11220,7 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                 problems.push(`UNREAD ${entry.name} ${flags.join(" ")}: Verus's log wasn't read, so which impls it verified is unknown`);
             else {
                 const vir = account.vir;
-                const where = (source, line) => `${relative(dir, source.path).split(sep).join("/")}:${line}`;
+                const where = (source, line) => `${printedPath(relative(dir, source.path).split(sep).join("/"))}:${line}`;
                 // Verified: the compiler's own record says Verus checked it. Each impl path in the log whose every method starts
                 // inside this impl's exact span (and in no impl written inside it) belongs to it alone; the impl is verified
                 // when as many paths belong to it as the expansion has copies of it (one per call of the macro_rules! it is
@@ -5904,20 +11365,32 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
                     continue;
                 const path = resolveFile(item.file, dir, root);
                 if (path === undefined || !specFiles.includes(path))
-                    problems.push(`OUTSIDE THE SPEC MODULE ${item.id} ${friendlyName(item.path)}  ${item.file}:${item.line}  (a spec of code outside verus! goes in ${relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/")}, the one place for it: Verus refuses a second spec of one type, and two plans writing one each pass alone and break the crate together)`);
+                    problems.push(`OUTSIDE THE SPEC MODULE ${item.id} ${friendlyName(item.path)}  ${printedPath(item.file)}:${item.line}  (a spec of code outside verus! goes in ${printedPath(relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/"))}, the one place for it: Verus refuses a second spec of one type, and two plans writing one each pass alone and break the crate together)`);
             }
             for (const source of packageSources.filter(source => specFiles.includes(source.path))) {
                 if (/\bmacro_rules\s*!|#\s*\[\s*macro_export\b/.test(source.code))
-                    problems.push(`MACRO IN THE SPEC MODULE ${relative(dir, source.path).split(sep).join("/")}: a macro defined there writes its specs wherever it is called, out of the one place for them`);
+                    problems.push(`MACRO IN THE SPEC MODULE ${printedPath(relative(dir, source.path).split(sep).join("/"))}: a macro defined there writes its specs wherever it is called, out of the one place for them`);
             }
             // A trait's spec with no method leaves no item in Verus's log, so its place is read from the source.
             for (const source of packageSources.filter(source => !specFiles.includes(source.path))) {
                 for (const match of source.code.matchAll(/#\s*\[\s*verifier\s*(?:::|\()\s*external_trait_specification\b/g))
-                    problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${relative(dir, source.path).split(sep).join("/")}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/")}, the one place for it)`);
+                    problems.push(`OUTSIDE THE SPEC MODULE external_trait_specification  ${printedPath(relative(dir, source.path).split(sep).join("/"))}:${source.code.slice(0, match.index).split("\n").length}  (a spec of code outside verus! goes in ${printedPath(relative(dir, join(specDir, `${specModuleName}.rs`)).split(sep).join("/"))}, the one place for it)`);
             }
         }
-        const tests = await proofTests(dir, entry, packageSources, run, verusVersion, found.metadata);
+        const tests = await proofTests(ledger, dir, entry, packageSources, run, verusVersion, found.metadata);
         lines.push(...tests.lines);
+        // Without a trust list, each SPOT the package's sources mark is an obligation, and a test target's verified run that
+        // holds it its evidence.
+        if (expectFile === undefined) {
+            const show = (path) => pathFrom(crate, path);
+            const spots = spotObligations(ledger, packageSources, show);
+            lines.push(...spots.lines);
+            for (const fn of tests.verified) {
+                const key = spotKey(show(fn.file), fn.line, fn.column, fn.name);
+                if (spots.keys.has(key))
+                    ledger.evidence("spot", key, `a test target's run of ${entry.name}`);
+            }
+        }
         problems.push(...tests.problems);
         if (!tests.complete)
             complete = false;
@@ -5932,17 +11405,17 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
             }
     }
     if (!lines.length)
-        return { lines: [`${crate} builds no library or binary crate.`], matches: false };
+        return { lines: [`${printedPath(crate)} builds no library or binary crate.`], matches: false };
     // An account with nothing verified holds no assumption only because there is nothing to check: it fails, never passes.
     if (verifiedTargets === 0 && complete)
-        problems.push(`NOTHING VERIFIED ${crate}: no target of it holds a function or a type of its own that Verus verifies, so its account has nothing to hold`);
+        problems.push(`NOTHING VERIFIED ${printedPath(crate)}: no target of it holds a function or a type of its own that Verus verifies, so its account has nothing to hold`);
     const declared = all.filter(item => outsideSpecs.has(item.id));
     if (declared.length)
         lines.push("--- outside specs the crate declares (a plan reuses these and never declares one again)", ...declared.map(item => `declared   ${item.id} ${friendlyName(item.path)}`));
     if (glue.length)
         lines.push(`--- ${glue.length} target(s) of unverified glue, trusted as a whole`, ...glue);
     if (problems.length)
-        lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...problems);
+        lines.push(`--- ${problems.length} place(s) that make the account fail whatever its comments or list say`, ...problems.map(problem => ledger.refusal(problem)));
     const ignored = all.filter(item => item.ignored);
     if (ignored.length)
         lines.push(`--- ${ignored.length} item(s) Verus ignores, which verified code can't call without a contract and so need no TRUSTED comment`);
@@ -5950,17 +11423,18 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     if (expectFile !== undefined) {
         const expected = await readFile(resolve(expectFile), "utf8").catch(() => undefined);
         if (expected === undefined)
-            lines.push(`--- ${expectFile} can't be read, so nothing was compared`, `trust account: DIFFERS from ${expectFile}`);
+            lines.push(ledger.incomplete(`--- ${printedPath(expectFile)} can't be read, so nothing was compared`));
         else if (!complete)
-            lines.push(`--- a VIR log above couldn't be read, so the trust account is incomplete`, `trust account: DIFFERS from ${expectFile}`);
+            lines.push(ledger.incomplete(`--- a VIR log above couldn't be read, so the trust account is incomplete`));
         else {
+            // Each difference from the list is a refusal: the account matches the list only where the ledger holds, every
+            // target's run verified whole too.
             const compared = compareTrust(all.filter(item => !compilersItems.has(item)), expected, expectFile);
-            if (problems.length && compared.at(-1) === trustMatches(expectFile))
-                compared[compared.length - 1] = `trust account: DIFFERS from ${expectFile}`;
-            lines.push(...compared);
+            lines.push(compared.header, ...compared.differences.map(difference => ledger.refusal(difference)));
         }
-        const matches = lines.at(-1) === trustMatches(expectFile);
-        return { lines, matches, ...matches ? {} : refusal };
+        const verdict = ledger.verdict(expectFile);
+        lines.push(...verdict.lines);
+        return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
     }
     // A file Verus places an item in, under the project but outside the crate's folder (a #[path] module), is read too.
     const known = new Set(sources.map(source => source.path));
@@ -5978,18 +11452,22 @@ async function trustAccount(opened, expectFile, spawner, release, files) {
     // A listed file or folder that holds no source read here would leave nothing to hold to its comments: a typo, or a
     // file a plan names that moved, fails, as justify decides what a file owns.
     const read = sources.map(source => source.path);
-    const unread = (files ?? []).filter(file => {
+    const unlisted = (files ?? []).filter(file => {
         const path = [...absoluteFiles(crate, [file])][0];
         return !read.some(source => source === path || (path.endsWith(sep) && source.startsWith(path)));
     });
     const listed = read.filter(path => path.startsWith(`${resolve(crate)}${sep}`)).map(path => relative(crate, path).split(sep).join("/")).sort();
-    for (const file of unread)
-        lines.push(`FILES      ${file} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`);
+    for (const file of unlisted)
+        lines.push(ledger.refusal(`FILES      ${printedPath(file)} names no source the account read, so no TRUSTED comment was checked for it. The crate's sources: ${listed.slice(0, 20).map(printedPath).join(", ")}${listed.length > 20 ? `, and ${listed.length - 20} more` : ""}`));
     const justified = justify(all, sources, resolve(crate), root, files === undefined ? undefined : absoluteFiles(crate, files), buildScripts, resolved, complete);
-    lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.join(", ")}`}`, ...justified.lines);
-    const ok = complete && !problems.length && !unread.length && justified.missing === 0 && justified.stray === 0;
-    lines.push(ok ? trustJustified : `trust account: NOT JUSTIFIED${complete ? "" : " (a VIR log couldn't be read)"}`);
-    return { lines, matches: ok, ...ok ? {} : refusal };
+    // Each assumption with no TRUSTED comment of its own, and each TRUSTED comment that sits on nothing, is refused.
+    const refused = new Set(justified.refused);
+    lines.push(`--- every assumption and where its reason is written${files === undefined ? "" : `, for the files ${files.map(printedPath).join(", ")}`}`, ...justified.lines.map((line, index) => refused.has(index) ? ledger.refusal(line) : line));
+    if (!complete)
+        lines.push(ledger.incomplete("INCOMPLETE a VIR log above couldn't be read, so what Verus verified and takes on trust there is unknown"));
+    const verdict = ledger.verdict();
+    lines.push(...verdict.lines);
+    return { lines, matches: verdict.justified, ...verdict.justified ? {} : refusal };
 }
 /** Runs a command the way the committed script does, with Node's own `spawn`. */
 const spawnCommand = (argv, options) => new Promise(done => {
@@ -6018,17 +11496,44 @@ const spawnCommand = (argv, options) => new Promise(done => {
     const stdout = [];
     const stderr = [];
     let timedOut = false;
+    let exited;
+    let grace;
+    let settled = false;
+    const ended = { stdout: false, stderr: false };
     const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => {
         timedOut = true;
-        child.kill("SIGKILL");
+        // Once the command has exited, what holds its output is a process it started, which killing it wouldn't end.
+        if (exited === undefined)
+            child.kill("SIGKILL");
+        else
+            finish(exited.code);
     }, options.timeoutMs);
     child.stdout.on("data", (chunk) => stdout.push(chunk));
     child.stderr.on("data", (chunk) => stderr.push(chunk));
+    child.stdout.on("end", () => { ended.stdout = true; });
+    child.stderr.on("end", () => { ended.stderr = true; });
+    // Output a process the command started still held open when reading stopped is cut short.
     const finish = (code, error) => {
+        if (settled)
+            return;
+        settled = true;
         clearTimeout(timer);
-        done({ exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut, ...error === undefined ? {} : { error: error.message } });
+        clearTimeout(grace);
+        child.stdout.destroy();
+        child.stderr.destroy();
+        const cut = error === undefined && exited !== undefined;
+        done({
+            exit_code: code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: `${Buffer.concat(stderr).toString("utf8")}${error ? error.message : ""}`, timed_out: timedOut,
+            ...cut && !ended.stdout ? { stdout_truncated: true } : {}, ...cut && !ended.stderr ? { stderr_truncated: true } : {},
+            ...error === undefined ? {} : { error: error.message },
+        });
     };
     child.on("error", error => finish(null, error));
+    // Once the command has exited, its output is read for a short grace only.
+    child.on("exit", code => {
+        exited = { code };
+        grace = setTimeout(() => finish(code), outputGraceMs);
+    });
     child.on("close", code => finish(code));
 });
 /** How the committed gate is called for Verus. */
@@ -6114,7 +11619,7 @@ async function checkTrust(args, release) {
     }
     const crate = resolve(options.crate ?? process.cwd());
     if (!(await stat(crate).catch(() => undefined))?.isDirectory()) {
-        process.stderr.write(`trust-gate.mjs verus: --crate ${crate} isn't a folder.\n${verusGateUsage}\n`);
+        process.stderr.write(`trust-gate.mjs verus: --crate ${printedPath(crate)} isn't a folder.\n${verusGateUsage}\n`);
         return 2;
     }
     const { run, environment } = accountRunner(crate, spawnCommand, verusVersion);
@@ -6134,3 +11639,7 @@ async function checkTrust(args, release) {
     process.stdout.write(`${account.lines.join("\n")}\n`);
     return account.matches ? 0 : 1;
 }
+return { cargoPackages, accountTarget, accountTargetProblem, accountFolders, cutShort, logDrift, specModuleName, specModulePaths, itemMarkPlaces, langTraits, refutedItems, judgeRefute, refuteTargets, refuteRuns, refuteNameProblem, spotsIn, buildEnvironment, verusBundleName, verusPlatforms, verusInstallLines, verusToolsBundle, missingVerus, accountRunner, onPath, buildConfigProblems, configEntries, trustAccount, spawnCommand, verusGateCall, noFiles, filesWithExpect, verusGateOptions, nameVerusZ3, checkTrust };
+})();
+
+const verusGateModule = module_backends_verus_account;

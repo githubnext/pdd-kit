@@ -11,9 +11,12 @@ import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { attributes, closingBracket, lineOf, maskRust, verusBlocks, wordEndingAt, type RustComment } from "./rusttext.ts";
+import { attributePathOf, buildOnlyRefusal, firstLinkingName, lastSegmentOf, linkingOf, mentions, namesOf, plainAttribute, readBuildOnly, takenOnTrust } from "./attribute-rules.ts";
+import { closingBracket, lineOf, verusBlocks } from "./rust-text-rules.ts";
+import { attributes, maskRust, wordEndingAt, type RustComment } from "./rusttext.ts";
 import type { TrustItem } from "./trust.ts";
 import { friendlyName, type VirPathText } from "./vir.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /**
  * One source file, read once: its text, its code with comments and literals masked, its comments, where `verus!` is,
@@ -93,15 +96,6 @@ function lineStarts(code: string): (offset: number) => number {
   };
 }
 
-/**
- * The last path segment of a trait or type written in source, generics left out and a raw identifier read as its name:
- * `core::cmp::PartialEq<Q>` is `PartialEq`, and `r#Drop` is `Drop`.
- */
-const lastSegment = (path: string) => path.replace(/<[^]*$/, "").trim().split("::").at(-1)!.trim().replace(/^r#/, "");
-
-/** An attribute's masked text with each raw identifier read as rustc reads it, by its plain name: `r#cfg` is `cfg`. */
-const plainAttribute = (inner: string) => inner.replace(/(?<![A-Za-z0-9_])r#(?=[A-Za-z_])/g, "");
-
 /** Whether the attribute at `start` of masked `code` is an inner one, `#![…]`, spaces allowed between `#` and `!` as rustc allows them. */
 function isInnerAttribute(code: string, start: number): boolean {
   const inner = /#\s*!/y;
@@ -173,7 +167,7 @@ export function traitImpls(source: Source): { at: number; line: number; trait: s
     if (!split) continue;
     const line = lines(match.index!);
     const external = regions.some(region => region.start <= match.index! && match.index! < region.end);
-    const written = lastSegment(split[1]!.replace(/^\s*!/, ""));
+    const written = lastSegmentOf(split[1]!.replace(/^\s*!/, ""));
     const where = /\bwhere\b/.exec(split[2]!);
     found.push({ at: match.index!, line, trait: aliases.get(written) ?? written, self: (where === null ? split[2]! : split[2]!.slice(0, where.index)).trim(), outside: !inVerus(source, match.index!) || external });
   }
@@ -189,17 +183,6 @@ export function pastAttributes(code: string, at: number): number {
     at = closingBracket(code, at + outer[0].length - 1);
   }
 }
-
-/**
- * rustc's own attributes that can drop the item or a statement (`cfg`, `test`), give a module another file (`path`), or
- * change what the item links as or how it is laid out: one the build alone applied would make what ships differ from
- * what Verus checked in a way no framework's macro needs, so none is taken on trust as a build-only attribute.
- */
-const builtinAttributes: ReadonlySet<string> = new Set([
-  "cfg", "cfg_attr", "path", "test", "bench", "ignore", "should_panic", "automatically_derived", "macro_export", "proc_macro",
-  "proc_macro_derive", "proc_macro_attribute", "export_name", "link_section", "no_mangle", "used", "link", "link_name", "link_ordinal",
-  "repr", "target_feature", "global_allocator", "panic_handler", "instruction_set", "naked", "unsafe",
-]);
 
 /** A `#[cfg_attr(not(verus_keep_ghost), <attribute>)]` inside `verus!`; `refused` says why it can't be taken on trust. */
 export type BuildOnlyAttribute = { start: number; end: number; attribute: string; names: string[]; item: string; line: number; refused?: string };
@@ -217,37 +200,27 @@ export function buildOnlyAttributes(source: Source): BuildOnlyAttribute[] {
   const found: BuildOnlyAttribute[] = [];
   for (const attribute of attributes(source.code)) {
     if (isInnerAttribute(source.code, attribute.start) || !inVerus(source, attribute.start)) continue;
-    const listed = /^\s*cfg_attr\s*\(\s*not\s*\(\s*verus_keep_ghost\s*\)\s*,([^]*)\)\s*$/.exec(plainAttribute(attribute.inner));
-    if (!listed) continue;
-    const payload = listed[1]!.trim();
-    let depth = 0;
-    let comma = false;
-    for (const char of payload) {
-      if ("([{".includes(char)) depth++;
-      else if (")]}".includes(char)) depth--;
-      else if (char === "," && depth === 0) comma = true;
-    }
-    // A built-in attribute or derive written by its prelude path, `::core::prelude::v1::test`, is the same one.
-    const path = /^((?:::)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*)/.exec(payload)?.[1]?.replace(/\s+/g, "").replace(/^(?:::)?(?:core|std)::prelude::(?:v1|rust_\d+)::/, "");
+    const listed = readBuildOnly(plainAttribute(attribute.inner));
+    if (!listed.listed) continue;
+    const payload = listed.payload;
+    const path = attributePathOf(payload);
     const start = pastAttributes(source.code, attribute.end);
     const item = /^(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:const|async|unsafe|extern\s+"[^"]*")\s+)*(?:fn|struct|enum|union|trait|type|mod|static|const)\s+([A-Za-z_][A-Za-z0-9_]*)/.exec(source.code.slice(start));
-    const refused = comma || !payload || path === undefined ? "it names more than one attribute, or none"
-      : !path.includes("::") && builtinAttributes.has(path) ? `#[${path}] is rustc's own attribute, not a framework's macro`
-      : item === null ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
+    const refusal = buildOnlyRefusal(payload, path, item !== null);
+    const refused = refusal === "several" ? "it names more than one attribute, or none"
+      : refusal === "builtin" ? `#[${path}] is rustc's own attribute, not a framework's macro`
+      : refusal === "statement" ? "it isn't on an item (a function, a type, a module, a static or a const), so it could change a statement or an expression"
       : undefined;
-    const derived = path === "derive" ? /\(([^]*)\)$/.exec(payload)?.[1]?.split(",").map(lastSegment).filter(Boolean) : undefined;
-    const names = derived?.length ? derived : [path === undefined ? "?" : lastSegment(path)];
+    const names = namesOf(payload, path);
     found.push({ start: attribute.start, end: attribute.end, attribute: payload.replace(/\s+/g, " "), names, item: item?.[1] ?? "?", line: lineOf(source.code, item ? start + item[0].length - item[1]!.length : attribute.end), ...refused === undefined ? {} : { refused } });
   }
   return found;
 }
 
-const mentions = (text: string, name: string) => new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`).test(text);
-
 /** The build-only attributes of `sources` that aren't refused and whose item carries a TRUSTED comment naming the attribute: the ones the account takes on trust, and the expansions may differ by. */
 export function listedBuildOnlyAttributes(sources: readonly Source[]): ({ source: Source } & BuildOnlyAttribute)[] {
   return sources.flatMap(source => buildOnlyAttributes(source)
-    .filter(found => found.refused === undefined && trustedBetween(source, blockTop(source, found.line), found.line).some(comment => found.names.every(name => mentions(comment.text, name))))
+    .filter(found => found.refused === undefined && takenOnTrust("", trustedBetween(source, blockTop(source, found.line), found.line).map(comment => comment.text), found.names))
     .map(found => ({ source, ...found })));
 }
 
@@ -278,20 +251,21 @@ export function listedBuildOnlyModules(sources: readonly Source[]): Map<string, 
   return names;
 }
 
-const linkingName = /(?<![A-Za-z0-9_])(no_mangle|export_name|link_section|global_allocator|panic_handler|used)(?![A-Za-z0-9_])/;
-
 /**
- * What an attribute's masked `inner` text links, read as rustc reads its names: the linking attribute's name, and `how`:
- * `applied` when the attribute is that one itself (`#[no_mangle]`, `#[unsafe(no_mangle)]`), which rustc applies wherever
- * it stands; `conditional` when the name stands elsewhere in it, as in `#[cfg_attr(<cfg>, no_mangle)]`; and `unread` for
- * an attribute whose name this can't read, such as a macro's `#[$attr]`, which may be any attribute, so it counts too.
+ * Whether the attribute at `start` of `source`, with text `inner`, is Verus's trigger for a quantifier, as in
+ * `forall|i: int, j: int| #![trigger es[i], es[j]] …`: an inner attribute inside `verus!`, whose text starts with the word
+ * `trigger`, right after the `|` that ends a quantifier's binders or right after another of the quantifier's triggers, as
+ * Verus chains them (`#![trigger a[i]] #![trigger b[j]]`), comments and spaces between. Verus reads its terms as the
+ * quantifier's own expressions, so it links and installs nothing. The same text anywhere else is no attribute rustc
+ * reads, and stays unread.
  */
-function linkingOf(inner: string): { name: string; how: "applied" | "conditional" | "unread" } | undefined {
-  const plain = plainAttribute(inner);
-  if (plain.includes("$") || !/^\s*(?:::\s*)?[A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*[A-Za-z_][A-Za-z0-9_]*)*\s*(?:[=([{]|$)/.test(plain)) return { name: plain.replace(/\s+/g, " ").trim(), how: "unread" };
-  const name = linkingName.exec(plain)?.[1];
-  if (name === undefined) return undefined;
-  return { name, how: new RegExp(`^\\s*(?:unsafe\\s*\\(\\s*)?${name}(?![A-Za-z0-9_])`).test(plain) ? "applied" : "conditional" };
+function quantifierTrigger(source: Source, start: number, inner: string): boolean {
+  if (!isInnerAttribute(source.code, start) || !inVerus(source, start) || !/^\s*trigger(?![A-Za-z0-9_])/.test(plainAttribute(inner))) return false;
+  let before = start - 1;
+  while (before >= 0 && /\s/.test(source.code[before]!)) before--;
+  if (before >= 0 && source.code[before] === "|") return true;
+  const previous = before >= 0 && source.code[before] === "]" ? attributes(source.code).find(attribute => attribute.end === before + 1) : undefined;
+  return previous !== undefined && quantifierTrigger(source, previous.start, previous.inner);
 }
 
 /**
@@ -300,12 +274,15 @@ function linkingOf(inner: string): { name: string; how: "applied" | "conditional
  * code does at link or run time, so it is trust. An attribute counts wherever such a name stands in it as a whole word,
  * so one written with a raw identifier (`#[r#no_mangle]`), inside `unsafe(…)`, applied through `cfg_attr`, or written
  * inside its item (`#![no_mangle]` in a function's body) counts too, and so does one whose name can't be read (see
- * linkingOf). `line` is the line of its item.
+ * linkingOf). Verus's trigger for a quantifier (quantifierTrigger) is none. `line` is the line of its item.
  */
 export function linkingAttributes(source: Source): { name: string; how: "applied" | "conditional" | "unread"; line: number }[] {
   return attributes(source.code).flatMap(attribute => {
+    if (quantifierTrigger(source, attribute.start, attribute.inner)) return [];
     const found = linkingOf(attribute.inner);
-    return found === undefined ? [] : [{ ...found, line: itemLine(source, lineOf(source.code, attribute.start)) }];
+    if (found.how !== "applied" && found.how !== "conditional" && found.how !== "unread") return [];
+    const name = found.how === "unread" ? plainAttribute(attribute.inner).replace(/\s+/g, " ").trim() : found.name;
+    return [{ name, how: found.how, line: itemLine(source, lineOf(source.code, attribute.start)) }];
   });
 }
 
@@ -394,8 +371,8 @@ function linkingPlaces(text: string): { name: string; at: number; spelled: strin
   const macros = macroBodies(code);
   return attributes(code).flatMap(attribute => {
     const plain = plainAttribute(attribute.inner);
-    const name = linkingName.exec(plain)?.[1];
-    if (name === undefined) return [];
+    const name = firstLinkingName(plain);
+    if (name === "") return [];
     let itemAt: number;
     let item: string | undefined;
     if (isInnerAttribute(code, attribute.start)) {
@@ -476,7 +453,7 @@ export function unmatchedLinking(expanded: string, sources: readonly Source[], r
       const line = itemLine(source, lineOf(source.code, place.at));
       if (!trustedBetween(source, blockTop(source, line), line).length) continue;
       const key = `${place.spelled} on ${[...file.modules, ...place.modules, place.item].join("::")}`;
-      if (file.guarded || place.guarded) guardedSites.set(key, `${source.path}:${line}`);
+      if (file.guarded || place.guarded) guardedSites.set(key, `${printedPath(source.path)}:${line}`);
       else listed.set(key, (listed.get(key) ?? 0) + 1);
     }
   }
@@ -554,7 +531,8 @@ export function resolveFile(file: string, crate: string, root: string): string |
   }
 }
 
-export type Justification = { lines: string[]; missing: number; stray: number; elsewhere: number };
+/** The lines of a justification, with the indexes in `lines` of those that count among `missing` and `stray`, the account's refusals. */
+export type Justification = { lines: string[]; missing: number; stray: number; elsewhere: number; refused: number[] };
 
 /** The first line of `source` that holds code, which a file's leading comments sit above. */
 const firstCodeLine = (source: Source) => {
@@ -590,12 +568,18 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
   const byPath = new Map(sources.map(source => [source.path, source]));
   const sites: Site[] = [];
   const lines: string[] = [];
+  /** The indexes in `lines` of the lines that count as missing or stray. */
+  const refused: number[] = [];
+  const refuse = (line: string) => {
+    refused.push(lines.length);
+    lines.push(line);
+  };
   let missing = 0;
   const claimedByAssumptions = new Set<RustComment>();
   const add = (site: Omit<Site, "top">) => {
     if (!sites.some(other => other.source === site.source && other.line === site.line && other.label === site.label && other.item === site.item)) sites.push({ ...site, top: blockTop(site.source, site.line) });
   };
-  const where = (source: Source, line: number) => `${relative(crate, source.path).split(sep).join("/")}:${line}`;
+  const where = (source: Source, line: number) => `${printedPath(relative(crate, source.path).split(sep).join("/"))}:${line}`;
   for (const item of items) {
     if (item.ignored) continue;
     // A trait impl Verus lists is placed by the impl the build compiles (account.ts), never by a name.
@@ -603,7 +587,7 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     if (item.id === "drop") {
       if (!resolved?.drops.has(item.path)) {
         missing++;
-        lines.push(`MISSING    drop ${friendlyName(item.path)}  (rustc finds a Drop impl for it that Verus ignores, and which impl the build compiles for it is unknown, so it can't be placed)`);
+        refuse(`MISSING    drop ${friendlyName(item.path)}  (rustc finds a Drop impl for it that Verus ignores, and which impl the build compiles for it is unknown, so it can't be placed)`);
       }
       continue;
     }
@@ -612,12 +596,12 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     if (item.assumption) {
       missing++;
       if (source !== undefined) for (const comment of trustedBetween(source, blockTop(source, item.line), item.line)) claimedByAssumptions.add(comment);
-      lines.push(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${item.file}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
+      refuse(`ASSUMPTION ${item.id} ${friendlyName(item.path)}  ${source === undefined ? `${printedPath(item.file)}:${item.line}` : where(source, item.line)}  (an assume, an admit or an assume_termination is never trusted, whatever comment it has: prove it instead)`);
       continue;
     }
     if (source === undefined) {
       missing++;
-      lines.push(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${item.file}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
+      refuse(`MISSING    ${item.id} ${friendlyName(item.path)}  ${item.file ? `${printedPath(item.file)}:${item.line}` : "(no source location)"}  (${item.trait !== undefined && !item.file ? "Verus's impl names don't place this impl" : "it is placed outside this project's own sources, in build output, or in a file that can't be read"}, so its TRUSTED comment can't be checked)`);
       continue;
     }
     add({ label: `${item.id} ${friendlyName(item.path)}`, source, line: item.line, item: item.path });
@@ -626,7 +610,7 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     for (const attribute of attributes(source.code)) {
       if (/(?<![A-Za-z0-9_])automatically_derived(?![A-Za-z0-9_])/.test(plainAttribute(attribute.inner))) {
         missing++;
-        lines.push(`HAND-WRITTEN #[automatically_derived]  ${where(source, lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
+        refuse(`HAND-WRITTEN #[automatically_derived]  ${where(source, lineOf(source.code, attribute.start))}  (Verus reads an impl marked so as a derive's own and checks it differently, so only a derive may write it)`);
       }
       if (!/\bexternal_trait_specification\b/.test(attribute.inner)) continue;
       const start = pastAttributes(source.code, attribute.end);
@@ -639,21 +623,21 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
     for (const found of buildOnlyAttributes(source)) {
       if (found.refused !== undefined) {
         missing++;
-        lines.push(`REFUSED    #[cfg_attr(not(verus_keep_ghost), ${found.attribute})]  ${where(source, found.line)}  (${found.refused}: only a framework's macro on an item is taken on trust)`);
+        refuse(`REFUSED    #[cfg_attr(not(verus_keep_ghost), ${found.attribute})]  ${where(source, found.line)}  (${found.refused}: only a framework's macro on an item is taken on trust)`);
       } else add({ label: `the build applies #[${found.attribute}] to ${found.item}, which Verus doesn't see`, source, line: found.line, item: `build-only ${found.attribute} on ${found.item} ${found.line}`, names: found.names });
     }
   }
   for (const site of resolved?.sites ?? []) add({ label: site.label, source: site.source, line: site.line, item: site.item, tags: site.tags });
   for (const line of resolved?.missing ?? []) {
     missing++;
-    lines.push(line);
+    refuse(line);
   }
   for (const script of buildScripts) {
     const source = byPath.get(script);
     if (source === undefined) {
       missing++;
-      lines.push(`MISSING    build script ${relative(crate, script).split(sep).join("/")}  (it can't be read, so its TRUSTED comment can't be checked)`);
-    } else add({ label: `build script ${relative(crate, script).split(sep).join("/")}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
+      refuse(`MISSING    build script ${printedPath(relative(crate, script).split(sep).join("/"))}  (it can't be read, so its TRUSTED comment can't be checked)`);
+    } else add({ label: `build script ${printedPath(relative(crate, script).split(sep).join("/"))}, which runs before every build and can change what it compiles`, source, line: firstCodeLine(source), item: script, always: true });
   }
   let elsewhere = 0;
   const mine = (site: Site) => site.always === true || files === undefined || files.has(site.source.path) || [...files].some(file => file.endsWith(sep) && site.source.path.startsWith(file));
@@ -690,7 +674,7 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
         : site.names !== undefined && all.length ? `the TRUSTED comment above it doesn't name ${site.names.join(" and ")}, what it takes on trust`
         : all.length ? "the TRUSTED comment above it is another trusted item's, and each needs its own"
         : "no \"// TRUSTED: <why>\" in the comments directly above it";
-      lines.push(`MISSING    ${site.label}  ${where(site.source, site.line)}  (${why})`);
+      refuse(`MISSING    ${site.label}  ${where(site.source, site.line)}  (${why})`);
     }
   }
   let stray = 0;
@@ -703,8 +687,8 @@ export function justify(items: readonly TrustItem[], sources: readonly Source[],
         continue;
       }
       stray++;
-      lines.push(`STRAY      ${where(source, comment.line)}  "${comment.text.trim()}" sits on nothing the verifier takes on trust`);
+      refuse(`STRAY      ${where(source, comment.line)}  "${comment.text.trim()}" sits on nothing the verifier takes on trust`);
     }
   }
-  return { lines, missing, stray, elsewhere };
+  return { lines, missing, stray, elsewhere, refused };
 }

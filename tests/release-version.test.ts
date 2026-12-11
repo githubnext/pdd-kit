@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 const script = join(import.meta.dirname, "..", "scripts", "release-version.mjs");
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-release-version-"));
+const rules = join(import.meta.dirname, "..", "packages", "core", "src", "release-rules.ts");
+const scratch = temporary("pdd-kit-release-version-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 let repos = 0;
@@ -19,6 +20,8 @@ function repository(files: Record<string, string>): string {
   }
   mkdirSync(join(root, "scripts"), { recursive: true });
   copyFileSync(script, join(root, "scripts", "release-version.mjs"));
+  mkdirSync(join(root, "packages", "core", "src"), { recursive: true });
+  copyFileSync(rules, join(root, "packages", "core", "src", "release-rules.ts"));
   for (const args of [["init", "--quiet"], ["add", "--all"]]) assert.equal(spawnSync("git", args, { cwd: root }).status, 0);
   return root;
 }
@@ -30,13 +33,16 @@ function run(root: string, ...args: string[]) {
 
 const manifest = (version: string, extra = "") => `{\n  "name": "x",\n  "version": "${version}",${extra}\n  "keywords": ["a", "b"]\n}\n`;
 
-/** napi-rs's loader checks the platform package's version, as `napi build` writes it, twice per platform. */
-const loader = (version: string) =>
-  [1, 2].map(() => `        if (bindingPackageVersion !== '${version}' && process.env.NAPI_RS_ENFORCE_VERSION_CHECK && process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0') {\n          throw new Error(\`Native binding package version mismatch, expected ${version} but got \${bindingPackageVersion}. You can reinstall dependencies to fix this issue.\`)\n        }\n`).join("");
+/**
+ * napi-rs's loader checks the platform package's version, as `napi build` writes it, twice per platform: with `compare`
+ * as the version it compares, by default the package's version without its build metadata.
+ */
+const loader = (version: string, compare = "__napiStripBuildMetadata(bindingPackageVersion)") =>
+  [1, 2].map(() => `        if (${compare} !== '${version}' && process.env.NAPI_RS_ENFORCE_VERSION_CHECK && process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== '0') {\n          throw new Error(\`Native binding package version mismatch, expected ${version} but got \${bindingPackageVersion}. You can reinstall dependencies to fix this issue.\`)\n        }\n`).join("");
 
 const release = (version: string, plugin: string, loaderVersion = version) => ({
   "package.json": manifest(version, `\n  "dependencies": { "@githubnext/pdd-kit-core": "${version}" },`),
-  "packages/core/package.json": manifest(version),
+  "packages/core/package.json": manifest(version, `\n  "type": "module",`),
   "apps/claude-code-plugin/.plugin-root/.claude-plugin/plugin.json": manifest(plugin),
   "apps/core-fixture/test/fixtures/package.json": manifest("9.9.9"),
   "packages/natives/Cargo.toml": `[package]\nname = "pdd-kit-natives"\nversion = "${version}"\n`,
@@ -58,6 +64,13 @@ test("a native loader whose version check names another version fails the check"
   assert.doesNotMatch(stderr, /\\/, "every path is written with /, on Windows too");
 });
 
+test("a native loader whose version comparison isn't the one napi build writes fails the check, so --set can't miss it", () => {
+  const root = repository({ ...release("0.2.0", "0.2.0"), "packages/natives/index.js": loader("0.2.0", "bindingPackageVersion") });
+  const { code, stderr } = run(root);
+  assert.equal(code, 1);
+  assert.match(stderr, /packages\/natives\/index\.js's version check \(no version\)/);
+});
+
 test("--set changes only the version lines, everywhere, and the check then passes", () => {
   const root = repository(release("0.1.0", "0.1.0"));
   assert.equal(run(root, "--set", "0.2.0-rc.1").code, 0);
@@ -76,9 +89,9 @@ test("a tag that isn't v and the version fails", () => {
 });
 
 test("--set refuses a version the installer wouldn't take as a release", () => {
+  // Which versions are releases is proved: isReleaseVersion in packages/core/src/release-rules.ts, through
+  // isReleaseTag's contract and its spots. This checks that the script refuses one and writes nothing.
   const root = repository(release("0.2.0", "0.2.0"));
-  for (const version of ["0.2", "02.0.0", "0.2.0-rc-1", "0.2.0+build.1", ""]) {
-    assert.equal(run(root, "--set", version).code, 2, version);
-  }
+  assert.equal(run(root, "--set", "0.2").code, 2);
   assert.equal(readFileSync(join(root, "package.json"), "utf8"), release("0.2.0", "0.2.0")["package.json"]);
 });

@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { describe, test } from "node:test";
 
 import { runAstGrep } from "../src/index.ts";
 import { commonSearchPath } from "../src/tools/ast-grep.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
+import { temporary } from "./support/hermetic.ts";
+import { doubles } from "./support/skip-samples.ts";
 
 
 const packageRoot = resolve(import.meta.dirname, "..");
@@ -22,9 +23,14 @@ describe("ast_grep parity contract", () => {
     await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: 4294967295.5 }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/);
     await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: Number.NaN }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/);
     // Refused at the boundary: -Infinity, which has no integer reading, and finite skips past the u32 range (2 ** 53 + 1
-    // is 2 ** 53 as a double). validateSkip refuses a value that isn't finite, then hands the raw double to the skip rule.
+    // is 2 ** 53 as a double). validateSkip refuses a skip that isn't a finite number up to the maximum, then asks the
+    // skip rule of the floored skip.
     for (const skip of [Number.NEGATIVE_INFINITY, 1e300, 2 ** 53 + 1, Number.MAX_SAFE_INTEGER]) {
       await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip }, { cwd: packageRoot }), /skip must be a number from 0 to 4294967295/, String(skip));
+    }
+    // An untyped caller can pass a skip that isn't a number at all: it's refused as it is, never read as a number.
+    for (const skip of [null, "", "5", false, true, [], 1n, Symbol("skip")]) {
+      await assert.rejects(runAstGrep({ pat: "fn", paths: [path], skip: skip as unknown as number }, { cwd: packageRoot }), { name: "ToolError", message: /skip must be a number from 0 to 4294967295/ }, String(skip));
     }
     const largest = await runAstGrep({ pat: "fn $NAME($$$) { $$$ }", paths: [path], skip: 4294967295 }, { cwd: packageRoot });
     assert.equal(largest.content[0]?.text, "2 matches in 1 file; nothing at skip 4294967295");
@@ -36,6 +42,25 @@ describe("ast_grep parity contract", () => {
     assert.equal(floored.details.matchCount, 2);
     const half = await runAstGrep({ pat: "fn $NAME($$$) { $$$ }", paths: [path], skip: 0.5 }, { cwd: packageRoot });
     assert.equal(half.details.matchCount, 2, "a fraction is floored to the whole number below it, so paging sees whole numbers only");
+  });
+
+  test("takes and floors exactly the skips it took before it checked the floored skip is a safe integer, on 3,000 sampled doubles", { skip: needsNativeAddon }, async () => {
+    // The rule before: refuse what isn't finite or what the skip rule refuses on the raw double, and floor the rest
+    // (+ 0 reads -0 as the skip 0 it is, as the result shows it).
+    const before = (value: number) => !Number.isFinite(value) || !(value >= 0 && value <= 4294967295) ? "refused" : Math.floor(value) + 0;
+    const path = "test/fixtures/ast-grep/src/lib.rs";
+    for (const value of doubles(3000)) {
+      let now: number | "refused";
+      try {
+        // Two matches: a skip of 0 or 1 shows 2 or 1 of them, and a skip of 2 or more names itself.
+        const result = await runAstGrep({ pat: "fn $NAME($$$) { $$$ }", paths: [path], skip: value }, { cwd: packageRoot });
+        now = result.details.matchCount > 0 ? 2 - result.details.matchCount : Number(/nothing at skip (\d+)$/.exec(result.content[0]?.text ?? "")?.[1]);
+      } catch (error) {
+        assert.match(String(error), /skip must be a number from 0 to 4294967295/, String(value));
+        now = "refused";
+      }
+      assert.equal(now, before(value), String(value));
+    }
   });
 
   test("falls back to the separator for disjoint roots", () => {
@@ -75,7 +100,7 @@ describe("ast_grep parity contract", () => {
   });
 
   test("names files relative to a working folder reached through a symbolic link", { skip: needsNativeAddon }, async () => {
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-linked-cwd-"));
+    const root = temporary("pdd-kit-linked-cwd-");
     try {
       await mkdir(join(root, "real"));
       await writeFile(join(root, "real", "lib.rs"), "pub fn add(a: u32, b: u32) -> u32 { a + b }\n", "utf8");
@@ -90,7 +115,7 @@ describe("ast_grep parity contract", () => {
 
   test("searches files with the documented .dockerfile extension", { skip: needsNativeAddon }, async () => {
     const cwd = packageRoot;
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-dockerfile-extension-"));
+    const root = temporary("pdd-kit-dockerfile-extension-");
     const path = join(root, "app.dockerfile");
     await writeFile(path, "FROM ubuntu\n", "utf8");
     try {
@@ -121,7 +146,7 @@ describe("ast_grep parity contract", () => {
 
   test("keeps ast-grep metavariable semantics for anonymous, named, variadic, and repeated captures", { skip: needsNativeAddon }, async () => {
     const cwd = packageRoot;
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-ast-meta-"));
+    const root = temporary("pdd-kit-ast-meta-");
     const source = join(root, "meta.ts");
     await writeFile(source, "const same = value + value;\nconst other = value + other;\nfunction f(a,b) { return a; }\n", "utf8");
     try {
@@ -143,7 +168,7 @@ describe("ast_grep parity contract", () => {
     const noMatch = await runAstGrep({ pat: "fn definitely_absent($$$) { $$$ }", paths: ["test/fixtures/ast-grep/src/lib.rs"] }, { cwd });
     assert.equal(noMatch.content[0]?.text, "No matches found");
 
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-ast-limit-"));
+    const root = temporary("pdd-kit-ast-limit-");
     const many = join(root, "many.py");
     await writeFile(many, "1\n".repeat(55), "utf8");
     try {
@@ -179,7 +204,7 @@ describe("ast_grep parity contract", () => {
 
   test("reports parse issues after an exact no-match diagnostic and caps unique errors at 20", { skip: needsNativeAddon }, async () => {
     const cwd = packageRoot;
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-ast-parse-"));
+    const root = temporary("pdd-kit-ast-parse-");
     const paths: string[] = [];
     try {
       for (let index = 0; index < 25; index++) {
@@ -247,7 +272,7 @@ describe("ast_grep parity contract", () => {
     controller.abort();
     assert.equal(callerAbortCount, 1);
 
-    const root = await mkdtemp(join(tmpdir(), "pdd-kit-shared-abort-"));
+    const root = temporary("pdd-kit-shared-abort-");
     const source = join(root, "many.py");
     await writeFile(source, "value = 1\n".repeat(200_000), "utf8");
     try {

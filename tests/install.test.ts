@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { platformName } from "../packages/core/src/backends/verus/platform-rules.ts";
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 
 // install.sh, in a temporary HOME, against fake releases, a fake gh, npm and git, and a fake PDD Kit whose command
 // records how it was called.
@@ -13,7 +14,7 @@ const skip = process.platform === "win32" ? "install.sh runs on macOS and Linux"
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const installer = join(repo, "scripts", "install.sh");
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-install-"));
+const scratch = temporary("pdd-kit-install-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 /** A command that records how it was called in calls.log, then runs `body`. */
@@ -42,14 +43,17 @@ esac`;
  * $LOOKUP_FAILS no lookup reaches GitHub. The list of releases, newest first, is $RELEASE_LIST, and release files
  * come from $RELEASES/<tag>. With $GH_OLD it has no gh attestation, as a gh before 2.49, and with $GH_NO_SIGNER its gh
  * attestation verify has no --cert-identity, as a gh before 2.52. With $GH_STATUS_FAILS it holds a sign-in that gh auth
- * status can't confirm, as when GitHub can't be reached. It refuses to run for any host but github.com. gh attestation
- * verify with --bundle checks the bundle offline: it passes only for the release's own one, which says "attested".
+ * status can't confirm, as when GitHub can't be reached, and with $GH_NO_AUTH_TOKEN it has no gh auth token, as a gh
+ * before 2.17. It refuses to run for any host but github.com. gh attestation verify with --bundle checks the bundle
+ * offline: it passes only for the release's own one, which says "attested".
  */
 const fakeGh = `
 [ "$GH_HOST" = github.com ] || { echo "gh ran for GH_HOST=$GH_HOST" >> "$CALLS"; exit 3; }
 case "$1 $2" in
   "auth status") [ -z "$GH_SIGNED_OUT" ] && [ -z "$GH_STATUS_FAILS" ] || exit 1 ;;
-  "auth token") [ -z "$GH_SIGNED_OUT" ] || exit 1; echo fake-token ;;
+  "auth token")
+    [ -z "$GH_NO_AUTH_TOKEN" ] || { echo 'unknown command "token" for "gh auth"' >&2; exit 1; }
+    [ -z "$GH_SIGNED_OUT" ] || exit 1; echo fake-token ;;
   "api --include")
     [ "$3 $4 $5" = "repos/githubnext/pdd-kit/releases/latest --jq .tag_name" ] || exit 2
     [ -z "$LOOKUP_FAILS" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
@@ -154,6 +158,10 @@ function world({ gh = true } = {}) {
   }
   fakeCommand(bin, "git", `case "$*" in *"remote get-url origin") echo https://github.com/githubnext/pdd-kit.git ;; esac`);
   fakeCommand(bin, "uname", `case "$1" in -s) echo "\${FAKE_OS:-Linux}" ;; -m) echo "\${FAKE_ARCH:-x86_64}" ;; esac`);
+  // A node that says it runs on another processor, as an ARM64 node in a Rosetta terminal does: the installer picks the
+  // build by it, not by uname -m.
+  const archPreload = join(root, "node-arch.cjs");
+  writeFileSync(archPreload, 'if (process.env.FAKE_NODE_ARCH === "fail") {\n  // A probe that prints an answer and then fails.\n  if (process.execArgv.includes("process.arch")) { process.stdout.write("arm64\\n"); process.exit(3); }\n} else if (process.env.FAKE_NODE_ARCH) Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });\n');
   // musl's ldd prints its version on stderr and exits 1, as Alpine's does.
   fakeCommand(bin, "ldd", `[ -z "$FAKE_MUSL" ] && echo "ldd (GNU libc) 2.39" || { echo "musl libc (x86_64)" >&2; exit 1; }`);
   const calls = join(root, "calls.log");
@@ -164,6 +172,9 @@ function world({ gh = true } = {}) {
     RELEASES: releases,
     LATEST: "v0.3.0",
     RELEASE_LIST: releaseList(["v0.3.0", false], ["v0.2.0", false]),
+    // Every node the installer starts runs on x64 unless a test says otherwise, whatever the runner's processor.
+    NODE_OPTIONS: `--require ${JSON.stringify(archPreload)}`,
+    FAKE_NODE_ARCH: "x64",
     ...extra,
   });
   const result = (spawned: ReturnType<typeof spawnSync>) => ({ status: spawned.status, out: `${spawned.stdout}${spawned.stderr}` });
@@ -183,6 +194,8 @@ function world({ gh = true } = {}) {
     inOrder: (args: string[] = [], extra: Record<string, string> = {}) =>
       result(spawnSync("bash", ["--norc", "--noprofile", "-c", 'exec 2>&1; exec bash --norc --noprofile -s -- "$@"', "bash", ...args], { cwd: root, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
     /** install.sh run from the checkout. */
+    /** The environment that makes every node the installer starts say it runs on processor `arch`. */
+    nodeArch: (arch: string) => ({ FAKE_NODE_ARCH: arch }),
     run: (args: string[] = [], extra: Record<string, string> = {}) =>
       result(spawnSync("bash", ["--norc", "--noprofile", join(checkout, "scripts", "install.sh"), ...args], { env: env(extra), encoding: "utf8" })),
   };
@@ -346,6 +359,26 @@ test("a gh that holds a sign-in gh auth status can't confirm still checks build 
   assert.ok(!existsSync(refused.app));
 });
 
+test("a gh that holds a sign-in gh auth status can't confirm looks up and downloads the release with it", { skip }, () => {
+  // Without the sign-in, a private repository's releases answer 404.
+  const w = world();
+  const { status, out } = w.pipe(["--minimal"], { GH_STATUS_FAILS: "1" });
+  assert.equal(status, 0, out);
+  assert.ok(w.calls().some(call => call.startsWith("gh api --include repos/githubnext/pdd-kit/releases/latest ")), w.calls().join("\n"));
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz ")), w.calls().join("\n"));
+  assert.ok(!w.calls().some(call => call.startsWith("curl ")), w.calls().join("\n"));
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
+});
+
+test("a signed-in gh before 2.17, which has no gh auth token, looks up and downloads the release with its sign-in", { skip }, () => {
+  const w = world();
+  const { status, out } = w.pipe(["--minimal"], { GH_NO_AUTH_TOKEN: "1", GH_OLD: "1" });
+  assert.equal(status, 0, out);
+  assert.ok(w.calls().some(call => call.startsWith("gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-linux-x64.tar.gz ")), w.calls().join("\n"));
+  assert.ok(!w.calls().some(call => call.startsWith("curl ")), w.calls().join("\n"));
+  assert.equal(pddKit(w, "--version"), "pdd-kit 0.3.0 --version");
+});
+
 test("a gh that isn't signed in checks build provenance with the release's attestation bundle, and refuses a bundle that doesn't verify or match SHA256SUMS", { skip }, () => {
   const w = world();
   const { status, out } = w.inOrder([], { GH_SIGNED_OUT: "1" });
@@ -420,10 +453,48 @@ test("keeps the installed PDD Kit when the new release's native module doesn't l
   assert.equal(pddKit(w, "--version"), "pdd-kit 0.2.0 --version");
 });
 
+test("picks the build by the processor of the node that runs PDD Kit, not by uname, as in a Rosetta terminal with an ARM64 node", { skip }, () => {
+  const w = world();
+  // uname -m says x86_64, as a terminal that Rosetta runs says on an ARM64 Mac, while node runs on ARM64.
+  const { status, out } = w.pipe([], { FAKE_OS: "Darwin", FAKE_ARCH: "x86_64", ...w.nodeArch("arm64") });
+  assert.equal(status, 1, out);
+  assert.match(out, /Installing PDD Kit v0\.3\.0 \(darwin-arm64\)/);
+  assert.match(out, /Release v0\.3\.0 has no build for this machine \(darwin-arm64\)/);
+  assert.ok(!w.calls().some(call => call.includes("darwin-x64")), w.calls().join("\n"));
+});
+
+test("stops before any release request when node can't say which processor it runs on, even after printing one", { skip }, () => {
+  const w = world();
+  const { status, out } = w.pipe([], w.nodeArch("fail"));
+  assert.equal(status, 1, out);
+  assert.match(out, /Could not ask node which processor it runs on \(node -p process\.arch failed\), so nothing was installed\./);
+  assert.ok(!w.calls().some(call => call.startsWith("gh api") || call.startsWith("gh release")), w.calls().join("\n"));
+  assert.ok(!existsSync(w.app));
+});
+
+test("on every macOS and Linux machine a release is built for, asks for the archive the platform rule names, and refuses it before unpacking when its SHA-256 doesn't match SHA256SUMS", { skip }, () => {
+  const tar = spawnSync("sh", ["-c", "command -v tar"], { encoding: "utf8" }).stdout.trim();
+  for (const [system, arch, musl] of [["Darwin", "x64", false], ["Darwin", "arm64", false], ["Linux", "x64", false], ["Linux", "arm64", false], ["Linux", "x64", true], ["Linux", "arm64", true]] as const) {
+    const w = world();
+    // A tar that records each call, so an unpack before the check shows.
+    fakeCommand(w.bin, "tar", `exec ${tar} "$@"`);
+    const file = `pdd-kit-0.3.0-${platformName(system.toLowerCase(), arch, musl)}.tar.gz`;
+    writeFileSync(join(w.releases, "v0.3.0", file), "not the release this SHA256SUMS lists");
+    writeFileSync(join(w.releases, "v0.3.0", "SHA256SUMS"), `${"0".repeat(64)}  ${file}\n`);
+    const { status, out } = w.pipe([], { FAKE_OS: system, ...(musl ? { FAKE_MUSL: "1" } : {}), ...w.nodeArch(arch) });
+    assert.equal(status, 1, out);
+    assert.ok(out.includes(`error: ${file} does not match its SHA-256 in release v0.3.0's SHA256SUMS. Nothing was installed.`), out);
+    const downloads = w.calls().filter(call => call.startsWith("gh release download")).map(call => call.split(" -D ")[0]);
+    assert.deepEqual(downloads, ["gh release download v0.3.0 -R githubnext/pdd-kit -p SHA256SUMS", `gh release download v0.3.0 -R githubnext/pdd-kit -p ${file}`]);
+    assert.ok(!w.calls().some(call => call.startsWith("tar ") || call.startsWith("npm ")), w.calls().join("\n"));
+    assert.ok(!existsSync(w.app));
+  }
+});
+
 test("installs the musl release on Linux with musl, such as Alpine, for its processor", { skip }, () => {
-  for (const [arch, platform] of [["x86_64", "linux-x64-musl"], ["aarch64", "linux-arm64-musl"]] as const) {
+  for (const [arch, platform] of [["x64", "linux-x64-musl"], ["arm64", "linux-arm64-musl"]] as const) {
     const musl = world();
-    const { status, out } = musl.pipe([], { FAKE_MUSL: "1", FAKE_ARCH: arch });
+    const { status, out } = musl.pipe([], { FAKE_MUSL: "1", ...musl.nodeArch(arch) });
     assert.equal(status, 0, out);
     assert.match(out, new RegExp(`Installing PDD Kit v0\\.3\\.0 \\(${platform}\\)`));
     assert.ok(musl.calls().some(call => call.startsWith(`gh release download v0.3.0 -R githubnext/pdd-kit -p pdd-kit-0.3.0-${platform}.tar.gz `)), musl.calls().join("\n"));
@@ -480,10 +551,10 @@ test("stops when githubnext/pdd-kit has no release at all, and when it can't loo
 });
 
 test("refuses a machine no release is built for before it downloads anything, and names the platforms that have one", { skip }, () => {
-  for (const [extra, machine] of [[{ FAKE_ARCH: "riscv64" }, "Linux riscv64"], [{ FAKE_OS: "FreeBSD" }, "FreeBSD x86_64"]] as const) {
+  for (const [os, arch, machine] of [["Linux", "riscv64", "Linux, with a node for riscv64"], ["FreeBSD", "x64", "FreeBSD, with a node for x64"]] as const) {
     for (const args of [[], ["--version", "v0.3.0"]]) {
       const w = world();
-      const { status, out } = w.pipe(args, extra);
+      const { status, out } = w.pipe(args, { FAKE_OS: os, ...w.nodeArch(arch) });
       assert.equal(status, 1, out);
       assert.ok(
         out.includes(`error: No release of PDD Kit is built for this machine (${machine}), so nothing was installed. Releases are built for darwin-x64, darwin-arm64, linux-x64, linux-arm64, linux-x64-musl, linux-arm64-musl, win32-x64 and win32-arm64. To build PDD Kit from source here, see https://github.com/githubnext/pdd-kit/blob/main/CONTRIBUTING.md.`),
@@ -497,7 +568,7 @@ test("refuses a machine no release is built for before it downloads anything, an
 
 test("says a release that has no build for this machine has none, and installs nothing", { skip }, () => {
   const w = world();
-  const { status, out } = w.pipe([], { FAKE_ARCH: "aarch64" });
+  const { status, out } = w.pipe([], w.nodeArch("arm64"));
   assert.equal(status, 1, out);
   assert.match(out, /Release v0\.3\.0 has no build for this machine \(linux-arm64\), so nothing was installed\./);
   assert.ok(!w.calls().some(call => call.includes("-p pdd-kit-0.3.0-linux-arm64.tar.gz")), w.calls().join("\n"));

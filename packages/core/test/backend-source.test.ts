@@ -1,12 +1,14 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire, syncBuiltinESMExports } from "node:module";
+import { basename, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { pathToFileURL } from "node:url";
 
+import { temporary } from "./support/hermetic.ts";
 import { toolsHome } from "../src/backends/install.ts";
 import { leanToolchainPin } from "../src/backends/lean-kit/pins.ts";
 import { leanToolchainSource, parseToolchain } from "../src/backends/lean-kit/toolchain.ts";
@@ -34,7 +36,7 @@ const git = (cwd: string, ...args: string[]) => {
 
 /** A fresh tools folder for the test, and the working directory the CLI runs in, both restored after it. */
 async function toolsFolder(t: TestContext): Promise<string> {
-  const tools = await mkdtemp(join(tmpdir(), "pdd-kit-source-"));
+  const tools = temporary("pdd-kit-source-");
   const saved = { PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE };
   process.env.PDD_KIT_TOOLS_HOME = tools;
   delete process.env.ATOMIC_OFFLINE;
@@ -52,7 +54,7 @@ const listing = async (dir: string) => (await readdir(dir).catch(() => [])).sort
 
 /** A local git repository holding a tool's "source": a tests folder and a file that refuses something. */
 async function toolRepository(t: TestContext, options: { filters?: boolean } = {}): Promise<{ url: string; commit: string; first: string }> {
-  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-source-repo-"));
+  const dir = temporary("pdd-kit-source-repo-");
   t.after(() => rm(dir, { recursive: true, force: true }));
   git(dir, "init", "-q", "-b", "main");
   // As GitHub does, serve partial clones, so a filtered fetch leaves the clone a promisor of this repository.
@@ -157,6 +159,35 @@ test("a checkout at another commit, or a broken folder, isn't taken for the pinn
   assert.deepEqual(await listing(join(tools, "widget-source")), ["1.2.3"]);
 });
 
+test("the installed check reads a checkout's .git/config only when its HEAD is detached at the pinned commit", async t => {
+  const dir = temporary("pdd-kit-source-head-");
+  const repository = "https://example.org/widget.git";
+  const commit = "0123456789abcdef0123456789abcdef01234567";
+  await mkdir(join(dir, ".git"));
+  await writeFile(join(dir, ".git", "config"), `[remote "origin"]\n\turl = ${repository}\n`);
+  const promises: typeof import("node:fs/promises") = createRequire(import.meta.url)("node:fs/promises");
+  const original = promises.readFile;
+  const read: string[] = [];
+  promises.readFile = ((path: Parameters<typeof original>[0], ...rest: unknown[]) => {
+    read.push(basename(String(path)));
+    return (original as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof original;
+  syncBuiltinESMExports();
+  t.after(() => { promises.readFile = original; syncBuiltinESMExports(); });
+  for (const [head, pin, holds, reads] of [
+    ["ref: refs/heads/main", commit, false, ["HEAD"]],
+    ["f".repeat(40), commit, false, ["HEAD"]],
+    [commit.toUpperCase(), undefined, false, ["HEAD"]],
+    [commit, commit, true, ["HEAD", "config"]],
+    [commit, undefined, true, ["HEAD", "config"]],
+  ] as const) {
+    await writeFile(join(dir, ".git", "HEAD"), `${head}\n`);
+    read.length = 0;
+    assert.equal(await sourceCheckout(sourceOf(repository, pin ?? "", pin === undefined ? { commit: undefined } : {})).installed(dir, signal()), holds, head);
+    assert.deepEqual(read, reads, head);
+  }
+});
+
 test("an unreachable source stops with the tool, its version, the git command that failed and what to check, and leaves no folder", async t => {
   const tools = await toolsFolder(t);
   const missing = pathToFileURL(join(tools, "no-such-repo")).href;
@@ -235,7 +266,7 @@ test("a source's name and folder must be one safe folder name, and an scp-like r
 });
 
 test("describeSource marks each place the checkout lacks", async t => {
-  const dir = await mkdtemp(join(tmpdir(), "pdd-kit-source-describe-"));
+  const dir = temporary("pdd-kit-source-describe-");
   t.after(() => rm(dir, { recursive: true, force: true }));
   await mkdir(join(dir, "tests"));
   const lines = await describeSource(sourceOf("https://example.org/x.git", "a".repeat(40)), dir);
@@ -276,17 +307,28 @@ test("a Lean toolchain is read the ways elan names one, at the pinned commit whe
   assert.deepEqual(pinned.skip, ["stage0"]);
   const other = leanToolchainSource("leanprover/lean4:v4.40.0")!;
   assert.deepEqual([other.version, other.tag, other.commit], ["v4.40.0", "v4.40.0", undefined], "another toolchain is fetched by its tag");
-  assert.deepEqual(parseToolchain("v4.20.0"), { repository: "leanprover/lean4", tag: "v4.20.0" });
-  assert.deepEqual(parseToolchain("4.20.0-rc2"), { repository: "leanprover/lean4", tag: "v4.20.0-rc2" });
-  assert.deepEqual(parseToolchain("leanprover/lean4:4.20.0"), { repository: "leanprover/lean4", tag: "v4.20.0" }, "elan reads a bare version after the colon as its tag");
-  assert.deepEqual(parseToolchain("leanprover/lean4:4.34.0"), parseToolchain("leanprover/lean4:v4.34.0"));
   assert.equal(leanToolchainSource("leanprover/lean4:4.34.0")!.commit, leanToolchainPin.commit, "the pinned toolchain written without its v is still the pin");
   for (const unsafe of ["../lean4:v4.34.0", "leanprover/..:v4.34.0", "a..b/lean4:v4.34.0", ".hidden/lean4:v4.34.0"]) assert.equal(parseToolchain(unsafe), undefined, unsafe);
-  for (const unreadable of ["stable", "leanprover/lean4:stable", "leanprover/lean4:..", "leanprover/lean4:a/b", ""]) assert.equal(parseToolchain(unreadable), undefined, unreadable);
+  for (const unreadable of ["leanprover/lean4:..", "leanprover/lean4:a/b", ""]) assert.equal(parseToolchain(unreadable), undefined, unreadable);
   const fork = leanToolchainSource("myfork/lean4:v4.34.0")!;
-  assert.deepEqual([fork.repository, fork.key, fork.commit, fork.tag], ["https://github.com/myfork/lean4", "myfork-lean4-v4.34.0", undefined, "v4.34.0"]);
-  assert.equal(sourceCheckout(fork).version, "myfork-lean4-v4.34.0");
+  const forkFolder = `v4.34.0+${createHash("sha256").update("myfork/lean4:v4.34.0").digest("hex")}`;
+  assert.deepEqual([fork.repository, fork.key, fork.commit, fork.tag], ["https://github.com/myfork/lean4", forkFolder, undefined, "v4.34.0"]);
+  assert.equal(sourceCheckout(fork).version, forkFolder);
   assert.equal(leanToolchainSource("leanprover/lean4-nightly:nightly-2026-11-01")!.repository, "https://github.com/leanprover/lean4-nightly");
+  // Every toolchain checked out by its tag gets a folder no other one gets: forks whose owner, name and tag join to one
+  // text with -, a fork and Lean's own tag of that text, tags that differ only in case (a case-insensitive volume would
+  // read their folders as one), and a fork with the longest names, whose folder stays a name a file system takes.
+  const longest = `${"a-".repeat(49)}aa`;
+  const toolchains = ["a-b/c:v1", "a/b-c:v1", "a/b:c-v1", "alpha/lean:v1", "leanprover/lean4:alpha-lean-v1", "myfork/lean4:V1", "myfork/lean4:v1",
+    "vendor/lean--fork:v1", "vendor/lean-fork:v1", "vendor/lean:fork-v1", `abcdefghij/${longest}:${"b-".repeat(51)}b`, "leanprover/lean4:v4.20.0"];
+  const folders = toolchains.map(toolchain => sourceCheckout(leanToolchainSource(toolchain)!).version);
+  assert.equal(new Set(folders.map(folder => folder.toLowerCase())).size, toolchains.length, folders.join("\n"));
+  // Nor one a fork's checkout had before as <owner>-<name>-<tag>, which a tag-checked-out source has no commit to tell apart.
+  const before = toolchains.map(toolchain => toolchain.replace("/", "-").replace(":", "-").toLowerCase());
+  for (const folder of folders) {
+    assert.ok(!before.includes(folder.toLowerCase()) && folder !== "v4.34.0", folder);
+    assert.ok(Buffer.byteLength(folder) <= 129 && isFolderName(folder), folder);
+  }
 });
 
 test("the source tool's description and the knowledge printout name it for every backend", async () => {

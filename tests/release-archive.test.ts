@@ -1,18 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { archivePathspecs, forbiddenMarkers, mentionedMarkers, shipped } from "../scripts/release-archive.mjs";
 
 // The release workflow packs each archive with these pathspecs and fails on these markers; checking the repository's
 // files here catches a mention on every pull request, not only on one that changes what the archive is built from.
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const script = join(repo, "scripts", "release-archive.mjs");
-const scratch = mkdtempSync(join(tmpdir(), "pdd-kit-release-archive-"));
+const scratch = temporary("pdd-kit-release-archive-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
 test("no file a release archive ships mentions the release test's stand-in for gh", () => {
@@ -44,6 +44,13 @@ test("PDD Kit's proofs of itself stay out of a release archive, and the Lean fil
     assert.ok(proof(`packages/core/src/${name}`), `${name} counts as a proof file`);
   }
   assert.ok(!proof(kept[0]!), "PddKitAudit.lean doesn't count as one");
+});
+
+test("the tool set's build scripts stay out of a release archive: only CI runs them", () => {
+  const shippedFiles = execFileSync("git", ["ls-files", "-z", "--", ...archivePathspecs], { cwd: repo, encoding: "utf8" }).split("\0");
+  const tools = execFileSync("git", ["ls-files", "-z", "--", "scripts/tools"], { cwd: repo, encoding: "utf8" }).split("\0").filter(file => file !== "");
+  assert.ok(tools.includes("scripts/tools/pack-zip.mjs"), "the tool set's scripts are tracked, so the check has something to check");
+  assert.deepEqual(shippedFiles.filter(file => file.startsWith("scripts/tools/")), [], "these tool set scripts would ship in a release archive");
 });
 
 test("the workflow's check fails on an unpacked archive that mentions a marker, naming the file, and passes a clean one", () => {
@@ -151,6 +158,25 @@ test("compare passes two unpacked archives that differ only in their native modu
   const twoModules = unpacked("two-modules", "pdd-kit-natives.linux-x64-musl.node", files);
   writeFileSync(join(twoModules, "packages", "natives", "pdd-kit-natives.linux-x64-gnu.node"), "gnu bytes");
   assert.match(compare(glibc, twoModules).stderr, /holds 2 native modules, not one/);
+});
+
+test("compare names a file whose permission bits differ, such as a lost executable bit", { skip: process.platform === "win32" ? "a Windows file has no executable bit" : false }, () => {
+  const unpacked = (name: string, module: string, mode: number) => {
+    const folder = join(scratch, "compare-modes", name, "pdd-kit");
+    mkdirSync(join(folder, "packages", "natives"), { recursive: true });
+    mkdirSync(join(folder, "bin"), { recursive: true });
+    writeFileSync(join(folder, "packages", "natives", module), `${module} bytes`);
+    writeFileSync(join(folder, "bin", "pdd-kit"), "#!/bin/sh\n");
+    chmodSync(join(folder, "bin", "pdd-kit"), mode);
+    return folder;
+  };
+  const compare = (a: string, b: string) => spawnSync(process.execPath, [script, "compare", a, b], { encoding: "utf8" });
+  const glibc = unpacked("glibc", "pdd-kit-natives.linux-x64-gnu.node", 0o755);
+  const same = compare(glibc, unpacked("musl", "pdd-kit-natives.linux-x64-musl.node", 0o755));
+  assert.equal(same.status, 0, same.stderr);
+  const lost = compare(glibc, unpacked("lost", "pdd-kit-natives.linux-x64-musl.node", 0o644));
+  assert.equal(lost.status, 1);
+  assert.match(lost.stderr, /bin\/pdd-kit differs/);
 });
 
 test("compare reads a link as a link, never following it: one in only one archive, or to another target, is a difference", { skip: process.platform === "win32" ? "an archive's link is a POSIX symbolic link" : false }, () => {

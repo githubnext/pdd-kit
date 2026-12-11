@@ -2,26 +2,25 @@ import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { Project, ts } from "ts-morph";
 
-import { lscEntry } from "../src/backends/lemmascript/union-fields.mjs";
+import { lscPackage } from "../src/backends/lemmascript/lsc-package.ts";
 import { lemmascript } from "../src/backends/lemmascript/index.ts";
 import { lscPin, lscTsMorph, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { changeProblems } from "../src/backends/lemmascript/mutations.ts";
 import { mutationProblems } from "../src/backends/lemmascript/mutations.mjs";
-import { toolsHome } from "../src/backends/install.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { Unit } from "../src/backends/types.ts";
-import { clampDefinition, clampReport, fakeTools, inProject, lemmascriptProject } from "./support/lemmascript-project.ts";
+import { pinnedTools, temporary } from "./support/hermetic.ts";
+import { clampDefinition, clampReport, fakeLscPackage, fakeTools, inProject, lemmascriptProject } from "./support/lemmascript-project.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 // ts-morph is this checkout's devDependency, the version the pinned lsc carries (the last test holds them equal), so the
-// corpus reads TypeScript as lsc's own compiler does. pdd-kit itself loads only the ts-morph of the lsc on PATH.
+// corpus reads TypeScript as lsc's own compiler does. pdd-kit itself loads only the ts-morph of the pinned lsc it installed.
 
 /**
  * The problems mutations.mjs finds in `/unit.ts`, each as `line function rule`, then the name a change changes, the call
@@ -248,6 +247,82 @@ test("a fresh literal may change straight through its own name, in a statement o
     ]);
 });
 
+test("a fresh name bound again to a new array or object, or kept as it is, shares nothing, so an accumulator emptied every few turns may still change; bound again to anything else, it shares what it held", () => {
+    // Parts joined onto what came before every two turns, then emptied: in an if, or as a choice between [] and itself.
+    assert.deepEqual(problems([
+        "export function chunked(xs: string[]): string {",
+        "  let done = \"\";",
+        "  let parts: string[] = [];",
+        "  for (const x of xs) {",
+        "    parts.push(x);",
+        "    if (parts.length === 2) {",
+        "      done = done + parts.join(\"\");",
+        "      parts = [];",
+        "    }",
+        "  }",
+        "  return done + parts.join(\"\");",
+        "}",
+        "export function chosen(xs: string[]): string {",
+        "  let done = \"\";",
+        "  let parts: string[] = [];",
+        "  let seen = new Map<string, number>();",
+        "  for (const x of xs) {",
+        "    parts.push(x);",
+        "    seen.set(x, 1);",
+        "    const full = parts.length === 2;",
+        "    done = full ? done + parts.join(\"\") : done;",
+        "    parts = full ? [] : (parts);",
+        "    seen = full ? new Map<string, number>() : seen;",
+        "  }",
+        "  return done + parts.join(\"\") + seen.size;",
+        "}",
+    ]), []);
+    // Bound again to a parameter, or another fresh name bound to it: two names for one array, and the change reaches both.
+    assert.deepEqual(problems([
+        "export function rebound(xs: string[], other: string[]): number {",
+        "  let parts: string[] = [];",
+        "  for (const x of xs) {",
+        "    parts.push(x);",
+        "    parts = xs.length > 2 ? [] : other;",
+        "  }",
+        "  return parts.length;",
+        "}",
+        "export function aliased(xs: string[]): number {",
+        "  let parts: string[] = [];",
+        "  let saved: string[] = [];",
+        "  for (const x of xs) {",
+        "    parts = [];",
+        "    saved = parts;",
+        "    parts.push(x);",
+        "  }",
+        "  return saved.length;",
+        "}",
+        "export function held(xs: string[]): number {",
+        "  let parts: unknown[] = [];",
+        "  for (const x of xs) {",
+        "    parts = [parts];",
+        "    parts.push(x);",
+        "  }",
+        "  return parts.length;",
+        "}",
+    ]), ["15 aliased after-share parts after parts@14", "23 held after-share parts after parts@22", "4 rebound after-share parts after parts@5"]);
+    // An assignment used as a value hands what it binds on: the alias and the name are one array in Node.
+    assert.deepEqual(problems([
+        "export function inValue(p: boolean): number {",
+        "  let out: number[] = [];",
+        "  const alias = (out = []);",
+        "  out.push(1);",
+        "  let other: number[] = [];",
+        "  const kept = (other = p ? [] : other);",
+        "  other.push(1);",
+        "  let last: number[] = [];",
+        "  const chained = last = [];",
+        "  last.push(1);",
+        "  return alias.length + kept.length + chained.length;",
+        "}",
+    ]), ["10 inValue after-share last after last@9", "4 inValue after-share out after out@3", "7 inValue after-share other after other@6"]);
+});
+
 test("a call is admitted only to a function the unit declares, an //@ extern, Math.*, Array.isArray, String.fromCharCode, or a string, number, array, map or set method, and a standard-library call is handed only functions written in place or declared in the unit", () => {
     assert.deepEqual(problems([
         "import { helper } from \"./helper\"; import { outside } from \"./outside\";",
@@ -436,7 +511,7 @@ test("undefined, null and void handed to a standard-library call can't be called
     ]);
 });
 
-test("the check loads only the ts-morph of the lemmascript package the lsc on PATH runs, tied to it at the pin, and refuses the unit when that package has none, even where this checkout's resolves", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async () => {
+test("the check loads only the ts-morph of the pinned lemmascript package in pdd-kit's own install folder, and refuses the unit when that folder has none, even where this checkout's resolves", async () => {
     const checkout = createRequire(import.meta.url).resolve("ts-morph");
     // node_modules/.cache of this checkout, from which Node would resolve this checkout's own ts-morph.
     const cache = join(dirname(dirname(dirname(checkout))), ".cache");
@@ -445,28 +520,24 @@ test("the check loads only the ts-morph of the lemmascript package the lsc on PA
     try {
         const file = join(root, "unit.ts");
         await writeFile(file, "export function add(xs: number[]): number {\n  xs.push(1);\n  return 0;\n}\n");
-        /** A lemmascript package at the pin in `folder`, its lsc linked from `folder`/bin as npm links it, and ts-morph beside it when `morph`; returns the PATH that names it. */
+        /** The pinned lemmascript package as npm installs it in `folder`, with ts-morph beside it when `morph`; returns the folder. */
         const install = async (folder: string, morph: boolean) => {
-            const pkg = join(root, folder);
+            const pkg = join(root, folder, "node_modules", "lemmascript");
             await mkdir(join(pkg, "tools", "dist"), { recursive: true });
             await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
-            await writeFile(join(pkg, "tools", "dist", "lsc.js"), "#!/usr/bin/env node\n", { mode: 0o755 });
-            await mkdir(join(root, folder, "..", "bin"), { recursive: true });
-            await symlink(join(pkg, "tools", "dist", "lsc.js"), join(root, folder, "..", "bin", "lsc"));
+            await writeFile(join(pkg, "tools", "dist", "lsc.js"), "#!/usr/bin/env node\n");
             if (morph) {
-                await mkdir(join(pkg, "..", "ts-morph"), { recursive: true });
-                await writeFile(join(pkg, "..", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(checkout)});\n`);
+                await mkdir(join(root, folder, "node_modules", "ts-morph"), { recursive: true });
+                await writeFile(join(root, folder, "node_modules", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(checkout)});\n`);
             }
-            return { PATH: join(root, folder, "..", "bin") };
+            return join(root, folder);
         };
-        const refusal = (env: NodeJS.ProcessEnv) => changeProblems(file, new Map([[file, undefined]]), new Set(), env).map(problem => problem.detail).join("\n");
+        const refusal = (folder: string) => changeProblems(file, new Map([[file, undefined]]), new Set(), folder).map(problem => problem.detail).join("\n");
         // An install that carries ts-morph: the check runs.
-        assert.match(refusal(await install("carried/node_modules/lemmascript", true)), /^`add` changes xs, a parameter/);
+        assert.match(refusal(await install("carried", true)), /^`add` changes xs, a parameter/);
         // An install without one, inside this checkout: Node would find this checkout's ts-morph, and the check refuses.
-        assert.match(refusal(await install("bare/node_modules/lemmascript", false)), /^can't be read for changes lsc's Lean doesn't follow, since the TypeScript compiler of the pinned lsc can't be loaded: the lsc on PATH would load ts-morph from .*node_modules\/ts-morph\/.*, outside its own install, .*bare\/node_modules$/);
-        // A package not in a node_modules folder, a checkout of LemmaScript say: only its own tree counts.
-        assert.match(refusal(await install("checkout/lemmascript", false)), /outside its own install, .*checkout\/lemmascript$/);
-        assert.match(refusal({ PATH: "" }), /can't be loaded: no runnable lsc is on PATH$/);
+        assert.match(refusal(await install("bare", false)), /^can't be read for changes lsc's Lean doesn't follow, since the TypeScript compiler of the pinned lsc can't be loaded: lemmascript \S+ isn't installed as PDD Kit installs it in .*bare: lsc would load ts-morph from .*node_modules[\\/]ts-morph[\\/].*, outside the folder\./);
+        assert.match(refusal(join(root, "none")), /can't be loaded: lemmascript \S+ isn't installed as PDD Kit installs it in .*none: the folder isn't there\./);
     } finally {
         await rm(root, { recursive: true, force: true });
     }
@@ -483,25 +554,37 @@ test("the check loads only the ts-morph of the lemmascript package the lsc on PA
     assert.ok(loads.length > 0);
     for (const load of loads) {
         assert.doesNotMatch(load, /from\s+["']ts-morph["']|import\(\s*["']ts-morph["']|(?<![\w.])require(?:\.resolve)?\(\s*["']ts-morph["']|createRequire\(import\.meta\.url\)/, load);
-        assert.match(load, /(?:createRequire\((?:realpathSync\(lsc\)|entry)\)|\bload(?:\.resolve)?)\("ts-morph"\)/, load);
+        assert.match(load, /(?:createRequire\((?:realpathSync\(lsc\)|entry)\)(?:\.resolve)?|\bload(?:\.resolve)?)\("ts-morph"\)/, load);
     }
     const manifest = JSON.parse(readFileSync(fileURLToPath(new URL("../package.json", import.meta.url)), "utf8")) as { dependencies?: Record<string, string> };
     assert.equal(manifest.dependencies?.["ts-morph"], undefined, "ts-morph is no runtime dependency of PDD Kit's core");
 });
 
-test("lsc gen and the check both take lsc from PATH's absolute folders only, and lsc runs with those alone: a decoy lsc a relative entry names, in the folder pdd-kit runs in or the project's, is never run or read", { skip: process.platform === "win32" ? "npm installs a shim, not a link, on Windows, so no lsc is tied to its package there" : false }, async () => {
-    const root = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-lsc-decoy-")));
-    const before = { cwd: process.cwd(), path: process.env.PATH };
+test("lsc gen and the check both take lsc from pdd-kit's own install of the pin, never from PATH, and lsc runs with a launcher of its pinned entry and PATH's absolute folders alone: a decoy lsc first on PATH, even the pinned version's, is never run or read", async () => {
+    const root = await realpath(temporary("pdd-kit-lsc-decoy-"));
+    const before = { cwd: process.cwd(), path: process.env.PATH, tools: process.env.PDD_KIT_TOOLS_HOME, lemmascript: process.env.LEMMASCRIPT };
     try {
-        // The pinned lsc, installed as npm installs it, with ts-morph beside its package.
-        const pkg = join(root, "tools", "node_modules", "lemmascript");
-        await mkdir(join(pkg, "tools", "dist"), { recursive: true });
-        await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
-        await writeFile(join(pkg, "tools", "dist", "lsc.js"), `#!/usr/bin/env node\nconsole.log(process.argv[2] === "path" ? JSON.stringify({ PATH: process.env.PATH, others: Object.keys(process.env).filter(name => name !== "PATH" && name.toUpperCase() === "PATH") }) : ${JSON.stringify(lscPin.version)});\n`, { mode: 0o755 });
-        await mkdir(join(root, "tools", "node_modules", "ts-morph"), { recursive: true });
-        await writeFile(join(root, "tools", "node_modules", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(createRequire(import.meta.url).resolve("ts-morph"))});\n`);
-        await mkdir(join(root, "tools", "bin"));
-        await symlink(join(pkg, "tools", "dist", "lsc.js"), join(root, "tools", "bin", "lsc"));
+        /** A lemmascript package at the pin as npm installs it in `folder`, whose lsc runs `script`, with ts-morph beside it. */
+        const install = async (folder: string, script: string) => {
+            const pkg = join(folder, "node_modules", "lemmascript");
+            await mkdir(join(pkg, "tools", "dist"), { recursive: true });
+            await writeFile(join(pkg, "package.json"), JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" } }));
+            await writeFile(join(pkg, "tools", "dist", "lsc.js"), `#!/usr/bin/env node\n${script}\n`, { mode: 0o755 });
+            await mkdir(join(folder, "node_modules", "ts-morph"), { recursive: true });
+            await writeFile(join(folder, "node_modules", "ts-morph", "index.js"), `module.exports = require(${JSON.stringify(createRequire(import.meta.url).resolve("ts-morph"))});\n`);
+            return pkg;
+        };
+        // The pinned lsc where pdd-kit installs it.
+        process.env.PDD_KIT_TOOLS_HOME = join(root, "tools");
+        // It has no node_modules/.bin/lsc: what lsc starts by name must not fall through to the next lsc on PATH.
+        await install(join(root, "tools", "lemmascript", lscPin.version), [
+            'const nested = () => require("node:child_process").execFileSync("lsc", ["version"], { encoding: "utf8" }).trim();',
+            `console.log(process.argv[2] === "path" ? JSON.stringify({ PATH: process.env.PATH, others: Object.keys(process.env).filter(name => name !== "PATH" && name.toUpperCase() === "PATH"), lemmascript: process.env.LEMMASCRIPT ?? null }) : process.argv[2] === "nested" ? nested() : ${JSON.stringify(lscPin.version)});`,
+        ].join("\n"));
+        // A global install of the same version, linked from an absolute folder first on PATH, as npm --global leaves it.
+        const global = await install(join(root, "global"), `require("node:fs").writeFileSync(${JSON.stringify(join(root, "global-ran"))}, "");\nconsole.log("global");`);
+        await mkdir(join(root, "global", "bin"));
+        await symlink(join(global, "tools", "dist", "lsc.js"), join(root, "global", "bin", "lsc"));
         // A decoy lsc in a folder named "decoy" both where pdd-kit runs and in the project, each leaving a mark if run.
         const caller = join(root, "caller");
         const project = join(root, "project");
@@ -512,24 +595,77 @@ test("lsc gen and the check both take lsc from PATH's absolute folders only, and
         const file = join(project, "unit.ts");
         await writeFile(file, "export function add(xs: number[]): number {\n  xs.push(1);\n  return 0;\n}\n");
         process.chdir(caller);
-        process.env.PATH = ["decoy", "", join(root, "tools", "bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter);
+        const system = process.platform === "win32" ? [] : ["/usr/bin", "/bin"];
+        process.env.PATH = ["decoy", "", join(root, "global", "bin"), dirname(process.execPath), ...system].join(delimiter);
         const version = await runLsc(["version"], project, AbortSignal.timeout(60_000));
         assert.equal(version.stdout.trim(), lscPin.version, version.why);
-        // The lsc runs with PATH's absolute folders alone, so the node its `#!/usr/bin/env node` finds is no decoy either,
-        // and a Path beside PATH, another variable here, which the sanitizing mustn't take for PATH, isn't handed on.
-        // Path comes first, so a lookup in any case would find it and leave PATH as it was.
-        const searched = process.env.PATH;
-        delete process.env.PATH;
-        process.env.Path = "decoy";
-        process.env.PATH = searched;
-        const path = JSON.parse((await runLsc(["path"], project, AbortSignal.timeout(60_000))).stdout) as { PATH: string; others: string[] };
-        assert.deepEqual(path, { PATH: [join(root, "tools", "bin"), dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter), others: [] });
+        // The lsc runs with PATH's absolute folders alone, so anything it starts by name is no decoy either. Elsewhere than
+        // Windows, where a variable's name has one case, a Path beside PATH is another variable, which the sanitizing
+        // mustn't take for PATH, and isn't handed on. Path comes first, so a lookup in any case would find it and leave PATH
+        // as it was.
+        if (process.platform !== "win32") {
+            const searched = process.env.PATH;
+            delete process.env.PATH;
+            process.env.Path = "decoy";
+            process.env.PATH = searched;
+        }
+        // LEMMASCRIPT, which would point claimcheck's lsc extract at a LemmaScript checkout's sources, isn't handed on.
+        process.env.LEMMASCRIPT = join(root, "decoy-checkout");
+        const path = JSON.parse((await runLsc(["path"], project, AbortSignal.timeout(60_000))).stdout) as { PATH: string; others: string[]; lemmascript: string | null };
+        assert.equal(path.lemmascript, null);
+        // A launcher of the pinned entry first, for this run alone, then PATH's absolute folders.
+        const [launcher, ...rest] = path.PATH.split(delimiter);
+        assert.match(basename(launcher!), /^pdd-kit-lsc-/);
+        assert.deepEqual(rest, [join(root, "global", "bin"), dirname(process.execPath), ...system]);
+        assert.equal(existsSync(launcher!), false, "the launcher is gone once lsc has run");
+        // What lsc starts by name, as claimcheck starts lsc extract, is the pinned lsc, though its package has no
+        // node_modules/.bin/lsc and the global one is next on PATH. Windows starts no sh launcher by name, so there
+        // claimcheck, the lsc command that starts lsc by name, doesn't run.
+        if (process.platform !== "win32") {
+            const nested = await runLsc(["nested"], project, AbortSignal.timeout(60_000));
+            assert.equal(nested.stdout.trim(), lscPin.version, nested.why);
+        } else {
+            const claims = await runLsc(["claimcheck", file, "--claims-only"], project, AbortSignal.timeout(60_000));
+            assert.deepEqual([claims.ok, claims.why], [false, "on Windows, claimcheck's own lsc extract can't be bound to the pinned lsc, so pdd-kit doesn't run it"]);
+        }
+        if (process.platform !== "win32") assert.deepEqual(path.others, []);
         assert.match(changeProblems(file, new Map([[file, undefined]]), new Set()).map(problem => problem.detail).join("\n"), /^`add` changes xs, a parameter/);
-        for (const folder of [caller, project]) assert.equal(existsSync(join(folder, "ran")), false, `the decoy in ${folder} never ran`);
+        for (const mark of [join(caller, "ran"), join(project, "ran"), join(root, "global-ran")]) assert.equal(existsSync(mark), false, `${mark}: that lsc never ran`);
     } finally {
         process.chdir(before.cwd);
         process.env.PATH = before.path;
         delete process.env.Path;
+        if (before.lemmascript === undefined) delete process.env.LEMMASCRIPT;
+        else process.env.LEMMASCRIPT = before.lemmascript;
+        if (before.tools === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
+        else process.env.PDD_KIT_TOOLS_HOME = before.tools;
+        await rm(root, { recursive: true, force: true });
+    }
+});
+
+test("lsc's launcher goes in the temporary folder made absolute, and a temporary folder PATH's separator would split stops the run", { skip: process.platform === "win32" ? "it sets TMPDIR, which Node.js reads for the temporary folder only outside Windows, and names a folder with the POSIX PATH separator" : false }, async () => {
+    const made = temporary("pdd-kit-lsc-launcher-");
+    const root = await realpath(made);
+    // TMPDIR as support/hermetic.ts set it: the folder temporary() makes its folders in.
+    const before = { cwd: process.cwd(), tools: process.env.PDD_KIT_TOOLS_HOME, tmp: dirname(made) };
+    try {
+        await fakeLscPackage(join(root, "tools"), 'console.log(process.env.PATH.split(":")[0]);');
+        process.env.PDD_KIT_TOOLS_HOME = join(root, "tools");
+        process.chdir(root);
+        await mkdir(join(root, "relative-tmp"));
+        process.env.TMPDIR = "relative-tmp";
+        const launcher = await runLsc(["path"], root, AbortSignal.timeout(60_000));
+        assert.equal(dirname(launcher.stdout.trim()), join(root, "relative-tmp"), launcher.why);
+        await mkdir(join(root, "a:b"));
+        process.env.TMPDIR = join(root, "a:b");
+        const split = await runLsc(["version"], root, AbortSignal.timeout(60_000));
+        assert.deepEqual([split.ok, split.why], [false, `could not start: the temporary folder ${join(root, "a:b")} holds PATH's separator, so no launcher of the pinned lsc can go on PATH`]);
+    } finally {
+        process.chdir(before.cwd);
+        for (const [name, value] of [["PDD_KIT_TOOLS_HOME", before.tools], ["TMPDIR", before.tmp]] as const) {
+            if (value === undefined) delete process.env[name];
+            else process.env[name] = value;
+        }
         await rm(root, { recursive: true, force: true });
     }
 });
@@ -541,11 +677,12 @@ test("this checkout's ts-morph devDependency is exactly the version the pinned l
     assert.equal(installed.version, lscTsMorph);
     let pinned: string | undefined;
     try {
-        pinned = (createRequire(lscEntry(lscPin.version, { PATH: join(toolsHome(), "lemmascript", lscPin.version, "node_modules", ".bin") }).entry)("ts-morph/package.json") as { version: string }).version;
+        const { morph } = lscPackage(lscPin.version, join(pinnedTools, "lemmascript", lscPin.version));
+        pinned = (JSON.parse(readFileSync(join(morph, "..", "..", "package.json"), "utf8")) as { version: string }).version;
     } catch {
         pinned = undefined;
     }
-    if (pinned !== undefined) assert.equal(pinned, lscTsMorph, `the pinned lsc ${lscPin.version} in ${toolsHome()} carries ts-morph ${pinned}`);
+    if (pinned !== undefined) assert.equal(pinned, lscTsMorph, `the pinned lsc ${lscPin.version} in ${pinnedTools} carries ts-morph ${pinned}`);
 });
 
 test("supports() refuses a unit that changes what a parameter holds, naming the line, and the report prints it", { skip: process.platform === "win32" ? "the fake lsc and lake are shell scripts" : needsNativeAddon }, async () => {

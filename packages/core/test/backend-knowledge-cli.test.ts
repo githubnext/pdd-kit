@@ -1,14 +1,15 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { setupCommand } from "../src/backends/install.ts";
 import { shellLine } from "../src/backends/knowledge.ts";
 import { registry } from "../src/backends/registry.ts";
 import { runTool, toolUsage } from "../src/backends/tool-cli.ts";
 import type { ProofBackend } from "../src/backends/types.ts";
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, parse, relative, sep } from "node:path";
+import { chmod, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { basename, join, parse, relative, sep } from "node:path";
 import { skillsRoot } from "./support/repo.ts";
 
 /** What `pdd-kit tool <args…>` prints and the exit code it returns. */
@@ -26,7 +27,14 @@ test("pdd-kit tool <backend> knowledge prints the backend's setup and shipping k
         assert.ok(out.startsWith(`<backend id="${backend.id}" title="${backend.title}">`), `${backend.id}: ${out.slice(0, 120)}`);
         for (const skill of backend.skills) assert.ok(out.includes(skill), `${backend.id} names its skill ${skill}`);
         assert.ok(out.includes(`Ready check, which must exit 0 before you rely on any result: \`${shellLine(backend.setup.ready)}\``), `${backend.id}: its ready check`);
-        for (const command of backend.setup.install) assert.ok(out.includes(`\`${shellLine(command)}\``), `${backend.id}: install ${shellLine(command).slice(0, 60)}`);
+        for (const command of backend.setup.install) {
+            assert.ok(out.includes(`\`${shellLine(setupCommand(command))}\``), `${backend.id}: install ${shellLine(command).slice(0, 60)}`);
+            // An install command that names the tool it installs runs holding that tool's install lock.
+            if (command.lock !== undefined) {
+                const [node, script, tool, version, separator, ...rest] = setupCommand(command).argv;
+                assert.deepEqual([node, basename(script!), tool, version, separator, rest], ["node", "install-lock.mjs", command.lock.tool, command.lock.version, "--", command.argv], `${backend.id}: ${command.lock.tool}'s install takes its lock`);
+            }
+        }
         for (const pin of backend.setup.pins) assert.ok(out.includes(`${pin.tool} ${pin.version}`), `${backend.id}: pins ${pin.tool}`);
         assert.ok(out.includes(`root ${backend.setup.layout.root}`), `${backend.id}: its layout`);
         for (const step of [...backend.ci.install, ...backend.ci.steps]) assert.ok(out.includes(`${step.name}: \`${shellLine(step.run)}\``), `${backend.id}: CI ${step.name}`);
@@ -38,6 +46,7 @@ test("pdd-kit tool <backend> knowledge prints the backend's setup and shipping k
         for (const name of Object.keys(backend.tools)) assert.ok(out.includes(`pdd-kit tool ${backend.id} ${name}`), `${backend.id}: tool ${name}`);
         assert.match(out, /check `[^`]+`; prove `[^`]+`/, `${backend.id}: the unit's runner commands`);
         assert.ok(out.trimEnd().endsWith("</backend>"));
+        if (backend.id === "pulse-csharp") assert.ok(out.includes("(cache .pdd-kit/vendor/pal-csharp/tools/fstar between runs under the key pal-csharp-fstar-b6b10e72d9cd42a56e5b09c25208de61119bf484-<the runner's OS and architecture>: restore it before the install steps, and save it after this step when the restore missed, even if a later step fails)"), "pulse-csharp: CI keeps pal-csharp's F* by its pinned commit");
     }
     const verus = (await tool("verus", "knowledge", "src/unit.rs")).out;
     assert.match(verus, /\nCommit these with the verified code, each written by its command outside CI; the steps run them:\n- \.github\/pdd-kit\/trust-gate\.mjs, written by `pdd-kit tool verus trust-gate`: /);
@@ -50,7 +59,7 @@ test("pdd-kit tool <backend> knowledge prints the backend's setup and shipping k
 });
 
 test("verus knowledge names the crate of a source file given by its absolute path, run in the project or at the root of its drive, and stops for a file outside the folder it runs in", async t => {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "pdd-kit-knowledge-")));
+    const dir = await realpath(temporary("pdd-kit-knowledge-"));
     const cwd = process.cwd();
     t.after(async () => {
         process.chdir(cwd);

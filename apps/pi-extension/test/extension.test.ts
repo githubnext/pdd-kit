@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { existsSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
 import { basename, delimiter, join } from "node:path";
 import { after, describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { temporary, withVariables } from "../../../packages/core/test/support/hermetic.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import pddKit, { pddKitSkillPaths } from "../index.ts";
 
@@ -29,23 +29,13 @@ function loadExtension() {
 const coreSkills = fileURLToPath(new URL("../../skills/core", import.meta.url));
 // The real path, as the extension reports one: on macOS the temporary folder is behind a link, and on Windows it can be
 // a short 8.3 name.
-const scratch = await mkdtemp(join(realpathSync.native(tmpdir()), "pdd-kit-pi-"));
+const scratch = realpathSync.native(temporary("pdd-kit-pi-"));
 after(() => rm(scratch, { recursive: true, force: true }));
 
 /** Runs `body` with HOME, USERPROFILE and PDD_KIT_TOOLS_HOME in the scratch folder and PATH set to `path`, then restores them. */
 async function inScratchHome(path: string[], body: () => Promise<void>): Promise<void> {
-  const saved = { PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME };
-  try {
-    process.env.HOME = process.env.USERPROFILE = join(scratch, "session-home");
-    process.env.PDD_KIT_TOOLS_HOME = join(scratch, "session-tools");
-    process.env.PATH = path.join(delimiter);
-    await body();
-  } finally {
-    for (const [name, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[name];
-      else process.env[name] = value;
-    }
-  }
+  const home = join(scratch, "session-home");
+  await withVariables({ HOME: home, USERPROFILE: home, PDD_KIT_TOOLS_HOME: join(scratch, "session-tools"), PATH: path.join(delimiter) }, body);
 }
 
 describe("PDD Kit for Pi", () => {

@@ -13,11 +13,12 @@ import { pulseCTerms } from "./terms.ts";
 import { pulseCTools } from "./tools.ts";
 import { fstarBuilds, fstarInstallCommand, fstarPin, fstarArchive, fstarChecksums, karamelPin } from "./toolchain.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
+import { buildGuardLine, systemLine, systemProgramLine } from "../system.ts";
 import { sourceTool } from "../source.ts";
 import { trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
-import { databaseScript, palArgvFile } from "./build.ts";
+import { databaseCopyScript, databaseSameScript, databaseScript, palArgvFile } from "./build.ts";
 import { palIrFile } from "./trust.ts";
-import { palLlvmPackages, palLlvmReady } from "./llvm.ts";
+import { palLlvmAptKey, palLlvmMajor, palLlvmPackages, palLlvmReady } from "./llvm.ts";
 import { pulseCSources } from "./sources.ts";
 
 /** A library's one spec header, beside its C: annotated prototypes of the outside functions its files call, preincluded for verification only. */
@@ -36,6 +37,10 @@ export const specHeader = "pal_specs.h";
  * - `run_with <list> <command>…` runs the command with each line of the list as one more argument.
  * - `canon <path>` prints the path's real path: its folder's, then each link the file itself is followed through.
  * - `absolute <path>` prints the path from the folder the command runs in, when it isn't absolute already.
+ * - `windows_path <path>` prints the path as the shell's own tools spell it: under Git for Windows' sh, a Windows path
+ *   (`C:\…`, `C:/…`, any `\`) as `cygpath -u` gives it, `/c/…`; elsewhere the path as it is, so `C:/x` stays relative.
+ *   A path cygpath can't spell stops the run. `uname` and `cygpath` run through {@link systemProgramLine}'s `system_run`,
+ *   so each is the system's own, never one PATH names.
  * - `pal_dirs <list>` prints, one a line, the folders PAL needs on its include path for the C files in the list: each
  *   file's own folder, and the folder each header a quoted `#include "…"` names is found from, followed through the
  *   headers it finds: `include/` for `#include "ringbuf.h"` when the project tracks `include/ringbuf.h`, as a Makefile's
@@ -59,16 +64,25 @@ const palShellFunctions = [
     "    return 1",
     "}",
     'run_with() { with="$1"; shift; while IFS= read -r one; do set -- "$@" "$one"; done < "$with"; "$@"; }',
+    // Git for Windows' sh, whose own tools spell a drive path /c/…; anywhere else a path is POSIX's.
+    systemProgramLine,
+    `pal_os="$(system_run uname -s)" || fail "uname can't say which system this is, so pulse-c's check can't tell how it spells a path"`,
+    'case "$pal_os" in (MINGW* | MSYS* | CYGWIN*) pal_windows=1;; (*) pal_windows="";; esac',
+    "windows_path() {",
+    `    if [ -z "$pal_windows" ]; then printf '%s\\n' "$1"; return 0; fi`,
+    `    system_run cygpath -u -- "$1" || fail "Git for Windows' cygpath can't spell $1 as its sh does, so pulse-c's check can't tell which file PAL reads"`,
+    "}",
     // A file as PAL makes its input absolute, by Rust's std::path::absolute on POSIX: the real folder the check runs in
     // before a relative path, no empty or `.` part, each `..` kept, and a leading `//`, but not `///`, kept as it is.
     "pal_absolute() (",
-    '    case "$1" in (/*) p="$1";; (*) p="$(pwd -P)/$1";; esac',
+    '    p="$(windows_path "$1")" || exit 1',
+    '    case "$p" in (/*) ;; (*) p="$(pwd -P)/$p";; esac',
     '    case "$p" in (///*) lead="";; (//*) lead=/;; (*) lead="";; esac',
     '    out=""; IFS=/; set -f',
     '    for part in $p; do case "$part" in ("" | .) ;; (*) out="$out/$part";; esac; done',
     `    printf '%s\\n' "$lead\${out:-/}"`,
     ")",
-    'absolute() { case "$1" in (/*) printf \'%s\\n\' "$1";; (*) printf \'%s/%s\\n\' "$PWD" "$1";; esac; }',
+    'absolute() ( p="$(windows_path "$1")" || exit 1; case "$p" in (/*) printf \'%s\\n\' "$p";; (*) printf \'%s/%s\\n\' "$PWD" "$p";; esac )',
     // A file by its real path: its folder's, then each link the file itself is followed through, so each name PAL opens a
     // header by is that header.
     "canon() {",
@@ -176,16 +190,41 @@ export const pulseCLayout = {
     crosscheck: "<library>/<Module>/crosscheck, beside the rewrite, for a unit PAL can't annotate; otherwise <library>'s own C tests",
 } as const satisfies ProjectLayout;
 
-/** Installs the pinned F* from its release archive, which must have the sha256 pdd-kit pins for it (`fstarChecksums`), and holds the `fstar.exe`, `krml`, krmllib and Z3 it pins. */
-const fstarInstall = fstarInstallCommand();
+/**
+ * The F* builds pulse-c installs: those of the pinned F* (`fstarBuilds`) for a platform where PAL's Clang install works,
+ * that is a Linux, where {@link llvmInstall} installs Clang from apt.
+ */
+const pulseCBuilds = Object.fromEntries(Object.entries(fstarBuilds).filter(([platform]) => platform.startsWith("linux-")));
+
+/** The platforms pulse-c installs on: those of {@link pulseCBuilds}. */
+const pulseCPlatforms = Object.keys(pulseCBuilds);
+
+/** pulse-c's toolchain, as its refusal names it. */
+const pulseCToolchain = `pulse-c's toolchain (F* ${fstarPin.version}, and Clang ${palLlvmMajor} from apt)`;
 
 /**
- * Installs Clang 20 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
- * there and work ({@link palLlvmReady}). They come from the distribution's own apt packages, after an apt-get update when apt has no
- * candidate for them yet: apt.llvm.org has no archive for a release newer than its list, such as Ubuntu 26.04 (resolute),
- * where its llvm.sh adds a source apt can't read. Only when the distribution has none does llvm.sh add apt.llvm.org's
- * archive. When that fails, the apt sources and key it added are removed, and the command stops naming Clang 20, what
- * failed and apt.llvm.org.
+ * Installs the pinned F* from its release archive, which must have the sha256 pdd-kit pins for it (`fstarChecksums`), and
+ * holds the `fstar.exe`, `krml`, krmllib and Z3 it pins. It's pulse-c's first install, so on a machine pulse-c doesn't
+ * install on (see pulseCPlatforms), such as Windows, where F* has a build but Clang has no apt, it stops first, before
+ * anything is downloaded. It picks the archive from pulse-c's builds alone, so a later look at the machine that says
+ * otherwise, such as a uname on PATH, finds no archive for it either and stops there.
+ */
+const fstarInstall: Command = { ...fstarInstallCommand(pulseCBuilds, [systemProgramLine, systemLine, buildGuardLine(pulseCToolchain, pulseCPlatforms)]), lock: { tool: "fstar", version: fstarPin.version } };
+
+/**
+ * Installs Clang 23 and the LLVM and libclang development packages PAL links ({@link palLlvmPackages}), unless they are
+ * there and work ({@link palLlvmReady}). They come from the distribution's own apt packages when it has them, after an
+ * apt-get update when apt has no candidate for them yet. Only when the distribution has none does it add apt.llvm.org's
+ * archive for this release, as PAL's own CI installs Clang 23, and leave the install to apt: LLVM's signing key must have
+ * the SHA-256 pdd-kit pins (palLlvmAptKey, llvm.ts) before anything runs as root, the archive's entry names that key
+ * alone (`Signed-By`, so no other archive is trusted with it), and apt checks every package it installs from there
+ * against it. The packages are pinned by their major version only: apt.llvm.org replaces each build in place. The key
+ * and the source are each written whole, as root, to a file of the install's own beside its name: the key is checked
+ * against the pinned SHA-256 there, in the copy root wrote, and the source's text is made there from the release name
+ * and the key's path. Only then does each get its name with `ln -T`, which never replaces a file and never links into a
+ * folder: a name holds a whole file or none, of
+ * two installs at once only one gives it, and an install removes only what it gave itself. When the install fails,
+ * the source and key it added are removed, and the command stops naming Clang 23, what failed and apt.llvm.org.
  */
 export const llvmInstall: Command = {
     argv: ["sh", "-c", [
@@ -193,19 +232,23 @@ export const llvmInstall: Command = {
         `! ${palLlvmReady} 2>/dev/null || exit 0`,
         'candidate() { apt-get install --simulate $p >/dev/null 2>&1; }',
         "if candidate || { sudo apt-get update; candidate; }; then exec sudo apt-get install -y $p; fi",
-        `fail() { echo "Clang 20 isn't installed: apt has no $p here, and $1. That install downloads from apt.llvm.org: allow it, or install those packages, then run this again." >&2; exit 1; }`,
-        `eval "$(apt-config shell parts Dir::Etc::sourceparts/d list Dir::Etc::sourcelist/f keys Dir::Etc::trustedparts/d)" && [ -d "\${parts:-}" ] || fail "apt-config can't say where apt's sources are, so apt.llvm.org's llvm.sh can't add its own"`,
-        'w="$(mktemp -d)"',
+        `fail() { echo "Clang 23 isn't installed: apt has no $p here, and $1. That install downloads from apt.llvm.org: allow it, or install those packages, then run this again." >&2; exit 1; }`,
+        `eval "$(apt-config shell parts Dir::Etc::sourceparts/d etc Dir::Etc/d)" && [ -d "\${parts:-}" ] && [ -d "\${etc:-}" ] || fail "apt-config can't say where apt's sources are, so apt.llvm.org's archive can't be added"`,
+        `codename="$(. /etc/os-release && printf %s "\${VERSION_CODENAME:-}")" && case "$codename" in ("" | *[!a-z0-9]*) false;; esac || fail "/etc/os-release names no release codename apt.llvm.org could have, so no archive can be named for this system"`,
+        'w="$(mktemp -d)" && [ -d "$w" ] || fail "mktemp couldn\'t make a scratch folder for apt.llvm.org\'s key, so nothing was added"',
         "trap 'rm -rf \"$w\"' EXIT",
-        'ls -A "$parts" >"$w/sources"',
-        '[ ! -e "$list" ] || cp "$list" "$w/list"',
-        'key="${keys}apt.llvm.org.asc"; [ ! -e "$key" ] || key=',
-        'curl -fsSL https://apt.llvm.org/llvm.sh -o "$w/llvm.sh" && sudo bash "$w/llvm.sh" 20 && sudo apt-get install -y $p && exit 0',
+        `curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$w/key.asc" || fail "apt.llvm.org's signing key couldn't be downloaded"`,
+        `[ "$(sha256sum "$w/key.asc" | cut -d " " -f 1)" = 8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d ] || fail "apt.llvm.org's signing key isn't the one pdd-kit pins (sha256 8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d), so nothing was added"`,
+        'ring="${etc}keyrings/apt.llvm.org.asc"; src="${parts}apt.llvm.org-23.sources"',
+        'sudo install -d -m 755 "${etc}keyrings" || fail "${etc}keyrings couldn\'t be made, so nothing was added"',
+        `publish_key() { sudo sh -c 'set -C && umask 022 && t="$1.$$.tmp" && exec 3>"$t" || exit 1; cat >&3 && exec 3>&- && [ "$(sha256sum "$t" | cut -d " " -f 1)" = 8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d ] && ln -T "$t" "$1"; s=$?; rm -f "$t"; exit $s' sh "$1" < "$2"; }`,
+        `publish_source() { sudo sh -c 'case "$2" in ("" | *[!a-z0-9]*) exit 1;; esac; set -C && umask 022 && t="$1.$$.tmp" && exec 3>"$t" || exit 1; printf "Types: deb\\nURIs: https://apt.llvm.org/%s/\\nSuites: llvm-toolchain-%s-23\\nComponents: main\\nSigned-By: %s\\n" "$2" "$2" "$3" >&3 && exec 3>&- && ln -T "$t" "$1"; s=$?; rm -f "$t"; exit $s' sh "$1" "$2" "$3"; }`,
+        "publish_key \"$ring\" \"$w/key.asc\" || fail \"$ring is there already, or couldn't be written as the key pdd-kit pins, so nothing was added\"",
+        "publish_source \"$src\" \"$codename\" \"$ring\" || { sudo rm -f \"$ring\"; fail \"$src is there already, or couldn't be written, so nothing was added\"; }",
+        'sudo apt-get update && sudo apt-get install -y $p && exit 0',
         "s=$?",
-        'for f in "$parts"*; do ! grep -qs apt.llvm.org "$f" || grep -qxF "${f##*/}" "$w/sources" || sudo rm -f "$f"; done',
-        '[ ! -e "$w/list" ] || cmp -s "$list" "$w/list" || sudo cp "$w/list" "$list"',
-        '[ -z "$key" ] || sudo rm -f "$key"',
-        `fail "installing them with apt.llvm.org's llvm.sh 20 failed (exit $s), so the apt sources and key it added are removed"`,
+        'sudo rm -f "$src" "$ring"',
+        `fail "installing them from apt.llvm.org's archive failed (exit $s), so the source and key it added are removed"`,
     ].join("\n")],
 };
 const rustup: Command = rustupInstall("cargo", "stable");
@@ -216,18 +259,20 @@ const home = `\${PDD_KIT_PAL_HOME:-${palCheckout}}`;
 /**
  * Clones PAL at its pinned commit under .pdd-kit/vendor/pal, or into PDD_KIT_PAL_HOME when that is set, and builds `pal` and the Palow library's checked files.
  * PAL's build script runs `clang++` and `llvm-config` by those names and needs both from one LLVM, so the build sees
- * Clang 20's under them, from a directory of links in the checkout's git-ignored target/.
+ * Clang 23's under them, from a directory of links in the checkout's git-ignored target/ (PAL's build.rs asks
+ * `clang++-23` and `llvm-config-23` first, and the links keep a plain `clang` on PATH from mixing in).
  */
 export const palInstall: Command = {
+    lock: palPin,
     argv: ["sh", "-c", [
         "set -eu",
         `d="${home}"`,
         `[ -d "$d/.git" ] || git clone https://github.com/FStarLang/pal "$d"`,
         `git -C "$d" fetch --quiet origin ${palPin.version}`,
         `git -C "$d" checkout --quiet --detach ${palPin.version}`,
-        `mkdir -p "$d/target/llvm-20-bin"`,
-        `for tool in clang clang++ llvm-config; do ln -sf "$(command -v "$tool-20")" "$d/target/llvm-20-bin/$tool"; done`,
-        `PATH="$(cd "$d" && pwd)/target/llvm-20-bin:$PATH:\${CARGO_HOME:-$HOME/.cargo}/bin" make -C "$d" rust lib`,
+        `mkdir -p "$d/target/llvm-23-bin"`,
+        `for tool in clang clang++ llvm-config; do ln -sf "$(command -v "$tool-23")" "$d/target/llvm-23-bin/$tool"; done`,
+        `PATH="$(cd "$d" && pwd)/target/llvm-23-bin:$PATH:\${CARGO_HOME:-$HOME/.cargo}/bin" make -C "$d" rust lib`,
     ].join("\n")],
 };
 
@@ -315,11 +360,13 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
             'if [ -s "$lists/sources" ]; then',
             ...palArguments('"$lists/sources"').map(line => `  ${line}`),
             "  s=0",
+            '  databases_unchanged "Before PAL translates the sources"',
             '  run_with "$lists/sources" "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/out" || s=$?',
+            '  databases_unchanged "While PAL translated the sources"',
             '  if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi',
             diagnostics("$w/out"),
             ...fstarIn("$w/out", "  "),
-            ...strict ? [...trustGateInputs('"$lists/sources"', "  "), `  { printf '%s\\n' --run "$w/out"; cat "$lists/sources" "$lists/spec-gate"; } >> "$lists/trust"`] : [],
+            ...strict ? [...trustGateInputs('"$lists/sources"', "  ", "$w/out", true), `  { printf '%s\\n' --run "$w/out"; cat "$lists/sources" "$lists/spec-gate"; } >> "$lists/trust"`] : [],
             "fi",
             // Each SPOT alone, as the CI step translates one: with the library's headers, never a preincluded spec header,
             // so its assert stays PAL's. The list is read on its own descriptor, so no program in the loop reads it.
@@ -329,11 +376,13 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
             `  printf '%s\\n' "$c" > "$lists/spot"`,
             ...palArguments('"$lists/spot"', "true").map(line => `  ${line}`),
             "  s=0",
+            '  databases_unchanged "Before PAL translates $c"',
             '  "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$o" "$c" || s=$?',
+            '  databases_unchanged "While PAL translated $c"',
             '  if [ "$s" -ne 0 ]; then if [ "$s" -lt 126 ]; then exit 125; fi; exit "$s"; fi',
             diagnostics("$o"),
             ...fstarIn("$o", "  "),
-            ...strict ? [...trustGateInputs('"$lists/spot"', "  ", "$o"), `  { printf '%s\\n' --run "$o" "$c"; cat "$lists/spec-gate"; } >> "$lists/trust"`] : [],
+            ...strict ? [...trustGateInputs('"$lists/spot"', "  ", "$o", true), `  { printf '%s\\n' --run "$o" "$c"; cat "$lists/spec-gate"; } >> "$lists/trust"`] : [],
             'done 3< "$lists/spots"',
             ...strict ? [
                 'run_with "$lists/trust" pdd-kit tool pulse-c trust',
@@ -351,11 +400,20 @@ function palAndFStar(unit: Pick<Unit, "files" | "spots">, strict: boolean): Comm
  * src/pass/prune.rs, at the pinned commit), so the check stops for it, as the trust account does. A database of either
  * form whose command the reader can't rebuild as clang reads it stops the check too, before PAL or any clang runs on
  * it, whether or not the unit has a header to probe. Node.js reads the database and asks the driver, with build.ts's
- * own code, and the header probe reads the command through the same check.
+ * own code.
+ *
+ * The check reads each database once, into a copy of its own (`snapshot`), and keeps the command it checked for each
+ * file, which the header probe takes; it never reads the project's database again. PAL reads that database itself, as
+ * clang's autoDetectFromSource finds it, with no option to be given another, so `databases_unchanged` stops the check
+ * unless each database it read is still the very file it read, by its bytes and its identity, right before and right
+ * after each PAL run. A database rewritten during a PAL run and written back before it ends is the one change that can
+ * go unseen, until PAL can be given the check's own copy.
  */
 const namedAsGiven = [
-    // The script Node.js reads a database with, build.ts's own code, as a file of the check's own.
+    // The scripts Node.js reads, copies and compares a database with, build.ts's own code, as files of the check's own.
     listOf('"$lists/database.cjs"', databaseScript().split("\n")),
+    listOf('"$lists/database-copy.cjs"', databaseCopyScript().split("\n")),
+    listOf('"$lists/database-same.cjs"', databaseSameScript().split("\n")),
     // A program by its absolute path from PATH's absolute folders, never one a relative folder names from wherever it runs.
     `on_path() { ( IFS=:; set -f; for p in $PATH; do case "$p" in (/*) [ -f "$p/$1" ] && [ -x "$p/$1" ] && { printf '%s\\n' "$p/$1"; exit 0; };; esac; done; exit 1 ); }`,
     // The clang PAL is built with, in $cc, by its absolute path, since a database's command runs in a folder of its own;
@@ -363,7 +421,7 @@ const namedAsGiven = [
     'cc=""',
     "pal_clang() {",
     '    [ -z "$cc" ] || return 0',
-    '    cc="$d/target/llvm-20-bin/clang"; [ -x "$cc" ] || cc=clang-20',
+    '    cc="$d/target/llvm-23-bin/clang"; [ -x "$cc" ] || cc=clang-23',
     `    case "$cc" in (/*) ;; (*/*) cc="$(cd -P -- "\${cc%/*}" && pwd -P)/\${cc##*/}";; (*) cc="$(on_path "$cc")" || fail "no folder PATH names by its absolute path holds $cc, the clang PAL is built with, so pulse-c's check can't run PAL's preprocessor or driver";; esac`,
     "}",
     // Node.js, in $nodejs, from PATH's absolute folders only, never a node a relative PATH entry finds in the project;
@@ -373,19 +431,58 @@ const namedAsGiven = [
     '    [ -z "$nodejs" ] || return 0',
     `    nodejs="$(on_path node)" || fail "$1, and pulse-c's check reads it with Node.js, which no folder PATH names by its absolute path holds: put node on PATH"`,
     "}",
-    "as_given() {",
-    '    a="$(pal_absolute "$1")"',
-    '    q="${a%/*}"',
+    // The databases the check read, one a line, the k-th copied to $lists/db/k. The files PAL translates that the check
+    // looked up a database for, one a line, the n-th's database in the n-th line of $lists/selected (empty for none) and
+    // its command, as the reader prints it, in $lists/command-n (empty for none, or for a file the check runs no
+    // command of, as a spec header PAL translates on its own).
+    'mkdir "$lists/db"; : > "$lists/databases"; : > "$lists/checked"; : > "$lists/selected"',
+    // The database PAL reads for the absolute file $1, as clang's autoDetectFromSource finds one: the nearest
+    // compile_commands.json, else compile_flags.txt, in the file's folder or above; nothing when there is none.
+    "selected() {",
+    '    q="${1%/*}"',
     "    while :; do",
-    '        if [ -e "$q/compile_commands.json" ] || [ -e "$q/compile_flags.txt" ]; then',
-    `            pal_node "$1 has a compilation database above it, whose command PAL compiles it with"`,
-    "            pal_clang",
-    `            "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" > /dev/null || fail "PAL translates none of $1 with the command its compilation database gives, so pulse-c's check stops"`,
-    "            return 0",
-    "        fi",
+    `        if [ -e "$q/compile_commands.json" ]; then printf '%s\\n' "$q/compile_commands.json"; return 0; fi`,
+    `        if [ -e "$q/compile_flags.txt" ]; then printf '%s\\n' "$q/compile_flags.txt"; return 0; fi`,
     '        [ -n "$q" ] || return 0',
     '        q="${q%/*}"',
     "    done",
+    "}",
+    // The check's own copy of the database $1, taken the first time the check reads it.
+    "snapshot() {",
+    `    k="$(grep -Fxn -e "$1" "$lists/databases" | sed -n '1s/:.*//p')"`,
+    '    if [ -z "$k" ]; then',
+    `        printf '%s\\n' "$1" >> "$lists/databases"; k="$(wc -l < "$lists/databases" | tr -d ' ')"`,
+    `        "$nodejs" "$lists/database-copy.cjs" "$1" "$lists/db/$k" || fail "pulse-c's check can't read $1, the compilation database PAL reads"`,
+    "    fi",
+    `    printf '%s\\n' "$lists/db/$k"`,
+    "}",
+    // Notes the file $1, which PAL translates, once: the database PAL reads for it, and that database's copy, in $db and
+    // $copy (both empty for none), its line in $lists/checked in $n.
+    "noted() {",
+    '    a="$(pal_absolute "$1")"',
+    `    n="$(grep -Fxn -e "$a" "$lists/checked" | sed -n '1s/:.*//p')"`,
+    '    if [ -n "$n" ]; then db="$(sed -n "\${n}p" "$lists/selected")"; copy=""; [ -z "$db" ] || copy="$(snapshot "$db")"; return 0; fi',
+    '    db="$(selected "$a")"; copy=""',
+    `    printf '%s\\n' "$a" >> "$lists/checked"; printf '%s\\n' "$db" >> "$lists/selected"; n="$(wc -l < "$lists/checked" | tr -d ' ')"; : > "$lists/command-$n"`,
+    '    [ -n "$db" ] || return 0',
+    `    pal_node "$1 has a compilation database above it, whose command PAL compiles it with"`,
+    '    copy="$(snapshot "$db")"',
+    "}",
+    "as_given() {",
+    '    noted "$1"',
+    '    [ -n "$db" ] || return 0',
+    "    pal_clang",
+    `    "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" "$db" "$copy" > "$lists/command-$n" || fail "PAL translates none of $1 with the command its compilation database gives, so pulse-c's check stops"`,
+    "}",
+    // Stops the check unless PAL would still read, for each file the check noted, the database the check read for it, or
+    // none where it read none, and each database the check read is still the file it read; $1 says when.
+    "databases_unchanged() {",
+    "    while IFS= read -r a <&5 && IFS= read -r was <&6; do",
+    '        now="$(selected "$a")"',
+    `        [ "$now" = "$was" ] || fail "$1, PAL would read \${now:-no compilation database} for $a, where pulse-c's check read \${was:-none}, and PAL reads it itself, so what PAL compiles can't be told: the check stops"`,
+    '    done 5< "$lists/checked" 6< "$lists/selected"',
+    '    [ -s "$lists/databases" ] || return 0',
+    `    "$nodejs" "$lists/database-same.cjs" "$lists/databases" "$lists/db" || fail "$1, a compilation database PAL reads is no longer the one pulse-c's check read and checked, and PAL reads it itself, so what PAL compiles can't be told: the check stops"`,
     "}",
     'while IFS= read -r c <&3; do as_given "$c"; done 3< "$lists/sources"',
     'while IFS= read -r c <&3; do as_given "$c"; done 3< "$lists/spots"',
@@ -402,22 +499,15 @@ const headersRead = (headers: readonly string[]) => [
     "pal_clang",
     ': > "$lists/opened"',
     // PAL's compilation database for a file, as it finds one (clang's autoDetectFromSource): the nearest
-    // compile_commands.json or compile_flags.txt in the file's folder or above. Node.js reads it, with build.ts's own code,
-    // in `$lists/database.cjs`.
+    // compile_commands.json or compile_flags.txt in the file's folder or above, whose command `namedAsGiven` read and
+    // checked once.
     "opened() {",
     '    f="$1"; shift',
     '    a="$(pal_absolute "$f")"',
-    `    q="\${a%/*}"; database=""`,
-    "    while :; do",
-    '        if [ -e "$q/compile_commands.json" ] || [ -e "$q/compile_flags.txt" ]; then database=1; break; fi',
-    '        [ -n "$q" ] || break',
-    `        q="\${q%/*}"`,
-    "    done",
-    '    : > "$lists/database"',
-    '    if [ -n "$database" ]; then',
-    `        pal_node "$f has a compilation database above it, whose flags PAL compiles it with"`,
-    `        "$nodejs" "$lists/database.cjs" "$a" "$a" "$cc" > "$lists/database" || fail "pulse-c's check can't read the compilation database PAL reads for $f, so it can't tell which headers PAL reads"`,
-    "    fi",
+    // The command the check read and checked for it, never the database read again.
+    `    n="$(grep -Fxn -e "$a" "$lists/checked" | sed -n '1s/:.*//p')"`,
+    `    [ -n "$n" ] || fail "pulse-c's check read no compilation database for $f before it probed the headers PAL reads"`,
+    '    cp "$lists/command-$n" "$lists/database"',
     '    if [ -s "$lists/database" ]; then',
     // As PAL runs it: in the database's folder, with PAL's own arguments, from the project's folder, before the
     // database's flags.
@@ -428,7 +518,7 @@ const headersRead = (headers: readonly string[]) => [
     // PAL's -I folders come before the database's flags and its spec headers after them, each from the project's folder,
     // as cpp/impl.cpp's parse_file inserts them: a database's own -include then comes first. Every flag goes before a
     // command's --, as clang's argument adjusters insert one, and the file after it.
-    `        { printf '%s\\n' "$cc" $mode; for x in -I "$d/test" "$@"; do [ "$prev" = -I ] && printf -- '-I\\n%s\\n' "$(absolute "$x")"; prev="$x"; done; printf '%s\\n' -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0; sed '1,2d; /^--$/,$d' "$lists/database"; printf '%s\\n' -E -H; prev=""; for x in "$@"; do [ "$prev" = --include ] && printf -- '-include\\n%s\\n' "$(absolute "$x")"; prev="$x"; done; sed '1,2d' "$lists/database" | sed -n '/^--$/,$p'; printf '%s\\n' "$a"; } > "$lists/probe"`,
+    `        { printf '%s\\n' "$cc" $mode; for x in -I "$d/test" "$@"; do if [ "$prev" = -I ]; then abs_x="$(absolute "$x")" || exit 1; printf -- '-I\\n%s\\n' "$abs_x"; fi; prev="$x"; done; printf '%s\\n' -DC2PULSE -fno-builtin -D_FORTIFY_SOURCE=0; sed '1,2d; /^--$/,$d' "$lists/database"; printf '%s\\n' -E -H; prev=""; for x in "$@"; do if [ "$prev" = --include ]; then abs_x="$(absolute "$x")" || exit 1; printf -- '-include\\n%s\\n' "$abs_x"; fi; prev="$x"; done; sed '1,2d' "$lists/database" | sed -n '/^--$/,$p'; printf '%s\\n' "$a"; } > "$lists/probe"`,
     `        (cd "$dir" && run_with "$lists/probe") < /dev/null > /dev/null 2> "$lists/heard" || { cat "$lists/heard" >&2; fail "PAL's preprocessor fails on $f, so pulse-c's check can't tell that PAL reads the unit's headers"; }`,
     `        sed -n 's/^\\.\\{1,\\} //p' "$lists/heard" | while IFS= read -r x; do case "$x" in (/*) printf '%s\\n' "$x";; (*) printf '%s/%s\\n' "$dir" "$x";; esac; done >> "$lists/opened"`,
     "    else",
@@ -461,17 +551,23 @@ const headersRead = (headers: readonly string[]) => [
  * it, that keep what the trust gate reads beside it: PAL's command line, one argument a line, from which it runs PAL's
  * preprocessor and the build's on each file; PAL's IR (`--print-ir`); and PAL's translation of each preincluded spec
  * header on its own, which places each contract the header states. `$lists/spec-gate` gets the gate's arguments for
- * those headers, one a line. "$@" is PAL's arguments, which the spec headers' runs then replace.
+ * those headers, one a line. "$@" is PAL's arguments, which the spec headers' runs then replace. With `bound`, each PAL
+ * run is checked before and after against the compilation databases the check read (`databases_unchanged`).
  */
-const trustGateInputs = (list: string, indent = "", out = "$w/out") => [
+const trustGateInputs = (list: string, indent = "", out = "$w/out", bound = false) => [
     `printf '%s\\n' "$d/target/debug/pal" -I "$d/test" "$@" > "${out}/${palArgvFile}"`,
+    ...bound ? ['databases_unchanged "Before PAL prints its IR"'] : [],
     `run_with ${list} "$d/target/debug/pal" -I "$d/test" "$@" --print-ir > "${out}/${palIrFile}"`,
+    ...bound ? ['databases_unchanged "While PAL printed its IR"'] : [],
     ': > "$lists/spec-gate"',
     "s=0",
     "while IFS= read -r h <&4; do",
     "    s=$((s + 1))",
     '    set --; while IFS= read -r dir; do set -- "$@" -I "$dir"; done < "$lists/incs"',
+    // A spec header PAL translates on its own reads the database above it, which the check notes when it first meets it.
+    ...bound ? ['    noted "$h"', '    databases_unchanged "Before PAL translates $h"'] : [],
     '    "$d/target/debug/pal" -I "$d/test" "$@" --outdir "$w/spec$s" "$h" >/dev/null 2>&1 || true',
+    ...bound ? ['    databases_unchanged "While PAL translated $h"'] : [],
     `    printf '%s\\n' --spec "$h" --spec-out "$w/spec$s" >> "$lists/spec-gate"`,
     'done 4< "$lists/spec-headers"',
 ].map(line => `${indent}${line}`);
@@ -495,7 +591,7 @@ const pins: readonly ToolPin[] = [
     { tool: "fstar", version: fstarPin.version, source: `${fstarArchive}, sha256 ${fstarChecksums.archive}` },
     { tool: "z3", version: fstarPin.z3, source: `bundled with the F* release, the version its --z3version defaults to; sha256 ${fstarChecksums.z3}` },
     karamelPin,
-    { tool: "clang", version: "20.x with libclang-20-dev, libclang-cpp20-dev and llvm-config", source: "the distribution's own apt packages, else https://apt.llvm.org's llvm.sh" },
+    { tool: "clang", version: `${palLlvmMajor}.x with libclang-${palLlvmMajor}-dev, libclang-cpp${palLlvmMajor}-dev and llvm-config`, source: `the distribution's own apt packages, else https://apt.llvm.org's archive, signed by the key with sha256 ${palLlvmAptKey.sha256}` },
     { tool: "rust", version: "stable, crates pinned by PAL's Cargo.lock", source: "https://rustup.rs" },
 ];
 
@@ -505,8 +601,9 @@ export const palTool: PinnedTool = {
     version: palPin.version,
     installed: async dir => isBuiltCheckout(dir, palPin.version, palPaths(dir).pal),
     install: () => {
-        // PAL is built to run with the pinned F*: where F* has no build, it stops before it downloads anything.
-        requireBuild({ tool: "pal", version: palPin.version }, `F* ${fstarPin.version}`, Object.keys(fstarBuilds));
+        // PAL is built to run with the pinned F* and links Clang from apt: where pulse-c doesn't install, it stops before it
+        // downloads anything.
+        requireBuild({ tool: "pal", version: palPin.version }, pulseCToolchain, pulseCPlatforms);
         requirePinnedRustup("pal", palPin.version, "cargo");
         return [fstarInstall, llvmInstall, rustup, palInstall];
     },
@@ -595,7 +692,7 @@ export const pulseC = {
     ci: {
         install: [
             { name: "Install the pinned F* from its release archive, checked against pdd-kit's checksum; it bundles Pulse, KaRaMeL and its Z3", run: fstarInstall, cacheKey: [fstarPin.version, fstarChecksums.archive] },
-            { name: "Install Clang 20 with libclang's development packages, which PAL links", run: llvmInstall, cacheKey: ["llvm-20"] },
+            { name: `Install Clang ${palLlvmMajor} with libclang's development packages, which PAL links`, run: llvmInstall, cacheKey: [`llvm-${palLlvmMajor}`] },
             { name: "Install Rust, which builds PAL, where the runner has none, from rustup's pinned rustup-init, checked against pdd-kit's SHA-256", run: rustup },
             { name: "Check out PAL at its pinned commit and build it and the Palow library", run: palInstall, cacheKey: [fstarPin.version, palPin.version] },
         ],

@@ -1,34 +1,27 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { posix, win32 } from "node:path";
+import { posixAbsoluteFolders, qualified, windowsAbsoluteFolders, windowsPathFolders } from "./path-folders.ts";
 
-/** PATH's folders as Windows reads them: `;` ends one, except inside double quotes, which are no part of a folder. */
-export function windowsPathFolders(path: string): string[] {
-  const folders: string[] = [];
-  let folder = "";
-  let quoted = false;
-  for (const character of path) {
-    if (character === "\"") quoted = !quoted;
-    else if (character === ";" && !quoted) {
-      folders.push(folder);
-      folder = "";
-    } else folder += character;
-  }
-  folders.push(folder);
-  return folders.map(entry => entry.trim()).filter(Boolean);
+export { qualified, windowsPathFolders };
+
+/**
+ * The one of `env`'s spellings of PATH a program started with it gets, and the one a program is looked up in: on
+ * Windows, where PATH's name has any case, the first in sort order, as Node hands it on.
+ */
+export function pathName(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
+  return Object.keys(env).filter(name => platform === "win32" ? name.toUpperCase() === "PATH" : name === "PATH").sort()[0];
 }
-
-/** Whether a Windows path names its drive (`C:\`) or its server and share (`\\server\share`), so no folder resolves it again. */
-export const qualified = (path: string) => /^[A-Za-z]:[\\/]/.test(path) || /^[\\/]{2}[^\\/]+[\\/][^\\/]+/.test(path);
 
 /**
  * The folders of `env`'s PATH that a program may come from, in their order: on Windows those that name their drive or
- * share (see `qualified`; `\folder` names neither), with PATH's name in any case, elsewhere those that start with `/`.
- * Never a relative or empty entry, which names a folder the command runs in.
+ * share (see `qualified`; `\folder` names neither), of the PATH spelling a program started with `env` gets
+ * (`pathName`), elsewhere those that start with `/`. Never a relative or empty entry, which names a folder the command
+ * runs in.
  */
 export function absolutePathFolders(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string[] {
-  if (platform !== "win32") return (env.PATH ?? "").split(":").filter(folder => folder.startsWith("/"));
-  const key = Object.keys(env).find(name => name.toUpperCase() === "PATH");
-  return windowsPathFolders(key === undefined ? "" : env[key] ?? "").filter(qualified);
+  if (platform !== "win32") return posixAbsoluteFolders(env.PATH ?? "");
+  const key = pathName(env, platform);
+  return windowsAbsoluteFolders(key === undefined ? "" : env[key] ?? "");
 }
 
 /**

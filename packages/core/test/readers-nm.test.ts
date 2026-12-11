@@ -1,13 +1,15 @@
+import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
+import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { readPosixLine } from "../src/readers/nm-line.ts";
 import { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix, symbolClass, type SymbolClass, type SymbolListing } from "../src/readers/nm.ts";
 
 const corpus = fileURLToPath(new URL("./fixtures/readers/nm/", import.meta.url));
@@ -15,12 +17,17 @@ const corpus = fileURLToPath(new URL("./fixtures/readers/nm/", import.meta.url))
 /**
  * What each fixture's C says the link makes of each of its symbols, which no nm is asked: a name the fixture declares
  * with a class from the C itself. `hidden` marks a symbol whose nm letter can't tell it (an indirect function, a unique
- * global): a reader may read it as that class or as `unknown`, never as another class.
+ * global): a reader may read it as that class or as `unknown`, never as another class. `record` marks a static function:
+ * in a COFF object gcc writes a function record, an auxiliary symbol, after its symbol, and LLVM reads a static symbol
+ * with an auxiliary symbol as a section's (`isSectionDefinition` in llvm/include/llvm/Object/COFF.h, and
+ * `getSymbolFlags` in llvm/lib/Object/COFFObjectFile.cpp, at llvmorg-21.1.8), which llvm-nm lists only with `-a`. So
+ * llvm-nm's listing of gcc's COFF may leave it out, and nothing else. The trust account binds no local definition, so
+ * that changes nothing it decides.
  */
-const truth: Record<string, Record<string, { class: SymbolClass; hidden?: true }>> = {
+const truth: Record<string, Record<string, { class: SymbolClass; hidden?: true; record?: true }>> = {
   "symbols.c": {
     strong_fn: { class: "strong" },
-    local_fn: { class: "local" },
+    local_fn: { class: "local", record: true },
     weak_fn: { class: "weak" },
     undef_fn: { class: "undefined" },
     weak_ref: { class: "undefined" },
@@ -50,12 +57,16 @@ const prefixOf = (target: string | undefined) => target !== undefined && (/apple
 /** The reader the trust account uses for an object of `format`. */
 const readerOf = (format: string) => format === "macho" ? machOSymbols : format === "coff" ? coffSymbols : posixSymbols;
 
-/** Every disagreement between what a reader read of `source`'s object and what the C says: a symbol of another class, a symbol it lost, a line it couldn't read. */
-function disagreements(read: SymbolListing, source: string): string[] {
+/**
+ * Every disagreement between what a reader read of `source`'s object and what the C says: a symbol of another class, a
+ * symbol it lost, a line it couldn't read. With `skipsRecords` (llvm-nm's listing of gcc's COFF), a static function with
+ * a function record may be missing, since llvm-nm doesn't list it.
+ */
+function disagreements(read: SymbolListing, source: string, skipsRecords = false): string[] {
   const found: string[] = read.unread.map(line => `unread: ${line}`);
   for (const [name, expected] of Object.entries(truth[source]!)) {
     const records = read.records.filter(record => record.name === name);
-    if (!records.length) found.push(`${name}: not read, where the C makes it ${expected.class}`);
+    if (!records.length && !(expected.record && skipsRecords)) found.push(`${name}: not read, where the C makes it ${expected.class}`);
     for (const { type } of records) {
       const read = symbolClass(type);
       if (read !== expected.class && !(expected.hidden && read === "unknown")) found.push(`${name}: ${type} read as ${read}, where the C makes it ${expected.class}`);
@@ -72,12 +83,13 @@ test("readers: every letter GNU and LLVM nm document has a class, and anything e
 
 // Each listing the corpus holds is what that nm printed of that object, unedited: the readers read every line of it, and
 // every symbol's class agrees with the C.
-const manifest = JSON.parse(await readFile(join(corpus, "manifest.json"), "utf8")) as { listings: { file: string; source: string; target?: string; format: string; nm: string; flag: string; sha256: string }[] };
+const manifest = JSON.parse(readFileSync(join(corpus, "manifest.json"), "utf8")) as { listings: { file: string; source: string; compiler: string; target?: string; format: string; nm: string; flag: string; sha256: string }[] };
 for (const listing of manifest.listings) {
-  test(`readers: ${listing.nm} ${listing.flag} of ${listing.source} for ${listing.target ?? `the host's ${listing.format}`} reads whole and agrees with the C`, async () => {
+  test(`readers: ${listing.nm} ${listing.flag} of ${listing.source} as ${listing.compiler} compiles it for ${listing.target ?? `the host's ${listing.format}`} reads whole and agrees with the C`, async () => {
     const text = await readFile(join(corpus, listing.file), "utf8");
     assert.equal(createHash("sha256").update(text).digest("hex"), listing.sha256, `${listing.file} is what ${listing.nm} printed`);
-    assert.deepEqual(disagreements(readerOf(listing.format)(text, prefixOf(listing.target)), listing.source), []);
+    const skipsRecords = listing.nm === "llvm-nm" && listing.format === "coff" && listing.compiler === "gcc";
+    assert.deepEqual(disagreements(readerOf(listing.format)(text, prefixOf(listing.target)), listing.source, skipsRecords), []);
   });
 }
 
@@ -94,7 +106,7 @@ for (const { compiler, source, target, only } of compilers) {
   for (const nm of ["nm", "llvm-nm"]) {
     test(`readers: ${nm} of ${source} as ${compiler} compiles it${target ? ` for ${target}` : ""}, live, reads whole and agrees with the C`, async t => {
       if (only !== undefined && process.platform !== only) return t.skip(`${source} needs ${only}'s object format`);
-      const dir = await mkdtemp(join(tmpdir(), "pdd-kit-nm-reader-"));
+      const dir = temporary("pdd-kit-nm-reader-");
       t.after(() => rm(dir, { recursive: true, force: true }));
       const env = { ...process.env, LC_ALL: "C" };
       const made = spawnSync(compiler, [...target ? [`--target=${target}`] : [], "-c", "-O0", "-fno-common", join(corpus, source), "-o", join(dir, "o.o")], { cwd: dir, encoding: "utf8", env });
@@ -104,7 +116,16 @@ for (const { compiler, source, target, only } of compilers) {
       const listed = spawnSync(nm, [format.machO ? "-m" : "-P", join(dir, "o.o")], { cwd: dir, encoding: "utf8", env });
       if (listed.error || listed.status !== 0) return t.skip(`${nm} can't list this object on this host: ${(listed.error?.message ?? listed.stderr).trim().split("\n")[0]}`);
       const read = (format.machO ? machOSymbols : format.coff ? coffSymbols : posixSymbols)(listed.stdout, probePrefixOf(listed.stdout));
-      assert.deepEqual(disagreements(read, source), []);
+      const skipsRecords = nm === "llvm-nm" && format.coff && compiler === "gcc";
+      assert.deepEqual(disagreements(read, source, skipsRecords), []);
+      if (!skipsRecords) return;
+      // What llvm-nm leaves out of gcc's COFF is only what LLVM reads as a section's: with -a it lists each, as local.
+      const all = spawnSync(nm, ["-P", "-a", join(dir, "o.o")], { cwd: dir, encoding: "utf8", env });
+      const shown = posixSymbols(all.stdout, probePrefixOf(all.stdout)).records;
+      for (const [name, expected] of Object.entries(truth[source]!)) {
+        if (!expected.record || read.records.some(record => record.name === name)) continue;
+        assert.ok(shown.some(record => record.name === name && symbolClass(record.type) === "local"), `${nm} -a lists ${name} as local:\n${all.stdout}`);
+      }
     });
   }
 }
@@ -210,4 +231,46 @@ test("readers: the build's prefix is read from a probe's listing: underscores on
   assert.equal(probePrefix(`_${probe} T 0 0\n`, probe), "_");
   assert.equal(probePrefix(`0000000000000000 (__TEXT,__text) external _${probe}\n0000000000000000 (__TEXT,__text) non-external ltmp0\n`, probe), "_");
   for (const listing of ["", "other T 0 0\n", `x${probe} T 0 0\n`, `_${probe} T 0 0\n__${probe} T 8 0\n`]) assert.equal(probePrefix(listing, probe), undefined, listing);
+});
+
+/** A seeded generator of 32-bit numbers, read from its high bits, so each run draws the same texts. */
+function seeded(seed: number): (below: number) => number {
+  let state = seed >>> 0;
+  return below => {
+    state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+    return Math.floor((state / 2 ** 32) * below);
+  };
+}
+
+/** How the regular expression the line grammar replaced read one line of `nm -P`, for the differential test below. */
+function regexLine(line: string): { ok: boolean; name: string; letter: string; value: string; size: string } {
+  const parsed = /^(\S+) (\S)(?: ([0-9a-fA-F]+)(?: ([0-9a-fA-F]+))?)? *$/.exec(line.trimStart());
+  const documented = parsed !== null && "TDBRGSAWVCcUwvtdbrgsaiINnpu-?".includes(parsed[2]!) && parsed[2]!.length === 1;
+  if (!documented || (parsed[3] === undefined && !"Uwv".includes(parsed[2]!))) return { ok: false, name: "", letter: "", value: "", size: "" };
+  return { ok: true, name: parsed[1]!, letter: parsed[2]!, value: parsed[3] ?? "", size: parsed[4] ?? "" };
+}
+
+test("readers: the nm -P line grammar reads every line as the regular expression it replaced, astral characters and lone surrogates included", () => {
+  // No tab or other blank but the space: the regular expression split a name at any, where nm splits at the space alone.
+  const pieces = [" ", " ", "T", "U", "w", "W", "i", "Z", "?", "0", "7", "a", "f", "F", "g", "_", ".", "😀", "\ud800", "\udc00", "é", "TT"];
+  const draw = seeded(0x6e6d);
+  const pick = (from: readonly string[]) => from[draw(from.length)]!;
+  const hex = () => Array.from({ length: 1 + draw(4) }, () => pick(["0", "9", "a", "f", "A", "F"])).join("");
+  for (let n = 0; n < 5_000; n++) {
+    const line = n % 2
+      ? Array.from({ length: draw(14) }, () => pick(pieces)).join("")
+      // A line shaped as nm prints one, then one piece changed.
+      : (() => {
+        const shaped = `${" ".repeat(draw(2))}${pick(["f", "_g", "a.b", "😀x"])} ${pick(["T", "U", "w", "W", "i", "t", "Z"])}${draw(3) ? ` ${hex()}${draw(2) ? ` ${hex()}` : ""}` : ""}${" ".repeat(draw(3))}`;
+        const at = draw(shaped.length + 1);
+        return draw(2) ? shaped : shaped.slice(0, at) + pick(pieces) + shaped.slice(at + draw(2));
+      })();
+    // The fields of a line that isn't read are the grammar's own, so only a line read is compared field by field.
+    const read = readPosixLine(line);
+    const expected = regexLine(line);
+    assert.deepEqual(read.ok ? { ok: true, name: read.name, letter: read.letter, value: read.value, size: read.size } : { ok: false }, expected.ok ? expected : { ok: false }, JSON.stringify(line));
+  }
+  // Where the two differ on purpose: a tab is part of a name, as nm prints it, never where the name ends.
+  assert.deepEqual(readPosixLine("f\tg T 0 0"), { ok: true, at: 0, name: "f\tg", letter: "T", value: "0", size: "0" });
+  assert.equal(regexLine("f\tg T 0 0").ok, false);
 });
