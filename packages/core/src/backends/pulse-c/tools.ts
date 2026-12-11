@@ -155,7 +155,7 @@ const toolchain: BackendTool = {
     const exe = await realpath(onPath);
     const install = dirname(dirname(exe));
     const version = await runProcess([exe, "--version"], { cwd: process.cwd(), timeoutMs: 30_000, signal });
-    const lines = [`fstar.exe ${exe}`, ...version.stdout.split("\n").filter(Boolean).slice(0, 3).map(line => `  ${line}`), `pinned: F* ${fstarPin.version} (commit=${fstarPin.commit}), Z3 ${fstarPin.z3}`];
+    const lines = [`fstar.exe ${exe}`, ...version.stdout.split("\n").filter(Boolean).slice(0, 3).map(line => `  ${printedTail(line)}`), `pinned: F* ${fstarPin.version} (commit=${fstarPin.commit}), Z3 ${fstarPin.z3}`];
     const compare = async (name: string, read: () => Promise<string>, pinned: string) => {
       try {
         const hash = await read();

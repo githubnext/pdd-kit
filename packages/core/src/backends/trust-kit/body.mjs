@@ -11139,6 +11139,7 @@ const { commandProgram, notOnPath, spawnProgram } = module_program_launch;
 const { coffSymbols, machOSymbols, objectFormat, posixSymbols, probePrefix } = module_readers_nm;
 const { palLlvmLinks, palLlvmMajor } = module_backends_pulse_c_llvm;
 const { shellQuote } = module_shell_lines;
+const { printedTail } = module_workflows_lib_printed_path;
 /** The file PAL's command line is kept in, beside the modules PAL wrote: one argument a line, PAL's own path first, then every argument before `--outdir`. */
 const palArgvFile = "pal.argv";
 /** Runs `argv` in `cwd` with `env`, giving back its exit code and output. */
@@ -11598,8 +11599,8 @@ function buildCommand(database, includes, file, mode, cwd) {
 }
 /** `argv` as one line to print, each word quoted when it needs it. */
 const showCommand = (argv) => argv.map(shellQuote).join(" ");
-/** The last lines of a command's error output, on one line. */
-const errorTail = (ran) => (ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" ");
+/** The last lines of a command's error output, on one line, as printedTail prints them: a message quotes it. */
+const errorTail = (ran) => printedTail((ran.stderr || ran.stdout).trim().split("\n").slice(-3).join(" "));
 /**
  * The symbols of the object the build's compiler makes of `file`, by C name and `nm -P` class, compiled with the build's
  * own command into a temporary folder; or why they can't be read. The object's own format says how to list it (a
@@ -14998,7 +14999,7 @@ function dotnetSdk(env = process.env) {
 /** The SDK `dotnet --version` reports in `folder`, as the project there selects it by its own global.json; for the record. */
 async function projectSdk(program, folder, env = process.env) {
     const version = await run([program, "--version"], folder, env);
-    return version.code === 0 && version.stdout.trim() ? version.stdout.trim() : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
+    return version.code === 0 && version.stdout.trim() ? printedTail(version.stdout.trim()) : `unknown (dotnet --version exited ${version.code ?? "without starting"})`;
 }
 return { sdkInstallHint, dotnetSdkHome, dotnetEnv, dotnetProgram, pinnedDotnetProgram, dotnetSdk, projectSdk };
 })();
@@ -15602,7 +15603,7 @@ async function boundMarkers(home, files, cwd, build) {
             markers.push({ ...value, file: resolve(cwd, value.file) });
         }
         catch {
-            return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
+            return `the program that reads palcs's compilation printed a line that isn't JSON: ${printedTail(line.slice(0, 200))}`;
         }
     }
     return markers;

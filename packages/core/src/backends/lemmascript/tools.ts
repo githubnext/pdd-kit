@@ -106,7 +106,7 @@ async function reportFile(file: string, shown: string, unit: readonly string[], 
   const pkg = await lakePackage(file, await projectRoot(cwd, signal));
   const lean = pkg === undefined ? await pinnedLeanInstalled() : await pinnedLeanEnvironment(pkg);
   const lakeVersion = "problem" in lean ? undefined : await runProcess([lean.lake, "--version"], { cwd: pkg ?? cwd, timeoutMs: 60_000, signal, env: lean.env });
-  lines.push(lakeVersion?.exit_code === 0 ? lakeVersion.stdout.trim().split("\n")[0]!
+  lines.push(lakeVersion?.exit_code === 0 ? printedTail(lakeVersion.stdout.trim().split("\n")[0]!)
     : "problem" in lean ? `PROBLEM lake didn't run: ${lean.problem}`
     : "PROBLEM lake isn't available: lsc check would print \"Running lake build...\" and exit 1 with no message");
 

@@ -611,7 +611,7 @@ export async function boundMarkers(home: string, files: readonly string[], cwd: 
       const value = JSON.parse(line) as Marker;
       markers.push({ ...value, file: resolve(cwd, value.file) });
     } catch {
-      return `the program that reads palcs's compilation printed a line that isn't JSON: ${line.slice(0, 200)}`;
+      return `the program that reads palcs's compilation printed a line that isn't JSON: ${printedTail(line.slice(0, 200))}`;
     }
   }
   return markers;

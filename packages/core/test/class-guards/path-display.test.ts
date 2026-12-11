@@ -388,7 +388,7 @@ const tailPrinters: Record<string, string[]> = {
 const streamName = /^(?:stdout|stderr|output)$/;
 
 /** A string's or a list's own methods that keep text a tool wrote what it was: trimmed, cut, split into lines and joined. */
-const textMethods = new Set(["trim", "trimEnd", "trimStart", "slice", "substring", "split", "join", "at", "replace", "replaceAll", "toString"]);
+const textMethods = new Set(["trim", "trimEnd", "trimStart", "slice", "substring", "split", "join", "at", "replace", "replaceAll", "toString", "filter", "map"]);
 
 /** The functions that cut the end off text a tool wrote, by the file that declares them. */
 const tailCuts: Record<string, string[]> = {
@@ -414,8 +414,9 @@ const fileWrite = /(?:^|\.)(?:write|append)File(?:Sync)?$/;
 
 /**
  * Where a tool's output at `node` ends up, followed through what keeps it the tool's text: parentheses, a condition,
- * `+`, `||` and `??`, a template, a string's own methods, the cuts tail and lastChars, a list a join joins, and a name
- * declared once with `const`. `shown` is the tool's output as it stands when it entered prose, a template whose own
+ * `+`, `||` and `??`, a template, a string's or a list's own methods and elements, the cuts tail and lastChars, a list a
+ * join joins, a name declared once with `const`, each line a `for … of` takes from it, and the calls of a function
+ * that returns it, such as `errorTail(ran)`. `shown` is the tool's output as it stands when it entered prose, a template whose own
  * words a person reads; from there, every place it ends up is a message but a file's contents. Without prose, a message
  * is a throw, an error, a list a person reads, a message's property, a block of lines with words in it, or what
  * message() finds. printedTail and printedText print it; any other call takes it as input.
@@ -443,8 +444,39 @@ function rawTails(node: Node, depth: number, seen: Set<Node>, hits: Hit[], shown
   }
   if (Node.isPropertyAccessExpression(parent) && parent.getExpression() === node) {
     const call = parent.getParent();
-    if (textMethods.has(parent.getName()) && call !== undefined && Node.isCallExpression(call) && call.getExpression() === parent) return up(call);
+    if (!textMethods.has(parent.getName()) || call === undefined || !Node.isCallExpression(call) || call.getExpression() !== parent) return;
+    // `.map(show)`: each element through a named function, such as a printer, is no longer the tool's text as it was.
+    if (parent.getName() === "map" && !call.getArguments().every(argument => Node.isArrowFunction(argument) || Node.isFunctionExpression(argument))) return;
+    // `.map(line => `  ${printedTail(line)}`)`: each element printed.
+    if (parent.getName() === "map" && call.getArguments().some(argument => argument.getDescendantsOfKind(ts.SyntaxKind.CallExpression).some(inner => callsDeclared(inner, tailPrinters)))) return;
+    return up(call);
+  }
+  // `version.stdout.split("\n")[0]`: a line of it.
+  if (Node.isElementAccessExpression(parent) && parent.getExpression() === node) return up(parent);
+  // `for (const line of run.stdout.split("\n"))`: each line of it, under the loop's name.
+  if (Node.isForOfStatement(parent) && parent.getExpression() === node) {
+    const list = parent.getInitializer();
+    const declaration = Node.isVariableDeclarationList(list) ? list.getDeclarations()[0] : undefined;
+    const name = declaration?.getNameNode();
+    if (depth >= followed || name === undefined || !Node.isIdentifier(name)) return;
+    for (const reference of name.findReferencesAsNodes()) if (reference !== name && reference.getSourceFile() === node.getSourceFile()) rawTails(reference, depth + 1, seen, hits, shown);
     return;
+  }
+  // `const errorTail = (ran: Ran) => (ran.stderr || ran.stdout).trim()…`: what each call of a function returns.
+  if (Node.isArrowFunction(parent) && parent.getBody() === node || Node.isReturnStatement(parent)) {
+    const fn = Node.isArrowFunction(parent) ? parent : parent.getFirstAncestor(at => Node.isFunctionDeclaration(at) || Node.isArrowFunction(at) || Node.isFunctionExpression(at) || Node.isMethodDeclaration(at));
+    const name = fn === undefined ? undefined : functionName(fn);
+    if (shown === undefined && depth < followed && name !== undefined && Node.isIdentifier(name)) {
+      let called = false;
+      for (const reference of name.findReferencesAsNodes()) {
+        const call = reference.getParent();
+        if (call === undefined || !Node.isCallExpression(call) || call.getExpression() !== reference) continue;
+        called = true;
+        rawTails(call, depth + 1, seen, hits);
+      }
+      if (called) return;
+    }
+    return end();
   }
   if (Node.isCallExpression(parent) && parent.getArguments().includes(node)) {
     if (callsDeclared(parent, tailPrinters)) return;
@@ -464,7 +496,10 @@ function rawTails(node: Node, depth: number, seen: Set<Node>, hits: Hit[], shown
       return up(call);
     }
     const holder = parent.getParent();
-    if (shown !== undefined || lines || message(parent) || holder !== undefined && Node.isPropertyAssignment(holder) && messageList.test(holder.getName())) raw("a tool's output a list of lines prints raw");
+    // A list of lines with words that a function returns, as `return [`It doesn't build:`, ...lines]`, is lines a person reads.
+    const returned = holder !== undefined && (Node.isReturnStatement(holder) || Node.isArrowFunction(holder));
+    const named = holder !== undefined && (Node.isPropertyAssignment(holder) || Node.isVariableDeclaration(holder)) && messageList.test(holder.getName());
+    if (shown !== undefined || lines && returned || named || message(parent)) raw("a tool's output a list of lines prints raw");
     return;
   }
   if (Node.isPropertyAssignment(parent) && parent.getInitializer() === node) {
@@ -633,14 +668,23 @@ test("PI-7 finds a tool's output a message prints raw, and not one printedTail o
       "  const reason = (stderr: string) => `the run failed: ${stderr}`;",
       "  lines.push(reason(run.stderr));",
       "  const block = [`$ ${command}`, \"exit 1\", tail(run.output, 20)].join(\"\\n\");",
+      // Four hits: a line of it, each line a loop takes, a function's return at its call, and lines a map makes.
+      "  lines.push(run.stdout.split(\"\\n\")[0]!);",
+      "  for (const line of run.stderr.split(\"\\n\")) lines.push(`  ${line}`);",
+      "  const errorTail = (ran: Run) => ran.stderr.trim().split(\"\\n\").slice(-3).join(\" \");",
+      "  lines.push(`it failed: ${errorTail(run)}`);",
+      "  lines.push(...run.stdout.split(\"\\n\").filter(Boolean).map(line => `  ${line}`));",
       // None: through printedTail or printedText, a parser's input, a file's contents, a run's output written.
       "  lines.push(`exit ${run.code}: ${printedTail(tail(run.stdout, 100))}`);",
       "  lines.push(`it printed ${printedText(run.stdout)}`);",
       "  const parsed = parse(`${run.stdout}${run.stderr}`);",
       "  writeFile(\"HEAD\", `ref: ${run.stdout}\\n`);",
       "  run.stdout = \"\";",
-      "  return [refusal, block, parsed];",
+      // None: each line a map prints, and names a set holds.
+      "  lines.push(...run.stdout.split(\"\\n\").map(line => `  ${printedTail(line)}`));",
+      "  const names = new Set([\"CDPATH\", ...run.stdout.split(\"\\n\")]);",
+      "  return [refusal, block, parsed, names];",
       "}",
     ].join("\n"),
-  }, 7);
+  }, 11);
 });

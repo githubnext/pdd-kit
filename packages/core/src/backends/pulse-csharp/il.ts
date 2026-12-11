@@ -57,7 +57,7 @@ export async function ilCallees(files: readonly string[], annotations: string, s
         const read = await runProcess([dotnet, "run", "--file", ilCalleesProgram, "--", join(scratch, "bin", "PddKitUnit.dll")], { cwd: scratch, signal, env: { ...process.env, ...dotnetEnv(dotnet) } });
         const callees = read.stdout.split("\n").filter(line => line.includes(" -> PalLang."));
         if (read.exit_code === 0) return [`The stock build (${palSymbol} undefined, DefineConstants=TRACE) leaves no PalLang callee in a method body outside [Spec] and [Lemma].`];
-        if (read.exit_code === 1 && callees.length) return [`The stock build (${palSymbol} undefined) still calls into PalLang from these method bodies:`, ...callees.map(line => `  ${line}`)];
+        if (read.exit_code === 1 && callees.length) return [`The stock build (${palSymbol} undefined) still calls into PalLang from these method bodies:`, ...callees.map(line => `  ${printedTail(line)}`)];
         return [`The IL reader couldn't read the stock build: dotnet run il-callees.cs ${processFailure(read) ?? "failed"}`];
     } finally {
         await rm(scratch, { recursive: true, force: true });

@@ -217,7 +217,7 @@ export async function scaffoldCrate(input: ScaffoldInput, signal: AbortSignal): 
 
   const run = await runProcess(check, { cwd: crate, env, signal });
   const results = `${run.stdout}${run.stderr}`.split("\n").filter(line => /verification results::|^error|Finished/.test(line.trim()));
-  out.push(`$ ${check.join(" ")}   (in ${crate}${env.CARGO_TARGET_DIR ? `, CARGO_TARGET_DIR=${env.CARGO_TARGET_DIR}` : ""})`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...results.map(line => line.trim()));
+  out.push(`$ ${check.join(" ")}   (in ${crate}${env.CARGO_TARGET_DIR ? `, CARGO_TARGET_DIR=${env.CARGO_TARGET_DIR}` : ""})`, `exit ${run.exit_code ?? "none"}${run.timed_out ? ", timed out" : ""}`, ...results.map(line => printedTail(line.trim())));
   if (run.exit_code !== 0) out.push("--- last output", printedTail(tail(`${run.stdout}${run.stderr}`, 1_500)), `Verus didn't verify the crate. Run pdd-kit tool verus trust --crate ${shellQuote(crate)} for the verdict.`);
   return out.join("\n");
 }
