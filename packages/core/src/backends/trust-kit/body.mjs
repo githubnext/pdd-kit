@@ -4342,7 +4342,8 @@ const module_backends_lemmascript_typescript_library_mjs = (() => {
 /** The folder lsc's ts-morph serves TypeScript's library files from, as the pinned @ts-morph/common names it. */
 const typescriptLibraryFolder = "/node_modules/typescript/lib";
 
-const inLibraryFolder = new RegExp(`^(?:[A-Za-z]:)?${typescriptLibraryFolder.replace(/[/.]/g, "\\$&")}/[^/\\\\]+\\.d\\.ts$`);
+// Every character a pattern reads as syntax is escaped, so the folder's name matches as written.
+const inLibraryFolder = new RegExp(`^(?:[A-Za-z]:)?${typescriptLibraryFolder.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&")}/[^/\\\\]+\\.d\\.ts$`);
 
 /** Whether `file`, a TypeScript source file, is one of TypeScript's own library files, by where it is. */
 function isTypeScriptLibrary(file) {
