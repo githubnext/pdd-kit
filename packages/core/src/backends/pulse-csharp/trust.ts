@@ -686,15 +686,15 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
   for (const name of modules) {
     const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
     let clean = messages !== undefined;
-    if (messages === undefined) lines.push(ledger.incomplete(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`));
+    if (messages === undefined) lines.push(ledger.incomplete(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`));
     else {
       const before = lines.length;
-      const read = ledger.records(readFStarOutput(messages), `${name}.messages`, lines);
+      const read = ledger.records(readFStarOutput(messages), printedPath(`${name}.messages`), lines);
       if (lines.length > before) clean = false;
       const issues = read.flatMap(record => record.kind === "issue" ? [record.issue] : []);
       const errorsReported = Math.max(0, ...read.flatMap(record => record.kind === "errors" ? [record.count] : []));
       // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
-      if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) { clean = false; fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); }
+      if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) { clean = false; fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); }
       for (const issue of issues) {
         const at = `${printedPath(basename(issue.file ?? name))}:${issue.line}`;
         if (issue.level === "Error") { clean = false; fail(`F*         ERROR ${issue.number ?? -1} ${at}: ${printedText(issue.text.slice(0, 300))}`); }
@@ -704,7 +704,7 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
     }
     const escapes = scanFStarSource(await readFile(join(out, name), "utf8"));
     if (escapes.length) verified.delete(name.replace(/\.fsti?$/, ""));
-    for (const marker of escapes) fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+    for (const marker of escapes) fail(`ESCAPE     generated ${printedPath(name)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
   }
   // What palcs records of the C# each construct came from, read whole; matched to the members below.
   const ranges = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);

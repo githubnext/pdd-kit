@@ -9481,7 +9481,7 @@ async function palTrust(options) {
             const module = name.replace(/\.fsti?$/, "");
             const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
             if (messages === undefined) {
-                fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`);
+                fail(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`);
                 errored.add(module);
                 continue;
             }
@@ -9489,10 +9489,10 @@ async function palTrust(options) {
             if (name.endsWith(".fst") && discharged && modules.includes(module))
                 verified.add(module);
             for (const line of unreadable)
-                fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+                fail(`F*         ${printedPath(name)}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
             // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
             if (errorsReported > 0 && !read_.some(message => message.level === "Error")) {
-                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+                fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
                 errored.add(module);
             }
             for (const message of read_) {
@@ -9536,15 +9536,15 @@ async function palTrust(options) {
                         continue;
                     }
                     escapes++;
-                    fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+                    fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
                 }
             }
             const standard = palFiles.has(name) || palModule.exec(name)?.[1] === origin?.declName;
             if (!standard) {
                 const source = await place(origin);
                 sites.push(source === undefined
-                    ? { label: `module ${module}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, anchors: [] }
-                    : { label: `module ${module}, raw Pulse an _include_pulse brings in`, source, anchors: [origin.start.line] });
+                    ? { label: `module ${printedText(module)}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, anchors: [] }
+                    : { label: `module ${printedText(module)}, raw Pulse an _include_pulse brings in`, source, anchors: [origin.start.line] });
                 continue;
             }
             if (origin === undefined || module !== `Func_${origin.declName}`)
@@ -9565,8 +9565,8 @@ async function palTrust(options) {
             const source = await place(origin);
             for (let count = 0; count < declaration.inline; count++) {
                 sites.push(source === undefined || origin === undefined
-                    ? { label: `_inline_pulse in ${declaration.name ?? declaration.text.split("\n")[0].slice(0, 60)}, which PAL places in no source this gate read`, anchors: [] }
-                    : { label: `_inline_pulse in ${declaration.name}, raw Pulse the proof takes as written`, source, anchors: [origin.start.line], through: origin.end.line });
+                    ? { label: `_inline_pulse in ${printedText(declaration.name ?? declaration.text.split("\n")[0].slice(0, 60))}, which PAL places in no source this gate read`, anchors: [] }
+                    : { label: `_inline_pulse in ${printedText(declaration.name)}, raw Pulse the proof takes as written`, source, anchors: [origin.start.line], through: origin.end.line });
             }
         }
         // The C as PAL read it and as the build compiles it, from both preprocessors.
@@ -11203,10 +11203,10 @@ async function palcsTrust(options) {
         const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
         let clean = messages !== undefined;
         if (messages === undefined)
-            lines.push(ledger.incomplete(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`));
+            lines.push(ledger.incomplete(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`));
         else {
             const before = lines.length;
-            const read = ledger.records(readFStarOutput(messages), `${name}.messages`, lines);
+            const read = ledger.records(readFStarOutput(messages), printedPath(`${name}.messages`), lines);
             if (lines.length > before)
                 clean = false;
             const issues = read.flatMap(record => record.kind === "issue" ? [record.issue] : []);
@@ -11214,7 +11214,7 @@ async function palcsTrust(options) {
             // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
             if (errorsReported > 0 && !issues.some(issue => issue.level === "Error")) {
                 clean = false;
-                fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
+                fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`);
             }
             for (const issue of issues) {
                 const at = `${printedPath(basename(issue.file ?? name))}:${issue.line}`;
@@ -11236,7 +11236,7 @@ async function palcsTrust(options) {
         if (escapes.length)
             verified.delete(name.replace(/\.fsti?$/, ""));
         for (const marker of escapes)
-            fail(`ESCAPE     generated ${name}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+            fail(`ESCAPE     generated ${printedPath(name)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
     }
     // What palcs records of the C# each construct came from, read whole; matched to the members below.
     const ranges = await readFile(join(out, "source_range_info.json"), "utf8").catch(() => undefined);

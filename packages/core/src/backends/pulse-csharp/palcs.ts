@@ -1,7 +1,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
-import { printedText } from "../../workflows/lib/printed-path.ts";
+import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
 import type { Unit } from "../types.ts";
 import { pinnedDotnetProgram } from "./dotnet.ts";
@@ -49,7 +49,7 @@ export async function runPalcs(home: string, files: readonly string[], out: stri
 
 /** A diagnostic as one line to quote: its PALCS id, where it is and what palcs said. */
 export const palcsLine = (diagnostic: PalcsDiagnostic, cwd: string) =>
-    `${diagnostic.code} ${diagnostic.file.startsWith(`${cwd}/`) ? diagnostic.file.slice(cwd.length + 1) : diagnostic.file}:${diagnostic.line}: ${diagnostic.message}`;
+    `${diagnostic.code} ${printedPath(diagnostic.file.startsWith(`${cwd}/`) ? diagnostic.file.slice(cwd.length + 1) : diagnostic.file)}:${diagnostic.line}: ${diagnostic.message}`;
 
 /** The unit's C# files, absolute. */
 export const csharpFiles = (unit: Pick<Unit, "files">, cwd: string) => unit.files.filter(file => file.endsWith(".cs")).map(file => resolve(cwd, file));

@@ -725,12 +725,12 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
     for (const name of names) {
       const module = name.replace(/\.fsti?$/, "");
       const messages = await readFile(join(out, `${name}.messages`), "utf8").catch(() => undefined);
-      if (messages === undefined) { fail(`F*         ${name}: F* wasn't run on it, or its messages weren't kept in ${name}.messages`); errored.add(module); continue; }
+      if (messages === undefined) { fail(`F*         ${printedPath(name)}: F* wasn't run on it, or its messages weren't kept in ${printedPath(`${name}.messages`)}`); errored.add(module); continue; }
       const { messages: read_, errorsReported, verified: modules, discharged, unreadable } = readFStarMessages(messages);
       if (name.endsWith(".fst") && discharged && modules.includes(module)) verified.add(module);
-      for (const line of unreadable) fail(`F*         ${name}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
+      for (const line of unreadable) fail(`F*         ${printedPath(name)}: a line F* printed that pdd-kit can't read: ${line.slice(0, 200)}`);
       // F*'s own count of the errors it reported is evidence of an error even when none of them is in the file.
-      if (errorsReported > 0 && !read_.some(message => message.level === "Error")) { fail(`F*         ${name}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); errored.add(module); }
+      if (errorsReported > 0 && !read_.some(message => message.level === "Error")) { fail(`F*         ${printedPath(name)}: F* says it reported ${errorsReported} error(s), and none of them is in its messages`); errored.add(module); }
       for (const message of read_) {
         const at = `${printedPath(basename(message.file ?? name))}:${message.line}`;
         if (message.level === "Error") { fail(`F*         ERROR ${message.number} ${at}: ${printedText(message.text.slice(0, 300))}`); errored.add(basename(message.file ?? name).replace(/\.fsti?$/, "")); }
@@ -763,15 +763,15 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
           if (wrote === "pal") continue;
           if ((wrote === "external" || wrote === "pure") && file === name) { assumed = wrote; continue; }
           escapes++;
-          fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${marker.text}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
+          fail(`ESCAPE     generated ${printedPath(file)}:${marker.line}: ${marker.marker}: ${printedText(marker.text)}  (an assume or admit is never trusted, whatever comment it has: prove it instead)`);
         }
       }
       const standard = palFiles.has(name) || palModule.exec(name)?.[1] === origin?.declName;
       if (!standard) {
         const source = await place(origin);
         sites.push(source === undefined
-          ? { label: `module ${module}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, anchors: [] }
-          : { label: `module ${module}, raw Pulse an _include_pulse brings in`, source, anchors: [origin!.start.line] });
+          ? { label: `module ${printedText(module)}, Pulse an _include_pulse brings in that PAL places in no source this gate read`, anchors: [] }
+          : { label: `module ${printedText(module)}, raw Pulse an _include_pulse brings in`, source, anchors: [origin!.start.line] });
         continue;
       }
       if (origin === undefined || module !== `Func_${origin.declName}`) continue;
@@ -790,8 +790,8 @@ export async function palTrust(options: PalTrustOptions): Promise<{ text: string
       const source = await place(origin);
       for (let count = 0; count < declaration.inline; count++) {
         sites.push(source === undefined || origin === undefined
-          ? { label: `_inline_pulse in ${declaration.name ?? declaration.text.split("\n")[0]!.slice(0, 60)}, which PAL places in no source this gate read`, anchors: [] }
-          : { label: `_inline_pulse in ${declaration.name}, raw Pulse the proof takes as written`, source, anchors: [origin.start.line], through: origin.end.line });
+          ? { label: `_inline_pulse in ${printedText(declaration.name ?? declaration.text.split("\n")[0]!.slice(0, 60))}, which PAL places in no source this gate read`, anchors: [] }
+          : { label: `_inline_pulse in ${printedText(declaration.name!)}, raw Pulse the proof takes as written`, source, anchors: [origin.start.line], through: origin.end.line });
       }
     }
 
