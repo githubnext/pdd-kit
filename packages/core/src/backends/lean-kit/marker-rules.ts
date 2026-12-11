@@ -68,7 +68,7 @@ function isNameRest(u: string): boolean {
 }
 
 /**
- * The word after `c`, whose next character is `next`, when `word` is a number's and `c` goes on with it, or -1 when the
+ * The word after `c`, whose next character is `next`, when `word` is a number's and `c` goes on with it, or 0 when the
  * number ends before `c`. Word 7 is a `0` before its base letter; 6, 8 and 9 the digits after `0x`, `0o` and `0b`; 2
  * the digits of a decimal, 3 the digits after its `.`, 4 its `e`, and 5 the exponent's sign and digits. It is looser
  * than Lean only in where `_` may stand among the digits, which Lean refuses, so a file it reads otherwise doesn't build.
@@ -76,16 +76,16 @@ function isNameRest(u: string): boolean {
 //@ pure
 function numberWord(word: number, c: string, next: string): number {
   if (word === 7) return c === "x" || c === "X" ? 6 : c === "o" || c === "O" ? 8 : 9;
-  if (word === 6) return isBaseDigit(c) ? 6 : 0 - 1;
-  if (word === 8) return c !== "" && "01234567_".indexOf(c) >= 0 ? 8 : 0 - 1;
-  if (word === 9) return c === "0" || c === "1" || c === "_" ? 9 : 0 - 1;
-  if (word === 5) return isDigit(c) || c === "_" ? 5 : 0 - 1;
-  if (word === 4) return isDigit(c) || c === "+" || c === "-" ? 5 : 0 - 1;
+  if (word === 6) return isBaseDigit(c) ? 6 : 0;
+  if (word === 8) return c !== "" && "01234567_".indexOf(c) >= 0 ? 8 : 0;
+  if (word === 9) return c === "0" || c === "1" || c === "_" ? 9 : 0;
+  if (word === 5) return isDigit(c) || c === "_" ? 5 : 0;
+  if (word === 4) return isDigit(c) || c === "+" || c === "-" ? 5 : 0;
   if ((word === 2 || word === 3) && (c === "e" || c === "E") && (isDigit(next) || next === "+" || next === "-")) return 4;
-  if (word === 3) return isDigit(c) || c === "_" ? 3 : 0 - 1;
+  if (word === 3) return isDigit(c) || c === "_" ? 3 : 0;
   if (word === 2 && c === "." && next !== ".") return 3;
-  if (word === 2) return isDigit(c) || c === "_" ? 2 : 0 - 1;
-  return 0 - 1;
+  if (word === 2) return isDigit(c) || c === "_" ? 2 : 0;
+  return 0;
 }
 
 /**
@@ -112,8 +112,8 @@ function codeStep(state: LexState, c: string, next: string): LexState {
   if (c === "'" && state.word === 1) return state;
   if (c === "`" && (isNameStart(next) || isHalf(next) || next === "\u00ab")) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: 0 };
   if (c === "'" && next !== "'") return { depth: state.depth, mode: 6, word: 0, count: 0, seen: 0 };
-  const number = state.word >= 2 && state.word <= 9 ? numberWord(state.word, c, next) : 0 - 1;
-  if (number >= 0) return { depth: state.depth, mode: 0, word: number, count: 0, seen: 0 };
+  const number = state.word >= 2 && state.word <= 9 ? numberWord(state.word, c, next) : 0;
+  if (number > 0) return { depth: state.depth, mode: 0, word: number, count: 0, seen: 0 };
   if (isDigit(c) && (state.word === 12 || state.word === 13)) return { depth: state.depth, mode: 0, word: 12, count: 0, seen: 0 };
   if (c === "." && next === ".") return { depth: state.depth, mode: 0, word: 11, count: 0, seen: 0 };
   if (c === "." && state.word !== 11 && (isNameStart(next) || isHalf(next) || next === "\u00ab")) return { depth: state.depth, mode: 0, word: 1, count: 0, seen: 0 };

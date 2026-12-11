@@ -52,31 +52,31 @@ def numberWord (word : Int) (c : String) (next : String) : Int :=
       if isBaseDigit c then
         6
       else
-        0 - 1
+        0
     else
       if word = 8 then
         if c ≠ "" ∧ JSString.indexOf "01234567_" c ≥ 0 then
           8
         else
-          0 - 1
+          0
       else
         if word = 9 then
           if c = "0" ∨ c = "1" ∨ c = "_" then
             9
           else
-            0 - 1
+            0
         else
           if word = 5 then
             if isDigit c ∨ c = "_" then
               5
             else
-              0 - 1
+              0
           else
             if word = 4 then
               if isDigit c ∨ c = "+" ∨ c = "-" then
                 5
               else
-                0 - 1
+                0
             else
               if (word = 2 ∨ word = 3) ∧ (c = "e" ∨ c = "E") ∧ (isDigit next ∨ next = "+" ∨ next = "-") then
                 4
@@ -85,7 +85,7 @@ def numberWord (word : Int) (c : String) (next : String) : Int :=
                   if isDigit c ∨ c = "_" then
                     3
                   else
-                    0 - 1
+                    0
                 else
                   if word = 2 ∧ c = "." ∧ next ≠ "." then
                     3
@@ -94,9 +94,9 @@ def numberWord (word : Int) (c : String) (next : String) : Int :=
                       if isDigit c ∨ c = "_" then
                         2
                       else
-                        0 - 1
+                        0
                     else
-                      0 - 1
+                      0
 
 def codeStep (state : LexState) (c : String) (next : String) : LexState :=
   if state.seen = 1 then
@@ -120,8 +120,8 @@ def codeStep (state : LexState) (c : String) (next : String) : LexState :=
               if c = "'" ∧ next ≠ "'" then
                 { depth := state.depth, mode := 6, word := 0, count := 0, seen := 0 }
               else
-                let number := if state.word ≥ 2 ∧ state.word ≤ 9 then numberWord state.word c next else 0 - 1
-                if number ≥ 0 then
+                let number := if state.word ≥ 2 ∧ state.word ≤ 9 then numberWord state.word c next else 0
+                if number > 0 then
                   { depth := state.depth, mode := 0, word := number, count := 0, seen := 0 }
                 else
                   if isDigit c ∧ (state.word = 12 ∨ state.word = 13) then
