@@ -253,7 +253,7 @@ lean_lib ScoreRules where
 -- src/secret-rules.ts and its tests
 lean_lib SecretRules where
   srcDir := "src"
-  roots := #[`«secret-rules.types», `«secret-rules.def», `«secret-rules.spec», `«secret-rules.proof», `«secret-rules.test.def»]
+  roots := #[`«secret-rules.types», `«secret-rules.def», `«secret-rules.spec», `«secret-rules.proof», `«secret-rules.test.types», `«secret-rules.test.def», `«secret-rules.test.proof»]
 
 -- src/shell-words.ts and its tests
 lean_lib ShellWords where

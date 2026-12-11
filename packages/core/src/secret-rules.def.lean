@@ -172,38 +172,15 @@ method spotKeptAfterMask  returns (res : Int)
     let masked := _t4
     return if (masked.units).size = 3 then masked.units[2]! else -2
 
+method spotSingleUnitMasked  returns (res : Int)
+  ensures ensures_1: (res = -1 : Prop)
+  do
+    let _t5 ← maskedUnits #[97] #[true]
+    let masked := _t5
+    return if (masked.units).size = 1 then masked.units[0]! else 0
+
 method spotCarriageReturnControl  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
-    let _t5 ← hasControlUnit #[116, 13, 10]
-    return _t5
-
-method spotSentToOwnOrigin  returns (res : String)
-  ensures ensures_1: (res = "" : Prop)
-  do
-    return Pure.spotSentToOwnOrigin
-
-method spotNoOriginRefused  returns (res : String)
-  ensures ensures_1: (res = "no origin" : Prop)
-  do
-    return Pure.spotNoOriginRefused
-
-method spotLookAlikeRefused  returns (res : String)
-  ensures ensures_1: (res = "another origin" : Prop)
-  do
-    return Pure.spotLookAlikeRefused
-
-method spotLoopbackProxyRefused  returns (res : String)
-  ensures ensures_1: (res = "proxy" : Prop)
-  do
-    return Pure.spotLoopbackProxyRefused
-
-method spotRebindRefused  returns (res : String)
-  ensures ensures_1: (res = "bound already" : Prop)
-  do
-    return Pure.spotRebindRefused
-
-method spotPlainHttpNotBound  returns (res : String)
-  ensures ensures_1: (res = "unencrypted" : Prop)
-  do
-    return Pure.spotPlainHttpNotBound
+    let _t6 ← hasControlUnit #[116, 13, 10]
+    return _t6

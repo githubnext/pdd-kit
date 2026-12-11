@@ -178,26 +178,11 @@ prove_correct spotCarriageReturnControl by
   velvet_vcgen [spotCarriageReturnControl] with (expose_names; try finish)
   exact ensures_1.mpr ⟨1, by decide, Or.inl (by decide)⟩
 
-prove_correct spotSentToOwnOrigin by
-  velvet_vcgen [spotSentToOwnOrigin] with (expose_names; try finish)
-  all_goals (simp only [Pure.spotSentToOwnOrigin, Pure.headerRefusal]; decide)
 
-prove_correct spotNoOriginRefused by
-  velvet_vcgen [spotNoOriginRefused] with (expose_names; try finish)
-  all_goals (simp only [Pure.spotNoOriginRefused, Pure.headerRefusal]; decide)
 
-prove_correct spotLookAlikeRefused by
-  velvet_vcgen [spotLookAlikeRefused] with (expose_names; try finish)
-  all_goals (simp only [Pure.spotLookAlikeRefused, Pure.headerRefusal]; decide)
 
-prove_correct spotLoopbackProxyRefused by
-  velvet_vcgen [spotLoopbackProxyRefused] with (expose_names; try finish)
-  all_goals (simp only [Pure.spotLoopbackProxyRefused, Pure.headerRefusal]; decide)
 
-prove_correct spotRebindRefused by
-  velvet_vcgen [spotRebindRefused] with (expose_names; try finish)
-  all_goals (simp only [Pure.spotRebindRefused, Pure.bindRefusal]; decide)
 
-prove_correct spotPlainHttpNotBound by
-  velvet_vcgen [spotPlainHttpNotBound] with (expose_names; try finish)
-  all_goals (simp only [Pure.spotPlainHttpNotBound, Pure.bindRefusal]; decide)
+
+prove_correct spotSingleUnitMasked by
+  velvet_vcgen [spotSingleUnitMasked] with (expose_names; try finish)

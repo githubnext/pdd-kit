@@ -49,22 +49,4 @@ def bindRefusal (hasOrigin : Bool) (alone : Bool) (isUrl : Bool) (bare : Bool) (
           else
             ""
 
-def spotSentToOwnOrigin  : String :=
-  headerRefusal true "https://api.github.com" true "https://api.github.com" "https:" false false false
-
-def spotNoOriginRefused  : String :=
-  headerRefusal false "" true "https://api.github.com" "https:" false false false
-
-def spotLookAlikeRefused  : String :=
-  headerRefusal true "https://api.github.com" true "https://api.github.com.evil.example" "https:" false false false
-
-def spotLoopbackProxyRefused  : String :=
-  headerRefusal true "http://127.0.0.1:4100" true "http://127.0.0.1:4100" "http:" true true false
-
-def spotRebindRefused  : String :=
-  bindRefusal true true true true "https:" false
-
-def spotPlainHttpNotBound  : String :=
-  bindRefusal false true true true "http:" false
-
 end Pure
