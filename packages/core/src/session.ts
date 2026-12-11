@@ -110,11 +110,11 @@ function checkoutTop(folder: string): string | undefined {
 }
 
 /**
- * Whether the Git checkout at `top` tracks a file in `folder`, a real path inside it, as its index lists them: git from
- * PATH's absolute folders, with no GIT_ variable and no file monitor, so nothing but `top`'s own repository answers and
+ * Whether the Git checkout at `checkout` tracks a file in `folder`, a real path inside it, as its index lists them: git from
+ * PATH's absolute folders, with no GIT_ variable and no file monitor, so nothing but `checkout`'s own repository answers and
  * none of its commands run. A string says why git couldn't tell.
  */
-function tracksFilesIn(top: string, folder: string, env: NodeJS.ProcessEnv, projects: readonly string[]): boolean | string {
+function tracksFilesIn(checkout: string, folder: string, env: NodeJS.ProcessEnv, projects: readonly string[]): boolean | string {
   const clean = { ...Object.fromEntries(Object.entries(env).filter(([name]) => !name.toUpperCase().startsWith("GIT_"))), LC_ALL: "C" };
   // Only PATH's full folders, and of those only the ones outside every project: a git the checkout supplies could answer anything.
   const outside = absolutePathFolders(clean).filter(entry => {
@@ -123,9 +123,9 @@ function tracksFilesIn(top: string, folder: string, env: NodeJS.ProcessEnv, proj
   });
   const git = resolveProgram("git", { PATH: outside.join(delimiter) });
   const realGit = git === undefined ? undefined : realOrUndefined(git);
-  if (git === undefined || realGit === undefined || projects.some(project => within(project, realGit))) return `no folder of PATH outside ${projects.join(" and ")} holds a git, so whether ${top}, a Git checkout that holds the home folder, tracks files in the tools folder ${folder} can't be told. Put a git outside it on PATH`;
-  const listed = spawnProgramSync(programAt(realGit), ["--literal-pathspecs", "-c", "core.fsmonitor=false", "-C", top, "ls-files", "-z", "--", folder], { env: clean, encoding: "utf8" });
-  const failed = `git couldn't list what ${top}, a Git checkout that holds the home folder, tracks in the tools folder ${folder}`;
+  if (git === undefined || realGit === undefined || projects.some(project => within(project, realGit))) return `no folder of PATH outside ${projects.join(" and ")} holds a git, so whether ${checkout}, a Git checkout that holds the home folder, tracks files in the tools folder ${folder} can't be told. Put a git outside it on PATH`;
+  const listed = spawnProgramSync(programAt(realGit), ["--literal-pathspecs", "-c", "core.fsmonitor=false", "-C", checkout, "ls-files", "-z", "--", folder], { env: clean, encoding: "utf8" });
+  const failed = `git couldn't list what ${checkout}, a Git checkout that holds the home folder, tracks in the tools folder ${folder}`;
   if (listed.error !== undefined) return `${failed}: ${listed.error.message}`;
   if (listed.status !== 0) return `${failed}: it exited ${listed.status ?? listed.signal} with ${JSON.stringify(listed.stderr.trim())}`;
   // Any output at all is a path git tracks there: whether there is one is all this asks, so nothing reads the listing.
@@ -156,8 +156,8 @@ export function pinnedLsc(env: NodeJS.ProcessEnv, cwd: string, home: string = ho
   if (!fullPath(tools)) return { problem: `${given ? "PDD_KIT_TOOLS_HOME" : "the home folder"} is ${given || home}, not a full path, which names another folder depending on where a command runs. Set it to a full path` };
   const folder = join(tools, "lemmascript", lscPin.version);
   const realCwd = realOrUndefined(cwd) ?? resolve(cwd);
-  const top = checkoutTop(realCwd);
-  const projects = [...new Set([realCwd, ...top === undefined ? [] : [top]])];
+  const checkout = checkoutTop(realCwd);
+  const projects = [...new Set([realCwd, ...checkout === undefined ? [] : [checkout]])];
   const roleOf = (project: string) => project === realCwd ? "the folder lsc would run in" : "the Git checkout of the folder lsc would run in";
   // Each name is checked for a link before anything follows it; only then do the checks read what it leads to.
   const followed = followedInstall(tools, ["lemmascript", lscPin.version], projects);
@@ -171,10 +171,10 @@ export function pinnedLsc(env: NodeJS.ProcessEnv, cwd: string, home: string = ho
     if (!within(project, realHome)) return { problem: `the tools folder ${realTools} is inside ${project}, ${roleOf(project)}, and no file there runs as lsc. Set PDD_KIT_TOOLS_HOME to a full path outside it` };
     // The home folder or a folder that holds it, as a dotfiles checkout of ~ does, holds every path in the home folder,
     // so the check is what it supplies: no link it holds on the way (above), and no file its checkout tracks.
-    if (project === top) {
-      const tracked = tracksFilesIn(top, realTools, env, projects);
+    if (project === checkout) {
+      const tracked = tracksFilesIn(checkout, realTools, env, projects);
       if (typeof tracked === "string") return { problem: tracked };
-      if (tracked) return { problem: `${top}, ${roleOf(top)}, tracks files in the tools folder ${realTools}, and no file a repository supplies runs as lsc` };
+      if (tracked) return { problem: `${checkout}, ${roleOf(checkout)}, tracks files in the tools folder ${realTools}, and no file a repository supplies runs as lsc` };
     }
   }
   let checked: { entry: string; morph: string };
