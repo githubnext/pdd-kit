@@ -1,4 +1,4 @@
-import { temporary } from "./support/hermetic.ts";
+import { pinnedTools, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
@@ -22,7 +22,6 @@ import { lakePackageFunction, leanBaseFunctions, lemmascript, lemmascriptCheckou
 import { leanBase, leanFile, leanModule } from "../src/backends/lemmascript/lean-modules.ts";
 import { lscInstallCommand, lscInstallLines, lscPin, pinnedLsc, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
-import { toolsHome } from "../src/backends/install.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
 import { attemptTactic, lakePackage, lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
 import { leanAuditProgram } from "../src/backends/lean-kit/audit.ts";
@@ -113,17 +112,17 @@ test("a TypeScript unit lsc takes resolves in place; JavaScript, an lsc refusal,
 /** The TypeScript compiler API and ts-morph the pinned lsc carries, where pdd-kit installed it, or why the tests that need them skip. */
 const lscMorph = (() => {
     try {
-        const { entry, morph } = lscPackage(lscPin.version, join(toolsHome(), "lemmascript", lscPin.version));
+        const { entry, morph } = lscPackage(lscPin.version, join(pinnedTools, "lemmascript", lscPin.version));
         return createRequire(entry)(morph) as { Project: new (options: object) => { createSourceFile(name: string, text: string): unknown; getProgram(): { compilerObject: { getSourceFile(name: string): unknown } } }; ts: unknown };
     } catch {
         return undefined;
     }
 })();
-const needsLsc = lscMorph === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${toolsHome()}, so the TypeScript compiler it carries isn't there` : false;
+const needsLsc = lscMorph === undefined ? `the pinned lsc ${lscPin.version} isn't installed in ${pinnedTools}, so the TypeScript compiler it carries isn't there` : false;
 /** The pinned lsc's builtins table, as union-fields.mjs reads it: the ids it lowers to a pure expression that keeps no reference, and every id. */
 const lscTables = (() => {
     if (lscMorph === undefined) return { pure: [] as string[], builtins: [] as string[] };
-    const { entry, dist } = lscPackage(lscPin.version, join(toolsHome(), "lemmascript", lscPin.version));
+    const { entry, dist } = lscPackage(lscPin.version, join(pinnedTools, "lemmascript", lscPin.version));
     const { BUILTINS } = createRequire(entry)(join(dist, "builtins.js")) as { BUILTINS: Record<string, unknown> };
     return { pure: pureBuiltins(BUILTINS), builtins: Object.keys(BUILTINS) };
 })();
@@ -2358,7 +2357,7 @@ test("on Windows, pdd-kit installs the pinned lsc itself with no Git Bash on PAT
     }
 });
 
-test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit, under node_modules, since it imports only Node's own modules", async () => {
+test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit, under node_modules, since it imports only Node's own modules and plain JavaScript beside it", async () => {
     // Its real path: the probe runs its main block only when the path it's started by is its own, as on macOS, where the
     // temporary folder is behind a link, a path through the link isn't.
     const project = await realpath(temporary("pdd-kit-union-probe-"));
@@ -2374,9 +2373,15 @@ test("union-fields.mjs runs as a plain Node.js script where npm installs pdd-kit
         // It loaded, and went as far as the fake package's missing pipeline.
         assert.match((JSON.parse(run.stdout) as { problem: string }).problem, /config\.js/);
     } finally { await rm(project, { recursive: true, force: true }); }
-    const imports = [...readFileSync(fileURLToPath(new URL("../src/backends/lemmascript/union-fields.mjs", import.meta.url)), "utf8").matchAll(/^import [^;]* from "([^"]+)";$/gm)].map(match => match[1]);
+    // Node's own modules, and .mjs files beside it that import only Node's own modules themselves.
+    const importsOf = (file: string) => [...readFileSync(fileURLToPath(new URL(`../src/backends/lemmascript/${file}`, import.meta.url)), "utf8").matchAll(/^import [^;]* from "([^"]+)";$/gm)].map(match => match[1]!);
+    const imports = importsOf("union-fields.mjs");
     assert.ok(imports.length > 0);
-    for (const specifier of imports) assert.match(specifier!, /^node:/);
+    for (const specifier of imports) {
+        if (/^node:/.test(specifier)) continue;
+        assert.match(specifier, /^\.\/[\w-]+\.mjs$/);
+        for (const inner of importsOf(specifier.slice(2))) assert.match(inner, /^node:/, `${specifier} imports ${inner}`);
+    }
 });
 
 test("the printed lines find the tools folder as lscHome does, from PDD_KIT_TOOLS_HOME trimmed, else under the home folder", async () => {
