@@ -412,6 +412,16 @@ export function spotLookups(): Found[] {
   return found;
 }
 
+// pdd_spot: a component is taken by the name its renames section gives it, never by a to = line of another section.
+//@ ensures \result.length === 2
+//@ ensures \result[0] === "rustfmt-preview"
+//@ ensures \result[1] === "clippy"
+export function spotRenames(): string[] {
+  const lines = ["[renames.rustfmt]", "to = \"rustfmt-preview\"", "[pkg.clippy.target.t]", "to = \"x\""];
+  let names = [renamed(lines, "rustfmt"), renamed(lines, "clippy")];
+  return names;
+}
+
 // pdd_spot: an archive is the xz one when the section gives it, the plain one else, and none unless available.
 //@ ensures \result.length === 3
 //@ ensures \result[0].status === "listed"

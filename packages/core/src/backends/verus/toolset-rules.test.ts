@@ -6,6 +6,7 @@ import {
   spotBundles,
   spotFirstMissing,
   spotLookups,
+  spotRenames,
   spotTriples,
   spotUnpinnedManifest,
 } from "./toolset-rules.ts";
@@ -18,6 +19,7 @@ test("spotArchives", () => assert.deepEqual(spotArchives(), [{"status": "listed"
 test("spotBundles", () => assert.deepEqual(spotBundles(), ["x86-linux", "arm64-linux", "arm64-macos", "x86-macos", "x86-win", "arm64-win", ""]));
 test("spotFirstMissing", () => assert.deepEqual(spotFirstMissing(), {"status": "unavailable", "failed": 0, "failedName": "rustc", "names": [], "urls": [], "hashes": []}));
 test("spotLookups", () => assert.deepEqual(spotLookups(), [{"found": true, "value": "third"}, {"found": false, "value": ""}, {"found": false, "value": ""}, {"found": true, "value": "true"}]));
+test("spotRenames", () => assert.deepEqual(spotRenames(), ["rustfmt-preview", "clippy"]));
 test("spotTriples", () => assert.deepEqual(spotTriples(), ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc", ""]));
 test("spotUnpinnedManifest", () => assert.deepEqual(spotUnpinnedManifest(), {"status": "hash", "failed": 0, "failedName": "", "names": [], "urls": [], "hashes": []}));
 
@@ -54,6 +56,20 @@ export function refuteFirstSectionWins(): Found[] {
 //@ ensures \result[1].found === true
 export function refuteKeyFromAnotherSection(): Found[] {
   return spotLookups();
+}
+
+// pdd_refute: rename_ignored
+//@ skip
+//@ ensures \result[0] === "rustfmt"
+export function refuteRenameIgnored(): string[] {
+  return spotRenames();
+}
+
+// pdd_refute: rename_from_another_section
+//@ skip
+//@ ensures \result[1] === "x"
+export function refuteRenameFromAnotherSection(): string[] {
+  return spotRenames();
 }
 
 // pdd_refute: plain_archive_over_xz

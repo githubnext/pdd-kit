@@ -303,6 +303,17 @@ method spotLookups  returns (res : Array Found)
     let mut found : Array Found := #[_t29, _t30, _t31, _t32]
     return found
 
+method spotRenames  returns (res : Array String)
+  ensures ensures_1: (res.size = 2 : Prop)
+  ensures ensures_2: (res[0]! = "rustfmt-preview" : Prop)
+  ensures ensures_3: (res[1]! = "clippy" : Prop)
+  do
+    let mut lines : Array String := #["[renames.rustfmt]", "to = \"rustfmt-preview\"", "[pkg.clippy.target.t]", "to = \"x\""]
+    let _t33 ← renamed lines "rustfmt"
+    let _t34 ← renamed lines "clippy"
+    let mut names : Array String := #[_t33, _t34]
+    return names
+
 method spotArchives  returns (res : Array Archive)
   ensures ensures_1: (res.size = 3 : Prop)
   ensures ensures_2: ((res[0]!).status = "listed" : Prop)
@@ -312,10 +323,10 @@ method spotArchives  returns (res : Array Archive)
   ensures ensures_6: ((res[2]!).status = "unlisted" : Prop)
   do
     let mut lines : Array String := #["[pkg.rustc.target.t]", "available = true", "url = \"u\"", "hash = \"h\"", "xz_url = \"u.xz\"", "xz_hash = \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"", "[pkg.cargo.target.t]", "available = false", "url = \"c\"", "[pkg.rust-std.target.t]", "available = true", "url = \"s\"", "hash = \"not hex\""]
-    let _t33 ← archiveOf lines "rustc" "t"
-    let _t34 ← archiveOf lines "cargo" "t"
-    let _t35 ← archiveOf lines "rust-std" "t"
-    let mut archives : Array Archive := #[_t33, _t34, _t35]
+    let _t35 ← archiveOf lines "rustc" "t"
+    let _t36 ← archiveOf lines "cargo" "t"
+    let _t37 ← archiveOf lines "rust-std" "t"
+    let mut archives : Array Archive := #[_t35, _t36, _t37]
     return archives
 
 method spotUnpinnedManifest  returns (res : Toolchain)
@@ -323,8 +334,8 @@ method spotUnpinnedManifest  returns (res : Toolchain)
   ensures ensures_2: ((res.names).size = 0 : Prop)
   do
     let mut lines : Array String := #["[pkg.rustc.target.t]", "available = true"]
-    let _t36 ← toolchainArchives lines "aa" "bb" "t"
-    let mut toolchain : Toolchain := _t36
+    let _t38 ← toolchainArchives lines "aa" "bb" "t"
+    let mut toolchain : Toolchain := _t38
     return toolchain
 
 method spotFirstMissing  returns (res : Toolchain)
@@ -333,6 +344,6 @@ method spotFirstMissing  returns (res : Toolchain)
   ensures ensures_3: (res.failedName = "rustc" : Prop)
   do
     let mut lines : Array String := #["[pkg.cargo.target.t]", "available = true"]
-    let _t37 ← toolchainArchives lines "aa" "aa" "t"
-    let mut toolchain : Toolchain := _t37
+    let _t39 ← toolchainArchives lines "aa" "aa" "t"
+    let mut toolchain : Toolchain := _t39
     return toolchain

@@ -176,6 +176,10 @@ prove_correct spotLookups by
   velvet_vcgen [spotLookups] with expose_names
   all_goals (simp (config := { decide := true }) [Pure.valueIn, Pure.scanFrom, Pure.headerOf, Pure.keyOf, Pure.valueOf, Pure.trimmedEnd, Pure.keyEnd] at * <;> simp_all <;> decide)
 
+prove_correct spotRenames by
+  velvet_vcgen [spotRenames] with expose_names
+  all_goals (simp (config := { decide := true }) [Pure.renamedIn, Pure.valueIn, Pure.scanFrom, Pure.headerOf, Pure.keyOf, Pure.valueOf, Pure.trimmedEnd, Pure.keyEnd] at * <;> simp_all <;> decide)
+
 set_option maxHeartbeats 4000000 in
 prove_correct spotArchives by
   velvet_vcgen [spotArchives] with expose_names
