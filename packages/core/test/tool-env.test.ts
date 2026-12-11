@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { lscPin } from "../src/backends/lemmascript/pins.ts";
 import { verusBundleName } from "../src/backends/verus/account.ts";
 import { verusRelease } from "../src/backends/verus/release.ts";
-import { pddKitBinDirectory, pinnedLscDirectory } from "../src/session.ts";
+import { fullPath, pddKitBinDirectory, pinnedLscDirectory } from "../src/session.ts";
 
 const pddKit = fileURLToPath(new URL("../bin/pdd-kit.mjs", import.meta.url));
 const posix = process.platform === "win32" ? "the sh lines run in a POSIX shell" : false;
@@ -158,7 +158,7 @@ test("tool env leaves lsc off PATH, sets no PDD_KIT_LSC_HOME and says why in one
     ["a relative PDD_KIT_TOOLS_HOME", async folders => {
       await fakeLscPackage(folders.tools, echoLsc);
       return { folders, extra: { PDD_KIT_TOOLS_HOME: relative(folders.project, folders.tools) } };
-    }, /^PDD_KIT_TOOLS_HOME is \.\.\/Ada's tools, a relative path/],
+    }, /^PDD_KIT_TOOLS_HOME is \.\.\/Ada's tools, not a full path/],
     ["another version", async folders => {
       await fakeLscPackage(folders.tools, echoLsc);
       writeFileSync(join(folders.tools, "lemmascript", lscPin.version, "node_modules", "lemmascript", "package.json"), JSON.stringify({ name: "lemmascript", version: "0.0.1", bin: { lsc: "tools/dist/lsc.js" } }));
@@ -170,12 +170,26 @@ test("tool env leaves lsc off PATH, sets no PDD_KIT_LSC_HOME and says why in one
       mkdirSync(join(folders.tools, "lemmascript"));
       symlinkSync(join(elsewhere, "lemmascript", lscPin.version), join(folders.tools, "lemmascript", lscPin.version));
       return { folders };
-    }, /, outside the tools folder /],
+    }, /^\S*Ada's tools\/lemmascript\/\S+ is a link in the tools folder's own path, and lsc is run through no link there/],
+    ["a lemmascript folder that links to another folder inside the tools folder", async folders => {
+      const stage = join(folders.root, "stage");
+      await fakeLscPackage(stage, echoLsc);
+      mkdirSync(join(folders.tools, "lemmascript"));
+      renameSync(join(stage, "lemmascript", lscPin.version), join(folders.tools, "lemmascript", "other"));
+      symlinkSync("other", join(folders.tools, "lemmascript", lscPin.version));
+      return { folders };
+    }, /is a link in the tools folder's own path/],
+    ["a tools folder reached through a link inside the session's folder, which leads out of it", async folders => {
+      const outside = join(folders.root, "outside");
+      await fakeLscPackage(join(outside, "tools"), echoLsc);
+      symlinkSync(outside, join(folders.project, "via"));
+      return { folders, extra: { PDD_KIT_TOOLS_HOME: join(folders.project, "via", "tools") } };
+    }, /project\/via is a link, inside .*project, the folder lsc would run in, and lsc is run through no link there/],
     ["a tools folder inside the session's folder", async folders => {
       const tools = join(folders.project, "tools");
       await fakeLscPackage(tools, echoLsc);
       return { folders: { ...folders, tools } };
-    }, /is inside .*project, the folder lsc would run in, and no file there runs as lsc\. Set PDD_KIT_TOOLS_HOME to an absolute folder outside it$/],
+    }, /is inside .*project, the folder lsc would run in, and no file there runs as lsc\. Set PDD_KIT_TOOLS_HOME to a full path outside it$/],
     ["a tools folder inside the Git checkout of a folder below it", async folders => {
       const tools = join(folders.project, "tools");
       await fakeLscPackage(tools, echoLsc);
@@ -225,14 +239,22 @@ test("a session folder or Git checkout that holds the home folder, such as a dot
     assert.equal(taken.stderr, "", cwd);
     assert.deepEqual(sourcedLsc(taken.stdout).PATH, [pinnedLscDirectory, pddKitBinDirectory, "/usr/bin", "/bin"], cwd);
   }
-  const refusals: [boolean, boolean, string, RegExp][] = [
+  // A git in a folder of PATH inside the checkout would answer for it: this one says it tracks nothing.
+  const plantGit = (home: string) => {
+    mkdirSync(join(home, "bin"));
+    writeFileSync(join(home, "bin", "git"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    return `${join(home, "bin")}:${dirname(process.execPath)}:/usr/bin:/bin`;
+  };
+  const refusals: [boolean, boolean, string, RegExp, ((home: string) => NodeJS.ProcessEnv)?][] = [
     [true, false, "work", /tracks files in the tools folder .*, and no file a repository supplies runs as lsc$/],
     [true, false, "home", /tracks files in the tools folder /],
-    [false, true, "home", /^the tools folder .* is a link, inside .*, which holds the home folder/],
+    [false, true, "home", /\/\.pdd-kit\/tools is a link, inside \S*home, the folder lsc would run in/],
+    [true, false, "work", /tracks files in the tools folder /, home => ({ PATH: plantGit(home) })],
+    [true, false, "work", /^no folder of PATH outside .* holds a git/, home => ({ PATH: `${plantGit(home)}`.split(":")[0]! })],
   ];
-  for (const [track, link, where, why] of refusals) {
+  for (const [track, link, where, why, extra] of refusals) {
     const { folders, work } = await arrange(track, link);
-    const refused = toolEnv([], { ...folders, project: where === "work" ? work : folders.home }, { PDD_KIT_TOOLS_HOME: "" });
+    const refused = toolEnv([], { ...folders, project: where === "work" ? work : folders.home }, { PDD_KIT_TOOLS_HOME: "", ...extra?.(folders.home) });
     assert.deepEqual(sourcedLsc(refused.stdout).PATH, [pddKitBinDirectory, "/usr/bin", "/bin"], `${where}: ${refused.stderr}`);
     const lines = refused.stderr.split("\n").filter(Boolean);
     assert.equal(lines.length, 1, refused.stderr);
@@ -240,25 +262,42 @@ test("a session folder or Git checkout that holds the home folder, such as a dot
   }
 });
 
-test("the launcher runs only the lemmascript folder tool env checked: after a link in the tools folder is swapped to another install, it runs neither", { skip: posix }, async t => {
+test("a link the home folder's checkout holds on the way to the tools folder is never followed, even when it leads out of the home folder", { skip: posix }, async t => {
   const folders = scratch(t);
+  const elsewhere = join(folders.root, "elsewhere");
+  await fakeLscPackage(join(elsewhere, "tools"), echoLsc);
+  symlinkSync(elsewhere, join(folders.home, ".pdd-kit"));
+  git(folders.home, "init", "-q");
+  const refused = toolEnv([], { ...folders, project: folders.home }, { PDD_KIT_TOOLS_HOME: "" });
+  assert.deepEqual(sourcedLsc(refused.stdout).PATH, [pddKitBinDirectory, "/usr/bin", "/bin"], refused.stderr);
+  assert.match(refused.stderr, /^pdd-kit tool env leaves lsc off PATH: \S*home\/\.pdd-kit is a link, inside \S*home, the folder lsc would run in, and lsc is run through no link there/);
+});
+
+test("a full path names its drive or share on Windows, never a rooted path with no drive or one relative to a drive's folder, and starts with / elsewhere", () => {
+  const cases: [string, NodeJS.Platform, boolean][] = [
+    ["C:\\tools", "win32", true], ["c:/tools", "win32", true], ["\\\\server\\share\\tools", "win32", true],
+    ["\\tools", "win32", false], ["/tools", "win32", false], ["C:tools", "win32", false], ["tools", "win32", false], ["\\\\server", "win32", false],
+    ["/home/ada/tools", "linux", true], ["tools", "linux", false], ["./tools", "darwin", false],
+  ];
+  assert.deepEqual(cases.map(([path, platform]) => [path, platform, fullPath(path, platform)]), cases);
+});
+
+test("the launcher runs only the lemmascript folder tool env checked: after that folder is swapped for a link to another install, it runs neither", { skip: posix }, async t => {
+  const folders = scratch(t);
+  await fakeLscPackage(folders.tools, `console.log("checked");`);
+  const stage = join(folders.root, "stage");
+  await fakeLscPackage(stage, `console.log("swapped");`);
   const versions = join(folders.tools, "lemmascript");
-  mkdirSync(versions, { recursive: true });
-  for (const [name, says] of [["checked", "checked"], ["swapped", "swapped"]] as const) {
-    const stage = join(folders.root, `stage ${name}`);
-    await fakeLscPackage(stage, `console.log(${JSON.stringify(says)});`);
-    renameSync(join(stage, "lemmascript", lscPin.version), join(versions, name));
-  }
-  symlinkSync("checked", join(versions, lscPin.version));
+  renameSync(join(stage, "lemmascript", lscPin.version), join(versions, "swapped"));
   const lines = toolEnv([], folders).stdout;
-  assert.equal(sourcedLsc(lines).lscHome, realpathSync.native(join(versions, "checked")));
+  assert.equal(sourcedLsc(lines).lscHome, realpathSync.native(join(versions, lscPin.version)));
   const env = { HOME: folders.home, PDD_KIT_TOOLS_HOME: folders.tools };
   assert.equal(inSession(lines, "lsc", env, folders.project).stdout, "checked\n");
-  unlinkSync(join(versions, lscPin.version));
+  renameSync(join(versions, lscPin.version), join(versions, "checked"));
   symlinkSync("swapped", join(versions, lscPin.version));
   const ran = inSession(lines, "lsc", env, folders.project);
   assert.deepEqual([ran.code, ran.stdout], [1, ""]);
-  assert.match(ran.stderr, /^lsc: PDD Kit runs no lsc here: this session's lsc is the one in .*checked, but the tools folder now leads to .*swapped\. Load pdd-kit tool env's lines again\.\n$/);
+  assert.match(ran.stderr, /^lsc: PDD Kit runs no lsc here: .*\/lemmascript\/\S+ is a link in the tools folder's own path, and lsc is run through no link there\./);
 });
 
 test("PDD Kit's lsc runs no lsc, and exits 1 with one line on stderr, in a shell that never loaded tool env's lines, after the tools folder changed, after the install broke, or with a relative PDD_KIT_TOOLS_HOME", { skip: posix }, async t => {
@@ -271,7 +310,7 @@ test("PDD Kit's lsc runs no lsc, and exits 1 with one line on stderr, in a shell
   const cases: [string, string, NodeJS.ProcessEnv, RegExp][] = [
     ["no tool env lines", `PATH='${pinnedLscDirectory}':"$PATH"; lsc version`, env, /PDD_KIT_LSC_HOME isn't set/],
     ["another tools folder", `${lines}lsc version`, { ...env, PDD_KIT_TOOLS_HOME: other }, /this session's lsc is the one in .*, but the tools folder now leads to .*other tools/],
-    ["a relative PDD_KIT_TOOLS_HOME", `${lines}lsc version`, { ...env, PDD_KIT_TOOLS_HOME: relative(folders.project, folders.tools) }, /a relative path/],
+    ["a relative PDD_KIT_TOOLS_HOME", `${lines}lsc version`, { ...env, PDD_KIT_TOOLS_HOME: relative(folders.project, folders.tools) }, /not a full path/],
   ];
   for (const [name, command, caseEnv, why] of cases) {
     const ran = inSession("", command, caseEnv, folders.project);
