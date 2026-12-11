@@ -23,7 +23,7 @@ const tlcHelp: ToolHelp = {
     { term: "[TLC options…]", description: "Optional additional flags passed directly to tlc2.TLC." },
   ],
   options: [
-    { term: "--config <file.cfg>", description: "The TLC configuration file. Default: <Spec>.cfg beside <Spec.tla>." },
+    { term: "--config <file.cfg>", description: "The TLC configuration file. Default: <Spec>.cfg beside <Spec.tla>. TLC's own -config is refused, so this is the one TLC reads." },
   ],
   exitCodes: [
     { term: "0", description: "PASS: TLC checked every reachable state and found no violation." },
@@ -51,6 +51,9 @@ const tlc: BackendGate = {
     if (at < 0) throw new UsageError("Name the spec: pdd-kit tool tla tlc <Spec.tla> [--config <file.cfg>] [TLC options…]");
     const spec = args[at]!;
     const options = tlcOptions([...args], "--config", spec);
+    // TLC reads the last -config it is given, so its own -config would check another configuration than the one this
+    // reads, judges by and records in the run's receipt.
+    if (options.some(option => option === "-config" || option.startsWith("-config="))) throw new UsageError("Name the configuration with --config, not TLC's own -config: pdd-kit tool tla tlc reads and records the configuration --config names.");
     const jar = await ensureTlaTools(signal);
     const path = resolve(spec);
     const configPath = resolve(config.given ? config.value : configFileOf(path));
