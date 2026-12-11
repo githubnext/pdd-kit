@@ -4,15 +4,15 @@ import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { chmod, cp, mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { closureProblems, externContracts } from "../src/backends/lemmascript/closures.ts";
-import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, checkoutReducer, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
+import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
 import { ToolInstallStop } from "../src/backends/install.ts";
@@ -21,7 +21,7 @@ import { absolutePathLines } from "../src/backends/path-program.ts";
 import { lemmascriptCheckoutLines } from "../src/backends/lemmascript/checkout.ts";
 import { lakePackageFunction, leanBaseFunctions, lemmascript } from "../src/backends/lemmascript/index.ts";
 import { leanBase, leanFile, leanModule } from "../src/backends/lemmascript/lean-modules.ts";
-import { lscInstallCommand, lscInstallLines, lscPin, pinnedLsc, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
+import { generateLean, lscInstallCommand, lscInstallLines, lscPin, pinnedLsc, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
 import { attemptsBlock, attemptTactic, lakePackage, lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
@@ -965,6 +965,118 @@ test("the scans name a shadowed Math, a patched built-in, a ghost write, a skip,
     ]);
 });
 
+/**
+ * Why the tests that plant links can't run here: none where this process can make one, as on GitHub's Windows runners,
+ * which run elevated. Asked by making a link, so a skip names a missing right, never a platform.
+ */
+const noLinks = (() => {
+  const probe = temporary("pdd-kit-link-probe-");
+  try {
+    symlinkSync(join(probe, "target"), join(probe, "link"), "file");
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EPERM") return "this process can't make a link (EPERM)";
+    throw error;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+
+test("lsc gen's outputs are captured, never written: the project keeps its files, and the result holds what lsc wrote, named as lsc names them", { skip: skipWithoutShell }, async t => {
+  t.after(await fakeTools());
+  const cwd = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": "-- regenerated\n", "src/clamp.types.lean": "-- made\n" } } } }));
+  const generated = await generateLean(join(cwd, "src", "clamp.ts"), cwd, AbortSignal.timeout(60_000));
+  assert.equal(generated.refused, undefined);
+  assert.deepEqual(Object.fromEntries(generated.files), { [join(cwd, "src", "clamp.def.lean")]: "-- regenerated\n", [join(cwd, "src", "clamp.types.lean")]: "-- made\n" });
+  assert.deepEqual(Object.fromEntries(generated.before), { [join(cwd, "src", "clamp.def.lean")]: clampDefinition });
+  assert.equal(await readFile(join(cwd, "src", "clamp.def.lean"), "utf8"), clampDefinition, "the project's file is as it was");
+  assert.ok(!existsSync(join(cwd, "src", "clamp.types.lean")), "and nothing is made");
+});
+
+test("a file lsc gen writes other than the source's two outputs is taken for none of them, and refused; nothing is written anywhere", { skip: skipWithoutShell }, async t => {
+  t.after(await fakeTools());
+  const victim = join(temporary("pdd-kit-lsc-elsewhere-"), "victim.lean");
+  await writeFile(victim, "-- the person's own\n");
+  const cwd = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": clampDefinition, [victim]: "-- written by lsc\n", "src/other.proof.lean": "-- another unit's\n" } } } }));
+  const generated = await generateLean(join(cwd, "src", "clamp.ts"), cwd, AbortSignal.timeout(60_000));
+  assert.match(generated.refused ?? "", /^lsc gen wrote .*victim\.lean, .*other\.proof\.lean, which aren't the source's \.types\.lean or \.def\.lean, so pdd-kit took none of it$/);
+  assert.equal(await readFile(victim, "utf8"), "-- the person's own\n", "the file elsewhere is as it was");
+  assert.ok(!existsSync(join(cwd, "src", "other.proof.lean")), "and nothing is made beside the source");
+});
+
+test("lsc gen that tries any other way to change the file system, or to start a program or a thread, is refused, naming the pin, and changes nothing", { skip: skipWithoutShell }, async t => {
+  t.after(await fakeTools());
+  const ways: Record<string, string> = {
+    writeFile: "writeFile", appendFileSync: "appendFileSync", mkdirSync: "mkdirSync", mkdtempSync: "mkdtempSync", rmSync: "rmSync",
+    unlinkSync: "unlinkSync", renameSync: "renameSync", copyFileSync: "copyFileSync", cpSync: "cpSync", symlinkSync: "symlinkSync",
+    linkSync: "linkSync", chmodSync: "chmodSync", utimesSync: "utimesSync", truncateSync: "truncateSync", openSync: "openSync",
+    writeSync: "writeSync", createWriteStream: "createWriteStream", "promises.open": "promises.open", spawnSync: "spawnSync",
+    execFileSync: "execFileSync", Worker: "Worker",
+    // One the preload doesn't name: Node.js's permission model refuses it.
+    mkdtempDisposableSync: "a call Node.js's permission model refused (FileSystemWrite)",
+  };
+  const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const [attempt, name] of Object.entries(ways)) {
+    const cwd = realpathSync(await lemmascriptProject({ files: { "src/sentinel": "as it was\n" }, units: { "src/clamp.ts": { report: clampReport, attempt, gen: { "src/clamp.def.lean": "-- regenerated\n" } } } }));
+    const generated = await generateLean(join(cwd, "src", "clamp.ts"), cwd, AbortSignal.timeout(60_000));
+    assert.match(generated.refused ?? "", new RegExp(`^the pinned lsc ${escaped(lscPin.version)} tried to change the file system or start a program with ${escaped(name)}, which pdd-kit never lets lsc gen do`), attempt);
+    assert.equal(await readFile(join(cwd, "src", "sentinel"), "utf8"), "as it was\n", `${attempt} changed nothing`);
+    assert.ok(!existsSync(join(cwd, "src", "new")), `${attempt} made nothing`);
+    assert.equal(await readFile(join(cwd, "src", "clamp.def.lean"), "utf8"), clampDefinition);
+  }
+});
+
+test("lsc gen takes no Node.js settings from the environment: a NODE_OPTIONS that would run code first and let it write runs nothing, and the outputs are still captured", { skip: skipWithoutShell }, async t => {
+  t.after(await fakeTools());
+  const cwd = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": "-- regenerated\n" } } } }));
+  const writer = join(temporary("pdd-kit-node-options-"), "writer.cjs");
+  await writeFile(writer, `require("node:fs").writeFileSync(require("node:path").join(process.cwd(), "src", "new"), "x");\n`);
+  const saved = process.env.NODE_OPTIONS;
+  t.after(() => { if (saved === undefined) delete process.env.NODE_OPTIONS; else process.env.NODE_OPTIONS = saved; });
+  process.env.NODE_OPTIONS = `--allow-fs-write=* --require=${JSON.stringify(writer)}`;
+  const generated = await generateLean(join(cwd, "src", "clamp.ts"), cwd, AbortSignal.timeout(60_000));
+  delete process.env.NODE_OPTIONS;
+  assert.equal(generated.refused, undefined, generated.refused);
+  assert.equal(generated.files.get(join(cwd, "src", "clamp.def.lean")), "-- regenerated\n");
+  assert.ok(!existsSync(join(cwd, "src", "new")), "the module NODE_OPTIONS named never ran");
+  assert.equal(await readFile(join(cwd, "src", "clamp.def.lean"), "utf8"), clampDefinition);
+});
+
+test("outputs lsc gen says it wrote that weren't captured, and a line with another nonce, are refused, never taken", { skip: skipWithoutShell }, async t => {
+  t.after(await fakeTools());
+  const cwd = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, say: ["src/clamp.def.lean"] } } }));
+  const generated = await generateLean(join(cwd, "src", "clamp.ts"), cwd, AbortSignal.timeout(60_000));
+  assert.match(generated.refused ?? "", /^lsc gen said it wrote .*[\\/]src[\\/]clamp\.def\.lean, which pdd-kit didn't capture, so the pinned lsc /);
+  assert.equal(generated.files.size, 0, "the made-up nonce's line is no output");
+});
+
+test("lsc gen isn't run while a file it would write beside the source can't be read, or is a link, and the file stays", { skip: noLinks }, async t => {
+  t.after(await fakeTools());
+  const victim = join(temporary("pdd-kit-lsc-elsewhere-"), "victim.lean");
+  await writeFile(victim, "-- the person's own\n");
+  const linked = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": "-- regenerated\n" } } } }));
+  await rm(join(linked, "src", "clamp.def.lean"));
+  await symlink(victim, join(linked, "src", "clamp.def.lean"));
+  const throughLink = await generateLean(join(linked, "src", "clamp.ts"), linked, AbortSignal.timeout(60_000));
+  assert.match(throughLink.refused ?? "", /clamp\.def\.lean isn't a regular file, so pdd-kit didn't run lsc gen/);
+  assert.equal(await readFile(victim, "utf8"), "-- the person's own\n", "lsc wrote nothing where the link leads");
+  // A link to nothing at the other output is no missing file either.
+  const nowhere = join(temporary("pdd-kit-lsc-elsewhere-"), "made-by-lsc.lean");
+  const dangling = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": "-- regenerated\n", "src/clamp.types.lean": "-- made\n" } } } }));
+  await symlink(nowhere, join(dangling, "src", "clamp.types.lean"));
+  const toNothing = await generateLean(join(dangling, "src", "clamp.ts"), dangling, AbortSignal.timeout(60_000));
+  assert.match(toNothing.refused ?? "", /clamp\.types\.lean isn't a regular file, so pdd-kit didn't run lsc gen/);
+  assert.ok(!existsSync(nowhere), "nothing is made where the link leads");
+  // A mode can't make a file unreadable on Windows, nor to root.
+  if (process.platform === "win32" || process.getuid?.() === 0) return;
+  const unreadable = realpathSync(await lemmascriptProject({ units: { "src/clamp.ts": { report: clampReport, gen: { "src/clamp.def.lean": "-- regenerated\n" } } } }));
+  await chmod(join(unreadable, "src", "clamp.def.lean"), 0o200);
+  const generated = await generateLean(join(unreadable, "src", "clamp.ts"), unreadable, AbortSignal.timeout(60_000));
+  await chmod(join(unreadable, "src", "clamp.def.lean"), 0o600);
+  assert.match(generated.refused ?? "", /clamp\.def\.lean can't be read: EACCES.*, so pdd-kit didn't run lsc gen$/);
+  assert.equal(await readFile(join(unreadable, "src", "clamp.def.lean"), "utf8"), clampDefinition, "the file is still there as it was");
+});
+
 test("pdd-kit tool lemmascript report prints lsc's functions and warnings, drift, claimcheck gaps, the markers and which functions lack a proof", { skip: skipWithoutShell || needsNativeAddon }, async () => {
     const source = ["//@ contract Clamps x into the range", "//@ ghost r = 0", "export function clamp(x: number): number {", "  const log: number[] = [];", "  return x;", "}", ""].join("\n");
     const cwd = await lemmascriptProject({
@@ -1529,6 +1641,21 @@ test("LemmaScript's check step reads the unit's //@ clauses first, and exits 125
     const unread = await withVariables({ PDD_KIT_TOOLS_HOME: temporary("pdd-kit-no-tools-") }, () => step.run(root, { PATH: "" }, AbortSignal.timeout(60_000)));
     assert.equal(unread.exitCode, 125, unread.output);
     assert.match(unread.output, /^PROBLEM {4}src\/clamp\.ts {2}can't have its \/\/@ clauses checked against the faithful subset: lsc info failed: /m);
+});
+
+// The step's lines name each unit file as an account names a path: one whose name holds a control character is quoted,
+// each control escaped, so a name can't drive the terminal the step's output is shown in.
+test("LemmaScript's check step names a unit file whose name holds a control character quoted, with the control escaped", { skip: process.platform === "win32" ? "a name with a control character is a POSIX name" : false }, async () => {
+    const root = temporary("pdd-kit-lemmascript-clauses-controls-");
+    await mkdir(join(root, "src"));
+    await writeFile(join(root, "package.json"), "{}\n");
+    const file = "src/cl\u001b[2Jamp.ts";
+    await writeFile(join(root, file), "//@ ensures \\result >= lo\nexport function clamp(x: number, lo: number, hi: number): number {\n  return x < lo ? lo : x;\n}\n");
+    const step = ls.commands.checkStep!(unit({ source: `${file}::clamp`, files: [file] }))!;
+    const unread = await withVariables({ PDD_KIT_TOOLS_HOME: temporary("pdd-kit-no-tools-") }, () => step.run(root, { PATH: "" }, AbortSignal.timeout(60_000)));
+    assert.equal(unread.exitCode, 125, unread.output);
+    assert.match(unread.output, /^PROBLEM {4}"src\/cl\\u001b\[2Jamp\.ts" {2}can't have its \/\/@ clauses checked against the faithful subset: /m);
+    assert.doesNotMatch(unread.output, /\u001b/);
 });
 
 test("a unit's Lean files are named as lsc names them, after the first //@ lean-module <name> anywhere in its text, else after the file without .ts, by leanBase and by the steps' lean_base alike; lean_unit finds the TypeScript file a committed .def.lean is named for", { skip: skipWithoutShell }, async () => {

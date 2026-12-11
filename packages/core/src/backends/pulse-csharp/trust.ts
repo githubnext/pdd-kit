@@ -22,8 +22,9 @@
  *   trust by that source: a plain class derives nothing (doc/translation.md R12.1), wrapping arithmetic is C#'s own
  *   (R22.14), and an unreachable point is a proof obligation (R27.48);
  * - C# the project's Release build compiles otherwise than palcs read it, as `dotnet msbuild` evaluates that build and
- *   the C# compiler reads both (see `markersProgram`), and `[Wrapping]` where that build checks overflow, since it
- *   throws where palcs takes the arithmetic to wrap;
+ *   the C# compiler reads both (see `markersProgram`), a `[Lemma]` that build keeps (no `[Conditional]`, or one on a
+ *   symbol it defines, by the compiler's binding of the attribute, so no alias, target or layout hides it), and `[Wrapping]`
+ *   where that build checks overflow, since it throws where palcs takes the arithmetic to wrap;
  * - a member pal-csharp must verify with no function in a module F* verified cleanly at the C# start palcs's provenance
  *   (`source_range_info.json`) records for it: each method, constructor, operator, property or indexer with a body in
  *   the files given, and each lambda palcs lifts, as the C# compiler reads them (`palcsObligations`), unless
@@ -45,6 +46,7 @@ import { TrustLedger } from "../../trust/ledger.ts";
 import { matchTrusted, readSourceText, type Site, type SourceText } from "../trust-kit/sites.ts";
 import { dotnetEnv, dotnetProgram, dotnetSdk, projectSdk } from "./dotnet.ts";
 import { sdkGlobalJson } from "./setup.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 /** The attributes whose every use is trust pal-csharp takes, each of which needs its TRUSTED comment. */
 export const trustedAttributes: readonly string[] = ["PulseBody", "IncludePulse", "IncludePulseFile", "PulseType", "SpecBinding", "SpecType", "SpecOp", "SpecCtor", "SpecCase", "RegionOp", "NonNull"];
@@ -64,8 +66,9 @@ export const palcsBin = (home: string) => join(home, "src", "Pal.Tool", "bin", "
  * [Lemma] and reads otherwise there: other tokens, a name bound to another symbol or an expression of another type, or
  * a call ghost in one (PalLang's, a [Spec], a [Lemma], or erased by [Conditional]) and not erased in the other, the C#
  * compiler's own reading of both; a member ghost in one and not the other; a member only the build has; one only palcs's
- * compilation has that isn't ghost or a trust marker; and an error the build has. A ghost member may be absent from the
- * build: what would call it there binds to nothing or to another member, which the bindings compared find.
+ * compilation has that isn't ghost or a trust marker; a [Lemma] the build keeps, with no [Conditional] or one on a symbol
+ * it defines, and any [Lemma] on a local function or a lambda; and an error the build has. A ghost member may be absent
+ * from the build: what would call it there binds to nothing or to another member, which the bindings compared find.
  */
 const markersProgram = `using System.Text.Json;
 using Microsoft.CodeAnalysis;
@@ -324,8 +327,12 @@ foreach (var error in build.GetDiagnostics().Where(d => d.Severity == Diagnostic
 bool HasPalAttribute(ISymbol? symbol, params string[] names) => symbol is not null && symbol.GetAttributes().Any(a => a.AttributeClass?.ContainingNamespace?.ToDisplayString() == "PalLang" && names.Contains(a.AttributeClass.Name));
 bool Ghost(ISymbol? symbol) => HasPalAttribute(symbol, "SpecAttribute", "LemmaAttribute");
 var releaseSymbols = new HashSet<string>(options.PreprocessorSymbolNames);
+// The [Conditional] symbols the compiler reads on a method: an attribute named System.Diagnostics.ConditionalAttribute
+// that the compiler takes for the conditional, by its constructor taking one string (Roslyn's
+// AttributeDescription.ConditionalAttribute), whatever assembly declares it; one of that name with another constructor
+// erases nothing.
 List<string> Conditions(ISymbol? symbol) => symbol is IMethodSymbol method
-    ? (method.ReducedFrom ?? method).OriginalDefinition.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute").Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>().ToList()
+    ? (method.ReducedFrom ?? method).OriginalDefinition.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == "System.Diagnostics.ConditionalAttribute" && a.AttributeConstructor is { Parameters.Length: 1 } constructor && constructor.Parameters[0].Type.SpecialType == SpecialType.System_String).Select(a => a.ConstructorArguments.FirstOrDefault().Value as string).OfType<string>().ToList()
     : [];
 // Ghost: a [Spec] or a [Lemma], or a method whose every [Conditional] symbol the Release build leaves undefined, so it
 // never runs there; the same rule on both sides, read against the Release build's symbols.
@@ -432,6 +439,10 @@ foreach (var (palTree, buildTree) in pairs)
     var buildMembers = buildTree is null ? [] : Members(buildTree, buildModel!);
     foreach (var (key, (node, symbol)) in buildMembers)
     {
+        // A [Lemma], however its attribute is written, runs in the build unless it has a [Conditional] and every one names
+        // a symbol the build leaves undefined, in the project and in its own file: C# keeps a call when any is defined.
+        var lemmaConditions = Conditions(symbol);
+        if (HasPalAttribute(symbol, "LemmaAttribute") && (lemmaConditions.Count == 0 || lemmaConditions.Any(c => releaseSymbols.Contains(c) || Defined(buildTree!, c)))) Print("drift", node.GetLocation(), Named(node, symbol), $"it is a [Lemma] that {buildName} keeps: it has no [Conditional], or one names a symbol that build defines, so calls to it run there");
         if (!palMembers.TryGetValue(key, out var pal)) { Print("drift", node.GetLocation(), Named(node, symbol), $"{buildName} compiles it, and palcs's compilation has no such member"); continue; }
         // A member ghost in one and not the other runs where the proof took it for ghost, or the reverse.
         var (palGhost, builtGhost) = (GhostMember(pal.Symbol, buildTree), GhostMember(symbol, buildTree));
@@ -441,6 +452,14 @@ foreach (var (palTree, buildTree) in pairs)
         if (!palTokens.Select(t => t.Text).SequenceEqual(builtTokens.Select(t => t.Text))) Differs(palTokens, builtTokens, Named(pal.Node, pal.Symbol));
         else Bound(pal.Node, palModel, node, buildModel!, Named(pal.Node, pal.Symbol));
     }
+    // A local function or a lambda is no member, so the loop above never reads a [Lemma] on one: the build keeps such a
+    // lemma's calls unless the [Conditional] rule above holds for it too, which the gate doesn't check there.
+    if (buildTree is not null)
+        foreach (var function in buildTree.GetRoot().DescendantNodes().Where(n => n is LocalFunctionStatementSyntax or AnonymousFunctionExpressionSyntax))
+        {
+            var bound = function is LocalFunctionStatementSyntax local ? buildModel!.GetDeclaredSymbol(local) : buildModel!.GetSymbolInfo(function).Symbol;
+            if (HasPalAttribute(bound, "LemmaAttribute")) Print("drift", function.GetLocation(), bound?.ToDisplayString() ?? function.Kind().ToString(), "it is a [Lemma] on a local function or a lambda, which the gate reads only on a member; make it a member with [Conditional(\\"PAL\\")]");
+        }
     foreach (var (key, (node, symbol)) in palMembers)
     {
         // A ghost member may be absent from the build: what would run it there names nothing, or names another member,
@@ -487,8 +506,8 @@ async function projectOf(file: string, root: string): Promise<string> {
   for (let dir = dirname(file); ; dir = dirname(dir)) {
     const projects = (await readdir(dir).catch(() => [] as string[])).filter(name => name.endsWith(".csproj"));
     if (projects.length === 1) return join(dir, projects[0]!);
-    if (projects.length > 1) throw new Error(`${dir} holds ${projects.length} projects, so which one compiles ${file} can't be told`);
-    if (dir === root || dirname(dir) === dir) throw new Error(`no project above ${file} compiles it`);
+    if (projects.length > 1) throw new Error(`${printedPath(dir)} holds ${projects.length} projects, so which one compiles ${printedPath(file)} can't be told`);
+    if (dir === root || dirname(dir) === dir) throw new Error(`no project above ${printedPath(file)} compiles it`);
   }
 }
 
@@ -537,10 +556,12 @@ export async function releaseBuild(files: readonly string[], root: string, proje
  * prints is the source of the account's obligations, and an empty answer would say a file holds nothing to verify. The
  * build reads none of the repository's .NET settings: its own global.json pins the .NET SDK pdd-kit pins, with no
  * roll-forward, and no Directory.Build, Directory.Packages, .editorconfig or .globalconfig file or MSBuild response file
- * above its folder is read. NuGet's configuration still applies, though the program has no package to restore.
+ * above its folder is read. NuGet's configuration still applies, though the program has no package to restore. Its
+ * .csproj names palcs's assemblies by absolute path, from `home` read in the folder pdd-kit runs in, since a relative
+ * one would be read from the program's own folder.
  */
 export async function boundMarkers(home: string, files: readonly string[], cwd: string, build?: ReleaseBuild): Promise<Marker[] | string> {
-  const bin = palcsBin(home);
+  const bin = palcsBin(resolve(home));
   const csproj = [
     "<Project Sdk=\"Microsoft.NET.Sdk\">",
     "  <PropertyGroup>",
@@ -728,7 +749,7 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
     lines.push(`compared   ${files.map(show).join(" ")}  as palcs reads them and as ${build.name} compiles them, with .NET SDK ${build.sdk} as the project's own global.json selects`);
     // As written, as the compiler helper matches the Release build's trees to palcs's: a file the build reaches by another
     // spelling (through a link) is refused, never taken for the file palcs read, which the helper doesn't compare it with.
-    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${pathFrom(root, file)}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
+    if (options.project !== undefined) for (const file of build.files.filter(entry => !files.includes(entry))) fail(`DRIFT      ${printedPath(pathFrom(root, file))}  ${build.name} compiles it, and palcs translated it with none of the project's other files`);
   }
   const markers = options.markers ?? await boundMarkers(options.palcs, files, root, typeof build === "string" ? undefined : build);
   if (typeof markers === "string") lines.push(ledger.incomplete(`PROBLEM    ${markers}`));
