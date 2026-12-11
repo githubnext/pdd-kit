@@ -136,28 +136,28 @@ function lay(root: string, name: string, shape: Shape): string {
 
 const manifest = (fields: Record<string, unknown>) => JSON.stringify({ name: "lemmascript", version: lscPin.version, bin: { lsc: "tools/dist/lsc.js" }, ...fields });
 
-/** Each way a fact can go wrong, one at a time, and the reason lscPackage gives for it. */
-const ablations: { name: string; shape: Shape; why: RegExp }[] = [
-  { name: "no folder", shape: { folder: false }, why: /: the folder isn't there\./ },
-  { name: "no package", shape: { pkg: "missing" }, why: /: node_modules\/lemmascript isn't there\./ },
-  { name: "a package linked in from outside", shape: { pkg: "outside" }, why: /: node_modules\/lemmascript leads to .*, outside the folder\./ },
-  { name: "no package.json", shape: { manifest: undefined }, why: /: node_modules\/lemmascript has no package\.json it can read\./ },
-  { name: "a package.json that isn't JSON", shape: { manifest: "{" }, why: /: node_modules\/lemmascript has no package\.json it can read\./ },
-  { name: "another name", shape: { manifest: manifest({ name: "lemmascript-fork" }) }, why: /: node_modules\/lemmascript's package\.json names "lemmascript-fork", not lemmascript\./ },
-  { name: "a name that isn't text", shape: { manifest: manifest({ name: 5 }) }, why: /: node_modules\/lemmascript's package\.json names 5, not lemmascript\./ },
-  { name: "another version", shape: { manifest: manifest({ version: "0.6.5" }) }, why: /: node_modules\/lemmascript is version 0\.6\.5\./ },
-  { name: "a version that isn't text", shape: { manifest: manifest({ version: 0.619 }) }, why: /: node_modules\/lemmascript is version 0\.619\./ },
-  { name: "no bin", shape: { manifest: manifest({ bin: undefined }) }, why: /: its package\.json names no lsc command\./ },
-  { name: "a bin without lsc", shape: { manifest: manifest({ bin: { other: "tools/dist/lsc.js" } }) }, why: /: its package\.json names no lsc command\./ },
-  { name: "a bin that leads outside the package", shape: { manifest: manifest({ bin: { lsc: "../ts-morph/index.js" } }) }, why: /: its lsc command, \.\.\/ts-morph\/index\.js, isn't a file inside the package\./ },
-  { name: "an absolute bin", shape: { manifest: manifest({ bin: resolve("/", "lsc.js") }) }, why: /: its lsc command, .*lsc\.js, isn't there\./ },
-  { name: "an lsc command that isn't there", shape: { entry: "missing" }, why: /: its lsc command, tools\/dist\/lsc\.js, isn't there\./ },
-  { name: "an lsc command that is a folder", shape: { entry: "dir" }, why: /: its lsc command, tools\/dist\/lsc\.js, isn't a file inside the package\./ },
-  { name: "no ts-morph", shape: { morph: "missing" }, why: /: lsc's ts-morph can't be found from it\./ },
-  { name: "a ts-morph above the folder", shape: { morph: "above" }, why: /: lsc would load ts-morph from .*, outside the folder\./ },
-  { name: "no lockfile", shape: { lock: "missing" }, why: /: its package-lock\.json isn't there, so/ },
-  { name: "a lockfile that is a folder", shape: { lock: "dir" }, why: /: its package-lock\.json isn't a file of at most \d+ bytes it can read/ },
-  { name: "another lockfile", shape: { lock: "other" }, why: /: its package-lock\.json has SHA-256 [0-9a-f]{64}, not [0-9a-f]{64}, the lockfile PDD Kit pins/ },
+/** Each way a fact can go wrong, one at a time, the outcome it is (lscRefusal's answer), and the reason lscPackage gives for it. */
+const ablations: { name: string; reason: number; shape: Shape; why: RegExp }[] = [
+  { name: "no folder", reason: 1, shape: { folder: false }, why: /: the folder isn't there\./ },
+  { name: "no package", reason: 2, shape: { pkg: "missing" }, why: /: node_modules\/lemmascript isn't there\./ },
+  { name: "a package linked in from outside", reason: 3, shape: { pkg: "outside" }, why: /: node_modules\/lemmascript leads to .*, outside the folder\./ },
+  { name: "no package.json", reason: 4, shape: { manifest: undefined }, why: /: node_modules\/lemmascript has no package\.json it can read\./ },
+  { name: "a package.json that isn't JSON", reason: 4, shape: { manifest: "{" }, why: /: node_modules\/lemmascript has no package\.json it can read\./ },
+  { name: "another name", reason: 5, shape: { manifest: manifest({ name: "lemmascript-fork" }) }, why: /: node_modules\/lemmascript's package\.json names "lemmascript-fork", not lemmascript\./ },
+  { name: "a name that isn't text", reason: 5, shape: { manifest: manifest({ name: 5 }) }, why: /: node_modules\/lemmascript's package\.json names 5, not lemmascript\./ },
+  { name: "another version", reason: 6, shape: { manifest: manifest({ version: "0.6.5" }) }, why: /: node_modules\/lemmascript is version 0\.6\.5\./ },
+  { name: "a version that isn't text", reason: 6, shape: { manifest: manifest({ version: 0.619 }) }, why: /: node_modules\/lemmascript is version 0\.619\./ },
+  { name: "no bin", reason: 7, shape: { manifest: manifest({ bin: undefined }) }, why: /: its package\.json names no lsc command\./ },
+  { name: "a bin without lsc", reason: 7, shape: { manifest: manifest({ bin: { other: "tools/dist/lsc.js" } }) }, why: /: its package\.json names no lsc command\./ },
+  { name: "a bin that leads outside the package", reason: 9, shape: { manifest: manifest({ bin: { lsc: "../ts-morph/index.js" } }) }, why: /: its lsc command, \.\.\/ts-morph\/index\.js, isn't a file inside the package\./ },
+  { name: "an absolute bin", reason: 8, shape: { manifest: manifest({ bin: resolve("/", "lsc.js") }) }, why: /: its lsc command, .*lsc\.js, isn't there\./ },
+  { name: "an lsc command that isn't there", reason: 8, shape: { entry: "missing" }, why: /: its lsc command, tools\/dist\/lsc\.js, isn't there\./ },
+  { name: "an lsc command that is a folder", reason: 9, shape: { entry: "dir" }, why: /: its lsc command, tools\/dist\/lsc\.js, isn't a file inside the package\./ },
+  { name: "no ts-morph", reason: 10, shape: { morph: "missing" }, why: /: lsc's ts-morph can't be found from it\./ },
+  { name: "a ts-morph above the folder", reason: 11, shape: { morph: "above" }, why: /: lsc would load ts-morph from .*, outside the folder\./ },
+  { name: "no lockfile", reason: 12, shape: { lock: "missing" }, why: /: its package-lock\.json isn't there, so/ },
+  { name: "a lockfile that is a folder", reason: 13, shape: { lock: "dir" }, why: /: its package-lock\.json isn't a file of at most \d+ bytes it can read/ },
+  { name: "another lockfile", reason: 14, shape: { lock: "other" }, why: /: its package-lock\.json has SHA-256 [0-9a-f]{64}, not [0-9a-f]{64}, the lockfile PDD Kit pins/ },
 ];
 
 test("each fact that is wrong, alone, is refused by exactly the one reason it gives, in the words lscPackage gave before, and the pinned package is taken", () => {
@@ -165,8 +165,9 @@ test("each fact that is wrong, alone, is refused by exactly the one reason it gi
   try {
     const pinned = lay(root, "pinned", {});
     assert.deepEqual(lscPackage(lscPin.version, pinned), oldLscPackage(lscPin.version, pinned));
-    // On Windows, laying out folders is slow and links need a junction: one variant of each part of the package.
-    const each = process.platform === "win32" ? ablations.filter((_, at) => [0, 5, 11, 16, 19].includes(at)) : ablations;
+    assert.deepEqual([...new Set(ablations.map(ablation => ablation.reason))].sort((x, y) => x - y), Array.from({ length: 14 }, (_, at) => at + 1), "every outcome but taking the package");
+    // On Windows, where laying out folders is slow, one variant of each outcome.
+    const each = process.platform === "win32" ? ablations.filter((ablation, at) => ablations.findIndex(other => other.reason === ablation.reason) === at) : ablations;
     for (const [at, ablation] of each.entries()) {
       const root2 = join(root, `case-${at}`);
       mkdirSync(root2);
