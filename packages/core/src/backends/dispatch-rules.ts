@@ -58,7 +58,7 @@ export function toolStep(
   //@ ensures \result === "knowledge-help" <==> (hasBackend && backendId !== "env" && backendId !== "plan" && backendId !== "backend" && backendId !== "-h" && backendId !== "--help" && backendId in backendIds && hasName && name === "knowledge" && ("-h" in args || "--help" in args))
   //@ ensures \result === "tool-help" <==> (hasBackend && backendId !== "env" && backendId !== "plan" && backendId !== "backend" && backendId !== "-h" && backendId !== "--help" && backendId in backendIds && hasName && name !== "-h" && name !== "--help" && name !== "knowledge" && name in toolNames && ("-h" in args || "--help" in args))
   //@ ensures \result === "plan-help" <==> (hasBackend && backendId === "plan" && (!hasName || name === "-h" || name === "--help" || "-h" in args || "--help" in args))
-  // Note: plan's one command is check, and backend's call goes to the backend rule, which reads its own words.
+  // The tool command hands a plan check's words to the plan check and the backend command's to the backend rule, and refuses any other plan command
   //@ ensures \result === "plan-unknown" <==> (hasBackend && backendId === "plan" && hasName && name !== "-h" && name !== "--help" && name !== "check" && !("-h" in args) && !("--help" in args))
   //@ ensures \result === "plan-check" <==> (hasBackend && backendId === "plan" && hasName && name === "check" && !("-h" in args) && !("--help" in args))
   //@ ensures \result === "which" <==> (hasBackend && backendId === "backend" && !(hasName && (name === "-h" || name === "--help")) && !("-h" in args) && !("--help" in args))
