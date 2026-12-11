@@ -1,4 +1,4 @@
-import "./support/setup.ts";
+import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { chmod, cp, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
@@ -11,9 +11,10 @@ import { palDefinedIn } from "../src/backends/pulse-csharp/il.ts";
 import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp/markers.ts";
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { ToolInstallStop, toolsHome } from "../src/backends/install.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall, palcsPaths, palcsPin, palcsSdkPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
+import { runPalcs } from "../src/backends/pulse-csharp/palcs.ts";
+import { dotnetInstall, ocamlInstall, palcsInstall, palcsPin, palcsSdkPin, palcsSmoke } from "../src/backends/pulse-csharp/setup.ts";
 import { readSourceRanges } from "../src/readers/palcs-ranges.ts";
-import { boundMarkers, palcsBin } from "../src/backends/pulse-csharp/trust.ts";
+import { boundMarkers, palcsBin, releaseBuild } from "../src/backends/pulse-csharp/trust.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
@@ -182,7 +183,7 @@ test("the [Lemma] check reads attributes as C# does: a fake [Conditional(\"PAL\"
     const folder = join(fixtures, "pulse-csharp", "lemmas");
     const { readdir } = await import("node:fs/promises");
     const files = (await readdir(folder)).filter(name => name.endsWith(".cs")).sort();
-    assert.ok(files.length >= 110);
+    assert.ok(files.length >= 131);
     for (const name of files) {
         const run = await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } })
             .then(() => 0, (error: { code: number }) => error.code);
@@ -306,6 +307,27 @@ test("the [Lemma] check refuses an attribute after code on its line, and reads a
     await execFileAsync("awk", [lemmaConditionalAwk, join(folder, "ok_index_named_lemma.cs")], { env: { ...process.env, LC_ALL: "C" } });
 });
 
+test("the [Lemma] check refuses a using alias of a Lemma attribute, which it does not follow, naming the file and line, and lets other aliases of PalLang and using declarations through, whatever their right side holds", { skip: skipOnWindows }, async () => {
+    const folder = join(fixtures, "pulse-csharp", "lemmas");
+    const alias = "a using alias of a Lemma attribute, which this check does not follow; write [Lemma] without an alias";
+    const unread = "a using alias with a character outside ASCII, a form feed, a vertical tab or a Unicode escape, which this check does not read; write it plainly";
+    const cases: [string, number, string][] = [
+        ["bad_alias_type.cs", 1, alias], ["bad_alias_global.cs", 1, alias],
+        ["bad_alias_split.cs", 1, alias], ["bad_alias_escape.cs", 1, unread], ["bad_alias_no_break_space.cs", 1, unread], ["bad_alias_hidden_space.cs", 1, unread],
+        ["bad_alias_after_using.cs", 1, alias], ["bad_alias_after_using_static.cs", 1, alias], ["bad_alias_after_alias.cs", 1, alias],
+        ["bad_alias_after_using_statement_split.cs", 13, alias],
+        ["bad_alias_named_var.cs", 1, alias], ["bad_alias_named_var_split.cs", 1, alias],
+        ["bad_alias_unsafe.cs", 1, alias], ["bad_alias_global_unsafe.cs", 1, alias],
+    ];
+    for (const [name, line, message] of cases) {
+        const file = join(folder, name);
+        const out: string = await execFileAsync("awk", [lemmaConditionalAwk, file], { env: { ...process.env, LC_ALL: "C" } })
+            .then(() => "", (error: { code: number; stdout: string }) => { assert.equal(error.code, 1, name); return error.stdout; });
+        assert.deepEqual(out.split("\n").filter(Boolean), [`${file}:${line}: ${message}`], name);
+    }
+    for (const name of ["ok_using_palLang.cs", "ok_using_split.cs", "ok_alias_namespace.cs", "ok_alias_generic.cs", "ok_alias_other_attribute.cs", "ok_using_statement_split_non_ascii.cs", "ok_using_var_declaration_split.cs", "ok_alias_type_argument_named_lemma.cs", "ok_using_declaration_non_ascii.cs"]) await execFileAsync("awk", [lemmaConditionalAwk, join(folder, name)], { env: { ...process.env, LC_ALL: "C" } });
+});
+
 test("CI installs pal-csharp and, for each project that references Pal.Annotations, checks every [Lemma] is erased from a normal build and verifies the files MSBuild compiles for it, failing on a C# file naming PalLang that no such project compiles", () => {
     assert.deepEqual(csharp.ci.install.map(step => step.name.split(" ")[0]), ["Install", "Install", "Check"]);
     const script = csharp.ci.steps[0]!.run.argv[2]!;
@@ -380,7 +402,22 @@ test("pdd-kit tool pulse-csharp report prints palcs's diagnostics, F*'s messages
 
 const realPalcs = process.env.PDD_KIT_REAL_PALCS === "1" ? false : `set PDD_KIT_REAL_PALCS=1, with PDD_KIT_PALCS_HOME naming a pal-csharp checkout built at the pinned commit (make tools, dotnet build Pal.slnx, make lib) and a dotnet with .NET SDK ${palcsSdkPin.version} first on PATH, such as the one pdd-setup installs in ~/.pdd-kit/tools/${palcsSdkPin.tool}/${palcsSdkPin.version} (the tests' own tools folder is a fresh one), to run tests against real palcs and F*`;
 
+/**
+ * A real-tool test runs palcs and .NET as setup installed them, from the person's tools folder (personalHomes), where
+ * setup puts the pinned SDK when the machine's .NET lacks it, never from the empty folder support/setup.ts gives each
+ * test file. On a machine with no system .NET, such as macOS's runners, palcs finds no .NET without it.
+ */
+function useInstalledTools(t: TestContext) {
+    const saved = process.env.PDD_KIT_TOOLS_HOME;
+    process.env.PDD_KIT_TOOLS_HOME = personalHomes.tools;
+    t.after(() => {
+        if (saved === undefined) delete process.env.PDD_KIT_TOOLS_HOME;
+        else process.env.PDD_KIT_TOOLS_HOME = saved;
+    });
+}
+
 test("real palcs and F*: setup's readiness check passes, the check command verifies C# and fails a wrong contract, palcs refuses LINQ it has no image for, and the tools print what a cheat leaves", { skip: realPalcs, timeout: 1_800_000 }, async t => {
+    useInstalledTools(t);
     const project = temporary("pdd-kit-real-palcs-");
     t.after(() => rm(project, { recursive: true, force: true }));
     const home = process.env.PDD_KIT_PALCS_HOME!;
@@ -425,7 +462,8 @@ test("real palcs and F*: setup's readiness check passes, the check command verif
 
 // An initializer is code-free only when it calls the framework's own Array.Empty<T>(), as the compiler knows it: a
 // System.Array the project declares itself shares the name, not the member.
-test("real palcs: an initializer that calls an Empty of a System.Array the project declares is code the account asks about, and the framework's Array.Empty<T>() isn't", { skip: realPalcs, timeout: 600_000 }, async () => {
+test("real palcs: an initializer that calls an Empty of a System.Array the project declares is code the account asks about, and the framework's Array.Empty<T>() isn't", { skip: realPalcs, timeout: 600_000 }, async t => {
+    useInstalledTools(t);
     const home = process.env.PDD_KIT_PALCS_HOME!;
     const dir = temporary("pdd-kit-palcs-empty-");
     await writeFile(join(dir, "Fake.cs"), ["namespace System { public class Array { public static int Count; public static T[] Empty<T>() { Count++; return new T[0]; } } }", "public class Uses { private int[] _none = System.Array.Empty<int>(); }", ""].join("\n"));
@@ -472,7 +510,8 @@ test("the program that reads palcs's compilation is built for each read in a fol
     assert.equal((await readFile(log, "utf8")).split("\n").filter(line => line === "build").length, 2, "each read built its own program");
 });
 
-test("real palcs: in each of pal-csharp's own test programs palcs translates, the trust account asks to verify exactly the members, getters and setters apart, that palcs emits a function for, at the C# start palcs records, and finds no code it can't classify; pal-csharp skips one annotated struct method without a word, which the account refuses", { skip: realPalcs, timeout: 3_600_000 }, async () => {
+test("real palcs: in each of pal-csharp's own test programs palcs translates, the trust account asks to verify exactly the members, getters and setters apart, that palcs emits a function for, at the C# start palcs records, and finds no code it can't classify; pal-csharp skips one annotated struct method without a word, which the account refuses", { skip: realPalcs, timeout: 3_600_000 }, async t => {
+    useInstalledTools(t);
     const home = process.env.PDD_KIT_PALCS_HOME!;
     const differences: string[] = [];
     for (const name of (await readdir(join(home, "test"))).sort()) {
@@ -480,8 +519,15 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
         const files = (await readdir(dir).catch(() => [] as string[])).filter(file => file.endsWith(".cs")).map(file => join(dir, file));
         if (!files.length) continue;
         const out = temporary("pdd-kit-palcs-corpus-");
-        // A program palcs refuses is one no trust account sees justified, so only the ones it translates are compared.
-        if (await execFileAsync(palcsPaths(home).palcs, ["-o", out, ...files], { cwd: dir }).then(() => false, () => true)) continue;
+        // A program palcs refuses is one no trust account sees justified, so only the ones it translates are compared. A
+        // refusal names a C# or palcs error; palcs failing without one didn't read the program, and the test says so,
+        // rather than comparing nothing.
+        // palcs runs as the backend runs it, through the tools folder's dotnet when that has the pinned SDK.
+        const ran = await runPalcs(home, files, out, dir, AbortSignal.timeout(900_000));
+        if (ran.exitCode !== 0) {
+            assert.match(ran.output, /: error (?:CS|PALCS)\d+:/, `${name}: palcs failed without refusing the program (${ran.command}):\n${ran.output}${ran.startError ?? ""}`);
+            continue;
+        }
         const markers = await boundMarkers(home, files, dir);
         assert.ok(typeof markers !== "string", `${name}: ${markers}`);
         assert.deepEqual(markers.filter(marker => marker.kind === "unclassified"), [], name);
@@ -583,6 +629,7 @@ test("real palcs: in each of pal-csharp's own test programs palcs translates, th
 
 /** A project that compiles every C# file beside it against pal-csharp's annotations, its Release build checking overflow when `checked`. */
 test("real palcs: the trust check's own program builds and reads palcs's compilation from a pal-csharp checkout inside a repository whose .NET settings would break it: an SDK pin, a LangVersion, a build target, a response file and analyzer severities", { skip: realPalcs, timeout: 600_000 }, async t => {
+    useInstalledTools(t);
     const repository = temporary("pdd-kit-real-palcs-nested-");
     t.after(() => rm(repository, { recursive: true, force: true }));
     const home = join(repository, ".pdd-kit", "vendor", "pal-csharp");
@@ -650,6 +697,7 @@ const csProbes: { name: string; files: Record<string, string>; expect: RegExp[];
 ];
 
 test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp's trusted attributes as the compiler binds them in palcs's own compilation and InlinePulse in palcs's IR, and fails each of the review's probes for its own reason", { skip: realPalcs, timeout: 1_800_000 }, async t => {
+    useInstalledTools(t);
     const root = temporary("pdd-kit-real-palcs-gate-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const env = { ...process.env, PATH: `${pddKitShim()}:${process.env.PATH ?? ""}` };
@@ -665,6 +713,71 @@ test("real palcs and F*: prove ends with the trust gate, which finds pal-csharp'
         const account = result.out.split("\n").filter(line => !line.startsWith("{")).join("\n");
         assert.equal(result.code, probe.passes ? 0 : 1, `${probe.name}:\n${account}`);
         for (const expected of probe.expect) assert.match(account, expected, probe.name);
+    }
+});
+
+// Each way of writing a [Lemma] without [Conditional("PAL")] that the source check before palcs refuses, and one it can't
+// see at all (an alias the project file declares): the trust gate's own reading, the compiler's binding in the Release
+// build, finds each.
+const keptLemmas: { name: string; source: string; csproj?: string; prefix?: string }[] = [
+    { name: "a no-break space before the member", source: "    [Lemma]\u00a0public static void B(int x) {}" },
+    { name: "an em space before the member", source: "    [Lemma]\u2003public static void B(int x) {}" },
+    { name: "a form feed before the member", source: "    [Lemma]\fpublic static void B(int x) {}" },
+    { name: "an attribute after code on its line", source: "    static int F() => 1; [Lemma] public static void B(int x) {}" },
+    { name: "a target", source: "    [method: Lemma] public static void B(int x) {}" },
+    { name: "a qualified name", source: "    [global::PalLang.Lemma] public static void B(int x) {}" },
+    { name: "a Unicode escape in the name", source: "    [Lem\\u006da] public static void B(int x) {}" },
+    { name: "a member with no modifier", source: "    [Lemma] static void B(int x) {}" },
+    { name: "a line break C# reads and awk doesn't", source: "    // a lemma\u2028[Lemma] public static void B(int x) {}" },
+    { name: "a using alias", source: "    [L] public static void B(int x) {}", csproj: "" },
+    { name: "a second [Conditional] on a symbol the build defines", source: "    [Lemma, Conditional(\"PAL\"), Conditional(\"TRACE\")] public static void B(int x) {}" },
+    { name: "an #undef in its file of a symbol the build defines", prefix: "#undef TRACE\n", source: "    [Lemma, Conditional(\"TRACE\")] public static void B(int x) {}" },
+    { name: "an alias the project file declares", source: "    [L] public static void B(int x) {}", csproj: "    <Using Include=\"PalLang.LemmaAttribute\" Alias=\"L\" />" },
+    { name: "a [Conditional] of the right name whose constructor the compiler doesn't take for the conditional", source: "    [Lemma, Conditional(\"PAL\", 1)] public static void B(int x) {}\n}\n\nnamespace System.Diagnostics\n{\n    public sealed class ConditionalAttribute : System.Attribute { public ConditionalAttribute(string symbol, int n) {} }" },
+];
+
+test("real palcs: the trust gate finds a [Lemma] the Release build keeps, however its attribute is written, and none that carries [Conditional(\"PAL\")]", { skip: realPalcs, timeout: 1_800_000 }, async t => {
+    const root = temporary("pdd-kit-real-palcs-kept-lemma-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const kept = "it is a [Lemma] that the Release build of Unit.csproj keeps: it has no [Conditional], or one names a symbol that build defines, so calls to it run there";
+    const cases: { name: string; source: string; csproj?: string; prefix?: string }[] = [...keptLemmas, { name: "a lemma with its conditional", source: "    [Lemma, Conditional(\"PAL\")] public static void B(int x) {}" }];
+    for (const [index, kase] of cases.entries()) {
+        const project = join(root, String(index));
+        await mkdir(project, { recursive: true });
+        const usings = kase.csproj === "" ? "using L = PalLang.LemmaAttribute;\n" : "";
+        const source = `${kase.prefix ?? ""}${usings}using System.Diagnostics;\nusing PalLang;\n\npublic static class A\n{\n${kase.source}\n}\n`;
+        await writeFile(join(project, "A.cs"), source);
+        const csproj = probeProject(home, false).replace("  </ItemGroup>", `${kase.csproj ? `${kase.csproj}\n` : ""}  </ItemGroup>`);
+        await writeFile(join(project, "Unit.csproj"), csproj);
+        const build = await releaseBuild([join(project, "A.cs")], project, "Unit.csproj");
+        assert.ok(typeof build !== "string", String(build));
+        const markers = await boundMarkers(home, [join(project, "A.cs")], project, build);
+        assert.ok(Array.isArray(markers), String(markers));
+        const found = markers.filter(marker => marker.kind === "drift" && marker.message === kept).map(marker => marker.name);
+        assert.deepEqual(found, index < keptLemmas.length ? ["A.B(int)"] : [], `${kase.name}:\n${markers.map(marker => JSON.stringify(marker)).join("\n")}`);
+    }
+});
+
+test("real palcs: the trust gate fails on a [Lemma] on a local function or a lambda, which it reads only on a member", { skip: realPalcs, timeout: 1_800_000 }, async t => {
+    const root = temporary("pdd-kit-real-palcs-local-lemma-");
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const refused = "it is a [Lemma] on a local function or a lambda, which the gate reads only on a member; make it a member with [Conditional(\"PAL\")]";
+    const bodies = [
+        "    public static void M()\n    {\n        [Lemma, Conditional(\"PAL\")] static void B(int x) {}\n        B(1);\n    }",
+        "    public static System.Action<int> F = [Lemma] (int x) => {};",
+    ];
+    for (const [index, body] of bodies.entries()) {
+        const project = join(root, String(index));
+        await mkdir(project, { recursive: true });
+        await writeFile(join(project, "A.cs"), `using System.Diagnostics;\nusing PalLang;\n\npublic static class A\n{\n${body}\n}\n`);
+        await writeFile(join(project, "Unit.csproj"), probeProject(home, false));
+        const build = await releaseBuild([join(project, "A.cs")], project, "Unit.csproj");
+        assert.ok(typeof build !== "string", String(build));
+        const markers = await boundMarkers(home, [join(project, "A.cs")], project, build);
+        assert.ok(Array.isArray(markers), String(markers));
+        assert.equal(markers.filter(marker => marker.kind === "drift" && marker.message === refused).length, 1, `${body}:\n${markers.map(marker => JSON.stringify(marker)).join("\n")}`);
     }
 });
 
