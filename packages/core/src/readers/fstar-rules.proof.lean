@@ -154,11 +154,15 @@ theorem errorCount_neg (line c : String) (h : JSString.slice line 0 1 = c) (h1 :
   · rename_i e; subst e; exact absurd (by rw [← h]; decide) h1
   · split
     · rename_i _ e; subst e; exact absurd (by rw [← h]; decide) h2
-    · split
+    · dsimp only
+      split
       · rename_i _ _ hm
+        obtain ⟨hi, hm⟩ := hm
         unfold Pure.isManyErrorsLine at hm
-        simp only [decide_eq_true_eq] at hm
-        obtain ⟨hi, -, hc⟩ := hm
+        dsimp only at hm
+        rw [if_neg (by omega)] at hm
+        simp only [Bool.and_eq_true, decide_eq_true_eq] at hm
+        obtain ⟨-, hc⟩ := hm
         have hf : JSString.slice (JSString.slice line 0 (JSString.indexOf line " ")) 0 1 = c := by
           rw [slice_front line 1 _ (by omega) (by omega), h]
         unfold Pure.isManyCount at hc
@@ -186,7 +190,7 @@ theorem verified_no_count (line pre : String) (hp : 1 ≤ pre.length) (hv : JSSt
 
 /-- A line `issueLine`'s four clauses hold of is the line `Pure.issueLine` gives. -/
 theorem issueLine_of_clauses (issue : IssueFacts) (r : String)
-    (h1 : issue.level = "Error" → r = ("ERROR " ++ toString (if issue.numbered = true then issue.number else 0 - 1) ++ " " ++ if issue.fileKnown = true then issue.file else "?") ++ ":" ++ toString issue.line ++ ": " ++ issue.text)
+    (h1 : issue.level = "Error" → r = ("ERROR " ++ toString (if issue.numbered = true then issue.number else -1) ++ " " ++ if issue.fileKnown = true then issue.file else "?") ++ ":" ++ toString issue.line ++ ": " ++ issue.text)
     (h2 : ¬issue.level = "Error" → issue.numbered = true → issue.number = 335 → r = ("ASSUMPTION reported (335) " ++ if issue.fileKnown = true then issue.file else "?") ++ ":" ++ toString issue.line ++ ": " ++ issue.text)
     (h3 : ¬issue.level = "Error" → issue.numbered = true → issue.number = 296 → r = ("ADMITTED GOAL reported (296) " ++ if issue.fileKnown = true then issue.file else "?") ++ ":" ++ toString issue.line ++ ": " ++ issue.text)
     (h4 : ¬issue.level = "Error" → ¬(issue.numbered = true ∧ (issue.number = 335 ∨ issue.number = 296)) → r = "") :

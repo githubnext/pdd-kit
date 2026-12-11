@@ -172,7 +172,9 @@ export function valueFrom(digits: string, i: number, value: number): number {
 
 /** Whether `line` is F*'s line for 2 errors or more: the count, then " errors were reported (see above)". */
 export function isManyErrorsLine(line: string): boolean {
-  return line.indexOf(" ") > 0 && line.slice(line.indexOf(" "), line.length) === " errors were reported (see above)" && isManyCount(line.slice(0, line.indexOf(" ")));
+  const space = line.indexOf(" ");
+  if (space <= 0) return false;
+  return line.slice(space, line.length) === " errors were reported (see above)" && isManyCount(line.slice(0, space));
 }
 
 /**
@@ -185,7 +187,8 @@ export function errorCount(line: string): number {
   //@ ensures \result === errorCount(line)
   if (line === "1 error was reported (see above)") return 1;
   if (line === "All verification conditions discharged successfully") return 0;
-  if (isManyErrorsLine(line)) return valueFrom(line.slice(0, line.indexOf(" ")), 0, 0);
+  const space = line.indexOf(" ");
+  if (space > 0 && isManyErrorsLine(line)) return valueFrom(line.slice(0, space), 0, 0);
   return 0 - 1;
 }
 
@@ -249,12 +252,12 @@ export function verifiedLine(verified: VerifiedFacts): string {
 /** The report's line for `issue`: an error, a reported assumption (335) or an admitted goal (296), or "" for any other. */
 export function issueLine(issue: IssueFacts): string {
   // The F* report writes a line for an issue exactly when it is an error, a reported assumption (335) or an admitted goal (296), with its number (-1 for none), file (? for none), line and text.
-  //@ ensures issue.level === "Error" ==> \result === "ERROR " + (issue.numbered ? issue.number : 0 - 1) + " " + (issue.fileKnown ? issue.file : "?") + ":" + issue.line + ": " + issue.text
+  //@ ensures issue.level === "Error" ==> \result === "ERROR " + (issue.numbered ? issue.number : -1) + " " + (issue.fileKnown ? issue.file : "?") + ":" + issue.line + ": " + issue.text
   //@ ensures issue.level !== "Error" && issue.numbered && issue.number === 335 ==> \result === "ASSUMPTION reported (335) " + (issue.fileKnown ? issue.file : "?") + ":" + issue.line + ": " + issue.text
   //@ ensures issue.level !== "Error" && issue.numbered && issue.number === 296 ==> \result === "ADMITTED GOAL reported (296) " + (issue.fileKnown ? issue.file : "?") + ":" + issue.line + ": " + issue.text
   //@ ensures issue.level !== "Error" && !(issue.numbered && (issue.number === 335 || issue.number === 296)) ==> \result === ""
   const place = `${issue.fileKnown ? issue.file : "?"}:${issue.line}`;
-  const number = issue.numbered ? issue.number : 0 - 1;
+  const number = issue.numbered ? issue.number : -1;
   if (issue.level === "Error") return `ERROR ${number} ${place}: ${issue.text}`;
   if (issue.numbered && issue.number === 335) return `ASSUMPTION reported (335) ${place}: ${issue.text}`;
   if (issue.numbered && issue.number === 296) return `ADMITTED GOAL reported (296) ${place}: ${issue.text}`;

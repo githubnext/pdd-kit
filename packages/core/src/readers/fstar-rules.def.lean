@@ -159,7 +159,7 @@ method verifiedLine (verified : VerifiedFacts) returns (res : String)
     return Pure.verifiedLine verified
 
 method issueLine (issue : IssueFacts) returns (res : String)
-  ensures ensures_1: (issue.level = "Error" → res = "ERROR " ++ toString (if issue.numbered then issue.number else 0 - 1) ++ " " ++ (if issue.fileKnown then issue.file else "?") ++ ":" ++ toString issue.line ++ ": " ++ issue.text : Prop)
+  ensures ensures_1: (issue.level = "Error" → res = "ERROR " ++ toString (if issue.numbered then issue.number else -1) ++ " " ++ (if issue.fileKnown then issue.file else "?") ++ ":" ++ toString issue.line ++ ": " ++ issue.text : Prop)
   ensures ensures_2: (issue.level ≠ "Error" → issue.numbered → issue.number = 335 → res = "ASSUMPTION reported (335) " ++ (if issue.fileKnown then issue.file else "?") ++ ":" ++ toString issue.line ++ ": " ++ issue.text : Prop)
   ensures ensures_3: (issue.level ≠ "Error" → issue.numbered → issue.number = 296 → res = "ADMITTED GOAL reported (296) " ++ (if issue.fileKnown then issue.file else "?") ++ ":" ++ toString issue.line ++ ": " ++ issue.text : Prop)
   ensures ensures_4: (issue.level ≠ "Error" → ¬(issue.numbered ∧ (issue.number = 335 ∨ issue.number = 296)) → res = "" : Prop)

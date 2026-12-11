@@ -99,7 +99,11 @@ def valueFrom (digits : String) (i : Nat) (value : Int) : Int :=
 termination_by digits.length - i
 
 def isManyErrorsLine (line : String) : Bool :=
-  JSString.indexOf line " " > 0 ∧ JSString.slice line (JSString.indexOf line " ") line.length = " errors were reported (see above)" ∧ isManyCount (JSString.slice line 0 (JSString.indexOf line " "))
+  let space := JSString.indexOf line " "
+  if space ≤ 0 then
+    false
+  else
+    JSString.slice line space line.length = " errors were reported (see above)" ∧ isManyCount (JSString.slice line 0 space)
 
 def errorCount (line : String) : Int :=
   if line = "1 error was reported (see above)" then
@@ -108,8 +112,9 @@ def errorCount (line : String) : Int :=
     if line = "All verification conditions discharged successfully" then
       0
     else
-      if isManyErrorsLine line then
-        valueFrom (JSString.slice line 0 (JSString.indexOf line " ")) 0 0
+      let space := JSString.indexOf line " "
+      if space > 0 ∧ isManyErrorsLine line then
+        valueFrom (JSString.slice line 0 space) 0 0
       else
         0 - 1
 
@@ -118,7 +123,7 @@ def verifiedLine (verified : VerifiedFacts) : String :=
 
 def issueLine (issue : IssueFacts) : String :=
   let place := "" ++ (if issue.fileKnown then issue.file else "?") ++ ":" ++ toString issue.line
-  let number := if issue.numbered then issue.number else 0 - 1
+  let number := if issue.numbered then issue.number else -1
   if issue.level = "Error" then
     "ERROR " ++ toString number ++ " " ++ place ++ ": " ++ issue.text
   else
