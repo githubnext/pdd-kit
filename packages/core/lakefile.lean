@@ -97,6 +97,11 @@ lean_lib ExpandRules where
   srcDir := "src/backends/verus"
   roots := #[`«expand-rules.types», `«expand-rules.def», `«expand-rules.spec», `«expand-rules.proof», `«expand-rules.test.types», `«expand-rules.test.def»]
 
+-- src/fstar-lib-rules.ts and its tests
+lean_lib FstarLibRules where
+  srcDir := "src"
+  roots := #[`«fstar-lib-rules.types», `«fstar-lib-rules.def», `«fstar-lib-rules.spec», `«fstar-lib-rules.proof», `«fstar-lib-rules.test.types», `«fstar-lib-rules.test.spec», `«fstar-lib-rules.test.def», `«fstar-lib-rules.test.proof»]
+
 -- src/backends/trust-kit/gate-file-rules.ts and its tests
 lean_lib GateFileRules where
   srcDir := "src/backends/trust-kit"
