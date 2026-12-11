@@ -76,9 +76,14 @@ test("mutate --shard k/n runs part k of n of a run's mutants, and the gate reads
         assert.equal(report.partial, false);
     }
     assert.equal(whole.report.shard, undefined);
-    const verdict = async (reports: string[]) => (await gate("verus", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", ...reports.flatMap(report => ["--report", report]), "--root", root])).printed.split("\n")[1];
-    assert.equal(await verdict(parts.map(part => part.out)), await verdict([whole.out]), "the gate counts the parts as the whole run");
     const judged = async (reports: string[]) => await gate("verus", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", ...reports.flatMap(report => ["--report", report]), "--root", root]);
+    const wholeVerdict = await judged([whole.out]);
+    assert.match(wholeVerdict.printed, /^SPEC QUALITY FAIL: .*\n  Increment: code mutants: 3 of 6 killed, 3 survived/, wholeVerdict.printed);
+    assert.deepEqual(await judged(parts.map(part => part.out)), wholeVerdict, "the gate gives the parts the whole run's verdict, every line of it");
+    const many = [];
+    for (let index = 1; index <= 8; index++) many.push(await run(`part-${index}-of-8`, "--shard", `${index}/8`));
+    assert.deepEqual(many.map(part => part.report.planned), [1, 1, 1, 1, 1, 1, 0, 0], "a run split more ways than it has mutants leaves the last parts empty");
+    assert.deepEqual(await judged(many.map(part => part.out)), wholeVerdict, "and the gate still reads the parts as the whole run");
     const dropped = await judged([parts[0]!.out, parts[1]!.out]);
     assert.equal(dropped.code, 1, dropped.printed);
     assert.match(dropped.printed, /split 3 ways \(mutate --shard k\/3\), but part 3 is missing: give every part, from 1 to 3, once/, "a dropped part could hold the only survivors");
@@ -99,7 +104,37 @@ test("mutate --shard k/n runs part k of n of a run's mutants, and the gate reads
     for (const bad of ["0/3", "4/3", "3", "a/b", "1/0"]) {
         await assert.rejects(mutate.run(["--kind", "code", "--check", "true", "--work", join(scratch, "bad"), "--out", join(scratch, "bad.json"), "--root", root, "--shard", bad, "inc.js"], signal), (error: unknown) => error instanceof UsageError && /--shard is k\/n/.test(error.message), bad);
     }
-    await assert.rejects(mutate.run(["--kind", "code", "--check", "true", "--work", join(scratch, "bad"), "--out", join(scratch, "bad.json"), "--root", root, "--shard", "1/2", "--sample", "2", "inc.js"], signal), /--shard runs a full part of a run/);
+    for (const cut of [["--sample", "2"], ["--budget", "60"]]) {
+        await assert.rejects(mutate.run(["--kind", "code", "--check", "true", "--work", join(scratch, "bad"), "--out", join(scratch, "bad.json"), "--root", root, "--shard", "1/2", ...cut, "inc.js"], signal), /--shard runs a full part of a run/, cut[0]);
+    }
+    const huge = JSON.parse(await readFile(parts[0]!.out, "utf8")) as MutationReport;
+    huge.shard = { index: 1, of: Number.MAX_SAFE_INTEGER };
+    await writeFile(join(scratch, "part-1-of-huge.json"), `${JSON.stringify(huge)}\n`);
+    const claimed = await judged([join(scratch, "part-1-of-huge.json")]);
+    assert.equal(claimed.code, 1, claimed.printed);
+    assert.match(claimed.printed, /parts 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 9007199254740980 more are missing/, "a part count a report claims costs no more than the parts it names");
+    const beyond = JSON.parse(await readFile(parts[0]!.out, "utf8")) as MutationReport;
+    beyond.shard = { index: 4, of: 3 };
+    await writeFile(join(scratch, "part-4-of-3.json"), `${JSON.stringify(beyond)}\n`);
+    const outside = await judged([parts[0]!.out, parts[1]!.out, parts[2]!.out, join(scratch, "part-4-of-3.json")]);
+    assert.equal(outside.code, 1, outside.printed);
+    assert.match(outside.printed, /part 4 isn't between 1 and 3/);
+});
+
+test("the gate passes a split run whose check kills every mutant, as it passes the same run whole", posix, async () => {
+    const { root, scratch } = await project();
+    await writeFile(join(root, "check.mjs"), "import { increment } from './inc.js';\nfor (const [x, y] of [[-2, 0], [-1, 0], [0, 1], [1, 2], [2, 3]]) if (increment(x) !== y) process.exit(1);\n");
+    const run = async (name: string, ...more: string[]) => {
+        const out = join(scratch, `${name}.json`);
+        await mutate.run(["--kind", "code", "--check", `${node} check.mjs`, "--work", join(scratch, name), "--out", out, "--root", root, "--seed", "s1", ...more, "inc.js"], signal);
+        return out;
+    };
+    const judged = async (reports: string[]) => await gate("verus", ["--phase", "prove", "--unit", "Increment", "--spec", "inc.js", ...reports.flatMap(report => ["--report", report]), "--root", root]);
+    const whole = await judged([await run("whole")]);
+    assert.equal(whole.code, 0, whole.printed);
+    assert.match(whole.printed, /^SPEC QUALITY PASS: Increment/);
+    const split = await judged([await run("part-1", "--shard", "1/2"), await run("part-2", "--shard", "2/2")]);
+    assert.deepEqual(split, whole);
 });
 
 test("a mutant whose check exits 125, as one does when its tool can't read the mutated files, is unviable: neither killed nor survived, and in no score", posix, async () => {
