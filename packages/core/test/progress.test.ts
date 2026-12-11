@@ -8,7 +8,7 @@ import { test, type TestContext } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { applyClaim, emptyRecord, progressFile, readProgress, type ProgressRecord } from "../src/progress/progress-record.ts";
+import { progressFile, readProgress, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { issueReceipt, worktreeState } from "../src/progress/receipts.ts";
 import { readIndexEntries } from "../src/readers/git-index.ts";
 import { progressDisplay, progressPanel } from "../src/progress/view.ts";

@@ -122,7 +122,7 @@ describe("PDD Kit for Pi", () => {
     await ready;
     assert.equal(options.overlay, true);
     const lines: string[] = panel.render(80);
-    const plain = lines.map(line => line.replace(/<\/?[a-z]+>/g, ""));
+    const plain = lines.map(line => line.replace(/<\/?(?:b|success|accent|muted|error)>/g, ""));
     assert.match(plain[0]!, /^╭─ PDD Kit · refunds · 19% ─+╮$/);
     assert.match(plain[1]!, /^│ Now:  Writing the contracts +│$/);
     assert.match(plain[2]!, /^│ Next: Check them +│$/);

@@ -18,7 +18,7 @@ const planAt = (slug: string, step: NonNullable<ProgressRecord["plans"][number][
 const reviewing = () => applyClaim(applyClaim(emptyRecord(), { target: { kind: "setup", backend: "verus" }, step: "setup.ready" }, at), { target: { kind: "plan", slug: "refunds" }, step: "plan.review", try: 2 }, at);
 const blocked = () => applyClaim(planAt("refunds", "prove.attack"), { target: { kind: "plan", slug: "refunds" }, step: "blocked", note: "the spec needs a decision" }, at);
 const tags = (tone: Tone, text: string) => `<${tone}>${text}</${tone}>`;
-const untagged = (text: string) => text.replace(/<\/?[a-z-]+>/g, "");
+const untagged = (text: string) => text.replace(/<\/?(?:done|now|to-do|stopped|strong|muted)>/g, "");
 const plainHost = { measure: (text: string) => [...text].length, fit: (text: string, width: number) => [...text].slice(0, width).join("") };
 
 test("the checklist opens on what is happening now and next, then names each step's status in words beside its mark", () => {
