@@ -246,6 +246,18 @@ test("proved needs passing runs that checked each file the plan's formal specs l
   assert.equal(proved.code, 0, proved.err);
 });
 
+test("a TLC run's receipt doesn't record TLC's verdict, so it shows no plan proved", native, async t => {
+  const root = await project(t, true);
+  await mkdir(join(root, "models", "tla", "Handshake"), { recursive: true });
+  await writeFile(join(root, "models", "tla", "Handshake", "HandshakeSpec.tla"), "---- MODULE HandshakeSpec ----\n====\n");
+  await planLinking(root, "refunds", ["models/tla/Handshake/HandshakeSpec.tla"]);
+  await seed(root, planAt("refunds", "prove.repair", { backends: ["tla"] }));
+  assert.ok(await issueReceipt(root, "tla", "tlc", 0, [{ path: "models/tla/Handshake", folder: true }]));
+  const refused = await progress(root, "record", "refunds", "proved");
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.err, /TLC runs aren't recorded with their result yet/);
+});
+
 test("proved needs a plan whose formal specs link the files it proves", native, async t => {
   const root = await project(t, true);
   await seed(root, planAt("refunds", "prove.repair"));

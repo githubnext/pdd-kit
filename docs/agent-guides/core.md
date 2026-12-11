@@ -71,7 +71,7 @@ From a checkout, run the command as `node bin/pdd-kit.mjs`. `pdd-kit help` lists
   | --- | --- |
   | `plan.ready` | The plan passes `plan check`, and `decisions.md` starts with `Status: ready to prove` |
   | `approved` | The plan is at `plan.ready` |
-  | `proved` | Each of the plan's backends passed `trust` (`tlc` for `tla`) on the project's files as they are now, and the passing runs were given every file the plan's formal specs link: the file itself, a folder holding it (Verus's crate, the folder of TLC's spec), or a file named like it up to a dot beside it, as `src/a.ts` covers `src/a.spec.lean`. A refusal names the rest: "proved needs a passing run of pdd-kit tool verus trust covering: src/lib.rs" |
+  | `proved` | Each of the plan's backends passed `trust` (`tlc` for `tla`) on the project's files as they are now, and the passing runs were given every file the plan's formal specs link: the file itself, a folder holding it (Verus's crate, the folder of TLC's spec), or a file named like it up to a dot beside it, as `src/a.ts` covers `src/a.spec.lean`. A refusal names the rest: "proved needs a passing run of pdd-kit tool verus trust covering: src/lib.rs". A plan checked with TLA+ can't be recorded `proved` yet: TLC runs aren't recorded with their result |
   | `ship.done` | Each gate backend's trust gate is `current` |
   | `setup.ready` | `pdd-kit tool BACKEND ready` passed |
 

@@ -193,7 +193,7 @@ WaitingOn = "agent" | "reviewers" | "attackers" | "you" | "tools"   -- derived f
 | `Plan.ready` | `checkPlan(plan.md)` passes, and `decisions.md`'s first line is `Status: ready to prove` | parse only |
 | `Approved` | the plan's current step is `Plan.ready` | none (a person's word can't be checked by code; the record says "you approved", with the time) |
 | `Prove.attack` try N | N = previous + 1, N ≤ 10, and the step is past `Approved` | none |
-| `Proved { proved }` | passing `trust` receipts (`tlc` for TLA+) of the plan's backends, on the files as they are now, that together were given every file the plan's formal specs link: the file itself, a folder holding it, or a file named like it up to a dot beside it. A refusal names the rest: "proved needs a passing run of pdd-kit tool verus trust covering: src/lib.rs" | fingerprint the files; list the repository's files |
+| `Proved { proved }` | passing `trust` receipts (`tlc` for TLA+) of the plan's backends, on the files as they are now, that together were given every file the plan's formal specs link: the file itself, a folder holding it, or a file named like it up to a dot beside it. A refusal names the rest: "proved needs a passing run of pdd-kit tool verus trust covering: src/lib.rs". A plan checked with TLA+ can't be recorded `proved` yet: `runTool` records a TLC run with exit 0 whatever TLC found, so its receipt doesn't count until it records TLC's verdict | fingerprint the files; list the repository's files |
 | `Proved { blocked \| failed }` | `--note` names why | none |
 | `Ship.done` | `trustGateState` is `current` for each backend the plan used | read one file |
 
