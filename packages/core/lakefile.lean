@@ -240,6 +240,11 @@ lean_lib ScoreRules where
   srcDir := "src/workflows/lib"
   roots := #[`«score-rules.types», `«score-rules.def», `«score-rules.proof», `«score-rules.test.types», `«score-rules.test.def», `«score-rules.test.proof»]
 
+-- src/shell-line-rules.ts and its tests
+lean_lib ShellLineRules where
+  srcDir := "src"
+  roots := #[`«shell-line-rules.types», `«shell-line-rules.def», `«shell-line-rules.spec», `«shell-line-rules.proof», `«shell-line-rules.test.def»]
+
 -- src/shell-words.ts and its tests
 lean_lib ShellWords where
   srcDir := "src"
