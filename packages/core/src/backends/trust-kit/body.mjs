@@ -719,15 +719,34 @@ function spotBackslashParentOnPosix() {
 return { fromRelative, spotFolderItself, spotPosixPath, spotWindowsSeparator, spotDotDotNameInside, spotParentOutside, spotParentItselfOutside, spotAbsoluteOutside, spotBackslashParentOnPosix };
 })();
 
+// workflows/lib/printed-path.ts
+const module_workflows_lib_printed_path = (() => {
+/**
+ * How an account prints a path a project chose. It imports nothing, since the committed trust gates carry it.
+ */
+/**
+ * A path as an account prints it: as it is, unless it holds a control character a terminal acts on (C0, DEL or C1) or
+ * starts with `"`. Then it is quoted as JSON writes a string, with DEL and each C1 control written as `\u00XX` too, so a
+ * name can't drive the terminal, and no two paths print alike.
+ */
+function printedPath(path) {
+    if (!/^"|[\u0000-\u001f\u007f-\u009f]/.test(path))
+        return path;
+    return JSON.stringify(path).replace(/[\u007f-\u009f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+}
+return { printedPath };
+})();
+
 // workflows/lib/repository-paths.ts
 const module_workflows_lib_repository_paths = (() => {
 /**
  * Paths as a repository names them, for comparing and showing them alike on every system: the real path of a file,
  * and its path from the repository's real top with `/` between names. The trust accounts and the spec-quality gate
  * read paths through these, so a link, a name in another case, or a Windows 8.3 short name is one file to them. It
- * imports only Node's own modules and the pure path rules, since the committed trust gate carries it.
+ * imports only Node's own modules, the pure path rules and printed-path.ts, since the committed trust gate carries it.
  */
 const { fromRelative } = module_path_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /**
  * Where `path` really is, named as its file system names it: every link followed, and each name as its folder holds it.
  * On a file system that compares names without case (macOS's APFS as it comes, Windows) or that knows Windows' 8.3
@@ -775,9 +794,9 @@ function pathFrom(root, path) {
 }
 /**
  * How a trust account names `path` in what it prints: its repository path; else, for a path that isn't there to
- * resolve, its path from `root` as written.
+ * resolve, its path from `root` as written. Either is printed as printedPath gives it.
  */
-const shownPath = (root, path) => repositoryPath(root, path) ?? pathFrom(root, path);
+const shownPath = (root, path) => printedPath(repositoryPath(root, path) ?? pathFrom(root, path));
 return { realPathAsStored, repositoryPath, pathFrom, shownPath };
 })();
 
@@ -1057,7 +1076,7 @@ function maskC(text) {
     });
     return { code, uncommented, comments };
 }
-return { cDialects, readC, maskC };
+return { cDialects, readC, blankedText, maskC };
 })();
 
 // backends/trust-kit/site-rules.ts
@@ -1369,7 +1388,7 @@ const module_backends_trust_kit_sites = (() => {
  * trust gate carries it.
  */
 const { shownPath } = module_workflows_lib_repository_paths;
-const { maskC } = module_backends_trust_kit_c_comments;
+const { blankedText, maskC } = module_backends_trust_kit_c_comments;
 const { anchorIndex, blockStart, commentOnlyLine, isTrustedText, quotedEnd, siteOrder, siteStanding, strayComments, strayInSource } = module_backends_trust_kit_site_rules;
 /** The text of `source` as it is written: each line with the line end it is written with, byte for byte. */
 const writtenText = (source) => source.lines.map((line, index) => line + source.ends[index]).join("");
@@ -1381,17 +1400,14 @@ const charLiteral = /^'(?:\\(?:x[0-9A-Fa-f]{1,4}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|[^\n
 function maskSource(text, language) {
     if (language === "c")
         return maskC(text);
-    const out = text.split("");
-    const plain = text.split("");
+    // A byte a character marks what each masked text blanks, 1 the code and 2 the uncommented text, and the texts are
+    // built from runs of it at the end, as the C reading builds them: no array element or string is held a character.
+    const blanks = new Uint8Array(text.length);
     const comments = [];
     const blank = (from, to, comment = false) => {
-        for (let index = from; index < to; index++) {
-            if (isLineBreak(text[index], language))
-                continue;
-            out[index] = " ";
-            if (comment)
-                plain[index] = " ";
-        }
+        for (let index = from; index < to; index++)
+            if (!isLineBreak(text[index], language))
+                blanks[index] |= comment ? 3 : 1;
     };
     let line = 1;
     const count = (from, to) => {
@@ -1470,7 +1486,7 @@ function maskSource(text, language) {
             lineStart = true;
         at = end;
     }
-    return { code: out.join(""), uncommented: plain.join(""), comments };
+    return { code: blankedText(text, blanks, 1), uncommented: blankedText(text, blanks, 2), comments };
 }
 /** The 1-based lines of C# `code` on which every character of code belongs to an attribute list, `[...]` opening a line. */
 function attributeOnlyLines(code) {
@@ -3355,6 +3371,30 @@ async function writeNewFile(path, data) {
 return { writeNewFile };
 })();
 
+// backends/lemmascript/lean-modules.ts
+const module_backends_lemmascript_lean_modules = (() => {
+/**
+ * lsc's module-name directive as lsc reads it: the first `//@ lean-module <name>` anywhere in a file's text, a string's
+ * or a clause's included (tools/src/lsc.ts, `leanModuleDirective`).
+ */
+const leanModuleDirective = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/;
+/**
+ * The Lean files of the TypeScript file `file`, whose text is `text`, as lsc names them: beside the file, after its
+ * `//@ lean-module <name>` when it has one, else after the file's own name without a final `.ts` (lsc's
+ * `path.basename(file, ".ts")`, so `x.mts` keeps its extension). The one place pdd-kit names a
+ * unit's Lean modules; the shell steps' `lean_base` (index.ts) is its twin.
+ */
+function leanBase(file, text) {
+    const named = leanModuleDirective.exec(text)?.[1];
+    return { dir: dirname(file), name: named ?? basename(file, ".ts") };
+}
+/** One of the Lean files lsc writes, or a person writes, for a TypeScript file, as lsc joins its name: `.` and `..` stay names in its folder. */
+const leanFile = (base, part) => join(base.dir, `${base.name}.${part}.lean`);
+/** The Lean module of one of those files, as Lean names it. */
+const leanModule = (base, part) => `«${base.name}.${part}»`;
+return { leanModuleDirective, leanBase, leanFile, leanModule };
+})();
+
 // backends/tools-home.ts
 const module_backends_tools_home = (() => {
 /**
@@ -3537,6 +3577,7 @@ const { commandProgram, notOnPath, resolveProgram, spawnProgram } = module_progr
 const { leavesFolder } = module_leaves_folder;
 const { realPathAsStored, shownPath } = module_workflows_lib_repository_paths;
 const { writeNewFile } = module_backends_new_file;
+const { leanBase, leanFile, leanModule } = module_backends_lemmascript_lean_modules;
 const { lscHome, lscPackage } = module_backends_lemmascript_lsc_package;
 const { lscPin } = module_backends_lemmascript_pins;
 /** Node's own process runner, as the committed trust gate has it. */
@@ -4136,13 +4177,16 @@ async function lakePackage(file, root) {
     return await hasLakefile(legacy) ? legacy : undefined;
 }
 const leanParts = ["types", "def", "spec", "proof"];
-/** The Lean modules beside the TypeScript file `file`, by name: each of its `.types`, `.def`, `.spec` and `.proof` files there is. */
-async function leanModules(file) {
-    const base = file.replace(/\.[cm]?ts$/, "");
+/**
+ * The Lean modules beside the TypeScript file `file`, whose text is `text`, by name: each of its `.types`, `.def`, `.spec`
+ * and `.proof` files there is, named as lsc names them (see `leanBase`).
+ */
+async function leanModules(file, text) {
+    const base = leanBase(file, text);
     const modules = [];
     for (const part of leanParts)
-        if (await readFile(`${base}.${part}.lean`).then(() => true, () => false))
-            modules.push(`«${basename(base)}.${part}»`);
+        if (await readFile(leanFile(base, part)).then(() => true, () => false))
+            modules.push(leanModule(base, part));
     return modules;
 }
 /**
@@ -4152,7 +4196,7 @@ async function leanModules(file) {
  * that uses sorry (Lake replays the warnings of modules it doesn't rebuild). The audit then reads exactly those modules,
  * in that package, with that Lean. The files are taken not to change while the gate runs.
  */
-async function buildProofs(files, root, run, env, show) {
+async function buildProofs(files, texts, root, run, env, show) {
     const proofs = new Map();
     const packages = new Map();
     for (const file of files) {
@@ -4169,7 +4213,7 @@ async function buildProofs(files, root, run, env, show) {
         if ("problem" in plan)
             proofs.set(file, { problem: `PROBLEM    Lean's audit of ${show(file)} didn't run: ${plan.problem}` });
         else
-            plan.files.push({ file, modules: await leanModules(file) });
+            plan.files.push({ file, modules: await leanModules(file, texts.get(file) ?? "") });
     }
     for (const [pkg, plan] of packages) {
         if ("problem" in plan)
@@ -4232,6 +4276,26 @@ function inTurn(work) {
     lscGenTurn = turn.catch(() => undefined);
     return turn;
 }
+/**
+ * `file` named in the folder it really is in, spelled from `root`, when that folder is inside the project; else `file` as
+ * it is. lsc reads a file in its tsconfig.json's project only by the path that project lists it at, so a file named
+ * through a link to a folder inside the project is read as created, and the trust gate's account and mutate's check
+ * step are the same however its folder is named. The file's own name stays the one it was given, a link or not, so a
+ * file that isn't a test stays one; a folder whose real path is outside the project keeps its name, so no link leads the
+ * check out of the project.
+ */
+function inRealFolder(root, file) {
+    const real = (path) => {
+        try {
+            return realPathAsStored(path);
+        }
+        catch {
+            return resolve(path);
+        }
+    };
+    const inside = relative(real(root), real(dirname(file)));
+    return leavesFolder(inside) ? file : join(root, inside, basename(file));
+}
 /** The trust account of `files`, as lines ending with the verdict, and whether it holds. */
 async function lemmascriptTrust(options) {
     const run = options.run ?? spawnRun;
@@ -4259,18 +4323,9 @@ async function lemmascriptTrust(options) {
         else if (first !== file)
             twice.push([first, file]);
     }
-    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in,
-    // spelled from `root`, when that is inside the project: lsc reads a file in its tsconfig.json's project only by the path
-    // that project lists it at, so a file named through a link to a folder inside the project is read as created, and its
-    // account is the same however its folder is named. Its own name stays the one it was given, a link or not, so a file
-    // that isn't a test stays one. A folder whose real path is outside the project keeps its given name: no link leads the
-    // check out of the project.
-    const realRoot = identity(root);
-    for (const [at, file] of named) {
-        const inside = relative(realRoot, identity(dirname(file)));
-        if (!leavesFolder(inside))
-            named.set(at, join(root, inside, basename(file)));
-    }
+    // Then each is read, and the tools run on it and its scratch copy is written beside it, in the folder it really is in.
+    for (const [at, file] of named)
+        named.set(at, inRealFolder(root, file));
     const files = [...named.values()].sort((a, b) => show(a) < show(b) ? -1 : show(a) > show(b) ? 1 : 0);
     /** The name this gate reads the file at `path` by, when it is one of the files it checks, however `path` names it. */
     const checked = (path) => named.get(identity(path));
@@ -4661,7 +4716,7 @@ async function lemmascriptTrust(options) {
     // declare the opaque functions its code file defines, so the two can't load into one environment. The builds come
     // first, one package at a time; then the files' runs go side by side, at most `jobs` at once, and their lines come out
     // in the files' order.
-    const proofs = await buildProofs(files.filter(file => extracted.has(file)), root, run, env, show);
+    const proofs = await buildProofs(files.filter(file => extracted.has(file)), new Map([...sources].map(([file, source]) => [file, writtenText(source)])), root, run, env, show);
     const accounts = await eachAtMost(files, options.jobs ?? 1, async (file) => {
         const account = { lines: [], problems: 0 };
         const failed = (line) => { account.problems++; account.lines.push(line); };
@@ -4674,7 +4729,6 @@ async function lemmascriptTrust(options) {
             return account;
         }
         const { pkg, lean, modules } = proof;
-        const base = file.replace(/\.[cm]?ts$/, "");
         const audit = await run([lean.lake, "env", lean.lean, "--run", options.auditProgram, ...modules], pkg, lean.env);
         const parsed = parseLeanAudit(audit.stdout, modules);
         if (audit.code !== 0)
@@ -4683,7 +4737,7 @@ async function lemmascriptTrust(options) {
             failed(`PROBLEM    Lean's audit of ${show(file)}: ${problem}`);
         const byName = new Map(parsed.constants.map(constant => [constant.name, constant]));
         /** The axioms lsc writes for the externs it assumes, as `<module>\0<name>`. */
-        const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `«${basename(base)}.types»\0${extern.flat}_spec`));
+        const generated = new Set(report.externs.filter(extern => extern.requires.length || extern.ensures.length).map(extern => `${leanModule(leanBase(file, writtenText(sources.get(file))), "types")}\0${extern.flat}_spec`));
         for (const name of report.functions) {
             const theorem = byName.get(`${name}.spec`);
             const triple = byName.get(`${name}.spec_triple`);
@@ -4800,7 +4854,7 @@ async function refuteSpots(options) {
         }
         return lsc;
     };
-    for (const file of options.files.map(file => resolve(root, file)).filter(isTestFile)) {
+    for (const file of options.files.map(file => inRealFolder(root, resolve(root, file))).filter(isTestFile)) {
         const text = await readFile(file, "utf8").catch(() => undefined);
         if (text === undefined) {
             problem(`PROBLEM    ${show(file)} can't be read, so its refuted SPOTs can't be checked`);
@@ -5146,11 +5200,10 @@ async function refuteCheck(options) {
     const refutes = options.refutes.filter((refute, index) => options.refutes.findIndex(other => other.name === refute.name) === index);
     const whole = (why) => [{ ok: false, line: `PROBLEM    the refuted SPOTs of ${show(file)} can't be checked: ${why}` }];
     const dir = dirname(file);
-    // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them:
-    // after its `//@ lean-module <name>` when it has one (lsc reads the first anywhere in the text), else after the file.
-    const own = /\/\/@ lean-module ([A-Za-z0-9_.-]+)/.exec(writtenText(source))?.[1] ?? basename(file.replace(/\.[cm]?ts$/, ""));
-    /** One of the test file's own Lean files beside it, as lsc joins its name: `.` and `..` stay names in its folder. */
-    const ownFile = (part) => join(dirname(file), `${own}.${part}.lean`);
+    // The test file's own Lean modules, and the .spec.lean and .proof.lean written for them, are named as lsc names them.
+    const base = leanBase(file, writtenText(source));
+    const own = base.name;
+    const ownFile = (part) => leanFile(base, part);
     // The scratch files' name doesn't hold the test file's, so a file whose name is near the system's limit still has room
     // for them. Each one the check writes is a new file, never written through what has its name (writeNewFile).
     const stem = `pdd-kit-refute-${process.pid}-${randomBytes(6).toString("hex")}`;
@@ -6320,6 +6373,7 @@ const module_trust_ledger = (() => {
  * ledger this module made can be judged. It imports only ledger-rules.ts, so the committed trust gate can carry it.
  */
 const { accountedFor, hasMatch, justified, problemCount } = module_trust_ledger_rules;
+const { printedPath } = module_workflows_lib_printed_path;
 /** The last line of an account that holds, which the prove command and CI read. */
 const justifiedLine = "trust account: justified";
 /** The line for an obligation no evidence covers. */
@@ -6390,9 +6444,10 @@ class TrustLedger {
      * The lines the verdict adds after the account's own, ending with its last line, and whether the account holds: a
      * line for a missing set of sources, each source not accounted for, each obligation no evidence of its kind and key
      * covers, and each piece of evidence that covers no obligation, then `trust account: justified` only when the ledger
-     * has no problem at all, else how many.
+     * has no problem at all, else how many. An account compared with a trust list (`against`, the list's file, as Verus's
+     * earlier layout keeps one) ends `trust account: matches <file>` where it holds, else `trust account: DIFFERS from <file>`.
      */
-    verdict() {
+    verdict(against) {
         const facts = this.#facts;
         const lines = [];
         if (facts.sources.length === 0)
@@ -6407,7 +6462,10 @@ class TrustLedger {
             if (!hasMatch(fact, facts.obligations))
                 lines.push(strayLine(fact));
         const holds = justified(facts);
-        lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
+        if (against !== undefined)
+            lines.push(holds ? `trust account: matches ${printedPath(against)}` : `trust account: DIFFERS from ${printedPath(against)}`);
+        else
+            lines.push(holds ? justifiedLine : `trust account: ${problemCount(facts)} problem(s): read the lines above`);
         return { lines, justified: holds };
     }
 }
@@ -10156,6 +10214,7 @@ const sdkArchive = (platform) => palcsSdkPin.archives[platform];
  * pdd-kit's own .NET projects take it from, never onto PATH: a system dotnet without it can stay first there.
  */
 const dotnetInstall = {
+    lock: palcsSdkPin,
     argv: [posixSh, "-c", [
             ...palcsGuard,
             ...absolutePathLines,
@@ -10245,6 +10304,7 @@ const fstarBuiltLines = [
  * nothing where pal-csharp's F* at the pin is already built (see fstarBuiltLines), which needs no OCaml.
  */
 const ocamlInstall = {
+    lock: { tool: "ocaml", version: "5.3.0" },
     argv: [posixSh, "-c", [
             "set -eu",
             sh `d=${palcsCheckout}`.text,
@@ -10291,6 +10351,7 @@ const z3Pinned = (platform) => palcsFStar.z3Builds[platform].z3;
 const gitRepositoryVariables = ["GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR"];
 /** pal-csharp at its pinned commit under .pdd-kit/vendor/pal-csharp, its F* built from source (`make tools`, about 35 minutes on a 4-core runner, and nothing when it is already built there), `palcs` (`dotnet build Pal.slnx`) and its Pulse library (`make lib`). */
 const palcsInstall = {
+    lock: palcsPin,
     argv: [posixSh, "-c", [
             "set -eu",
             // Every program below comes from PATH's absolute folders, so after the cd into the checkout a `dotnet` there never
