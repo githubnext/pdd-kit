@@ -422,6 +422,9 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             [lines("export function f(xs: number[], i: number): number {", "  //@ type i nat", "  if (i < 2 && xs.length >= 4) return xs[3 + -1 * i]!;", "  return 0;", "}"), "element-read"],
             [lines("export function f(xs: number[], i: number, k: number): number {", "  //@ type i nat", "  //@ type k nat", "  if (i < 2 && k < 2 && xs.length >= 4) return xs[k * i]!;", "  return 0;", "}"), "element-read"],
             [lines("export function f(xs: number[], i: number): number {", "  if (i < 2 && xs.length >= 4) return xs[2 * i]!;", "  return 0;", "}"), "element-read"],
+            // A factor spelled so that lsc reads it otherwise than Node, such as 010, which lsc writes as 10 and Node reads as 8,
+            // gives no product: a //@ requires on it shows nothing.
+            [lines("export function f(i: number): boolean {", "  //@ type i nat", "  //@ requires 010 * i >= 80", "  return 8 * i - 70 < 0;", "}"), "arithmetic"],
             [lines("//@ type nat", "type Index = number;", "export function f(start: Index, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],
             // Of two //@ type lines for a name, the last is the one lsc reads, as extract.ts's typeOverrideMap keeps it.
             [lines("//@ type start nat", "export function f(start: number, xs: number[]): number {", "  //@ type start int", "  if (start < xs.length) return xs[start]!;", "  return 0;", "}"), "element-read"],

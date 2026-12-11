@@ -304,9 +304,11 @@ function linear(ts, node) {
   if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.AsteriskToken) {
     const [literal, other] = ts.isNumericLiteral(unwrap(ts, node.left)) ? [unwrap(ts, node.left), node.right] : [unwrap(ts, node.right), node.left];
     if (!ts.isNumericLiteral(literal)) return undefined;
-    const factor = Number(literal.text);
+    // The factor as lsc reads its spelling (literalValue): 010 is 10 there and 8 in Node, so it scales nothing.
+    const factor = literalValue(literal);
     const inner = linear(ts, other);
-    if (!Number.isSafeInteger(factor) || factor < 0 || !inner || inner.term.startsWith("sum:") || inner.term.startsWith("mul:")) return undefined;
+    if (factor === undefined || !Number.isSafeInteger(factor) || factor < 0 || !inner || inner.term.startsWith("sum:") || inner.term.startsWith("mul:")) return undefined;
+    if (!Number.isSafeInteger(factor * inner.constant)) return undefined;
     if (factor === 0) return { term: "0", constant: 0 };
     return { term: factor === 1 || inner.term === "0" ? inner.term : productOf(factor, inner.term), constant: factor * inner.constant };
   }
