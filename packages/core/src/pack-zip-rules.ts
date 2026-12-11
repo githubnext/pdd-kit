@@ -201,7 +201,6 @@ export function entryZip64(size: number): boolean {
  * along with a size that does, as the format asks.
  */
 export function directoryRecord(size: number, compressed: number, offset: number): DirectoryRecord {
-  //@ requires size >= 0 && compressed >= 0 && offset >= 0
   // A size, compressed size or offset of 4 GiB - 1 or more is written as 0xffffffff, and its value goes in the ZIP64 field, in the order size, compressed size, offset
   //@ ensures \result.fileSize === (size >= 4294967295 ? 4294967295 : size)
   //@ ensures \result.compressedSize === (size >= 4294967295 || compressed >= 4294967295 ? 4294967295 : compressed)
@@ -229,7 +228,6 @@ export function directoryRecord(size: number, compressed: number, offset: number
  * pack-zip writes the unpacker reads back as it was.
  */
 export function readBack(size: number, compressed: number, offset: number): EntrySizes {
-  //@ requires size >= 0 && compressed >= 0 && offset >= 0
   // The unpacker's ZIP64 rule reads back the size, compressed size and offset of every directory record pack-zip writes as they were
   //@ ensures \result.ok && \result.fileSize === size && \result.compressedSize === compressed && \result.offset === offset
   const record = directoryRecord(size, compressed, offset);

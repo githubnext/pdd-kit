@@ -97,9 +97,6 @@ method entryZip64 (size : Int) returns (res : Bool)
     return Pure.entryZip64 size
 
 method directoryRecord (size : Int) (compressed : Int) (offset : Int) returns (res : DirectoryRecord)
-  requires require_1: (size ≥ 0 : Prop)
-  requires require_2: (compressed ≥ 0 : Prop)
-  requires require_3: (offset ≥ 0 : Prop)
   ensures ensures_1: (res.fileSize = (if size ≥ 4294967295 then 4294967295 else size) : Prop)
   ensures ensures_2: (res.compressedSize = (if size ≥ 4294967295 ∨ compressed ≥ 4294967295 then 4294967295 else compressed) : Prop)
   ensures ensures_3: (res.offset = (if offset ≥ 4294967295 then 4294967295 else offset) : Prop)
@@ -111,9 +108,6 @@ method directoryRecord (size : Int) (compressed : Int) (offset : Int) returns (r
     return Pure.directoryRecord size compressed offset
 
 method readBack (size : Int) (compressed : Int) (offset : Int) returns (res : EntrySizes)
-  requires require_1: (size ≥ 0 : Prop)
-  requires require_2: (compressed ≥ 0 : Prop)
-  requires require_3: (offset ≥ 0 : Prop)
   ensures ensures_1: (res.ok : Prop)
   ensures ensures_2: (res.fileSize = size : Prop)
   ensures ensures_3: (res.compressedSize = compressed : Prop)
