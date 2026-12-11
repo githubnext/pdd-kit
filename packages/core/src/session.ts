@@ -9,6 +9,7 @@ import { absolutePathFolders, qualified } from "./backends/path-program.ts";
 import { userPinnedVerus } from "./backends/verus/bundle.ts";
 import { leavesFolder } from "./leaves-folder.ts";
 import { programAt, resolveProgram, spawnProgramSync } from "./program-launch.ts";
+import { sessionFolders, verusZ3Setting } from "./session-rules.ts";
 import { realPathAsStored } from "./workflows/lib/repository-paths.ts";
 import { powershellPathLine, powershellQuote, shPathLine, shQuote } from "./shell-words.ts";
 
@@ -212,23 +213,18 @@ export function lscLaunch(env: NodeJS.ProcessEnv, cwd: string, home: string = ho
  * a program from the session's folder.
  */
 export async function sessionEnvironment({ cwd, env = process.env, home = homedir() }: SessionEnvironmentOptions): Promise<SessionEnvironment> {
-  const pathPrepend: string[] = [];
-  const variables: Record<string, string> = {};
-  const notes: string[] = [];
   const verus = userPinnedVerus(env, home);
-  if (verus !== undefined) {
-    pathPrepend.push(verus);
-    const z3 = join(verus, process.platform === "win32" ? "z3.exe" : "z3");
-    if (!env.VERUS_Z3_PATH && existsSync(z3)) variables.VERUS_Z3_PATH = z3;
-  }
+  const hasVerus = verus !== undefined;
+  const z3 = hasVerus ? join(verus, process.platform === "win32" ? "z3.exe" : "z3") : "";
+  const current = hasVerus ? env.VERUS_Z3_PATH ?? "" : "";
+  const z3Path = verusZ3Setting(hasVerus, hasVerus && current === "" && existsSync(z3), current, z3);
   const lsc = pinnedLsc(env, cwd, home);
-  if (lsc !== undefined && "entry" in lsc) {
-    pathPrepend.push(pinnedLscDirectory);
-    variables[lscHomeVariable] = lsc.home;
-  }
-  if (lsc !== undefined && "problem" in lsc) notes.push(`pdd-kit tool env leaves lsc off PATH: ${lsc.problem}`);
-  pathPrepend.push(pddKitBinDirectory);
-  return { pathPrepend, env: variables, ...notes.length ? { notes } : {} };
+  const hasLsc = lsc !== undefined && "entry" in lsc;
+  return {
+    pathPrepend: sessionFolders(hasVerus, verus ?? "", hasLsc, pinnedLscDirectory, pddKitBinDirectory),
+    env: { ...z3Path === "" ? {} : { VERUS_Z3_PATH: z3Path }, ...hasLsc ? { [lscHomeVariable]: lsc.home } : {} },
+    ...lsc !== undefined && "problem" in lsc ? { notes: [`pdd-kit tool env leaves lsc off PATH: ${lsc.problem}`] } : {},
+  };
 }
 
 /** The shells `pdd-kit tool env` writes for. */
