@@ -8,7 +8,7 @@
 // may put their own build of it in place of the bundled one. A bundled file that no package installed, a package with no
 // license file, and an LGPL or GPL package with no pinned source stop the build.
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, posix, relative, sep } from "node:path";
 
 const [environment, stage, sourcesJson] = process.argv.slice(2);
 const sources = JSON.parse(sourcesJson);
@@ -20,7 +20,8 @@ for (const record of readdirSync(join(environment, "conda-meta")).filter(name =>
 const bundled = readdirSync(join(stage, "lib")).filter(name => name.endsWith(".dylib")).map(name => `lib/${name}`);
 if (existsSync(join(stage, "lib/clang"))) {
   for (const entry of readdirSync(join(stage, "lib/clang"), { recursive: true, withFileTypes: true })) {
-    if (entry.isFile()) bundled.push(relative(stage, join(entry.parentPath, entry.name)));
+    // conda-meta names files with "/", as the stage's own paths read on macOS, where the build runs.
+    if (entry.isFile()) bundled.push(relative(stage, join(entry.parentPath, entry.name)).split(sep).join(posix.sep));
   }
 }
 const used = new Map();
