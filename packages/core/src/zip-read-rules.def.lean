@@ -293,6 +293,15 @@ method entrySpans (locals : Array Int) (compressed : Array Int) (headers : Array
       return { ok := false, data := #[] }
     return { ok := true, data := data }
 
+method hexDigit (c : String) returns (res : Nat)
+  do
+    return Pure.hexDigit c
+
+method hexBytes (hex : String) (i : Nat) returns (res : Array Byte)
+  ensures ensures_1: (res = Pure.hexBytes hex i : Prop)
+  do
+    return Pure.hexBytes hex i
+
 method spotEmptyArchive  returns (res : Place)
   ensures ensures_1: (res.ok : Prop)
   ensures ensures_2: (¬(res.zip64) : Prop)
@@ -390,14 +399,16 @@ method spotZip64TooBigRefused  returns (res : Place)
 method spotLastEndRecord  returns (res : Int)
   ensures ensures_1: (res = 22 : Prop)
   do
-    let _t14 ← lastEndAt #[80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 22, 0, 80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    let _t15 ← hexBytes "504b0506000000000000000000000000000000001600504b0506000000000000000000000000000000000000" 0
+    let _t14 ← lastEndAt _t15
     return _t14
 
 method spotNoEndRecord  returns (res : Int)
   ensures ensures_1: (res = 21 : Prop)
   do
-    let _t15 ← lastEndAt #[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-    return _t15
+    let _t17 ← hexBytes "000000000000000000000000000000000000000000" 0
+    let _t16 ← lastEndAt _t17
+    return _t16
 
 method spotOneHeader  returns (res : Central)
   ensures ensures_1: (res.ok : Prop)
@@ -412,26 +423,30 @@ method spotOneHeader  returns (res : Central)
   ensures ensures_10: ((res.nameLengths).size = 1 : Prop)
   ensures ensures_11: (res.nameLengths[0]! = 1 : Prop)
   do
-    let _t16 ← centralEntries #[80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97] 1
-    return _t16
+    let _t19 ← hexBytes "504b01023f031400000008000000000000000000050000000900000001000000000000000000000000000000000061" 0
+    let _t18 ← centralEntries _t19 1
+    return _t18
 
 method spotCountTooSmallRefused  returns (res : Central)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t17 ← centralEntries #[80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97] 0
-    return _t17
+    let _t21 ← hexBytes "504b01023f031400000008000000000000000000050000000900000001000000000000000000000000000000000061" 0
+    let _t20 ← centralEntries _t21 0
+    return _t20
 
 method spotCountTooLargeRefused  returns (res : Central)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t18 ← centralEntries #[80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97] 2
-    return _t18
+    let _t23 ← hexBytes "504b01023f031400000008000000000000000000050000000900000001000000000000000000000000000000000061" 0
+    let _t22 ← centralEntries _t23 2
+    return _t22
 
 method spotHeaderSignatureRefused  returns (res : Central)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t19 ← centralEntries #[80, 75, 1, 3, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97] 1
-    return _t19
+    let _t25 ← hexBytes "504b01033f031400000008000000000000000000050000000900000001000000000000000000000000000000000061" 0
+    let _t24 ← centralEntries _t25 1
+    return _t24
 
 method spotZip64Header  returns (res : Central)
   ensures ensures_1: (res.ok : Prop)
@@ -440,26 +455,30 @@ method spotZip64Header  returns (res : Central)
   ensures ensures_4: ((res.locals).size = 1 : Prop)
   ensures ensures_5: (res.locals[0]! = 9 : Prop)
   do
-    let _t20 ← centralEntries #[80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 97, 254, 202, 0, 0, 1, 0, 16, 0, 7, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0] 1
-    return _t20
+    let _t27 ← hexBytes "504b01023f031400000008000000000000000000ffffffff090000000100180000000000000000000000ffffffff61feca00000100100007000000000000000900000000000000" 0
+    let _t26 ← centralEntries _t27 1
+    return _t26
 
 method spotZip64BlockShortRefused  returns (res : Central)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t21 ← centralEntries #[80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 97, 1, 0, 8, 0, 7, 0, 0, 0, 0, 0, 0, 0] 1
-    return _t21
+    let _t29 ← hexBytes "504b01023f031400000008000000000000000000ffffffff0900000001000c0000000000000000000000ffffffff61010008000700000000000000" 0
+    let _t28 ← centralEntries _t29 1
+    return _t28
 
 method spotZip64BlockByteShortRefused  returns (res : Central)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t22 ← centralEntries #[80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97, 1, 0, 7, 0, 7, 0, 0, 0, 0, 0, 0] 1
-    return _t22
+    let _t31 ← hexBytes "504b01023f031400000008000000000000000000ffffffff0900000001000b000000000000000000000000000000610100070007000000000000" 0
+    let _t30 ← centralEntries _t31 1
+    return _t30
 
 method spotZip64BlockMissingRefused  returns (res : Central)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t23 ← centralEntries #[80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97] 1
-    return _t23
+    let _t33 ← hexBytes "504b01023f031400000008000000000000000000ffffffff0900000001000000000000000000000000000000000061" 0
+    let _t32 ← centralEntries _t33 1
+    return _t32
 
 method spotEntriesBackToBack  returns (res : Spans)
   ensures ensures_1: (res.ok : Prop)
@@ -467,23 +486,27 @@ method spotEntriesBackToBack  returns (res : Spans)
   ensures ensures_3: (res.data[0]! = 35 : Prop)
   ensures ensures_4: (res.data[1]! = 74 : Prop)
   do
-    let _t24 ← entrySpans #[0, 40] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 80
-    return _t24
+    let _t35 ← hexBytes "504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200" 0
+    let _t34 ← entrySpans #[0, 40] #[5, 6] _t35 80
+    return _t34
 
 method spotEntriesOverlapRefused  returns (res : Spans)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t25 ← entrySpans #[0, 39] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 80
-    return _t25
+    let _t37 ← hexBytes "504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200" 0
+    let _t36 ← entrySpans #[0, 39] #[5, 6] _t37 80
+    return _t36
 
 method spotEntryIntoDirectoryRefused  returns (res : Spans)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t26 ← entrySpans #[0, 40] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 79
-    return _t26
+    let _t39 ← hexBytes "504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200" 0
+    let _t38 ← entrySpans #[0, 40] #[5, 6] _t39 79
+    return _t38
 
 method spotLocalSignatureRefused  returns (res : Spans)
   ensures ensures_1: (¬(res.ok) : Prop)
   do
-    let _t27 ← entrySpans #[0, 40] #[5, 6] #[80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 5, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0] 80
-    return _t27
+    let _t41 ← hexBytes "504b03041400000000000000000000000000000000000000000005000000504b03051400000000000000000000000000000000000000000002000200" 0
+    let _t40 ← entrySpans #[0, 40] #[5, 6] _t41 80
+    return _t40

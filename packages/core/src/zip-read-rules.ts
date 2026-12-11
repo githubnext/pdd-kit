@@ -565,178 +565,233 @@ export function entrySpans(locals: number[], compressed: number[], headers: Byte
 
 // The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into
 // a test module with those helpers unqualified, so it can't build there. zip-read-rules.test.ts runs each one, and
-// claims a wrong answer from each in a refuted spot.
+// claims a wrong answer from each in a refuted spot. Each spot's bytes are written in hex, two digits a byte.
+
+/** The value of the lowercase hex digit `c`, 0 to 15; 0 for any other text. */
+//@ pure
+export function hexDigit(c: string): number {
+  //@ type \result nat
+  return c === "1" ? 1 : c === "2" ? 2 : c === "3" ? 3 : c === "4" ? 4 : c === "5" ? 5 : c === "6" ? 6 : c === "7" ? 7 : c === "8" ? 8 :
+    c === "9" ? 9 : c === "a" ? 10 : c === "b" ? 11 : c === "c" ? 12 : c === "d" ? 13 : c === "e" ? 14 : c === "f" ? 15 : 0;
+}
+
+/** The bytes the hex digits of `hex` from its `i`th character on spell, two digits a byte. */
+//@ pure
+export function hexBytes(hex: string, i: number): Byte[] {
+  //@ type i nat
+  // Note: a call is the rule itself, which the spots below rely on.
+  //@ ensures \result === hexBytes(hex, i)
+  //@ decreases hex.length - i
+  if (i + 2 > hex.length) return [];
+  return [16 * hexDigit(hex.slice(i, i + 1)) + hexDigit(hex.slice(i + 1, i + 2))].concat(hexBytes(hex, i + 2));
+}
 
 // pdd_spot: an archive with no entries is its end record alone, its empty directory ending where the end record starts.
-//@ ensures \result.ok && !\result.zip64 && \result.count === 0 && \result.start === 0 && \result.size === 0
+//@ ensures \result.ok
+//@ ensures !\result.zip64
+//@ ensures \result.count === 0
+//@ ensures \result.start === 0
+//@ ensures \result.size === 0
 export function spotEmptyArchive(): Place {
-  return endRecordAt([80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0);
+  return endRecordAt(hexBytes("504b0506000000000000000000000000000000000000", 0), 0, 0);
 }
 
 // pdd_spot: the directory's start and size come from the end record, and the directory ends where the end record starts.
-//@ ensures \result.ok && !\result.zip64 && \result.count === 1 && \result.start === 100 && \result.size === 10
+//@ ensures \result.ok
+//@ ensures !\result.zip64
+//@ ensures \result.count === 1
+//@ ensures \result.start === 100
+//@ ensures \result.size === 10
 export function spotDirectoryRightBefore(): Place {
-  return endRecordAt([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 80, 75, 5, 6, 0, 0, 0, 0, 1, 0, 1, 0, 10, 0, 0, 0, 100, 0, 0, 0, 0, 0], 10, 100);
+  return endRecordAt(hexBytes("00000000000000000000504b050600000000010001000a000000640000000000", 0), 10, 100);
 }
 
 // pdd_spot: a directory that ends a byte before the end record is refused.
 //@ ensures !\result.ok
 export function spotDirectoryGapRefused(): Place {
-  return endRecordAt([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 80, 75, 5, 6, 0, 0, 0, 0, 1, 0, 1, 0, 9, 0, 0, 0, 100, 0, 0, 0, 0, 0], 10, 100);
+  return endRecordAt(hexBytes("00000000000000000000504b0506000000000100010009000000640000000000", 0), 10, 100);
 }
 
 // pdd_spot: an end record whose comment ends the file is read.
-//@ ensures \result.ok && \result.count === 0
+//@ ensures \result.ok
+//@ ensures \result.count === 0
 export function spotCommentEndsFile(): Place {
-  return endRecordAt([80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 104, 105, 33], 0, 0);
+  return endRecordAt(hexBytes("504b0506000000000000000000000000000000000300686921", 0), 0, 0);
 }
 
 // pdd_spot: an end record whose comment would run past the file's end is refused.
 //@ ensures !\result.ok
 export function spotCommentPastFileRefused(): Place {
-  return endRecordAt([80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 104, 105, 33], 0, 0);
+  return endRecordAt(hexBytes("504b0506000000000000000000000000000000000400686921", 0), 0, 0);
 }
 
 // pdd_spot: an end record for an archive of more than one disk is refused.
 //@ ensures !\result.ok
 export function spotSecondDiskRefused(): Place {
-  return endRecordAt([80, 75, 5, 6, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0);
+  return endRecordAt(hexBytes("504b0506010000000000000000000000000000000000", 0), 0, 0);
 }
 
 // pdd_spot: an end record that leaves its count to ZIP64 with no locator before it is refused.
 //@ ensures !\result.ok
 export function spotSaturatedNeedsLocator(): Place {
-  return endRecordAt([80, 75, 5, 6, 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 0, 0);
+  return endRecordAt(hexBytes("504b050600000000ffffffff00000000000000000000", 0), 0, 0);
 }
 
 // pdd_spot: a ZIP64 locator before the end record names the ZIP64 end record, which ends where the locator starts.
-//@ ensures \result.ok && \result.zip64 && \result.recordAt === 100 && \result.locatorAt === 156
+//@ ensures \result.ok
+//@ ensures \result.zip64
+//@ ensures \result.recordAt === 100
+//@ ensures \result.locatorAt === 156
 export function spotZip64Locator(): Place {
-  return endRecordAt([80, 75, 6, 7, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 80, 75, 5, 6, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0], 20, 156);
+  return endRecordAt(hexBytes("504b060700000000640000000000000001000000504b050600000000ffffffffffffffffffffffff0000", 0), 20, 156);
 }
 
 // pdd_spot: a ZIP64 locator is read even when the end record's own values fit, as pack-zip writes it when an entry needs ZIP64.
-//@ ensures \result.ok && \result.zip64 && \result.count === 2 && \result.recordAt === 100
+//@ ensures \result.ok
+//@ ensures \result.zip64
+//@ ensures \result.count === 2
+//@ ensures \result.recordAt === 100
 export function spotUnsaturatedLocator(): Place {
-  return endRecordAt([80, 75, 6, 7, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 80, 75, 5, 6, 0, 0, 0, 0, 2, 0, 2, 0, 60, 0, 0, 0, 40, 0, 0, 0, 0, 0], 20, 156);
+  return endRecordAt(hexBytes("504b060700000000640000000000000001000000504b050600000000020002003c000000280000000000", 0), 20, 156);
 }
 
 // pdd_spot: a ZIP64 locator for an archive of more than one disk is refused.
 //@ ensures !\result.ok
 export function spotLocatorSecondDiskRefused(): Place {
-  return endRecordAt([80, 75, 6, 7, 0, 0, 0, 0, 100, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 80, 75, 5, 6, 0, 0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0], 20, 156);
+  return endRecordAt(hexBytes("504b060700000000640000000000000002000000504b050600000000ffffffffffffffffffffffff0000", 0), 20, 156);
 }
 
 // pdd_spot: the ZIP64 end record gives the count, start and size the end record left to it.
-//@ ensures \result.ok && \result.count === 2 && \result.start === 40 && \result.size === 60
+//@ ensures \result.ok
+//@ ensures \result.count === 2
+//@ ensures \result.start === 40
+//@ ensures \result.size === 60
 export function spotZip64End(): Place {
-  return zip64End([80, 75, 6, 6, 44, 0, 0, 0, 0, 0, 0, 0, 45, 3, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0], 100, 156, 65535, 4294967295, 4294967295);
+  return zip64End(hexBytes("504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000", 0), 100, 156, 65535, 4294967295, 4294967295);
 }
 
 // pdd_spot: a ZIP64 end record is read beside an end record whose values fit and agree with it.
-//@ ensures \result.ok && \result.count === 2
+//@ ensures \result.ok
+//@ ensures \result.count === 2
 export function spotZip64AgreesWithEnd(): Place {
-  return zip64End([80, 75, 6, 6, 44, 0, 0, 0, 0, 0, 0, 0, 45, 3, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0], 100, 156, 2, 60, 40);
+  return zip64End(hexBytes("504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000", 0), 100, 156, 2, 60, 40);
 }
 
 // pdd_spot: a ZIP64 end record whose count differs from one the end record states is refused.
 //@ ensures !\result.ok
 export function spotZip64DisagreesRefused(): Place {
-  return zip64End([80, 75, 6, 6, 44, 0, 0, 0, 0, 0, 0, 0, 45, 3, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0], 100, 156, 3, 4294967295, 4294967295);
+  return zip64End(hexBytes("504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000", 0), 100, 156, 3, 4294967295, 4294967295);
 }
 
 // pdd_spot: a ZIP64 end record that doesn't end where its locator starts is refused.
 //@ ensures !\result.ok
 export function spotZip64NotAtLocatorRefused(): Place {
-  return zip64End([80, 75, 6, 6, 44, 0, 0, 0, 0, 0, 0, 0, 45, 3, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0], 100, 157, 65535, 4294967295, 4294967295);
+  return zip64End(hexBytes("504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000000002800000000000000", 0), 100, 157, 65535, 4294967295, 4294967295);
 }
 
 // pdd_spot: a ZIP64 directory size of 2^53 or more, which Node can't hold exactly, is refused.
 //@ ensures !\result.ok
 export function spotZip64TooBigRefused(): Place {
-  return zip64End([80, 75, 6, 6, 44, 0, 0, 0, 0, 0, 0, 0, 45, 3, 45, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 60, 0, 0, 0, 0, 0, 32, 0, 40, 0, 0, 0, 0, 0, 0, 0], 100, 156, 65535, 4294967295, 4294967295);
+  return zip64End(hexBytes("504b06062c000000000000002d032d000000000000000000020000000000000002000000000000003c000000000020002800000000000000", 0), 100, 156, 65535, 4294967295, 4294967295);
 }
 
 // pdd_spot: of two end records that both end the file, the last is read.
 //@ ensures \result === 22
 export function spotLastEndRecord(): number {
-  return lastEndAt([80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 22, 0, 80, 75, 5, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  return lastEndAt(hexBytes("504b0506000000000000000000000000000000001600504b0506000000000000000000000000000000000000", 0));
 }
 
 // pdd_spot: a tail too short for an end record has none.
 //@ ensures \result === 21
 export function spotNoEndRecord(): number {
-  return lastEndAt([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  return lastEndAt(hexBytes("000000000000000000000000000000000000000000", 0));
 }
 
 // pdd_spot: a directory of one header gives that entry's method, compressed size, offset and name.
-//@ ensures \result.ok && \result.methods.length === 1 && \result.methods[0] === 8 && \result.compressed.length === 1 && \result.compressed[0] === 5 && \result.locals.length === 1 && \result.locals[0] === 0 && \result.names.length === 1 && \result.names[0] === 46 && \result.nameLengths.length === 1 && \result.nameLengths[0] === 1
+//@ ensures \result.ok
+//@ ensures \result.methods.length === 1
+//@ ensures \result.methods[0] === 8
+//@ ensures \result.compressed.length === 1
+//@ ensures \result.compressed[0] === 5
+//@ ensures \result.locals.length === 1
+//@ ensures \result.locals[0] === 0
+//@ ensures \result.names.length === 1
+//@ ensures \result.names[0] === 46
+//@ ensures \result.nameLengths.length === 1
+//@ ensures \result.nameLengths[0] === 1
 export function spotOneHeader(): Central {
-  return centralEntries([80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97], 1);
+  return centralEntries(hexBytes("504b01023f031400000008000000000000000000050000000900000001000000000000000000000000000000000061", 0), 1);
 }
 
 // pdd_spot: a directory with bytes left after its count of headers is refused.
 //@ ensures !\result.ok
 export function spotCountTooSmallRefused(): Central {
-  return centralEntries([80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97], 0);
+  return centralEntries(hexBytes("504b01023f031400000008000000000000000000050000000900000001000000000000000000000000000000000061", 0), 0);
 }
 
 // pdd_spot: a directory that ends before its count of headers is refused.
 //@ ensures !\result.ok
 export function spotCountTooLargeRefused(): Central {
-  return centralEntries([80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97], 2);
+  return centralEntries(hexBytes("504b01023f031400000008000000000000000000050000000900000001000000000000000000000000000000000061", 0), 2);
 }
 
 // pdd_spot: a header without its signature is refused.
 //@ ensures !\result.ok
 export function spotHeaderSignatureRefused(): Central {
-  return centralEntries([80, 75, 1, 3, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97], 1);
+  return centralEntries(hexBytes("504b01033f031400000008000000000000000000050000000900000001000000000000000000000000000000000061", 0), 1);
 }
 
 // pdd_spot: a header that leaves its compressed size and offset to ZIP64 takes them in order from its ZIP64 block, past another block.
-//@ ensures \result.ok && \result.compressed.length === 1 && \result.compressed[0] === 7 && \result.locals.length === 1 && \result.locals[0] === 9
+//@ ensures \result.ok
+//@ ensures \result.compressed.length === 1
+//@ ensures \result.compressed[0] === 7
+//@ ensures \result.locals.length === 1
+//@ ensures \result.locals[0] === 9
 export function spotZip64Header(): Central {
-  return centralEntries([80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 97, 254, 202, 0, 0, 1, 0, 16, 0, 7, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0], 1);
+  return centralEntries(hexBytes("504b01023f031400000008000000000000000000ffffffff090000000100180000000000000000000000ffffffff61feca00000100100007000000000000000900000000000000", 0), 1);
 }
 
 // pdd_spot: a ZIP64 block without room for every value its header leaves to it is refused.
 //@ ensures !\result.ok
 export function spotZip64BlockShortRefused(): Central {
-  return centralEntries([80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 97, 1, 0, 8, 0, 7, 0, 0, 0, 0, 0, 0, 0], 1);
+  return centralEntries(hexBytes("504b01023f031400000008000000000000000000ffffffff0900000001000c0000000000000000000000ffffffff61010008000700000000000000", 0), 1);
 }
 
 // pdd_spot: a ZIP64 block a byte short of the 8 bytes its one value takes is refused.
 //@ ensures !\result.ok
 export function spotZip64BlockByteShortRefused(): Central {
-  return centralEntries([80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97, 1, 0, 7, 0, 7, 0, 0, 0, 0, 0, 0], 1);
+  return centralEntries(hexBytes("504b01023f031400000008000000000000000000ffffffff0900000001000b000000000000000000000000000000610100070007000000000000", 0), 1);
 }
 
 // pdd_spot: a header that leaves a value to ZIP64 with no ZIP64 block is refused.
 //@ ensures !\result.ok
 export function spotZip64BlockMissingRefused(): Central {
-  return centralEntries([80, 75, 1, 2, 63, 3, 20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 9, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 97], 1);
+  return centralEntries(hexBytes("504b01023f031400000008000000000000000000ffffffff0900000001000000000000000000000000000000000061", 0), 1);
 }
 
 // pdd_spot: entries back to back before the directory are read, each one's data after its header, name and extra field.
-//@ ensures \result.ok && \result.data.length === 2 && \result.data[0] === 35 && \result.data[1] === 74
+//@ ensures \result.ok
+//@ ensures \result.data.length === 2
+//@ ensures \result.data[0] === 35
+//@ ensures \result.data[1] === 74
 export function spotEntriesBackToBack(): Spans {
-  return entrySpans([0, 40], [5, 6], [80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0], 80);
+  return entrySpans([0, 40], [5, 6], hexBytes("504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200", 0), 80);
 }
 
 // pdd_spot: an entry that starts before the one before it ends is refused.
 //@ ensures !\result.ok
 export function spotEntriesOverlapRefused(): Spans {
-  return entrySpans([0, 39], [5, 6], [80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0], 80);
+  return entrySpans([0, 39], [5, 6], hexBytes("504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200", 0), 80);
 }
 
 // pdd_spot: an entry that runs into the central directory is refused.
 //@ ensures !\result.ok
 export function spotEntryIntoDirectoryRefused(): Spans {
-  return entrySpans([0, 40], [5, 6], [80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0], 79);
+  return entrySpans([0, 40], [5, 6], hexBytes("504b03041400000000000000000000000000000000000000000005000000504b03041400000000000000000000000000000000000000000002000200", 0), 79);
 }
 
 // pdd_spot: an entry whose local header lacks its signature is refused.
 //@ ensures !\result.ok
 export function spotLocalSignatureRefused(): Spans {
-  return entrySpans([0, 40], [5, 6], [80, 75, 3, 4, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 80, 75, 3, 5, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0], 80);
+  return entrySpans([0, 40], [5, 6], hexBytes("504b03041400000000000000000000000000000000000000000005000000504b03051400000000000000000000000000000000000000000002000200", 0), 80);
 }

@@ -227,164 +227,174 @@ prove_correct entrySpans by
       | (simp_all)
       | (have := invariant_5 (by simpa using if_cond_1); exact this.2 (hall k this.1)))
 
+prove_correct hexDigit by
+  velvet_vcgen [hexDigit] with (expose_names; try finish)
+
+prove_correct hexBytes by
+  velvet_vcgen [hexBytes] with (expose_names; try finish)
+
 prove_correct spotEmptyArchive by
   velvet_vcgen [spotEmptyArchive] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotDirectoryRightBefore by
   velvet_vcgen [spotDirectoryRightBefore] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotDirectoryGapRefused by
   velvet_vcgen [spotDirectoryGapRefused] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotCommentEndsFile by
   velvet_vcgen [spotCommentEndsFile] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotCommentPastFileRefused by
   velvet_vcgen [spotCommentPastFileRefused] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotSecondDiskRefused by
   velvet_vcgen [spotSecondDiskRefused] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotSaturatedNeedsLocator by
   velvet_vcgen [spotSaturatedNeedsLocator] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotZip64Locator by
   velvet_vcgen [spotZip64Locator] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotUnsaturatedLocator by
   velvet_vcgen [spotUnsaturatedLocator] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotLocatorSecondDiskRefused by
   velvet_vcgen [spotLocatorSecondDiskRefused] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotZip64End by
   velvet_vcgen [spotZip64End] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotZip64AgreesWithEnd by
   velvet_vcgen [spotZip64AgreesWithEnd] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotZip64DisagreesRefused by
   velvet_vcgen [spotZip64DisagreesRefused] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotZip64NotAtLocatorRefused by
   velvet_vcgen [spotZip64NotAtLocatorRefused] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotZip64TooBigRefused by
   velvet_vcgen [spotZip64TooBigRefused] with (expose_names; try finish)
-  all_goals decide
+  all_goals decide +kernel
 
 prove_correct spotLastEndRecord by
   velvet_vcgen [spotLastEndRecord] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    rw [lastEndFrom_step _ _ (by decide), if_pos (by decide)]
-    try decide
+    rw [ensures_1_1]
+    decide +kernel
 
 prove_correct spotNoEndRecord by
   velvet_vcgen [spotNoEndRecord] with (expose_names; try finish)
   all_goals
     subst ensures_1
-    rw [lastEndFrom_stop _ _ (by decide)]
-    try decide
+    rw [ensures_1_1]
+    decide +kernel
 
 prove_correct spotOneHeader by
   velvet_vcgen [spotOneHeader] with (expose_names; try finish)
   all_goals
-    have hok : a.ok = true := ensures_1.mpr (by simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]; decide)
+    subst ensures_1
+    have hok : a_1.ok = true := ensures_1_1.mpr (by decide +kernel)
     have hs := ensures_2 hok
     have hv := ensures_3 hok 0 (by omega) (by omega) (by omega) (by omega) (by omega)
-    simp (disch := decide) only [headerAt_zero, Pure.zip64BlockOf, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next] at hv
     simp only [hok, hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2, hv.1, hv.2.1, hv.2.2.1, hv.2.2.2.1, hv.2.2.2.2]
-    try decide
+    try decide +kernel
 
 prove_correct spotCountTooSmallRefused by
   velvet_vcgen [spotCountTooSmallRefused] with (expose_names; try finish)
   all_goals
-    rw [ensures_1]
-    simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]
-    try decide
+    subst ensures_1
+    rw [ensures_1_1]
+    decide +kernel
 
 prove_correct spotCountTooLargeRefused by
   velvet_vcgen [spotCountTooLargeRefused] with (expose_names; try finish)
   all_goals
-    rw [ensures_1]
-    simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]
-    try decide
+    subst ensures_1
+    rw [ensures_1_1]
+    decide +kernel
 
 prove_correct spotHeaderSignatureRefused by
   velvet_vcgen [spotHeaderSignatureRefused] with (expose_names; try finish)
   all_goals
-    rw [ensures_1]
-    simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]
-    try decide
+    subst ensures_1
+    rw [ensures_1_1]
+    decide +kernel
 
 prove_correct spotZip64Header by
   velvet_vcgen [spotZip64Header] with (expose_names; try finish)
   all_goals
-    have hok : a.ok = true := ensures_1.mpr (by simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]; decide)
+    subst ensures_1
+    have hok : a_1.ok = true := ensures_1_1.mpr (by decide +kernel)
     have hs := ensures_2 hok
     have hv := ensures_3 hok 0 (by omega) (by omega) (by omega) (by omega) (by omega)
-    simp (disch := decide) only [headerAt_zero, Pure.zip64BlockOf, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next] at hv
     simp only [hok, hs.1, hs.2.1, hs.2.2.1, hs.2.2.2.1, hs.2.2.2.2, hv.1, hv.2.1, hv.2.2.1, hv.2.2.2.1, hv.2.2.2.2]
-    try decide
+    try decide +kernel
 
 prove_correct spotZip64BlockShortRefused by
   velvet_vcgen [spotZip64BlockShortRefused] with (expose_names; try finish)
   all_goals
-    rw [ensures_1]
-    simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]
-    try decide
+    subst ensures_1
+    rw [ensures_1_1]
+    decide +kernel
 
 prove_correct spotZip64BlockByteShortRefused by
   velvet_vcgen [spotZip64BlockByteShortRefused] with (expose_names; try finish)
   all_goals
-    rw [ensures_1]
-    simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]
-    try decide
+    subst ensures_1
+    rw [ensures_1_1]
+    decide +kernel
 
 prove_correct spotZip64BlockMissingRefused by
   velvet_vcgen [spotZip64BlockMissingRefused] with (expose_names; try finish)
   all_goals
-    rw [ensures_1]
-    simp (disch := decide) only [headersFrom_succ, headersFrom_zero, headerOk_of_block, zip64BlockFrom_short, zip64BlockFrom_past, zip64BlockFrom_found, zip64BlockFrom_next]
-    try decide
+    subst ensures_1
+    rw [ensures_1_1]
+    decide +kernel
 
 prove_correct spotEntriesBackToBack by
   velvet_vcgen [spotEntriesBackToBack] with (expose_names; try finish)
   all_goals
-    have hok : a.ok = true := ensures_1.mpr (by decide)
+    subst ensures_1
+    have hok : a_1.ok = true := ensures_1_1.mpr (by decide +kernel)
     have hs := ensures_4 hok
     simp only [hok, hs.1, hs.2 0 (by rw [hs.1]; decide), hs.2 1 (by rw [hs.1]; decide)]
-    try decide
+    try decide +kernel
 
 prove_correct spotEntriesOverlapRefused by
   velvet_vcgen [spotEntriesOverlapRefused] with (expose_names; try finish)
   all_goals
-    rw [ensures_1]
-    decide
+    subst ensures_1
+    rw [ensures_1_1]
+    decide +kernel
 
 prove_correct spotEntryIntoDirectoryRefused by
   velvet_vcgen [spotEntryIntoDirectoryRefused] with (expose_names; try finish)
   all_goals
-    rw [ensures_1]
-    decide
+    subst ensures_1
+    rw [ensures_1_1]
+    decide +kernel
 
 prove_correct spotLocalSignatureRefused by
   velvet_vcgen [spotLocalSignatureRefused] with (expose_names; try finish)
   all_goals
-    rw [ensures_1]
-    decide
+    subst ensures_1
+    rw [ensures_1_1]
+    decide +kernel
