@@ -1,4 +1,4 @@
-import { finishesMilestone, milestoneOf, milestones, tryCaps, waitingOn, type PlanStep, type WaitingOn } from "./progress-rules.ts";
+import { finishesMilestone, milestoneOf, milestones, stages, tryCaps, waitingOn, type PlanStep, type WaitingOn } from "./progress-rules.ts";
 import type { PlanProgress, ProgressRecord, SetupProgress } from "./progress-record.ts";
 
 /** A backend's name as people know it, such as Verus for verus; the id when no title is given. */
@@ -89,7 +89,7 @@ export function progressLine(record: ProgressRecord, titles: BackendTitles = {},
   return fit(`${head} · ${words.now}${words.next === undefined ? "" : ` · Next: ${words.next}`}`, width);
 }
 
-type Mark = "✓" | "●" | "○" | "✗";
+export type Mark = "✓" | "●" | "○" | "✗";
 
 function milestoneMarks(step: PlanStep | undefined): Mark[] {
   if (step === undefined) return milestones.map(() => "○");
@@ -136,22 +136,53 @@ export function progressStrip(step: PlanStep | undefined): string {
   return `${milestoneMarks(step).join("")} ${at}/${milestones.length}`;
 }
 
-/** The progress as a short checklist: the plan's title, its backends' setup, and its eight milestones. At most ten lines. */
-export function progressChecklist(record: ProgressRecord, titles: BackendTitles = {}): string[] {
+/** One step of a group: its mark, its label, and its tries while it counts them. */
+export interface ProgressItem { mark: Mark; label: string; tries?: string }
+
+/**
+ * One stage of the checklist: Set up, Plan, Prove or Ship (or the inline Quick check), its mark, its items, and how
+ * many of them are done of how many. Set up and Quick check count nothing.
+ */
+export interface ProgressGroup { label: string; mark: Mark; items: ProgressItem[]; done?: number; total?: number }
+
+/** A stage's mark from its items': ✗ when one stopped, ✓ when all are done, ○ when none started, else ●. */
+function stageMark(items: readonly ProgressItem[]): Mark {
+  if (items.some(item => item.mark === "✗")) return "✗";
+  if (items.every(item => item.mark === "✓")) return "✓";
+  if (items.every(item => item.mark === "○")) return "○";
+  return "●";
+}
+
+/** The progress as stages: the backends' setup, then the focused plan's Plan, Prove and Ship, each with its steps. */
+export function progressGroups(record: ProgressRecord, titles: BackendTitles = {}): ProgressGroup[] {
+  const setupItems: ProgressItem[] = record.setup.map(entry => entry.step === "setup.ready"
+    ? { mark: "✓", label: titleOf(titles, entry.backend) }
+    : { mark: "●", label: setupWords(entry, titles).replace(/^Setting up /, "") });
+  const setup: ProgressGroup[] = setupItems.length === 0 ? [] : [{ label: "Set up", mark: stageMark(setupItems), items: setupItems }];
+  if (record.active?.kind === "quick" && record.quick !== undefined) return [...setup, { label: "Quick check", mark: "●", items: [{ mark: "●", label: record.quick.note ?? "Checking" }] }];
   const plan = focusPlan(record);
-  const setup = record.setup.length === 0 ? [] : [
-    record.setup.every(entry => entry.step === "setup.ready")
-      ? `✓ ${record.setup.map(entry => titleOf(titles, entry.backend)).join(", ")} set up`
-      : `● ${record.setup.filter(entry => entry.step !== "setup.ready").map(entry => setupWords(entry, titles)).join("; ")}`,
-  ];
-  if (record.active?.kind === "quick" && record.quick !== undefined) return ["Quick check", ...setup, `● ${record.quick.note ?? "Checking"}`];
-  if (plan === undefined) return setup.length === 0 ? [] : ["Setup", ...setup];
+  if (plan === undefined) return setup;
   const marks = milestoneMarks(plan.step);
-  const lines = milestones.map((milestone, index) => {
-    const step = plan.step;
-    const counting = marks[index] === "●" && (step === "plan.review" || step === "prove.attack");
-    return `${marks[index]} ${milestone.label}${counting ? ` (${tries(plan, step === "plan.review" ? "review" : "attack")})` : ""}`;
-  });
-  const title = record.plans.length > 1 ? `${plan.slug}, plan ${record.plans.indexOf(plan) + 1} of ${record.plans.length}` : plan.slug;
-  return [title, ...setup, ...lines];
+  const counting = plan.step === "plan.review" ? "review" : plan.step === "prove.attack" ? "attack" : undefined;
+  return [...setup, ...stages.map(stage => {
+    const items: ProgressItem[] = milestones.flatMap((milestone, index) => milestone.stage !== stage ? [] : [{
+      mark: marks[index]!, label: milestone.label,
+      ...marks[index] === "●" && counting !== undefined ? { tries: tries(plan, counting) } : {},
+    }]);
+    return { label: stage, mark: stageMark(items), items, done: items.filter(item => item.mark === "✓").length, total: items.length };
+  })];
+}
+
+/** The progress as text: the plan's title, then each stage with its count and its steps indented below it. */
+export function progressChecklist(record: ProgressRecord, titles: BackendTitles = {}): string[] {
+  const groups = progressGroups(record, titles);
+  if (groups.length === 0) return [];
+  const plan = focusPlan(record);
+  const quick = record.active?.kind === "quick" && record.quick !== undefined;
+  const title = quick ? "Quick check" : plan === undefined ? "Setup"
+    : record.plans.length > 1 ? `${plan.slug}, plan ${record.plans.indexOf(plan) + 1} of ${record.plans.length}` : plan.slug;
+  return [title, ...groups.flatMap(group => [
+    `${group.mark} ${group.label}${group.total === undefined ? "" : ` (${group.done} of ${group.total})`}`,
+    ...group.items.map(item => `    ${item.mark} ${item.label}${item.tries === undefined ? "" : ` (${item.tries})`}`),
+  ])];
 }

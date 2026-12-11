@@ -62,7 +62,7 @@ export const progressShowHelp: ToolHelp = {
   usage: "pdd-kit tool progress show [--format line|checklist|json] [--width <n>]",
   details: ["It only reads: it never changes the record. A project with no record prints PDD · No verification in progress."],
   options: [
-    { term: "--format {line|checklist|json}", description: "line: one status line. checklist: the plan's milestones, at most ten lines. json: both, the plan's percentage, who the run waits on, and the record. Default: line." },
+    { term: "--format {line|checklist|json}", description: "line: one status line. checklist: the plan's steps grouped under Set up, Plan, Prove and Ship, each stage with how many of its steps are done. json: both, the plan's percentage, who the run waits on, and the record. Default: line." },
     { term: "--width <n>", description: "Cuts the status line to n characters, ending it in an ellipsis." },
     projectOption,
   ],
@@ -72,7 +72,7 @@ export const progressShowHelp: ToolHelp = {
     { term: "2", description: "An argument or option wasn't recognized." },
   ],
   example: "pdd-kit tool progress show --format checklist",
-  expectedOutput: "refunds\n✓ Verus set up\n✓ What it should do, and how to check it\n● Contracts written and checked\n○ Reviewers agree with the contracts",
+  expectedOutput: "refunds\n✓ Set up\n    ✓ Verus\n● Plan (1 of 5)\n    ✓ What it should do, and how to check it\n    ● Contracts written and checked\n…",
 };
 
 export const progressSummary = "Records and shows where the project's verification stands.";

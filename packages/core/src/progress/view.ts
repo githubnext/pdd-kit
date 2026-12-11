@@ -3,14 +3,14 @@ import { unwatchFile, watchFile } from "node:fs";
 import { registry } from "../backends/registry.ts";
 import type { ProofBackend } from "../backends/types.ts";
 import { progressFile, progressRoot, readProgress, RecordUnreadable } from "./progress-record.ts";
-import { focusPlan, linePrefix, progressChecklist, progressLine, progressPercent, progressTitle, type BackendTitles } from "./render.ts";
+import { focusPlan, linePrefix, progressChecklist, progressGroups, progressLine, progressPercent, progressTitle, type BackendTitles, type ProgressGroup } from "./render.ts";
 
 /** The short name people know each backend by: its title up to the first comma, such as Verus. */
 export const backendTitles = (backends: readonly ProofBackend[] = registry): BackendTitles =>
   Object.fromEntries(backends.map(backend => [backend.id, backend.title.split(",")[0]!.trim()]));
 
 /** What an agent integration draws: the status line and the checklist. */
-export interface ProgressView { root: string; line: string; checklist: string[]; title?: string; percent?: number }
+export interface ProgressView { root: string; line: string; checklist: string[]; groups: ProgressGroup[]; title?: string; percent?: number }
 
 /**
  * The progress of the project `cwd` is in, as an integration draws it, or undefined when the project records none: an
@@ -29,13 +29,13 @@ export async function progressViewAt(root: string, width?: number): Promise<Prog
     const plan = focusPlan(record);
     const title = progressTitle(record);
     return {
-      root, line: progressLine(record, titles, width), checklist: progressChecklist(record, titles),
+      root, line: progressLine(record, titles, width), checklist: progressChecklist(record, titles), groups: progressGroups(record, titles),
       ...title === undefined ? {} : { title },
       ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step) },
     };
   } catch (error) {
     if (!(error instanceof RecordUnreadable)) throw error;
-    return { root, line: `${linePrefix} · The progress record can't be read: run pdd-kit tool progress show for why`, checklist: [] };
+    return { root, line: `${linePrefix} · The progress record can't be read: run pdd-kit tool progress show for why`, checklist: [], groups: [] };
   }
 }
 
@@ -116,30 +116,40 @@ export interface ProgressPanel {
 export const panelCloseCue = "Esc to close";
 
 /**
- * The checklist in a box titled PDD Kit and `heading` (the plan and how far it is), with the cue to close it in its
- * bottom edge. The checklist's own first line, its title, gives way to the heading.
+ * The progress in a box titled PDD Kit and `heading` (the plan and how far it is), with the cue to close it in its
+ * bottom edge. Each stage is a line with its mark and, at the right, how many of its steps are done; its steps are
+ * indented below it, each try count beside its step when it fits and on a line of its own when it doesn't.
  */
-export function panelRows(heading: string | undefined, checklist: readonly string[], width: number, host: Pick<ProgressPanelHost, "measure" | "fit" | "dim">): string[] {
-  const body = checklist.length === 0 ? ["No verification in progress in this project."] : checklist.slice(1);
+export function panelRows(heading: string | undefined, groups: readonly ProgressGroup[], width: number, host: Pick<ProgressPanelHost, "measure" | "fit" | "dim">): string[] {
+  const dim = host.dim ?? (text => text);
+  const lines: { left: string; right?: string }[] = groups.length === 0 ? [{ left: "No verification in progress in this project." }] : groups.flatMap(group => [
+    { left: `${group.mark} ${group.label}`, ...group.total === undefined ? {} : { right: `${group.done} of ${group.total}` } },
+    ...group.items.flatMap(item => {
+      const step = `    ${item.mark} ${item.label}`;
+      if (item.tries === undefined) return [{ left: step }];
+      const together = `${step} (${item.tries})`;
+      return host.measure(together) + 4 <= width ? [{ left: together }] : [{ left: step }, { left: `        (${item.tries})` }];
+    }),
+  ]);
   const title = ` PDD Kit${heading === undefined ? "" : ` · ${heading}`} `;
   const cue = ` ${panelCloseCue} `;
-  const widest = Math.max(...body.map(line => host.measure(line)), host.measure(title) + 2, host.measure(cue) + 2);
-  const inner = Math.max(1, Math.min(widest + 2, width - 2));
-  const dim = host.dim ?? (text => text);
-  const edge = (left: string, label: string, right: string) => {
-    const fill = Math.max(0, inner - host.measure(label) - 1);
-    return `${left}─${label}${"─".repeat(fill)}${right}`;
+  const natural = Math.max(...lines.map(line => host.measure(line.left) + (line.right === undefined ? 0 : host.measure(line.right) + 3)), host.measure(title) + 2, host.measure(cue) + 2);
+  const inner = Math.max(1, Math.min(natural + 2, width - 2));
+  const edge = (left: string, label: string, right: string) => `${left}─${label}${"─".repeat(Math.max(0, inner - host.measure(label) - 1))}${right}`;
+  const row = (line: { left: string; right?: string }) => {
+    const room = inner - 2;
+    const right = line.right === undefined ? "" : dim(line.right);
+    const rightWidth = line.right === undefined ? 0 : host.measure(line.right) + 1;
+    const left = host.fit(line.left, Math.max(1, room - rightWidth));
+    const gap = Math.max(0, room - host.measure(left) - (line.right === undefined ? 0 : host.measure(line.right)));
+    return `│ ${left}${" ".repeat(gap)}${right} │`;
   };
-  const row = (line: string) => {
-    const text = host.fit(line, inner - 2);
-    return `│ ${text}${" ".repeat(Math.max(0, inner - 2 - host.measure(text)))} │`;
-  };
-  return [edge("╭", title, "╮"), ...body.map(row), edge("╰", dim(cue), "╯")];
+  return [edge("╭", title, "╮"), ...lines.map(row), edge("╰", dim(cue), "╯")];
 }
 
 /** The panel for the project `cwd` is in: it reads the record now, and again each time the record changes while open. */
 export function progressPanel(cwd: string, host: ProgressPanelHost): ProgressPanel {
-  let checklist: string[] = [];
+  let groups: ProgressGroup[] = [];
   let heading: string | undefined;
   let unwatch: (() => void) | undefined;
   let closed = false;
@@ -147,7 +157,7 @@ export function progressPanel(cwd: string, host: ProgressPanelHost): ProgressPan
   const load = async () => {
     const view = await progressViewAt(await root).catch(() => undefined);
     if (closed) return;
-    checklist = view?.checklist ?? [];
+    groups = view?.groups ?? [];
     heading = view?.title;
     host.requestRender();
   };
@@ -160,7 +170,7 @@ export function progressPanel(cwd: string, host: ProgressPanelHost): ProgressPan
     unwatch?.();
   };
   return {
-    render: width => panelRows(heading, checklist, width, host),
+    render: width => panelRows(heading, groups, width, host),
     invalidate() {},
     handleInput(data) {
       if (!host.isClose(data)) return false;

@@ -11,7 +11,7 @@ import { runTool } from "../src/backends/tool-cli.ts";
 import { applyClaim, emptyRecord, progressFile, readProgress, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { issueReceipt, worktreeState } from "../src/progress/receipts.ts";
 import { readIndexEntries } from "../src/readers/git-index.ts";
-import { progressBar, progressChecklist, progressLine, progressPercent, progressTitle } from "../src/progress/render.ts";
+import { progressBar, progressChecklist, progressGroups, progressLine, progressPercent, progressTitle } from "../src/progress/render.ts";
 import { panelRows, progressDisplay, progressPanel } from "../src/progress/view.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -168,24 +168,28 @@ test("declared plans keep their order, and the line counts them", native, async 
   assert.equal((await progress(root, "plans", "Bad Slug")).code, 2);
 });
 
-test("the checklist marks done, current and waiting milestones, with the try on the current one, in ten lines at most", () => {
+test("the checklist groups the steps under Set up, Plan, Prove and Ship, each stage with its mark and count, and the try on the current step", () => {
   let record = applyClaim(emptyRecord(), { target: { kind: "setup", backend: "verus" }, step: "setup.ready" }, at);
   record = applyClaim(record, { target: { kind: "plan", slug: "refunds" }, step: "plan.review", try: 2 }, at);
-  const lines = progressChecklist(record, { verus: "Verus" });
-  assert.deepEqual(lines, [
+  assert.deepEqual(progressChecklist(record, { verus: "Verus" }), [
     "refunds",
-    "✓ Verus set up",
-    "✓ What it should do, and how to check it",
-    "✓ Contracts written and checked",
-    "● Reviewers agree with the contracts (try 2 of 5)",
-    "○ Plan written for you to read",
-    "○ You approve the plan",
-    "○ Code and its proof",
-    "○ Proof survives attempts to break it",
-    "○ Build and CI check the proof",
+    "✓ Set up",
+    "    ✓ Verus",
+    "● Plan (2 of 5)",
+    "    ✓ What it should do, and how to check it",
+    "    ✓ Contracts written and checked",
+    "    ● Reviewers agree with the contracts (try 2 of 5)",
+    "    ○ Plan written for you to read",
+    "    ○ You approve the plan",
+    "○ Prove (0 of 2)",
+    "    ○ Code and its proof",
+    "    ○ Proof survives attempts to break it",
+    "○ Ship (0 of 1)",
+    "    ○ Build and CI check the proof",
   ]);
   const blocked = applyClaim(planAt("refunds", "prove.attack"), { target: { kind: "plan", slug: "refunds" }, step: "blocked", note: "the spec needs a decision" }, at);
-  assert.equal(progressChecklist(blocked)[7], "✗ Proof survives attempts to break it");
+  const lines = progressChecklist(blocked);
+  assert.ok(lines.includes("✗ Prove (1 of 2)") && lines.includes("    ✗ Proof survives attempts to break it"), lines.join("\n"));
   assert.equal(progressLine(blocked), "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · Blocked: the spec needs a decision");
 });
 
@@ -237,14 +241,30 @@ test("a display draws the record's line, redraws it when the record changes with
 
 const plainHost = { measure: (text: string) => [...text].length, fit: (text: string, width: number) => [...text].slice(0, width).join("") };
 
-test("the panel boxes the checklist under a title with the plan and how far it is, with the cue to close it in its bottom edge", () => {
-  const lines = panelRows("refunds · 31%", ["refunds", "● Reviewers agree with the contracts (try 2 of 5)"], 80, plainHost);
-  assert.deepEqual(lines, [
-    "╭─ PDD Kit · refunds · 31% ─────────────────────────╮",
-    "│ ● Reviewers agree with the contracts (try 2 of 5) │",
-    "╰─ Esc to close ────────────────────────────────────╯",
+test("the panel boxes the stages under a title with the plan and how far it is, each stage's count at the right, and the cue to close it in its bottom edge", () => {
+  let record = applyClaim(emptyRecord(), { target: { kind: "setup", backend: "verus" }, step: "setup.ready" }, at);
+  record = { ...record, plans: [{ slug: "refundable", step: "prove.attack", tries: { review: 0, attack: 1 }, backends: ["verus"], history: [{ step: "prove.attack", at }] }], active: { kind: "plan", slug: "refundable" } };
+  const groups = progressGroups(record, { verus: "Verus" });
+  assert.deepEqual(panelRows(progressTitle(record), groups, 100, plainHost), [
+    "╭─ PDD Kit · refundable · 81% ────────────────────────────╮",
+    "│ ✓ Set up                                                │",
+    "│     ✓ Verus                                             │",
+    "│ ✓ Plan                                           5 of 5 │",
+    "│     ✓ What it should do, and how to check it            │",
+    "│     ✓ Contracts written and checked                     │",
+    "│     ✓ Reviewers agree with the contracts                │",
+    "│     ✓ Plan written for you to read                      │",
+    "│     ✓ You approve the plan                              │",
+    "│ ● Prove                                          1 of 2 │",
+    "│     ✓ Code and its proof                                │",
+    "│     ● Proof survives attempts to break it (try 1 of 10) │",
+    "│ ○ Ship                                           0 of 1 │",
+    "│     ○ Build and CI check the proof                      │",
+    "╰─ Esc to close ──────────────────────────────────────────╯",
   ]);
-  assert.ok(panelRows(undefined, ["t", "x".repeat(200)], 40, plainHost).every(line => plainHost.measure(line) <= 40), "no line is wider than the screen");
+  const narrow = panelRows(progressTitle(record), groups, 44, plainHost);
+  assert.ok(narrow.every(line => plainHost.measure(line) <= 44), "no line is wider than the screen");
+  assert.ok(narrow.includes("│         (try 1 of 10)                    │"), "a try that doesn't fit beside its step goes on a line of its own");
   assert.equal(panelRows(undefined, [], 80, plainHost)[1], "│ No verification in progress in this project. │");
 });
 

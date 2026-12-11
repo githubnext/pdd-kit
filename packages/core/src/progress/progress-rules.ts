@@ -97,16 +97,20 @@ export function waitingOn(step: Step): WaitingOn {
  * The milestones a plan's checklist shows, in order, and the steps each one covers. Eight, so the checklist with its
  * title and setup line stays within ten lines.
  */
-export const milestones: readonly { label: string; steps: readonly PlanStep[] }[] = [
-  { label: "What it should do, and how to check it", steps: ["plan.intent", "plan.backend"] },
-  { label: "Contracts written and checked", steps: ["plan.spec", "plan.check"] },
-  { label: "Reviewers agree with the contracts", steps: ["plan.review"] },
-  { label: "Plan written for you to read", steps: ["plan.write", "plan.intent-review"] },
-  { label: "You approve the plan", steps: ["plan.ready", "approved"] },
-  { label: "Code and its proof", steps: ["prove.implement"] },
-  { label: "Proof survives attempts to break it", steps: ["prove.attack", "prove.repair", "proved", "blocked", "failed"] },
-  { label: "Build and CI check the proof", steps: ["ship.build", "ship.ci", "ship.done"] },
+export type Stage = "Plan" | "Prove" | "Ship";
+
+export const milestones: readonly { label: string; stage: Stage; steps: readonly PlanStep[] }[] = [
+  { label: "What it should do, and how to check it", stage: "Plan", steps: ["plan.intent", "plan.backend"] },
+  { label: "Contracts written and checked", stage: "Plan", steps: ["plan.spec", "plan.check"] },
+  { label: "Reviewers agree with the contracts", stage: "Plan", steps: ["plan.review"] },
+  { label: "Plan written for you to read", stage: "Plan", steps: ["plan.write", "plan.intent-review"] },
+  { label: "You approve the plan", stage: "Plan", steps: ["plan.ready", "approved"] },
+  { label: "Code and its proof", stage: "Prove", steps: ["prove.implement"] },
+  { label: "Proof survives attempts to break it", stage: "Prove", steps: ["prove.attack", "prove.repair", "proved", "blocked", "failed"] },
+  { label: "Build and CI check the proof", stage: "Ship", steps: ["ship.build", "ship.ci", "ship.done"] },
 ];
+
+export const stages: readonly Stage[] = ["Plan", "Prove", "Ship"];
 
 /** The index of the milestone `step` belongs to. */
 export const milestoneOf = (step: PlanStep): number => milestones.findIndex(milestone => milestone.steps.includes(step));
