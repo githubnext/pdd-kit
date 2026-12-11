@@ -140,7 +140,7 @@ export function isExternalWindow(lines: readonly string[], index: number): boole
  */
 export function palWrote(lines: readonly string[], index: number, module: string, declName: string, known: boolean): string {
   //@ type index nat
-  // A line is PAL's when it is a target fact, its own global's fact in that global's module, or a literal's fact in its function's module; in that module a pure declaration or an external body is assumed, and nothing else is either
+  // A line is PAL's if a target fact, its global's fact in that global's module, or a literal's fact in its function's module, where a pure declaration or external body is assumed; else none
   //@ ensures \result === (isTargetFact(lineAt(lines, index)) ? "pal" : !known ? "" : module === "Global_" + declName && isGlobalFact(lineAt(lines, index), declName) ? "pal" : module !== "Func_" + declName ? "" : isLiteralFact(lineAt(lines, index)) ? "pal" : startsWithText(lineAt(lines, index), "assume val func_" + declName + " ") ? "pure" : isExternalWindow(lines, index) ? "external" : "")
   const line = lineAt(lines, index);
   if (isTargetFact(line)) return "pal";
@@ -217,7 +217,7 @@ export function bodyAt(lines: readonly string[], name: string, pos: number): boo
  * ending in ` =` before the blank line its declaration ends at.
  */
 export function definesBody(lines: readonly string[], name: string): boolean {
-  // A module defines a function's body when one of its lines starts a fn of it followed, past its indented lines, by a line that is only an opening brace, or a let of it with a line ending in an equals sign before the next empty line
+  // A module defines a function's body when a line starts its fn, followed past the indented lines by a lone brace, or its let, with a line ending in an equals sign before the next empty line
   //@ ensures \result <==> exists(pos: nat, pos < lines.length && bodyAt(lines, name, pos))
   //@ type pos nat
   let pos = 0;
