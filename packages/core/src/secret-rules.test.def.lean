@@ -6,6 +6,41 @@ import «secret-rules.test.types»
 
 set_option velvet.semantics.termination "total"
 
+method spotOverlappingFound  returns (res : Int)
+  ensures ensures_1: (res = 4 : Prop)
+  do
+    return Pure.spotOverlappingFound
+
+method spotPartialNotFound  returns (res : Int)
+  ensures ensures_1: (res = 0 : Prop)
+  do
+    return Pure.spotPartialNotFound
+
+method spotCoveredReach  returns (res : String)
+  ensures ensures_1: (res = "0110" : Prop)
+  do
+    return Pure.spotCoveredReach
+
+method spotRunOneMask  returns (res : Int)
+  ensures ensures_1: (res = 3 : Prop)
+  do
+    return Pure.spotRunOneMask
+
+method spotKeptAfterMask  returns (res : Int)
+  ensures ensures_1: (res = 121 : Prop)
+  do
+    return Pure.spotKeptAfterMask
+
+method spotSingleUnitMasked  returns (res : Int)
+  ensures ensures_1: (res = -1 : Prop)
+  do
+    return Pure.spotSingleUnitMasked
+
+method spotCarriageReturnControl  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotCarriageReturnControl
+
 method spotSentToOwnOrigin  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do

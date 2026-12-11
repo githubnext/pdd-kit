@@ -3,19 +3,65 @@ import assert from "node:assert/strict";
 
 import {
   bindRefusal,
+  coveredBy,
+  hasControlUnit,
   headerRefusal,
-  spotCarriageReturnControl,
-  spotCoveredReach,
-  spotKeptAfterMask,
-  spotOverlappingFound,
-  spotPartialNotFound,
-  spotRunOneMask,
-  spotSingleUnitMasked,
+  maskedUnits,
+  occurrenceReach,
 } from "./secret-rules.ts";
 
-// The spot functions of the rules with loops sit in secret-rules.ts; those of headerRefusal and bindRefusal sit here,
-// where lsc reads the two from their contracts alone, so each is proved from its contract, never from the code. Each
-// refuted spot below claims a wrong answer from a spot function's proved contract, and must not prove.
+// The spot functions sit here, where lsc reads the rules from their contracts alone, so each spot is proved from its
+// rule's contract, never from its code. Each refuted spot below claims a wrong answer from a spot function's proved
+// contract, and must not prove.
+
+// pdd_spot: a credential found twice, overlapping, is found at both places: "aa" in "aaa".
+//@ ensures \result === 4
+export function spotOverlappingFound(): number {
+  const reach = occurrenceReach([97, 97, 97], [97, 97]);
+  return reach.length === 3 ? reach[0]! + reach[1]! + reach[2]! : -1;
+}
+
+// pdd_spot: a credential's unit that only part of it follows is no occurrence: "ab" isn't at the last "a" of "aba".
+//@ ensures \result === 0
+export function spotPartialNotFound(): number {
+  const reach = occurrenceReach([97, 98, 97], [97, 98]);
+  return reach.length === 3 ? reach[2]! : -1;
+}
+
+// pdd_spot: an occurrence covers the units it reaches and no more: reach 2 at unit 1 of four units covers units 1 and 2.
+//@ ensures \result === "0110"
+export function spotCoveredReach(): string {
+  const covered = coveredBy([0, 2, 0, 0], [false, false, false, false]);
+  if (covered.length !== 4) return "";
+  return (covered[0]! ? "1" : "0") + (covered[1]! ? "1" : "0") + (covered[2]! ? "1" : "0") + (covered[3]! ? "1" : "0");
+}
+
+// pdd_spot: two covered units that touch make one run, written as one mask: "xaby" with "ab" covered is "x", the mask, "y".
+//@ ensures \result === 3
+export function spotRunOneMask(): number {
+  const masked = maskedUnits([120, 97, 98, 121], [false, true, true, false]);
+  return masked.units.length;
+}
+
+// pdd_spot: a unit that isn't covered is kept at its place: the "y" after the mask.
+//@ ensures \result === 121
+export function spotKeptAfterMask(): number {
+  const masked = maskedUnits([120, 97, 98, 121], [false, true, true, false]);
+  return masked.units.length === 3 ? masked.units[2]! : -2;
+}
+
+// pdd_spot: a text of one covered unit is that one run, written as one mask.
+//@ ensures \result === -1
+export function spotSingleUnitMasked(): number {
+  const masked = maskedUnits([97], [true]);
+  return masked.units.length === 1 ? masked.units[0]! : 0;
+}
+
+// pdd_spot: a carriage return is a control character.
+//@ ensures \result === true
+export function spotCarriageReturnControl(): boolean {
+  return hasControlUnit([116, 13, 10]);
+}
 
 // pdd_spot: a credential goes to the origin it is bound to over https.
 //@ ensures \result === ""
