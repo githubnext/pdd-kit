@@ -197,10 +197,17 @@ const guardsFolder = relative(repositoryRoot, dirname(dirname(fileURLToPath(impo
 const guardFiles: (path: string) => boolean = (() => {
   const files = new Set<string>();
   const visit = (file: string): void => {
-    if (files.has(file) || !existsSync(file) || !statSync(file).isFile()) return;
+    if (files.has(file)) return;
+    // Read, not checked first: a path that is no file to read, missing or a folder, is no guard file.
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      return;
+    }
     files.add(file);
     if (!/\.[cm]?[jt]s$/.test(file)) return;
-    for (const [, imported] of readFileSync(file, "utf8").matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) visit(resolve(dirname(file), imported!));
+    for (const [, imported] of text.matchAll(/(?:\bfrom|\bimport)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) visit(resolve(dirname(file), imported!));
   };
   const walk = (folder: string): void => {
     for (const entry of readdirSync(folder, { withFileTypes: true })) {
