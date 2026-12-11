@@ -37,7 +37,7 @@ method isCommit (commit : String) returns (res : Bool)
     while hex && i < commit.length
       invariant invariant_1: (i ≤ commit.length : Prop)
       invariant invariant_2: (hex → ∀ k : Nat, k < i → JSString.indexOf "0123456789abcdef" (JSString.slice commit k (k + 1)) ≥ 0 : Prop)
-      invariant invariant_3: (¬(hex) → i ≥ 1 ∧ i - 1 < commit.length ∧ JSString.indexOf "0123456789abcdef" (JSString.slice commit (i - 1) i) < 0 : Prop)
+      invariant invariant_3: (¬(hex) → i ≥ 1 ∧ JSString.indexOf "0123456789abcdef" (JSString.slice commit (i - 1) i) < 0 : Prop)
       decreasing commit.length - i
     do
       hex := JSString.indexOf "0123456789abcdef" (JSString.slice commit i (i + 1)) ≥ 0
@@ -121,11 +121,9 @@ method wrongSums (wantFiles : Array String) (wantSums : Array String) (haveFiles
       let mut differs : Bool := false
       let mut i : Nat := 0
       while i < haveFiles.size && i < haveSums.size
-        invariant invariant_7: (k < wantFiles.size : Prop)
-        invariant invariant_8: (k < wantSums.size : Prop)
-        invariant invariant_9: (i ≤ haveFiles.size : Prop)
-        invariant invariant_10: (i ≤ haveSums.size : Prop)
-        invariant invariant_11: (differs ↔ (∃ h : Nat, h < i ∧ haveFiles[h]! = wantFiles[k]! ∧ haveSums[h]! ≠ wantSums[k]!) : Prop)
+        invariant invariant_7: (i ≤ haveFiles.size : Prop)
+        invariant invariant_8: (i ≤ haveSums.size : Prop)
+        invariant invariant_9: (differs ↔ (∃ h : Nat, h < i ∧ haveFiles[h]! = wantFiles[k]! ∧ haveSums[h]! ≠ wantSums[k]!) : Prop)
         decreasing haveFiles.size - i
       do
         if haveFiles[i]! = wantFiles[k]! && haveSums[i]! ≠ wantSums[k]! then

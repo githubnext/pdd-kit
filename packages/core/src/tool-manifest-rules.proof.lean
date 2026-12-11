@@ -6,7 +6,23 @@ prove_correct isToolsTag by
   velvet_vcgen [isToolsTag] with finish
 
 prove_correct isCommit by
-  velvet_vcgen [isCommit] with finish
+  velvet_vcgen [isCommit] with (expose_names; try finish)
+  -- Every place read is a hex digit when the loop ends with none found otherwise; a non-digit found is at place i - 1.
+  constructor
+  · intro hh
+    refine ⟨by simpa using if_cond, ?_⟩
+    have hi : commit.length ≤ i := by
+      by_contra hlt
+      exact h_done_with (by simp [hh]; omega)
+    intro k hk
+    exact invariant_2 hh k (by omega)
+  · rintro ⟨_, hall⟩
+    by_contra hh
+    obtain ⟨h1, hbad⟩ := invariant_3 hh
+    obtain ⟨k, rfl⟩ : ∃ k, i = k + 1 := ⟨i - 1, by omega⟩
+    have h := hall k (by omega)
+    simp only [Nat.cast_add, Nat.cast_one, Int.add_sub_cancel] at hbad h
+    exact absurd hbad (Int.not_lt.mpr h)
 
 prove_correct unlisted by
   velvet_vcgen [unlisted] with finish
@@ -34,6 +50,6 @@ prove_correct wrongSums by
     have hget : (wrong.push (k : Int))[wrong.size]! = (k : Int) := by
       rw [getElem!_pos (wrong.push (k : Int)) wrong.size (by rw [Array.size_push]; omega), Array.getElem_push_eq]
     rw [hget]
-    obtain ⟨h, hlt, hf, hd⟩ := invariant_11.mp if_cond
+    obtain ⟨h, hlt, hf, hd⟩ := invariant_9.mp if_cond
     refine ⟨by omega, by exact_mod_cast Nat.lt_succ_self k, h, by omega, by omega, ?_⟩
     simpa using And.intro hf hd

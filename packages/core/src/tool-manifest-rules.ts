@@ -45,7 +45,7 @@ export function isCommit(commit: string): boolean {
   while (hex && i < commit.length) {
     //@ invariant i <= commit.length
     //@ invariant hex ==> forall(k: nat, k < i ==> "0123456789abcdef".indexOf(commit.slice(k, k + 1)) >= 0)
-    //@ invariant !hex ==> i >= 1 && i - 1 < commit.length && "0123456789abcdef".indexOf(commit.slice(i - 1, i)) < 0
+    //@ invariant !hex ==> i >= 1 && "0123456789abcdef".indexOf(commit.slice(i - 1, i)) < 0
     //@ decreases commit.length - i
     hex = "0123456789abcdef".indexOf(commit.slice(i, i + 1)) >= 0;
     i = i + 1;
@@ -141,7 +141,6 @@ export function wrongSums(wantFiles: string[], wantSums: string[], haveFiles: st
     let differs = false;
     let i = 0;
     while (i < haveFiles.length && i < haveSums.length) {
-      //@ invariant k < wantFiles.length && k < wantSums.length
       //@ invariant i <= haveFiles.length && i <= haveSums.length
       //@ invariant differs <==> exists(h: nat, h < i && haveFiles[h] === wantFiles[k] && haveSums[h] !== wantSums[k])
       //@ decreases haveFiles.length - i
