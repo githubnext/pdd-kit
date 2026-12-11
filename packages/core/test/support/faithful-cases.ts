@@ -201,12 +201,21 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
         refuses: [],
     },
     "property": {
-        admits: [lines("export function f(s: string, xs: string[]): string {", "  if (s.length < 2) return xs.join(\",\");", "  return s.slice(1, s.length) + s.indexOf(\"a\");", "}")],
+        admits: [
+            lines("export function f(s: string, xs: string[]): string {", "  if (s.length < 2) return xs.join(\",\");", "  return s.slice(1, s.length) + s.indexOf(\"a\");", "}"),
+            // pop as a statement of its own, on a const array the function makes, empty or not.
+            lines("export function f(): number {", "  const xs: number[] = [];", "  xs.pop();", "  xs.push(1);", "  xs.push(2);", "  xs.pop();", "  return xs.length;", "}"),
+        ],
         refuses: [
             [lines("export function f(s: string): number {", "  return s.slice(-1).length;", "}"), "property"],
             [lines("export function f(s: string, k: number): string {", "  return s.slice(k);", "}"), "property"],
             [lines("export function f(): number {", "  const out: number[] = [];", "  const n = out.push(1);", "  return n;", "}"), "property"],
             [lines("export function f(xs: number[]): number {", "  xs.push(1);", "  return xs.length;", "}"), "property"],
+            // pop's value used, pop on a parameter, on a field, and on a let another array was bound to.
+            [lines("export function f(): number {", "  const xs: number[] = [1];", "  const v = xs.pop();", "  return xs.length + (v === undefined ? 0 : v);", "}"), "property"],
+            [lines("export function f(xs: number[]): number {", "  xs.pop();", "  return xs.length;", "}"), "property"],
+            [lines("export function f(r: { xs: number[] }): number {", "  r.xs.pop();", "  return r.xs.length;", "}"), "property"],
+            [lines("export function f(ys: number[]): number {", "  let xs: number[] = [];", "  xs = ys;", "  xs.pop();", "  return ys.length;", "}"), "property"],
             [lines("export function f(s: string): string {", "  return s.toUpperCase();", "}"), "property"],
             [lines("class Box { get n(): number { return 1; } }", "export function f(b: Box): number {", "  return b.n;", "}"), "ClassDeclaration"],
             [lines("export function f(x: { readonly n: number }): number {", "  return x?.n;", "}"), "property"],
@@ -272,6 +281,24 @@ export const entryCases: Record<string, { admits: string[]; refuses: [source: st
             // Lean compares a key by value, JavaScript an array by reference.
             [lines("export function f(): boolean {", "  const m = new Map<number[], number>();", "  m.set([1], 10);", "  return m.has([1]);", "}"), "property"],
             [lines("export function f(): boolean {", "  const s = new Set<number[]>();", "  s.add([1]);", "  return s.has([1]);", "}"), "property"],
+            [lines("interface Map<K, V> {", "  has(key: K): boolean;", "}", "export function f(m: Map<string, number>, k: string): boolean {", "  return m.has(k);", "}"), "property"],
+        ],
+    },
+    "map-get-default": {
+        admits: [
+            lines("export function f(k: string): number {", "  const m = new Map<string, number>();", "  m.set(\"a\", 1);", "  return m.get(k) ?? 0;", "}"),
+            lines("export function f(k: string, d: string): string {", "  const m = new Map<string, string>();", "  m.set(\"a\", \"x\");", "  return m.get(k) ?? d;", "}"),
+            lines("export function f(k: number): boolean {", "  const m = new Map<number, boolean>();", "  m.set(1, false);", "  return m.get(k) ?? true;", "}"),
+            lines("export function f(k: string): number {", "  const m = new Map<string, number>();", "  m.set(k, (m.get(k) ?? 0) + 1);", "  return m.get(k) ?? -1;", "}"),
+        ],
+        refuses: [
+            // A Map that can hold undefined: JavaScript gives the default at a key that holds undefined, lsc's Lean what it holds.
+            [lines("export function f(k: string, v: number | undefined): number {", "  const m = new Map<string, number | undefined>();", "  m.set(\"a\", v);", "  return m.get(k) ?? 0;", "}"), "map-get-default"],
+            [lines("export function f(xs: (number | undefined)[]): number {", "  return xs[0] ?? 0;", "}"), "map-get-default"],
+            [lines("export function f(k: string, d: number): number {", "  const m = new Map<string, number>();", "  return m.get(k) ?? d + 1;", "}"), "map-get-default"],
+            [lines("export function f(k: string): number {", "  const m = new Map<string, number[]>();", "  return (m.get(k) ?? []).length;", "}"), "map-get-default"],
+            // A type the code declares under the name Map isn't the built-in one, which is the only Map lsc writes a get for.
+            [lines("interface Map<K, V> {", "  get(key: K): V | undefined;", "}", "export function f(m: Map<string, number>, k: string): number {", "  return m.get(k) ?? 0;", "}"), "map-get-default"],
         ],
     },
     "callback": {
@@ -554,8 +581,15 @@ export const families: Record<string, Family> = {
             "export function anyEmpty(xs: string[]): boolean {", "  return xs.some(x => x === \"\");", "}",
             "export function allShort(xs: string[]): boolean {", "  return xs.every(x => x.length < 3);", "}",
             "export function upTo(n: number): number[] {", "  //@ type n nat", "  //@ type i nat", "  const out: number[] = [];", "  let i = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    out.push(i * i);", "    i = i + 1;", "  }", "  return out;", "}",
+            // pop as a statement: on an empty array, past every element pushed, and between pushes and length reads.
+            "export function popEmpty(): number {", "  const out: number[] = [];", "  out.pop();", "  out.pop();", "  out.push(7);", "  return out.length;", "}",
+            "export function lastAfter(xs: number[], k: number): number {", "  //@ type k nat", "  //@ type i nat", "  //@ type j nat", "  const out: number[] = [];", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant i <= xs.length", "    //@ decreases xs.length - i", "    out.push(xs[i]!);", "    i = i + 1;", "  }", "  let j = 0;", "  while (j < k) {", "    //@ invariant j <= k", "    //@ decreases k - j", "    out.pop();", "    j = j + 1;", "  }", "  if (out.length > 0) return out[out.length - 1]!;", "  return -1 - out.length;", "}",
+            "export function seesaw(n: number): string {", "  //@ type n nat", "  //@ type i nat", "  const out: number[] = [];", "  let seen = \"\";", "  let i = 0;", "  while (i < n) {", "    //@ invariant i <= n", "    //@ decreases n - i", "    out.push(i);", "    out.push(i + 1);", "    out.pop();", "    seen = seen + out.length + \",\";", "    out.pop();", "    out.pop();", "    seen = seen + out.length + \";\";", "    out.push(i);", "    i = i + 1;", "  }", "  return seen;", "}",
         ),
-        calls: [[], ["a"], ["a", ""], ["abc", "é", "x"], ["--", ".."]].flatMap((xs, i) => [["around", [xs.map((_, k) => k - i), i]], ["has", [xs, "a"]], ["joined", [xs]], ["both", [xs, ["z", "y"]]], ["anyEmpty", [xs]], ["allShort", [xs]], ["upTo", [i * 2]]] as Call[]),
+        calls: [[], ["a"], ["a", ""], ["abc", "é", "x"], ["--", ".."]].flatMap((xs, i) => [
+            ["around", [xs.map((_, k) => k - i), i]], ["has", [xs, "a"]], ["joined", [xs]], ["both", [xs, ["z", "y"]]], ["anyEmpty", [xs]], ["allShort", [xs]], ["upTo", [i * 2]],
+            ["popEmpty", []], ["lastAfter", [xs.map((_, k) => k * 3 - i), i]], ["lastAfter", [xs.map((_, k) => k - 2), 0]], ["lastAfter", [xs.map((_, k) => k + i), xs.length + 1]], ["seesaw", [i * 2]],
+        ] as Call[]),
     },
     "elements": {
         source: lines(
@@ -586,6 +620,19 @@ export const families: Record<string, Family> = {
         ),
         calls: texts.flatMap(k => [["lookup", [k]], ["seen", [k]]] as Call[]).concat([["lookup", ["a"]], ["seen", ["x"]]]),
     },
+    "map-defaults": {
+        source: lines(
+            "export function counted(keys: string[], k: string): number {", "  //@ type i nat", "  const m = new Map<string, number>();", "  let i = 0;", "  while (i < keys.length) {", "    //@ invariant i <= keys.length", "    //@ decreases keys.length - i", "    const key = keys[i]!;", "    m.set(key, (m.get(key) ?? 0) + 1);", "    i = i + 1;", "  }", "  return m.get(k) ?? 0;", "}",
+            "export function named(keys: string[], k: string, d: string): string {", "  //@ type i nat", "  const m = new Map<string, string>();", "  let i = 0;", "  while (i < keys.length) {", "    //@ invariant i <= keys.length", "    //@ decreases keys.length - i", "    const key = keys[i]!;", "    m.set(key, key + \"!\");", "    i = i + 1;", "  }", "  return m.get(k) ?? d;", "}",
+            "export function flagged(keys: number[], k: number): boolean {", "  //@ type i nat", "  const m = new Map<number, boolean>();", "  let i = 0;", "  while (i < keys.length) {", "    //@ invariant i <= keys.length", "    //@ decreases keys.length - i", "    const key = keys[i]!;", "    m.set(key, key > 2);", "    i = i + 1;", "  }", "  return m.get(k) ?? true;", "}",
+        ),
+        // Each key present once, present more than once, and absent, the empty string and non-ASCII keys among them.
+        calls: [[], ["a"], ["a", "b", "a"], ["é", "😀", "é"], ["", "x", ""]].flatMap((keys, i) => [
+            ...["a", "é", "", "z"].map(k => ["counted", [keys, k]] as Call),
+            ["named", [keys, keys[0] ?? "q", "none"]], ["named", [keys, "absent", ""]],
+            ["flagged", [keys.map((_, j) => j + i), i]], ["flagged", [keys.map((_, j) => j + i), 9]],
+        ] as Call[]),
+    },
     "imports": {
         // An imported function's contract is an axiom in lsc's Lean, with no body to run (the closures check decides which
         // imports a function may use), so this family shows only that the import itself changes nothing.
@@ -606,6 +653,102 @@ export const families: Record<string, Family> = {
 
 /** The families whose programs aren't generated: each source must also carry 20 calls. */
 export const handWritten = ["statements", "loops", "breaks", "functions", "constants", "records", "arrays", "elements", "optionals", "collections", "imports", "spots"];
+
+// ── Clauses ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** For each clause entry, files whose `//@` clauses it admits, and files with a clause it refuses. */
+export const clauseCases: Record<string, { admits: string[]; refuses: string[] }> = {
+    "clause-element-read": {
+        admits: [
+            lines("export function f(xs: string[]): string {", "  //@ ensures xs.length > 0 ==> \\result === xs[0]", "  if (xs.length > 0) return xs[0]!;", "  return \"\";", "}"),
+            lines("export function f(xs: number[]): boolean {", "  //@ ensures \\result <==> forall(k: nat, k < xs.length ==> xs[k] !== 3)", "  return !xs.includes(3);", "}"),
+            lines("export function f(xs: string[]): boolean {", "  //@ requires xs.length >= 2", "  //@ ensures \\result <==> xs[1] === \"b\"", "  return xs[1] === \"b\";", "}"),
+            lines("export function f(ok: boolean[]): boolean {", "  //@ ensures \\result <==> !ok[0]", "  return !ok[0];", "}"),
+        ],
+        refuses: [
+            // A record's field named length is a number like any other: it bounds no index, and may be negative.
+            lines("export interface R {", "  length: number;", "}", "export function f(xs: number[], r: R): boolean {", "  //@ ensures \\result <==> (r.length < xs.length ==> xs[r.length] === 3)", "  return true;", "}"),
+            // Lean's default of a string-literal union is its first member, which a comparison with it doesn't tell apart.
+            lines("type K = \"a\" | \"b\";", "export function f(ks: K[]): boolean {", "  //@ ensures \\result <==> ks[0] === \"a\"", "  return ks.length > 0 && ks[0] === \"a\";", "}"),
+            lines("export function f(xs: number[]): number {", "  //@ ensures \\result === xs[0]", "  if (xs.length > 0) return xs[0]!;", "  return 0;", "}"),
+            // A negative index is element 0 in Lean: a literal or a test for truth doesn't tell it from undefined.
+            lines("export function f(xs: string[], i: number): boolean {", "  //@ ensures \\result === (xs[i] === \"tool\")", "  return i >= 0 && i < xs.length && xs[i] === \"tool\";", "}"),
+            lines("export function f(ok: boolean[], i: number): boolean {", "  //@ ensures \\result === !ok[i]", "  return !(i >= 0 && i < ok.length && ok[i]!);", "}"),
+            // A quantifier's name is a new one: a requires about a parameter of the same name says nothing of it.
+            lines("export function f(xs: number[], k: number): boolean {", "  //@ requires 0 <= k && k < xs.length", "  //@ ensures \\result <==> exists(k: int, k < 5 && xs[k] === 3)", "  return xs.includes(3);", "}"),
+            lines("export function f(xs: boolean[]): boolean {", "  //@ ensures \\result === false ==> xs[2] === false", "  return true;", "}"),
+            // A loop in an arm of a match lsc makes is checked too: here the rest of the body, after an early return on
+            // an optional, which lsc reads as the someBody of a someMatch.
+            lines("export function f(x: number | undefined, xs: number[]): number {", "  if (x === undefined) return 0;", "  let i = 0;", "  while (i < xs.length) {", "    //@ invariant xs[0] === 0 || i <= xs.length", "    //@ decreases xs.length - i", "    i = i + 1;", "  }", "  return i + x;", "}"),
+        ],
+    },
+    "clause-subtraction": {
+        admits: [
+            lines("export function f(s: string): boolean {", "  //@ ensures s !== \"\" ==> \\result === (s.slice(s.length - 1, s.length) === \".\")", "  return s.length > 0 && s.slice(s.length - 1, s.length) === \".\";", "}"),
+            lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length < 3", "  return s.length < 3;", "}"),
+            lines("export function f(x: number): boolean {", "  //@ ensures \\result === (x - 3 < 0)", "  return x - 3 < 0;", "}"),
+        ],
+        refuses: [
+            lines("export function f(s: string): boolean {", "  //@ ensures \\result <==> s.length - 3 < 0", "  return s.length < 3;", "}"),
+            // A const lsc writes with no type takes its value's: a length is a natural number in Lean, whatever lsc's IR says.
+            lines("export function f(s: string): boolean {", "  const n = s.length;", "  //@ assert n - 3 >= 0", "  return true;", "}"),
+            lines("export function f(s: string): number {", "  const n = s.length;", "  //@ type i nat", "  let i = 0;", "  while (i < 3) {", "    //@ invariant n - 3 >= 0 || i <= 3", "    //@ decreases 3 - i", "    i = i + 1;", "  }", "  return i;", "}"),
+            // Two copies of one unfaithful clause can't vouch for each other: each is refused.
+            lines("export function f(s: string): boolean {", "  //@ ensures s.length - 1 >= 0", "  //@ ensures s.length - 1 >= 0", "  return true;", "}"),
+            lines("export function f(s: string): boolean {", "  //@ requires s.length - 1 >= 0", "  //@ requires s.length - 1 >= 0", "  return true;", "}"),
+        ],
+    },
+};
+
+/**
+ * Clauses the subset admits, each with Node's reading of it as a JavaScript predicate: the differential test evaluates
+ * the clause's Lean on the Lean method's result and the predicate on Node's, for each input, and finds them the same. The
+ * last function's clause is outside the subset, and its readings differ.
+ */
+export const clauseFamily = {
+    source: lines(
+        "export function firstOr(xs: string[]): string {",
+        "  //@ ensures xs.length > 0 ==> \\result === xs[0]",
+        "  //@ ensures xs.length === 0 ==> \\result === \"none\"",
+        "  if (xs.length > 0) return xs[0]!;",
+        "  return \"none\";",
+        "}",
+        "export function endsWithDot(s: string): boolean {",
+        "  //@ ensures \\result <==> (s !== \"\" && s.slice(s.length - 1, s.length) === \".\")",
+        "  if (s.length < 1) return false;",
+        "  return s.slice(s.length - 1, s.length) === \".\";",
+        "}",
+        "export function noThree(xs: number[]): boolean {",
+        "  //@ ensures \\result <==> forall(k: nat, k < xs.length ==> xs[k] !== 3)",
+        "  return !xs.includes(3);",
+        "}",
+        "export function bothSet(ok: boolean[]): boolean {",
+        "  //@ ensures \\result <==> (ok.length >= 2 && ok[0] && ok[1])",
+        "  return ok.length >= 2 && ok[0]! && ok[1]!;",
+        "}",
+        "export function signOf(b: boolean): number {",
+        "  //@ ensures \\result === 0 - 1 || \\result === 1",
+        "  return b ? 1 : 0 - 1;",
+        "}",
+        "export function head(xs: number[]): number {",
+        "  //@ ensures \\result === xs[0]",
+        "  if (xs.length > 0) return xs[0]!;",
+        "  return 0;",
+        "}",
+    ),
+    checks: [
+        ...[[], ["a"], ["b", "c"], [""], ["x", "y", "z"]].flatMap(xs => [
+            { fn: "firstOr", ensures: 1, args: [xs], node: (r: unknown) => !(xs.length > 0) || r === xs[0] },
+            { fn: "firstOr", ensures: 2, args: [xs], node: (r: unknown) => !(xs.length === 0) || r === "none" },
+        ]),
+        ...["", ".", "a.", "a", "..b", "é."].map(s => ({ fn: "endsWithDot", ensures: 1, args: [s], node: (r: unknown) => r === (s !== "" && s.slice(s.length - 1, s.length) === ".") })),
+        ...[[], [3], [1, 2], [1, 3, 5], [0]].map(xs => ({ fn: "noThree", ensures: 1, args: [xs], node: (r: unknown) => r === xs.every(x => x !== 3) })),
+        ...[[], [true], [true, true], [true, false], [false, true, true]].map(ok => ({ fn: "bothSet", ensures: 1, args: [ok], node: (r: unknown) => r === (ok.length >= 2 && ok[0]! && ok[1]!) })),
+        ...[true, false].map(b => ({ fn: "signOf", ensures: 1, args: [b], node: (r: unknown) => r === 0 - 1 || r === 1 })),
+    ] as { fn: string; ensures: number; args: Value[]; node: (result: unknown) => boolean }[],
+    /** The clause outside the subset, on an input where Lean's reading and Node's differ. */
+    divergent: { fn: "head", ensures: 1, args: [[]] as Value[], node: (r: unknown) => r === ([] as number[])[0] },
+};
 
 /**
  * The calls of the families whose Lean, as the pinned lsc writes it, doesn't build, each as its function and arguments
