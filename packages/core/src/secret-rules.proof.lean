@@ -19,7 +19,7 @@ prove_correct maskedUnits by
   · intro p hp
     rcases Nat.lt_or_ge p (i + 1) with hlt | hge
     · rw [push_getElem!_lt «at» _ p (by omega)]
-      have := invariant_5 p (by omega)
+      have := invariant_6 p (by omega)
       simp only [Array.size_push]
       constructor <;> (push_cast; omega)
     · rw [show p = «at».size by omega, push_getElem!_eq]
@@ -28,35 +28,21 @@ prove_correct maskedUnits by
   · intro p hp hc
     rcases Nat.lt_or_ge p i with hlt | hge
     · rw [push_getElem!_lt «at» _ (p + 1) (by omega), push_getElem!_lt «at» _ p (by omega)]
-      obtain ⟨h1, h2⟩ := invariant_8 p hlt hc
-      have b1 := invariant_5 p (by omega)
-      have b2 := invariant_5 (p + 1) (by omega)
-      refine ⟨h1, ?_⟩
-      rw [push_getElem!_lt units _ («at»[p]!).toNat (by omega)]
-      exact h2
+      obtain ⟨h1, h0, hb, h2⟩ := invariant_9 p hlt hc
+      refine ⟨h1, h0, ?_, ?_⟩
+      · simp only [Array.size_push]; push_cast; omega
+      · rw [push_getElem!_lt units _ («at»[p]!).toNat (by omega)]; exact h2
     · have hpi : p = i := by omega
       subst hpi
-      rw [show p + 1 = «at».size by omega, push_getElem!_eq, push_getElem!_lt «at» _ p (by omega), invariant_4]
+      rw [show p + 1 = «at».size by omega, push_getElem!_eq, push_getElem!_lt «at» _ p (by omega), invariant_5]
       simp only [Array.size_push]
-      refine ⟨(by push_cast; omega), ?_⟩
+      refine ⟨(by push_cast; omega), (by omega), (by push_cast; omega), ?_⟩
       rw [show (↑units.size : Int).toNat = units.size by omega, push_getElem!_eq]
-  · intro p hp hc hc1
-    rcases Nat.lt_or_ge (p + 1) i with hlt | hge
-    · rw [push_getElem!_lt «at» _ (p + 2) (by omega), push_getElem!_lt «at» _ (p + 1) (by omega)]
-      obtain ⟨h1, h2⟩ := invariant_10 p hlt hc hc1
-      have b1 := invariant_5 (p + 1) (by omega)
-      have b2 := invariant_5 (p + 2) (by omega)
-      refine ⟨h1, ?_⟩
-      rw [push_getElem!_lt units _ («at»[p + 1]!).toNat (by omega)]
-      exact h2
-    · have hpi : p + 1 = i := by omega
-      subst hpi
-      simp_all
   -- The first unit of a covered run: the run's -1 is pushed.
   · intro p hp
     rcases Nat.lt_or_ge p (i + 1) with hlt | hge
     · rw [push_getElem!_lt «at» _ p (by omega)]
-      have := invariant_5 p (by omega)
+      have := invariant_6 p (by omega)
       simp only [Array.size_push]
       constructor <;> (push_cast; omega)
     · rw [show p = «at».size by omega, push_getElem!_eq]
@@ -65,37 +51,26 @@ prove_correct maskedUnits by
   · intro p hp hc
     rcases Nat.lt_or_ge p i with hlt | hge
     · rw [push_getElem!_lt «at» _ (p + 1) (by omega), push_getElem!_lt «at» _ p (by omega)]
-      obtain ⟨h1, h2⟩ := invariant_8 p hlt hc
-      have b1 := invariant_5 p (by omega)
-      have b2 := invariant_5 (p + 1) (by omega)
-      refine ⟨h1, ?_⟩
-      rw [push_getElem!_lt units _ («at»[p]!).toNat (by omega)]
-      exact h2
+      obtain ⟨h1, h0, hb, h2⟩ := invariant_9 p hlt hc
+      refine ⟨h1, h0, ?_, ?_⟩
+      · simp only [Array.size_push]; push_cast; omega
+      · rw [push_getElem!_lt units _ («at»[p]!).toNat (by omega)]; exact h2
     · have hpi : p = i := by omega
       subst hpi
       simp_all
-  · intro p hp hc hc1
-    rcases Nat.lt_or_ge (p + 1) i with hlt | hge
-    · rw [push_getElem!_lt «at» _ (p + 2) (by omega), push_getElem!_lt «at» _ (p + 1) (by omega)]
-      obtain ⟨h1, h2⟩ := invariant_10 p hlt hc hc1
-      have b1 := invariant_5 (p + 1) (by omega)
-      have b2 := invariant_5 (p + 2) (by omega)
-      refine ⟨h1, ?_⟩
-      rw [push_getElem!_lt units _ («at»[p + 1]!).toNat (by omega)]
-      exact h2
-    · have hpi : p + 1 = i := by omega
-      subst hpi
-      rw [show p + 1 + 1 = «at».size by omega, push_getElem!_eq, push_getElem!_lt «at» _ (p + 1) (by omega), invariant_4]
-      simp only [Array.size_push]
-      refine ⟨(by push_cast; omega), ?_⟩
-      rw [show (↑units.size : Int).toNat = units.size by omega, push_getElem!_eq]
   -- A later unit of a covered run: nothing is pushed.
   · intro p hp
     rcases Nat.lt_or_ge p (i + 1) with hlt | hge
     · rw [push_getElem!_lt «at» _ p (by omega)]
-      exact invariant_5 p (by omega)
+      exact invariant_6 p (by omega)
     · rw [show p = «at».size by omega, push_getElem!_eq]
       constructor <;> omega
+  · intro p hp hc
+    rcases Nat.lt_or_ge p i with hlt | hge
+    · rw [push_getElem!_lt «at» _ (p + 1) (by omega), push_getElem!_lt «at» _ p (by omega)]
+      exact invariant_9 p hlt hc
+    · have hpi : p = i := by omega
+      subst hpi; simp_all
 
 prove_correct hasControlUnit by
   velvet_vcgen [hasControlUnit] with (expose_names; try finish)
@@ -111,9 +86,15 @@ prove_correct bindRefusal by
 prove_correct spotOverlappingFound by
   velvet_vcgen [spotOverlappingFound] with (expose_names; try finish)
   have hs : a.size = 3 := by simpa using ensures_1
-  have h0 := ensures_2 0 (by decide) (by decide) (by decide)
-  have h1 := ensures_2 1 (by decide) (by decide) (by decide)
-  have h2 := ensures_3 2 (by decide) (by decide)
+  have h0 := ensures_2 0 (by decide) (by decide) (by
+    intro j u hj hu; subst hu
+    have hj' : j = 0 ∨ j = 1 := by simp at hj; omega
+    rcases hj' with rfl | rfl <;> decide)
+  have h1 := ensures_2 1 (by decide) (by decide) (by
+    intro j u hj hu; subst hu
+    have hj' : j = 0 ∨ j = 1 := by simp at hj; omega
+    rcases hj' with rfl | rfl <;> decide)
+  have h2 := ensures_3 2 (by decide) (by rintro ⟨h, -⟩; revert h; decide)
   simp only [hs, ite_true]
   simp at h0 h1
   rw [h0, h1, h2]; rfl
@@ -168,7 +149,7 @@ prove_correct spotKeptAfterMask by
     have e2 := ensures_2
     try simp only [natCastInt] at e3 e2 h1 h2 h3 h4
     have hu : a.units.size = 3 := by omega
-    have k3 := (ensures_4 3 (by decide) (by decide)).2
+    have k3 := (ensures_4 3 (by decide) (by decide)).2.2.2
     have a3 : a.at[3]! = 2 := by omega
     rw [a3] at k3
     simp only [hu, ite_true]

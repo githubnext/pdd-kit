@@ -8,25 +8,25 @@ set_option velvet.semantics.termination "total"
 
 method occurrenceReach (text : Array Int) (form : Array Int) returns (res : Array Int)
   ensures ensures_1: (res.size = text.size : Prop)
-  ensures ensures_2: (∀ k : Nat, k < text.size → k + form.size ≤ text.size → (∀ j : Nat, j < form.size → text[k + j]! = form[j]!) → res[k]! = form.size : Prop)
-  ensures ensures_3: (∀ k : Nat, k < text.size → ¬(k + form.size ≤ text.size ∧ (∀ j : Nat, j < form.size → text[k + j]! = form[j]!)) → res[k]! = 0 : Prop)
+  ensures ensures_2: (∀ k : Nat, k < text.size → k + form.size ≤ text.size → (∀ j : Nat, ∀ u : Nat, j < form.size → u = k + j → u < text.size ∧ text[u]! = form[j]!) → res[k]! = form.size : Prop)
+  ensures ensures_3: (∀ k : Nat, k < text.size → ¬(k + form.size ≤ text.size ∧ (∀ j : Nat, ∀ u : Nat, j < form.size → u = k + j → u < text.size ∧ text[u]! = form[j]!)) → res[k]! = 0 : Prop)
   do
     let mut reach : Array Int := #[]
     let mut k : Nat := 0
     while k < text.size
       invariant invariant_1: (k ≤ text.size : Prop)
       invariant invariant_2: (reach.size = k : Prop)
-      invariant invariant_3: (∀ p : Nat, p < k → p + form.size ≤ text.size → (∀ j : Nat, j < form.size → text[p + j]! = form[j]!) → reach[p]! = form.size : Prop)
-      invariant invariant_4: (∀ p : Nat, p < k → ¬(p + form.size ≤ text.size ∧ (∀ j : Nat, j < form.size → text[p + j]! = form[j]!)) → reach[p]! = 0 : Prop)
+      invariant invariant_3: (∀ p : Nat, p < k → p + form.size ≤ text.size → (∀ j : Nat, ∀ u : Nat, j < form.size → u = p + j → u < text.size ∧ text[u]! = form[j]!) → reach[p]! = form.size : Prop)
+      invariant invariant_4: (∀ p : Nat, p < k → ¬(p + form.size ≤ text.size ∧ (∀ j : Nat, ∀ u : Nat, j < form.size → u = p + j → u < text.size ∧ text[u]! = form[j]!)) → reach[p]! = 0 : Prop)
       decreasing text.size - k
     do
       let mut same : Bool := k + form.size ≤ text.size
       let mut u : Nat := k
       let mut j : Nat := 0
-      while j < form.size
+      while same && j < form.size
         invariant invariant_5: (j ≤ form.size : Prop)
         invariant invariant_6: (u = k + j : Prop)
-        invariant invariant_7: (same ↔ k + form.size ≤ text.size ∧ (∀ q : Nat, q < j → text[k + q]! = form[q]!) : Prop)
+        invariant invariant_7: (same ↔ k + form.size ≤ text.size ∧ (∀ q : Nat, ∀ v : Nat, q < j → v = k + q → v < text.size ∧ text[v]! = form[q]!) : Prop)
         decreasing form.size - j
       do
         if u < text.size && text[u]! ≠ form[j]! then
@@ -64,9 +64,9 @@ method maskedUnits (text : Array Int) (covered : Array Bool) returns (res : Mask
   ensures ensures_1: ((res.«at»).size = text.size + 1 : Prop)
   ensures ensures_2: (res.«at»[0]! = 0 : Prop)
   ensures ensures_3: (res.«at»[text.size]! = (res.units).size : Prop)
-  ensures ensures_4: (∀ i : Nat, i < text.size → ¬(covered[i]!) → res.«at»[i + 1]! = res.«at»[i]! + 1 ∧ res.units[(res.«at»[i]!).toNat]! = text[i]! : Prop)
-  ensures ensures_5: (text.size > 0 → covered[0]! → res.«at»[1]! = 1 ∧ res.units[0]! = -1 : Prop)
-  ensures ensures_6: (∀ i : Nat, i + 1 < text.size → ¬(covered[i]!) → covered[i + 1]! → res.«at»[i + 2]! = res.«at»[i + 1]! + 1 ∧ res.units[(res.«at»[i + 1]!).toNat]! = -1 : Prop)
+  ensures ensures_4: (∀ i : Nat, i < text.size → ¬(covered[i]!) → res.«at»[i + 1]! = res.«at»[i]! + 1 ∧ 0 ≤ res.«at»[i]! ∧ res.«at»[i]! < (res.units).size ∧ res.units[(res.«at»[i]!).toNat]! = text[i]! : Prop)
+  ensures ensures_5: (text.size > 0 → covered[0]! → res.«at»[1]! = 1 ∧ 0 < (res.units).size ∧ res.units[0]! = -1 : Prop)
+  ensures ensures_6: (∀ i : Nat, i + 1 < text.size → ¬(covered[i]!) → covered[i + 1]! → res.«at»[i + 2]! = res.«at»[i + 1]! + 1 ∧ 0 ≤ res.«at»[i + 1]! ∧ res.«at»[i + 1]! < (res.units).size ∧ res.units[(res.«at»[i + 1]!).toNat]! = -1 : Prop)
   ensures ensures_7: (∀ i : Nat, i + 1 < text.size → covered[i]! → covered[i + 1]! → res.«at»[i + 2]! = res.«at»[i + 1]! : Prop)
   do
     let run := -1
@@ -77,15 +77,16 @@ method maskedUnits (text : Array Int) (covered : Array Bool) returns (res : Mask
     while i < text.size
       invariant invariant_1: (i ≤ text.size : Prop)
       invariant invariant_2: («at».size = i + 1 : Prop)
-      invariant invariant_3: («at»[0]! = 0 : Prop)
-      invariant invariant_4: («at»[i]! = units.size : Prop)
-      invariant invariant_5: (∀ p : Nat, p ≤ i → 0 ≤ «at»[p]! ∧ «at»[p]! ≤ units.size : Prop)
-      invariant invariant_6: (i = 0 → ¬(previous) : Prop)
-      invariant invariant_7: (∀ p : Nat, p + 1 = i → (previous ↔ covered[p]!) : Prop)
-      invariant invariant_8: (∀ p : Nat, p < i → ¬(covered[p]!) → «at»[p + 1]! = «at»[p]! + 1 ∧ units[(«at»[p]!).toNat]! = text[p]! : Prop)
-      invariant invariant_9: (i > 0 → covered[0]! → «at»[1]! = 1 ∧ units[0]! = -1 : Prop)
-      invariant invariant_10: (∀ p : Nat, p + 1 < i → ¬(covered[p]!) → covered[p + 1]! → «at»[p + 2]! = «at»[p + 1]! + 1 ∧ units[(«at»[p + 1]!).toNat]! = -1 : Prop)
-      invariant invariant_11: (∀ p : Nat, p + 1 < i → covered[p]! → covered[p + 1]! → «at»[p + 2]! = «at»[p + 1]! : Prop)
+      invariant invariant_3: (0 < «at».size : Prop)
+      invariant invariant_4: («at»[0]! = 0 : Prop)
+      invariant invariant_5: («at»[i]! = units.size : Prop)
+      invariant invariant_6: (∀ p : Nat, p ≤ i → 0 ≤ «at»[p]! ∧ «at»[p]! ≤ units.size : Prop)
+      invariant invariant_7: (i = 0 → ¬(previous) : Prop)
+      invariant invariant_8: (∀ p : Nat, p + 1 = i → (previous ↔ covered[p]!) : Prop)
+      invariant invariant_9: (∀ p : Nat, p < i → ¬(covered[p]!) → «at»[p + 1]! = «at»[p]! + 1 ∧ 0 ≤ «at»[p]! ∧ «at»[p]! < units.size ∧ units[(«at»[p]!).toNat]! = text[p]! : Prop)
+      invariant invariant_10: (i > 0 → covered[0]! → «at»[1]! = 1 ∧ 0 < units.size ∧ units[0]! = -1 : Prop)
+      invariant invariant_11: (∀ p : Nat, p + 1 < i → ¬(covered[p]!) → covered[p + 1]! → «at»[p + 2]! = «at»[p + 1]! + 1 ∧ 0 ≤ «at»[p + 1]! ∧ «at»[p + 1]! < units.size ∧ units[(«at»[p + 1]!).toNat]! = -1 : Prop)
+      invariant invariant_12: (∀ p : Nat, p + 1 < i → covered[p]! → covered[p + 1]! → «at»[p + 2]! = «at»[p + 1]! : Prop)
       decreasing text.size - i
     do
       let here := covered[i]!

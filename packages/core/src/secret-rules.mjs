@@ -19,23 +19,23 @@ export function occurrenceReach(text, form) {
     //@ type u nat
     // An occurrence of a credential is found at every unit where all its units follow in order, overlapping and repeated ones included, and nowhere else
     //@ ensures \result.length === text.length
-    //@ ensures forall(k: nat, k < text.length && k + form.length <= text.length && forall(j: nat, j < form.length ==> text[k + j] === form[j]) ==> \result[k] === form.length)
-    //@ ensures forall(k: nat, k < text.length && !(k + form.length <= text.length && forall(j: nat, j < form.length ==> text[k + j] === form[j])) ==> \result[k] === 0)
+    //@ ensures forall(k: nat, k < text.length && k + form.length <= text.length && forall(j: nat, forall(u: nat, j < form.length && u === k + j ==> u < text.length && text[u] === form[j])) ==> \result[k] === form.length)
+    //@ ensures forall(k: nat, k < text.length && !(k + form.length <= text.length && forall(j: nat, forall(u: nat, j < form.length && u === k + j ==> u < text.length && text[u] === form[j]))) ==> \result[k] === 0)
     const reach = [];
     let k = 0;
     while (k < text.length) {
         //@ invariant k <= text.length
         //@ invariant reach.length === k
-        //@ invariant forall(p: nat, p < k && p + form.length <= text.length && forall(j: nat, j < form.length ==> text[p + j] === form[j]) ==> reach[p] === form.length)
-        //@ invariant forall(p: nat, p < k && !(p + form.length <= text.length && forall(j: nat, j < form.length ==> text[p + j] === form[j])) ==> reach[p] === 0)
+        //@ invariant forall(p: nat, p < k && p + form.length <= text.length && forall(j: nat, forall(u: nat, j < form.length && u === p + j ==> u < text.length && text[u] === form[j])) ==> reach[p] === form.length)
+        //@ invariant forall(p: nat, p < k && !(p + form.length <= text.length && forall(j: nat, forall(u: nat, j < form.length && u === p + j ==> u < text.length && text[u] === form[j]))) ==> reach[p] === 0)
         //@ decreases text.length - k
         let same = k + form.length <= text.length;
         let u = k;
         let j = 0;
-        while (j < form.length) {
+        while (same && j < form.length) {
             //@ invariant j <= form.length
             //@ invariant u === k + j
-            //@ invariant same <==> (k + form.length <= text.length && forall(q: nat, q < j ==> text[k + q] === form[q]))
+            //@ invariant same <==> (k + form.length <= text.length && forall(q: nat, forall(v: nat, q < j && v === k + q ==> v < text.length && text[v] === form[q])))
             //@ decreases form.length - j
             if (u < text.length && text[u] !== form[j])
                 same = false;
@@ -84,9 +84,9 @@ export function maskedUnits(text, covered) {
     // Masking writes each unit that isn't covered as it is, in order, and each run of covered units as one mask, so it writes no covered unit
     //@ ensures \result.at.length === text.length + 1
     //@ ensures \result.at[0] === 0 && \result.at[text.length] === \result.units.length
-    //@ ensures forall(i: nat, i < text.length && !covered[i] ==> \result.at[i + 1] === \result.at[i] + 1 && \result.units[\result.at[i]] === text[i])
-    //@ ensures text.length > 0 && covered[0] ==> \result.at[1] === 1 && \result.units[0] === -1
-    //@ ensures forall(i: nat, i + 1 < text.length && !covered[i] && covered[i + 1] ==> \result.at[i + 2] === \result.at[i + 1] + 1 && \result.units[\result.at[i + 1]] === -1)
+    //@ ensures forall(i: nat, i < text.length && !covered[i] ==> \result.at[i + 1] === \result.at[i] + 1 && 0 <= \result.at[i] && \result.at[i] < \result.units.length && \result.units[\result.at[i]] === text[i])
+    //@ ensures text.length > 0 && covered[0] ==> \result.at[1] === 1 && 0 < \result.units.length && \result.units[0] === -1
+    //@ ensures forall(i: nat, i + 1 < text.length && !covered[i] && covered[i + 1] ==> \result.at[i + 2] === \result.at[i + 1] + 1 && 0 <= \result.at[i + 1] && \result.at[i + 1] < \result.units.length && \result.units[\result.at[i + 1]] === -1)
     //@ ensures forall(i: nat, i + 1 < text.length && covered[i] && covered[i + 1] ==> \result.at[i + 2] === \result.at[i + 1])
     const run = -1;
     const units = [];
@@ -96,13 +96,13 @@ export function maskedUnits(text, covered) {
     while (i < text.length) {
         //@ invariant i <= text.length
         //@ invariant at.length === i + 1
-        //@ invariant at[0] === 0 && at[i] === units.length
+        //@ invariant 0 < at.length && at[0] === 0 && at[i] === units.length
         //@ invariant forall(p: nat, p <= i ==> 0 <= at[p] && at[p] <= units.length)
         //@ invariant i === 0 ==> !previous
         //@ invariant forall(p: nat, p + 1 === i ==> (previous <==> covered[p]))
-        //@ invariant forall(p: nat, p < i && !covered[p] ==> at[p + 1] === at[p] + 1 && units[at[p]] === text[p])
-        //@ invariant i > 0 && covered[0] ==> at[1] === 1 && units[0] === -1
-        //@ invariant forall(p: nat, p + 1 < i && !covered[p] && covered[p + 1] ==> at[p + 2] === at[p + 1] + 1 && units[at[p + 1]] === -1)
+        //@ invariant forall(p: nat, p < i && !covered[p] ==> at[p + 1] === at[p] + 1 && 0 <= at[p] && at[p] < units.length && units[at[p]] === text[p])
+        //@ invariant i > 0 && covered[0] ==> at[1] === 1 && 0 < units.length && units[0] === -1
+        //@ invariant forall(p: nat, p + 1 < i && !covered[p] && covered[p + 1] ==> at[p + 2] === at[p + 1] + 1 && 0 <= at[p + 1] && at[p + 1] < units.length && units[at[p + 1]] === -1)
         //@ invariant forall(p: nat, p + 1 < i && covered[p] && covered[p + 1] ==> at[p + 2] === at[p + 1])
         //@ decreases text.length - i
         const here = covered[i];
