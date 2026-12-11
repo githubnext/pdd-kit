@@ -150,6 +150,25 @@ test("where the environment reads names in any case, as Windows' does, setVariab
   }
 });
 
+test("a test file's process gets a home of its own, HOME, USERPROFILE and the XDG folders, that os.homedir() reads too, and keeps the person's rustup and Elan homes and pdd-kit's tools folder", () => {
+  const person = temporary("pdd-kit-person-");
+  const script = [
+    'import { existsSync } from "node:fs";',
+    'import { homedir } from "node:os";',
+    'import { join } from "node:path";',
+    `import { personal } from ${JSON.stringify(hermetic)};`,
+    "const env = process.env;",
+    'console.log(JSON.stringify({ homedir: homedir(), personal, home: env.HOME, profile: env.USERPROFILE, config: env.XDG_CONFIG_HOME, state: env.XDG_STATE_HOME, rustup: env.RUSTUP_HOME, elan: env.ELAN_HOME, cargo: env.CARGO_HOME, tools: env.PDD_KIT_TOOLS_HOME, identity: existsSync(join(env.HOME, ".gitconfig")) }));',
+  ].join("\n");
+  const env = { ...process.env, HOME: person, USERPROFILE: person, RUSTUP_HOME: undefined, ELAN_HOME: undefined, CARGO_HOME: undefined, PDD_KIT_TOOLS_HOME: undefined };
+  const seen = JSON.parse(execFileSync(process.execPath, ["--import", hermetic, "--input-type=module", "-e", script], { env, encoding: "utf8" })) as Record<string, string | undefined> & { personal: Record<string, string>; identity: boolean };
+  assert.notEqual(seen.home, person, "HOME is the process's own");
+  assert.deepEqual([seen.homedir, seen.profile, seen.config, seen.state], [seen.home, seen.home, join(seen.home!, ".config"), join(seen.home!, ".local", "state")]);
+  assert.equal(seen.identity, true, "a home() of its own, with a git identity");
+  assert.deepEqual([seen.rustup, seen.elan, seen.tools, seen.cargo], [join(person, ".rustup"), join(person, ".elan"), join(person, ".pdd-kit", "tools"), undefined], "rustup's and Elan's homes and pdd-kit's tools folder stay the person's; Cargo's home isn't set");
+  assert.deepEqual(seen.personal, { home: person, rustup: join(person, ".rustup"), cargo: join(person, ".cargo"), elan: join(person, ".elan"), tools: join(person, ".pdd-kit", "tools") });
+});
+
 test("an environment that already holds the case probe's lower-case name still reads as one that tells names apart, so two names differing only in case each get their value back", { skip: windows && "Windows reads a name in any case" }, () => {
   process.env.pdd_kit_hermetic_case_probe = "1";
   delete process.env.PDD_KIT_HERMETIC_TWIN;
