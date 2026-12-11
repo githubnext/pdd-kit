@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 
-import { imports, type Repository } from "./test-plan.ts";
+import { imports, specifiers, type Repository } from "./test-plan.ts";
 
 /**
  * tools.yml's family jobs: the folder under scripts/tools/ whose build.sh and smoke.sh each runs, and the family jobs
@@ -20,18 +20,32 @@ export const familyJobs: Readonly<Record<string, { folder: string; uses: readonl
 
 /**
  * The files every family reads: the workflows that run them, this plan and the module reader it shares with the test
- * plan, the installed dependencies, and the installer each smoke installs through, with what each imports.
+ * plan, the dependencies each job's `npm ci` installs, with every workspace's manifest, and the installer each smoke
+ * installs through, with what each imports.
  */
 const sharedEntries = [
   ".github/workflows/tools.yml",
   ".github/workflows/tools-family.yml",
   ".github/scripts/tools-plan.ts",
   ".github/scripts/test-plan.ts",
+  ".npmrc",
   "package.json",
   "package-lock.json",
   "packages/core/scripts/artifact-install.mjs",
   "packages/core/src/backends/install.ts",
 ];
+
+/** A workspace's manifest, which `npm ci` reads and links: `package.json`'s workspaces are apps/* and packages/*. */
+const workspaceManifest = /^(?:apps|packages)\/[^/]+\/package\.json$/;
+
+/**
+ * The native module's loaders: napi-rs's generated index.js, and binding.mjs, which probes it in a child process. They
+ * load the module's build and its optional platform packages, never a tracked file the plan could follow.
+ */
+const nativeLoaders = new Set(["packages/natives/index.js", "packages/natives/binding.mjs"]);
+
+/** This plan and the module reader it imports: they run only in the plan job, and read the families' files as text. */
+const planFiles = new Set([".github/scripts/tools-plan.ts", ".github/scripts/test-plan.ts"]);
 
 /** scripts/tools' own scripts that only the checksums job runs, which runs only when every family builds: their imports are no family's input. */
 const checksumsOnly = new Set(["scripts/tools/inventory.mjs", "scripts/tools/manifest.mjs"]);
@@ -39,7 +53,8 @@ const checksumsOnly = new Set(["scripts/tools/inventory.mjs", "scripts/tools/man
 const code = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
 const scriptName = /\.(?:sh|ts|mts|cts|js|mjs|cjs|json)$/;
 const repositoryTop = /^(?:\.github|apps|packages|scripts)\//;
-const moduleName = /^(?:\.{1,2}\/|[^/]+\/).*\.(?:ts|mts|cts|js|mjs|cjs)$/;
+const moduleName = /^(?:\.{1,2}\/|[^/@][^/]*\/).*\.(?:ts|mts|cts|js|mjs|cjs)$/;
+const relativeSpecifier = /^\.{1,2}\//;
 
 /** A path a file names that is no tracked file, which the plan can't follow. */
 type Unresolved = { file: string; name: string };
@@ -49,33 +64,73 @@ type Reads = { files: Set<string>; unresolved: Unresolved[] };
 
 /**
  * The tracked files a file reads by name, besides the modules it imports with a string literal (test-plan.ts's
- * `imports`). A shell script, or a module that imports by a computed name, names them as words: a path from its own
- * folder (`$here/../unzip.sh`, `"$HERE/pins.mjs"`), or from the repository's root (`"$repo/packages/core/…/lsc.ts"`),
- * whatever variable stands before it; and, in a module, a path inside a folder another of its strings names
- * (`load("pulse-c/pal.ts")` beside `"packages/core/src/backends"`). A module's string that names a module by a path, not
- * a package, and a shell word that starts at the repository's top folders or climbs out of the file's folder, is
- * unresolved when it names no tracked file.
+ * `imports`). A shell script, a module of scripts/tools/ or one that imports by a computed name names them as words: a
+ * path from its own folder (`$here/../unzip.sh`, `"$HERE/pins.mjs"`), or from the repository's root
+ * (`"$repo/packages/core/…/lsc.ts"`, `join(root, "packages/core/…")`), whatever variable stands before it; and, in a
+ * module, a path inside a folder another of its strings names (`load("pulse-c/pal.ts")` beside
+ * `"packages/core/src/backends"`). Unresolved, so the plan can't follow it: a word that starts at the repository's top
+ * folders or climbs out of the file's folder, or a module's string that names a module by a path, when it names no
+ * tracked file or is built at run time (`$fam`, `${x}`, `*`); a relative import that names no tracked file; and a
+ * module that loads by a computed name but names no module the plan can find.
  */
 export function namedFiles(repository: Repository, path: string, tracked: ReadonlySet<string>, folders: ReadonlySet<string>): { files: string[]; unresolved: Unresolved[] } {
+  if (planFiles.has(path)) return { files: [], unresolved: [] };
   const text = repository.read(path);
-  const computed = code.test(path) && /\b(?:import|require)\s*\(\s*(?!["'`][^"'`$]*["'`]\s*\))/.test(text);
-  if (code.test(path) ? !computed : !path.endsWith(".sh")) return { files: [], unresolved: [] };
+  const isCode = code.test(path);
+  const unresolved: Unresolved[] = [];
+  if (isCode) {
+    for (const specifier of specifiers(text)) {
+      if (relativeSpecifier.test(specifier) && resolvedImport(tracked, folders, path, specifier) === undefined) unresolved.push({ file: path, name: specifier });
+    }
+  }
+  const computed = isCode && /\b(?:import|require)\s*\(\s*(?!["'`][^"'`$]*["'`]\s*\))/.test(text);
+  if (isCode ? !computed && !path.startsWith("scripts/tools/") : !path.endsWith(".sh")) return { files: [], unresolved };
   const here = dirname(path);
-  const words = code.test(path)
+  const words = isCode
     ? [...text.matchAll(/(["'`])((?:\\.|(?!\1)[^\\\n])*)\1/g)].map(match => match[2]!)
     : text.split(/[\s"'`=(){};|&<>]+/);
-  const bases = code.test(path) ? words.filter(word => folders.has(word.replace(/\/$/, ""))).map(word => word.replace(/\/$/, "")) : [];
+  const bases = isCode ? words.filter(word => folders.has(word.replace(/\/$/, ""))).map(word => word.replace(/\/$/, "")) : [];
   const files: string[] = [];
-  const unresolved: Unresolved[] = [];
   for (const raw of words) {
     const word = raw.replace(/^(?:\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\/)+/, "");
-    if (!scriptName.test(word) || /[$*]/.test(word) || /^[a-z]+:/.test(word)) continue;
+    const named = repositoryTop.test(word) || word.startsWith("../") || (isCode && moduleName.test(word.replace(/\$\{[^}]*\}/g, "x")));
+    if (/[$*]/.test(word)) {
+      if (named) unresolved.push({ file: path, name: raw });
+      continue;
+    }
+    if (!scriptName.test(word) || /^[a-z]+:/.test(word)) continue;
     const candidates = [normalize(join(here, word)), normalize(word), ...bases.map(base => normalize(join(base, word)))].map(candidate => candidate.split("\\").join("/"));
     const found = candidates.find(candidate => tracked.has(candidate));
     if (found !== undefined) files.push(found);
-    else if (code.test(path) ? moduleName.test(word) && !word.startsWith("@") : repositoryTop.test(word) || word.startsWith("../")) unresolved.push({ file: path, name: raw });
+    else if (named) unresolved.push({ file: path, name: raw });
   }
-  return { files, unresolved };
+  if (isCode) for (const argument of computedLoads(text)) if (!/["'`]/.test(argument)) unresolved.push({ file: path, name: `a module by a name with no path in it, import(${argument})` });
+  if (computed && !files.some(file => code.test(file))) unresolved.push({ file: path, name: "a module by a computed name, and no module the plan can find" });
+  return { files, unresolved: nativeLoaders.has(path) ? [] : unresolved };
+}
+
+/** The argument of each `import(…)` or `require(…)` in `text` that isn't one string literal. */
+function computedLoads(text: string): string[] {
+  const loads: string[] = [];
+  for (const match of text.matchAll(/\b(?:import|require)\s*\(/g)) {
+    let depth = 1;
+    let end = match.index + match[0].length;
+    while (end < text.length && depth > 0) {
+      if (text[end] === "(") depth++;
+      else if (text[end] === ")") depth--;
+      end++;
+    }
+    const argument = text.slice(match.index + match[0].length, end - 1).trim();
+    if (!/^(["'`])[^"'`$]*\1$/.test(argument)) loads.push(argument);
+  }
+  return loads;
+}
+
+/** The tracked file or folder a relative import or URL names, as test-plan.ts's `imports` resolves one, or undefined. */
+function resolvedImport(tracked: ReadonlySet<string>, folders: ReadonlySet<string>, from: string, specifier: string): string | undefined {
+  const base = normalize(join(dirname(from), specifier)).split("\\").join("/").replace(/\/$/, "");
+  if (specifier.endsWith("/") && (folders.has(base) || base === ".")) return base;
+  return [base, `${base}.ts`, `${base}.mts`, `${base}.js`, `${base}.mjs`, `${base}/index.ts`, `${base}/index.js`].find(candidate => tracked.has(candidate));
 }
 
 /** Every tracked file `start` reads, through imports and names, however deep, and the references it can't follow. */
@@ -101,9 +156,7 @@ export function reads(repository: Repository, start: readonly string[], edges = 
 
 /**
  * Each family folder's inputs, the files every family reads (or more than one does), and each path the families'
- * scripts name that the plan can't follow, as `file names path`. A path that a file every family reads names doesn't
- * count, such as the native module's optional packages and its build's outputs: a change to that file builds every
- * family already, and a file added at that path is one every family reads.
+ * scripts, or the files every family reads, name that the plan can't follow, as `file names path`.
  */
 export function familyInputs(repository: Repository): { inputs: Map<string, Set<string>>; shared: Set<string>; unresolved: string[] } {
   const edges = imports(repository);
@@ -118,12 +171,14 @@ export function familyInputs(repository: Repository): { inputs: Map<string, Set<
     unresolved.push(...found.unresolved);
   }
   const topLevel = repository.files.filter(file => /^scripts\/tools\/[^/]+$/.test(file));
-  const common = reads(repository, [...sharedEntries.filter(file => repository.files.includes(file)), ...topLevel], edges, checksumsOnly);
+  const manifests = repository.files.filter(file => workspaceManifest.test(file));
+  const common = reads(repository, [...sharedEntries.filter(file => repository.files.includes(file)), ...manifests, ...topLevel], edges, checksumsOnly);
+  unresolved.push(...common.unresolved);
   const shared = new Set(common.files);
   const counts = new Map<string, number>();
   for (const files of inputs.values()) for (const file of files) counts.set(file, (counts.get(file) ?? 0) + 1);
   for (const [file, count] of counts) if (count > 1) shared.add(file);
-  return { inputs, shared, unresolved: [...new Set(unresolved.filter(({ file }) => !shared.has(file)).map(({ file, name }) => `${file} names ${name}`))] };
+  return { inputs, shared, unresolved: [...new Set(unresolved.map(({ file, name }) => `${file} names ${name}`))] };
 }
 
 /** A file a pull request changed, and whether it deleted it. */
@@ -141,6 +196,7 @@ export type FamilyPlan = { every: true; why: string } | { every: false; jobs: Ma
  * need from this run.
  */
 export function familyPlan(repository: Repository, changed: readonly Change[]): FamilyPlan {
+  if (changed.length === 0) return { every: true, why: "git lists no file the pull request changes, so the plan can't tell which families it reaches" };
   const { inputs, shared, unresolved } = familyInputs(repository);
   if (unresolved.length > 0) return { every: true, why: `the plan can't follow every file the families read: ${unresolved.join("; ")}` };
   const jobs = new Map<string, string>();

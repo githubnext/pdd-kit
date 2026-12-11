@@ -32,10 +32,12 @@ on:
       - .github/workflows/tools-family.yml
       - .github/scripts/tools-plan.ts
       - .github/scripts/test-plan.ts
+      - .npmrc
       - package.json
       - package-lock.json
+      - apps/*/package.json
+      - packages/*/package.json
       - scripts/tools/**
-      - packages/core/package.json
       - packages/core/register-typescript.mjs
       - packages/core/scripts/**
       - packages/core/src/**

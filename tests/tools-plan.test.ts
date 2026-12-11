@@ -37,7 +37,7 @@ test("a family that a changed family's zips feed builds too, with every family w
 });
 
 test("every family builds for a change to a file every family reads, or more than one, to the plan or the workflows, or for a deleted script", () => {
-  for (const path of ["scripts/tools/unzip.sh", "scripts/tools/pack-staged.sh", "scripts/tools/inventory.mjs", "packages/core/src/backends/install.ts", "packages/core/scripts/artifact-install.mjs", "packages/core/src/backends/pulse-c/toolchain.ts", "packages/core/src/backends/pulse-csharp/setup.ts", ".github/workflows/tools.yml", ".github/workflows/tools-family.yml", ".github/scripts/tools-plan.ts", "package-lock.json"]) {
+  for (const path of ["scripts/tools/unzip.sh", "scripts/tools/pack-staged.sh", "scripts/tools/inventory.mjs", "packages/core/src/backends/install.ts", "packages/core/scripts/artifact-install.mjs", "packages/core/src/backends/pulse-c/toolchain.ts", "packages/core/src/backends/pulse-csharp/setup.ts", ".github/workflows/tools.yml", ".github/workflows/tools-family.yml", ".github/scripts/tools-plan.ts", "package-lock.json", "package.json", "packages/core/package.json", "packages/setup/package.json", "apps/amp-plugin/package.json"]) {
     assert.equal(changing(path), "every", path);
   }
   assert.match((familyPlan(tree, [{ path: "packages/core/src/backends/tla/old.ts", deleted: true }]) as { why: string }).why, /deletes packages\/core\/src\/backends\/tla\/old\.ts/);
@@ -45,14 +45,32 @@ test("every family builds for a change to a file every family reads, or more tha
   assert.deepEqual(built(familyPlan(tree, [{ path: "scripts/tools/tla/fixtures/old.txt", deleted: true }])), ["tla"], "a file gone from a family's folder builds that family");
 });
 
-test("a path a family's script names that the plan can't find, or a module it loads by a name it can't resolve, builds every family", () => {
+test("a path a family's script, or a file every family reads, names that the plan can't find or builds at run time, a relative import of no file, or a module loaded by a name it can't resolve, builds every family", () => {
   const naming = (file: string, line: string): Repository => ({ files, read: path => tree.read(path) + (path === file ? `\n${line}\n` : "") });
-  const missing = naming("scripts/tools/tla/build.sh", 'node "$repo/packages/core/src/backends/tla/gone.ts"');
-  assert.equal(changing("README.md", missing), "every");
-  assert.match((familyPlan(missing, []) as { why: string }).why, /scripts\/tools\/tla\/build\.sh names \$repo\/packages\/core\/src\/backends\/tla\/gone\.ts/);
-  const loaded = naming("scripts/tools/pal/pins.mjs", 'const { gone } = await load("pulse-c/gone.ts");');
-  assert.equal(changing("README.md", loaded), "every");
+  const why = (repository: Repository) => (familyPlan(repository, [{ path: "README.md", deleted: false }]) as { why?: string }).why ?? "";
+  const cases: [file: string, line: string, named: string][] = [
+    ["scripts/tools/tla/build.sh", 'node "$repo/packages/core/src/backends/tla/gone.ts"', "$repo/packages/core/src/backends/tla/gone.ts"],
+    ["scripts/tools/tla/build.sh", 'node "$repo/packages/core/src/backends/$fam/pins.ts"', "$repo/packages/core/src/backends/$fam/pins.ts"],
+    ["scripts/tools/tla/smoke.mjs", 'const extra = join(root, "packages/core/src/backends/tla/gone.ts");', "packages/core/src/backends/tla/gone.ts"],
+    ["scripts/tools/pal/pins.mjs", 'const { gone } = await load("pulse-c/gone.ts");', "pulse-c/gone.ts"],
+    ["scripts/tools/pal/pins.mjs", "const { gone } = await load(`pulse-c/${name}.ts`);", "pulse-c/${name}.ts"],
+    ["packages/core/src/backends/tla/pins.ts", 'import { gone } from "./gone.ts";', "./gone.ts"],
+    ["scripts/tools/pack-staged.sh", 'node "$repo/packages/core/src/backends/gone.ts"', "$repo/packages/core/src/backends/gone.ts"],
+  ];
+  for (const [file, line, named] of cases) assert.ok(why(naming(file, line)).includes(`${file} names ${named}`), `${file}: ${line}`);
+  assert.equal(changing("README.md", naming("scripts/tools/verus/pins.mjs", "const release = await import(process.argv[3]);")), "every", "a computed load beside no module the plan can find");
   assert.deepEqual(familyInputs(tree).unresolved, [], "on this tree the plan follows every path the families' scripts name");
+});
+
+test("a module of scripts/tools/ that names a repository file by its path reads it, static imports or not", () => {
+  const extra = "packages/core/src/backends/verus/support.ts";
+  assert.deepEqual(changing(extra), [], "no family reads it on this tree");
+  const reading: Repository = { files, read: path => tree.read(path) + (path === "scripts/tools/tla/smoke.mjs" ? `\nconst extra = join(root, "${extra}");\n` : "") };
+  assert.deepEqual(changing(extra, reading), ["tla"]);
+});
+
+test("a change git lists no file of builds every family", () => {
+  assert.equal(built(familyPlan(tree, [])), "every");
 });
 
 test("a tag, the nightly run, a run by hand and a merge group build every family, so checksums sees the whole set", () => {
