@@ -889,12 +889,17 @@ test("on macOS, pal-csharp's F* builds with Homebrew's GNU make and tools first 
     await writeFile(join(root, "cellar", formula, "libexec", "gnubin", formula === "make" ? "make" : formula === "gnu-sed" ? "sed" : "date"), `#!/bin/sh\necho "GNU ${formula} $*" >> "${log}"\n`);
   }
   for (const formula of ["gnu-getopt", "bash"]) await mkdir(join(root, "cellar", formula, "bin"), { recursive: true });
-  // Homebrew has bash, coreutils and make, and lacks gnu-getopt and gnu-sed.
+  // Homebrew has bash, coreutils and make, and lacks gnu-getopt and gnu-sed. It pours what has a ready-built package
+  // (none in unbottled/) and fails on the rest, which --build-from-source builds.
+  const have = join(root, "have"), unbottled = join(root, "unbottled");
+  await mkdir(have);
+  await mkdir(unbottled);
+  for (const formula of ["bash", "coreutils", "make"]) await writeFile(join(have, formula), "");
   await writeFile(join(bin, "brew"), [
     "#!/bin/sh",
     `case "$1" in`,
-    `  list) case "$3" in bash | coreutils | make) exit 0 ;; *) exit 1 ;; esac ;;`,
-    `  install) shift; echo "brew install $* HOMEBREW_NO_AUTO_UPDATE=$HOMEBREW_NO_AUTO_UPDATE" >> "${log}" ;;`,
+    `  list) [ -e "${have}/$3" ] ;;`,
+    `  install) shift; echo "brew install $* HOMEBREW_NO_AUTO_UPDATE=$HOMEBREW_NO_AUTO_UPDATE" >> "${log}"; source=; if [ "$1" = --build-from-source ]; then source=1; shift; fi; status=0; for formula in "$@"; do if [ -n "$source" ] || [ ! -e "${unbottled}/$formula" ]; then : > "${have}/$formula"; else status=1; fi; done; exit $status ;;`,
     `  --prefix) echo "${root}/cellar/$2" ;;`,
     "esac",
     "",
@@ -921,11 +926,23 @@ test("on macOS, pal-csharp's F* builds with Homebrew's GNU make and tools first 
 
   // With every formula there, it installs nothing and says nothing of Homebrew, and F* still builds with GNU make.
   await rm(log, { force: true });
-  await writeFile(join(bin, "brew"), (await readFile(join(bin, "brew"), "utf8")).replace("bash | coreutils | make) exit 0", "*) exit 0"));
   const ready = run(upToMake("Darwin-arm64"));
   assert.equal(ready.status, 0, ready.stderr);
   assert.deepEqual((await ready.log).trim().split("\n").slice(0, 1), ["GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools"]);
   assert.doesNotMatch(ready.stdout, /Homebrew/);
+
+  // Where Homebrew has no ready-built package of a formula, as on Intel macOS 26, it builds that one from source.
+  await rm(log, { force: true });
+  for (const formula of ["gnu-getopt", "gnu-sed"]) await rm(join(have, formula));
+  await writeFile(join(unbottled, "gnu-getopt"), "");
+  const intel = run(upToMake("Darwin-x86_64"));
+  assert.equal(intel.status, 0, intel.stderr);
+  assert.deepEqual((await intel.log).trim().split("\n").slice(0, 3), [
+    "brew install gnu-getopt gnu-sed HOMEBREW_NO_AUTO_UPDATE=1",
+    "brew install --build-from-source gnu-getopt HOMEBREW_NO_AUTO_UPDATE=1",
+    "GNU make -C .pdd-kit/vendor/pal-csharp -W tools/install-fstar.sh tools",
+  ]);
+  assert.match(intel.stdout, /^Homebrew has no ready-built package of gnu-getopt for this Mac, so setup builds them from source, which takes some minutes$/m);
 
   // A prefix brew can't name, or one that isn't an absolute folder that's there, stops the install before F*'s build.
   const brewScript = await readFile(join(bin, "brew"), "utf8");

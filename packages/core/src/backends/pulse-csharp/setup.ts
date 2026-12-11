@@ -243,7 +243,11 @@ const macosBuildToolsLine = [
     sh`brew="$(command -v brew)" || { printf '%s\\n' "F*'s build on macOS needs GNU make 4.2 or later (macOS's own make 3.81 stops it) and GNU's bash, getopt, coreutils and sed, from Homebrew, and there is no brew on PATH, so pal-csharp was not installed. Install Homebrew (https://brew.sh), run: brew install "${macosBuildFormulae.join(" ")}", then run setup again." >&2; exit 1; };`.text,
     "missing=;",
     sh`for formula in ${macosBuildFormulae}; do "$brew" list --versions "$formula" >/dev/null 2>&1 || missing="$missing $formula"; done;`.text,
-    `[ -z "$missing" ] || { printf '%s\\n' "F*'s build on macOS needs GNU make 4.2 or later (macOS's own make 3.81 stops it) and GNU's bash, getopt, coreutils and sed, so setup installs the Homebrew formulae of those that are missing:$missing"; HOMEBREW_NO_AUTO_UPDATE=1 "$brew" install $missing; };`,
+    `[ -z "$missing" ] || { printf '%s\\n' "F*'s build on macOS needs GNU make 4.2 or later (macOS's own make 3.81 stops it) and GNU's bash, getopt, coreutils and sed, so setup installs the Homebrew formulae of those that are missing:$missing"; HOMEBREW_NO_AUTO_UPDATE=1 "$brew" install $missing || {`,
+    // Homebrew builds no packages for some Macs (Intel macOS 26, which it supports at Tier 3): what it couldn't pour, it
+    // builds from source.
+    'unpoured=; for formula in $missing; do "$brew" list --versions "$formula" >/dev/null 2>&1 || unpoured="$unpoured $formula"; done;',
+    `[ -z "$unpoured" ] || { printf '%s\\n' "Homebrew has no ready-built package of$unpoured for this Mac, so setup builds them from source, which takes some minutes"; HOMEBREW_NO_AUTO_UPDATE=1 "$brew" install --build-from-source $unpoured; }; }; };`,
     // Each folder comes from its own `brew --prefix`, whose failure stops it, and goes on PATH only when that prefix is
     // absolute and not just "/", and the folder under it is there.
     `brew_folder() { prefix="$("$brew" --prefix "$1")" && case "$prefix" in (/?*) folder="$prefix/$2"; [ -d "$folder" ] ;; (*) false ;; esac || { printf '%s\\n' "Homebrew's $1 has no folder $2 under the prefix brew names for it ('$prefix'), so pal-csharp was not installed" >&2; exit 1; }; };`,
