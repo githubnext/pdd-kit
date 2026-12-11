@@ -31,7 +31,7 @@ import { asciiStandIns, fromStandIns, toStandIns } from "../src/backends/verus/a
 import { friendlyName, parseVir, printNode, readImplNames, readVirLog, readVirPath, VirLogError, type VirPathText } from "../src/backends/verus/vir.ts";
 import { ownTargetDir } from "./support/cargo-target.ts";
 import { packageId, verusLog, verusRunOutput } from "./support/verus-run.ts";
-import { personal, temporary, withVariables } from "./support/hermetic.ts";
+import { personal, setVariables, temporary, withVariables } from "./support/hermetic.ts";
 import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { offlineWithNoTools } from "./support/offline-tools.ts";
 import { skillsRoot } from "./support/repo.ts";
@@ -826,7 +826,8 @@ test("every backend's CI installs its own pinned tools and runs them and the che
         for (const step of [...backend.ci.install, ...backend.ci.steps]) {
             assert.doesNotMatch(step.run.argv.join(" "), /\bpdd-kit tool\b|(^|[;&|(`]|\$\()\s*pdd-kit(?![\w-])|@githubnext\/pdd-kit/m, `${backend.id}: ${step.name}`);
         }
-        for (const file of backend.ci.files ?? []) assert.ok(backend.ci.steps.some(step => step.run.argv.join(" ").includes(file.path)), `${backend.id}: a step runs ${file.path}`);
+        // Each file the project commits for CI is one a step reads: the trust gate a check runs, or a lockfile an install reads.
+        for (const file of backend.ci.files ?? []) assert.ok([...backend.ci.install, ...backend.ci.steps].some(step => step.run.argv.join(" ").includes(file.path)), `${backend.id}: a step reads ${file.path}`);
     }
 });
 
@@ -1625,7 +1626,7 @@ test("pdd-kit tool lists each backend's tools, runs one, and never turns a findi
     assert.equal(await runTool("nowhere", "say", [], io, signal(), [fake]), 2);
     assert.match(err.splice(0).join(""), /no backend or command "nowhere"\. Its backends are fake,/);
     assert.equal(await runTool("fake", "constructor", [], io, signal(), [fake]), 2, "a tool name is looked up, never inherited");
-    assert.match(err.splice(0).join(""), /fake has no tool "constructor"\. Its tools are say, break, knowledge\./);
+    assert.match(err.splice(0).join(""), /fake has no tool "constructor"\. Its tools are say, break, knowledge, ready\./);
     assert.equal(await runTool(undefined, undefined, [], io, signal(), [fake]), 0);
 });
 
@@ -1786,15 +1787,7 @@ test("real Verus: a plan's trusted external_body passes prove when Verus trusts 
 test("the account builds in a private folder of pdd-kit's own per user, one per checkout, made 0700, marked as PDD Kit's, and refused unless it and the folders on its way are this user's alone; CARGO_TARGET_DIR, which the operator sets, takes it elsewhere only outside the checkout, under the same rule", async t => {
     const dir = realpathSync.native(temporary("pdd-kit-account-target-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
-    const saved = { target: process.env.CARGO_TARGET_DIR, tools: process.env.PDD_KIT_TOOLS_HOME };
-    t.after(() => {
-        for (const [name, value] of [["CARGO_TARGET_DIR", saved.target], ["PDD_KIT_TOOLS_HOME", saved.tools]] as const) {
-            if (value === undefined) delete process.env[name];
-            else process.env[name] = value;
-        }
-    });
-    delete process.env.CARGO_TARGET_DIR;
-    process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+    setVariables(t, { CARGO_TARGET_DIR: undefined, PDD_KIT_TOOLS_HOME: join(dir, "state", "tools") });
     const home = join(dir, "state", "verus", "targets");
     const project = join(dir, "project");
     await mkdir(join(project, ".git"), { recursive: true });
@@ -1933,15 +1926,7 @@ test("a system tool the account asks about a folder that doesn't answer in time 
 test("on Windows, one of the account's own folders that was there at the first look, gone and made again by the account, is made private and read before anything is made in it", { skip: process.platform !== "win32" && "access lists are Windows'" }, async t => {
     const dir = realpathSync.native(temporary("pdd-kit-account-again-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
-    const saved = { target: process.env.CARGO_TARGET_DIR, tools: process.env.PDD_KIT_TOOLS_HOME };
-    t.after(() => {
-        for (const [name, value] of [["CARGO_TARGET_DIR", saved.target], ["PDD_KIT_TOOLS_HOME", saved.tools]] as const) {
-            if (value === undefined) delete process.env[name];
-            else process.env[name] = value;
-        }
-    });
-    delete process.env.CARGO_TARGET_DIR;
-    process.env.PDD_KIT_TOOLS_HOME = join(dir, "state", "tools");
+    setVariables(t, { CARGO_TARGET_DIR: undefined, PDD_KIT_TOOLS_HOME: join(dir, "state", "tools") });
     const project = join(dir, "project");
     await mkdir(join(project, ".git"), { recursive: true });
     const target = accountTarget(project, {});
