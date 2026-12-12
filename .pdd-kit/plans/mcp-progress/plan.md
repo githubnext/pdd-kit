@@ -6,13 +6,13 @@
 
 # Summary
 
-- **What it does:** A caller can read progress for a project. TLC checked a model of one read overlapping up to two requests for roots.
+- **What it does:** After initialization, a caller can read progress for a project. TLC checked a model of one read overlapping up to two requests for roots.
 - **Entrypoints:**
   - `pdd_status`, `resources/read` → `runMcpServer`, `progressReader`: The server returns a workspace status line as text or a thread status line as a footer tree.
 
 # Entrypoints
 
-## 1. `pdd_status`, `resources/read` → [`runMcpServer`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/packages/core/src/mcp/server.ts#L141-L387), [`progressReader`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/packages/core/src/mcp/status-line.ts#L55-L69)
+## 1. `pdd_status`, `resources/read` → [`runMcpServer`](https://github.com/githubnext/pdd-kit/blob/98fdb02b04450f82a47665a634474e1e9c9094ea/packages/core/src/mcp/server.ts#L141-L387), [`progressReader`](https://github.com/githubnext/pdd-kit/blob/98fdb02b04450f82a47665a634474e1e9c9094ea/packages/core/src/mcp/status-line.ts#L55-L69)
 
 - **Description:** The server returns a workspace status line as text or a thread status line as a footer tree.
 
@@ -341,6 +341,20 @@ Scenario: withdrawal affects later reads
 </details>
 
 <details>
+<summary>Scenario: the server returns neutral status before initialization</summary>
+
+```gherkin
+@integration @passed
+Scenario: the server returns neutral status before initialization
+  Given a workspace under review and a thread waiting for approval
+  When  a client calls the tool and reads the thread before initialize
+  Then  both replies show the neutral line
+  And   repeating the requests after initialize without a roots capability shows the review and the approval request
+```
+
+</details>
+
+<details>
 <summary>Scenario: an empty list denies the startup project</summary>
 
 ```gherkin
@@ -553,6 +567,33 @@ Scenario: an outside sibling cannot replace a shared project
   Given a shared project under review and a sibling waiting for approval
   When  the caller reads each thread
   Then  the shared review appears but the sibling returns the neutral line
+```
+
+</details>
+
+<details>
+<summary>Scenario: brackets are part of the project name</summary>
+
+```gherkin
+@integration @passed
+Scenario: brackets are part of the project name
+  Given projects with brackets in their names under one shared folder
+  When  a thread folder or just its record resolves through a link outside that folder
+  Then  the footer shows the neutral line
+  And   sharing the literal project [active] lets both the footer and the tool show its review
+```
+
+</details>
+
+<details>
+<summary>Scenario: a Git root ends in whitespace</summary>
+
+```gherkin
+@integration @passed
+Scenario: a Git root ends in whitespace
+  Given two folders whose names differ by a final nonbreaking space
+  When  the client shares the Git checkout with the space in its name
+  Then  both the footer and the tool show that checkout's review
 ```
 
 </details>
@@ -876,6 +917,32 @@ Scenario: the final check rejects a result from a replaced list
   Given one status call and a possible replacement during any wait
   When  TLC checks every transition into the return step
   Then  the attempt uses the current request number and a settled list when roots apply
+```
+
+</details>
+
+<details>
+<summary>Scenario: a replacement grants the same folder</summary>
+
+```gherkin
+@test @checked @SpotRepeatedRoots
+Scenario: a replacement grants the same folder
+  Given a tool call that read a line from A under the first list
+  When  a second list also grants A before the final check and the record is now absent
+  Then  the tool retries under the second request number and returns the neutral line
+```
+
+</details>
+
+<details>
+<summary>Scenario: reject a stale attempt even when the lists match</summary>
+
+```gherkin
+@test @refuted @RefutedSpecAcceptsStaleReturn
+Scenario: reject a stale attempt even when the lists match
+  Given two settled lists that both grant A
+  When  a broken server returns the first attempt instead of retrying
+  Then  TLC finds a counterexample to LatestAtReturn with request number 2 and attempt number 1
 ```
 
 </details>
@@ -1516,7 +1583,7 @@ One `tools/call` for `pdd_status`, or one `resources/read`. The status URI is `u
 _Avoid_: search
 
 **Roots capability**:
-A client declaration that the server must ask which folders the client shares. An empty answer grants nothing. No declaration means no fence.
+A client declaration that the server must ask which folders the client shares. An empty answer grants nothing. Only after `initialize` does no declaration mean no fence.
 _Avoid_: permission to read all projects
 
 **Fence**:
@@ -1628,13 +1695,16 @@ A comparison between a real exchange and a possible execution of the **formal mo
 ## Trusted Computing Base
 
 **Translation to TLA+** *(assumed)*:
-The hand translation covers one valid request after initialization and two roots exchanges. It starts with an empty cache. It permits changes between waits and before output. It omits concurrent reads, other tools, shutdown, batches, malformed messages and repeated initialization. Cancellation of status calls has no modeled effect. → [`McpProgress.tla:1-112`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/models/tla/McpProgress/McpProgress.tla#L1-L112)
+The hand translation covers one valid request after initialization and two roots exchanges. It starts with an empty cache. It permits changes between waits and before output. It omits concurrent reads, other tools, shutdown, batches, malformed messages and repeated initialization. Cancellation of status calls has no modeled effect. → [`McpProgress.tla:1-112`](https://github.com/githubnext/pdd-kit/blob/98fdb02b04450f82a47665a634474e1e9c9094ea/models/tla/McpProgress/McpProgress.tla#L1-L112)
+
+**Independent check of the final comparison** *(assumed)*:
+After two identical grants, the normal script retries. A negative example instead returns the old line. A separate TLC run uses `CONSTANT MaxAsks = 2`, `INIT RepeatedRoots`, `NEXT SkipRetry` and `PROPERTY RefutedSpecAcceptsStaleReturn`. It checks `LatestAtReturn` itself. With `NEXT Play` the same property holds. → [`McpProgressSpots.tla:85-92`](https://github.com/githubnext/pdd-kit/blob/98fdb02b04450f82a47665a634474e1e9c9094ea/models/tla/McpProgress/McpProgressSpots.tla#L85-L92)
 
 **Local roots and paths** *(assumed)*:
-URL filtering and real path checks give the modeled folders. Six lists cover no roots, each single folder and both orders of A and B. Paths remain stable. Aliases, glob syntax, link changes and file races lie outside this check. → [`server.ts:65-124`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/packages/core/src/mcp/server.ts#L65-L124)
+The server converts root URLs to local folders. It checks the thread or workspace folder and the progress file as literal paths through links, not search patterns. The model assumes resolved paths stay fixed. Its six lists cover no roots, each single folder and both orders of A and B. Name parsing, aliases, link changes and file races lie outside TLC. → [`server.ts:70-104`](https://github.com/githubnext/pdd-kit/blob/98fdb02b04450f82a47665a634474e1e9c9094ea/packages/core/src/mcp/server.ts#L70-L104), [`server.ts:221-243`](https://github.com/githubnext/pdd-kit/blob/98fdb02b04450f82a47665a634474e1e9c9094ea/packages/core/src/mcp/server.ts#L221-L243)
 
 **Project lookup and file access** *(assumed)*:
-Git and the filesystem supply the stated project layout. The model merges each helper's internal waits. It does not check real Git metadata access or filesystem containment. → [`progress-record.ts:31-44`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/packages/core/src/progress/progress-record.ts#L31-L44)
+Git and the filesystem supply the stated project layout. The lookup removes Git's line ending, not whitespace in the folder name. The model merges each helper's internal waits. It does not check real Git metadata access or filesystem containment. → [`repository-root.ts:4-20`](https://github.com/githubnext/pdd-kit/blob/c3bb6b2259cff9c63fec13640e81a10701022eea/packages/core/src/plans/repository-root.ts#L4-L20), [`git-root.ts:1-4`](https://github.com/githubnext/pdd-kit/blob/c3bb6b2259cff9c63fec13640e81a10701022eea/packages/core/src/readers/git-root.ts#L1-L4), [`progress-record.ts:31-43`](https://github.com/githubnext/pdd-kit/blob/98fdb02b04450f82a47665a634474e1e9c9094ea/packages/core/src/progress/progress-record.ts#L31-L43)
 
 **Views** *(assumed)*:
 The view supplies the modeled outcome. An unreadable record can produce a diagnostic instead of throwing. The model does not verify record validation or rendering. → [`view.ts:31-52`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/packages/core/src/progress/view.ts#L31-L52)
@@ -1643,7 +1713,7 @@ The view supplies the modeled outcome. An unreadable record can produce a diagno
 The server classifies the thread and URI correctly. The JSON tree preserves the selected line. Styling, character limits and the actual footer display are outside TLC. → [`status-line.ts:44-84`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/packages/core/src/mcp/status-line.ts#L44-L84)
 
 **Scheduling and transport** *(assumed)*:
-Timers fire, operations settle, handlers run and output accepts the reply. Logging does not throw. No check bounds response time or proves delivery. → [`server.ts:148-185`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/packages/core/src/mcp/server.ts#L148-L185)
+Timers fire, operations settle, handlers run and output accepts the reply. Logging does not throw. No check bounds response time or proves delivery. → [`server.ts:148-185`](https://github.com/githubnext/pdd-kit/blob/98fdb02b04450f82a47665a634474e1e9c9094ea/packages/core/src/mcp/server.ts#L148-L185)
 
 **Replay** *(assumed)*:
 The recorder preserves message order, maps synthetic records to the correct line categories and recognizes TLC's verdict. It observes neither private waits nor disk access. → [`replay.mjs:1-166`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/models/tla/McpProgress/crosscheck/replay.mjs#L1-L166)
@@ -1652,7 +1722,7 @@ The recorder preserves message order, maps synthetic records to the correct line
 A violation of TraceUnfinished means the model completed the recorded exchange. The replay fixes view outcomes and excludes unobserved timeouts. → [`TraceMcpProgress.tla:1-24`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/models/tla/McpProgress/crosscheck/TraceMcpProgress.tla#L1-L24)
 
 **Examples in the implementation** *(assumed)*:
-The SDK tests exercise the reported requests and JSON results in temporary projects. The tests do not run a real agent. → [`mcp.test.ts:121-290`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/packages/core/test/mcp.test.ts#L121-L290)
+The SDK and raw JSON-RPC tests exercise the requests and replies in temporary projects, including requests before initialization. They do not run a real agent. → [`mcp.test.ts:122-341`](https://github.com/githubnext/pdd-kit/blob/98fdb02b04450f82a47665a634474e1e9c9094ea/packages/core/test/mcp.test.ts#L122-L341)
 
 **Checks on the warm reader** *(assumed)*:
 The synthetic admission callback reports the paths it receives. The test checks its order, not real path containment. → [`reader.test.mjs:1-27`](https://github.com/githubnext/pdd-kit/blob/5ab058bea578aba34579fd2e30480dc9b61317a6/models/tla/McpProgress/crosscheck/reader.test.mjs#L1-L27)

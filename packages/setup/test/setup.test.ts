@@ -421,6 +421,110 @@ test("asks in a terminal: a yes adds the status line, and a no writes nothing an
   assert.equal((readJson(statusLineSettings(no).claude).statusLine as { type: string }).type, "command");
 });
 
+test("a saved command that appears while setup asks is neither replaced nor reused", { skip }, async () => {
+  for (const before of ['{"statusLine":{"command":"echo mine"}}', "{}"]) {
+    const w = world(["claude"]);
+    const settings = statusLineSettings(w).claude;
+    const saved = join(w.home, ".pdd-kit", "statusline", "claude.json");
+    mkdirSync(dirname(settings), { recursive: true });
+    writeFileSync(settings, before);
+    const { status, out } = await w.setupAnswering([() => {
+      mkdirSync(dirname(saved), { recursive: true });
+      writeFileSync(saved, '{"command":"echo other"}\n');
+      return "yes";
+    }]);
+    assert.equal(status, 0, out);
+    assert.equal(readFileSync(saved, "utf8"), '{"command":"echo other"}\n');
+    assert.equal(readFileSync(settings, "utf8"), before);
+    assert.ok(!readJson(join(w.home, ".pdd-kit", "setup.json")).statusLine);
+    assert.match(out, /won't reuse or replace the saved command/);
+  }
+});
+
+test("neither answer replaces the restore record another Claude profile acquired while setup asked", { skip }, async () => {
+  for (const answer of ["yes", "no"]) {
+    const w = world(["claude"]);
+    const other = join(w.home, "other");
+    const record = join(w.home, ".pdd-kit", "setup.json");
+    let acquired: string | undefined;
+    const { status, out } = await w.setupAnswering([async () => {
+      w.env.CLAUDE_CONFIG_DIR = other;
+      const nested = await w.setup("--status-line", "yes");
+      delete w.env.CLAUDE_CONFIG_DIR;
+      assert.equal(nested.status, 0, nested.out);
+      acquired = readFileSync(record, "utf8");
+      return answer;
+    }]);
+    assert.equal(status, 0, out);
+    assert.equal(readFileSync(record, "utf8"), acquired);
+    assert.ok(!existsSync(statusLineSettings(w).claude));
+    assert.match(out, /kept your status line/);
+    assert.equal((await w.uninstall(["--yes"])).status, 0);
+    assert.ok(!existsSync(join(other, "settings.json")));
+  }
+});
+
+test("consent does not follow a redirected settings link, even with identical files or two empty folders", { skip }, async () => {
+  for (const folder of [false, true]) {
+    const w = world(["claude"]);
+    const settings = statusLineSettings(w).claude;
+    const link = folder ? dirname(settings) : settings;
+    const targets = [join(w.home, "one"), join(w.home, "two")] as const;
+    if (!folder) mkdirSync(dirname(settings));
+    for (const target of targets) {
+      if (folder) mkdirSync(target);
+      else writeFileSync(target, "{}\n");
+    }
+    symlinkSync(targets[0], link);
+    const { status, out } = await w.setupAnswering([() => {
+      rmSync(link);
+      symlinkSync(targets[1], link);
+      return "y";
+    }]);
+    assert.equal(status, 0, out);
+    assert.equal(readlinkSync(link), targets[1]);
+    for (const target of targets) {
+      if (folder) assert.deepEqual(readdirSync(target), []);
+      else assert.equal(readFileSync(target, "utf8"), "{}\n");
+    }
+    assert.match(out, /changed while setup asked/);
+  }
+});
+
+test("a yes applies to the statusLine offered, not to a personal command added while setup asks", { skip }, async () => {
+  const w = world(["claude"]);
+  const settings = statusLineSettings(w).claude;
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, "{}\n");
+  const changed = '{"statusLine":{"command":"echo later"}}\n';
+  const { status, out } = await w.setupAnswering([() => {
+    writeFileSync(settings, changed);
+    return "y";
+  }]);
+  assert.equal(status, 0, out);
+  assert.equal(readFileSync(settings, "utf8"), changed);
+  assert.ok(!existsSync(join(w.home, ".pdd-kit", "statusline", "claude.json")));
+  assert.ok(!readJson(join(w.home, ".pdd-kit", "setup.json")).statusLine);
+  assert.match(out, /changed while setup asked/);
+});
+
+test("a first yes preserves unrelated settings written in the same linked profile while setup asks", { skip }, async () => {
+  const w = world(["claude"]);
+  const settings = statusLineSettings(w).claude;
+  const profile = join(w.home, "profile");
+  mkdirSync(profile);
+  symlinkSync(profile, dirname(settings));
+  const { status, out } = await w.setupAnswering([() => {
+    writeFileSync(settings, '{"model":"opus"}\n');
+    return "yes";
+  }]);
+  assert.equal(status, 0, out);
+  assert.match(out, /status line added/);
+  assert.equal(readJson(settings).model, "opus");
+  assert.equal((await w.uninstall(["--yes"])).status, 0);
+  assert.deepEqual(readJson(settings), { model: "opus" });
+});
+
 test("with no terminal to ask in and no --status-line, writes nothing and says how to add it", { skip }, async () => {
   const w = world(["claude", "copilot", "droid"]);
   const { status, out } = await w.setup();

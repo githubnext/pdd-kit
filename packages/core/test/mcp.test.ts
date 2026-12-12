@@ -10,6 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 
 import { astGrepTool, runAstGrep } from "../src/index.ts";
 import { protocolVersions } from "../src/mcp/server.ts";
+import { git } from "../src/plans/repository-root.ts";
 import { needsNativeAddon } from "../../../tests/support/native-addon.ts";
 import { temporary } from "./support/hermetic.ts";
 
@@ -229,6 +230,21 @@ describe("pdd-kit mcp", () => {
     spawnSync("git", ["init", "-q", checkout]);
     recordProgress(checkout, "plan.review", { review: 2, attack: 0 });
 
+    test("returns neutral status before initialize and serves the same requests after negotiating no roots capability", async () => {
+      const server = rawServer(tracked);
+      const tool = { jsonrpc: "2.0", method: "tools/call", params: { name: "pdd_status" } };
+      const resource = { jsonrpc: "2.0", method: "resources/read", params: { uri: statusLineUri, _meta: codexState(waiting) } };
+      server.send({ ...tool, id: 1 }, { ...resource, id: 2 });
+      assert.equal((await server.reply(1)).result.content[0].text, nothing);
+      assert.deepEqual(JSON.parse((await server.reply(2)).result.contents[0].text).children, [nothing]);
+      server.send({ jsonrpc: "2.0", id: 3, method: "initialize", params: { capabilities: {} } });
+      await server.reply(3);
+      server.send({ ...tool, id: 4 }, { ...resource, id: 5 });
+      assert.equal((await server.reply(4)).result.content[0].text, reviewing);
+      assert.match((await server.reply(5)).result.contents[0].text, /Waiting for you/);
+      assert.equal(await server.close(), 0);
+    });
+
     test("a client that lists no roots sees no project's progress, not even the folder the server started in", async () => {
       const client = await connect(tracked, { roots: [] });
       try {
@@ -246,6 +262,41 @@ describe("pdd-kit mcp", () => {
         assert.equal(await footer(client, tracked), JSON.stringify([reviewing]));
         assert.equal(await footer(client, waiting), JSON.stringify([nothing]), "a sibling project with its own record");
         assert.equal(await footer(client), JSON.stringify([reviewing]), "no thread reads the first root");
+        assert.equal(await status(client), reviewing);
+      } finally {
+        await client.close();
+      }
+    });
+
+    test("treats brackets in project names literally when checking both the folder and its record", async () => {
+      const shared = join(scratch, "shared");
+      const active = join(shared, "[active]");
+      const archived = join(shared, "[archive]");
+      const redirected = join(shared, "[redirected]");
+      recordProgress(active, "plan.review", { review: 2, attack: 0 });
+      recordProgress(join(elsewhere, "old"), "plan.review", { review: 2, attack: 0 });
+      symlinkSync(elsewhere, archived, folderLink);
+      mkdirSync(redirected);
+      symlinkSync(join(tracked, ".pdd-kit"), join(redirected, ".pdd-kit"), folderLink);
+      const client = await connect(project, { roots: async asked => asked === 1 ? [shared] : [active] });
+      try {
+        assert.equal(await footer(client, join(archived, "old")), JSON.stringify([nothing]), "the folder resolves outside the shared root");
+        assert.equal(await footer(client, redirected), JSON.stringify([nothing]), "only the record resolves outside the shared root");
+        await client.sendRootsListChanged();
+        assert.equal(await footer(client, active), JSON.stringify([reviewing]));
+        assert.equal(await status(client), reviewing, "the literal project itself can be the root");
+      } finally {
+        await client.close();
+      }
+    });
+
+    test("keeps trailing whitespace in a shared git root and its progress path", async t => {
+      const folder = join(scratch, "project\u00a0");
+      await git(["init", "-q", folder], { signal: t.signal });
+      recordProgress(folder, "plan.review", { review: 2, attack: 0 });
+      const client = await connect(project, { roots: [folder] });
+      try {
+        assert.equal(await footer(client, folder), JSON.stringify([reviewing]));
         assert.equal(await status(client), reviewing);
       } finally {
         await client.close();

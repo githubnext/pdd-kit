@@ -2,7 +2,7 @@
 \* synth: One initialized session, one id, an initially cold reader and up to MaxAsks roots exchanges.
 \* synth: No batches, transport errors, shutdown, other calls or client reinitialization. Cancellation of a status call stutters.
 \* synth: Ordered lists stand for usable local roots. A/sub belongs to project A. B is separate. Paths and projects stay fixed.
-\* synth: Membership replaces pathOutside. No path aliases, globs or link changes. View outcomes replace record I/O and rendering.
+\* synth: Membership models resolved literal paths. No aliases or link changes. View outcomes replace record I/O and rendering.
 \* synth: Each await below allows a refresh. Only the observable end of a helper's private I/O is modeled.
 EXTENDS Naturals, Sequences  \* synth: request numbers and lists
 CONSTANT MaxAsks  \* synth: the client stops sending notifications at this bound
@@ -68,7 +68,7 @@ Wake ==  \* src: if (pending) await pending;
             /\ attempt' = [Blank EXCEPT !.epoch = asked, !.folder = f, !.allowed = fence]  \* src: const asked = rootsAsked;
             /\ pc' = IF f = "none" \/ (cap /\ fence = {}) THEN "validate" ELSE "folder"  \* src: if (folder === undefined || fenced?.length === 0) return undefined;
     /\ UNCHANGED <<session, roots, input, cache, output>>  \* synth: read only
-Admit(path) == ~cap \/ path \in attempt.allowed \/ (path = "sub" /\ "A" \in attempt.allowed)  \* synth: pathOutside at captured fence
+Admit(path) == ~cap \/ path \in attempt.allowed \/ (path = "sub" /\ "A" \in attempt.allowed)  \* synth: resolved path inside a captured root
 FolderCheck ==  \* src: if (!await admit(folder)) return undefined;
     /\ pc = "folder"  \* synth: no discovery before this check
     /\ IF Admit(attempt.folder)  \* src: let root = roots.get(folder);
