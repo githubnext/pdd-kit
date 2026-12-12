@@ -193,7 +193,8 @@ describe("pdd-kit mcp", () => {
       const leaves = (JSON.parse(long).children as unknown[]).map(child => typeof child === "string" ? child : (child as { children: string[] }).children.join("")).join("");
       assert.ok(Buffer.byteLength(leaves) <= 16 * 1024, `${Buffer.byteLength(leaves)} bytes of leaf text`);
       assert.ok(Buffer.byteLength(long) <= 64 * 1024, `${Buffer.byteLength(long)} bytes of tree`);
-      assert.match(leaves, /^⊢ PDD refunds .* · Blocked: 𝔸\u0001.*…$/su, "the line is cut with an ellipsis");
+      assert.match(leaves, /^⊢ PDD refunds .* · Blocked: 𝔸\\u\{1\}.*…$/su, "the line is cut with an ellipsis, and the note's control character is shown, not sent");
+      assert.doesNotMatch(leaves, /[\u0000-\u001f\u007f-\u009f]/u, "no control character reaches the footer's text");
     } finally {
       await client.close();
     }

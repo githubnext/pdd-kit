@@ -67,4 +67,3 @@ export async function runAgentProgress(kind: "status-line" | "hook", args: reado
   if (printed !== "") io.out(printed);
   return 0;
 }
-
