@@ -14,6 +14,7 @@ import { verusGateCall } from "../verus/account.ts";
 import { verusRelease } from "../verus/release.ts";
 import { gateStanding, lineEndingsAside, looksRetired, servesBackend, type CommittedFile } from "./gate-file-rules.ts";
 import { readBodyLine } from "./body-rules.ts";
+import { lineEnd } from "./comment-rules.ts";
 import { trustGateUsages } from "./main.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
@@ -102,23 +103,19 @@ const assumptions: Record<GateBackend, string> = {
   "verus": "the assumptions in Verus's account of each crate",
 };
 
-/** `text` as comment lines of at most 120 characters, never breaking inside a `code` span. */
+/**
+ * `text` as comment lines of at most 120 characters, never breaking inside a `code` span: comment-rules.ts's lineEnd
+ * says where each line ends, after whole words, and the space it ends at is left out.
+ */
 function commentLines(text: string): string[] {
-  const words: string[] = [];
-  for (const word of text.split(" ")) {
-    if (words.length && (words.at(-1)!.split("`").length % 2 === 0)) words[words.length - 1] += ` ${word}`;
-    else words.push(word);
-  }
   const lines: string[] = [];
-  let line = "//";
-  for (const word of words) {
-    if (line.length + 1 + word.length > 120 && line !== "//") {
-      lines.push(line);
-      line = "//";
-    }
-    line += ` ${word}`;
+  for (let start = 0; start <= text.length; ) {
+    if (!Number.isSafeInteger(start)) throw new Error(`a comment line would start at ${start}, not a whole number`);
+    const end = lineEnd(text, start);
+    lines.push(`// ${text.slice(start, end)}`);
+    start = end + 1;
   }
-  return [...lines, line];
+  return lines;
 }
 
 /**
