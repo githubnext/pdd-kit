@@ -11,7 +11,7 @@ export const git = (args: readonly string[], options: { signal: AbortSignal; max
 export async function repositoryRoot(dir: string, signal: AbortSignal = new AbortController().signal): Promise<string | undefined> {
   try {
     const stdout = await git(["-C", dir, "rev-parse", "--show-toplevel"], { signal });
-    return stdout.trim() || undefined;
+    return stdout.replace(process.platform === "win32" ? /\r?\n$/ : /\n$/, "") || undefined;
   } catch (error) {
     if (signal.aborted) throw error;
     return undefined;

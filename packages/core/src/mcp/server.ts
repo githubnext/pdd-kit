@@ -231,15 +231,15 @@ export async function runMcpServer({
     }
   }
 
-  /**
-   * The progress of the project the folder `folderOf` names is in, read only when the folder, and then the record's file
-   * at the project root it is in, are inside the client's roots, by the check ast_grep's paths pass. Without a folder,
-   * or outside the roots, there is none to show.
-   */
-  const progressIn = (folderOf: () => string | undefined) => withLatestRoots(async fenced => {
+  /** Both the folder and its progress file are literal paths, not ast_grep search patterns. */
+  const progressIn = (folderOf: () => string | undefined) => !initialized ? undefined : withLatestRoots(async fenced => {
     const folder = folderOf();
     if (folder === undefined || fenced?.length === 0) return undefined;
-    return progressOf(folder, async path => fenced === undefined || await pathOutside([path], folder, fenced) === undefined);
+    return progressOf(folder, async path => {
+      if (fenced === undefined) return true;
+      const real = await realPathOf(resolve(path));
+      return real !== undefined && fenced.some(root => isWithin(real, root));
+    });
   });
 
   /** The status line of the workspace: the client's first root, else the folder the server started in outside a plugin. */

@@ -1,7 +1,7 @@
 ----------------------- MODULE McpProgressSpots -----------------------
 EXTENDS McpProgress
 VARIABLES story, step
-Stories == {"tool", "thread", "sibling", "above", "withdraw", "grant", "stale", "late", "plain", "plugin", "bad", "error", "other", "after"}
+Stories == {"tool", "thread", "sibling", "above", "withdraw", "grant", "repeat", "stale", "late", "plain", "plugin", "bad", "error", "other", "after"}
 Call(k) == <<"call", k>>
 Reply(n, fs) == <<"reply", n, fs>>
 Grant(n, fs) == <<Reply(n, fs), <<"apply", n>>>>
@@ -17,6 +17,8 @@ Script ==
       [] story = "withdraw" -> <<Call("sub")>> \o Grant(1, <<"A">>) \o CheckPath \o <<"line">>
                               \o AskAgain(<<"sub">>) \o <<"validate">> \o CheckPath \o Finish
       [] story = "grant" -> <<Call("tool")>> \o Grant(1, <<>>) \o <<"wake">> \o AskAgain(<<"B">>) \o <<"validate">> \o Success
+      [] story = "repeat" -> <<Call("tool")>> \o Grant(1, <<"A">>) \o CheckPath \o <<"line">>
+                            \o AskAgain(<<"A">>) \o <<"validate">> \o CheckPath \o <<"absent">> \o Finish
       [] story = "stale" -> <<Call("default"), Reply(1, <<"A">>)>> \o AskAgain(<<"B">>) \o <<<<"apply", 1>>, "wake">> \o Success
       [] story = "late" -> <<Call("A"), "timeout", Reply(1, <<"A">>), "wake">> \o Finish
       [] story = "plain" -> <<Call("B")>> \o Success
@@ -55,6 +57,7 @@ SpotSiblingDenied == Gives("sibling", <<"tree", "neutral">>)
 SpotAboveDenied == Gives("above", <<"tree", "neutral">>)
 SpotCachedRetry == EndOf("withdraw") => cache["sub"] = "A" /\ output = <<<<"tree", "neutral">>>>
 SpotRetryDenial == Gives("grant", <<"text", "B">>)
+SpotRepeatedRoots == EndOf("repeat") => attempt.epoch = 2 /\ output = <<<<"text", "neutral">>>>
 SpotStaleResolution == Gives("stale", <<"tree", "B">>)
 SpotTimeout == Gives("late", <<"tree", "neutral">>)
 SpotNoCapability == Gives("plain", <<"tree", "B">>)
@@ -78,4 +81,13 @@ RefutedUnreadableHidden == Gives("bad", <<"tree", "neutral">>)
 RefutedExceptionShown == Gives("error", <<"text", "unreadable">>)
 RefutedOtherUriReads == Gives("other", <<"tree", "neutral">>)
 RefutedCheckAtWrite == Gives("after", <<"tree", "neutral">>)
+
+\* Negative control: both settled answers grant A. Only the request number distinguishes a stale return.
+Intent == INSTANCE McpProgressSpec
+RepeatedRoots == Examples /\ story = "repeat"
+SkipRetry == CASE pc = "validate" /\ asked = 2 /\ req[2] = "done" ->
+                    pc' = "return" /\ UNCHANGED <<session, roots, input, waiting, attempt, cache, output, story, step>>
+               [] pc = "return" -> UNCHANGED <<vars, story, step>>
+               [] OTHER -> Play
+RefutedSpecAcceptsStaleReturn == Intent!LatestAtReturn
 =========================================================================
