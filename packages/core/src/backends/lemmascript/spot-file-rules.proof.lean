@@ -110,3 +110,7 @@ prove_correct spotBesideListed by
   · rcases h with ⟨hp, _⟩ | ⟨hm, _⟩
     · exact absurd hp (by decide)
     · exact absurd hm (by decide)
+
+set_option maxHeartbeats 2000000 in
+prove_correct spotSharedBeside by
+  velvet_vcgen [spotSharedBeside] with (expose_names; try finish)

@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { spotBesideListed, spotRefutesOnly, spotUnitMissing, spotUnitThere, spotUnmarked } from "./spot-file-rules.ts";
+import { spotBesideListed, spotRefutesOnly, spotSharedBeside, spotUnitMissing, spotUnitThere, spotUnmarked } from "./spot-file-rules.ts";
 
 test("spotRefutesOnly", () => assert.deepEqual(spotRefutesOnly(), ["a.ts", "a.test.ts"]));
 test("spotUnmarked", () => assert.deepEqual(spotUnmarked(), ["a.ts"]));
 test("spotUnitThere", () => assert.deepEqual(spotUnitThere(), ["a.ts"]));
 test("spotUnitMissing", () => assert.deepEqual(spotUnitMissing(), []));
 test("spotBesideListed", () => assert.deepEqual(spotBesideListed(), ["a.ts"]));
+test("spotSharedBeside", () => assert.deepEqual(spotSharedBeside(), ["a.ts", "a.mts", "a.test.ts"]));
 
 // pdd_refute: refutes_only_file_skipped
 //@ skip
@@ -35,4 +36,11 @@ export function refuteUnitMissing(): string[] {
 //@ ensures exists(k: nat, k < \result.length && \result[k] === "a.test.ts")
 export function refuteBesideListed(): string[] {
   return spotBesideListed();
+}
+
+// pdd_refute: shared_beside_read_twice
+//@ skip
+//@ ensures exists(a: nat, exists(b: nat, a < b && b < \result.length && \result[a] === \result[b]))
+export function refuteSharedBeside(): string[] {
+  return spotSharedBeside();
 }

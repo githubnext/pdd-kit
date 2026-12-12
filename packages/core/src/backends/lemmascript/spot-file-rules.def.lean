@@ -75,3 +75,9 @@ method spotBesideListed  returns (res : Array String)
   do
     let _t4 ← spotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := true }, { file := "a.test.ts", present := false, beside := "a.test.test.ts", marked := false }]
     return _t4
+
+method spotSharedBeside  returns (res : Array String)
+  ensures ensures_1: (∀ a : Nat, a < res.size → ∀ b : Nat, a < b → b < res.size → res[a]! ≠ res[b]! : Prop)
+  do
+    let _t5 ← spotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := true }, { file := "a.mts", present := true, beside := "a.test.ts", marked := true }]
+    return _t5

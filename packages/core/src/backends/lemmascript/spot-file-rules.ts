@@ -89,3 +89,8 @@ export function spotBesideListed(): string[] {
   return spotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: true }, { file: "a.test.ts", present: false, beside: "a.test.test.ts", marked: false }]);
 }
 
+// pdd_spot: the beside file two unit files share is read once.
+//@ ensures forall(a: nat, a < \result.length ==> forall(b: nat, a < b && b < \result.length ==> \result[a] !== \result[b]))
+export function spotSharedBeside(): string[] {
+  return spotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: true }, { file: "a.mts", present: true, beside: "a.test.ts", marked: true }]);
+}
