@@ -228,7 +228,7 @@ async function openLock(lock: string): Promise<number> {
  * takes, and one a stopped pdd-kit held never holds a record up. The file is made once through the project's folder
  * handle and never removed, so no pdd-kit removes another's lock, and what it holds says nothing.
  */
-async function holdingLock<T>(files: ContainedWrites, root: string, work: () => Promise<T>): Promise<T> {
+export async function holdingProgressLock<T>(files: ContainedWrites, root: string, work: () => Promise<T>): Promise<T> {
   const lock = lockFile(root);
   await files.writeNew(lock, "");
   if (await files.kind(lock) !== "file") throw new Error(`${printedPath(lock)} isn't a regular file, so the record can't be locked`);
@@ -274,7 +274,7 @@ export async function changeProgress(root: string, change: (record: ProgressReco
   const files = await containedFolder(root);
   try {
     await ensureIgnored(files, root);
-    return await holdingLock(files, root, async () => {
+    return await holdingProgressLock(files, root, async () => {
       const found = await files.read(progressFile(root));
       const record = found === undefined ? emptyRecord() : parseRecord(found.text, progressFile(root));
       const result = await change(record);

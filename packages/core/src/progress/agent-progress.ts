@@ -7,9 +7,9 @@ import { lstat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { containedFolder } from "../backends/contained-writes.ts";
+import { containedFolder, type ContainedWrites } from "../backends/contained-writes.ts";
 import { runProcess } from "../workflows/lib/processes.ts";
-import { emptyRecord, progressRoot, readProjectFile, stateFolder, writeState } from "./progress-record.ts";
+import { emptyRecord, holdingProgressLock, progressFile, progressRoot, stateFolder, writeState } from "./progress-record.ts";
 import { openBelow } from "./project-files.ts";
 import { progressLine, terminalStyle } from "./render.ts";
 import { progressViewAt } from "./view.ts";
@@ -154,18 +154,13 @@ const shownName = (agent: HookAgent, session: string) => `${agent}-${createHash(
  * Keeps `line` as the one last shown under `name`, replacing the file whole, after removing the files there older than
  * a week. False when the project keeps no state folder, so nothing was kept.
  */
-async function remember(root: string, name: string, line: string): Promise<boolean> {
+async function remember(files: ContainedWrites, root: string, name: string, line: string): Promise<boolean> {
   const folder = join(stateFolder(root), "shown");
-  const files = await containedFolder(root);
-  try {
-    const cutoff = Date.now() - shownKeptMs;
-    for (const entry of await files.list(folder) ?? []) {
-      if (entry.kind !== "file" || entry.name === name) continue;
-      const changed = await lstat(join(folder, entry.name)).then(found => found.mtimeMs, () => undefined);
-      if (changed !== undefined && changed < cutoff) await files.remove(join(folder, entry.name));
-    }
-  } finally {
-    files.close();
+  const cutoff = Date.now() - shownKeptMs;
+  for (const entry of await files.list(folder) ?? []) {
+    if (entry.kind !== "file" || entry.name === name) continue;
+    const changed = await lstat(join(folder, entry.name)).then(found => found.mtimeMs, () => undefined);
+    if (changed !== undefined && changed < cutoff) await files.remove(join(folder, entry.name));
   }
   return await writeState(root, join("shown", name), line);
 }
@@ -183,13 +178,21 @@ export const chatLine = (line: string): string => line.replace(/^(\S+ PDD \S+(?:
  */
 async function changedLine(agent: HookAgent, session: string, folder: string): Promise<string | undefined> {
   const root = await progressRoot(folder);
-  const view = await progressViewAt(root);
-  if (view === undefined) return undefined;
-  const line = chatLine(view.line);
-  const name = shownName(agent, session);
-  const shown = await readProjectFile(root, join(stateFolder(root), "shown", name)).catch(() => undefined);
-  if (shown === line) return undefined;
-  return await remember(root, name, line) ? line : undefined;
+  const files = await containedFolder(root);
+  try {
+    if (await files.kind(progressFile(root)) === "missing") return undefined;
+    return await holdingProgressLock(files, root, async () => {
+      const view = await progressViewAt(root);
+      if (view === undefined) return undefined;
+      const line = chatLine(view.line);
+      const name = shownName(agent, session);
+      const shown = await files.read(join(stateFolder(root), "shown", name));
+      if (shown?.text === line) return undefined;
+      return await remember(files, root, name, line) ? line : undefined;
+    });
+  } finally {
+    files.close();
+  }
 }
 
 /**

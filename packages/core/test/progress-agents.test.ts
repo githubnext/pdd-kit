@@ -10,6 +10,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { registry } from "../src/backends/registry.ts";
+import { execProgram, thisNode } from "../src/program-launch.ts";
 import { chatLine, progressHook, statusLine, type AgentCall } from "../src/progress/agent-progress.ts";
 import { runProgress } from "../src/progress/progress-cli.ts";
 import { progressFile, type ProgressRecord } from "../src/progress/progress-record.ts";
@@ -187,6 +188,27 @@ test("Copilot CLI's hook prints one progress line only when the line changed, an
   const withDir = { ...env, COPILOT_PROJECT_DIR: root };
   assert.equal(await progressHook("copilot", call(claudeStyle, withDir, pluginFolder)), `{"type":"progress","message":"${specMessage}"}\n`, "session_id and the project from COPILOT_PROJECT_DIR");
   assert.equal(await progressHook("copilot", call(claudeStyle, withDir, pluginFolder)), "");
+});
+
+test("overlapping hooks announce a change once per agent and session, including across processes", native, async t => {
+  const root = await folder(t);
+  const env = terminal(home());
+  const gemini = (session: string) => progressHook("gemini", call(geminiPayload(session, root), env, root));
+  const copilot = () => new Promise<string>((done, fail) => {
+    const child = execProgram(thisNode, [cliBin, "tool", "progress", "hook", "copilot"], { cwd: root, env, timeout: 30_000 },
+      (error, out, err) => error || err ? fail(error ?? new Error(err)) : done(out));
+    child.stdin!.end(JSON.stringify(copilotHookPayload("s", root)));
+  });
+  await seed(root, planAt("plan.spec"));
+  for (const session of ["s", "t"]) {
+    const replies = await Promise.all(Array.from({ length: 4 }, () => gemini(session)));
+    assert.deepEqual(replies.sort(), [`{"systemMessage":"${specMessage}"}\n`, "{}\n", "{}\n", "{}\n"]);
+  }
+  const first = await Promise.all(Array.from({ length: 4 }, copilot));
+  assert.deepEqual(first.sort(), ["", "", "", `{"type":"progress","message":"${specMessage}"}\n`]);
+  await seed(root, planAt("plan.check"));
+  const changed = await Promise.all(Array.from({ length: 4 }, copilot));
+  assert.deepEqual(changed.sort(), ["", "", "", '{"type":"progress","message":"⊢ PDD refunds 19% · Checking the contracts · Next: reviewers check them"}\n']);
 });
 
 test("the hook drops what it kept for sessions untouched for a week when it keeps a line", native, async t => {
