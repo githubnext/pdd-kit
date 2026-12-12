@@ -35,7 +35,7 @@ Start by asking PDD Kit to "Verify my codebase." PDD Kit reads your code, tests 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-plan-dark.webp" />
-    <img src=".github/assets/feature-plan-light.webp" alt="You ask PDD Kit to verify your codebase. In src/cache.rs, insert must respect the capacity limit. You choose to evict the oldest entry, not the least recently used. Reading A in ABC, then inserting D, should leave BCD. Two reviewers have approved the plan. PDD Kit asks for your approval." width="600" />
+    <img src=".github/assets/feature-plan-light.webp" alt="The cache in src/cache.rs holds two files. You add map.png, then logo.png, and read map.png again. To make room for icon.png, you choose to evict map.png, the first file added, rather than logo.png, the least recently used." width="600" />
   </picture>
 </p>
 
@@ -46,7 +46,7 @@ PDD Kit proves the bodies of your code in the following [supported languages](#s
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-prove-dark.webp" />
-    <img src=".github/assets/feature-prove-light.webp" alt="For a cache of size 3, the grids pair four starting states (empty, A, AB, ABC) with six keys (A to F). All six tests pass. The proof check finds three failures: adding D, E or F to ABC gives four entries. Evicting A before inserting D leaves BCD." width="600" />
+    <img src=".github/assets/feature-prove-light.webp" alt="Both tests pass because the cache starts empty or with one file. The proof fails when adding icon.png to a full cache leaves three files instead of two. The fix evicts map.png first, leaving logo.png and icon.png." width="600" />
   </picture>
 </p>
 
@@ -57,7 +57,7 @@ A proof is a certificate that the code does what its spec says. It can't show th
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-fail-dark.webp" />
-    <img src=".github/assets/feature-fail-light.webp" alt="The initial proof checks size but allows any eviction. You approve a stronger spec: evict the first key inserted. A second adversary inserts A at 10:02, then B at 10:01 after the clock rolls back. The cache evicts B. The agent switches to an insertion counter and proves the fix. Neither adversary finds another failure." width="600" />
+    <img src=".github/assets/feature-fail-light.webp" alt="The first proof checks capacity but not eviction order. When the clock rolls back, logo.png gets an earlier timestamp than map.png even though it arrived later. Adding icon.png evicts the wrong file. The agent replaces timestamps with an insertion counter and proves the fix." width="600" />
   </picture>
 </p>
 
@@ -86,7 +86,7 @@ PDD Kit never overstates what is proven. For any code it ships, it returns one o
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-report-dark.webp" />
-    <img src=".github/assets/feature-report-light.webp" alt="Example report for src/cache.rs: insert preserves the capacity bound and evict removes the oldest entry. Eviction order under concurrent inserts is tested. The standard library hash function and allocator are trusted because the model excludes them. Runtime and unspecified behavior are outside the proof." width="600" />
+    <img src=".github/assets/feature-report-light.webp" alt="src/cache.rs: insert preserves the capacity bound and evict removes the oldest entry. Eviction order under concurrent inserts is tested. The standard library hash function and allocator are trusted because the model excludes them. Runtime and unspecified behavior are outside the proof." width="600" />
   </picture>
 </p>
 
