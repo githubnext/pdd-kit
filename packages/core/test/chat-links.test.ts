@@ -223,3 +223,105 @@ test("a preview scrolls within the rows it has, never past its end, and its cues
   assert.ok(ascii.some(line => line.includes("Reading the chat...")), ascii.join("\n"));
   assert.ok(ascii.at(-1)!.includes("Esc back"), ascii.at(-1));
 });
+
+test("Enter then Esc before the chat is read leaves the list as it was, and the late result goes nowhere", native, async t => {
+  setVariables(t, { ...noAgents, PI_SESSION_ID: "p1" });
+  const root = await project(t);
+  const mark = /Chat mark: (pk[0-9a-f]{8})/.exec((await progress(root, "record", "refunds", "plan.intent")).out)![1]!;
+  await piChat(t, "p1", [mark]);
+  const rejected: unknown[] = [];
+  const onRejection = (reason: unknown) => void rejected.push(reason);
+  process.on("unhandledRejection", onRejection);
+  t.after(() => void process.off("unhandledRejection", onRejection));
+  let wake = () => {};
+  const rendered = () => new Promise<void>(done => void (wake = done));
+  let next = rendered();
+  const panel = progressPanel(root, { ...plainHost, requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b", keyOf: data => keys[data] });
+  t.after(() => panel.dispose());
+  await next;
+  assert.equal(panel.handleInput("\r"), true);
+  assert.equal(panel.handleInput("\x1b"), true);
+  const list = panel.render(90);
+  await new Promise<void>(done => setImmediate(done));
+  await new Promise<void>(done => setImmediate(done));
+  await panel.handleInput("j");
+  assert.deepEqual(rejected, []);
+  assert.deepEqual(panel.render(90).slice(0, 3), list.slice(0, 3), "the list stays open");
+  assert.ok(!panel.render(90).some(line => line.includes("this step")), "no preview comes back after Esc");
+});
+
+test("a step recorded again opens on its new chat, never on the preview of the record it replaced", native, async t => {
+  setVariables(t, { ...noAgents, PI_SESSION_ID: "p1" });
+  const root = await project(t);
+  const first = /Chat mark: (pk[0-9a-f]{8})/.exec((await progress(root, "record", "--quick", "quick.checking", "--note", "first")).out)![1]!;
+  let wake = () => {};
+  const rendered = () => new Promise<void>(done => void (wake = done));
+  const prompt: string[] = [];
+  let next = rendered();
+  const panel = progressPanel(root, { ...plainHost, requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b", keyOf: data => keys[data], putInPrompt: text => void prompt.push(text) });
+  t.after(() => panel.dispose());
+  await next;
+  next = rendered();
+  panel.handleInput("\r");
+  await next;
+  assert.equal(panel.handleInput("\x1b"), true);
+  next = rendered();
+  const second = /Chat mark: (pk[0-9a-f]{8})/.exec((await progress(root, "record", "--quick", "quick.checking", "--note", "second")).out)![1]!;
+  await next;
+  while (!panel.render(90).some(line => line.includes("second"))) {
+    next = rendered();
+    await next;
+  }
+  panel.handleInput("\r");
+  assert.ok(panel.render(90).some(line => line.includes("Checking: second")), panel.render(90).join("\n"));
+  panel.handleInput("p");
+  assert.equal(parseChatReference(/\((pdd-chat:[^)]+)\)$/.exec(prompt[0]!)![1]!)?.marker, second);
+  assert.notEqual(first, second);
+});
+
+test("show --links numbers what opens when no plan is in focus, as open reads it", native, async t => {
+  setVariables(t, { ...noAgents, PI_SESSION_ID: "p1" });
+  const quick = await project(t);
+  await progress(quick, "record", "--quick", "quick.checking", "--note", "first");
+  assert.match((await progress(quick, "show", "--format", "checklist", "--links")).out, /first\s+now · chat #1\n/);
+  assert.equal((await progress(quick, "open", "1")).code, 0);
+  const setup = await project(t);
+  await progress(setup, "record", "--setup", "verus", "setup.install");
+  assert.match((await progress(setup, "show", "--format", "checklist", "--links")).out, /Verus: installing it\s+now · chat #1\n/);
+});
+
+test("a message that only quotes a link is never where it was printed: the reader keeps looking, and a call the place names must match", async t => {
+  const sessions = temporary("pdd-kit-chat-quotes-");
+  t.after(() => rm(sessions, { recursive: true, force: true }));
+  const folder = join(sessions, "--work--");
+  await mkdir(folder, { recursive: true });
+  const marker = "pk0badc0de";
+  const link = `[chat, 12 Dec 01:34 UTC](pdd-chat:${marker}?at=x)`;
+  const chat = (name: string, lines: string[]) => writeFile(join(folder, name), `${lines.join("\n")}\n`);
+  const quote = entry({ role: "user", content: `why ${link}?`, timestamp: 1 });
+  const output = entry({ role: "toolResult", toolCallId: "call_7", toolName: "bash", content: [{ type: "text", text: link }], isError: false, timestamp: 2 });
+  await chat("t_q1.jsonl", [quote, ...Array.from({ length: 300 }, (_, index) => entry({ role: "user", content: `filler ${index}`, timestamp: 1 })), output]);
+  const context = () => ({ home: sessions, env: { PI_CODING_AGENT_SESSION_DIR: sessions }, budget: { files: 8, bytes: 64 * 1024 * 1024 } });
+  const place = (call?: string) => ({ marker, at: "2026-12-12T01:34:07.000Z", sessions: [{ agent: "pi" as const, session: "q1", ...call === undefined ? {} : { call } }] });
+  const found = await coreReaders.pi.find(place().sessions[0]!, place(), context());
+  assert.ok("excerpt" in found, JSON.stringify(found));
+  assert.equal(found.excerpt.messages[found.excerpt.marked]!.text, link, "the output 300 lines after a quote of it");
+  assert.ok("excerpt" in await coreReaders.pi.find(place("call_7").sessions[0]!, place("call_7"), context()));
+  assert.deepEqual(await coreReaders.pi.find(place("call_8").sessions[0]!, place("call_8"), context()), { unreachable: { kind: "marker-not-found", agent: "pi", session: "q1" } }, "another call's output isn't this place's");
+  await chat("t_q2.jsonl", [quote]);
+  assert.deepEqual(await coreReaders.pi.find({ agent: "pi", session: "q2" }, place(), context()), { unreachable: { kind: "marker-not-found", agent: "pi", session: "q2" } }, "a quote alone names no chat");
+});
+
+test("outside Atomic, the Atomic reader starts no program and exports no chat: it gives the time and the reopen command", async t => {
+  const bin = temporary("pdd-kit-fake-atomic-");
+  t.after(() => rm(bin, { recursive: true, force: true }));
+  const ran = join(bin, "ran");
+  await writeFile(join(bin, "atomic"), `#!/bin/sh\ntouch '${ran}'\n`, { mode: 0o755 });
+  await writeFile(join(bin, "atomic.cmd"), `@echo off\r\ntype nul > "${ran}"\r\n`);
+  setVariables(t, { PATH: `${bin}${process.platform === "win32" ? ";" : ":"}${process.env.PATH ?? ""}` });
+  const place = { marker: "pk00000001", at: "2026-12-12T01:34:07.000Z", sessions: [{ agent: "atomic" as const, session: "a1" }] };
+  const found = await findChatPlace(place, { home: bin, env: process.env, budget: { files: 8, bytes: 64 * 1024 * 1024 } });
+  assert.deepEqual(found, { unreachable: { kind: "read-refused", agent: "atomic", session: "a1", reason: "it reads Atomic's chats only inside Atomic, in /pdd-status" } });
+  await assert.rejects(readFile(ran), "no atomic program ran");
+  assert.deepEqual(previewFound({ title: "t", card: [], place, chat: { state: "loading" } }, found, coreReaders).chat, { state: "unreachable", why: "pdd-kit didn't read Atomic's chat: it reads Atomic's chats only inside Atomic, in /pdd-status.", known: ["Time: 12 Dec 01:34 UTC", "Atomic, session a1. To reopen it: atomic --session a1"] });
+});

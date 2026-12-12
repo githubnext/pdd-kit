@@ -4,7 +4,7 @@ import { join, relative, resolve } from "node:path";
 import { leavesFolder } from "../../leaves-folder.ts";
 import { isChatId, type ChatPlace, type SessionClaim } from "../chat-place.ts";
 import { questionWords } from "./session-format.ts";
-import { excerptOf, filesIn, foldersIn, jsonLines, readChatFile, searchFiles, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
+import { excerptOf, filesIn, foldersIn, jsonLines, notFound, readChatFile, searchFiles, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
 
 type ChatRecord = Record<string, unknown>;
 
@@ -162,14 +162,16 @@ export const geminiReader: ChatReader = {
     const folders = context.project === undefined ? await foldersIn(root) : await projectFolders(gemini, context.project);
     const files = await chatsAround(folders, place.at);
     if (files.length === 0) return { unreachable: { kind: "history-not-found", agent: "gemini" } };
-    const hit = await searchFiles(root, files, place.marker, context.budget, context.signal);
-    if (hit === undefined) return { unreachable: { kind: "marker-not-found", agent: "gemini" } };
-    if ("refused" in hit) return { unreachable: { kind: "read-refused", agent: "gemini", reason: hit.refused } };
-    const session = sessionOf(hit.lines);
-    const records = geminiConversation(hit.lines);
-    if (!records.some(record => JSON.stringify(record).includes(place.marker))) return { unreachable: { kind: "marker-not-found", agent: "gemini", ...session } };
-    const excerpt = excerptOf(records, geminiMessages, place.marker);
-    if (excerpt === undefined) return { unreachable: { kind: "read-refused", agent: "gemini", ...session, reason: `its chat isn't in a form pdd-kit reads: pdd-kit reads ${checkedAt}` } };
-    return { excerpt: { agent: "gemini", ...session, ...excerpt } };
+    let last: { session?: string } = {};
+    const searched = await searchFiles(root, files, place.marker, context.budget, hit => {
+      const records = geminiConversation(hit.lines);
+      last = sessionOf(hit.lines);
+      if (!records.some(record => JSON.stringify(record).includes(place.marker))) return "quoted";
+      const excerpt = excerptOf(records, geminiMessages, place.marker);
+      return typeof excerpt === "object" ? { ...excerpt, ...last } : excerpt;
+    }, context.signal);
+    if (typeof searched === "object" && "refused" in searched) return { unreachable: { kind: "read-refused", agent: "gemini", reason: searched.refused } };
+    if (typeof searched === "object") return { excerpt: { agent: "gemini", ...searched.found } };
+    return notFound("gemini", { agent: "gemini", ...last }, searched, checkedAt);
   },
 };

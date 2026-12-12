@@ -61,7 +61,7 @@ Every integration draws the same status line from `.pdd-kit/state/progress.json`
 
 A plugin can't set the status line of Claude Code, Copilot CLI or Droid, so setup edits the person's own settings, and only after a yes (see [Claude Code](#claude-code)).
 
-Each step and each answered question can also open the part of the chat where it happened (see [The progress record](core.md#the-progress-record) in the core guide). Atomic, Pi and OpenCode 1 show it in a `/pdd-status` panel or dialog; in every agent, `pdd-kit tool progress show --format checklist --links` lists what opens and `pdd-kit tool progress open <number>` prints it. A chat is read on this machine, with the reader for the agent that wrote it, whichever agent opens it.
+Each step and each answered question can also open the part of the chat where it happened (see [The progress record](core.md#the-progress-record) in the core guide). Atomic, Pi and OpenCode 1 show it in a `/pdd-status` panel or dialog; in every agent, `pdd-kit tool progress show --format checklist --links` lists what opens and `pdd-kit tool progress open <number>` prints it. A chat is read on this machine, with the reader for the agent that wrote it, whichever agent opens it. Atomic's chats are the exception: they are read only inside Atomic, through its session API.
 
 ## Atomic
 

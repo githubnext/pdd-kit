@@ -337,7 +337,7 @@ ChatReader = {
    | --- | --- | --- |
    | Claude Code, Copilot CLI, Droid, Kiro CLI, Gemini CLI, Pi | JSONL files at the paths in [§2.2](#22-what-each-agent-offers) | Reads them read-only, streamed |
    | Codex | Rollout JSONL files; `codex app-server` `thread/items/list` answered with no login | Reads the files; the app-server is the fallback when a format check fails |
-   | Atomic | `atomic storage export --sessions --since <time>`, which writes Atomic's documented format-4 JSONL from SQLite or PostgreSQL alike | Runs it through `program-launch.ts` into a temporary folder, then reads the JSONL |
+   | Atomic | None that reads one session alone: `atomic storage export --since` writes every session changed since a time, from every project | Reads nothing outside Atomic. The preview gives the time and `atomic --session <id>`, and Atomic's own panel reads the session through its API |
    | OpenCode | `opencode.db`, which is safe to read while OpenCode runs (WAL, `busy_timeout`) | Opens it read-only with `node:sqlite` until an export command is confirmed |
    | Amp | `amp threads export <id>`, which needs a login and the network | Never runs on its own. The preview shows the command for the person to run |
 
@@ -370,8 +370,7 @@ Two rules keep the readers honest:
   them, and a session claim counts only when its history holds the marker.
 - **Reading other agents' files:** only below each agent's own history folder, read-only, without following a
   symbolic link out of it, streamed, and capped by size and file count. SQLite files (OpenCode, Codex's index) are
-  opened read-only through `node:sqlite`. The one program a core reader starts, `atomic storage export`, starts
-  through `program-launch.ts` by absolute path, and writes only into a temporary folder that pdd-kit removes.
+  opened read-only through `node:sqlite`. No reader starts a program.
 - **What the preview shows:** the person's own chats, on their own machine, in their own terminal. The panel sends
   nothing to the model. Codex's `!pdd-kit tool progress open` output does reach the model's context, and its README
   says so.
@@ -422,8 +421,9 @@ Each slice starts with one failing behavior test through a public door.
       contract and uses the agent's most stable public way to read its chats ([§5.5](#55-one-reader-contract-for-every-agent)).
       No reader depends on an agent's private storage schema. Settled 2026-12-12.
 - [x] **Atomic's export by session.** `atomic storage export` takes `--since` and `--limit`, not a session ID
-      (Atomic 0.12.2's `docs/storage/export-import.md`). The reader exports the sessions changed since a minute before
-      the place, into a temporary folder it removes, and reads only that session's file.
+      (Atomic 0.12.2's `docs/storage/export-import.md`), so it would write unrelated sessions to disk before any read
+      budget applies. Outside Atomic, the reader reads nothing and the preview gives the time and the reopen command.
+      Settled in review of #648.
 - [x] **OpenCode's export.** No export command was confirmed, so the reader opens `opencode.db` read-only with
       `node:sqlite`. OpenCode 2.5.1's `shell.env` hook gives no session or call ID, and 2.x may keep chats in another
       table, so the `/pdd-status` dialog and the reader target OpenCode 1.19.6. OpenCode 2 gets the printed list.

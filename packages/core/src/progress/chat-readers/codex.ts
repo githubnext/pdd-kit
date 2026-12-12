@@ -99,7 +99,8 @@ function rolloutMessages(): (line: Record<string, unknown>) => ChatMessage[] {
       const answer = ids === undefined ? undefined : answerWords(field(item, "output"), ids);
       if (answer !== undefined) return [{ who: "you", text: answer, ...time }];
       const text = partsText(field(item, "output"));
-      return text === "" ? [] : [{ who: "tool", text, ...time }];
+      const call = field(item, "call_id");
+      return text === "" ? [] : [{ who: "tool", text, ...time, ...typeof call === "string" ? { call } : {} }];
     }
     return [];
   };

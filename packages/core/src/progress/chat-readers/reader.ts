@@ -6,8 +6,27 @@ import { printedPath } from "../../workflows/lib/printed-path.ts";
 
 import type { Agent, ChatPlace, SessionClaim } from "../chat-place.ts";
 
-/** One message of a chat as the preview shows it: who said it, when, and its words. A tool's run counts as a message. */
-export interface ChatMessage { who: "you" | "agent" | "tool"; text: string; at?: string }
+/**
+ * One message of a chat as the preview shows it: who said it, when, and its words. A tool's run counts as a message,
+ * and a tool's output names its tool call when the agent records one.
+ */
+export interface ChatMessage { who: "you" | "agent" | "tool"; text: string; at?: string; call?: string }
+
+/**
+ * Whether `message` is the output in which pdd-kit printed `marker`: a tool's output with a line that starts with the
+ * mark `record` prints, or with the link `ref` prints (after Gemini CLI's `Output: ` label), and from the tool call `call` when the place names one. A message
+ * that only quotes the mark, such as the person pasting a link, isn't where it was printed.
+ */
+export function printsMarker(message: ChatMessage, marker: string, call?: string): boolean {
+  if (message.who !== "tool" || (call !== undefined && message.call !== undefined && message.call !== call)) return false;
+  return message.text.split("\n").map(withoutOutputLabel).some(line => line.startsWith(`Chat mark: ${marker}`) || (line.startsWith("[chat, ") && line.includes(`](pdd-chat:${marker}?`)));
+}
+
+/** A line of a tool's output without the `Output: ` Gemini CLI writes before a shell command's first line. */
+const withoutOutputLabel = (line: string) => line.startsWith("Output: ") ? line.slice("Output: ".length) : line;
+
+/** The messages around a marker, and which of them printed it; or why there are none: the marker is only quoted, or in no message pdd-kit reads. */
+export type Excerpted = { messages: ChatMessage[]; marked: number } | "quoted" | "unread";
 
 /** The messages around a place's marker in one agent's chat, and which of them holds the marker. */
 export interface ChatExcerpt { agent: Agent; session?: string; messages: ChatMessage[]; marked: number }
@@ -79,16 +98,21 @@ async function boundFolder(folder: string): Promise<ContainedWrites | undefined>
   });
 }
 
-/** Where a marker is: the lines of the file that holds it, and the index of the first line that does. */
-export interface MarkerHit { file: string; lines: string[]; index: number }
+/** A file that holds a marker: its lines, and the index of each line that holds it. */
+export interface MarkerHit { file: string; lines: string[]; indices: number[] }
+
+/** What a search found: what `accept` made of a file, or why nothing was found. */
+export type Searched<T> = { found: T } | { refused: string } | "quoted" | "unread" | undefined;
 
 /**
- * The first of `files`, all below `root`, that holds `marker`, within `budget`, which it spends as it reads. A file read
- * through a link, or one that would take the budget past its end, ends the search with the reason.
+ * The first of `files`, all below `root`, that holds `marker` where `accept` finds pdd-kit printed it, within `budget`,
+ * which it spends as it reads. A file where `accept` finds the marker only quoted, or in nothing it reads, doesn't end
+ * the search. A file read through a link, or one that would take the budget past its end, does, with the reason.
  */
-export async function searchFiles(root: string, files: readonly string[], marker: string, budget: ReadBudget, signal?: AbortSignal): Promise<MarkerHit | { refused: string } | undefined> {
+export async function searchFiles<T>(root: string, files: readonly string[], marker: string, budget: ReadBudget, accept: (hit: MarkerHit) => T | "quoted" | "unread", signal?: AbortSignal): Promise<Searched<T>> {
   const folder = await boundFolder(root);
   if (folder === undefined) return undefined;
+  let missed: "quoted" | "unread" | undefined;
   try {
     for (const file of files) {
       signal?.throwIfAborted();
@@ -106,9 +130,12 @@ export async function searchFiles(root: string, files: readonly string[], marker
       }
       if (read === undefined || !read.text.includes(marker)) continue;
       const lines = read.text.split("\n");
-      return { file, lines, index: lines.findIndex(line => line.includes(marker)) };
+      const found = accept({ file, lines, indices: lines.flatMap((line, index) => line.includes(marker) ? [index] : []) });
+      if (found === "quoted") missed = "quoted";
+      else if (found === "unread") missed ??= "unread";
+      else return { found: found as T };
     }
-    return undefined;
+    return missed;
   } finally {
     folder.close();
   }
@@ -131,25 +158,36 @@ export function jsonLines(lines: readonly string[], from: number, to: number): {
 }
 
 /**
- * The messages around a hit: the JSON lines near the marker's, each made into messages by `messages`, cut to
- * {@link messagesBefore} before the marked message and {@link messagesAfter} after it. Undefined when no line near the
- * marker is one `messages` recognises, so the reader refuses rather than shows something else.
+ * The messages around the line `index` of a hit: the JSON lines near it, each made into messages by `messages`, cut to
+ * {@link messagesBefore} before the message that printed the marker and {@link messagesAfter} after it.
  */
-export function excerptAround(hit: MarkerHit, messages: (record: Record<string, unknown>) => ChatMessage[], marker: string, span = 200): { messages: ChatMessage[]; marked: number } | undefined {
-  return excerptOf(jsonLines(hit.lines, hit.index - span, hit.index + span).map(({ value }) => value), messages, marker);
+export function excerptAround(hit: MarkerHit, index: number, messages: (record: Record<string, unknown>) => ChatMessage[], marker: string, call?: string, span = 200): Excerpted {
+  return excerptOf(jsonLines(hit.lines, index - span, index + span).map(({ value }) => value), messages, marker, call);
 }
 
 /**
- * The messages around `marker` in `records`, a chat's records in order, each made into messages by `messages`, cut to
- * {@link messagesBefore} before the marked message and {@link messagesAfter} after it; undefined when no message holds it.
+ * The messages around the message in `records`, a chat's records in order, that printed `marker` (see
+ * {@link printsMarker}), cut to {@link messagesBefore} before it and {@link messagesAfter} after it: "quoted" when
+ * messages only quote it, "unread" when no message pdd-kit reads holds it.
  */
-export function excerptOf(records: readonly Record<string, unknown>[], messages: (record: Record<string, unknown>) => ChatMessage[], marker: string): { messages: ChatMessage[]; marked: number } | undefined {
-  const all: { message: ChatMessage; holdsMarker: boolean }[] = records.flatMap(value => messages(value).map(message => ({ message, holdsMarker: message.text.includes(marker) })));
-  const at = all.findIndex(entry => entry.holdsMarker);
-  if (at < 0) return undefined;
+export function excerptOf(records: readonly Record<string, unknown>[], messages: (record: Record<string, unknown>) => ChatMessage[], marker: string, call?: string): Excerpted {
+  const all = records.flatMap(value => messages(value));
+  const at = all.findIndex(message => printsMarker(message, marker, call));
+  if (at < 0) return all.some(message => message.text.includes(marker)) ? "quoted" : "unread";
   const from = Math.max(0, at - messagesBefore);
-  const shown = all.slice(from, at + messagesAfter + 1).map(entry => ({ ...entry.message, text: messageText(entry.message.text) }));
+  const shown = all.slice(from, at + messagesAfter + 1).map(message => ({ ...message, text: messageText(message.text) }));
   return { messages: shown, marked: at - from };
+}
+
+/** The first of each hit's lines around which `excerptAround` finds where the marker was printed; else whether it was quoted. */
+export function excerptInHit(hit: MarkerHit, messages: (record: Record<string, unknown>) => ChatMessage[], marker: string, call?: string): Excerpted {
+  let missed: "quoted" | "unread" = "unread";
+  for (const index of hit.indices) {
+    const excerpt = excerptAround(hit, index, messages, marker, call);
+    if (typeof excerpt === "object") return excerpt;
+    if (excerpt === "quoted") missed = "quoted";
+  }
+  return missed;
 }
 
 /** The text of `file`, below `folder`, read through the folder's handle: undefined when it isn't there or is reached through a link. */
@@ -189,17 +227,23 @@ export async function foldersIn(folder: string): Promise<string[]> {
   return (await entriesOf(folder)).filter(entry => entry.kind === "folder").map(entry => join(folder, entry.name));
 }
 
+/** What a search that found nothing means: the marker isn't there or is only quoted, or it is in nothing the reader knows. */
+export function notFound(agent: Agent, claim: SessionClaim, missed: "quoted" | "unread" | undefined, checkedAt: string): ChatFound {
+  const session = claim.session === undefined ? {} : { session: claim.session };
+  return missed === "unread"
+    ? { unreachable: { kind: "read-refused", agent, ...session, reason: `its chat isn't in a form pdd-kit reads: pdd-kit reads ${checkedAt}` } }
+    : { unreachable: { kind: "marker-not-found", agent, ...session } };
+}
+
 /**
- * A reader's search for `marker` in `files` under `root`, made into what `find` returns: the excerpt, or why there is none.
- * `messages` turns one of the agent's records into messages.
+ * A reader's search for `marker` in `files` under `root`, made into what `find` returns: the excerpt around the output
+ * that printed it, or why there is none. `messages` turns one of the agent's records into messages.
  */
 export async function findInFiles(agent: Agent, claim: SessionClaim, root: string, files: readonly string[], place: ChatPlace, context: ReaderContext, messages: (record: Record<string, unknown>) => ChatMessage[], checkedAt: string): Promise<ChatFound> {
   const session = claim.session === undefined ? {} : { session: claim.session };
   if (files.length === 0) return { unreachable: { kind: "history-not-found", agent, ...session } };
-  const hit = await searchFiles(root, files, place.marker, context.budget, context.signal);
-  if (hit === undefined) return { unreachable: { kind: "marker-not-found", agent, ...session } };
-  if ("refused" in hit) return { unreachable: { kind: "read-refused", agent, ...session, reason: hit.refused } };
-  const excerpt = excerptAround(hit, messages, place.marker);
-  if (excerpt === undefined) return { unreachable: { kind: "read-refused", agent, ...session, reason: `its chat isn't in a form pdd-kit reads: pdd-kit reads ${checkedAt}` } };
-  return { excerpt: { agent, ...session, ...excerpt } };
+  const searched = await searchFiles(root, files, place.marker, context.budget, hit => excerptInHit(hit, messages, place.marker, claim.call), context.signal);
+  if (typeof searched === "object" && "refused" in searched) return { unreachable: { kind: "read-refused", agent, ...session, reason: searched.refused } };
+  if (typeof searched === "object") return { excerpt: { agent, ...session, ...searched.found } };
+  return notFound(agent, claim, searched, checkedAt);
 }

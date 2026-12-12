@@ -269,17 +269,21 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     host.requestRender();
   };
   const show = async (target: Openable) => {
-    const cached = found.get(target.key);
-    open = { preview: cached ?? previewOf(target), scroll: 0, key: target.key };
+    const key = JSON.stringify(target);
+    const cached = found.get(key);
+    const initial = cached ?? previewOf(target);
+    open = { preview: initial, scroll: 0, key };
     host.requestRender();
-    if (cached !== undefined || open.preview.chat.state !== "loading") return;
+    if (cached !== undefined || initial.chat.state !== "loading") return;
     const { findChatPlace, readerContext, withHostReaders } = await import("./chat-find.ts");
+    if (closed || open?.key !== key) return;
     const readers = withHostReaders(host.readers ?? {});
-    const result = await findChatPlace(open.preview.place, readerContext(await root, aborter.signal), readers).catch(() => undefined);
+    const result = await findChatPlace(initial.place, readerContext(await root, aborter.signal), readers).catch(() => undefined);
     if (closed || result === undefined) return;
-    const preview = previewFound(previewOf(target), result, readers);
-    found.set(target.key, preview);
-    if (open?.key === target.key) open = { ...open, preview };
+    const preview = previewFound(initial, result, readers);
+    found.set(key, preview);
+    if (open?.preview !== initial) return;
+    open = { ...open, preview };
     host.requestRender();
   };
   void root.then(at => {

@@ -3,7 +3,7 @@ import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { ChatPlace, SessionClaim } from "../chat-place.ts";
-import { messagesAfter, messagesBefore, messageText, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
+import { messagesAfter, messagesBefore, messageText, printsMarker, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
 import { questionWords } from "./session-format.ts";
 
 const checkedAt = "OpenCode chats as of OpenCode 1.19.6";
@@ -56,7 +56,8 @@ function toolMessages(part: Record<string, unknown>, created: unknown): ChatMess
     const answered = tool === "question" ? answerWords(state) : undefined;
     if (answered !== undefined) return [call, { who: "you", text: `Answered: ${answered}`, ...ended }];
     const output = field(state, "output");
-    return typeof output === "string" && output !== "" ? [call, { who: "tool", text: output, ...ended }] : [call];
+    const id = part.callID;
+    return typeof output === "string" && output !== "" ? [call, { who: "tool", text: output, ...ended, ...typeof id === "string" ? { call: id } : {} }] : [call];
   }
   if (status === "error") {
     const error = field(state, "error");
@@ -91,6 +92,9 @@ const parsed = (text: unknown): Record<string, unknown> | undefined => {
 };
 
 interface MessageRow { id: string; time_created: number; data: string }
+
+/** How many messages that hold the marker the reader looks at before it gives up: a quote can repeat it, the output prints it once. */
+const hitLimit = 20;
 
 /** The messages of `session` around the message `id`, in the order OpenCode shows them, each made into chat messages. */
 function messagesAround(db: DatabaseSync, session: string, hit: MessageRow): ChatMessage[] {
@@ -137,15 +141,22 @@ export const opencodeReader: ChatReader = {
       const size = Number(db.prepare("SELECT coalesce(sum(octet_length(data)), 0) AS bytes FROM part WHERE session_id = ?").get(session)?.bytes ?? 0);
       if (size > context.budget.bytes) return refused(`the session's chat in ${file} is larger than the search may read`);
       context.budget.bytes -= size;
-      const hit = db.prepare("SELECT message.id, message.time_created, message.data FROM part JOIN message ON message.id = part.message_id WHERE part.session_id = ? AND part.data LIKE ? ORDER BY part.time_created, part.id LIMIT 1")
-        .get(session, `%${place.marker}%`) as unknown as MessageRow | undefined;
-      if (hit === undefined) return unreachable("marker-not-found");
-      const messages = messagesAround(db, session, hit);
-      const marked = messages.findIndex(message => message.text.includes(place.marker));
-      if (marked < 0) return refused(`its chat isn't in a form pdd-kit reads: pdd-kit reads ${checkedAt}`);
-      const first = Math.max(0, marked - messagesBefore);
-      const shown = messages.slice(first, marked + messagesAfter + 1).map(message => ({ ...message, text: messageText(message.text) }));
-      return { excerpt: { agent: "opencode", session, messages: shown, marked: marked - first } };
+      const hits = db.prepare("SELECT DISTINCT message.id, message.time_created, message.data FROM part JOIN message ON message.id = part.message_id WHERE part.session_id = ? AND part.data LIKE ? ORDER BY message.time_created, message.id LIMIT ?")
+        .all(session, `%${place.marker}%`, hitLimit) as unknown as MessageRow[];
+      if (hits.length === 0) return unreachable("marker-not-found");
+      let missed: "quoted" | "unread" = "unread";
+      for (const hit of hits) {
+        const messages = messagesAround(db, session, hit);
+        const marked = messages.findIndex(message => printsMarker(message, place.marker, claim.call));
+        if (marked < 0) {
+          if (messages.some(message => message.text.includes(place.marker))) missed = "quoted";
+          continue;
+        }
+        const first = Math.max(0, marked - messagesBefore);
+        const shown = messages.slice(first, marked + messagesAfter + 1).map(message => ({ ...message, text: messageText(message.text) }));
+        return { excerpt: { agent: "opencode", session, messages: shown, marked: marked - first } };
+      }
+      return missed === "quoted" ? unreachable("marker-not-found") : refused(`its chat isn't in a form pdd-kit reads: pdd-kit reads ${checkedAt}`);
     } catch (error) {
       return refused(`${file} can't be read as ${checkedAt}: ${(error as Error).message.split("\n")[0]}`);
     } finally {

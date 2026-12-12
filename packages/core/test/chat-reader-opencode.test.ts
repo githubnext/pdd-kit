@@ -93,7 +93,7 @@ test("the OpenCode reader finds the marker in its session's parts, with the ques
     { who: "agent", text: "Asked: Round half up? (Yes / No)", at: "2026-12-12T01:30:03.000Z" },
     { who: "you", text: "Answered: Yes", at: "2026-12-12T01:30:09.000Z" },
     { who: "tool", text: "bash: pdd-kit tool progress ref", at: "2026-12-12T01:30:10.000Z" },
-    { who: "tool", text: "[chat, 12 Dec 01:34 UTC](pdd-chat:pk3c91e07a?at=x)", at: "2026-12-12T01:30:11.000Z" },
+    { who: "tool", text: "[chat, 12 Dec 01:34 UTC](pdd-chat:pk3c91e07a?at=x)", at: "2026-12-12T01:30:11.000Z", call: "call_b1" },
     { who: "agent", text: "Recorded.", at: "2026-12-12T01:30:13.000Z" },
   ]);
   assert.equal(found.excerpt.marked, 5);

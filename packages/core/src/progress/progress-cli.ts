@@ -276,7 +276,7 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
     const root = await rootOf(options);
     const progress = await readProgress(root);
     const plan = focusPlan(progress);
-    const decisions = links && plan !== undefined ? await planDecisions(root, plan.slug) : undefined;
+    const decisions = !links ? undefined : plan === undefined ? [] : await planDecisions(root, plan.slug);
     const tty = process.stdout.isTTY === true;
     const style = terminalStyle(process.env, tty);
     const columns = width ?? (tty ? process.stdout.columns || undefined : undefined);

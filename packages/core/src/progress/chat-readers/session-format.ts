@@ -1,10 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { execProgram, resolveProgram } from "../../program-launch.ts";
 import type { ChatPlace, SessionClaim } from "../chat-place.ts";
-import { excerptOf, filesIn, findInFiles, foldersIn, textOf, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
+import { excerptOf, filesIn, findInFiles, foldersIn, notFound, textOf, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
 
 const field = (value: unknown, key: string): unknown => typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 const when = (value: unknown): string | undefined => typeof value === "number" ? new Date(value).toISOString() : typeof value === "string" ? value : undefined;
@@ -65,7 +62,8 @@ export function sessionEntryMessages(entry: Record<string, unknown>): ChatMessag
   if (role === "toolResult") {
     const text = textOf(content);
     if (text === "") return [];
-    return [askTools.has(String(field(message, "toolName"))) ? { who: "you", text: `Answered: ${text}`, ...time } : { who: "tool", text, ...time }];
+    const call = field(message, "toolCallId");
+    return [askTools.has(String(field(message, "toolName"))) ? { who: "you", text: `Answered: ${text}`, ...time } : { who: "tool", text, ...time, ...typeof call === "string" ? { call } : {} }];
   }
   if (role === "bashExecution") return [{ who: "tool", text: `${String(field(message, "command") ?? "")}\n${String(field(message, "output") ?? "")}`, ...time }];
   return [];
@@ -93,36 +91,18 @@ export const piReader: ChatReader = {
 
 const atomicCheckedAt = "Atomic chats as of Atomic 0.12.2";
 
-/** How long Atomic's export may take before the search gives up on it. */
-const exportTimeoutMs = 60_000;
-
 /**
- * Atomic keeps its chats in a store it chooses, SQLite or PostgreSQL among them, so outside Atomic this reader asks
- * Atomic itself: `atomic storage export` writes the sessions changed since the place's time as JSONL in the session
- * format, into a folder pdd-kit removes afterwards. Inside Atomic, the extension reads its session through its own API.
+ * Atomic keeps its chats in a store it chooses, SQLite or PostgreSQL among them, and offers no command that reads one
+ * session alone: `atomic storage export` writes every session changed since a time, from every project. So outside
+ * Atomic this reader reads nothing and the preview gives the time and `atomic --session <id>`; inside Atomic, the
+ * extension reads the session through Atomic's own API (see {@link storedSessionReader}).
  */
 export const atomicReader: ChatReader = {
   agent: "atomic",
   checkedAt: atomicCheckedAt,
   resume: session => session === undefined ? undefined : `atomic --session ${session}`,
-  async find(claim: SessionClaim, place: ChatPlace, context: ReaderContext): Promise<ChatFound> {
-    const session = claim.session;
-    if (session === undefined) return { unreachable: { kind: "history-not-found", agent: "atomic" } };
-    const atomic = resolveProgram("atomic", context.env as NodeJS.ProcessEnv);
-    if (atomic === undefined) return { unreachable: { kind: "read-refused", agent: "atomic", session, reason: "the atomic command isn't on PATH, so its chats can't be exported" } };
-    const folder = await mkdtemp(join(tmpdir(), "pdd-kit-atomic-chat-"));
-    try {
-      const since = new Date(Date.parse(place.at) - 60_000).toISOString();
-      const exported = await new Promise<string | undefined>(done => {
-        execProgram(atomic, ["storage", "export", folder, "--since", since], { timeout: exportTimeoutMs, ...context.signal === undefined ? {} : { signal: context.signal }, env: context.env as NodeJS.ProcessEnv }, error => done(error === null ? undefined : error.message));
-      });
-      if (exported !== undefined) return { unreachable: { kind: "read-refused", agent: "atomic", session, reason: `atomic storage export failed: ${exported.split("\n")[0]}` } };
-      const sessions = join(folder, "sessions");
-      const files = await filesIn(sessions, name => name === `${encodeURIComponent(session)}.jsonl`);
-      return await findInFiles("atomic", claim, sessions, files, place, context, sessionEntryMessages, atomicCheckedAt);
-    } finally {
-      await rm(folder, { recursive: true, force: true });
-    }
+  async find(claim: SessionClaim): Promise<ChatFound> {
+    return { unreachable: { kind: "read-refused", agent: "atomic", ...claim.session === undefined ? {} : { session: claim.session }, reason: "it reads Atomic's chats only inside Atomic, in /pdd-status" } };
   },
 };
 
@@ -143,11 +123,9 @@ export function storedSessionReader(base: ChatReader, load: (session: string) =>
       const entries = await load(session).catch(() => undefined);
       if (entries === undefined) return { unreachable: { kind: "history-not-found", agent, session } };
       const records = entries.filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null && !Array.isArray(entry));
-      const at = records.findIndex(record => JSON.stringify(record).includes(place.marker));
-      if (at < 0) return { unreachable: { kind: "marker-not-found", agent, session } };
-      const excerpt = excerptOf(records.slice(Math.max(0, at - 200), at + 200), sessionEntryMessages, place.marker);
-      if (excerpt === undefined) return { unreachable: { kind: "read-refused", agent, session, reason: `its chat isn't in a form pdd-kit reads: pdd-kit reads ${base.checkedAt}` } };
-      return { excerpt: { agent, session, ...excerpt } };
+      if (!records.some(record => JSON.stringify(record).includes(place.marker))) return { unreachable: { kind: "marker-not-found", agent, session } };
+      const excerpt = excerptOf(records, sessionEntryMessages, place.marker, claim.call);
+      return typeof excerpt === "object" ? { excerpt: { agent, session, ...excerpt } } : notFound(agent, claim, excerpt, base.checkedAt);
     },
   };
 }

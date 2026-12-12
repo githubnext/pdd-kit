@@ -174,16 +174,18 @@ test("the Gemini reader finds the marker in the chats of the folder Gemini ran i
   assert.equal(geminiReader.resume(undefined), undefined);
 });
 
-test("with no project the Gemini reader searches every folder's chats, the last changed first, and none that started after the place", async t => {
+test("with no project the Gemini reader searches every folder's chats, the last changed first, past a chat that only quotes the link, and none that started after the place", async t => {
   const folder = home(t);
   const other = [geminiRecords[0], { id: "u1", timestamp: "2026-12-12T01:34:07.000Z", type: "user", content: [{ text: `quoting ${printed}` }] }];
   await geminiChat(folder, "older", "session-2026-12-12T01-31-0da2baf8.jsonl", geminiRecords, new Date("2026-12-12T01:35:00Z"));
   await geminiChat(folder, "newer", "session-2026-12-12T01-20-aaaaaaaa.jsonl", other, new Date("2026-12-12T01:40:00Z"));
   await geminiChat(folder, "later", "session-2026-12-12T01-35-bbbbbbbb.jsonl", other, new Date("2026-12-12T01:50:00Z"));
-  assert.deepEqual(shown(await geminiReader.find({ agent: "gemini" }, place([]), context(folder))).messages, [["you", `quoting ${printed}`]]);
-  await rm(join(folder, ".gemini", "tmp", "newer"), { recursive: true });
-  assert.equal(shown(await geminiReader.find({ agent: "gemini" }, place([]), context(folder))).marked, 5);
+  const found = shown(await geminiReader.find({ agent: "gemini" }, place([]), context(folder)));
+  assert.equal(found.marked, 5, "the command's output in the older chat, not the newer chat's quote of its link");
+  assert.equal(found.messages[5]![0], "tool");
   await rm(join(folder, ".gemini", "tmp", "older"), { recursive: true });
+  assert.deepEqual(await geminiReader.find({ agent: "gemini" }, place([]), context(folder)), { unreachable: { kind: "marker-not-found", agent: "gemini", session: geminiSession } }, "a quote alone names no chat as the source");
+  await rm(join(folder, ".gemini", "tmp", "newer"), { recursive: true });
   assert.deepEqual(await geminiReader.find({ agent: "gemini" }, place([]), context(folder)), { unreachable: { kind: "history-not-found", agent: "gemini" } });
 });
 
