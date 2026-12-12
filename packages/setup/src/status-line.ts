@@ -151,16 +151,26 @@ export async function offerStatusLine(
   if (choice === "no" || (choice === undefined && record !== undefined && "declined" in record)) return { ok: true, done: "no status line, as you chose" };
   if (choice === undefined && ask === undefined) return { ok: true, done: undefined };
   if ("problem" in edit) return { ok: false, why: edit.problem };
+  // Setup keeps one record and one saved command for each agent, so it adds no status line that would replace either:
+  // checked before it asks, so a no can't replace a record uninstall still needs.
+  if (record !== undefined && "settings" in record && realPath(record.settings) !== realPath(file)) {
+    return { ok: true, done: `kept your status line: setup already manages ${printedPath(record.settings)} for ${agent.label}` };
+  }
+  const saved = originalFile(machine, agent);
+  if (present(saved)) return { ok: true, done: `kept your status line: setup won't reuse or replace the saved command in ${printedPath(saved)}` };
   if (machine.dryRun) {
-    if (edit.kept) machine.say(`  would save your status line's command in ${printedPath(originalFile(machine, agent))}, for PDD Kit's status line to run first`);
+    if (edit.kept) machine.say(`  would save your status line's command in ${printedPath(saved)}, for PDD Kit's status line to run first`);
     machine.say(`  ${choice === "yes" ? "would set" : "after a yes, would set"} statusLine in ${printedPath(file)} to ${JSON.stringify(edit.setting)}`);
     return { ok: true, done: choice === "yes" ? "status line would be added" : "would ask about the status line" };
   }
   if (choice === undefined) {
     const answer = await ask!(question(agent, file, edit.kept !== undefined));
     if (!/^y(es)?$/i.test(answer.trim())) {
-      state.statusLine = { ...state.statusLine, [agent.id]: { declined: true } };
-      saveState(machine, state);
+      // A no is remembered only in place of no record: a record of what setup changed stays for uninstall.
+      if (record === undefined) {
+        state.statusLine = { ...state.statusLine, [agent.id]: { declined: true } };
+        saveState(machine, state);
+      }
       return { ok: true, done: "no status line, as you chose" };
     }
     // The settings as they are once the person answered.
@@ -170,8 +180,8 @@ export async function offerStatusLine(
     if ("problem" in edit) return { ok: false, why: edit.problem };
   }
   if (edit.kept) {
-    machine.say(`  saving your status line's command in ${printedPath(originalFile(machine, agent))}, for PDD Kit's status line to run first`);
-    writeAtomically(originalFile(machine, agent), edit.kept, ownerOnly);
+    machine.say(`  saving your status line's command in ${printedPath(saved)}, for PDD Kit's status line to run first`);
+    writeAtomically(saved, edit.kept, ownerOnly);
   }
   // The record goes first: a run stopped before the edit leaves a record whose settings uninstall finds as they were.
   state.statusLine = {

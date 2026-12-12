@@ -317,7 +317,7 @@ function openCodeConfig(machine: Machine, name: "opencode" | "tui" | "cli"): Ope
     if (typeof config !== "object" || config === null || Array.isArray(config)) return failed(`${path} doesn't hold a JSON object`);
     const plugins = (config as Record<string, unknown>)[key];
     if (plugins !== undefined && !Array.isArray(plugins)) return failed(`the ${key} entry in ${path} isn't a list`);
-    return { path, text, config: config as Record<string, unknown>, key };
+    return { path: realPath(path), text, config: config as Record<string, unknown>, key };
   } catch {
     return failed(`${path} isn't valid JSON; fix it, then run setup again`);
   }

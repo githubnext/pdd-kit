@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -627,4 +627,96 @@ test("removes the saved command only from PDD Kit's own folder, whatever setup's
   assert.ok(existsSync(elsewhere));
   assert.deepEqual(JSON.parse(readFileSync(claude, "utf8")), { statusLine: { type: "command", command: "mine.sh" } });
   assert.ok(out.includes(`kept ${join(w.home, ".pdd-kit", "statusline", "claude.json")}: it changed since setup wrote it`), out);
+});
+
+test("leaves a second Claude Code profile alone while setup manages the first, which uninstall then puts back", { skip }, async () => {
+  const w = world(["claude"]);
+  const first = join(w.home, ".claude", "settings.json");
+  mkdirSync(dirname(first), { recursive: true });
+  const mine = `${JSON.stringify({ statusLine: { type: "command", command: "echo old-line" } }, null, 2)}\n`;
+  writeFileSync(first, mine);
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const saved = join(w.home, ".pdd-kit", "statusline", "claude.json");
+  const record = readFileSync(join(w.home, ".pdd-kit", "setup.json"), "utf8");
+
+  const profile = join(w.root, "profile-b");
+  mkdirSync(profile);
+  w.env.CLAUDE_CONFIG_DIR = profile;
+  const second = await w.setup("--status-line", "yes");
+  assert.equal(second.status, 0, second.out);
+  assert.match(second.out, new RegExp(`^Claude Code +installed; kept your status line: setup already manages ${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} for Claude Code `, "m"));
+  assert.deepEqual(readdirSync(profile), [], "the second profile isn't changed");
+  const asked = await w.setupAnswering(["n"]);
+  assert.deepEqual(asked.questions, [], "setup doesn't ask, so a no can't replace the first profile's record");
+  assert.equal(readFileSync(join(w.home, ".pdd-kit", "setup.json"), "utf8"), record);
+  assert.equal(readFileSync(saved, "utf8"), '{"command":"echo old-line"}\n');
+
+  delete w.env.CLAUDE_CONFIG_DIR;
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.equal(readFileSync(first, "utf8"), mine);
+  assert.ok(!existsSync(saved));
+});
+
+test("after the setting is cleared by hand, opting in again in the same profile keeps things as they are while the saved command is there, and uninstall leaves nothing of its own behind", { skip }, async () => {
+  const w = world(["claude"]);
+  const settings = join(w.home, ".claude", "settings.json");
+  mkdirSync(dirname(settings), { recursive: true });
+  writeFileSync(settings, `${JSON.stringify({ statusLine: { type: "command", command: "echo old-line" } }, null, 2)}\n`);
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const saved = join(w.home, ".pdd-kit", "statusline", "claude.json");
+  writeFileSync(settings, "{}\n");
+
+  const again = await w.setup("--status-line", "yes");
+  assert.equal(again.status, 0, again.out);
+  assert.ok(again.out.includes(`kept your status line: setup won't reuse or replace the saved command in ${saved}`), again.out);
+  assert.equal(readFileSync(settings, "utf8"), "{}\n", "no PDD Kit status line that would run the stale old-line");
+
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.equal(readFileSync(settings, "utf8"), "{}\n");
+  assert.ok(!existsSync(saved) && !existsSync(dirname(saved)), "the saved command and its folder go");
+  assert.ok(out.includes(`kept the statusLine setting in ${settings}: it changed since setup set it`), out);
+});
+
+test("an interactive no keeps a record of what setup changed, so uninstall still finds it", { skip }, async () => {
+  const w = world(["claude"]);
+  const settings = join(w.home, ".claude", "settings.json");
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const record = join(w.home, ".pdd-kit", "setup.json");
+  const before = JSON.parse(readFileSync(record, "utf8")) as { statusLine: Record<string, unknown> };
+  writeFileSync(settings, "{}\n");
+  const asked = await w.setupAnswering(["n"]);
+  assert.equal(asked.questions.length, 1, asked.out);
+  assert.match(asked.out, /^Claude Code +installed; no status line, as you chose /m);
+  assert.deepEqual((JSON.parse(readFileSync(record, "utf8")) as { statusLine: Record<string, unknown> }).statusLine, before.statusLine);
+});
+
+test("writes OpenCode's opencode.json, tui.json and cli.json through a link to a dotfile, keeping the link and the dotfile's other settings", { skip }, async () => {
+  const w = world(["opencode"]);
+  const folder = join(w.home, ".config", "opencode");
+  const dotfiles = join(w.root, "dotfiles");
+  mkdirSync(folder, { recursive: true });
+  mkdirSync(dotfiles);
+  const entry = pathToFileURL(apps("opencode-plugin")).href;
+  for (const name of ["tui.json", "opencode.json"]) {
+    writeFileSync(join(dotfiles, name), '{\n  "theme": "mine"\n}\n');
+    symlinkSync(join(dotfiles, name), join(folder, name));
+  }
+  assert.equal((await w.setup()).status, 0);
+  for (const name of ["tui.json", "opencode.json"]) {
+    assert.equal(readlinkSync(join(folder, name)), join(dotfiles, name), name);
+    assert.deepEqual(JSON.parse(readFileSync(join(dotfiles, name), "utf8")), { theme: "mine", plugin: [entry] }, name);
+  }
+  // OpenCode 2 copies tui.json's list into cli.json.
+  writeFileSync(join(dotfiles, "cli.json"), JSON.stringify({ theme: "mine", plugins: [entry, "theirs"] }));
+  symlinkSync(join(dotfiles, "cli.json"), join(folder, "cli.json"));
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  for (const name of ["tui.json", "opencode.json"]) {
+    assert.equal(readlinkSync(join(folder, name)), join(dotfiles, name), name);
+    assert.deepEqual(JSON.parse(readFileSync(join(dotfiles, name), "utf8")), { theme: "mine", plugin: [] }, name);
+  }
+  assert.equal(readlinkSync(join(folder, "cli.json")), join(dotfiles, "cli.json"));
+  assert.deepEqual(JSON.parse(readFileSync(join(dotfiles, "cli.json"), "utf8")), { theme: "mine", plugins: ["theirs"] });
 });
