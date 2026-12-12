@@ -4,7 +4,7 @@ CONSTANT Workers
 VARIABLES jobs, shown
 
 Footer(r) == CASE r = "absent" -> <<>>
-               [] r = "badChat" -> <<"warning">>
+               [] r = "invalid" -> <<"warning">>
                [] r = "check" -> <<"checkingBar">>
                [] r \in {"quick1", "quick2"} -> <<"blue">>
                [] r = "green" -> <<"green">>
@@ -23,7 +23,7 @@ StatusRefresh ==
         j.pc = "done" => (j.call.kind = "status-line" => StatusResult(j))
 
 Message(r) == CASE r = "absent" -> ""
-                [] r = "badChat" -> "warning"
+                [] r = "invalid" -> "warning"
                 [] r = "check" -> "checking"
                 [] r \in {"quick1", "quick2"} -> "blue"
                 [] r = "green" -> "green"

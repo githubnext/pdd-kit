@@ -58,7 +58,7 @@ async function observe(folder) {
 function fixture(record) {
   const second = ["link2", "quick2", "green"].includes(record);
   const at = second ? "2026-12-12T10:01:00Z" : "2026-12-12T10:00:00Z";
-  const marker = record === "badChat" ? "invalid" : second ? "pk00000002" : "pk00000001";
+  const marker = second ? "pk00000002" : "pk00000001";
   const chat = record === "legacy" ? undefined : { at, marker, sessions: [] };
   if (["quick1", "quick2", "green"].includes(record)) {
     const quick = { step: "quick.checking", note: record === "green" ? "green" : "blue", at, chat };
@@ -94,7 +94,7 @@ async function recordTrace(requests) {
     if (own) await writeFile(command, JSON.stringify({ command: "printf 'original  \\n\\n'" }));
     else await rm(command, { force: true });
     if (record === "absent") await rm(path, { force: true });
-    else await writeFile(path, JSON.stringify(fixture(record)));
+    else await writeFile(path, record === "invalid" ? "{" : JSON.stringify(fixture(record)));
     const blocked = io === "readError" ? join(shown, names[0]) : join(state, ".gitignore");
     if (io !== "ok") await mkdir(blocked, { recursive: true });
     const out = await invoke(cwd, call);
@@ -111,7 +111,7 @@ const edges = [
   [status("absent"), status("absent", "droid"), status("link1", "claude", original), status("link2", "claude", original), status("check", "copilot")],
   [hook("legacy"), hook("legacy"), hook("link1", "copilot"), hook("link1", "copilot"), hook("link1", "gemini", "t"), hook("check"), hook("legacy")],
   [hook("quick1"), status("quick2"), hook("quick2"), hook("green"), hook("absent"), hook("green")],
-  [hook("link1"), status("badChat"), hook("badChat"), hook("badChat"), hook("link2")],
+  [hook("link1"), status("invalid"), hook("invalid"), hook("invalid"), hook("link2")],
   [hook("check", "gemini", "s", "writeError"), hook("check"), hook("check")],
   [hook("legacy", "gemini", "s", "readError"), hook("legacy")],
 ];
@@ -121,7 +121,7 @@ function pick(values) {
   random = (Math.imul(random, 1664525) + 1013904223) >>> 0;
   return values[Math.floor(random / 2 ** 32 * values.length)];
 }
-const records = ["absent", "legacy", "link1", "link2", "check", "badChat", "quick1", "quick2", "green"];
+const records = ["absent", "legacy", "link1", "link2", "check", "invalid", "quick1", "quick2", "green"];
 const generated = Array.from({ length: cases }, () => Array.from({ length: 6 }, () =>
   pick([true, false]) ? hook(pick(records), pick(["gemini", "copilot"]), pick(["s", "t"])) : status(pick(records), pick(["claude", "copilot", "droid"]))));
 const traces = [];

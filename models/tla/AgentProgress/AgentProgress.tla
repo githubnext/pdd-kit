@@ -23,7 +23,7 @@ HookCalls == [kind : {"hook"}, agent : HookAgents,                        \* src
 
 View(r) ==                                                                \* src: const record = await readProgress(root);
     CASE r = "absent" -> ""                                              \* src: if (record.plans.length === 0 && record.setup.length === 0 && record.quick === undefined) return undefined;
-      [] r = "badChat" -> "warning"                                       \* src: return { root, line: `${linePrefix} · The progress record can't be read: run pdd-kit tool progress show for why`, checklist: [], groups: [] };
+      [] r = "invalid" -> "warning"                                       \* src: return { root, line: `${linePrefix} · The progress record can't be read: run pdd-kit tool progress show for why`, checklist: [], groups: [] };
       [] r \in {"legacy", "link1", "link2"} -> "writingBar"               \* synth: plan.spec without chat or with either valid place
       [] r = "check" -> "checkingBar"                                     \* synth: plan.check with a valid place
       [] r \in {"quick1", "quick2"} -> "blue"                              \* synth: quick.checking with note blue and either valid place

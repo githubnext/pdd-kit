@@ -38,9 +38,9 @@ FreshCopilot(j) ==
 SpotAgentSeparateKeys == FreshCopilot(jobs[1]) => HookAnswer(jobs[1], <<"progress", "writing">>, <<>>)
 RefutedAgentSharedKeys == FreshCopilot(jobs[1]) => jobs[1].out = <<>>
 
-BadPlace == Gemini(jobs[1], "badChat", "writing", "ok")
-SpotAgentBadPlace == BadPlace => HookAnswer(jobs[1], <<"systemMessage", "warning">>, <<"{}">>)
-RefutedAgentBadPlaceIgnored == BadPlace => jobs[1].out = <<"{}">>
+BadRecord == Gemini(jobs[1], "invalid", "writing", "ok")
+SpotAgentBadRecord == BadRecord => HookAnswer(jobs[1], <<"systemMessage", "warning">>, <<"{}">>)
+RefutedAgentBadRecordIgnored == BadRecord => jobs[1].out = <<"{}">>
 
 FailedSave == Gemini(jobs[1], "check", "writing", "writeError")
 SpotAgentNoSave == FailedSave => HookAnswer(jobs[1], <<"{}">>, <<"systemMessage", "checking">>) /\ shown = jobs[1].before

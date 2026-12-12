@@ -6,7 +6,6 @@
     "packages/core/src/progress/agent-progress.ts",
     "packages/core/src/progress/progress-record.ts",
     "packages/core/src/progress/render.ts",
-    "packages/core/src/progress/chat-place.ts",
     "packages/core/src/progress/view.ts",
     "models/tla/AgentProgress/AgentProgress.tla",
     "models/tla/AgentProgress/MCAgentProgress.cfg",
