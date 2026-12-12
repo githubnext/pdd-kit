@@ -63,13 +63,14 @@ test("the Pi reader finds the marker in its session's file, with the question, t
   const home = await piSessions(t);
   const folder = join(home, ".pi", "agent", "sessions", "--work-shop--");
   await mkdir(folder, { recursive: true });
+  const printed = "[chat, 12 Dec 01:34 UTC](pdd-chat:pk3c91e07a?at=2026-12-12T01%3A34%3A07.000Z&pi=p1)";
   const lines = [
     JSON.stringify({ type: "session", version: 4, id: "p1", createdAt: "2026-12-12T01:30:00.000Z", cwd: "/work/shop" }),
     entry({ role: "user", content: "plan the refunds", timestamp: 1 }),
     entry({ role: "assistant", content: [{ type: "text", text: "One question first." }, { type: "toolCall", id: "c1", name: "ask_user_question", arguments: { questions: [{ question: "Round half up?", options: [{ label: "Yes" }, { label: "No" }] }] } }] }),
     entry({ role: "toolResult", toolCallId: "c1", toolName: "ask_user_question", content: [{ type: "text", text: "Yes" }], isError: false, timestamp: 2 }),
     entry({ role: "assistant", content: [{ type: "toolCall", id: "c2", name: "bash", arguments: { command: "pdd-kit tool progress ref" } }] }),
-    entry({ role: "toolResult", toolCallId: "c2", toolName: "bash", content: [{ type: "text", text: "[chat, 12 Dec 01:34 UTC](pdd-chat:pk3c91e07a?at=x)" }], isError: false, timestamp: 3 }),
+    entry({ role: "toolResult", toolCallId: "c2", toolName: "bash", content: [{ type: "text", text: printed }], isError: false, timestamp: 3 }),
     entry({ role: "assistant", content: [{ type: "text", text: "Recorded." }] }),
   ];
   await writeFile(join(folder, "2026-12-12T01-30-00-000Z_p1.jsonl"), `${lines.join("\n")}\n`);
@@ -82,7 +83,7 @@ test("the Pi reader finds the marker in its session's file, with the question, t
     ["agent", "Asked: Round half up? (Yes / No)"],
     ["you", "Answered: Yes"],
     ["tool", "bash: pdd-kit tool progress ref"],
-    ["tool", "[chat, 12 Dec 01:34 UTC](pdd-chat:pk3c91e07a?at=x)"],
+    ["tool", printed],
     ["agent", "Recorded."],
   ]);
   assert.equal(found.excerpt.marked, 5);
@@ -141,6 +142,23 @@ test("the output line needs the complete mark or chat link, not a longer marker 
     assert.equal(found.excerpt.marked, 4);
     entries.pop();
   }
+});
+
+test("only an emitted chat link or a valid record marker locates a Pi result", async () => {
+  const context = { home: temporary(), env: {}, budget: { ...defaultBudget } };
+  const claim = { agent: "pi" as const, session: "p1" };
+  const link = chatLink(place([claim]));
+  const missing = { unreachable: { kind: "marker-not-found", ...claim } };
+  const find = (content: string, marker?: string) => {
+    const reader = storedSessionReader(piReader, async () => [{ type: "message", message: { role: "toolResult", toolName: "bash", content } }]);
+    return reader.find(claim, place([claim], marker), context);
+  };
+  for (const content of [
+    "[chat, 12 Dec 01:34 UTC](pdd-chat:pk3c91e07a?at=x)",
+    link.replace("pi=p1", "pi=../other"), link.replace("01:34", "01:35"), link.replace("12 Dec 01:34 UTC", "copied"),
+    `Output: ${link}`, "Output: Chat mark: pk3c91e07a",
+  ]) assert.deepEqual(await find(content), missing, content);
+  assert.deepEqual(await find("Chat mark: pk123", "pk123"), missing);
 });
 
 test("a command can quote the entire marker line, but only its output can locate the place", async () => {

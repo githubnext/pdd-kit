@@ -13,7 +13,7 @@ import { runTlc } from "../../../../packages/core/src/backends/tla/tlc.ts";
 const marker = "pk1234abcd";
 const at = "2026-12-12T09:00:00.000Z";
 const line = `Chat mark: ${marker}`;
-const link = `[chat, 12 Dec 09:00 UTC](pdd-chat:${marker}?at=x)`;
+const link = `[chat, 12 Dec 09:00 UTC](pdd-chat:${marker}?at=2026-12-12T09%3A00%3A00.000Z)`;
 const record = message => ({ type: "message", message });
 const output = (content, toolCallId) => record({ role: "toolResult", toolName: "bash", content, toolCallId });
 const rows = {
@@ -23,7 +23,10 @@ const rows = {
   inline: output(`quoted ${line}`, "c2"),
   "other-call": output(line, "c1"),
   mark: output(line, "c2"),
-  link: output(`Output: ${link}`, "c2"),
+  link: output(link, "c2"),
+  "output-label": output(`Output: ${link}`, "c2"),
+  "invalid-reference": output(`[chat, 12 Dec 09:00 UTC](pdd-chat:${marker}?at=x)`, "c2"),
+  "wrong-label": output(link.replace("09:00", "12:00"), "c2"),
   "link-prefix": output(link.replace(marker, `${marker}01`), "c2"),
   "quoted-link": output(`> ${link}`, "c2"),
   error: record({ role: "toolResult", toolName: "bash", toolCallId: "c2", content: line, isError: true }),
@@ -39,7 +42,7 @@ const edges = [
   [["read-refused"]], [["history-not-found", "excerpt"]], [["online", ["user"]]], [[["user"], "online"]],
   [[["user", "mark"]], 1], [[["user", "mark"]], 2], [[["unread", "user"]]], [[["other-call"], ["link"]]],
   [[["user"], ["mark"]], 1], [[["mark"]], 2, 1], [[["mark"]], 0],
-  ...["no-id", "command", "prefix", "error", "link-prefix", "quoted-link"].map(item => [[[item], ["mark"]]]),
+  ...["no-id", "command", "prefix", "error", "link-prefix", "quoted-link", "output-label", "invalid-reference", "wrong-label"].map(item => [[[item], ["mark"]]]),
   ...["no-id", "command", "shell-quote", "shell", "error"].map(item => [[[item], ["link"]], 2, 512, 0, false]),
 ];
 const cases = Number(process.env.PDD_CASES ?? 100);

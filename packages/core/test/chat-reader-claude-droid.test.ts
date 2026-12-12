@@ -84,6 +84,26 @@ test("the Claude Code reader finds the marker in the session's file in any proje
   assert.equal(claudeReader.resume("c1"), "claude --resume c1");
 });
 
+test("Claude Code skips errors, interrupted commands and copies outside the named result's stdout", async t => {
+  const folder = home(t);
+  const claim = { agent: "claude" as const, session: "c1", call: "toolu_1" };
+  const result = { type: "tool_result", tool_use_id: claim.call, content: printed };
+  const shell = { stdout: printed, stderr: "", interrupted: false };
+  await writeLines(join(folder, ".claude", "projects", "-work-shop"), "c1.jsonl", [
+    claudeRow("assistant", [{ type: "tool_use", id: claim.call, name: "Bash", input: { command: `echo\n${printed}` } }], "34:01"),
+    claudeRow("user", [{ ...result, is_error: true }], "34:02", { toolUseResult: shell }),
+    claudeRow("user", [result], "34:03", { toolUseResult: { ...shell, interrupted: true } }),
+    claudeRow("user", [result], "34:04", { toolUseResult: { ...shell, stdout: "", stderr: printed } }),
+    claudeRow("user", [{ ...result, tool_use_id: "other" }], "34:05", { toolUseResult: shell }),
+    claudeRow("user", [{ ...result, content: `Output: ${printed}` }], "34:06", { toolUseResult: shell }),
+    claudeRow("user", [result], "34:07", { toolUseResult: shell }),
+  ]);
+  const found = await claudeReader.find(claim, place(), context(folder));
+  assert.ok("excerpt" in found);
+  assert.equal(found.excerpt.marked, 6);
+  assert.equal(found.excerpt.messages[6]!.call, claim.call);
+});
+
 test("the Claude Code reader reads the config folder CLAUDE_CONFIG_DIR names instead of ~/.claude", async t => {
   const folder = home(t);
   await writeLines(join(folder, ".claude", "projects", "-work-shop"), "c1.jsonl", claudeChat);

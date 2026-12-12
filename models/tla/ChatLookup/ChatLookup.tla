@@ -21,7 +21,7 @@ Prints(x, named) ==                                               \* src: export
     /\ x \notin {"user", "command", "error", "unread"}            \* synth: user text, command, error or no decoded message has no searchable output
     /\ (~named \/ CallID(x) = "c2")                              \* src: if (message.who !== "tool" || message.output === undefined || (call !== undefined && message.call !== call)) return false;
     /\ \/ x \in {"user", "command", "error", "mark", "no-id", "other-call", "shell"}  \* src: if (line === `Chat mark: ${marker}`) return true;
-       \/ x = "link"                                             \* src: return link?.start === 0 && link.end === line.length && link.reference.startsWith(`${referenceScheme}${marker}?`);
+       \/ x = "link"                                             \* src: return place?.marker === marker && line === chatLink(place);
 
 VARIABLES job, pc, i, j, first, missed, pending, answer, calls, reports, files, bytes, charges, stop   \* synth: control, locals, observations and cancellation
 scan == <<j, missed, files, bytes, charges>>                       \* synth: search state

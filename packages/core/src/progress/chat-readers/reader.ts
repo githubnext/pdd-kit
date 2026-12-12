@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { containedFolder, NativeModuleMissing, type ContainedWrites } from "../../backends/contained-writes.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
-import { chatLinkSpans, referenceScheme, type Agent, type ChatPlace, type SessionClaim } from "../chat-place.ts";
+import { chatLink, chatLinkSpans, isMarker, parseChatReference, type Agent, type ChatPlace, type SessionClaim } from "../chat-place.ts";
 
 /**
  * One message of a chat as the preview shows it: who said it, when, and its words. A tool's run counts as a message,
@@ -22,17 +22,15 @@ export function toolResult(text: string, call?: unknown): ReaderMessage {
 /** A complete record or link line in the output, from the named call when the place specifies one. */
 export function printsMarker(message: ReaderMessage, marker: string, call?: string): boolean {
   if (message.who !== "tool" || message.output === undefined || (call !== undefined && message.call !== call)) return false;
-  return message.output.split(/\r?\n/).some(raw => {
-    const line = withoutOutputLabel(raw);
+  if (!isMarker(marker)) return false;
+  return message.output.split(/\r?\n/).some(line => {
     if (line === `Chat mark: ${marker}`) return true;
     if (!line.startsWith("[chat, ")) return false;
     const [link] = chatLinkSpans(line);
-    return link?.start === 0 && link.end === line.length && link.reference.startsWith(`${referenceScheme}${marker}?`);
+    const place = link && parseChatReference(link.reference);
+    return place?.marker === marker && line === chatLink(place);
   });
 }
-
-/** A line of a tool's output without the `Output: ` Gemini CLI writes before a shell command's first line. */
-const withoutOutputLabel = (line: string) => line.startsWith("Output: ") ? line.slice("Output: ".length) : line;
 
 /** The messages around a marker, and which of them printed it; or why there are none: the marker is only quoted, or in no message pdd-kit reads. */
 export type Excerpted = { messages: ChatMessage[]; marked: number } | "quoted" | "unread";

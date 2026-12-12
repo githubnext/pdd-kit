@@ -3,7 +3,7 @@ EXTENDS ChatLookup
 
 DirectReplies == {Direct(k) : k \in {"history-not-found", "marker-not-found", "online", "read-refused", "excerpt", "reject"}}
 Items == {"gone", "absent", "denied", "unread", "user", "inline", "other-call", "mark", "link", "command", "prefix", "no-id",
-          "shell", "shell-quote", "error", "link-prefix", "quoted-link"}
+          "shell", "shell-quote", "error", "link-prefix", "quoted-link", "output-label", "invalid-reference", "wrong-label"}
 One(x) == Search(<<File(1, x)>>)
 Cases ==
     {Request(FALSE, <<>>, 0, 0), Request(TRUE, <<Search(<<>>)>>, 0, 0)}
