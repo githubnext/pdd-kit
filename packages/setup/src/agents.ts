@@ -302,7 +302,9 @@ function openCodeConfig(machine: Machine, name: "opencode" | "tui" | "cli"): Ope
   let text = "";
   try {
     text = readFileSync(path, "utf8");
-  } catch {
+  } catch (error) {
+    // Only a file that isn't there gets a new one: setup never writes over one it can't read.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") return failed(`couldn't read ${printedPath(path)}: ${(error as Error).message}`);
     const jsonc = join(folder, `${name}.jsonc`);
     if (present(jsonc)) {
       if (name !== "opencode") return { jsonc };
@@ -399,7 +401,8 @@ export const agents: readonly Agent[] = [
     // Claude Code runs the command with its shell, in the project's folder, and re-runs it every refreshInterval seconds.
     statusLine: {
       settings: machine => join(machine.env.CLAUDE_CONFIG_DIR ? resolve(machine.env.CLAUDE_CONFIG_DIR) : join(machine.home, ".claude"), "settings.json"),
-      shell: () => "sh",
+      // On Windows, Git Bash when it is installed, else PowerShell (https://code.claude.com/docs/en/statusline#windows-configuration).
+      shell: platform => (platform === "win32" ? "bash-or-powershell" : "sh"),
       setting: (command, original) => ({ ...original, type: "command", command, padding: original?.padding ?? 0, refreshInterval: refreshEvery(original) }),
     },
     install(program, machine) {

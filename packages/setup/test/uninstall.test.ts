@@ -570,3 +570,61 @@ test("removes PDD Kit's plugin from OpenCode's tui.json too, and from the cli.js
   assert.equal((await moved.uninstall(["--yes"])).status, 0);
   assert.deepEqual(JSON.parse(readFileSync(cli, "utf8")), { $schema: "https://opencode.ai/v2/cli.json", plugins: ["theirs"] });
 });
+
+test("restores only the status line it listed: a record or a settings link changed while it asked stays as it is, and is named", { skip }, async () => {
+  const w = world(["claude"]);
+  const claude = join(w.home, ".claude", "settings.json");
+  const real = join(w.root, "dotfiles", "claude.json");
+  const other = join(w.root, "dotfiles", "other.json");
+  mkdirSync(dirname(real), { recursive: true });
+  writeFileSync(real, "{}\n");
+  mkdirSync(dirname(claude), { recursive: true });
+  symlinkSync(real, claude);
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const written = readFileSync(real, "utf8");
+  writeFileSync(other, written);
+  const relinked = await w.uninstall([], () => {
+    rmSync(claude);
+    symlinkSync(other, claude);
+    return "yes";
+  });
+  assert.equal(relinked.status, 0, relinked.out);
+  assert.equal(readFileSync(other, "utf8"), written);
+  assert.equal(readFileSync(real, "utf8"), written);
+  assert.ok(relinked.out.includes(`  kept ${claude} as it is: setup's record of it, or the file it names, changed after uninstall listed it\n`), relinked.out);
+
+  const v = world(["claude"]);
+  const settings = join(v.home, ".claude", "settings.json");
+  assert.equal((await v.setup("--status-line", "yes")).status, 0);
+  const after = readFileSync(settings, "utf8");
+  const record = join(v.home, ".pdd-kit", "setup.json");
+  const recorded = await v.uninstall([], () => {
+    const state = JSON.parse(readFileSync(record, "utf8")) as { statusLine: { claude: { settings: string } } };
+    state.statusLine.claude.settings = join(v.root, "another-profile", "settings.json");
+    writeFileSync(record, JSON.stringify(state));
+    return "yes";
+  });
+  assert.equal(recorded.status, 0, recorded.out);
+  assert.equal(readFileSync(settings, "utf8"), after);
+  assert.ok(recorded.out.includes("changed after uninstall listed it"), recorded.out);
+});
+
+test("removes the saved command only from PDD Kit's own folder, whatever setup's record names", { skip }, async () => {
+  const w = world(["claude"]);
+  const claude = join(w.home, ".claude", "settings.json");
+  mkdirSync(dirname(claude), { recursive: true });
+  writeFileSync(claude, JSON.stringify({ statusLine: { type: "command", command: "mine.sh" } }));
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const record = join(w.home, ".pdd-kit", "setup.json");
+  const state = JSON.parse(readFileSync(record, "utf8")) as { statusLine: { claude: Record<string, unknown> } };
+  assert.match(String(state.statusLine.claude.original), /^[0-9a-f]{64}$/, "the record holds a hash of the saved command's file, not its path or its text");
+  const elsewhere = join(w.root, "elsewhere.json");
+  writeFileSync(elsewhere, '{"command":"mine.sh"}\n');
+  state.statusLine.claude.original = { file: elsewhere, text: '{"command":"mine.sh"}\n' };
+  writeFileSync(record, JSON.stringify(state));
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.ok(existsSync(elsewhere));
+  assert.deepEqual(JSON.parse(readFileSync(claude, "utf8")), { statusLine: { type: "command", command: "mine.sh" } });
+  assert.ok(out.includes(`kept ${join(w.home, ".pdd-kit", "statusline", "claude.json")}: it changed since setup wrote it`), out);
+});

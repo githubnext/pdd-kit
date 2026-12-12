@@ -3,11 +3,12 @@
  * Setup adds it only after a yes, and uninstall puts back what was there.
  */
 import { lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 
-import { shQuote } from "../../core/src/shell-words.ts";
-import { jsonLike, writeAtomically } from "./json-file.ts";
-import { type Machine, saveState, type SetupState, sha256 } from "./machine.ts";
+import { fromRelative } from "../../core/src/path-rules.ts";
+import { sh } from "../../core/src/shell-lines.ts";
+import { jsonLike, ownerOnly, writeAtomically } from "./json-file.ts";
+import { type Machine, saveState, type SetupState, sha256, type StatusLineRecord } from "./machine.ts";
 import { present, readRegularFile, realPath } from "./programs.ts";
 import { printedPath } from "./printed-path.ts";
 
@@ -15,8 +16,8 @@ import { printedPath } from "./printed-path.ts";
 export interface StatusLine {
   /** The agent's user settings file, which holds statusLine. */
   settings(machine: Machine): string;
-  /** The shell the agent runs the command with on `platform`: sh, or cmd.exe. */
-  shell(platform: NodeJS.Platform): "sh" | "cmd";
+  /** The shell the agent runs the command with on `platform`: sh, cmd.exe, or either Git Bash or PowerShell. */
+  shell(platform: NodeJS.Platform): "sh" | "cmd" | "bash-or-powershell";
   /** The statusLine setting that runs `command`, beside `original`, the command status line the agent had, if any. */
   setting(command: string, original: Record<string, unknown> | undefined): Record<string, unknown>;
 }
@@ -46,12 +47,21 @@ function canonical(value: unknown): string {
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
 /**
- * The command PDD Kit's status line runs in `agent`: the pdd-kit command, quoted for the agent's shell. A Windows path
- * holds no `"`, so double quotes keep it one word for cmd.exe.
+ * The command PDD Kit's status line runs in `agent`: the pdd-kit command, quoted for the agent's shell, or undefined when
+ * no one form of it reads the same in each shell the agent may use. A Windows path holds no `"`, so double quotes keep
+ * it one word for cmd.exe. Git Bash and PowerShell read each other's quotes differently, so for them the path goes bare,
+ * with forward slashes, which both read: from `~` when it is in the home folder, as Windows' usual LOCALAPPDATA is.
  */
-function statusLineCommand(agent: StatusLineAgent, machine: Machine): string {
-  const program = agent.statusLine.shell(machine.platform) === "cmd" ? `"${machine.command}"` : shQuote(machine.command);
-  return `${program} tool progress status-line ${agent.id}`;
+function statusLineCommand(agent: StatusLineAgent, machine: Machine): string | undefined {
+  const words = ` tool progress status-line ${agent.id}`;
+  const shell = agent.statusLine.shell(machine.platform);
+  if (shell === "cmd") return `"${machine.command}"${words}`;
+  if (shell === "sh") return `${sh.path(machine.command)}${words}`;
+  const fromHome = win32.relative(machine.home, machine.command);
+  const inHome = fromRelative(fromHome, win32.isAbsolute(fromHome), "\\");
+  const { root } = win32.parse(machine.command);
+  const bare = inHome !== undefined && inHome !== "." ? `~/${inHome}` : `${root.slice(0, -1)}/${fromRelative(win32.relative(root, machine.command), false, "\\")}`;
+  return /^(~|[A-Za-z]:)(\/[\w.-]+)+$/.test(bare) ? `${bare}${words}` : undefined;
 }
 
 /** Whether `setting` runs PDD Kit's status line for `agent`, from this pdd-kit command or another. */
@@ -92,11 +102,12 @@ type Edit =
   | { set: true }
   | { keep: string }
   | { problem: string }
-  | { path: string; created: boolean; before: unknown; after: string; setting: Record<string, unknown>; kept?: { file: string; text: string } };
+  | { path: string; created: boolean; before: unknown; after: string; setting: Record<string, unknown>; kept?: string };
 
 function editFor(agent: StatusLineAgent, machine: Machine): Edit {
   const file = agent.statusLine.settings(machine);
   const command = statusLineCommand(agent, machine);
+  if (command === undefined) return { keep: `kept things as they are: PDD Kit can't write a command for ${agent.label} here that both Git Bash and PowerShell read` };
   const settings = readSettings(file);
   if ("problem" in settings) return settings;
   const current = settings.config.statusLine;
@@ -115,7 +126,7 @@ function editFor(agent: StatusLineAgent, machine: Machine): Edit {
     before: current,
     after: jsonLike(settings.text ?? "", { ...settings.config, statusLine: setting }),
     setting,
-    ...(original ? { kept: { file: originalFile(machine, agent), text: `${JSON.stringify({ command: original.command })}\n` } } : {}),
+    ...(original ? { kept: `${JSON.stringify({ command: original.command })}\n` } : {}),
   };
 }
 
@@ -141,7 +152,7 @@ export async function offerStatusLine(
   if (choice === undefined && ask === undefined) return { ok: true, done: undefined };
   if ("problem" in edit) return { ok: false, why: edit.problem };
   if (machine.dryRun) {
-    if (edit.kept) machine.say(`  would write ${edit.kept.text.trim()} to ${printedPath(edit.kept.file)}, which PDD Kit's status line runs first`);
+    if (edit.kept) machine.say(`  would save your status line's command in ${printedPath(originalFile(machine, agent))}, for PDD Kit's status line to run first`);
     machine.say(`  ${choice === "yes" ? "would set" : "after a yes, would set"} statusLine in ${printedPath(file)} to ${JSON.stringify(edit.setting)}`);
     return { ok: true, done: choice === "yes" ? "status line would be added" : "would ask about the status line" };
   }
@@ -159,8 +170,8 @@ export async function offerStatusLine(
     if ("problem" in edit) return { ok: false, why: edit.problem };
   }
   if (edit.kept) {
-    machine.say(`  writing ${edit.kept.text.trim()} to ${printedPath(edit.kept.file)}, which PDD Kit's status line runs first`);
-    writeAtomically(edit.kept.file, edit.kept.text);
+    machine.say(`  saving your status line's command in ${printedPath(originalFile(machine, agent))}, for PDD Kit's status line to run first`);
+    writeAtomically(originalFile(machine, agent), edit.kept, ownerOnly);
   }
   // The record goes first: a run stopped before the edit leaves a record whose settings uninstall finds as they were.
   state.statusLine = {
@@ -171,7 +182,7 @@ export async function offerStatusLine(
       ...(edit.before === undefined ? {} : { before: edit.before }),
       wrote: edit.setting,
       written: sha256(edit.after),
-      ...(edit.kept ? { original: edit.kept } : {}),
+      ...(edit.kept ? { original: sha256(edit.kept) } : {}),
     },
   };
   saveState(machine, state);
@@ -180,22 +191,38 @@ export async function offerStatusLine(
   return { ok: true, done: "status line added" };
 }
 
-/** What uninstall would put back in `agent`'s settings: a line for its list, or undefined when setup changed nothing there. */
-export function statusLineToRestore(agent: { id: string; label: string }, state: SetupState): string | undefined {
+type Recorded = Exclude<StatusLineRecord, { declined: true }>;
+
+/** What setup recorded of the status line it added to `agent`, if it added one. */
+function recorded(agent: { id: string }, state: SetupState): Recorded | undefined {
   const record = state.statusLine?.[agent.id];
-  if (record === undefined || "declined" in record) return undefined;
-  return `PDD Kit's status line in ${printedPath(record.settings)}, putting back what ${agent.label} had`;
+  return record === undefined || "declined" in record ? undefined : record;
+}
+
+/** The record and the settings file it names, as the file system resolves it now: what uninstall's removal is bound to. */
+const bindingOf = (record: Recorded) => `${JSON.stringify(record)}\n${realPath(record.settings)}`;
+
+/**
+ * What uninstall lists for `agent`'s status line, and what it binds the removal the person agrees to: setup's record and
+ * the settings file it names, as they were then. Undefined when setup added no status line there.
+ */
+export function listedStatusLine(agent: { id: string; label: string }, state: SetupState): { line: string; binding: string } | undefined {
+  const record = recorded(agent, state);
+  if (record === undefined) return undefined;
+  return { line: `PDD Kit's status line in ${printedPath(record.settings)}, putting back what ${agent.label} had`, binding: bindingOf(record) };
 }
 
 /**
  * Puts back the status line setting setup found in `agent`'s settings, while the file's statusLine is still the one setup
  * wrote: the setting as it was, or no setting; and no file, when setup made it and it is still byte for byte what setup
- * wrote. A setting someone changed since stays, and is named; so does the original command's file, unless it is still
- * what setup wrote. Undefined when setup changed nothing there.
+ * wrote. A setting someone changed since stays, and is named; so does the original command's file in PDD Kit's folder,
+ * unless it is still what setup wrote. Only the record and settings file uninstall listed, as `listed` binds them, are
+ * touched: when either changed since, everything stays as it is. Undefined when setup changed nothing there.
  */
-export function restoreStatusLine(agent: { id: string; label: string }, machine: Machine, state: SetupState): { ok: true; done: string } | { ok: false; why: string } | undefined {
-  const record = state.statusLine?.[agent.id];
-  if (record === undefined || "declined" in record) return undefined;
+export function restoreStatusLine(agent: { id: string; label: string }, machine: Machine, state: SetupState, listed: string | undefined): { ok: true; done: string } | { ok: false; why: string } | undefined {
+  const record = recorded(agent, state);
+  if (record === undefined) return undefined;
+  if (listed !== bindingOf(record)) return { ok: true, done: `kept ${printedPath(record.settings)} as it is: setup's record of it, or the file it names, changed after uninstall listed it` };
   const { settings: path, created, before, wrote, written, original } = record;
   const verb = (doing: string, would: string) => (machine.dryRun ? would : doing);
   const now = readSettings(path);
@@ -217,20 +244,22 @@ export function restoreStatusLine(agent: { id: string; label: string }, machine:
   } else {
     done = `kept the statusLine setting in ${printedPath(path)}: it changed since setup set it`;
   }
-  if (original !== undefined && present(original.file)) {
-    const folder = dirname(original.file);
+  const saved = originalFile(machine, agent);
+  if (original !== undefined && present(saved)) {
+    const folder = dirname(saved);
     // Through a ~/.pdd-kit that is a link, the file would be somewhere else: uninstall removes nothing there.
     const ownFolders = [machine.dataHome, folder].every(path => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true);
+    const bytes = ownFolders ? readRegularFile(saved) : undefined;
     if (!ownFolders) {
-      done += `; kept ${printedPath(original.file)}: its folder is a link`;
-    } else if (readRegularFile(original.file)?.toString("utf8") === original.text) {
-      machine.say(`  ${verb("removing", "would remove")} ${printedPath(original.file)}`);
+      done += `; kept ${printedPath(saved)}: its folder is a link`;
+    } else if (bytes !== undefined && sha256(bytes) === original) {
+      machine.say(`  ${verb("removing", "would remove")} ${printedPath(saved)}`);
       if (!machine.dryRun) {
-        rmSync(original.file, { force: true });
+        rmSync(saved, { force: true });
         if (readdirSync(folder).length === 0) rmdirSync(folder);
       }
     } else {
-      done += `; kept ${printedPath(original.file)}: it changed since setup wrote it`;
+      done += `; kept ${printedPath(saved)}: it changed since setup wrote it`;
     }
   }
 

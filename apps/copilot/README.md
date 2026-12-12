@@ -158,7 +158,7 @@ While PDD Kit works on a plan, Copilot CLI can show where it stands in two place
   "statusLine": { "type": "command", "command": "'/home/you/.local/bin/pdd-kit' tool progress status-line copilot", "refreshInterval": 5 }
   ```
 
-  If you already have a status line, its output still shows, above PDD Kit's line. On Windows, setup keeps your status line as it is and adds nothing. Copilot CLI shows the status line only while `footer.showCustom` is on, as it is unless you turned it off.
+  If you already have a status line, its output still shows, above PDD Kit's line. Setup saves its command in `~/.pdd-kit/statusline/copilot.json`, which only you can read, and never prints it. On Windows, setup keeps your status line as it is and adds nothing. Copilot CLI shows the status line only while `footer.showCustom` is on, as it is unless you turned it off.
 
 To turn them off:
 

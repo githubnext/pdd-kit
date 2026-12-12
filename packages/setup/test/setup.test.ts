@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
@@ -445,18 +445,45 @@ test("rejects a --status-line other than yes or no", { skip }, async () => {
   assert.match(out, /--status-line takes yes or no, not "maybe"/);
 });
 
-test("--dry-run prints the status line edit, and writes nothing", { skip }, async () => {
+test("--dry-run prints the status line edit, never the command of the status line it keeps, and writes nothing", { skip }, async () => {
   const w = world(["claude"]);
   const settings = statusLineSettings(w).claude;
   mkdirSync(dirname(settings), { recursive: true });
-  writeFileSync(settings, JSON.stringify({ statusLine: { type: "command", command: "mine.sh" } }));
+  const mine = JSON.stringify({ statusLine: { type: "command", command: "mine.sh --token s3cret" } });
+  writeFileSync(settings, mine);
   const { status, out } = await w.setup("--dry-run", "--status-line", "yes");
   assert.equal(status, 0, out);
   const command = `'${join(w.home, ".local", "bin", "pdd-kit")}' tool progress status-line claude`;
-  assert.ok(out.includes(`  would write {"command":"mine.sh"} to ${join(w.home, ".pdd-kit", "statusline", "claude.json")}, which PDD Kit's status line runs first\n`), out);
+  assert.ok(out.includes(`  would save your status line's command in ${join(w.home, ".pdd-kit", "statusline", "claude.json")}, for PDD Kit's status line to run first\n`), out);
   assert.ok(out.includes(`  would set statusLine in ${settings} to {"type":"command","command":"${command}","padding":0,"refreshInterval":5}\n`), out);
-  assert.equal(readFileSync(settings, "utf8"), JSON.stringify({ statusLine: { type: "command", command: "mine.sh" } }));
+  assert.ok(!out.includes("s3cret"), out);
+  assert.equal(readFileSync(settings, "utf8"), mine);
   assert.ok(!existsSync(join(w.home, ".pdd-kit")));
+});
+
+test("never prints the command of the status line it keeps, and keeps that command and its own record readable only by you, also over a record that wasn't", { skip }, async () => {
+  const w = world(["claude", "droid"]);
+  const files = statusLineSettings(w);
+  mkdirSync(dirname(files.claude), { recursive: true });
+  writeFileSync(files.claude, JSON.stringify({ statusLine: { type: "command", command: "mine.sh --token s3cret" } }));
+  mkdirSync(dirname(files.droid), { recursive: true });
+  writeFileSync(files.droid, "{}\n", { mode: 0o640 });
+  chmodSync(files.droid, 0o640);
+  const record = join(w.home, ".pdd-kit", "setup.json");
+  mkdirSync(dirname(record), { recursive: true });
+  writeFileSync(record, "{}\n", { mode: 0o644 });
+  chmodSync(record, 0o644);
+  const { status, out } = await w.setup("--status-line", "yes");
+  assert.equal(status, 0, out);
+  assert.ok(!out.includes("s3cret"), out);
+  assert.ok(out.includes(`  saving your status line's command in ${join(w.home, ".pdd-kit", "statusline", "claude.json")}, for PDD Kit's status line to run first\n`), out);
+  const mode = (path: string) => lstatSync(path).mode & 0o777;
+  assert.equal(mode(join(w.home, ".pdd-kit", "statusline", "claude.json")), 0o600);
+  assert.equal(mode(join(w.home, ".pdd-kit", "statusline")), 0o700);
+  assert.equal(mode(record), 0o600, "setup's record holds the command too");
+  assert.equal(mode(files.droid), 0o640, "a settings file keeps its own mode");
+  assert.equal(mode(files.claude), 0o666 & ~process.umask(), "and so does the one that was there");
+  assert.deepEqual(readdirSync(dirname(files.claude)).filter(name => name.endsWith(".tmp")), [], "no staged file is left");
 });
 
 test("keeps the status line an agent had: PDD Kit's runs its command first, with its padding and as often", { skip }, async () => {
@@ -521,25 +548,66 @@ test("edits the file a linked settings file names, and keeps the link", { skip }
   assert.equal((readJson(dotfiles).statusLine as { type: string }).type, "command");
 });
 
+test("on Windows, Claude Code's command is a bare path from ~ with forward slashes, which Git Bash and PowerShell both read; without one, setup keeps things as they are", async () => {
+  const w = world([]);
+  const config = join(w.root, "claude-config");
+  const machine = (command: string) => ({
+    ...machineFor({ env: { CLAUDE_CONFIG_DIR: config }, platform: "win32", dryRun: false, say: () => {} }),
+    home: "C:\\Users\\Ann Lee",
+    command,
+    dataHome: join(w.root, "data"),
+  });
+  const claude = agents.find(entry => entry.id === "claude") as StatusLineAgent;
+  assert.deepEqual(await offerStatusLine(claude, machine("C:\\Users\\Ann Lee\\AppData\\Local\\pdd-kit\\bin\\pdd-kit.cmd"), {}, "yes", undefined), { ok: true, done: "status line added" });
+  assert.equal((readJson(join(config, "settings.json")).statusLine as { command: string }).command, "~/AppData/Local/pdd-kit/bin/pdd-kit.cmd tool progress status-line claude");
+  writeFileSync(join(config, "settings.json"), JSON.stringify({ statusLine: { type: "command", command: "mine.cmd" } }));
+  assert.deepEqual(await offerStatusLine(claude, machine("C:\\Users\\Ann Lee\\AppData\\Local\\pdd-kit\\bin\\pdd-kit.cmd"), {}, "yes", undefined), {
+    ok: true,
+    done: "kept your status line: PDD Kit can't run it beside its own on Windows",
+  });
+
+  rmSync(config, { recursive: true });
+  assert.deepEqual(await offerStatusLine(claude, machine("D:\\Ann's tools\\pdd-kit\\bin\\pdd-kit.cmd"), {}, "yes", undefined), {
+    ok: true,
+    done: "kept things as they are: PDD Kit can't write a command for Claude Code here that both Git Bash and PowerShell read",
+  });
+  assert.ok(!existsSync(config));
+  assert.deepEqual(await offerStatusLine(claude, machine("D:\\tools\\pdd-kit\\bin\\pdd-kit.cmd"), {}, "yes", undefined), { ok: true, done: "status line added" });
+  assert.equal((readJson(join(config, "settings.json")).statusLine as { command: string }).command, "D:/tools/pdd-kit/bin/pdd-kit.cmd tool progress status-line claude");
+});
+
 test("on Windows, keeps a status line the agent had as it is, since PDD Kit can't run it beside its own there, and quotes the command for each agent's shell", async () => {
   const w = world([]);
   const home = join(w.root, "windows home");
   const env = { USERPROFILE: home, LOCALAPPDATA: join(home, "AppData", "Local") };
   const machine = machineFor({ env, platform: "win32", dryRun: false, say: () => {} });
   const agent = (id: string) => agents.find(entry => entry.id === id) as StatusLineAgent;
-  const claude = join(home, ".claude", "settings.json");
-  mkdirSync(dirname(claude), { recursive: true });
+  const droid = join(home, ".factory", "settings.json");
+  mkdirSync(dirname(droid), { recursive: true });
   const mine = `${JSON.stringify({ statusLine: { type: "command", command: "mine.cmd" } })}\n`;
-  writeFileSync(claude, mine);
-  assert.deepEqual(await offerStatusLine(agent("claude"), machine, {}, "yes", undefined), { ok: true, done: "kept your status line: PDD Kit can't run it beside its own on Windows" });
-  assert.equal(readFileSync(claude, "utf8"), mine);
+  writeFileSync(droid, mine);
+  assert.deepEqual(await offerStatusLine(agent("droid"), machine, {}, "yes", undefined), { ok: true, done: "kept your status line: PDD Kit can't run it beside its own on Windows" });
+  assert.equal(readFileSync(droid, "utf8"), mine);
   assert.ok(!existsSync(join(home, ".pdd-kit")));
+  rmSync(droid);
 
-  // Copilot CLI runs the command with cmd.exe on Windows; Droid with sh, and Claude Code with Git Bash.
+  // Copilot CLI runs the command with cmd.exe on Windows, and Droid with sh.
   const command = join(home, "AppData", "Local", "pdd-kit", "bin", "pdd-kit.cmd");
   const state = {};
   assert.deepEqual(await offerStatusLine(agent("copilot"), machine, state, "yes", undefined), { ok: true, done: "status line added" });
   assert.equal((readJson(join(home, ".copilot", "settings.json")).statusLine as { command: string }).command, `"${command}" tool progress status-line copilot`);
   assert.deepEqual(await offerStatusLine(agent("droid"), machine, state, "yes", undefined), { ok: true, done: "status line added" });
   assert.equal((readJson(join(home, ".factory", "settings.json")).statusLine as { command: string }).command, `'${command}' tool progress status-line droid`);
+});
+
+test("fails OpenCode's row and writes nothing when its tui.json or opencode.json is there but can't be read", { skip }, async () => {
+  for (const name of ["tui.json", "opencode.json"]) {
+    const w = world(["opencode"]);
+    const folder = join(w.home, ".config", "opencode");
+    mkdirSync(join(folder, name), { recursive: true });
+    const { status, out } = await w.setup();
+    assert.equal(status, 1, out);
+    assert.ok(out.includes(`OpenCode     failed: couldn't read ${join(folder, name)}: `), out);
+    assert.deepEqual(readdirSync(folder), [name], "no other file is written");
+  }
 });

@@ -9,7 +9,7 @@ import { AgentProgram, machineFor, readState, writeState, type Machine } from ".
 import { findProgram, present, readRegularFile, realPathAsStored, runProgram } from "./programs.ts";
 import { foldersBetween, isMarkFor, safeFolder } from "./removal-rules.ts";
 import { printedPath } from "./printed-path.ts";
-import { restoreStatusLine, statusLineToRestore } from "./status-line.ts";
+import { listedStatusLine, restoreStatusLine } from "./status-line.ts";
 
 /** Where a command prints, and how it asks the person a question: undefined when no one is there to answer. */
 export interface UninstallIo {
@@ -256,12 +256,14 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
   const purged = purge && safeToRemove(data, machine) ? purgePlan(data, mine.app !== undefined) : { remove: [], keep: [] };
   const shownPurge = new Map(purged.remove.map(path => [path, purgedIdentity(path)]));
   const listedState = readState(machine);
+  // Each status line uninstall lists, bound to setup's record of it and the settings file it names, as they are now.
+  const listedStatusLines = new Map(agents.flatMap(agent => {
+    const listed = listedStatusLine(agent, listedState);
+    return listed === undefined ? [] : [[agent.id, listed] as const];
+  }));
   io.out("Uninstall removes:\n");
   for (const { agent, file } of found) if (file) io.out(`  PDD Kit's ${agent.label} integration, if setup made it\n`);
-  for (const agent of agents) {
-    const restored = statusLineToRestore(agent, listedState);
-    if (restored) io.out(`  ${restored}\n`);
-  }
+  for (const listed of listedStatusLines.values()) io.out(`  ${listed.line}\n`);
   for (const file of mine.files) io.out(`  ${file}\n`);
   if (mine.pathEntry) io.out(`  ${mine.pathEntry} from your PATH\n`);
   if (copy) io.out(`  the files PDD Kit's installer put in ${mine.app} (${sized(copy.bytes)})\n`);
@@ -285,9 +287,9 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
       agent.uninstall(new AgentProgram(machine, file, agent.program), machine, listedState);
     }
     for (const agent of agents) {
-      if (statusLineToRestore(agent, listedState) === undefined) continue;
+      if (!listedStatusLines.has(agent.id)) continue;
       io.out(`${agent.label}'s status line:\n`);
-      restoreStatusLine(agent, machine, listedState);
+      restoreStatusLine(agent, machine, listedState, listedStatusLines.get(agent.id)?.binding);
     }
     io.out("\nDry run: nothing changed.\n");
     return 0;
@@ -344,11 +346,11 @@ export async function runUninstall(args: readonly string[], io: UninstallIo, env
   save();
   // The status lines setup added are put back after the integrations, whether or not each agent's command is still here.
   for (const agent of agents) {
-    if (statusLineToRestore(agent, state) === undefined) continue;
+    if (listedStatusLine(agent, state) === undefined) continue;
     io.out(`Putting back ${agent.label}'s status line\n`);
     let outcome: Outcome;
     try {
-      outcome = restoreStatusLine(agent, machine, state)!;
+      outcome = restoreStatusLine(agent, machine, state, listedStatusLines.get(agent.id)?.binding)!;
     } catch (error) {
       outcome = { ok: false, why: (error as Error).message };
     }

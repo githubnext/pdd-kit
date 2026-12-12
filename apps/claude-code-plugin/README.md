@@ -122,7 +122,9 @@ Setup changes only `statusLine` in `~/.claude/settings.json`, or in `$CLAUDE_CON
 
 Claude Code runs the command every 5 seconds, and after each message. The line is empty in a project with no verification run. Claude Code shows the status line only in a folder that you trust.
 
-If you already have a status line, it keeps showing, above PDD Kit's line. Setup keeps its `padding`, and its `refreshInterval` if it is shorter. Setup saves your command in `~/.pdd-kit/statusline/claude.json`, and PDD Kit's command runs it first. On Windows, setup keeps your status line and adds nothing.
+If you already have a status line, it keeps showing, above PDD Kit's line. Setup keeps its `padding`, and its `refreshInterval` if it is shorter. Setup saves your command in `~/.pdd-kit/statusline/claude.json`, and PDD Kit's command runs it first. Only you can read the saved command, and setup never prints it. On Windows, setup keeps your status line and adds nothing.
+
+On Windows, Claude Code runs the status line with Git Bash, or with PowerShell when Git Bash is missing. Setup writes the command so that both read it: a path from `~`, with forward slashes and no quotes, such as `~/AppData/Local/pdd-kit/bin/pdd-kit.cmd tool progress status-line claude`. If the `pdd-kit` command is in a folder that no such path can name, setup changes nothing and says why.
 
 `pdd-kit uninstall` puts back the `statusLine` setting that was there, or removes the setting if there was none, and changes no other setting. If you changed the status line since setup set it, uninstall keeps your setting. To remove PDD Kit's status line yourself, delete `statusLine` from the settings file.
 
