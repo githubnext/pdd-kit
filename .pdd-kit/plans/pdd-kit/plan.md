@@ -21,7 +21,7 @@
   - native `astGrep` → `ast_grep`, `page_size`, `page`, `translate`, `special_name`, `extension_start`, `classify`, `pulse_pragma_lines`, `has_glob`, `mentions_node_modules`, `glob_free_prefix`, `scope_of`: The Rust search behind ast_grep: it walks the paths, parses each file and returns one ordered page of matches.
   - `pdd-kit tool verus scaffold` → `scaffoldCrate`, `is_one_name`, `first_not_one_name`, `manifestPlan`, `tableStart`, `tableEnd`, `passes`, `trimmed`, `withDeclaration`: Adds Verus's layout and vstd dependency to a Rust crate, in place, so its code can be specified and proved.
   - `pdd-kit-atomic`, `pdd-kit-pi`, the OpenCode and Amp plugins, the session-start hook, `pdd-kit-mcp` → `pddKit`, `pddKit`, `pddKit`, `pddKit`, `session-env.mjs`, `pdd-kit-mcp`, `distinctNames`, `firstSet`: Connects PDD Kit to an agent session: the ast_grep tool, the skills, the pldb server, and the pdd-kit command on the session's PATH.
-  - `release.yml` → `release`, `archiveDifferences`, `releaseTagOf`: Checks and installs all eight archives for a pushed bare tag before publishing them on GitHub with SHA256SUMS and build provenance.
+  - `release.yml` → `release`, `archiveDifferences`, `isReleaseTag`: Checks and installs all eight archives for a pushed bare tag before publishing them on GitHub with SHA256SUMS and build provenance.
   - `install.sh`, `pdd-kit uninstall` → `install.sh`, `runUninstall`: The installer records what it puts in its copy, and uninstall removes from the copy only what that record shows unchanged.
   - `pdd-kit tool <backend> <tool>`, `pdd-kit uninstall` → `pinnedToolHome`, `runUninstall`: An install marks the tool folder it made, and uninstall --purge removes a tool folder only by that mark.
   - `release.yml`, `install.sh` → `release`, `install.sh`: A release publishes checksums and build provenance, and the installer installs an archive only when its checksum matches and, where gh 2.52 or later can check it, its provenance too.
@@ -71135,7 +71135,7 @@ Scenario: the session hook writes to the env file the proved rule picks: the fir
 
 </details>
 
-## 14. `release.yml` → [`release`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/.github/workflows/release.yml#L1-L573), [`archiveDifferences`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L314-L331), [`releaseTagOf`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/packages/core/src/release-rules.ts#L394-L399)
+## 14. `release.yml` → [`release`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/.github/workflows/release.yml#L1-L573), [`archiveDifferences`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/release-rules.ts#L314-L331), [`isReleaseTag`](https://github.com/githubnext/pdd-kit/blob/39afb8e719c2a9b95a38080bfa7170791805319f/packages/core/src/release-rules.ts#L387-L391)
 
 - **Description:** Checks and installs all eight archives for a pushed bare tag before publishing them on GitHub with SHA256SUMS and build provenance.
 
@@ -71160,13 +71160,12 @@ export function archiveDifferences(a: ArchiveEntry[], b: ArchiveEntry[]): Archiv
   //@ ensures (forall(i: nat, i < a.length && !isNativeModuleName(a[i].name) ==> exists(j: nat, j < b.length && sameEntry(b[j], a[i]))) && forall(j: nat, j < b.length && !isNativeModuleName(b[j].name) ==> exists(i: nat, i < a.length && sameEntry(a[i], b[j]))) && moduleCount(a, a.length) === 1 && moduleCount(b, b.length) === 1 && forall(i: nat, i < a.length ==> isShippableEntry(a[i])) && forall(j: nat, j < b.length ==> isShippableEntry(b[j])) && forall(i: nat, forall(j: nat, i < a.length && j < b.length && isNativeModule(a[i]) && isNativeModule(b[j]) ==> (a[i].name !== b[j].name && a[i].content !== b[j].content)))) ==> \result.length === 0
 ```
 
-[`release-rules.ts:394-397`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/packages/core/src/release-rules.ts#L394-L397)
+[`release-rules.ts:387-389`](https://github.com/githubnext/pdd-kit/blob/39afb8e719c2a9b95a38080bfa7170791805319f/packages/core/src/release-rules.ts#L387-L389)
 
 ```typescript
-export function releaseTagOf(version: string): string {
+export function isReleaseTag(tag: string): boolean {
   // The release notes take a bare version as the tag, except for the checkout's placeholder 0.0.0
-  //@ ensures isReleaseTag(\result) === (version !== "0.0.0" && isReleaseVersion(version))
-  //@ ensures \result === version
+  //@ ensures \result === (tag !== "0.0.0" && isReleaseVersion(tag))
 ```
 
 </details>
@@ -72242,21 +72241,21 @@ flowchart LR
 
 **Formal spec**
 
-[`release-rules.ts:394-397`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/packages/core/src/release-rules.ts#L394-L397)
-
-```typescript
-export function releaseTagOf(version: string): string {
-  // The release notes take a bare version as the tag, except for the checkout's placeholder 0.0.0
-  //@ ensures isReleaseTag(\result) === (version !== "0.0.0" && isReleaseVersion(version))
-  //@ ensures \result === version
-```
-
-[`release-rules.ts:387-389`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/packages/core/src/release-rules.ts#L387-L389)
+[`release-rules.ts:387-389`](https://github.com/githubnext/pdd-kit/blob/39afb8e719c2a9b95a38080bfa7170791805319f/packages/core/src/release-rules.ts#L387-L389)
 
 ```typescript
 export function isReleaseTag(tag: string): boolean {
-  // Note: the rule itself, which the release notes' spots rely on.
+  // The release notes take a bare version as the tag, except for the checkout's placeholder 0.0.0
   //@ ensures \result === (tag !== "0.0.0" && isReleaseVersion(tag))
+```
+
+[`release-rules.ts:394-397`](https://github.com/githubnext/pdd-kit/blob/39afb8e719c2a9b95a38080bfa7170791805319f/packages/core/src/release-rules.ts#L394-L397)
+
+```typescript
+export function releaseTagOf(version: string): string {
+  // Note: the identity function used by the release tag examples.
+  //@ ensures isReleaseTag(\result) === (version !== "0.0.0" && isReleaseVersion(version))
+  //@ ensures \result === version
 ```
 
 [`release-rules.ts:368-384`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/packages/core/src/release-rules.ts#L368-L384)
@@ -88127,7 +88126,7 @@ Whether the text has three decimal numbers separated by dots, with no leading ze
 Whether the tag is a bare version that **isReleaseVersion** accepts, other than 0.0.0. The release workflow accepts 0.0.1 and 0.2.0-rc.1, but only the installers also accept older tags such as v0.1.0-alpha.3.
 
 **releaseTagOf**:
-The version text unchanged, even for 0.0.0. The separate **isReleaseTag** check refuses 0.0.0 as a tag.
+The helper returns the version text unchanged in the examples. The release scripts call **isReleaseTag** directly and refuse 0.0.0.
 
 **isPrerelease**:
 Whether the text contains a dash, as in 0.2.0-rc.1. This check alone does not tell whether the version is valid.
@@ -89663,7 +89662,7 @@ Each difference record the proved rule returns becomes one line naming its kind,
 A file is binary, and names no marker, when a NUL byte is among its first 8000, as grep -I decides; otherwise its bytes, one per character, go to the proved marker rule. → [`release-archive.mjs:54-57`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/scripts/release-archive.mjs#L54-L57)
 
 **git ls-files, the version files and their edits** *(assumed)*:
-The proof checks the version and tag rules, not the files. release-version.mjs checks the tag with isReleaseTag. It finds PDD Kit's versions in tracked package and plugin manifests, workspace dependencies, the native crate and loader, and both lockfiles. Its --set option changes those versions, not registry packages, workspace links or test fixtures. → [`release-version.mjs:19-155`](https://github.com/githubnext/pdd-kit/blob/7e1a3ea79d79d4e7c0cb9ff457a195ca74a4dee9/scripts/release-version.mjs#L19-L163)
+The proof checks the version and tag rules, not the files. release-version.mjs checks the tag with isReleaseTag. It finds PDD Kit's versions in tracked package and plugin manifests, workspace dependencies, the native crate and loader, and both lockfiles. Its --set option changes those versions, not registry packages, workspace links or test fixtures. → [`release-version.mjs:19-163`](https://github.com/githubnext/pdd-kit/blob/7e1a3ea79d79d4e7c0cb9ff457a195ca74a4dee9/scripts/release-version.mjs#L19-L163)
 
 **uname -s and ldd** *(assumed)*:
 uname -s names the system, and ldd --version mentions musl exactly on a musl C library; install.sh reads only these and the node's processor. → [`install.sh:198-215`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/scripts/install.sh#L198-L215)
