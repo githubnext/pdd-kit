@@ -42,13 +42,9 @@ function claudeRowMessages(row: Record<string, unknown>): ReaderMessage[] {
       const text = textOf(field(part, "content"));
       if (text === "") return [];
       const stdout = field(row.toolUseResult, "stdout");
-      if (field(part, "is_error") === true || field(row.toolUseResult, "interrupted") === true) return [{ who: "tool", text, ...time }];
-      let output = text;
-      if (typeof stdout === "string" && stdout !== text) {
-        const lines = new Set(stdout.split(/\r?\n/));
-        output = text.split(/\r?\n/).filter(line => lines.has(line)).join("\n");
-      }
-      return [{ ...toolResult(output, field(part, "tool_use_id")), text, ...time }];
+      if (field(part, "is_error") === true || field(row.toolUseResult, "interrupted") === true
+        || (typeof stdout === "string" && stdout !== text)) return [{ who: "tool", text, ...time }];
+      return [{ ...toolResult(text, field(part, "tool_use_id")), ...time }];
     });
   }
   if (row.type === "assistant" && field(row.message, "role") === "assistant" && Array.isArray(content)) {
