@@ -21,7 +21,7 @@ interface OpenCode1TuiApi {
   /** The command layer OpenCode 1.19.6's own /diff registers through: a palette command's slashName is its slash command. */
   keymap?: { registerLayer(layer: { commands: PaletteCommand[] }): () => void };
   ui?: {
-    dialog: { replace(render: () => unknown, onClose?: () => void): void; clear(): void };
+    dialog: { replace(render: () => unknown, onClose?: () => void): void };
     DialogSelect(props: { title: string; options: { title: string; value: string; description?: string; category?: string }[]; onSelect?(option: { value: string }): void; skipFilter?: boolean }): unknown;
     DialogAlert(props: { title: string; message: string; onConfirm?(): void }): unknown;
   };
@@ -62,14 +62,34 @@ export function registerStatusDialog(api: OpenCode1TuiApi): (() => void) | undef
   const { keymap, ui } = api;
   if (keymap === undefined || ui === undefined) return undefined;
   const root = progressRoot(api.state.path.directory).catch(() => api.state.path.directory);
-  const showPreview = (preview: Preview, back: () => void) => ui.dialog.replace(() => ui.DialogAlert({ title: preview.title, message: previewText(preview), onConfirm: back }));
+  let disposed = false;
+  let active: AbortController | undefined;
+  // OpenCode 1.19.6 closes the outgoing dialog on replace, and clears an alert after onConfirm.
+  // Each close must abort only its own work, not the successor already opening.
+  const beginDialog = () => {
+    active?.abort();
+    active = new AbortController();
+    return active;
+  };
+  const showPreview = (preview: Preview) => {
+    const card = beginDialog();
+    ui.dialog.replace(() => ui.DialogAlert({
+      title: preview.title,
+      message: previewText(preview),
+      onConfirm: () => { if (!card.signal.aborted) void open(); },
+    }), () => card.abort());
+    return card.signal;
+  };
   const open = async (): Promise<void> => {
+    if (disposed) return;
+    const list = beginDialog();
     const at = await root;
     const view = await progressViewAt(at).catch(() => undefined);
     const decisions = view?.plan === undefined ? [] : await planDecisions(at, view.plan).catch(() => []);
+    if (list.signal.aborted) return;
     const options = statusOptions(view, decisions);
     if (options.length === 0) {
-      ui.dialog.replace(() => ui.DialogAlert({ title: "PDD Kit", message: view === undefined ? "No verification in progress in this project." : view.line, onConfirm: () => ui.dialog.clear() }));
+      ui.dialog.replace(() => ui.DialogAlert({ title: "PDD Kit", message: view === undefined ? "No verification in progress in this project." : view.line }), () => list.abort());
       return;
     }
     const heading = `PDD Kit${view?.title === undefined ? "" : ` · ${view.title}`}${view?.now === undefined ? "" : ` · ${view.now}`}`;
@@ -78,17 +98,24 @@ export function registerStatusDialog(api: OpenCode1TuiApi): (() => void) | undef
       skipFilter: true,
       options: options.map(option => ({ title: option.title, value: option.open.key, description: option.description, category: option.category })),
       onSelect: chosen => {
+        if (list.signal.aborted) return;
         const target = options.find(option => option.open.key === chosen.value)?.open;
         if (target === undefined) return;
-        const back = () => void open();
         const preview = previewOf(target);
-        showPreview(preview, back);
+        const signal = showPreview(preview);
         if (preview.chat.state !== "loading") return;
-        void findChatPlace(preview.place, readerContext(at)).then(found => showPreview(previewFound(preview, found, coreReaders), back), () => undefined);
+        void findChatPlace(preview.place, readerContext(at, signal)).then(found => {
+          if (!signal.aborted) showPreview(previewFound(preview, found, coreReaders));
+        }, () => undefined);
       },
-    }));
+    }), () => list.abort());
   };
-  return keymap.registerLayer({ commands: [{ name: "pdd-kit.status", title: "PDD Kit: where verification stands", namespace: "palette", slashName: "pdd-status", category: "PDD Kit", run: () => void open() }] });
+  const unregister = keymap.registerLayer({ commands: [{ name: "pdd-kit.status", title: "PDD Kit: where verification stands", namespace: "palette", slashName: "pdd-status", category: "PDD Kit", run: () => void open() }] });
+  return () => {
+    disposed = true;
+    active?.abort();
+    unregister();
+  };
 }
 
 /**
