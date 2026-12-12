@@ -1,0 +1,222 @@
+import { setVariables, temporary } from "./support/hermetic.ts";
+import "./support/setup.ts";
+import assert from "node:assert/strict";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test, type TestContext } from "node:test";
+
+import { registry } from "../src/backends/registry.ts";
+import { runTool } from "../src/backends/tool-cli.ts";
+import { parseChatReference } from "../src/progress/chat-place.ts";
+import { coreReaders, findChatPlace, unreachableWords } from "../src/progress/chat-find.ts";
+import { previewFound, previewSpans, previewOf, wrapText } from "../src/progress/chat-preview.ts";
+import { decisionsIn } from "../src/progress/decisions.ts";
+import { progressFile, readProgress } from "../src/progress/progress-record.ts";
+import { panelCues, progressPanel, previewRows, type PanelKey } from "../src/progress/view.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
+
+const native = { skip: needsNativeAddon };
+
+/** The agents' own session variables, cleared so a test's place names only the agent it sets. */
+const noAgents = Object.fromEntries(["ATOMIC_SESSION_ID", "PI_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "COPILOT_AGENT_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "CODEX_TOOL_CALL_ID", "FACTORY_SESSION_ID", "KIRO_SESSION_ID", "GEMINI_CLI", "AMP_THREAD_ID", "PDD_KIT_OPENCODE_SESSION", "PDD_KIT_OPENCODE_CALL", "OPENCODE_SESSION_ID", "PI_CODING_AGENT_SESSION_DIR"].map(name => [name, undefined]));
+
+async function project(t: TestContext): Promise<string> {
+  const root = temporary("pdd-kit-chat-links-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+async function progress(root: string, ...args: string[]): Promise<{ code: number; out: string; err: string }> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const [name, ...rest] = args;
+  const code = await runTool("progress", name, [...rest, ...name === "ref" ? [] : ["--project", root]], { out: text => void out.push(text), err: text => void err.push(text) }, new AbortController().signal, registry);
+  return { code, out: out.join(""), err: err.join("") };
+}
+
+const entry = (message: Record<string, unknown>) => JSON.stringify({ type: "message", id: "e1", parentId: null, timestamp: "2026-12-12T01:34:00.000Z", message });
+
+/** A Pi session `session` whose chat holds each of `markers` in a command's output, after the person's answer to a question. */
+async function piChat(t: TestContext, session: string, markers: readonly string[]): Promise<void> {
+  const sessions = temporary("pdd-kit-chat-pi-");
+  t.after(() => rm(sessions, { recursive: true, force: true }));
+  setVariables(t, { PI_CODING_AGENT_SESSION_DIR: sessions });
+  const folder = join(sessions, "--work--");
+  await mkdir(folder, { recursive: true });
+  const lines = [
+    JSON.stringify({ type: "session", version: 4, id: session, createdAt: "2026-12-12T01:30:00.000Z", cwd: "/work" }),
+    entry({ role: "assistant", content: [{ type: "toolCall", id: "q", name: "ask_user_question", arguments: { questions: [{ question: "Keep a cut line's colour?", options: [{ label: "Paint what survives" }, { label: "Plain" }] }] } }], timestamp: 1 }),
+    entry({ role: "toolResult", toolCallId: "q", toolName: "ask_user_question", content: [{ type: "text", text: "Paint what survives" }], isError: false, timestamp: 2 }),
+    ...markers.map(marker => entry({ role: "toolResult", toolCallId: "r", toolName: "bash", content: [{ type: "text", text: `⊢ PDD refunds\nChat mark: ${marker}` }], isError: false, timestamp: 3 })),
+  ];
+  await writeFile(join(folder, `2026-12-12T01-30-00-000Z_${session}.jsonl`), `${lines.join("\n")}\n`);
+}
+
+test("record keeps where each step happened in the chat, and prints the mark it keeps", native, async t => {
+  setVariables(t, { ...noAgents, PI_SESSION_ID: "p1" });
+  const root = await project(t);
+  const recorded = await progress(root, "record", "refunds", "plan.intent");
+  assert.equal(recorded.code, 0, recorded.err);
+  const mark = /Chat mark: (pk[0-9a-f]{8})\n$/.exec(recorded.out)?.[1];
+  assert.ok(mark, recorded.out);
+  const [step] = (await readProgress(root)).plans[0]!.history;
+  assert.deepEqual(step!.chat, { marker: mark, at: step!.at, sessions: [{ agent: "pi", session: "p1" }] });
+  const record = JSON.parse(await readFile(progressFile(root), "utf8"));
+  record.plans[0].history[0].chat.sessions[0].session = "../../etc";
+  await writeFile(progressFile(root), JSON.stringify(record));
+  assert.equal((await progress(root, "show")).code, 1, "a place pdd-kit didn't write makes the record unread, as any field would");
+});
+
+test("ref prints a Markdown link to here and now that reads back as the place, and takes no arguments", async t => {
+  setVariables(t, { ...noAgents, CLAUDE_CODE_SESSION_ID: "3d72b1c0" });
+  const root = await project(t);
+  const printed = await progress(root, "ref");
+  assert.equal(printed.code, 0);
+  const link = /^\[chat, \d{1,2} [A-Z][a-z]{2} \d\d:\d\d UTC\]\((pdd-chat:[^)]+)\)\n$/.exec(printed.out);
+  assert.ok(link, printed.out);
+  assert.deepEqual(parseChatReference(link[1]!)?.sessions, [{ agent: "claude", session: "3d72b1c0" }]);
+  assert.equal((await progress(root, "ref", "extra")).code, 2);
+});
+
+test("decisions.md's answered questions come back in order, with their links and without them in their words", () => {
+  const markdown = [
+    "Status: draft",
+    "",
+    "## Questions and answers",
+    "",
+    "- **Whether a cut status line keeps its colour.** The question offered two options. **Answer:** paint what",
+    "  survives. [chat, 11 Dec 20:41 UTC](pdd-chat:pk3c91e07a?at=2026-12-11T20%3A41%3A07.000Z&atomic=01a26286)",
+    "- **Wide characters.** **Answer:** count characters.",
+    "",
+    "## Assumed decisions",
+    "",
+    "- **Forward means a later milestone.** The bar may fall.",
+  ].join("\n");
+  const decisions = decisionsIn(markdown);
+  assert.deepEqual(decisions.map(decision => decision.title), ["Whether a cut status line keeps its colour", "Wide characters"]);
+  assert.equal(decisions[0]!.text, "The question offered two options. **Answer:** paint what survives.");
+  assert.deepEqual(decisions[0]!.place?.sessions, [{ agent: "atomic", session: "01a26286" }]);
+  assert.equal(decisions[1]!.place, undefined);
+  assert.deepEqual(previewOf({ kind: "decision", key: "d", decision: decisions[0]! }).card, ["The question offered two options. Answer: paint what survives."], "the card shows the answer's words without Markdown's bold marks");
+});
+
+test("show --links lists the answered questions, numbers each row that opens, and says chat only beside a link", native, async t => {
+  setVariables(t, { ...noAgents, PI_SESSION_ID: "p1" });
+  const root = await project(t);
+  await progress(root, "record", "refunds", "plan.intent");
+  await mkdir(join(root, ".pdd-kit", "plans", "refunds"), { recursive: true });
+  await writeFile(join(root, ".pdd-kit", "plans", "refunds", "decisions.md"), "Status: draft\n\n- **Rounding.** **Answer:** half up.\n");
+  const shown = await progress(root, "show", "--format", "checklist", "--links");
+  assert.equal(shown.code, 0, shown.err);
+  assert.match(shown.out, /● What it should do, and how to check it\s+now · chat #1\n/);
+  assert.match(shown.out, /\nDecisions\s+1 answered\n  Rounding\s+#2\n/);
+  assert.doesNotMatch((await progress(root, "show", "--format", "checklist")).out, /Decisions|chat|#1/, "without --links the checklist is as before");
+});
+
+test("open prints the card and the chat around its mark, or why it can't, and refuses a number it doesn't have", native, async t => {
+  setVariables(t, { ...noAgents, PI_SESSION_ID: "p1" });
+  const root = await project(t);
+  const recorded = await progress(root, "record", "refunds", "plan.intent");
+  const mark = /Chat mark: (pk[0-9a-f]{8})/.exec(recorded.out)![1]!;
+  await piChat(t, "p1", [mark]);
+  const opened = await progress(root, "open", "1", "--width", "60");
+  assert.equal(opened.code, 0, opened.err);
+  const lines = opened.out.split("\n");
+  assert.equal(lines[0], "What it should do, and how to check it");
+  assert.match(lines[1]!, /^Worked out what it should do · \d+ [A-Z][a-z]{2} \d\d:\d\d UTC$/);
+  assert.ok(lines.includes("In Pi, session p1"), opened.out);
+  assert.ok(lines.includes("  Asked: Keep a cut line's colour? (Paint what survives /"), opened.out);
+  assert.ok(lines.includes("You · 00:00"), opened.out);
+  assert.ok(lines.includes("  Answered: Paint what survives"), opened.out);
+  assert.ok(lines.includes("Tool · 00:00 · this step"), opened.out);
+  assert.equal((await progress(root, "open", "9")).code, 1);
+  assert.equal((await progress(root, "open", "nine")).code, 2);
+  setVariables(t, { PI_SESSION_ID: "gone" });
+  await progress(root, "record", "refunds", "plan.backend", "--backend", "verus");
+  const missing = await progress(root, "open", "1", "--width", "200");
+  assert.match(missing.out, /Pi's chat isn't on this machine\. It may have been deleted or moved\.\n/);
+  assert.match(missing.out, /\nPi, session gone\. To reopen it: pi --session gone\n/);
+});
+
+test("a step recorded before pdd-kit kept links opens on its card and says so; a place with no agent says so too", async () => {
+  const preview = previewOf({ kind: "step", key: "k", label: "Contracts written and checked", entries: [{ step: "plan.spec", at: "2026-12-11T19:13:29.000Z" }] });
+  assert.deepEqual(previewSpans(preview, 80).map(spans => spans.map(span => span.text).join("")), [
+    "Contracts written and checked",
+    "Wrote the contracts · 11 Dec 19:13 UTC",
+    "",
+    "This step was recorded before pdd-kit kept links to the chat.",
+  ]);
+  assert.deepEqual(await findChatPlace({ marker: "pk00000000", at: "2026-12-11T19:13:29.000Z", sessions: [] }, { home: "/nowhere", env: {}, budget: { files: 1, bytes: 1 } }), { unreachable: { kind: "no-agent" } });
+  assert.equal(unreachableWords({ kind: "online", agent: "amp" }), "Amp keeps its chats online, so pdd-kit can't read this one.");
+});
+
+test("each reader names how to reopen its session, and Amp's chat is out of reach on this machine", async () => {
+  assert.deepEqual(await coreReaders.amp.find({ agent: "amp", session: "T-1" }, { marker: "pk00000000", at: "2026-12-11T19:13:29.000Z", sessions: [] }, { home: "/nowhere", env: {}, budget: { files: 1, bytes: 1 } }), { unreachable: { kind: "online", agent: "amp", session: "T-1" } });
+  const place = { marker: "pk00000000", at: "2026-12-11T19:13:29.000Z", sessions: [{ agent: "amp" as const, session: "T-1" }] };
+  const shown = previewFound({ title: "t", card: [], place, chat: { state: "loading" } }, { unreachable: { kind: "online", agent: "amp", session: "T-1" } }, coreReaders);
+  assert.deepEqual(shown.chat, { state: "unreachable", why: "Amp keeps its chats online, so pdd-kit can't read this one.", known: ["Time: 11 Dec 19:13 UTC", "Amp, session T-1. To reopen it: amp threads continue T-1"] });
+  for (const reader of Object.values(coreReaders)) assert.ok(reader.resume("s1")?.includes("s1"), reader.agent);
+});
+
+test("a preview wraps long words and lines to its width, and shows a chat's control characters as text", () => {
+  assert.deepEqual(wrapText("a bb ccc", 4), ["a bb", "ccc"]);
+  assert.deepEqual(wrapText("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+  assert.deepEqual(wrapText("one\ntwo", 10), ["one", "two"]);
+  const shown = previewSpans({ title: "t", card: [], chat: { state: "found", agent: "Pi", messages: [{ who: "agent", text: "\x1b[31mred" }], marked: 0 } }, 40);
+  assert.ok(shown.some(spans => spans.some(span => span.text === "  \\u{1b}[31mred")), JSON.stringify(shown));
+});
+
+const plainHost = { measure: (text: string) => [...text].length, fit: (text: string, width: number) => [...text].slice(0, width).join("") };
+const keys: Record<string, PanelKey> = { "\x1b[A": "up", "\x1b[B": "down", "\r": "open", "\x1b[5~": "page-up", "\x1b[6~": "page-down" };
+
+test("the panel's pointer moves over the steps that open, Enter opens a step's chat, Esc goes back, and p puts its link in the prompt", native, async t => {
+  setVariables(t, { ...noAgents, PI_SESSION_ID: "p1" });
+  const root = await project(t);
+  const first = /Chat mark: (pk[0-9a-f]{8})/.exec((await progress(root, "record", "refunds", "plan.intent")).out)![1]!;
+  const second = /Chat mark: (pk[0-9a-f]{8})/.exec((await progress(root, "record", "refunds", "plan.spec")).out)![1]!;
+  await piChat(t, "p1", [first, second]);
+  let wake = () => {};
+  const rendered = () => new Promise<void>(done => void (wake = done));
+  let closed = false;
+  const prompt: string[] = [];
+  let next = rendered();
+  const panel = progressPanel(root, { ...plainHost, requestRender: () => wake(), close: () => void (closed = true), isClose: data => data === "\x1b", keyOf: data => keys[data], rows: () => 30, putInPrompt: text => void prompt.push(text) });
+  t.after(() => panel.dispose());
+  await next;
+  const list = panel.render(90);
+  assert.ok(list.some(line => line.includes("▸ ● Contracts written and checked") && line.includes("now · chat")), list.join("\n"));
+  assert.ok(list.at(-1)!.includes(panelCues.list.join(" · ")));
+  assert.equal(panel.handleInput("\x1b[A"), true);
+  assert.ok(panel.render(90).some(line => line.includes("▸ ✓ What it should do, and how to check it")));
+  assert.equal(panel.handleInput("\x1b[B"), true);
+  next = rendered();
+  assert.equal(panel.handleInput("\r"), true);
+  await next;
+  next = rendered();
+  if (panel.render(90).some(line => line.includes("Reading the chat…"))) await next;
+  const preview = panel.render(90);
+  assert.ok(preview.some(line => line.includes("Contracts written and checked")), preview.join("\n"));
+  assert.ok(preview.some(line => line.includes("Tool · 00:00 · this step")), preview.join("\n"));
+  assert.ok(preview.at(-1)!.includes(panelCues.preview.join(" · ")), preview.at(-1));
+  assert.equal(panel.handleInput("\x1b"), true, "Esc goes back to the list");
+  assert.equal(closed, false);
+  assert.ok(panel.render(90).some(line => line.includes("▸ ● Contracts written and checked")));
+  panel.handleInput("\r");
+  assert.equal(panel.handleInput("p"), true);
+  assert.equal(closed, true);
+  assert.equal(prompt.length, 1);
+  assert.equal(parseChatReference(/\((pdd-chat:[^)]+)\)$/.exec(prompt[0]!)![1]!)?.marker, second);
+});
+
+test("a preview scrolls within the rows it has, never past its end, and its cues fit a narrow screen in ASCII", () => {
+  const long = { title: "t", card: Array.from({ length: 30 }, (_, index) => `line ${index}`), chat: { state: "loading" as const } };
+  const top = previewRows(long, 40, 10, 0, plainHost);
+  assert.equal(top.length, 10);
+  assert.equal(top[1], `│ t${" ".repeat(35)} │`);
+  const end = previewRows(long, 40, 10, 999, plainHost);
+  assert.ok(end.some(line => line.includes("Reading the chat…")), end.join("\n"));
+  const ascii = previewRows(long, 30, 10, 999, { ...plainHost, ascii: true });
+  assert.ok(ascii.every(line => plainHost.measure(line) <= 30), ascii.join("\n"));
+  assert.ok(ascii.some(line => line.includes("Reading the chat...")), ascii.join("\n"));
+  assert.ok(ascii.at(-1)!.includes("Esc back"), ascii.at(-1));
+});
