@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/hero-light.png" />
-    <img src=".github/assets/hero-light.png" alt="PDD Kit: Proof infrastructure to make agent code trustable." width="100%" />
+    <img src=".github/assets/hero-light.png" alt="PDD Kit: Make your agent prove it." width="100%" />
   </picture>
 </p>
 
