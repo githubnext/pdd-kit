@@ -2,7 +2,7 @@ import «spot-file-rules.def»
 
 set_option velvet.semantics.termination "total"
 
-/-! spotFiles's loops: a file pushed is the list's last, the ones before it stay, and a list holds a file at a place. -/
+/-! selectSpotFiles's loops: a file pushed is the list's last, the ones before it stay, and a list holds a file at a place. -/
 
 theorem push_get_lt (a : Array String) (x : String) (k : Nat) (h : k < a.size) : (a.push x)[k]! = a[k]! := by
   rw [getElem!_pos (a.push x) k (by simp; omega), getElem!_pos a k h, Array.getElem_push_lt]
@@ -17,8 +17,8 @@ theorem contains_get (a : Array String) (x : String) : a.contains x = true ↔ �
   · rintro ⟨k, hk, e⟩; exact ⟨k, hk, by rw [getElem!_pos a k hk] at e; exact e⟩
 
 set_option maxHeartbeats 2000000 in
-prove_correct spotFiles by
-  velvet_vcgen [spotFiles] with (expose_names; try finish)
+prove_correct selectSpotFiles by
+  velvet_vcgen [selectSpotFiles] with (expose_names; try finish)
   all_goals first
     -- A unit file that is there, pushed: it and every one before it are read.
     | (intro x hx hp

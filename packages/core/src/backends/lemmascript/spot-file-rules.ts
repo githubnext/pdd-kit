@@ -12,7 +12,7 @@
 export type Found = { file: string; present: boolean; beside: string; marked: boolean };
 
 /** The test files whose refuted SPOTs the check step reads, from what it `found` of each unit file. */
-export function spotFiles(found: Found[]): string[] {
+export function selectSpotFiles(found: Found[]): string[] {
   //@ type i nat
   //@ type j nat
   // Every unit file that is there is read, and so is each beside file that holds a SPOT marker and isn't a unit file
@@ -55,42 +55,42 @@ export function spotFiles(found: Found[]): string[] {
   return files;
 }
 
-// The spot functions, each proved from spotFiles's contract and run by spot-file-rules.test.ts. They sit here: lsc
+// The spot functions, each proved from selectSpotFiles's contract and run by spot-file-rules.test.ts. They sit here: lsc
 // writes an imported function's contract into another module with its helpers unqualified and without their module, so
 // such a spot in spot-file-rules.test.ts can't build. The refuted spots there call these.
 
 // pdd_spot: a beside file with only refuted SPOTs is read, so its refutes are checked.
 //@ ensures exists(k: nat, k < \result.length && \result[k] === "a.test.ts")
 export function spotRefutesOnly(): string[] {
-  return spotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: true }]);
+  return selectSpotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: true }]);
 }
 
 // pdd_spot: a beside file with no SPOT marker isn't read.
 //@ ensures forall(k: nat, k < \result.length ==> \result[k] !== "a.test.ts")
 export function spotUnmarked(): string[] {
-  return spotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: false }]);
+  return selectSpotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: false }]);
 }
 
 // pdd_spot: a unit file that is there is read.
 //@ ensures exists(k: nat, k < \result.length && \result[k] === "a.ts")
 export function spotUnitThere(): string[] {
-  return spotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: false }]);
+  return selectSpotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: false }]);
 }
 
 // pdd_spot: a unit file that isn't there isn't read.
 //@ ensures forall(k: nat, k < \result.length ==> \result[k] !== "a.ts")
 export function spotUnitMissing(): string[] {
-  return spotFiles([{ file: "a.ts", present: false, beside: "a.test.ts", marked: false }]);
+  return selectSpotFiles([{ file: "a.ts", present: false, beside: "a.test.ts", marked: false }]);
 }
 
 // pdd_spot: a beside file that is a unit file is read only as one, so not when it isn't there.
 //@ ensures forall(k: nat, k < \result.length ==> \result[k] !== "a.test.ts")
 export function spotBesideListed(): string[] {
-  return spotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: true }, { file: "a.test.ts", present: false, beside: "a.test.test.ts", marked: false }]);
+  return selectSpotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: true }, { file: "a.test.ts", present: false, beside: "a.test.test.ts", marked: false }]);
 }
 
 // pdd_spot: the beside file two unit files share is read once.
 //@ ensures forall(a: nat, a < \result.length ==> forall(b: nat, a < b && b < \result.length ==> \result[a] !== \result[b]))
 export function spotSharedBeside(): string[] {
-  return spotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: true }, { file: "a.mts", present: true, beside: "a.test.ts", marked: true }]);
+  return selectSpotFiles([{ file: "a.ts", present: true, beside: "a.test.ts", marked: true }, { file: "a.mts", present: true, beside: "a.test.ts", marked: true }]);
 }

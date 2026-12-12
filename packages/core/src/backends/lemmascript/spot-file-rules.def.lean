@@ -6,7 +6,7 @@ import «spot-file-rules.types»
 
 set_option velvet.semantics.termination "total"
 
-method spotFiles (found : Array Found) returns (res : Array String)
+method selectSpotFiles (found : Array Found) returns (res : Array String)
   ensures ensures_1: (∀ x : Nat, x < found.size → (found[x]!).present → ∃ k : Nat, k < res.size ∧ res[k]! = (found[x]!).file : Prop)
   ensures ensures_2: (∀ x : Nat, x < found.size → (found[x]!).marked → (∀ m : Nat, m < found.size → (found[m]!).file ≠ (found[x]!).beside) → ∃ k : Nat, k < res.size ∧ res[k]! = (found[x]!).beside : Prop)
   ensures ensures_3: (∀ k : Nat, k < res.size → ∃ x : Nat, x < found.size ∧ ((found[x]!).present ∧ res[k]! = (found[x]!).file ∨ (found[x]!).marked ∧ (∀ m : Nat, m < found.size → (found[m]!).file ≠ (found[x]!).beside) ∧ res[k]! = (found[x]!).beside) : Prop)
@@ -49,35 +49,35 @@ method spotFiles (found : Array Found) returns (res : Array String)
 method spotRefutesOnly  returns (res : Array String)
   ensures ensures_1: (∃ k : Nat, k < res.size ∧ res[k]! = "a.test.ts" : Prop)
   do
-    let _t0 ← spotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := true }]
+    let _t0 ← selectSpotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := true }]
     return _t0
 
 method spotUnmarked  returns (res : Array String)
   ensures ensures_1: (∀ k : Nat, k < res.size → res[k]! ≠ "a.test.ts" : Prop)
   do
-    let _t1 ← spotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := false }]
+    let _t1 ← selectSpotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := false }]
     return _t1
 
 method spotUnitThere  returns (res : Array String)
   ensures ensures_1: (∃ k : Nat, k < res.size ∧ res[k]! = "a.ts" : Prop)
   do
-    let _t2 ← spotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := false }]
+    let _t2 ← selectSpotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := false }]
     return _t2
 
 method spotUnitMissing  returns (res : Array String)
   ensures ensures_1: (∀ k : Nat, k < res.size → res[k]! ≠ "a.ts" : Prop)
   do
-    let _t3 ← spotFiles #[{ file := "a.ts", present := false, beside := "a.test.ts", marked := false }]
+    let _t3 ← selectSpotFiles #[{ file := "a.ts", present := false, beside := "a.test.ts", marked := false }]
     return _t3
 
 method spotBesideListed  returns (res : Array String)
   ensures ensures_1: (∀ k : Nat, k < res.size → res[k]! ≠ "a.test.ts" : Prop)
   do
-    let _t4 ← spotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := true }, { file := "a.test.ts", present := false, beside := "a.test.test.ts", marked := false }]
+    let _t4 ← selectSpotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := true }, { file := "a.test.ts", present := false, beside := "a.test.test.ts", marked := false }]
     return _t4
 
 method spotSharedBeside  returns (res : Array String)
   ensures ensures_1: (∀ a : Nat, a < res.size → ∀ b : Nat, a < b → b < res.size → res[a]! ≠ res[b]! : Prop)
   do
-    let _t5 ← spotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := true }, { file := "a.mts", present := true, beside := "a.test.ts", marked := true }]
+    let _t5 ← selectSpotFiles #[{ file := "a.ts", present := true, beside := "a.test.ts", marked := true }, { file := "a.mts", present := true, beside := "a.test.ts", marked := true }]
     return _t5

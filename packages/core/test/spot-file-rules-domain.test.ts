@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { spotFiles, type Found } from "../src/backends/lemmascript/spot-file-rules.ts";
+import { selectSpotFiles, type Found } from "../src/backends/lemmascript/spot-file-rules.ts";
 import { seeded } from "./support/seeded.ts";
 
 // lemmascript/spot-file-rules.ts says which test files LemmaScript's check step reads the refuted SPOTs of, where
@@ -16,7 +16,7 @@ function oldChoice(found: readonly Found[]): string[] {
   return [...new Set([...found.filter(unit => unit.present).map(unit => unit.file), ...beside])];
 }
 
-test("spotFiles reads the files the step read before, in the same order, on lists from a fixed seed", () => {
+test("selectSpotFiles reads the files the step read before, in the same order, on lists from a fixed seed", () => {
   const draw = seeded(109);
   const names = ["src/a.ts", "src/a.test.ts", "src/b.ts", "src/b.mts", "src/b.test.ts", "lib/c.ts", "c", "src/a.test.test.ts", "é.ts", "😀.ts"];
   let besides = 0;
@@ -25,7 +25,7 @@ test("spotFiles reads the files the step read before, in the same order, on list
       const file = names[draw(names.length)]!;
       return { file, present: draw(4) !== 0, beside: file.replace(/\.[^./\\]*$/, ".test.ts"), marked: draw(2) === 0 };
     });
-    const read = spotFiles(found);
+    const read = selectSpotFiles(found);
     assert.deepEqual(read, oldChoice(found), JSON.stringify(found));
     if (read.some(file => found.some(unit => unit.beside === file && !found.some(other => other.file === file)))) besides++;
   }

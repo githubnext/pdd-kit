@@ -19,7 +19,7 @@ import { lemmascriptSupports } from "./support.ts";
 import { lemmascriptTerms } from "./terms.ts";
 import { lemmascriptTools } from "./tools.ts";
 import { refuteSpots, type Run } from "./trust.ts";
-import { spotFiles } from "./spot-file-rules.ts";
+import { selectSpotFiles } from "./spot-file-rules.ts";
 import { sourcePath, unitFiles } from "./unit.ts";
 import { specQualityTools } from "../spec-quality-tools.ts";
 import { auditProgramFile, trustGateFile, trustGateFolder } from "../trust-kit/file.ts";
@@ -307,8 +307,8 @@ function refutedSpotsStep(unit: Pick<Unit, "source" | "files">): CheckStep {
         }
       };
       // The files the check line built: each unit file, and the .test.ts beside it when that holds a SPOT or a refuted one
-      // (pdd_spot or pdd_refute), as the line admits one. spot-file-rules.ts's spotFiles says which, from what is found here.
-      const tests = spotFiles(files.map(unitFile => resolve(root, unitFile)).map(unitFile => {
+      // (pdd_spot or pdd_refute), as the line admits one. spot-file-rules.ts's selectSpotFiles says which, from what is found here.
+      const tests = selectSpotFiles(files.map(unitFile => resolve(root, unitFile)).map(unitFile => {
         const file = unitFile.replace(/\.[^./\\]*$/, ".test.ts");
         let marked = false;
         try {
