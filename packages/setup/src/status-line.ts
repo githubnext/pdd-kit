@@ -3,12 +3,12 @@
  * Setup adds it only after a yes, and uninstall puts back what was there.
  */
 import { lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
-import { dirname, join, win32 } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 
 import { fromRelative } from "../../core/src/path-rules.ts";
 import { sh } from "../../core/src/shell-lines.ts";
 import { jsonLike, ownerOnly, writeAtomically } from "./json-file.ts";
-import { type Machine, saveState, type SetupState, sha256, type StatusLineRecord } from "./machine.ts";
+import { type Machine, readState, saveState, type SetupState, sha256, type StatusLineRecord } from "./machine.ts";
 import { present, readRegularFile, realPath } from "./programs.ts";
 import { printedPath } from "./printed-path.ts";
 
@@ -92,6 +92,12 @@ function readSettings(file: string): Settings {
   }
 }
 
+/** Resolve the existing part of the settings path even on first use, when the file or its folder may not exist yet. */
+function profilePath(file: string): string {
+  const parent = dirname(file);
+  return parent === file || present(file) ? realPath(file) : join(profilePath(parent), basename(file));
+}
+
 /** The question setup asks before it adds the status line. */
 const question = (agent: StatusLineAgent, settings: string, wraps: boolean) =>
   `  Show PDD Kit's verification progress in ${agent.label}'s status line? Setup sets statusLine in ${printedPath(settings)}` +
@@ -104,8 +110,7 @@ type Edit =
   | { problem: string }
   | { path: string; created: boolean; before: unknown; after: string; setting: Record<string, unknown>; kept?: string };
 
-function editFor(agent: StatusLineAgent, machine: Machine): Edit {
-  const file = agent.statusLine.settings(machine);
+function editFor(agent: StatusLineAgent, machine: Machine, file: string): Edit {
   const command = statusLineCommand(agent, machine);
   if (command === undefined) return { keep: `kept things as they are: PDD Kit can't write a command for ${agent.label} here that both Git Bash and PowerShell read` };
   const settings = readSettings(file);
@@ -144,7 +149,7 @@ export async function offerStatusLine(
   ask: ((question: string) => Promise<string>) | undefined,
 ): Promise<Offered> {
   const file = agent.statusLine.settings(machine);
-  let edit = editFor(agent, machine);
+  let edit = editFor(agent, machine, file);
   if ("set" in edit) return { ok: true, done: "status line already set" };
   if ("keep" in edit) return { ok: true, done: edit.keep };
   const record = state.statusLine?.[agent.id];
@@ -157,14 +162,31 @@ export async function offerStatusLine(
     return { ok: true, done: `kept your status line: setup already manages ${printedPath(record.settings)} for ${agent.label}` };
   }
   const saved = originalFile(machine, agent);
-  if (present(saved)) return { ok: true, done: `kept your status line: setup won't reuse or replace the saved command in ${printedPath(saved)}` };
+  const keepSaved = `kept your status line: setup won't reuse or replace the saved command in ${printedPath(saved)}`;
+  if (present(saved)) return { ok: true, done: keepSaved };
   if (machine.dryRun) {
     if (edit.kept) machine.say(`  would save your status line's command in ${printedPath(saved)}, for PDD Kit's status line to run first`);
     machine.say(`  ${choice === "yes" ? "would set" : "after a yes, would set"} statusLine in ${printedPath(file)} to ${JSON.stringify(edit.setting)}`);
     return { ok: true, done: choice === "yes" ? "status line would be added" : "would ask about the status line" };
   }
   if (choice === undefined) {
+    const location = profilePath(file);
+    const owner = canonical(record);
+    const previous = readState(machine).statusLine;
     const answer = await ask!(question(agent, file, edit.kept !== undefined));
+    // runSetup saves state again at the end, even if we decline this edit.
+    const latest = readState(machine).statusLine;
+    if (!same(previous, latest)) {
+      if (latest === undefined) delete state.statusLine;
+      else state.statusLine = latest;
+    }
+    if (owner !== canonical(state.statusLine?.[agent.id]) || (record !== undefined && "settings" in record && profilePath(record.settings) !== location)) {
+      return { ok: true, done: `kept your status line: setup's record for ${agent.label} changed while setup asked` };
+    }
+    if (present(saved)) return { ok: true, done: keepSaved };
+    if (file !== agent.statusLine.settings(machine) || location !== profilePath(file)) {
+      return { ok: true, done: `kept your status line: the settings file for ${agent.label} changed while setup asked` };
+    }
     if (!/^y(es)?$/i.test(answer.trim())) {
       // A no is remembered only in place of no record: a record of what setup changed stays for uninstall.
       if (record === undefined) {
@@ -173,11 +195,14 @@ export async function offerStatusLine(
       }
       return { ok: true, done: "no status line, as you chose" };
     }
-    // The settings as they are once the person answered.
-    edit = editFor(agent, machine);
+    const offered = edit;
+    edit = editFor(agent, machine, file);
     if ("set" in edit) return { ok: true, done: "status line already set" };
     if ("keep" in edit) return { ok: true, done: edit.keep };
     if ("problem" in edit) return { ok: false, why: edit.problem };
+    if (!same(offered.before, edit.before)) {
+      return { ok: true, done: `kept your status line: statusLine in ${printedPath(file)} changed while setup asked` };
+    }
   }
   if (edit.kept) {
     machine.say(`  saving your status line's command in ${printedPath(saved)}, for PDD Kit's status line to run first`);

@@ -110,12 +110,13 @@ export function world(names = Object.keys(fakes)) {
     return { status, out };
   };
   /** Runs setup with a person at the terminal who gives `answers` in order; the questions setup asked them. */
-  const setupAnswering = async (answers: string[], ...args: string[]) => {
+  const setupAnswering = async (answers: (string | (() => string | Promise<string>))[], ...args: string[]) => {
     let out = "";
     const questions: string[] = [];
     const ask = async (question: string) => {
       questions.push(question);
-      return answers.shift() ?? "";
+      const answer = answers.shift();
+      return typeof answer === "function" ? answer() : answer ?? "";
     };
     const status = await runSetup(args, { out: text => (out += text), err: text => (out += text), ask }, env, "linux");
     return { status, out, questions };

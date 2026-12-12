@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -27,6 +27,7 @@ const generated = () => ({
 const edges = [
   {}, { mode: "no" }, { mode: "skip" }, { mode: "askNo" }, { mode: "askYes", declined: true }, { declined: true },
   { mode: "askYes", during: "mine" }, { first: "mine", mode: "askYes", during: "bad" }, { first: "mine", dry: true },
+  { first: "mine", mode: "askYes", appears: true }, { mode: "askNo", appears: true },
   { first: "mine", retry: { file: "B", mode: "askNo" } }, { retry: { file: "B" } }, { retry: { clear: true, mode: "askNo" } },
   { first: "mine", retry: { clear: true } }, { retry: { cmd: "kit2" } }, { first: "mine", retry: { cmd: "kit2" } },
   { first: "mine", mismatch: true }, { first: "mine", edit: "theirs" }, { first: "mine", edit: "extra" }, { edit: "extra" },
@@ -35,7 +36,23 @@ const edges = [
 
 const commands = { mine: "echo sky", theirs: "echo night", kit1: "'/kit1' tool progress status-line claude", kit2: "'/kit2' tool progress status-line claude" };
 const mine = '{"command":"echo sky"}\n';
-const hash = file => createHash("sha256").update(readFileSync(file)).digest("hex");
+const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+function savedCommand(path) {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    if (error.code === "ENOENT") return { kind: "missing" };
+    if (error.code === "ELOOP") return { kind: "link" };
+    throw error;
+  }
+  try {
+    const bytes = readFileSync(fd);
+    return { kind: bytes.toString("utf8") === mine ? "mine" : "changed", hash: hash(bytes) };
+  } finally {
+    closeSync(fd);
+  }
+}
 function line(setting) {
   if (setting === undefined) return "empty";
   const name = Object.keys(commands).find(k => commands[k] === setting.command);
@@ -65,7 +82,7 @@ function reply(outcome) {
   if (outcome.done === undefined) return "skip";
   const names = [
     ["status line added", "added"], ["status line already set", "set"], ["no status line", "declined"],
-    ["setup already manages", "other"], ["won't reuse", "saved"], ["would", "dry"], ["changed after uninstall", "unbound"],
+    ["setup already manages", "other"], ["won't reuse", "saved"], ["changed while setup asked", "stale"], ["would", "dry"], ["changed after uninstall", "unbound"],
     ["removed the settings file", "removed"], ["put back the status line", "put"], ["is as it was", "same"], ["changed since setup set it", "changed"],
   ];
   const found = names.find(([text]) => outcome.done.includes(text));
@@ -81,7 +98,7 @@ async function record(home, scenario) {
   change(paths.A, scenario.first);
   if (scenario.existing) writeFileSync(saved, "other");
   const state = scenario.declined ? { statusLine: { claude: { declined: true } } } : {};
-  function observe() {
+  function observe(command = savedCommand(saved)) {
     const r = state.statusLine?.claude;
     const kind = !r ? "none" : r.declined ? "declined" : "live";
     const rec = {
@@ -89,35 +106,34 @@ async function record(home, scenario) {
       before: line(r?.before), wrote: line(r?.wrote), original: r?.original !== undefined,
     };
     if (kind === "live") assert.equal(r.settings, paths[rec.file]);
-    const info = lstatSync(saved, { throwIfNoEntry: false });
-    const command = !info ? "missing" : info.isSymbolicLink() ? "link" : readFileSync(saved, "utf8") === mine ? "mine" : "changed";
-    return { A: file(paths.A), B: file(paths.B), rec, saved: command };
+    return { A: file(paths.A), B: file(paths.B), rec, saved: command.kind };
   }
   const script = [];
-  async function offer({ file: profile = "A", mode = "yes", dry: preview = false, cmd = "kit1", during, clear }) {
+  async function offer({ file: profile = "A", mode = "yes", dry: preview = false, cmd = "kit1", during, appears, clear }) {
     if (clear) change(paths.A, "empty");
     const req = { file: profile, mode, cmd, dry: preview, again: script.length > 0, bound: false };
     const m = { ...machine, env: { ...machine.env, CLAUDE_CONFIG_DIR: dirname(paths[profile]) }, dryRun: preview, command: `/${cmd}` };
     const input = observe();
     let asked = false;
-    let seen = input[profile].line;
+    let seen = input;
     const ask = async () => {
       asked = true;
-      if (mode !== "askYes") return "";
-      change(paths[profile], during);
-      seen = file(paths[profile]).line;
-      return " Yes ";
+      if (appears) writeFileSync(saved, "other");
+      if (mode === "askYes") change(paths[profile], during);
+      seen = observe();
+      return mode === "askYes" ? " Yes " : "";
     };
     const choice = ["no", "yes"].includes(mode) ? mode : undefined;
     const outcome = await offerStatusLine(agent, m, state, choice, mode === "skip" ? undefined : ask);
     const result = reply(outcome);
+    const command = savedCommand(saved);
     if (result === "added") {
       const r = state.statusLine.claude;
       assert.deepEqual(readState(m), state);
-      assert.equal(r.written, hash(paths[profile]));
-      if (r.original !== undefined) assert.equal(r.original, hash(saved));
+      assert.equal(r.written, hash(readFileSync(paths[profile])));
+      if (r.original !== undefined) assert.equal(r.original, command.hash);
     }
-    script.push({ req, input, during: seen, asked, reply: result, output: observe() });
+    script.push({ req, input, during: seen[profile].line, duringSaved: seen.saved, asked, reply: result, output: observe(command) });
   }
   await offer(scenario);
   if (scenario.retry && script[0].reply === "added") await offer(scenario.retry);

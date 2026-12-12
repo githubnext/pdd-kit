@@ -13,7 +13,7 @@
 
 # Entrypoints
 
-## 1. `pdd-kit setup` → [`offerStatusLine`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/packages/setup/src/status-line.ts#L139-L202)
+## 1. `pdd-kit setup` → [`offerStatusLine`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/status-line.ts#L144-L227)
 
 - **Description:** Offers one agent a status line and records an accepted edit for uninstall.
 
@@ -22,23 +22,26 @@
 <details>
 <summary>Formal model</summary>
 
-[`StatusLineSpec.tla:4-32`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/models/tla/StatusLine/StatusLineSpec.tla#L4-L32)
+[`StatusLineSpec.tla:4-35`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L4-L35)
 
 ```tla
-\* A saved command or a record for a different profile stops setup before any question or change.
+\* Setup skips the prompt for a saved command or another profile's record and keeps any command that appears during the prompt.
 KeepsOwner ==
-    req.mode # "restore" /\ (entry.saved # "missing" \/
-        (entry.rec.kind = "live" /\ entry.rec.file # req.file))
-    => ~asked /\ disk = entry
+    req.mode # "restore" =>
+    /\ (initial.saved # "missing" \/ (initial.rec.kind = "live" /\ initial.rec.file # req.file))
+       => ~asked /\ disk = initial
+    /\ entry.saved # "missing" => disk = entry
 
 \* Setup needs a real yes to install. It records the previous setting before writing and keeps a live record on refusal.
 Consent ==
     req.mode # "restore" =>
     LET line == entry[req.file].line
         yes == ~req.dry /\ (req.mode = "yes" \/ (asked /\ req.mode = "askYes"))
-        eligible == line \notin {"bad", req.cmd} /\ entry.saved = "missing" /\
-                    (entry.rec.kind # "live" \/ entry.rec.file = req.file)
         prior == IF line = "missing" THEN "empty" ELSE line
+        offered == initial[req.file].line
+        eligible == line \notin {"bad", req.cmd} /\ entry.saved = "missing" /\
+                    (entry.rec.kind # "live" \/ entry.rec.file = req.file) /\
+                    prior = (IF offered = "missing" THEN "empty" ELSE offered)
         personal == line = "mine"
     IN /\ req.dry => ~asked /\ disk = entry
        /\ ~yes => /\ disk.A = entry.A /\ disk.B = entry.B /\ disk.saved = entry.saved
@@ -52,7 +55,7 @@ Consent ==
        /\ phase = "offered" =>
             /\ (result = "added" <=> yes /\ eligible)
             /\ IF result = "added" THEN disk[req.file].line = req.cmd
-               ELSE IF asked /\ req.mode = "askNo" /\ entry.rec.kind = "none"
+               ELSE IF asked /\ req.mode = "askNo" /\ entry.rec.kind = "none" /\ entry.saved = "missing"
                     THEN disk.rec.kind = "declined" ELSE disk = entry
 ```
 
@@ -61,7 +64,7 @@ Consent ==
 ### Invariants
 
 <details>
-<summary>A saved command or a record for a different profile stops setup before any question or change.</summary>
+<summary>Setup skips the prompt for a saved command or another profile's record and keeps any command that appears during the prompt.</summary>
 
 ![Setup keeps profile A's command when it sees profile B](plan.assets/profiles.svg)
 
@@ -69,22 +72,25 @@ Consent ==
 
 **Formal model**
 
-[`StatusLineSpec.tla:4-32`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/models/tla/StatusLine/StatusLineSpec.tla#L4-L32)
+[`StatusLineSpec.tla:4-35`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L4-L35)
 
 ```tla
-\* A saved command or a record for a different profile stops setup before any question or change.
+\* Setup skips the prompt for a saved command or another profile's record and keeps any command that appears during the prompt.
 KeepsOwner ==
-    req.mode # "restore" /\ (entry.saved # "missing" \/
-        (entry.rec.kind = "live" /\ entry.rec.file # req.file))
-    => ~asked /\ disk = entry
+    req.mode # "restore" =>
+    /\ (initial.saved # "missing" \/ (initial.rec.kind = "live" /\ initial.rec.file # req.file))
+       => ~asked /\ disk = initial
+    /\ entry.saved # "missing" => disk = entry
 
 Consent ==
     req.mode # "restore" =>
     LET line == entry[req.file].line
         yes == ~req.dry /\ (req.mode = "yes" \/ (asked /\ req.mode = "askYes"))
-        eligible == line \notin {"bad", req.cmd} /\ entry.saved = "missing" /\
-                    (entry.rec.kind # "live" \/ entry.rec.file = req.file)
         prior == IF line = "missing" THEN "empty" ELSE line
+        offered == initial[req.file].line
+        eligible == line \notin {"bad", req.cmd} /\ entry.saved = "missing" /\
+                    (entry.rec.kind # "live" \/ entry.rec.file = req.file) /\
+                    prior = (IF offered = "missing" THEN "empty" ELSE offered)
         personal == line = "mine"
     IN /\ req.dry => ~asked /\ disk = entry
        /\ ~yes => /\ disk.A = entry.A /\ disk.B = entry.B /\ disk.saved = entry.saved
@@ -98,7 +104,7 @@ Consent ==
        /\ phase = "offered" =>
             /\ (result = "added" <=> yes /\ eligible)
             /\ IF result = "added" THEN disk[req.file].line = req.cmd
-               ELSE IF asked /\ req.mode = "askNo" /\ entry.rec.kind = "none"
+               ELSE IF asked /\ req.mode = "askNo" /\ entry.rec.kind = "none" /\ entry.saved = "missing"
                     THEN disk.rec.kind = "declined" ELSE disk = entry
 ```
 
@@ -171,6 +177,33 @@ Scenario: an explicit yes cannot reuse the stale command
 </details>
 
 <details>
+<summary>Scenario: a saved command appears during the prompt</summary>
+
+```gherkin
+@integration @passed
+Scenario: a saved command appears during the prompt
+  Given Claude has either a personal command or no status line
+  When another writer saves echo other during the question and the person says yes
+  Then setup reports the saved command and neither replaces it nor installs a line that would run it
+```
+
+</details>
+
+<details>
+<summary>Scenario: another profile acquires the restore record during the prompt</summary>
+
+```gherkin
+@integration @passed
+Scenario: another profile acquires the restore record during the prompt
+  Given setup is waiting for an answer in profile A
+  When another setup installs the line in B before A answers yes or no
+  Then A remains empty and B keeps its record through the first setup's final save
+  And uninstall removes the settings file setup made for B
+```
+
+</details>
+
+<details>
 <summary>Scenario: two actual Claude profiles share one restore record</summary>
 
 ```gherkin
@@ -206,29 +239,34 @@ Scenario: clearing the setting does not reinstall the saved command
 flowchart LR
   ask["A has no settings file"] --> answer{"Yes outside a dry run?"}
   answer -- no --> keep["No settings write"]
-  answer -- yes --> record["Record that the file was absent"] --> write["Write kit1"]
+  answer -- yes --> same{"Same profile, record and setting, and no saved command?"}
+  same -- no --> keep
+  same -- yes --> record["Record the current settings state"] --> write["Write kit1"]
 ```
 
-**Caption:** With no saved command or live record, a yes lets setup create A's settings file after recording its absence.
+**Caption:** A yes applies to the offered setting. If only unrelated settings appeared, setup preserves them and records that it did not create the file.
 
 **Formal model**
 
-[`StatusLineSpec.tla:4-32`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/models/tla/StatusLine/StatusLineSpec.tla#L4-L32)
+[`StatusLineSpec.tla:4-35`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L4-L35)
 
 ```tla
 KeepsOwner ==
-    req.mode # "restore" /\ (entry.saved # "missing" \/
-        (entry.rec.kind = "live" /\ entry.rec.file # req.file))
-    => ~asked /\ disk = entry
+    req.mode # "restore" =>
+    /\ (initial.saved # "missing" \/ (initial.rec.kind = "live" /\ initial.rec.file # req.file))
+       => ~asked /\ disk = initial
+    /\ entry.saved # "missing" => disk = entry
 
 \* Setup needs a real yes to install. It records the previous setting before writing and keeps a live record on refusal.
 Consent ==
     req.mode # "restore" =>
     LET line == entry[req.file].line
         yes == ~req.dry /\ (req.mode = "yes" \/ (asked /\ req.mode = "askYes"))
-        eligible == line \notin {"bad", req.cmd} /\ entry.saved = "missing" /\
-                    (entry.rec.kind # "live" \/ entry.rec.file = req.file)
         prior == IF line = "missing" THEN "empty" ELSE line
+        offered == initial[req.file].line
+        eligible == line \notin {"bad", req.cmd} /\ entry.saved = "missing" /\
+                    (entry.rec.kind # "live" \/ entry.rec.file = req.file) /\
+                    prior = (IF offered = "missing" THEN "empty" ELSE offered)
         personal == line = "mine"
     IN /\ req.dry => ~asked /\ disk = entry
        /\ ~yes => /\ disk.A = entry.A /\ disk.B = entry.B /\ disk.saved = entry.saved
@@ -242,7 +280,7 @@ Consent ==
        /\ phase = "offered" =>
             /\ (result = "added" <=> yes /\ eligible)
             /\ IF result = "added" THEN disk[req.file].line = req.cmd
-               ELSE IF asked /\ req.mode = "askNo" /\ entry.rec.kind = "none"
+               ELSE IF asked /\ req.mode = "askNo" /\ entry.rec.kind = "none" /\ entry.saved = "missing"
                     THEN disk.rec.kind = "declined" ELSE disk = entry
 ```
 
@@ -553,12 +591,52 @@ Scenario: simulated Windows setup keeps a personal Droid command
 </details>
 
 <details>
+<summary>Scenario: consent does not follow a redirected link</summary>
+
+```gherkin
+@integration @passed
+Scenario: consent does not follow a redirected link
+  Given two identical settings files or two empty profile folders
+  When the settings link or profile folder link switches to the second target during the prompt
+  Then a yes changes neither target and setup reports the change
+```
+
+</details>
+
+<details>
+<summary>Scenario: consent does not cover a new personal command</summary>
+
+```gherkin
+@integration @passed
+Scenario: consent does not cover a new personal command
+  Given Claude's settings have no status line
+  When a personal command appears before the person says yes
+  Then setup names the changed setting and leaves the command in place without saving or wrapping it
+```
+
+</details>
+
+<details>
+<summary>Scenario: unrelated edits survive a first yes</summary>
+
+```gherkin
+@integration @passed
+Scenario: unrelated edits survive a first yes
+  Given the linked profile folder has no settings file
+  When the person saves the opus model during the prompt and says yes
+  Then setup adds the line without changing the model
+  And uninstall keeps the file with just the model
+```
+
+</details>
+
+<details>
 <summary>Scenario: the model accepts the observed offer results</summary>
 
 ```gherkin
 @differential @passed
 Scenario: the model accepts the observed offer results
-  Given 100 generated Claude traces with seed status-639 and 23 fixed cases
+  Given 100 generated Claude traces with seed status-639 and 25 fixed cases
   When setup runs in temporary homes and the model follows the calls
   Then the question flags, reply classes and abstract files and records match after each offer
 ```
@@ -569,7 +647,7 @@ Still open: Should setup refuse a dangling settings link? Until someone answers,
 
 </details>
 
-## 2. `pdd-kit uninstall` → [`restoreStatusLine`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/packages/setup/src/status-line.ts#L232-L282)
+## 2. `pdd-kit uninstall` → [`restoreStatusLine`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/status-line.ts#L257-L307)
 
 - **Description:** Checks the listed record and settings path before restoring the previous setting or keeping a later edit.
 
@@ -578,7 +656,7 @@ Still open: Should setup refuse a dangling settings link? Until someone answers,
 <details>
 <summary>Formal model</summary>
 
-[`StatusLineSpec.tla:34-48`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/models/tla/StatusLine/StatusLineSpec.tla#L34-L48)
+[`StatusLineSpec.tla:37-51`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L37-L51)
 
 ```tla
 \* Uninstall changes nothing on a dry run, without a matching live record and path, or when it cannot read the settings.
@@ -616,7 +694,7 @@ flowchart LR
 
 **Formal model**
 
-[`StatusLineSpec.tla:34-48`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/models/tla/StatusLine/StatusLineSpec.tla#L34-L48)
+[`StatusLineSpec.tla:37-51`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L37-L51)
 
 ```tla
 \* Uninstall changes nothing on a dry run, without a matching live record and path, or when it cannot read the settings.
@@ -710,7 +788,7 @@ flowchart TD
 
 **Formal model**
 
-[`StatusLineSpec.tla:34-48`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/models/tla/StatusLine/StatusLineSpec.tla#L34-L48)
+[`StatusLineSpec.tla:37-51`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L37-L51)
 
 ```tla
 Bound ==
@@ -884,7 +962,7 @@ Scenario: a path in place of a hash does not authorize deletion
 ```gherkin
 @differential @passed
 Scenario: the model accepts the observed restore results
-  Given 100 generated Claude traces with seed status-639 and 23 fixed cases
+  Given 100 generated Claude traces with seed status-639 and 25 fixed cases
   When the real restore runs in temporary homes
   Then the model matches the reply classes, settings, saved commands and in-memory records
 ```
@@ -928,8 +1006,8 @@ _Avoid_: operating system permission
 One offer or restore. `mode` records the option or prompt behavior. `dry` marks a preview and `bound` represents the listing comparison.
 _Avoid_: session
 
-**Observed state (`disk`, `entry`)**:
-Two **profiles**, the **saved command** and the in-memory **restore record**. `entry` is the snapshot at entry or at the reread after a yes.
+**Observed state (`disk`, `initial`, `entry`)**:
+Two **profiles**, the **saved command** and the in-memory **restore record**. `initial` is the state at the start of the call. `entry` starts with that state and includes any modeled changes during the prompt.
 _Avoid_: durable storage
 
 **File**:
@@ -959,11 +1037,11 @@ A description of the code's behavior in TLA+ that TLC checks instead of the code
 _Avoid_: TypeScript proof
 
 **TLC**:
-The checker that explored 3,578 distinct states per configuration. Both searches finished with no queued states.
+The checker that explored 3,577 distinct states per configuration. Both searches finished with no queued states.
 _Avoid_: proof of all executions
 
 **Differential test**:
-A comparison of real calls with modeled steps. The [replay](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/models/tla/StatusLine/crosscheck/TraceStatusLine.tla#L10-L30) checks observations at call boundaries, not every internal write.
+A comparison of real calls with modeled steps. The [replay](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/crosscheck/TraceStatusLine.tla#L10-L30) checks the setting and saved command during the prompt and the results at call boundaries, not every internal write.
 _Avoid_: proof of correspondence
 
 **KeepsOwner**:
@@ -971,7 +1049,7 @@ The [rule for offers](#1-pdd-kit-setup--offerstatusline) that protects a differe
 _Avoid_: multiple records per agent
 
 **Consent**:
-The [rule for installation](#1-pdd-kit-setup--offerstatusline) that requires a yes and records what setup found. A first interactive no can write `declined` without editing settings.
+The [rule for installation](#1-pdd-kit-setup--offerstatusline) that requires a yes for the same **setting** setup offered and records what it found before writing. A first interactive no can write `declined` without editing settings.
 _Avoid_: no writes of any kind on refusal
 
 **Bound**:
@@ -986,7 +1064,7 @@ _Avoid_: full rollback
 
 - One agent has at most one live **restore record** and one **saved command** across both **profiles**.
 - One modeled history has one initial offer, at most one retry after installation, and one restore if it reaches the end.
-- One **request** has at most one prompt. Only a yes after that prompt triggers another settings read.
+- One **request** has at most one prompt. Setup rechecks ownership, the resolved path and the **saved command** on either answer. Only a yes triggers another settings read.
 
 ## Flagged ambiguities
 
@@ -1000,21 +1078,21 @@ _Avoid_: full rollback
 ## Trusted Computing Base
 
 **Translation of the calls** *(assumed)*:
-The hand-written TLA+ model uses one agent off Windows, two paths, four command values and one unrelated edit. Calls do not overlap or crash. Settings can change during an interactive yes and between calls. No other writer intervenes. → [`StatusLine.tla:1-115`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/models/tla/StatusLine/StatusLine.tla#L1-L115)
+The hand-written TLA+ model uses one agent off Windows, two paths, four command values and one unrelated edit. Calls do not overlap or crash. Settings can change during an interactive yes and between calls. A saved command can appear during either prompt reply. → [`StatusLine.tla:1-123`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLine.tla#L1-L123)
 
 **Settings and prompt** *(assumed)*:
-Agent methods select stable paths and construct the represented settings. Prompt replies reduce to yes or no. Output and command execution lie outside the model. → [`status-line.ts:107-180`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/packages/setup/src/status-line.ts#L107-L180)
+The model assumes a stable profile and restore record during each call. The [setup regressions](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/test/setup.test.ts#L424-L526) exercise changes to both in temporary homes. Prompt replies reduce to yes or no. Output and command execution lie outside the model. → [`status-line.ts:95-206`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/status-line.ts#L95-L206)
 
 **Path and listing comparison** *(assumed)*:
-The model takes agreement of the serialized record and resolved path as one input. It does not check identity changes after comparison. → [`status-line.ts:207-239`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/packages/setup/src/status-line.ts#L207-L239)
+The model takes agreement of the serialized record and resolved path as one input. It does not check identity changes after comparison. → [`status-line.ts:232-264`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/status-line.ts#L232-L264)
 
 **Equality and cleanup** *(assumed)*:
-The four command values distinguish all modeled settings. Matching bytes have matching hashes without collisions. Only the `mine` saved file represents unchanged bytes in real folders. → [`status-line.ts:241-280`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/packages/setup/src/status-line.ts#L241-L280)
+The four command values distinguish all modeled settings. Matching bytes have matching hashes without collisions. Only the `mine` saved file represents unchanged bytes in real folders. → [`status-line.ts:266-305`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/status-line.ts#L266-L305)
 
 **File operations** *(assumed)*:
-JSON updates retain other settings. Each file operation succeeds separately. The checks exclude partial writes, exceptions and races between the checks and writes. → [`json-file.ts:5-42`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/packages/setup/src/json-file.ts#L5-L42)
+JSON updates retain other settings. Each file operation succeeds separately. The checks exclude partial writes, exceptions and races between the checks and writes. → [`json-file.ts:5-42`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/json-file.ts#L5-L42)
 
 **Record persistence** *(assumed)*:
-Setup saves its record before writing the setting. Restore changes only the in-memory record. Its caller saves later, outside this check. → [`uninstall.ts:344-359`](https://github.com/githubnext/pdd-kit/blob/bfdd7542d316eb5e8a3e6c3b9fcc9a42c99b4180/packages/setup/src/uninstall.ts#L344-L359)
+Setup saves its record before writing the setting. Restore changes only the in-memory record. Its caller saves later, outside this check. → [`uninstall.ts:344-359`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/uninstall.ts#L344-L359)
 
 </details>
