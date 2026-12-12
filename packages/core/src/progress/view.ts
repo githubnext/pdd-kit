@@ -253,9 +253,9 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   let unwatch: (() => void) | undefined;
   let closed = false;
   let selected: string | undefined;
-  let open: { preview: Preview; scroll: number; key: string } | undefined;
+  let open: { preview: Preview; scroll: number } | undefined;
   const aborter = new AbortController();
-  const found = new Map<string, Preview>();
+  const previews = new Map<string, Preview>();
   const root = progressRoot(cwd).catch(() => cwd);
   const openables = () => panelChecklist(content).flatMap(row => row.open === undefined ? [] : [row.open]);
   const load = async () => {
@@ -270,18 +270,19 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   };
   const show = async (target: Openable) => {
     const key = JSON.stringify(target);
-    const cached = found.get(key);
-    const initial = cached ?? previewOf(target);
-    open = { preview: initial, scroll: 0, key };
+    const cached = previews.get(key);
+    const initial = cached === undefined || cached.chat.state === "loading" ? previewOf(target) : cached;
+    if (initial.chat.state === "loading") previews.set(key, initial);
+    open = { preview: initial, scroll: 0 };
     host.requestRender();
-    if (cached !== undefined || initial.chat.state !== "loading") return;
+    if (initial.chat.state !== "loading") return;
     const { findChatPlace, readerContext, withHostReaders } = await import("./chat-find.ts");
-    if (closed || open?.key !== key) return;
+    if (closed || open?.preview !== initial) return;
     const readers = withHostReaders(host.readers ?? {});
     const result = await findChatPlace(initial.place, readerContext(await root, aborter.signal), readers).catch(() => undefined);
-    if (closed || result === undefined) return;
+    if (closed || result === undefined || previews.get(key) !== initial) return;
     const preview = previewFound(initial, result, readers);
-    found.set(key, preview);
+    previews.set(key, preview);
     if (open?.preview !== initial) return;
     open = { ...open, preview };
     host.requestRender();

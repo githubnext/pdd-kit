@@ -9,6 +9,7 @@ import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { parseChatReference } from "../src/progress/chat-place.ts";
 import { coreReaders, findChatPlace } from "../src/progress/chat-find.ts";
+import type { ChatFound } from "../src/progress/chat-readers/reader.ts";
 import { previewFound, previewSpans, previewOf, unreachableWords, wrapText } from "../src/progress/chat-preview.ts";
 import { decisionsIn } from "../src/progress/decisions.ts";
 import { progressFile, readProgress } from "../src/progress/progress-record.ts";
@@ -248,6 +249,78 @@ test("Enter then Esc before the chat is read leaves the list as it was, and the 
   assert.deepEqual(rejected, []);
   assert.deepEqual(panel.render(90).slice(0, 3), list.slice(0, 3), "the list stays open");
   assert.ok(!panel.render(90).some(line => line.includes("this step")), "no preview comes back after Esc");
+});
+
+async function panelWithDelayedReads(t: TestContext) {
+  setVariables(t, { ...noAgents, PI_SESSION_ID: "p1" });
+  const root = await project(t);
+  await progress(root, "record", "refunds", "plan.intent");
+  await progress(root, "record", "refunds", "plan.spec");
+  const ready = Promise.withResolvers<void>();
+  const reads: PromiseWithResolvers<ChatFound>[] = [];
+  const panel = progressPanel(root, {
+    ...plainHost, requestRender: ready.resolve, close: () => {}, isClose: data => data === "\x1b", keyOf: data => keys[data],
+    readers: { pi: { ...coreReaders.pi, find() {
+      const read = Promise.withResolvers<ChatFound>();
+      reads.push(read);
+      return read.promise;
+    } } },
+  });
+  t.after(() => panel.dispose());
+  await ready.promise;
+  const settle = () => new Promise<void>(done => setImmediate(done));
+  return { panel, reads, settle };
+}
+
+test("reopening a preview keeps the newer read in the cache when an earlier read finishes last", native, async t => {
+  const { panel, reads, settle } = await panelWithDelayedReads(t);
+  panel.handleInput("\r");
+  await settle();
+  panel.handleInput("\x1b");
+  panel.handleInput("\r");
+  await settle();
+  assert.equal(reads.length, 2);
+  reads[1]!.resolve({ excerpt: { agent: "pi", messages: [{ who: "tool", text: "newer result" }], marked: 0 } });
+  await settle();
+  reads[0]!.resolve({ unreachable: { kind: "marker-not-found", agent: "pi" } });
+  await settle();
+  assert.match(panel.render(90).join("\n"), /newer result/);
+  panel.handleInput("\x1b");
+  panel.handleInput("\r");
+  assert.match(panel.render(90).join("\n"), /newer result/);
+});
+
+test("reopening before the reader loads starts only the new preview's read", native, async t => {
+  const { panel, reads, settle } = await panelWithDelayedReads(t);
+  panel.handleInput("\r");
+  panel.handleInput("\x1b");
+  panel.handleInput("\r");
+  await settle();
+  assert.equal(reads.length, 1);
+  reads[0]!.resolve({ excerpt: { agent: "pi", messages: [{ who: "tool", text: "reopened" }], marked: 0 } });
+  await settle();
+  assert.match(panel.render(90).join("\n"), /reopened/);
+});
+
+test("a read that finishes on another row stays cached for its own row", native, async t => {
+  const { panel, reads, settle } = await panelWithDelayedReads(t);
+  panel.handleInput("\r");
+  await settle();
+  panel.handleInput("\x1b");
+  panel.handleInput("k");
+  panel.handleInput("\r");
+  await settle();
+  assert.equal(reads.length, 2);
+  reads[0]!.resolve({ excerpt: { agent: "pi", messages: [{ who: "tool", text: "contracts chat" }], marked: 0 } });
+  await settle();
+  assert.match(panel.render(90).join("\n"), /Reading the chat/);
+  panel.handleInput("\x1b");
+  panel.handleInput("j");
+  panel.handleInput("\r");
+  assert.match(panel.render(90).join("\n"), /contracts chat/);
+  reads[1]!.resolve({ unreachable: { kind: "marker-not-found", agent: "pi" } });
+  await settle();
+  assert.match(panel.render(90).join("\n"), /contracts chat/);
 });
 
 test("a step recorded again opens on its new chat, never on the preview of the record it replaced", native, async t => {
