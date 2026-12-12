@@ -132,7 +132,7 @@ The report starts with the outcome. A **pass** means that each part is proven, a
 While PDD Kit works on a plan, Gemini CLI shows where it stands. After a tool call, if the step has changed, the chat gets one line:
 
 ```text
-ℹ ⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan [pdd-kit-progress]
+ℹ ⊢ PDD refunds 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan [pdd-kit-progress]
 ```
 
 The line shows only in a project where a plan or a quick check is under way, and only when the step changes. A step shows once in each session. Gemini CLI has no status line that an extension can fill, so each line stays in the chat. With `gemini -p`, the line goes to the error output, as `Hook system message: ⊢ PDD …`.

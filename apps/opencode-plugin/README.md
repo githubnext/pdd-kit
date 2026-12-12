@@ -8,9 +8,11 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to OpenCode. You
 - **`ast_grep`**: code search by syntax tree, in 62 languages. OpenCode uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The plugin adds it as a tool that OpenCode calls directly. It searches the folder where you run OpenCode.
 - **`pldb`**: an MCP server, a helper program that gives OpenCode tools, that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too. The plugin adds it unless your settings already have a server named `pldb`.
 - **The `pdd-kit` command in OpenCode's shell**, with PDD Kit's proof tools such as Verus, for the commands that the skills run.
-- **Verification progress on screen**: one line, such as `⊢ PDD refunds 31% · Reviewers are check…`, in your theme's muted text color.
-  - **Where it shows**: OpenCode 1 shows it under the prompt, right of the agent and model. OpenCode 2 shows it under the prompt in a session, and in the footer of the home screen.
-  - **What it reads**: `.pdd-kit/state/progress.json`, the record that the skills update and git ignores. The line shows only while your project has one, and changes within a second of each step. It takes at most 40 columns: it drops the next step, then the bar, before it cuts words. Progress stays on your machine, and CI's trust gate decides what is proved.
+- **Verification progress on screen**: one line, such as `⊢ PDD refunds 31% · Reviewers are checking the contracts (try 2 of 5)`.
+  - **How it looks**: your theme's muted text color. When the run waits on you, such as for your approval, that phrase is in your theme's warning color and bold. A blocked or failed run's phrase is in its error color, after a `✗` mark. When such a line is cut to fit its place, the whole line takes that color.
+  - **Where it shows**: OpenCode 1 shows it under a session's prompt, right of the agent and model, and in a row under the home prompt. OpenCode 2 shows it under a session's prompt, and in the footer of the home screen.
+  - **How it fits**: it takes only the room that OpenCode's own words leave. It drops the next step, then the bar, before it cuts words. Under a session's prompt in a narrow terminal, such as 80 columns in OpenCode 2, it shows nothing rather than only the plan's name.
+  - **What it reads**: `.pdd-kit/state/progress.json`, the record that the skills update and git ignores. The line shows only while your project has one, and changes within a second of each step. Progress stays on your machine, and CI's trust gate decides what is proven.
   - **The whole checklist**: run `pdd-kit tool progress show --format checklist` in a shell.
 
 <details>

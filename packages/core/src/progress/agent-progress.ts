@@ -171,6 +171,12 @@ async function remember(root: string, name: string, line: string): Promise<boole
 }
 
 /**
+ * A plan's status line as a chat message: without the bar's cells, which a screen reader reads out one by one and which
+ * a message kept in the history doesn't need beside the percentage. A blocked run keeps its mark.
+ */
+export const chatLine = (line: string): string => line.replace(/^(\S+ PDD \S+(?: \(\d+ of \d+\))?) [▓░]+ /u, "$1 ");
+
+/**
  * The project's status line when it differs from the one last shown to this agent's session, kept as the one shown
  * now; undefined when the project has no record, the line is the same, or it couldn't be kept, so a session's
  * history never fills with one line.
@@ -179,18 +185,19 @@ async function changedLine(agent: HookAgent, session: string, folder: string): P
   const root = await progressRoot(folder);
   const view = await progressViewAt(root);
   if (view === undefined) return undefined;
+  const line = chatLine(view.line);
   const name = shownName(agent, session);
   const shown = await readProjectFile(root, join(stateFolder(root), "shown", name)).catch(() => undefined);
-  if (shown === view.line) return undefined;
-  return await remember(root, name, view.line) ? view.line : undefined;
+  if (shown === line) return undefined;
+  return await remember(root, name, line) ? line : undefined;
 }
 
 /**
- * What a plugin's after-tool hook prints: the plain status line, in the JSON the agent shows its user, only when it
- * changed in that session. Gemini CLI gets `{"systemMessage":"<line>"}`, else `{}`; Copilot CLI gets one line
- * `{"type":"progress","message":"<line>"}`, else nothing. The session is the stdin's session_id (sessionId for
- * Copilot's own payload), and the project its cwd, else the folder the agent names in GEMINI_PROJECT_DIR or
- * COPILOT_PROJECT_DIR, else the one the hook runs in.
+ * What a plugin's after-tool hook prints: the plain status line without its bar (chatLine), in the JSON the agent
+ * shows its user, only when it changed in that session. Gemini CLI gets `{"systemMessage":"<line>"}`, else `{}`; Copilot
+ * CLI gets one line `{"type":"progress","message":"<line>"}`, else nothing. The session is the stdin's session_id
+ * (sessionId for Copilot's own payload), and the project its cwd, else the folder the agent names in GEMINI_PROJECT_DIR
+ * or COPILOT_PROJECT_DIR, else the one the hook runs in.
  */
 export async function progressHook(agent: HookAgent, call: AgentCall): Promise<string> {
   const payload = payloadOf(call.input);

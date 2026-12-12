@@ -141,7 +141,7 @@ While PDD Kit works on a plan, Copilot CLI can show where it stands in two place
 - **In the chat.** After a tool call, if the step has changed, the plugin adds one line. A step shows once in each session. This needs no setup:
 
   ```text
-  ● ⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan
+  ● ⊢ PDD refunds 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan
   ```
 
 - **In the status line under the prompt.** It refreshes every 5 seconds, in color. `pdd-kit setup` offers it after it installs the plugin, and adds it only after you say yes:

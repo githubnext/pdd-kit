@@ -33,14 +33,14 @@ export const progressHookHelp: ToolHelp = {
   usage: "pdd-kit tool progress hook <gemini|copilot>",
   details: [
     "PDD Kit's Gemini CLI and Copilot CLI plugins run it after each tool, with the hook's JSON on stdin. The session is its session_id (or sessionId), and the project its cwd, else GEMINI_PROJECT_DIR or COPILOT_PROJECT_DIR, else the current folder.",
-    "It prints the plain status line, with no colour, only when the project has a progress record and the line differs from the last one shown to that session, which it keeps in .pdd-kit/state/shown/. Every line it prints stays in the session's history, so it prints a line only when it changed.",
+    "It prints the plain status line, with no colour and without the bar's cells, which a screen reader reads out one by one, only when the project has a progress record and the line differs from the last one shown to that session, which it keeps in .pdd-kit/state/shown/. Every line it prints stays in the session's history, so it prints a line only when it changed.",
     "gemini: {\"systemMessage\":\"<line>\"}, else {}. copilot: one line {\"type\":\"progress\",\"message\":\"<line>\"}, else nothing.",
   ],
   arguments: [{ term: "<gemini|copilot>", description: "The agent whose hook runs it: Gemini CLI or Copilot CLI." }],
   options: [],
   exitCodes: agentExitCodes("even when the record can't be read or the line shown can't be kept"),
   example: "echo '{\"session_id\":\"6338fc5c\",\"cwd\":\"/work/shop\"}' | pdd-kit tool progress hook gemini",
-  expectedOutput: "{\"systemMessage\":\"⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them\"}",
+  expectedOutput: "{\"systemMessage\":\"⊢ PDD refunds 19% · Writing the contracts · Next: check them\"}",
 };
 
 /** `pdd-kit tool progress status-line <agent>` or `hook <agent>`: reads the agent's stdin and prints what the agent shows. */

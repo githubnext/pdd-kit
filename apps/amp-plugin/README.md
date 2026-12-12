@@ -9,7 +9,7 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to Amp. You ask 
 - **`pldb`**: an MCP server, a helper program that gives Amp tools, that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too.
 - **Verification progress on screen**: one item in Amp's status line, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`.
   - **When it changes**: when a thread starts, after each tool and each turn, and within a second of any change to the record.
-  - **What it reads**: `.pdd-kit/state/progress.json` in the folder Amp has open, the record that the skills update and git ignores. The item shows only while your project has one. Progress stays on your machine, and CI's trust gate decides what is proved.
+  - **What it reads**: `.pdd-kit/state/progress.json` in the folder Amp has open, the record that the skills update and git ignores. The item shows only while your project has one. Progress stays on your machine, and CI's trust gate decides what is proven.
   - **An experimental Amp feature**: the item uses Amp's status items, which Amp marks experimental. If your Amp has none, the plugin works the same without it.
   - **The whole checklist**: run `pdd-kit tool progress show --format checklist` in a shell.
 

@@ -10,7 +10,7 @@ import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { registry } from "../src/backends/registry.ts";
-import { progressHook, statusLine, type AgentCall } from "../src/progress/agent-progress.ts";
+import { chatLine, progressHook, statusLine, type AgentCall } from "../src/progress/agent-progress.ts";
 import { runProgress } from "../src/progress/progress-cli.ts";
 import { progressFile, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { backendTitles, progressViewAt } from "../src/progress/view.ts";
@@ -77,6 +77,7 @@ const copilotHookPayload = (session: string, cwd: string) => ({
 });
 
 const specLine = "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them";
+const specMessage = "⊢ PDD refunds 19% · Writing the contracts · Next: check them";
 
 test("each agent's status line finds the project where its stdin names it, and prints the line plain under NO_COLOR", async t => {
   const root = await folder(t);
@@ -166,11 +167,11 @@ test("Gemini CLI's hook shows the line once per session: again only for a new st
   assert.equal(await progressHook("gemini", call(geminiPayload("6338fc5c", root), env, hookFolder)), "{}\n", "no record: nothing to show");
   await seed(root, planAt("plan.spec"));
   const first = await progressHook("gemini", call(geminiPayload("6338fc5c", root), env, hookFolder));
-  assert.equal(first, `{"systemMessage":"${specLine}"}\n`, "plain: no colour and no width, whatever the terminal");
+  assert.equal(first, `{"systemMessage":"${specMessage}"}\n`, "plain: no colour and no width, whatever the terminal");
   assert.equal(await progressHook("gemini", call(geminiPayload("6338fc5c", root), env, hookFolder)), "{}\n", "the same line again in that session");
-  assert.equal(await progressHook("gemini", call(geminiPayload("another", root), env, hookFolder)), `{"systemMessage":"${specLine}"}\n`, "another session");
+  assert.equal(await progressHook("gemini", call(geminiPayload("another", root), env, hookFolder)), `{"systemMessage":"${specMessage}"}\n`, "another session");
   await seed(root, planAt("plan.check"));
-  assert.equal(await progressHook("gemini", call(geminiPayload("6338fc5c", root), env, hookFolder)), "{\"systemMessage\":\"⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Checking the contracts · Next: reviewers check them\"}\n");
+  assert.equal(await progressHook("gemini", call(geminiPayload("6338fc5c", root), env, hookFolder)), "{\"systemMessage\":\"⊢ PDD refunds 19% · Checking the contracts · Next: reviewers check them\"}\n");
   assert.equal(await progressHook("gemini", call("not json", env, hookFolder)), "{}\n", "no project there");
 });
 
@@ -180,11 +181,11 @@ test("Copilot CLI's hook prints one progress line only when the line changed, an
   const env = terminal(home());
   assert.equal(await progressHook("copilot", call(copilotHookPayload("e682d050", root), env, pluginFolder)), "", "no record: nothing");
   await seed(root, planAt("plan.spec"));
-  assert.equal(await progressHook("copilot", call(copilotHookPayload("e682d050", root), env, pluginFolder)), `{"type":"progress","message":"${specLine}"}\n`);
+  assert.equal(await progressHook("copilot", call(copilotHookPayload("e682d050", root), env, pluginFolder)), `{"type":"progress","message":"${specMessage}"}\n`);
   assert.equal(await progressHook("copilot", call(copilotHookPayload("e682d050", root), env, pluginFolder)), "");
   const claudeStyle = { session_id: "snake", hook_event_name: "PostToolUse", tool_name: "bash", tool_input: {} };
   const withDir = { ...env, COPILOT_PROJECT_DIR: root };
-  assert.equal(await progressHook("copilot", call(claudeStyle, withDir, pluginFolder)), `{"type":"progress","message":"${specLine}"}\n`, "session_id and the project from COPILOT_PROJECT_DIR");
+  assert.equal(await progressHook("copilot", call(claudeStyle, withDir, pluginFolder)), `{"type":"progress","message":"${specMessage}"}\n`, "session_id and the project from COPILOT_PROJECT_DIR");
   assert.equal(await progressHook("copilot", call(claudeStyle, withDir, pluginFolder)), "");
 });
 
@@ -199,7 +200,7 @@ test("the hook drops what it kept for sessions untouched for a week when it keep
   await writeFile(recent, "recent");
   const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60 * 1000);
   await utimes(old, eightDaysAgo, eightDaysAgo);
-  assert.equal(await progressHook("gemini", call(geminiPayload("s", root), terminal(home()), root)), `{"systemMessage":"${specLine}"}\n`);
+  assert.equal(await progressHook("gemini", call(geminiPayload("s", root), terminal(home()), root)), `{"systemMessage":"${specMessage}"}\n`);
   assert.equal(existsSync(old), false);
   assert.equal(await readFile(recent, "utf8"), "recent");
 });
@@ -216,7 +217,7 @@ async function progressWith(stdin: string, ...args: string[]): Promise<{ code: n
 test("pdd-kit tool progress hook reads the agent's stdin, and status-line and hook name their agents", native, async t => {
   const root = await folder(t);
   await seed(root, planAt("plan.spec"));
-  assert.deepEqual(await progressWith(JSON.stringify(copilotHookPayload("cli", root)), "hook", "copilot"), { code: 0, out: `{"type":"progress","message":"${specLine}"}\n`, err: "" });
+  assert.deepEqual(await progressWith(JSON.stringify(copilotHookPayload("cli", root)), "hook", "copilot"), { code: 0, out: `{"type":"progress","message":"${specMessage}"}\n`, err: "" });
   for (const args of [["hook"], ["hook", "claude"], ["status-line", "gemini"], ["status-line", "droid", "claude"]]) {
     const ran = await progressWith("{}", ...args);
     assert.equal(ran.code, 2, args.join(" "));
@@ -234,4 +235,11 @@ test("pdd-kit tool progress status-line reads its stdin from the agent's pipe", 
   const help = spawnSync(process.execPath, [cliBin, "tool", "progress", "hook", "--help"], { env, cwd: env.HOME, encoding: "utf8", timeout: 30_000 });
   assert.equal(help.status, 0);
   assert.match(help.stdout, /^Prints the status line for a plugin's after-tool hook, only when it changed in that session\.\n\nUsage:\n  pdd-kit tool progress hook <gemini\|copilot>\n/);
+});
+
+test("a chat message carries the plan's percentage without the bar's cells, keeps a stopped run's mark, and leaves lines with no bar as they are", () => {
+  assert.equal(chatLine("⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them"), "⊢ PDD refunds 19% · Writing the contracts · Next: check them");
+  assert.equal(chatLine("⊢ PDD refunds (1 of 3) ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5)"), "⊢ PDD refunds (1 of 3) 31% · Reviewers are checking the contracts (try 2 of 5)");
+  assert.equal(chatLine("⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · Blocked: the spec needs a decision"), "⊢ PDD refunds ✗ 81% · Blocked: the spec needs a decision");
+  for (const plain of ["⊢ PDD · quick check · ▓░ looks like a bar", "⊢ PDD · Setting up Verus: installing it", "⊢ PDD · No verification in progress"]) assert.equal(chatLine(plain), plain);
 });
