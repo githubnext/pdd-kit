@@ -4,7 +4,7 @@ import { join, relative, resolve } from "node:path";
 import { leavesFolder } from "../../leaves-folder.ts";
 import { isChatId, type ChatPlace, type SessionClaim } from "../chat-place.ts";
 import { questionWords } from "./session-format.ts";
-import { excerptOf, filesIn, foldersIn, jsonLines, notFound, readChatFile, searchFiles, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
+import { excerptOf, filesIn, foldersIn, jsonLines, notFound, readChatFile, searchFiles, toolResult, type ChatFound, type ChatReader, type ReaderContext, type ReaderMessage } from "./reader.ts";
 
 type ChatRecord = Record<string, unknown>;
 
@@ -81,11 +81,13 @@ function askAnswer(output: unknown): string | undefined {
 }
 
 /** A tool call's run and its result, or an `ask_user` call's question and the person's answer. */
-function toolCallMessages(call: unknown, at: { at?: string }): ChatMessage[] {
+function toolCallMessages(call: unknown, at: { at?: string }): ReaderMessage[] {
   const name = field(call, "name");
   if (typeof name !== "string") return [];
   const args = field(call, "args");
-  const response = field(field(Array.isArray(field(call, "result")) ? (field(call, "result") as unknown[])[0] : undefined, "functionResponse"), "response");
+  const results = field(call, "result");
+  const reply = field(Array.isArray(results) ? results[0] : undefined, "functionResponse");
+  const response = field(reply, "response");
   const done = typeof field(call, "timestamp") === "string" ? { at: field(call, "timestamp") as string } : at;
   if (name === "ask_user") {
     const asked = questionWords(args);
@@ -93,8 +95,11 @@ function toolCallMessages(call: unknown, at: { at?: string }): ChatMessage[] {
     return [...asked === undefined ? [] : [{ who: "agent" as const, text: asked, ...at }], ...answer === undefined ? [] : [{ who: "you" as const, text: answer, ...done }]];
   }
   const command = words(field(args, "command"));
-  const result = words(field(response, "output")) ?? words(field(response, "error")) ?? words(field(call, "resultDisplay"));
-  return [{ who: "tool", text: command === undefined ? name : `${name}: ${command}`, ...at }, ...result === undefined ? [] : [{ who: "tool" as const, text: result, ...done }]];
+  const run: ReaderMessage = { who: "tool", text: command === undefined ? name : `${name}: ${command}`, ...at };
+  const output = words(field(response, "output"));
+  if (output !== undefined) return [run, { ...toolResult(output, field(reply, "id")), ...done }];
+  const text = words(field(response, "error")) ?? words(field(call, "resultDisplay"));
+  return text === undefined ? [run] : [run, { who: "tool", text, ...done }];
 }
 
 const preambles = ["<session_context>", "<hook_context>"];
@@ -104,7 +109,7 @@ const preambles = ["<session_context>", "<hook_context>"];
  * calls with the result. The `user` record that hands a tool's result back to the model repeats the call's result, so
  * it shows nothing, and neither does the context Gemini sends ahead of the first prompt.
  */
-function geminiMessages(record: ChatRecord): ChatMessage[] {
+function geminiMessages(record: ChatRecord): ReaderMessage[] {
   const at = typeof record.timestamp === "string" ? { at: record.timestamp } : {};
   const text = partsText(record.content).trim();
   if (record.type === "user") return text === "" || preambles.some(preamble => text.startsWith(preamble)) ? [] : [{ who: "you", text, ...at }];
@@ -156,7 +161,7 @@ export const geminiReader: ChatReader = {
   agent: "gemini",
   checkedAt,
   resume: session => session === undefined ? undefined : `gemini --resume ${session}`,
-  async find(_claim: SessionClaim, place: ChatPlace, context: ReaderContext): Promise<ChatFound> {
+  async find(claim: SessionClaim, place: ChatPlace, context: ReaderContext): Promise<ChatFound> {
     const gemini = join(context.env.GEMINI_CLI_HOME || context.home, ".gemini");
     const root = join(gemini, "tmp");
     const folders = context.project === undefined ? await foldersIn(root) : await projectFolders(gemini, context.project);
@@ -167,7 +172,7 @@ export const geminiReader: ChatReader = {
       const records = geminiConversation(hit.lines);
       last = sessionOf(hit.lines);
       if (!records.some(record => JSON.stringify(record).includes(place.marker))) return "quoted";
-      const excerpt = excerptOf(records, geminiMessages, place.marker);
+      const excerpt = excerptOf(records, geminiMessages, place.marker, claim.call);
       return typeof excerpt === "object" ? { ...excerpt, ...last } : excerpt;
     }, context.signal);
     if (typeof searched === "object" && "refused" in searched) return { unreachable: { kind: "read-refused", agent: "gemini", reason: searched.refused } };

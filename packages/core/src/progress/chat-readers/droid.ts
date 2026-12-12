@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import type { ChatPlace, SessionClaim } from "../chat-place.ts";
-import { filesIn, findInFiles, foldersIn, textOf, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
+import { filesIn, findInFiles, foldersIn, textOf, toolResult, type ChatFound, type ChatReader, type ReaderContext, type ReaderMessage } from "./reader.ts";
 import { questionWords } from "./session-format.ts";
 
 const field = (value: unknown, key: string): unknown => typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
@@ -92,7 +92,7 @@ function shown(message: unknown): boolean {
  * call or a tool's result. The result of an AskUser call this reader has seen is the person's answer, since a result
  * names only its call's id.
  */
-function droidRowReader(): (row: Record<string, unknown>) => ChatMessage[] {
+function droidRowReader(): (row: Record<string, unknown>) => ReaderMessage[] {
   const askCalls = new Set<string>();
   return row => {
     const message = row.message;
@@ -104,7 +104,7 @@ function droidRowReader(): (row: Record<string, unknown>) => ChatMessage[] {
     if (who === undefined) return [];
     if (typeof content === "string") return content === "" ? [] : [{ who, text: content, ...time }];
     if (!Array.isArray(content)) return [];
-    return content.flatMap((part): ChatMessage[] => {
+    return content.flatMap((part): ReaderMessage[] => {
       const type = field(part, "type");
       if (type === "text" && typeof field(part, "text") === "string") return [{ who, text: field(part, "text") as string, ...time }];
       if (type === "tool_use" && role === "assistant") {
@@ -114,9 +114,12 @@ function droidRowReader(): (row: Record<string, unknown>) => ChatMessage[] {
       }
       if (type !== "tool_result" || role !== "user") return [];
       const text = textOf(field(part, "content"));
-      const answered = askCalls.has(String(field(part, "tool_use_id"))) && field(part, "is_error") !== true ? answerWords(text) : undefined;
+      if (text === "") return [];
+      if (field(part, "is_error") === true) return [{ who: "tool", text, ...time }];
+      const call = field(part, "tool_use_id");
+      const answered = askCalls.has(String(call)) ? answerWords(text) : undefined;
       if (answered !== undefined) return [{ who: "you", text: answered, ...time }];
-      return text === "" ? [] : [{ who: "tool", text, ...time }];
+      return [{ ...toolResult(text, call), ...time }];
     });
   };
 }

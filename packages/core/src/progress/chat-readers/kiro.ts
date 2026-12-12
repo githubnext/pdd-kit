@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import type { ChatPlace, SessionClaim } from "../chat-place.ts";
-import { filesIn, findInFiles, foldersIn, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
+import { filesIn, findInFiles, foldersIn, toolResult, type ChatFound, type ChatReader, type ReaderContext, type ReaderMessage } from "./reader.ts";
 import { questionWords } from "./session-format.ts";
 
 const field = (value: unknown, key: string): unknown => typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
@@ -25,13 +25,14 @@ function callWords(name: unknown, args: unknown): string {
  * only the tool call's id ties together, so that tool's own call and result rows are left out. Reasoning, summaries,
  * permission prompts and every other row type are Kiro's own bookkeeping.
  */
-function sessionRowMessages(): (row: Record<string, unknown>) => ChatMessage[] {
+function sessionRowMessages(): (row: Record<string, unknown>) => ReaderMessage[] {
   const userInputs = new Set<string>();
   return row => {
     const payload = row.payload;
     const time = typeof row.timestamp === "string" ? { at: row.timestamp } : {};
     const content = field(payload, "content");
-    const callId = String(field(payload, "toolCallId"));
+    const call = field(payload, "toolCallId");
+    const callId = String(call);
     switch (field(payload, "type")) {
       case "user":
         return typeof content === "string" && content !== "" && !isKiroOwn(payload) ? [{ who: "you", text: content, ...time }] : [];
@@ -46,7 +47,9 @@ function sessionRowMessages(): (row: Record<string, unknown>) => ChatMessage[] {
         }
         return [{ who: "tool", text: callWords(field(payload, "toolName"), field(payload, "args")), ...time }];
       case "tool_result":
-        return typeof content === "string" && content !== "" && !userInputs.has(callId) ? [{ who: "tool", text: content, ...time }] : [];
+        if (typeof content !== "string" || content === "" || userInputs.has(callId)) return [];
+        if (field(payload, "success") === false) return [{ who: "tool", text: content, ...time }];
+        return [{ ...toolResult(content, call), ...time }];
       case "pending_interaction": {
         if (field(payload, "interactionType") !== "user_input") return [];
         const options = field(payload, "options");

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import type { ChatPlace, SessionClaim } from "../chat-place.ts";
-import { filesIn, findInFiles, foldersIn, textOf, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
+import { filesIn, findInFiles, foldersIn, textOf, toolResult, type ChatFound, type ChatReader, type ReaderContext, type ReaderMessage } from "./reader.ts";
 import { questionWords } from "./session-format.ts";
 
 const field = (value: unknown, key: string): unknown => typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
@@ -26,25 +26,27 @@ function answerWords(result: unknown): string | undefined {
  * tools the agent called, an AskUserQuestion result being the person's answer; an `assistant` row is the agent's words
  * or a tool call. Rows Claude Code marks `isMeta`, and every other row type, are its own bookkeeping.
  */
-function claudeRowMessages(row: Record<string, unknown>): ChatMessage[] {
+function claudeRowMessages(row: Record<string, unknown>): ReaderMessage[] {
   if (row.isMeta === true) return [];
   const time = typeof row.timestamp === "string" ? { at: row.timestamp } : {};
   const content = field(row.message, "content");
   if (row.type === "user" && field(row.message, "role") === "user") {
     if (typeof content === "string") return content === "" ? [] : [{ who: "you", text: content, ...time }];
     if (!Array.isArray(content)) return [];
-    return content.flatMap((part): ChatMessage[] => {
+    return content.flatMap((part): ReaderMessage[] => {
       const type = field(part, "type");
       if (type === "text" && typeof field(part, "text") === "string") return [{ who: "you", text: field(part, "text") as string, ...time }];
       if (type !== "tool_result") return [];
       const answered = answerWords(row.toolUseResult);
       if (answered !== undefined) return [{ who: "you", text: answered, ...time }];
       const text = textOf(field(part, "content"));
-      return text === "" ? [] : [{ who: "tool", text, ...time }];
+      if (text === "") return [];
+      if (field(part, "is_error") === true) return [{ who: "tool", text, ...time }];
+      return [{ ...toolResult(text, field(part, "tool_use_id")), ...time }];
     });
   }
   if (row.type === "assistant" && field(row.message, "role") === "assistant" && Array.isArray(content)) {
-    return content.flatMap((part): ChatMessage[] => {
+    return content.flatMap((part): ReaderMessage[] => {
       const type = field(part, "type");
       if (type === "text" && typeof field(part, "text") === "string") return [{ who: "agent", text: field(part, "text") as string, ...time }];
       if (type !== "tool_use") return [];

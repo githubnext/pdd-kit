@@ -3,7 +3,7 @@ import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { ChatPlace, SessionClaim } from "../chat-place.ts";
-import { messagesAfter, messagesBefore, messageText, printsMarker, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
+import { excerptMessages, toolResult, type ChatFound, type ChatReader, type ReaderContext, type ReaderMessage } from "./reader.ts";
 import { questionWords } from "./session-format.ts";
 
 const checkedAt = "OpenCode chats as of OpenCode 1.19.6";
@@ -44,20 +44,19 @@ function answerWords(state: unknown): string | undefined {
 }
 
 /** The messages one tool part holds: its call, then its result or error once it has one. */
-function toolMessages(part: Record<string, unknown>, created: unknown): ChatMessage[] {
+function toolMessages(part: Record<string, unknown>, created: unknown): ReaderMessage[] {
   const tool = String(part.tool ?? "tool");
   const state = part.state;
   const status = field(state, "status");
   const time = field(state, "time");
   const asked = tool === "question" ? questionWords(field(state, "input")) : undefined;
-  const call: ChatMessage = { who: asked === undefined ? "tool" : "agent", text: asked ?? callWords(tool, field(state, "input")), ...at(field(time, "start"), created) };
+  const call: ReaderMessage = { who: asked === undefined ? "tool" : "agent", text: asked ?? callWords(tool, field(state, "input")), ...at(field(time, "start"), created) };
   const ended = at(field(time, "end"), field(time, "start"), created);
   if (status === "completed") {
     const answered = tool === "question" ? answerWords(state) : undefined;
     if (answered !== undefined) return [call, { who: "you", text: `Answered: ${answered}`, ...ended }];
     const output = field(state, "output");
-    const id = part.callID;
-    return typeof output === "string" && output !== "" ? [call, { who: "tool", text: output, ...ended, ...typeof id === "string" ? { call: id } : {} }] : [call];
+    return typeof output === "string" && output !== "" ? [call, { ...toolResult(output, part.callID), ...ended }] : [call];
   }
   if (status === "error") {
     const error = field(state, "error");
@@ -71,7 +70,7 @@ function toolMessages(part: Record<string, unknown>, created: unknown): ChatMess
  * person's words, the agent's words, and each tool's call and result, the `question` tool's being the agent's question
  * and the person's answer. Reasoning, steps, snapshots, files and the text OpenCode adds itself make none.
  */
-export function opencodePartMessages(role: unknown, created: unknown, part: Record<string, unknown>): ChatMessage[] {
+export function opencodePartMessages(role: unknown, created: unknown, part: Record<string, unknown>): ReaderMessage[] {
   if (part.type === "text" && typeof part.text === "string" && part.synthetic !== true && part.ignored !== true) {
     if (role === "user") return [{ who: "you", text: part.text, ...at(created) }];
     if (role === "assistant") return [{ who: "agent", text: part.text, ...at(field(part.time, "start"), created) }];
@@ -97,7 +96,7 @@ interface MessageRow { id: string; time_created: number; data: string }
 const hitLimit = 20;
 
 /** The messages of `session` around the message `id`, in the order OpenCode shows them, each made into chat messages. */
-function messagesAround(db: DatabaseSync, session: string, hit: MessageRow): ChatMessage[] {
+function messagesAround(db: DatabaseSync, session: string, hit: MessageRow): ReaderMessage[] {
   const before = db.prepare("SELECT id, time_created, data FROM message WHERE session_id = ? AND (time_created, id) < (?, ?) ORDER BY time_created DESC, id DESC LIMIT ?")
     .all(session, hit.time_created, hit.id, messageSpan) as unknown as MessageRow[];
   const from = db.prepare("SELECT id, time_created, data FROM message WHERE session_id = ? AND (time_created, id) >= (?, ?) ORDER BY time_created, id LIMIT ?")
@@ -146,15 +145,9 @@ export const opencodeReader: ChatReader = {
       if (hits.length === 0) return unreachable("marker-not-found");
       let missed: "quoted" | "unread" = "unread";
       for (const hit of hits) {
-        const messages = messagesAround(db, session, hit);
-        const marked = messages.findIndex(message => printsMarker(message, place.marker, claim.call));
-        if (marked < 0) {
-          if (messages.some(message => message.text.includes(place.marker))) missed = "quoted";
-          continue;
-        }
-        const first = Math.max(0, marked - messagesBefore);
-        const shown = messages.slice(first, marked + messagesAfter + 1).map(message => ({ ...message, text: messageText(message.text) }));
-        return { excerpt: { agent: "opencode", session, messages: shown, marked: marked - first } };
+        const excerpt = excerptMessages(messagesAround(db, session, hit), place.marker, claim.call);
+        if (typeof excerpt === "object") return { excerpt: { agent: "opencode", session, ...excerpt } };
+        if (excerpt === "quoted") missed = "quoted";
       }
       return missed === "quoted" ? unreachable("marker-not-found") : refused(`its chat isn't in a form pdd-kit reads: pdd-kit reads ${checkedAt}`);
     } catch (error) {

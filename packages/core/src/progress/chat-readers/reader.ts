@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { containedFolder, NativeModuleMissing, type ContainedWrites } from "../../backends/contained-writes.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 
-import type { Agent, ChatPlace, SessionClaim } from "../chat-place.ts";
+import { chatLinkSpans, referenceScheme, type Agent, type ChatPlace, type SessionClaim } from "../chat-place.ts";
 
 /**
  * One message of a chat as the preview shows it: who said it, when, and its words. A tool's run counts as a message,
@@ -12,14 +12,23 @@ import type { Agent, ChatPlace, SessionClaim } from "../chat-place.ts";
  */
 export interface ChatMessage { who: "you" | "agent" | "tool"; text: string; at?: string; call?: string }
 
-/**
- * Whether `message` is the output in which pdd-kit printed `marker`: a tool's output with a line that starts with the
- * mark `record` prints, or with the link `ref` prints (after Gemini CLI's `Output: ` label), and from the tool call `call` when the place names one. A message
- * that only quotes the mark, such as the person pasting a link, isn't where it was printed.
- */
-export function printsMarker(message: ChatMessage, marker: string, call?: string): boolean {
-  if (message.who !== "tool" || (call !== undefined && message.call !== undefined && message.call !== call)) return false;
-  return message.text.split("\n").map(withoutOutputLabel).some(line => line.startsWith(`Chat mark: ${marker}`) || (line.startsWith("[chat, ") && line.includes(`](pdd-chat:${marker}?`)));
+/** The preview text can include a command. Only its separately decoded output can locate a place. */
+export interface ReaderMessage extends ChatMessage { output?: string }
+
+export function toolResult(text: string, call?: unknown): ReaderMessage {
+  return { who: "tool", text, output: text, ...typeof call === "string" ? { call } : {} };
+}
+
+/** A complete record or link line in the output, from the named call when the place specifies one. */
+export function printsMarker(message: ReaderMessage, marker: string, call?: string): boolean {
+  if (message.who !== "tool" || message.output === undefined || (call !== undefined && message.call !== call)) return false;
+  return message.output.split(/\r?\n/).some(raw => {
+    const line = withoutOutputLabel(raw);
+    if (line === `Chat mark: ${marker}`) return true;
+    if (!line.startsWith("[chat, ")) return false;
+    const [link] = chatLinkSpans(line);
+    return link?.start === 0 && link.end === line.length && link.reference.startsWith(`${referenceScheme}${marker}?`);
+  });
 }
 
 /** A line of a tool's output without the `Output: ` Gemini CLI writes before a shell command's first line. */
@@ -161,7 +170,7 @@ export function jsonLines(lines: readonly string[], from: number, to: number): {
  * The messages around the line `index` of a hit: the JSON lines near it, each made into messages by `messages`, cut to
  * {@link messagesBefore} before the message that printed the marker and {@link messagesAfter} after it.
  */
-export function excerptAround(hit: MarkerHit, index: number, messages: (record: Record<string, unknown>) => ChatMessage[], marker: string, call?: string, span = 200): Excerpted {
+export function excerptAround(hit: MarkerHit, index: number, messages: (record: Record<string, unknown>) => ReaderMessage[], marker: string, call?: string, span = 200): Excerpted {
   return excerptOf(jsonLines(hit.lines, index - span, index + span).map(({ value }) => value), messages, marker, call);
 }
 
@@ -170,17 +179,20 @@ export function excerptAround(hit: MarkerHit, index: number, messages: (record: 
  * {@link printsMarker}), cut to {@link messagesBefore} before it and {@link messagesAfter} after it: "quoted" when
  * messages only quote it, "unread" when no message pdd-kit reads holds it.
  */
-export function excerptOf(records: readonly Record<string, unknown>[], messages: (record: Record<string, unknown>) => ChatMessage[], marker: string, call?: string): Excerpted {
-  const all = records.flatMap(value => messages(value));
+export function excerptOf(records: readonly Record<string, unknown>[], messages: (record: Record<string, unknown>) => ReaderMessage[], marker: string, call?: string): Excerpted {
+  return excerptMessages(records.flatMap(value => messages(value)), marker, call);
+}
+
+export function excerptMessages(all: readonly ReaderMessage[], marker: string, call?: string): Excerpted {
   const at = all.findIndex(message => printsMarker(message, marker, call));
   if (at < 0) return all.some(message => message.text.includes(marker)) ? "quoted" : "unread";
   const from = Math.max(0, at - messagesBefore);
-  const shown = all.slice(from, at + messagesAfter + 1).map(message => ({ ...message, text: messageText(message.text) }));
+  const shown = all.slice(from, at + messagesAfter + 1).map(({ output, ...message }) => ({ ...message, text: messageText(message.text) }));
   return { messages: shown, marked: at - from };
 }
 
 /** The first of each hit's lines around which `excerptAround` finds where the marker was printed; else whether it was quoted. */
-export function excerptInHit(hit: MarkerHit, messages: (record: Record<string, unknown>) => ChatMessage[], marker: string, call?: string): Excerpted {
+export function excerptInHit(hit: MarkerHit, messages: (record: Record<string, unknown>) => ReaderMessage[], marker: string, call?: string): Excerpted {
   let missed: "quoted" | "unread" = "unread";
   for (const index of hit.indices) {
     const excerpt = excerptAround(hit, index, messages, marker, call);
@@ -239,7 +251,7 @@ export function notFound(agent: Agent, claim: SessionClaim, missed: "quoted" | "
  * A reader's search for `marker` in `files` under `root`, made into what `find` returns: the excerpt around the output
  * that printed it, or why there is none. `messages` turns one of the agent's records into messages.
  */
-export async function findInFiles(agent: Agent, claim: SessionClaim, root: string, files: readonly string[], place: ChatPlace, context: ReaderContext, messages: (record: Record<string, unknown>) => ChatMessage[], checkedAt: string): Promise<ChatFound> {
+export async function findInFiles(agent: Agent, claim: SessionClaim, root: string, files: readonly string[], place: ChatPlace, context: ReaderContext, messages: (record: Record<string, unknown>) => ReaderMessage[], checkedAt: string): Promise<ChatFound> {
   const session = claim.session === undefined ? {} : { session: claim.session };
   if (files.length === 0) return { unreachable: { kind: "history-not-found", agent, ...session } };
   const searched = await searchFiles(root, files, place.marker, context.budget, hit => excerptInHit(hit, messages, place.marker, claim.call), context.signal);

@@ -76,6 +76,8 @@ test("the Copilot reader finds the marker in its session's events, with the ask_
     marked: 5,
     session: "e682d050",
   });
+  assert.deepEqual(await copilotReader.find({ ...claim, call: "other" }, place([claim]), context(folder)), { unreachable: { kind: "marker-not-found", agent: "copilot", session: "e682d050" } });
+  assert.ok("excerpt" in await copilotReader.find({ ...claim, call: "call_2" }, place([claim]), context(folder)));
   assert.deepEqual(await copilotReader.find(claim, place([claim], "pk99999999"), context(folder)), { unreachable: { kind: "marker-not-found", agent: "copilot", session: "e682d050" } });
   assert.deepEqual(await copilotReader.find({ agent: "copilot", session: "gone" }, place([]), context(folder)), { unreachable: { kind: "history-not-found", agent: "copilot", session: "gone" } });
   assert.equal(copilotReader.resume("e682d050"), "copilot --resume=e682d050");
@@ -172,6 +174,22 @@ test("the Gemini reader finds the marker in the chats of the folder Gemini ran i
   assert.deepEqual(await geminiReader.find({ agent: "gemini" }, place([]), context(folder, { project: "/work/other" })), { unreachable: { kind: "history-not-found", agent: "gemini" } });
   assert.equal(geminiReader.resume(geminiSession), `gemini --resume ${geminiSession}`);
   assert.equal(geminiReader.resume(undefined), undefined);
+});
+
+test("Gemini requires the output ID, not the command ID or a displayed copy of the result", async t => {
+  const folder = home(t);
+  const claim = { agent: "gemini" as const, call: shellCall.id };
+  const name = "session-2026-12-12T01-31-0da2baf8.jsonl";
+  const missing = { ...shellCall, result: [{ functionResponse: { response: { output: printed } } }] };
+  const shownOnly = { ...shellCall, resultDisplay: printed };
+  const save = (toolCalls: unknown[]) => geminiChat(folder, "shop", name, [geminiRecords[0], { id: "m1", type: "gemini", toolCalls }]);
+  await save([shownOnly, missing]);
+  assert.deepEqual(await geminiReader.find(claim, place([claim]), context(folder)), { unreachable: { kind: "marker-not-found", agent: "gemini", session: geminiSession } });
+  await save([shownOnly, missing, { ...shellCall, result: answered(shellCall, `Output: ${printed}`) }]);
+  const found = await geminiReader.find(claim, place([claim]), context(folder));
+  assert.ok("excerpt" in found);
+  assert.equal(found.excerpt.marked, 5);
+  assert.equal(found.excerpt.messages[5]!.call, shellCall.id);
 });
 
 test("with no project the Gemini reader searches every folder's chats, the last changed first, past a chat that only quotes the link, and none that started after the place", async t => {

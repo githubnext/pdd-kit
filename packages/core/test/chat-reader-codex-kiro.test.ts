@@ -81,6 +81,22 @@ test("the Codex reader finds the marker in the thread's rollout, with the questi
   assert.equal(codexReader.resume(thread), `codex resume ${thread}`);
 });
 
+test("Codex skips a pasted shell block, a mark in the command and results without the named call ID", async t => {
+  const folder = await home(t);
+  const file = join(dayFolder(join(folder, ".codex"), at), `rollout-2026-12-12T01-30-00-${thread}.jsonl`);
+  const shell = (command: string, output: string) => `<user_shell_command>\n<command>\n${command}\n</command>\n<result>\nExit code: 0\nOutput:\n${output}\n</result>\n</user_shell_command>`;
+  const claim = { agent: "codex" as const, session: thread };
+  const quote = said("user", shell("pdd-kit tool progress ref", printed));
+  const command = item({ type: "message", role: "user", content: [{ type: "input_text", text: shell(`echo\n${printed}`, "no mark") }], internal_chat_message_metadata_passthrough: { content_item_kinds: ["shell.user_command"] } });
+  await put(file, rolloutText([quote, command]));
+  assert.deepEqual(await codexReader.find(claim, place(), context(folder)), { unreachable: { kind: "marker-not-found", ...claim } });
+  await put(file, rolloutText([item({ type: "function_call_output", output: printed }), item({ type: "function_call_output", call_id: "c2", output: printed })]));
+  const found = await codexReader.find({ ...claim, call: "c2" }, place(), context(folder));
+  assert.ok("excerpt" in found);
+  assert.equal(found.excerpt.marked, 1);
+  assert.equal(found.excerpt.messages[1]!.call, "c2");
+});
+
 test("a Codex thread resumed long after it began, reverted, or archived is still found by its id, and only its own rollout counts", async t => {
   const folder = await home(t);
   const codexHome = join(folder, ".codex");
@@ -147,6 +163,7 @@ test("the Kiro CLI reader finds the marker in the session's rows, with the user_
   await put(join(folder, ".kiro", "sessions", workspace, kiroSession, "messages.jsonl"), jsonl(kiroRows));
   const found = await kiroReader.find({ agent: "kiro", session: kiroSession }, place(), context(folder));
   assert.ok("excerpt" in found);
+  assert.equal(found.excerpt.messages[found.excerpt.marked]!.call, "tc2");
   assert.deepEqual(found.excerpt.messages.map(message => [message.who, message.text]), [
     ["you", "plan the refunds"],
     ["agent", "One question first."],

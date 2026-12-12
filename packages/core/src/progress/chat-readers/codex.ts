@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import type { ChatPlace, SessionClaim } from "../chat-place.ts";
-import { filesIn, findInFiles, foldersIn, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
+import { filesIn, findInFiles, foldersIn, toolResult, type ChatFound, type ChatReader, type ReaderContext, type ReaderMessage } from "./reader.ts";
 import { questionWords } from "./session-format.ts";
 
 const field = (value: unknown, key: string): unknown => typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
@@ -41,28 +41,38 @@ function answerWords(output: unknown, ids: readonly string[]): string | undefine
 }
 
 /** A shell command the person ran with `!`, which Codex keeps as a user message wrapped in `<user_shell_command>`. */
-function userShellCommand(text: string): string | undefined {
-  const body = /^<user_shell_command>([\s\S]*)<\/user_shell_command>$/.exec(text)?.[1];
-  if (body === undefined) return undefined;
-  const command = /<command>\n([\s\S]*?)\n<\/command>/.exec(body)?.[1];
-  const output = /Output:\n([\s\S]*?)\n<\/result>/.exec(body)?.[1];
-  return command === undefined || output === undefined ? body : `${command}\n${output}`;
+function userShellCommand(text: string): ReaderMessage | undefined {
+  const prefix = "<user_shell_command>\n<command>\n";
+  const suffix = "\n</result>\n</user_shell_command>";
+  if (!text.startsWith(prefix) || !text.endsWith(suffix)) return undefined;
+  const [command, result, extra] = text.slice(prefix.length, -suffix.length).split("\n</command>\n<result>\n", 3);
+  if (result === undefined || extra !== undefined) return undefined;
+  const label = "\nOutput:\n";
+  const start = result.indexOf(label);
+  if (start < 0) return undefined;
+  const output = result.slice(start + label.length);
+  return { who: "tool", text: `${command}\n${output}`, output };
 }
 
 /** Context Codex adds as user messages: AGENTS.md, and text wrapped whole in one tag, such as `<environment_context>`. */
 const isCodexContext = (text: string): boolean => text.startsWith("# AGENTS.md instructions") || /^<([a-z_]+)[\s>][\s\S]*<\/\1>$/.test(text);
 
-function messageWords(role: unknown, content: unknown, time: { at?: string }): ChatMessage[] {
+function messageWords(item: unknown, time: { at?: string }): ReaderMessage[] {
+  const role = field(item, "role");
+  const content = field(item, "content");
   if (role === "assistant") {
     const text = partsText(content);
     return text === "" ? [] : [{ who: "agent", text, ...time }];
   }
   if (role !== "user" || !Array.isArray(content)) return [];
-  return content.flatMap((part): ChatMessage[] => {
+  const kinds = field(field(item, "internal_chat_message_metadata_passthrough"), "content_item_kinds");
+  return content.flatMap((part, index): ReaderMessage[] => {
     if (field(part, "type") !== "input_text" || typeof field(part, "text") !== "string") return [];
     const text = (field(part, "text") as string).trim();
-    const shell = userShellCommand(text);
-    if (shell !== undefined) return [{ who: "tool", text: shell, ...time }];
+    if (text.startsWith("<user_shell_command>")) {
+      const shell = Array.isArray(kinds) && kinds[index] === "shell.user_command" ? userShellCommand(text.replaceAll("\r\n", "\n")) : undefined;
+      return [shell === undefined ? { who: "you", text, ...time } : { ...shell, ...time }];
+    }
     return text === "" || isCodexContext(text) ? [] : [{ who: "you", text, ...time }];
   });
 }
@@ -73,14 +83,14 @@ function messageWords(role: unknown, content: unknown, time: { at?: string }): C
  * the call's id ties to it, the person's answer. Every other line, `event_msg` and `session_meta` among them, is
  * Codex's own bookkeeping or repeats a `response_item`.
  */
-function rolloutMessages(): (line: Record<string, unknown>) => ChatMessage[] {
+function rolloutMessages(): (line: Record<string, unknown>) => ReaderMessage[] {
   const asked = new Map<string, string[]>();
   return line => {
     if (line.type !== "response_item") return [];
     const item = line.payload;
     const time = typeof line.timestamp === "string" ? { at: line.timestamp } : {};
     const type = field(item, "type");
-    if (type === "message") return messageWords(field(item, "role"), field(item, "content"), time);
+    if (type === "message") return messageWords(item, time);
     if (type === "function_call" || type === "custom_tool_call") {
       const name = String(field(item, "name") ?? "tool");
       if (type === "function_call" && name === "request_user_input") {
@@ -99,8 +109,7 @@ function rolloutMessages(): (line: Record<string, unknown>) => ChatMessage[] {
       const answer = ids === undefined ? undefined : answerWords(field(item, "output"), ids);
       if (answer !== undefined) return [{ who: "you", text: answer, ...time }];
       const text = partsText(field(item, "output"));
-      const call = field(item, "call_id");
-      return text === "" ? [] : [{ who: "tool", text, ...time, ...typeof call === "string" ? { call } : {} }];
+      return text === "" ? [] : [{ ...toolResult(text, field(item, "call_id")), ...time }];
     }
     return [];
   };

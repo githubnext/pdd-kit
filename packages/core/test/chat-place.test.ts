@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 
 import { chatLink, chatPlaceHere, chatPlacesIn, chatReference, isChatPlace, parseChatReference, placeTime, sessionClaims, type ChatPlace } from "../src/progress/chat-place.ts";
 import { defaultBudget, type ReaderContext } from "../src/progress/chat-readers/reader.ts";
-import { piReader, sessionEntryMessages } from "../src/progress/chat-readers/session-format.ts";
+import { piReader, sessionEntryMessages, storedSessionReader } from "../src/progress/chat-readers/session-format.ts";
 
 const place = (sessions: ChatPlace["sessions"], marker = "pk3c91e07a"): ChatPlace => ({ marker, at: "2026-12-12T01:34:07.000Z", sessions });
 
@@ -111,8 +111,58 @@ test("a search reads no file larger than its budget, and no session file that le
   assert.deepEqual(linked, { unreachable: { kind: "history-not-found", agent: "pi", session: "p2" } }, "a session file that is a link is left out, never read");
 });
 
+test("a named call needs its own output ID even when an unidentified result prints the same mark", async () => {
+  const context = { home: temporary(), env: {}, budget: { ...defaultBudget } };
+  const claim = { agent: "pi" as const, session: "p1", call: "c2" };
+  const message = { role: "toolResult", toolName: "bash", content: "Chat mark: pk3c91e07a" };
+  const entries = [{ type: "message", message }];
+  const reader = storedSessionReader(piReader, async () => entries);
+  assert.deepEqual(await reader.find(claim, place([claim]), context), { unreachable: { kind: "marker-not-found", agent: "pi", session: "p1" } });
+  const named = { ...message, toolCallId: "c2" };
+  entries.push({ type: "message", message: named });
+  const found = await reader.find(claim, place([claim]), context);
+  assert.ok("excerpt" in found);
+  assert.equal(found.excerpt.marked, 1);
+});
+
+test("the output line needs the complete mark or chat link, not a longer marker or a quoted link", async () => {
+  const context = { home: temporary(), env: {}, budget: { ...defaultBudget } };
+  const claim = { agent: "pi" as const, session: "p1" };
+  const mark = "Chat mark: pk3c91e07a";
+  const link = chatLink(place([claim]));
+  const result = (content: string) => ({ type: "message", message: { role: "toolResult", toolName: "bash", content } });
+  const entries = [`${mark}f`, `${mark} followed by prose`, `> ${link}`, `[chat, another](pdd-chat:pk00000000?at=x) ${link}`].map(result);
+  const reader = storedSessionReader(piReader, async () => entries);
+  assert.deepEqual(await reader.find(claim, place([claim]), context), { unreachable: { kind: "marker-not-found", agent: "pi", session: "p1" } });
+  for (const text of [`status\r\n${mark}\r\n`, `${link}\n`]) {
+    entries.push(result(text));
+    const found = await reader.find(claim, place([claim]), context);
+    assert.ok("excerpt" in found);
+    assert.equal(found.excerpt.marked, 4);
+    entries.pop();
+  }
+});
+
+test("a command can quote the entire marker line, but only its output can locate the place", async () => {
+  const context = { home: temporary(), env: {}, budget: { ...defaultBudget } };
+  const claim = { agent: "pi" as const, session: "p1" };
+  const link = chatLink(place([claim]));
+  const command = `cat <<'END'\nChat mark: pk3c91e07a\n${link}\nEND`;
+  const entries = [
+    { type: "message", message: { role: "assistant", content: [{ type: "toolCall", name: "bash", arguments: { command } }] } },
+    { type: "message", message: { role: "bashExecution", command, output: "not here" } },
+  ];
+  const reader = storedSessionReader(piReader, async () => entries);
+  assert.deepEqual(await reader.find(claim, place([claim]), context), { unreachable: { kind: "marker-not-found", agent: "pi", session: "p1" } });
+  entries.push({ type: "message", message: { role: "bashExecution", command: "pdd-kit tool progress ref", output: link } });
+  const found = await reader.find(claim, place([claim]), context);
+  assert.ok("excerpt" in found);
+  assert.equal(found.excerpt.marked, 2);
+  assert.deepEqual(found.excerpt.messages[2], { who: "tool", text: `pdd-kit tool progress ref\n${link}` });
+});
+
 test("an Atomic or Pi entry that isn't a message, or a message the reader doesn't know, makes no message", () => {
   assert.deepEqual(sessionEntryMessages({ type: "compaction", summary: "x" }), []);
   assert.deepEqual(sessionEntryMessages({ type: "message", message: { role: "custom", content: "x" } }), []);
-  assert.deepEqual(sessionEntryMessages({ type: "message", message: { role: "bashExecution", command: "ls", output: "a", timestamp: 0 } }), [{ who: "tool", text: "ls\na", at: "1970-01-01T00:00:00.000Z" }]);
+  assert.deepEqual(sessionEntryMessages({ type: "message", message: { role: "bashExecution", command: "ls", output: "a", timestamp: 0 } }), [{ who: "tool", text: "ls\na", output: "a", at: "1970-01-01T00:00:00.000Z" }]);
 });

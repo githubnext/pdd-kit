@@ -100,6 +100,23 @@ test("the OpenCode reader finds the marker in its session's parts, with the ques
   assert.equal(found.excerpt.session, "ses_1");
 });
 
+test("OpenCode uses the completed output, not the command text, an error, or a result missing the named ID", async t => {
+  const output = "Chat mark: pk3c91e07a";
+  const input = { command: `echo\n${output}` };
+  const { home } = await openCodeHome(t, [{ id: "msg_a3", data: assistant("msg_a1"), parts: [
+    { type: "tool", tool: "bash", callID: "other", state: { status: "error", input, error: output } },
+    { type: "tool", tool: "bash", state: { status: "completed", input, output } },
+    { type: "tool", tool: "bash", callID: "c2", state: { status: "completed", input, output } },
+  ] }]);
+  const unnamed = await opencodeReader.find(claim, place(), context(home));
+  assert.ok("excerpt" in unnamed);
+  assert.equal(unnamed.excerpt.marked, 3);
+  const named = await opencodeReader.find({ ...claim, call: "c2" }, place(), context(home));
+  assert.ok("excerpt" in named);
+  assert.equal(named.excerpt.marked, 5);
+  assert.equal(named.excerpt.messages[5]!.call, "c2");
+});
+
 test("the OpenCode reader reads the database while OpenCode holds it open, and after it closes", async t => {
   const { home, db } = await openCodeHome(t);
   assert.ok("excerpt" in await opencodeReader.find(claim, place(), context(home)));

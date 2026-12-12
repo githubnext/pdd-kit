@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import type { ChatPlace, SessionClaim } from "../chat-place.ts";
-import { filesIn, findInFiles, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
+import { filesIn, findInFiles, toolResult, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext, type ReaderMessage } from "./reader.ts";
 
 const field = (value: unknown, key: string): unknown => typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 const words = (value: unknown): string | undefined => typeof value === "string" && value.trim() !== "" ? value : undefined;
@@ -49,7 +49,7 @@ function humanResponse(data: unknown, asked: boolean, at: { at?: string }): Chat
  * messages, the agent's, each tool's run and result, and each `ask_user` question with the answer that
  * `human_response.recorded` keeps. The tool result of a question repeats that answer, so it is left out.
  */
-function copilotEvents(): (event: Record<string, unknown>) => ChatMessage[] {
+function copilotEvents(): (event: Record<string, unknown>) => ReaderMessage[] {
   const questions = new Set<string>();
   return event => {
     const data = event.data;
@@ -85,7 +85,9 @@ function copilotEvents(): (event: Record<string, unknown>) => ChatMessage[] {
       case "tool.execution_complete": {
         if (typeof call === "string" && questions.has(call)) return [];
         const result = field(data, "result");
-        const text = words(field(result, "detailedContent")) ?? words(field(result, "content")) ?? words(field(field(data, "error"), "message"));
+        const output = words(field(result, "detailedContent")) ?? words(field(result, "content"));
+        if (output !== undefined && field(data, "success") !== false) return [{ ...toolResult(output, call), ...at }];
+        const text = output ?? words(field(field(data, "error"), "message"));
         return text === undefined ? [] : [{ who: "tool", text, ...at }];
       }
       default:

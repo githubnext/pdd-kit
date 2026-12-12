@@ -77,6 +77,7 @@ test("the Claude Code reader finds the marker in the session's file in any proje
   assert.ok("excerpt" in found);
   assert.equal(found.excerpt.marked, 5);
   assert.equal(found.excerpt.messages[5]!.at, "2026-12-12T01:34:07.000Z");
+  assert.equal(found.excerpt.messages[5]!.call, "toolu_1");
   assert.deepEqual(await claudeReader.find({ agent: "claude", session: "c1" }, place("pk99999999"), context(folder)), { unreachable: { kind: "marker-not-found", agent: "claude", session: "c1" } });
   assert.deepEqual(await claudeReader.find({ agent: "claude", session: "gone" }, place(), context(folder)), { unreachable: { kind: "history-not-found", agent: "claude", session: "gone" } });
   assert.deepEqual(await claudeReader.find({ agent: "claude" }, place(), context(folder)), { unreachable: { kind: "history-not-found", agent: "claude" } });
@@ -145,6 +146,7 @@ test("the Droid reader finds the marker in the session's file in any working fol
   ]);
   assert.ok("excerpt" in found);
   assert.equal(found.excerpt.marked, 5);
+  assert.equal(found.excerpt.messages[5]!.call, "call_ref");
   assert.deepEqual(await droidReader.find({ agent: "droid", session: "d1" }, place("pk99999999"), context(folder)), { unreachable: { kind: "marker-not-found", agent: "droid", session: "d1" } });
   assert.deepEqual(await droidReader.find({ agent: "droid", session: "gone" }, place(), context(folder)), { unreachable: { kind: "history-not-found", agent: "droid", session: "gone" } });
   assert.deepEqual(await droidReader.find({ agent: "droid" }, place(), context(folder)), { unreachable: { kind: "history-not-found", agent: "droid" } });

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import type { ChatPlace, SessionClaim } from "../chat-place.ts";
-import { excerptOf, filesIn, findInFiles, foldersIn, notFound, textOf, type ChatFound, type ChatMessage, type ChatReader, type ReaderContext } from "./reader.ts";
+import { excerptOf, filesIn, findInFiles, foldersIn, notFound, textOf, toolResult, type ChatFound, type ChatReader, type ReaderContext, type ReaderMessage } from "./reader.ts";
 
 const field = (value: unknown, key: string): unknown => typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 const when = (value: unknown): string | undefined => typeof value === "number" ? new Date(value).toISOString() : typeof value === "string" ? value : undefined;
@@ -38,7 +38,7 @@ const askTools = new Set(["ask_user_question", "ask_user", "AskUserQuestion", "q
  * The messages one entry of an Atomic or Pi session holds, in the session format both write (format 4): the person's
  * words, the agent's words and tool calls, and each tool's result, an answer to a question being the person's.
  */
-export function sessionEntryMessages(entry: Record<string, unknown>): ChatMessage[] {
+export function sessionEntryMessages(entry: Record<string, unknown>): ReaderMessage[] {
   if (entry.type !== "message") return [];
   const message = entry.message;
   const role = field(message, "role");
@@ -49,7 +49,7 @@ export function sessionEntryMessages(entry: Record<string, unknown>): ChatMessag
     return text === "" ? [] : [{ who: "you", text, ...time }];
   }
   if (role === "assistant" && Array.isArray(content)) {
-    return content.flatMap((part): ChatMessage[] => {
+    return content.flatMap((part): ReaderMessage[] => {
       const type = field(part, "type");
       if (type === "text" && typeof field(part, "text") === "string") return [{ who: "agent", text: field(part, "text") as string, ...time }];
       if (type === "toolCall") {
@@ -62,10 +62,15 @@ export function sessionEntryMessages(entry: Record<string, unknown>): ChatMessag
   if (role === "toolResult") {
     const text = textOf(content);
     if (text === "") return [];
-    const call = field(message, "toolCallId");
-    return [askTools.has(String(field(message, "toolName"))) ? { who: "you", text: `Answered: ${text}`, ...time } : { who: "tool", text, ...time, ...typeof call === "string" ? { call } : {} }];
+    if (askTools.has(String(field(message, "toolName")))) return [{ who: "you", text: `Answered: ${text}`, ...time }];
+    if (field(message, "isError") === true) return [{ who: "tool", text, ...time }];
+    return [{ ...toolResult(text, field(message, "toolCallId")), ...time }];
   }
-  if (role === "bashExecution") return [{ who: "tool", text: `${String(field(message, "command") ?? "")}\n${String(field(message, "output") ?? "")}`, ...time }];
+  if (role === "bashExecution") {
+    const output = field(message, "output");
+    const text = `${String(field(message, "command") ?? "")}\n${String(output ?? "")}`;
+    return [{ who: "tool", text, ...time, ...typeof output === "string" ? { output } : {} }];
+  }
   return [];
 }
 
