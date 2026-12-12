@@ -36,8 +36,7 @@ const isOwnPackage = name => /^@githubnext\/pdd-kit(?:-|$)/.test(name);
 const dependencyGroups = ["dependencies", "devDependencies", "optionalDependencies", "peerDependencies"];
 const npmLock = "package-lock.json";
 
-function manifestVersions(file) {
-  const pkg = JSON.parse(read(file));
+function packageVersions(file, pkg) {
   const dependencies = dependencyGroups.flatMap(group => Object.entries(pkg[group] ?? {}));
   return [
     { file, version: pkg.version },
@@ -46,27 +45,33 @@ function manifestVersions(file) {
 }
 
 /** The lockfile's root package and workspaces only, never a registry package or a link. */
-function lockedVersions(lock) {
-  const fields = [{ file: npmLock, record: lock, key: "version" }];
+function lockedWorkspaces(lock) {
+  const workspaces = [];
   for (const manifest of manifests) {
     const folder = manifest === "package.json" ? "" : /^((?:apps|packages)\/[^/]+)\/package\.json$/.exec(manifest)?.[1];
     if (folder === undefined) continue;
     const pkg = lock.packages[folder];
-    const file = `${npmLock}'s ${folder || "root"}`;
-    if (!pkg) throw new Error(`${file} package is missing.`);
-    fields.push({ file, record: pkg, key: "version" });
+    if (!pkg) throw new Error(`${npmLock}'s ${printedPath(folder || "root")} package is missing.`);
     const declared = JSON.parse(read(manifest));
     for (const group of dependencyGroups) {
       for (const key of Object.keys({ ...declared[group], ...pkg[group] })) {
         if (!isOwnPackage(key)) continue;
         if (!Object.hasOwn(declared[group] ?? {}, key) || !Object.hasOwn(pkg[group] ?? {}, key)) {
-          throw new Error(`${npmLock} and ${manifest} disagree on ${group} for ${key}.`);
+          throw new Error(`${npmLock} and ${printedPath(manifest)} disagree on ${group} for ${printedPath(key)}.`);
         }
-        fields.push({ file: `${file}'s ${key}`, record: pkg[group], key });
       }
     }
+    workspaces.push([folder, pkg]);
   }
-  return fields;
+  return workspaces;
+}
+
+function stampedWorkspace(pkg, version) {
+  const groups = dependencyGroups.filter(group => pkg[group] != null).map(group => {
+    const entries = Object.entries(pkg[group]).map(([name, current]) => [name, isOwnPackage(name) ? version : current]);
+    return [group, Object.fromEntries(entries)];
+  });
+  return { ...pkg, version, ...Object.fromEntries(groups) };
 }
 
 /**
@@ -86,9 +91,11 @@ const lockedCrateVersion = /(\nname = "pdd-kit-natives"\nversion = ")([^"]+)(")/
 
 /** What each file says the version is, its own and that of each PDD Kit package it depends on. */
 function versions() {
+  const lock = JSON.parse(read(npmLock));
   return [
-    ...manifests.flatMap(manifestVersions),
-    ...lockedVersions(JSON.parse(read(npmLock))).map(({ file, record, key }) => ({ file, version: record[key] })),
+    ...manifests.flatMap(file => packageVersions(file, JSON.parse(read(file)))),
+    { file: npmLock, version: lock.version },
+    ...lockedWorkspaces(lock).flatMap(([folder, pkg]) => packageVersions(`${npmLock}'s ${folder || "root"}`, pkg)),
     ...loaderCheckVersions().map(version => ({ file: `${loader}'s version check`, version })),
     { file: crate, version: crateVersion.exec(read(crate))?.[2] },
     { file: crateLock, version: lockedCrateVersion.exec(read(crateLock))?.[2] },
@@ -111,8 +118,9 @@ function setVersion(version) {
     process.exit(2);
   }
   const lock = JSON.parse(read(npmLock));
-  for (const { record, key } of lockedVersions(lock)) record[key] = version;
-  writeFileSync(join(root, npmLock), JSON.stringify(lock, null, 2) + "\n");
+  const workspaces = lockedWorkspaces(lock).map(([folder, pkg]) => [folder, stampedWorkspace(pkg, version)]);
+  const stamped = { ...lock, version, packages: { ...lock.packages, ...Object.fromEntries(workspaces) } };
+  writeFileSync(join(root, npmLock), JSON.stringify(stamped, null, 2) + "\n");
   for (const file of manifests) {
     const updated = read(file).replace(topLevelVersion, `$1${version}$3`).replace(ownDependency, `$1${version}$3`);
     if (JSON.parse(updated).version !== version) {
