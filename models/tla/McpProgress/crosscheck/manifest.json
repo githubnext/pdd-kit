@@ -7,6 +7,7 @@
     "packages/core/src/mcp/server.ts",
     "packages/core/src/mcp/status-line.ts",
     "packages/core/src/plans/repository-root.ts",
+    "packages/core/src/readers/git-root.ts",
     "packages/core/src/progress/progress-record.ts",
     "packages/core/src/progress/view.ts",
     "packages/core/src/progress/render.ts",
