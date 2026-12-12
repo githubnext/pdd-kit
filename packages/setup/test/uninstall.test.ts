@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { recordCopy } from "../src/installed-copy.ts";
 import { apps, skip, world } from "./world.ts";
@@ -470,4 +471,102 @@ test("keeps a pipe someone made in the installer's copy, and never waits to read
   assert.ok(lstatSync(pipe).isFIFO());
   assert.ok(!existsSync(join(w.copy, "bin", "pdd-kit.mjs")));
   assert.match(out, new RegExp(`^  ${pipe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"));
+});
+
+test("puts back the statusLine setting each agent had, byte for byte in a file laid out as setup writes JSON, and keeps no copy of the file", { skip }, async () => {
+  const w = world(["claude", "copilot", "droid"]);
+  const claude = join(w.home, ".claude", "settings.json");
+  const droid = join(w.home, ".factory", "settings.json");
+  const copilot = join(w.home, ".copilot", "settings.json");
+  const claudeBefore = '{\n  "env": {\n    "API_KEY": "secret-value"\n  },\n  "statusLine": {\n    "type": "command",\n    "command": "~/bin/mine.sh"\n  },\n  "model": "opus"\n}\n';
+  const copilotBefore = '{\r\n\t"theme": "dark"\r\n}\r\n';
+  mkdirSync(dirname(claude), { recursive: true });
+  writeFileSync(claude, claudeBefore);
+  mkdirSync(dirname(copilot), { recursive: true });
+  writeFileSync(copilot, copilotBefore);
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  assert.notEqual(readFileSync(claude, "utf8"), claudeBefore);
+  const kept = join(w.home, ".pdd-kit", "statusline", "claude.json");
+  assert.ok(existsSync(kept));
+  assert.ok(!readFileSync(join(w.home, ".pdd-kit", "setup.json"), "utf8").includes("secret-value"), "setup's record holds no copy of the settings");
+
+  const dry = await w.uninstall(["--dry-run"]);
+  assert.equal(dry.status, 0, dry.out);
+  assert.ok(dry.out.includes(`  PDD Kit's status line in ${claude}, putting back what Claude Code had\n`), dry.out);
+  assert.ok(dry.out.includes(`  would put back the statusLine setting in ${claude} as it was before setup\n`), dry.out);
+  assert.ok(dry.out.includes(`  would remove ${droid}, which setup made\n`), dry.out);
+  assert.ok(dry.out.includes(`  would remove ${kept}\n`), dry.out);
+  assert.ok(existsSync(kept) && existsSync(droid));
+
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.equal(readFileSync(claude, "utf8"), claudeBefore);
+  assert.equal(readFileSync(copilot, "utf8"), copilotBefore);
+  assert.ok(!existsSync(droid), "setup made Droid's settings file, and nothing else went in it, so it goes");
+  assert.ok(!existsSync(dirname(kept)), "and the original command's folder, once empty");
+  assert.ok(out.includes(`Putting back Claude Code's status line\n  putting back the statusLine setting in ${claude} as it was before setup\n  removing ${kept}\n  put back the status line setting as it was\n`), out);
+  assert.ok(!("statusLine" in (JSON.parse(readFileSync(join(w.home, ".pdd-kit", "setup.json"), "utf8")) as object)));
+});
+
+test("puts back only the statusLine setting when other settings changed since setup, and keeps a settings file setup made once something else went in it", { skip }, async () => {
+  const w = world(["claude", "droid"]);
+  const claude = join(w.home, ".claude", "settings.json");
+  const droid = join(w.home, ".factory", "settings.json");
+  mkdirSync(dirname(claude), { recursive: true });
+  writeFileSync(claude, '{"model":"opus",   "statusLine": {"type":"command","command":"mine.sh"}}');
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const edited = (path: string, change: (settings: Record<string, unknown>) => void) => {
+    const settings = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    change(settings);
+    writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`);
+  };
+  edited(claude, settings => (settings.model = "sonnet"));
+  edited(droid, settings => (settings.trustedFolders = { "/work": {} }));
+
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.deepEqual(JSON.parse(readFileSync(claude, "utf8")), { model: "sonnet", statusLine: { type: "command", command: "mine.sh" } });
+  assert.equal(readFileSync(droid, "utf8"), '{\n  "trustedFolders": {\n    "/work": {}\n  }\n}\n');
+});
+
+test("keeps a status line setting changed since setup set it, and names it; puts back only the setting when others changed", { skip }, async () => {
+  const w = world(["claude", "copilot"]);
+  const claude = join(w.home, ".claude", "settings.json");
+  const copilot = join(w.home, ".copilot", "settings.json");
+  mkdirSync(dirname(claude), { recursive: true });
+  writeFileSync(claude, `${JSON.stringify({ statusLine: { type: "command", command: "mine.sh" } }, null, 2)}\n`);
+  assert.equal((await w.setup("--status-line", "yes")).status, 0);
+  const kept = join(w.home, ".pdd-kit", "statusline", "claude.json");
+  const changed = `${JSON.stringify({ statusLine: { type: "command", command: "theirs.sh" } }, null, 2)}\n`;
+  writeFileSync(claude, changed);
+  writeFileSync(kept, '{"command":"edited.sh"}\n');
+  const added = JSON.parse(readFileSync(copilot, "utf8")) as Record<string, unknown>;
+  writeFileSync(copilot, `${JSON.stringify({ ...added, theme: "dark" }, null, 2)}\n`);
+
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.equal(readFileSync(claude, "utf8"), changed);
+  assert.equal(readFileSync(kept, "utf8"), '{"command":"edited.sh"}\n');
+  assert.ok(out.includes(`  kept the statusLine setting in ${claude}: it changed since setup set it; kept ${kept}: it changed since setup wrote it\n`), out);
+  assert.equal(readFileSync(copilot, "utf8"), '{\n  "theme": "dark"\n}\n');
+});
+
+test("removes PDD Kit's plugin from OpenCode's tui.json too, and from the cli.json OpenCode 2 moves that list to, and keeps the rest of each", { skip }, async () => {
+  const w = world(["opencode"]);
+  const tui = join(w.home, ".config", "opencode", "tui.json");
+  mkdirSync(dirname(tui), { recursive: true });
+  writeFileSync(tui, '{\n  "theme": { "name": "x" },\n  "plugin": ["mine"]\n}\n');
+  assert.equal((await w.setup()).status, 0);
+  assert.deepEqual((JSON.parse(readFileSync(tui, "utf8")) as { plugin: string[] }).plugin.length, 2);
+  const { status, out } = await w.uninstall(["--yes"]);
+  assert.equal(status, 0, out);
+  assert.deepEqual(JSON.parse(readFileSync(tui, "utf8")), { theme: { name: "x" }, plugin: ["mine"] });
+
+  const moved = world(["opencode"]);
+  assert.equal((await moved.setup()).status, 0);
+  // What OpenCode 2.5.1 writes on its first start from tui.json's list.
+  const cli = join(moved.home, ".config", "opencode", "cli.json");
+  writeFileSync(cli, JSON.stringify({ $schema: "https://opencode.ai/v2/cli.json", plugins: [pathToFileURL(apps("opencode-plugin")).href, "theirs"] }));
+  assert.equal((await moved.uninstall(["--yes"])).status, 0);
+  assert.deepEqual(JSON.parse(readFileSync(cli, "utf8")), { $schema: "https://opencode.ai/v2/cli.json", plugins: ["theirs"] });
 });

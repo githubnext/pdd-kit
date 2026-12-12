@@ -19,6 +19,7 @@
       "default": "./src/index.ts"
     },
     "./bin/pdd-kit.mjs": "./bin/pdd-kit.mjs",
+    "./shell-words": "./src/shell-words.ts",
     "./package.json": "./package.json"
   },
   "files": [

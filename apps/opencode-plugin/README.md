@@ -8,6 +8,10 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to OpenCode. You
 - **`ast_grep`**: code search by syntax tree, in 62 languages. OpenCode uses it to find code. Ask for it, for example: "Use ast_grep to list every function in src/." The plugin adds it as a tool that OpenCode calls directly. It searches the folder where you run OpenCode.
 - **`pldb`**: an MCP server, a helper program that gives OpenCode tools, that searches programming-language research papers. The skills use it to find published proof methods, and you can ask for it too. The plugin adds it unless your settings already have a server named `pldb`.
 - **The `pdd-kit` command in OpenCode's shell**, with PDD Kit's proof tools such as Verus, for the commands that the skills run.
+- **Verification progress on screen**: one line, such as `⊢ PDD refunds 31% · Reviewers are check…`, in your theme's muted text color.
+  - **Where it shows**: OpenCode 1 shows it under the prompt, right of the agent and model. OpenCode 2 shows it under the prompt in a session, and in the footer of the home screen.
+  - **What it reads**: `.pdd-kit/state/progress.json`, the record that the skills update and git ignores. The line shows only while your project has one, and changes within a second of each step. It takes at most 40 columns: it drops the next step, then the bar, before it cuts words. Progress stays on your machine, and CI's trust gate decides what is proved.
+  - **The whole checklist**: run `pdd-kit tool progress show --format checklist` in a shell.
 
 <details>
 <summary>What each skill does</summary>
@@ -50,10 +54,12 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to OpenCode. You
    The installer runs setup, which adds PDD Kit to each agent that it finds. Its table has a row for OpenCode, with the command that checks it:
 
    ```text
-   OpenCode     installed  the plugin list in ~/.config/opencode/opencode.json
+   OpenCode     installed  the plugin lists in ~/.config/opencode/opencode.json and tui.json
    ```
 
    If the row says `not found`, install OpenCode, then run `pdd-kit setup`. A later run says `already in the plugin list`. Setup keeps your other settings, and does not edit an `opencode.jsonc`.
+
+   OpenCode 1 reads the plugins that draw on its screen from a second file, `~/.config/opencode/tui.json`, so setup adds the plugin there too, for the progress line. OpenCode 2 needs only `opencode.json`. If you have a `tui.jsonc` instead, setup does not edit it, and prints the address to add to its `plugin` list.
 
 2. Restart OpenCode: quit it, then run `opencode` again.
 
@@ -79,6 +85,8 @@ Proof-Driven Development Kit (PDD Kit) adds formal verification to OpenCode. You
      ```sh
      opencode plugin "file://PDD_KIT_DIR/apps/opencode-plugin" -g
      ```
+
+     It adds the plugin to OpenCode's settings and to `~/.config/opencode/tui.json`, which draws the progress line.
 
    - **OpenCode 2:** add the entry to `~/.config/opencode/opencode.json` yourself, and keep your other settings:
 
@@ -148,7 +156,7 @@ To keep a removed OpenCode out, see [Remove PDD Kit from OpenCode](#remove-pdd-k
 
 ## Remove PDD Kit from OpenCode
 
-To remove the plugin, open `~/.config/opencode/opencode.json`, and remove the `plugin` entry that ends in `/apps/opencode-plugin`. Then restart OpenCode.
+To remove the plugin, open `~/.config/opencode/opencode.json`, and remove the `plugin` entry that ends in `/apps/opencode-plugin`. Remove the same entry from `~/.config/opencode/tui.json`. Then restart OpenCode.
 
 Then the check for your OpenCode in [Check that it works](#check-that-it-works) no longer shows `ast_grep` or the PDD Kit skills.
 
@@ -171,6 +179,7 @@ To remove PDD Kit everywhere, run `pdd-kit uninstall`.
 
 | Problem | Fix |
 | --- | --- |
+| OpenCode 1 does not show the progress line. | Run `pdd-kit setup`, or add the plugin's `file://` address to the `plugin` list in `~/.config/opencode/tui.json`. Then restart OpenCode. The line shows only in a project with a progress record: run `pdd-kit tool progress show` there to check. |
 | OpenCode does not use PDD Kit's `pldb`. | Your settings already have a server named `pldb`, so the plugin keeps yours. To use PDD Kit's, remove `pldb` from the `mcp` settings in `~/.config/opencode/opencode.json`, then restart OpenCode. |
 
 ## For contributors

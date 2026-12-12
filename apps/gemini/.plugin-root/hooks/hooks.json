@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "AfterTool": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "name": "pdd-kit-progress",
+            "type": "command",
+            "command": ". \"${extensionPath}${/}scripts${/}progress-hook.cmd\" gemini",
+            "timeout": 10000,
+            "description": "Shows PDD Kit's verification progress when its step changes"
+          }
+        ]
+      }
+    ]
+  }
+}

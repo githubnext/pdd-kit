@@ -5,7 +5,7 @@ import { join, resolve, sep } from "node:path";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { containedFolder, NativeModuleMissing, type ContainedWrites } from "../backends/contained-writes.ts";
-import { repositoryRoot } from "../plans/plan-tests.ts";
+import { repositoryRoot } from "../plans/repository-root.ts";
 import { printedPath } from "../workflows/lib/printed-path.ts";
 import { isPlanStep, isQuickStep, isSetupStep, tryKindOf, type PlanStep, type QuickStep, type SetupStep, type Step } from "./progress-rules.ts";
 import { openBelow } from "./project-files.ts";

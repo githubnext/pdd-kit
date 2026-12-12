@@ -23,7 +23,30 @@ export interface SetupState {
   ampPldb?: boolean;
   /** As kiroPending, around `amp mcp add pldb` and `amp mcp remove pldb`. */
   ampPending?: boolean;
+  /** Each agent's status line, by the agent's id: a no the person gave, or what setup changed to add PDD Kit's. */
+  statusLine?: Record<string, StatusLineRecord>;
 }
+
+/**
+ * A no the person gave to PDD Kit's status line in one agent, so setup doesn't ask again; or what setup changed to add
+ * it, so uninstall can put back what was there.
+ */
+export type StatusLineRecord =
+  | { declined: true }
+  | {
+      /** The settings file setup edited; through a link, setup edits the file the link names. */
+      settings: string;
+      /** Whether setup made the settings file, which had none. */
+      created: boolean;
+      /** The statusLine setting the file had before setup's edit; absent when it had none. */
+      before?: unknown;
+      /** The statusLine setting setup wrote. */
+      wrote: Record<string, unknown>;
+      /** The SHA-256 of the file's text as setup wrote it: no copy of the text, which can hold the person's secrets. */
+      written: string;
+      /** The file setup wrote with the command of the status line the agent had, which PDD Kit's runs first, and its text. */
+      original?: { file: string; text: string };
+    };
 
 /** The machine setup works on: where things go, and whether it changes them or only says what it would change. */
 export interface Machine {
