@@ -369,7 +369,7 @@ test("a message that only quotes a link is never where it was printed: the reade
   const folder = join(sessions, "--work--");
   await mkdir(folder, { recursive: true });
   const marker = "pk0badc0de";
-  const link = `[chat, 12 Dec 01:34 UTC](pdd-chat:${marker}?at=x)`;
+  const link = `[chat, 12 Dec 01:34 UTC](pdd-chat:${marker}?at=2026-12-12T01%3A34%3A07.000Z&pi=q1)`;
   const chat = (name: string, lines: string[]) => writeFile(join(folder, name), `${lines.join("\n")}\n`);
   const quote = entry({ role: "user", content: `why ${link}?`, timestamp: 1 });
   const output = entry({ role: "toolResult", toolCallId: "call_7", toolName: "bash", content: [{ type: "text", text: link }], isError: false, timestamp: 2 });

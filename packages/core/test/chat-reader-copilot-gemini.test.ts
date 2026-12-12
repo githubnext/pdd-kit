@@ -192,6 +192,25 @@ test("Gemini requires the output ID, not the command ID or a displayed copy of t
   assert.equal(found.excerpt.messages[5]!.call, shellCall.id);
 });
 
+test("Gemini skips failed and mismatched responses and decodes only the shell's first Output label", async t => {
+  const folder = home(t);
+  const claim = { agent: "gemini" as const };
+  const shell = { ...shellCall, status: "success", result: answered(shellCall, printed) };
+  const save = (toolCalls: unknown[]) => geminiChat(folder, "shop", "session-2026-12-12T01-31-0da2baf8.jsonl", [geminiRecords[0], { id: "m1", type: "gemini", toolCalls }]);
+  const other = { ...shellCall, name: "read_file" };
+  await save([
+    { ...shell, status: "error" }, { ...shell, status: "cancelled" },
+    { ...shell, result: [{ functionResponse: { id: shell.id, name: shell.name, response: { output: printed, error: "failed" } } }] },
+    { ...shell, id: "different" },
+    { ...shell, result: answered(shell, `<untrusted_context>\nOutput: ${printed}\nExit Code: 1\n</untrusted_context>`) },
+    { ...shell, result: answered(shell, `Output: note\nOutput: ${printed}`) },
+    { ...other, result: answered(other, `Output: ${printed}`) },
+  ]);
+  assert.deepEqual(await geminiReader.find(claim, place([claim]), context(folder)), { unreachable: { kind: "marker-not-found", agent: "gemini", session: geminiSession } });
+  await save([{ ...shell, result: answered(shell, `<untrusted_context source="shell_remote">\r\nOutput: ${printed}\r\n</untrusted_context>`) }]);
+  assert.equal(shown(await geminiReader.find(claim, place([claim]), context(folder))).marked, 1);
+});
+
 test("with no project the Gemini reader searches every folder's chats, the last changed first, past a chat that only quotes the link, and none that started after the place", async t => {
   const folder = home(t);
   const other = [geminiRecords[0], { id: "u1", timestamp: "2026-12-12T01:34:07.000Z", type: "user", content: [{ text: `quoting ${printed}` }] }];

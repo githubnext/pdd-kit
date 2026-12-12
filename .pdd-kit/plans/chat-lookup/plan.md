@@ -97,7 +97,7 @@ FileSearch ==
 =============================================================================
 ```
 
-[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
+[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
 
 ```tla
 ----------------------------- MODULE ChatLookup -----------------------------
@@ -123,7 +123,7 @@ Prints(x, named) ==                                               \* src: export
     /\ x \notin {"user", "command", "error", "unread"}            \* synth: user text, command, error or no decoded message has no searchable output
     /\ (~named \/ CallID(x) = "c2")                              \* src: if (message.who !== "tool" || message.output === undefined || (call !== undefined && message.call !== call)) return false;
     /\ \/ x \in {"user", "command", "error", "mark", "no-id", "other-call", "shell"}  \* src: if (line === `Chat mark: ${marker}`) return true;
-       \/ x = "link"                                             \* src: return link?.start === 0 && link.end === line.length && link.reference.startsWith(`${referenceScheme}${marker}?`);
+       \/ x = "link"                                             \* src: return place?.marker === marker && line === chatLink(place);
 
 VARIABLES job, pc, i, j, first, missed, pending, answer, calls, reports, files, bytes, charges, stop   \* synth: control, locals, observations and cancellation
 scan == <<j, missed, files, bytes, charges>>                       \* synth: search state
@@ -219,7 +219,7 @@ Next == Start \/ Load \/ Scan \/ Stat \/ Read \/ Deliver \/ Resume \/ Abort \/ (
 =============================================================================
 ```
 
-[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
+[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
 
 ```tla
 --------------------------- MODULE MCChatLookup ---------------------------
@@ -227,7 +227,7 @@ EXTENDS ChatLookup
 
 DirectReplies == {Direct(k) : k \in {"history-not-found", "marker-not-found", "online", "read-refused", "excerpt", "reject"}}
 Items == {"gone", "absent", "denied", "unread", "user", "inline", "other-call", "mark", "link", "command", "prefix", "no-id",
-          "shell", "shell-quote", "error", "link-prefix", "quoted-link"}
+          "shell", "shell-quote", "error", "link-prefix", "quoted-link", "output-label", "invalid-reference", "wrong-label"}
 One(x) == Search(<<File(1, x)>>)
 Cases ==
     {Request(FALSE, <<>>, 0, 0), Request(TRUE, <<Search(<<>>)>>, 0, 0)}
@@ -343,7 +343,7 @@ FileSearch ==
 =============================================================================
 ```
 
-[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
+[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
 
 ```tla
 ----------------------------- MODULE ChatLookup -----------------------------
@@ -369,7 +369,7 @@ Prints(x, named) ==                                               \* src: export
     /\ x \notin {"user", "command", "error", "unread"}            \* synth: user text, command, error or no decoded message has no searchable output
     /\ (~named \/ CallID(x) = "c2")                              \* src: if (message.who !== "tool" || message.output === undefined || (call !== undefined && message.call !== call)) return false;
     /\ \/ x \in {"user", "command", "error", "mark", "no-id", "other-call", "shell"}  \* src: if (line === `Chat mark: ${marker}`) return true;
-       \/ x = "link"                                             \* src: return link?.start === 0 && link.end === line.length && link.reference.startsWith(`${referenceScheme}${marker}?`);
+       \/ x = "link"                                             \* src: return place?.marker === marker && line === chatLink(place);
 
 VARIABLES job, pc, i, j, first, missed, pending, answer, calls, reports, files, bytes, charges, stop   \* synth: control, locals, observations and cancellation
 scan == <<j, missed, files, bytes, charges>>                       \* synth: search state
@@ -465,7 +465,7 @@ Next == Start \/ Load \/ Scan \/ Stat \/ Read \/ Deliver \/ Resume \/ Abort \/ (
 =============================================================================
 ```
 
-[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
+[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
 
 ```tla
 --------------------------- MODULE MCChatLookup ---------------------------
@@ -473,7 +473,7 @@ EXTENDS ChatLookup
 
 DirectReplies == {Direct(k) : k \in {"history-not-found", "marker-not-found", "online", "read-refused", "excerpt", "reject"}}
 Items == {"gone", "absent", "denied", "unread", "user", "inline", "other-call", "mark", "link", "command", "prefix", "no-id",
-          "shell", "shell-quote", "error", "link-prefix", "quoted-link"}
+          "shell", "shell-quote", "error", "link-prefix", "quoted-link", "output-label", "invalid-reference", "wrong-label"}
 One(x) == Search(<<File(1, x)>>)
 Cases ==
     {Request(FALSE, <<>>, 0, 0), Request(TRUE, <<Search(<<>>)>>, 0, 0)}
@@ -535,9 +535,9 @@ Scenario: A call after an initial cancellation breaks the rule
 ```gherkin
 @differential @passed
 Scenario: Synthetic lookup traces agree with the model
-  Given 100 generated traces with seed 648 and 29 fixed examples
+  Given 100 generated traces with seed 648 and 32 fixed examples
   When TLC replays the observed claim and reply sequences
-  Then all 129 traces reach a matching result and remaining budget
+  Then all 132 traces reach a matching result and remaining budget
 ```
 
 </details>
@@ -628,7 +628,7 @@ FileSearch ==
 =============================================================================
 ```
 
-[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
+[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
 
 ```tla
 ----------------------------- MODULE ChatLookup -----------------------------
@@ -654,7 +654,7 @@ Prints(x, named) ==                                               \* src: export
     /\ x \notin {"user", "command", "error", "unread"}            \* synth: user text, command, error or no decoded message has no searchable output
     /\ (~named \/ CallID(x) = "c2")                              \* src: if (message.who !== "tool" || message.output === undefined || (call !== undefined && message.call !== call)) return false;
     /\ \/ x \in {"user", "command", "error", "mark", "no-id", "other-call", "shell"}  \* src: if (line === `Chat mark: ${marker}`) return true;
-       \/ x = "link"                                             \* src: return link?.start === 0 && link.end === line.length && link.reference.startsWith(`${referenceScheme}${marker}?`);
+       \/ x = "link"                                             \* src: return place?.marker === marker && line === chatLink(place);
 
 VARIABLES job, pc, i, j, first, missed, pending, answer, calls, reports, files, bytes, charges, stop   \* synth: control, locals, observations and cancellation
 scan == <<j, missed, files, bytes, charges>>                       \* synth: search state
@@ -750,7 +750,7 @@ Next == Start \/ Load \/ Scan \/ Stat \/ Read \/ Deliver \/ Resume \/ Abort \/ (
 =============================================================================
 ```
 
-[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
+[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
 
 ```tla
 --------------------------- MODULE MCChatLookup ---------------------------
@@ -758,7 +758,7 @@ EXTENDS ChatLookup
 
 DirectReplies == {Direct(k) : k \in {"history-not-found", "marker-not-found", "online", "read-refused", "excerpt", "reject"}}
 Items == {"gone", "absent", "denied", "unread", "user", "inline", "other-call", "mark", "link", "command", "prefix", "no-id",
-          "shell", "shell-quote", "error", "link-prefix", "quoted-link"}
+          "shell", "shell-quote", "error", "link-prefix", "quoted-link", "output-label", "invalid-reference", "wrong-label"}
 One(x) == Search(<<File(1, x)>>)
 Cases ==
     {Request(FALSE, <<>>, 0, 0), Request(TRUE, <<Search(<<>>)>>, 0, 0)}
@@ -966,7 +966,7 @@ FileSearch ==
 =============================================================================
 ```
 
-[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
+[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
 
 ```tla
 ----------------------------- MODULE ChatLookup -----------------------------
@@ -992,7 +992,7 @@ Prints(x, named) ==                                               \* src: export
     /\ x \notin {"user", "command", "error", "unread"}            \* synth: user text, command, error or no decoded message has no searchable output
     /\ (~named \/ CallID(x) = "c2")                              \* src: if (message.who !== "tool" || message.output === undefined || (call !== undefined && message.call !== call)) return false;
     /\ \/ x \in {"user", "command", "error", "mark", "no-id", "other-call", "shell"}  \* src: if (line === `Chat mark: ${marker}`) return true;
-       \/ x = "link"                                             \* src: return link?.start === 0 && link.end === line.length && link.reference.startsWith(`${referenceScheme}${marker}?`);
+       \/ x = "link"                                             \* src: return place?.marker === marker && line === chatLink(place);
 
 VARIABLES job, pc, i, j, first, missed, pending, answer, calls, reports, files, bytes, charges, stop   \* synth: control, locals, observations and cancellation
 scan == <<j, missed, files, bytes, charges>>                       \* synth: search state
@@ -1088,7 +1088,7 @@ Next == Start \/ Load \/ Scan \/ Stat \/ Read \/ Deliver \/ Resume \/ Abort \/ (
 =============================================================================
 ```
 
-[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
+[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
 
 ```tla
 --------------------------- MODULE MCChatLookup ---------------------------
@@ -1096,7 +1096,7 @@ EXTENDS ChatLookup
 
 DirectReplies == {Direct(k) : k \in {"history-not-found", "marker-not-found", "online", "read-refused", "excerpt", "reject"}}
 Items == {"gone", "absent", "denied", "unread", "user", "inline", "other-call", "mark", "link", "command", "prefix", "no-id",
-          "shell", "shell-quote", "error", "link-prefix", "quoted-link"}
+          "shell", "shell-quote", "error", "link-prefix", "quoted-link", "output-label", "invalid-reference", "wrong-label"}
 One(x) == Search(<<File(1, x)>>)
 Cases ==
     {Request(FALSE, <<>>, 0, 0), Request(TRUE, <<Search(<<>>)>>, 0, 0)}
@@ -1264,7 +1264,7 @@ FileSearch ==
 =============================================================================
 ```
 
-[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
+[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
 
 ```tla
 ----------------------------- MODULE ChatLookup -----------------------------
@@ -1290,7 +1290,7 @@ Prints(x, named) ==                                               \* src: export
     /\ x \notin {"user", "command", "error", "unread"}            \* synth: user text, command, error or no decoded message has no searchable output
     /\ (~named \/ CallID(x) = "c2")                              \* src: if (message.who !== "tool" || message.output === undefined || (call !== undefined && message.call !== call)) return false;
     /\ \/ x \in {"user", "command", "error", "mark", "no-id", "other-call", "shell"}  \* src: if (line === `Chat mark: ${marker}`) return true;
-       \/ x = "link"                                             \* src: return link?.start === 0 && link.end === line.length && link.reference.startsWith(`${referenceScheme}${marker}?`);
+       \/ x = "link"                                             \* src: return place?.marker === marker && line === chatLink(place);
 
 VARIABLES job, pc, i, j, first, missed, pending, answer, calls, reports, files, bytes, charges, stop   \* synth: control, locals, observations and cancellation
 scan == <<j, missed, files, bytes, charges>>                       \* synth: search state
@@ -1386,7 +1386,7 @@ Next == Start \/ Load \/ Scan \/ Stat \/ Read \/ Deliver \/ Resume \/ Abort \/ (
 =============================================================================
 ```
 
-[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
+[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
 
 ```tla
 --------------------------- MODULE MCChatLookup ---------------------------
@@ -1394,7 +1394,7 @@ EXTENDS ChatLookup
 
 DirectReplies == {Direct(k) : k \in {"history-not-found", "marker-not-found", "online", "read-refused", "excerpt", "reject"}}
 Items == {"gone", "absent", "denied", "unread", "user", "inline", "other-call", "mark", "link", "command", "prefix", "no-id",
-          "shell", "shell-quote", "error", "link-prefix", "quoted-link"}
+          "shell", "shell-quote", "error", "link-prefix", "quoted-link", "output-label", "invalid-reference", "wrong-label"}
 One(x) == Search(<<File(1, x)>>)
 Cases ==
     {Request(FALSE, <<>>, 0, 0), Request(TRUE, <<Search(<<>>)>>, 0, 0)}
@@ -1562,7 +1562,7 @@ FileSearch ==
 =============================================================================
 ```
 
-[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
+[`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
 
 ```tla
 ----------------------------- MODULE ChatLookup -----------------------------
@@ -1588,7 +1588,7 @@ Prints(x, named) ==                                               \* src: export
     /\ x \notin {"user", "command", "error", "unread"}            \* synth: user text, command, error or no decoded message has no searchable output
     /\ (~named \/ CallID(x) = "c2")                              \* src: if (message.who !== "tool" || message.output === undefined || (call !== undefined && message.call !== call)) return false;
     /\ \/ x \in {"user", "command", "error", "mark", "no-id", "other-call", "shell"}  \* src: if (line === `Chat mark: ${marker}`) return true;
-       \/ x = "link"                                             \* src: return link?.start === 0 && link.end === line.length && link.reference.startsWith(`${referenceScheme}${marker}?`);
+       \/ x = "link"                                             \* src: return place?.marker === marker && line === chatLink(place);
 
 VARIABLES job, pc, i, j, first, missed, pending, answer, calls, reports, files, bytes, charges, stop   \* synth: control, locals, observations and cancellation
 scan == <<j, missed, files, bytes, charges>>                       \* synth: search state
@@ -1684,7 +1684,7 @@ Next == Start \/ Load \/ Scan \/ Stat \/ Read \/ Deliver \/ Resume \/ Abort \/ (
 =============================================================================
 ```
 
-[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
+[`MCChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/MCChatLookup.tla#L1-L21)
 
 ```tla
 --------------------------- MODULE MCChatLookup ---------------------------
@@ -1692,7 +1692,7 @@ EXTENDS ChatLookup
 
 DirectReplies == {Direct(k) : k \in {"history-not-found", "marker-not-found", "online", "read-refused", "excerpt", "reject"}}
 Items == {"gone", "absent", "denied", "unread", "user", "inline", "other-call", "mark", "link", "command", "prefix", "no-id",
-          "shell", "shell-quote", "error", "link-prefix", "quoted-link"}
+          "shell", "shell-quote", "error", "link-prefix", "quoted-link", "output-label", "invalid-reference", "wrong-label"}
 One(x) == Search(<<File(1, x)>>)
 Cases ==
     {Request(FALSE, <<>>, 0, 0), Request(TRUE, <<Search(<<>>)>>, 0, 0)}
@@ -2019,13 +2019,13 @@ An agent-specific function that looks for a place. Its answer is an excerpt or a
 A short sequence of messages with one marked index. A reported excerpt does not prove who printed the line.
 
 **Marker**:
-A search string such as pk1234abcd. A longer marker with that prefix is different.
+The letters pk and eight lowercase hexadecimal digits, such as pk1234abcd. A longer marker with that prefix is different.
 
 **Matching tool line**:
-After one optional Output label, a decoded output line equals the record line or consists of one chat link containing the complete marker. A named claim requires the same output ID. → [`reader.ts:15-35`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/packages/core/src/progress/chat-readers/reader.ts#L15-L35)
+A decoded output line must equal the printed mark or the whole link that pdd-kit would print for the parsed reference, including its UTC label. The marker must match. A claim that names a call requires that ID on the output. Only the Gemini shell reader removes an initial Output label. → [`reader.ts:15-33`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/packages/core/src/progress/chat-readers/reader.ts#L15-L33) and [`gemini.ts:83-115`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/packages/core/src/progress/chat-readers/gemini.ts#L83-L115)
 
 **Budget**:
-An allowance of files and reported sizes. The default is eight files and 64 MiB. → [`reader.ts:54-66`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/packages/core/src/progress/chat-readers/reader.ts#L54-L66)
+An allowance of files and reported sizes. The default is eight files and 64 MiB. → [`reader.ts:52-64`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/packages/core/src/progress/chat-readers/reader.ts#L52-L64)
 
 ## Model reading
 
@@ -2039,7 +2039,7 @@ An opaque reader supplies one of six outcomes. They are excerpt, online, missing
 A reader examines ordered File candidates. Each candidate has a size and a category rather than text.
 
 **Prints**:
-The model checks output kind, whole-line shape and CallID. Without a requested ID, an otherwise matching output qualifies regardless of its ID.
+The model receives categories, not text. It rejects a malformed reference, a wrong link label and an extra Output label. Without a requested ID, an otherwise matching output qualifies regardless of its ID.
 
 **Reply**:
 A claim number and outcome kind. Zero means no claim supplied the answer.
@@ -2063,7 +2063,7 @@ Earlier reads exhaust the file limit or leave too few size units for this known 
 The expected result from the first decisive candidate. With no candidates the history is missing. An unreadable marker alone gives a refusal. A quote takes precedence over an unreadable marker on exhaustion.
 
 **Cases**:
-TLC checks all zero-to-three direct reply lists and two one-file claims with independent categories and budgets from zero to two. It also checks two files of sizes one and two followed by an online claim. Those jobs allow one or two files and one to three size units. Each file search family varies whether the first claim names c2. The second file claim, when present, always names c2. The model includes a missing place and an empty file list. → [`MCChatLookup.tla:4-14`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/MCChatLookup.tla#L4-L14)
+TLC checks all zero-to-three direct reply lists and two one-file claims with independent categories and budgets from zero to two. It also checks two files of sizes one and two followed by an online claim. Those jobs allow one or two files and one to three size units. Each file search family varies whether the first claim names c2. The second file claim, when present, always names c2. The model includes a missing place and an empty file list. → [`MCChatLookup.tla:4-14`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/MCChatLookup.tla#L4-L14)
 
 ## Checking
 
@@ -2080,7 +2080,13 @@ A concrete example. Checked examples use TLC. Refuted examples show a stronger r
 An artificial history that a rule must reject. These checks do not assert that real code produced those histories. → [`ChatLookupClients.tla:4-13`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/ChatLookupClients.tla#L4-L13)
 
 **Differential test**:
-A replay compares the real calls, reply kinds, returned claim and final budget with model steps for synthetic data. → [`TraceChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/crosscheck/TraceChatLookup.tla#L1-L21)
+A replay compares the real calls, reply kinds, returned claim and final budget with model steps. The file fixtures use synthetic Pi messages, including malformed references, wrong labels and Gemini-style prefixes. This replay does not exercise the other agents' file formats or SQLite. → [`replay.mjs:13-55`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/crosscheck/replay.mjs#L13-L55) and [`TraceChatLookup.tla:1-21`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/crosscheck/TraceChatLookup.tla#L1-L21)
+
+**Reader fixtures**:
+Separate synthetic tests check [Pi link and marker syntax](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/packages/core/test/chat-place.test.ts#L147-L162), [Claude Code errors, interruptions and stdout](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/packages/core/test/chat-reader-claude-droid.test.ts#L87-L105), [Codex shell status and output IDs](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/packages/core/test/chat-reader-codex-kiro.test.ts#L84-L123) and [Gemini response IDs, failures and shell labels](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/packages/core/test/chat-reader-copilot-gemini.test.ts#L179-L212). These examples do not establish that every agent reports failures the same way.
+
+**SQLite fixtures**:
+Synthetic OpenCode 1.19.6 tests exercise a named hit past twenty other calls, missing history and the exact byte and file limits. → [`chat-reader-opencode.test.ts:120-179`](https://github.com/githubnext/pdd-kit/blob/2fd74662808086e16f507d302842fbd41d6d3258/packages/core/test/chat-reader-opencode.test.ts#L120-L179)
 
 ## Relationships
 
@@ -2097,25 +2103,25 @@ A replay compares the real calls, reply kinds, returned claim and final budget w
 ## Trusted Computing Base
 
 **Translation to TLA+** *(assumed)*:
-The hand translation preserves one lookup with fixed claim order and one budget owner. It reduces identities to positions and omits times, error details and message bodies. It models cancellation at waits, not internal promise scheduling or progress. → [`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
+The hand translation preserves one lookup with fixed claim order and one budget owner. It reduces identities to positions and omits times, error details and message bodies. It models cancellation at waits, not internal promise scheduling or progress. → [`ChatLookup.tla:1-117`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/models/tla/ChatLookup/ChatLookup.tla#L1-L117)
 
 **Reader promises** *(assumed)*:
-Each reader returns a promise with a well-formed answer or rejects. A synchronous throw before a promise exists, an invalid answer and mutation of claims are outside the model. The dispatcher does not validate excerpts. → [`reader.ts:68-83`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/packages/core/src/progress/chat-readers/reader.ts#L68-L83)
+Each reader returns a promise with a well-formed answer or rejects. A synchronous throw before a promise exists, an invalid answer and mutation of claims are outside the model. The dispatcher does not validate excerpts. → [`reader.ts:66-80`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/packages/core/src/progress/chat-readers/reader.ts#L66-L80)
 
 **File search** *(assumed)*:
-The file list and folder binding come from outside the model. Sizes are nonnegative integers. Accounting uses metadata, not physical bytes read during concurrent growth. The model does not check path containment, sorting or cleanup. → [`reader.ts:121-151`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/packages/core/src/progress/chat-readers/reader.ts#L121-L151)
+The file list and folder binding come from outside the model. Sizes are nonnegative integers. Accounting uses metadata, not physical bytes read during concurrent growth. The model does not check path containment, sorting or cleanup. → [`reader.ts:119-149`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/packages/core/src/progress/chat-readers/reader.ts#L119-L149)
 
 **Message decoding** *(assumed)*:
-A candidate represents one decoded message or a file-level miss. Parsing, call extraction, line windows, message order, trimming and the six-before, four-after excerpt are not proven. → [`reader.ts:154-204`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/packages/core/src/progress/chat-readers/reader.ts#L154-L204)
+A candidate represents one decoded message or a file-level miss. Parsing, failure detection, call extraction, line windows, message order, trimming and the six-before, four-after excerpt are not proven. → [`reader.ts:152-201`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/packages/core/src/progress/chat-readers/reader.ts#L152-L201)
 
 **Reader selection** *(assumed)*:
 Host readers replace matching defaults. Pi, Claude, Droid, Codex, Kiro and Copilot supply file lists and decoded messages. Their format and discovery rules are outside the checks. → [`chat-find.ts:26-33`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/packages/core/src/progress/chat-find.ts#L26-L33)
 
 **OpenCode** *(assumed)*:
-The model takes the SQLite reader's result as input. It does not check its session sizes, file allowance or queries. → [`opencode.ts:121-159`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/packages/core/src/progress/chat-readers/opencode.ts#L121-L159)
+The model takes the SQLite reader's result as input. It does not check session sizes, file allowance or queries. → [`opencode.ts:121-173`](https://github.com/githubnext/pdd-kit/blob/2fd74662808086e16f507d302842fbd41d6d3258/packages/core/src/progress/chat-readers/opencode.ts#L121-L173)
 
 **Gemini** *(assumed)*:
-The model takes the reader's result as input. It does not check discovery, conversation reconstruction or project registry costs. → [`gemini.ts:155-182`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/packages/core/src/progress/chat-readers/gemini.ts#L155-L182)
+The model takes the reader's result as input. It does not check discovery, conversation reconstruction or project registry costs. → [`gemini.ts:165-194`](https://github.com/githubnext/pdd-kit/blob/d869e4cd07da44fee252f9c02de158a4bbbd2dec/packages/core/src/progress/chat-readers/gemini.ts#L165-L194)
 
 **Amp** *(assumed)*:
 The local reader reports an online thread without reading chat files. → [`chat-find.ts:15-22`](https://github.com/githubnext/pdd-kit/blob/3cffeb1dedfe1562598e62233df096c96ce3ff60/packages/core/src/progress/chat-find.ts#L15-L22)

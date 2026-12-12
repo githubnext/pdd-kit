@@ -97,6 +97,31 @@ test("Codex skips a pasted shell block, a mark in the command and results withou
   assert.equal(found.excerpt.messages[1]!.call, "c2");
 });
 
+test("Codex skips failed shell output and looks for a named call only in its output body", async t => {
+  const folder = await home(t);
+  const file = join(dayFolder(join(folder, ".codex"), at), `rollout-2026-12-12T01-30-00-${thread}.jsonl`);
+  const claim = { agent: "codex" as const, session: thread };
+  const shell = `<user_shell_command>\n<command>\npdd-kit tool progress ref\n</command>\n<result>\nExit code: 1\nDuration: 0.0238 seconds\nOutput:\n${printed}\n</result>\n</user_shell_command>`;
+  const failed = item({ type: "message", role: "user", content: [{ type: "input_text", text: shell }], internal_chat_message_metadata_passthrough: { content_item_kinds: ["shell.user_command"] } });
+  const exec = (code: number, text: string) => `Chunk ID: abc\nWall time: 0.0004 seconds\nProcess exited with code ${code}\nOriginal token count: 30\nOutput:\n${text}`;
+  const result = (output: unknown) => item({ type: "function_call_output", call_id: "c2", output });
+  await put(file, rolloutText([
+    failed, result(exec(1, printed)), result(`Exit code: 2\nWall time: 0.1 seconds\nOutput:\n${printed}`),
+    { timestamp: at, type: "event_msg", payload: { type: "item_completed", item: { type: "CommandExecution", id: "c2", status: "failed", exit_code: 1 } } },
+    result(printed), ...Array.from({ length: 199 }, () => said("user", "continue")), said("user", printed),
+  ]));
+  assert.deepEqual(await codexReader.find(claim, place(), context(folder)), { unreachable: { kind: "marker-not-found", ...claim } });
+  await put(file, rolloutText([
+    item({ type: "function_call", name: "exec_command", call_id: "c2", arguments: JSON.stringify({ cmd: `echo\n${printed}` }) }),
+    item({ type: "function_call_output", id: "c2", call_id: "wrong", output: printed }),
+    result([{ type: "input_text", text: exec(0, printed) }]),
+  ]));
+  const found = await codexReader.find({ ...claim, call: "c2" }, place(), context(folder));
+  assert.ok("excerpt" in found);
+  assert.equal(found.excerpt.marked, 2);
+  assert.equal(found.excerpt.messages[2]!.text, exec(0, printed));
+});
+
 test("a Codex thread resumed long after it began, reverted, or archived is still found by its id, and only its own rollout counts", async t => {
   const folder = await home(t);
   const codexHome = join(folder, ".codex");

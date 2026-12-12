@@ -47,11 +47,18 @@ function userShellCommand(text: string): ReaderMessage | undefined {
   if (!text.startsWith(prefix) || !text.endsWith(suffix)) return undefined;
   const [command, result, extra] = text.slice(prefix.length, -suffix.length).split("\n</command>\n<result>\n", 3);
   if (result === undefined || extra !== undefined) return undefined;
-  const label = "\nOutput:\n";
-  const start = result.indexOf(label);
-  if (start < 0) return undefined;
-  const output = result.slice(start + label.length);
-  return { who: "tool", text: `${command}\n${output}`, output };
+  const header = /^Exit code: (-?\d+)\n(?:Duration: \d+(?:\.\d+)? seconds\n)?Output:\n/.exec(result);
+  if (header === null) return undefined;
+  const output = result.slice(header[0].length);
+  return { who: "tool", text: `${command}\n${output}`, ...header[1] === "0" ? { output } : {} };
+}
+
+/** Codex serializes the shell exit status in the output header, not as part of the tool's output body. */
+function functionOutput(text: string): string | undefined {
+  if (!/^(?:Chunk ID: |Wall time: |Process exited with code |Exit code: )/.test(text)) return text;
+  const label = /\r?\nOutput:\r?\n/.exec(text);
+  if (label === null || /^(?:Exit code: |Process exited with code )-?[1-9]\d*$/m.test(text.slice(0, label.index))) return undefined;
+  return text.slice(label.index + label[0].length);
 }
 
 /** Context Codex adds as user messages: AGENTS.md, and text wrapped whole in one tag, such as `<environment_context>`. */
@@ -80,14 +87,22 @@ function messageWords(item: unknown, time: { at?: string }): ReaderMessage[] {
 /**
  * A reader of one rollout's lines, in order. A `response_item` line holds the model's history: messages, function and
  * custom tool calls, and their outputs. A `request_user_input` call is the agent's question, and its output, which only
- * the call's id ties to it, the person's answer. Every other line, `event_msg` and `session_meta` among them, is
- * Codex's own bookkeeping or repeats a `response_item`.
+ * the call's id ties to it, the person's answer. A command completion can flag a failed call but is not itself output.
  */
 function rolloutMessages(): (line: Record<string, unknown>) => ReaderMessage[] {
   const asked = new Map<string, string[]>();
+  const failed = new Set<string>();
   return line => {
-    if (line.type !== "response_item") return [];
     const item = line.payload;
+    if (line.type === "event_msg" && field(item, "type") === "item_completed") {
+      const command = field(item, "item");
+      const id = field(command, "id");
+      const status = field(command, "status");
+      const exit = field(command, "exit_code");
+      if (field(command, "type") === "CommandExecution" && typeof id === "string"
+        && (status === "failed" || status === "declined" || (typeof exit === "number" && exit !== 0))) failed.add(id);
+    }
+    if (line.type !== "response_item") return [];
     const time = typeof line.timestamp === "string" ? { at: line.timestamp } : {};
     const type = field(item, "type");
     if (type === "message") return messageWords(item, time);
@@ -105,11 +120,15 @@ function rolloutMessages(): (line: Record<string, unknown>) => ReaderMessage[] {
       return [{ who: "tool", text: type === "function_call" ? callWords(name, parsed(field(item, "arguments"))) : name, ...time }];
     }
     if (type === "function_call_output" || type === "custom_tool_call_output") {
-      const ids = asked.get(String(field(item, "call_id")));
+      const id = field(item, "call_id");
+      const ids = typeof id === "string" ? asked.get(id) : undefined;
       const answer = ids === undefined ? undefined : answerWords(field(item, "output"), ids);
       if (answer !== undefined) return [{ who: "you", text: answer, ...time }];
       const text = partsText(field(item, "output"));
-      return text === "" ? [] : [{ ...toolResult(text, field(item, "call_id")), ...time }];
+      if (text === "") return [];
+      const output = typeof id === "string" && failed.has(id) ? undefined : functionOutput(text);
+      if (output === undefined) return [{ who: "tool", text, ...time }];
+      return [{ ...toolResult(output, id), text, ...time }];
     }
     return [];
   };

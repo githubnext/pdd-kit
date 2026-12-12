@@ -80,6 +80,12 @@ function askAnswer(output: unknown): string | undefined {
   return given.length === 0 ? undefined : `Answered: ${given.join("; ")}`;
 }
 
+/** Gemini can report a successful tool call even when the shell includes a failing exit code in its result. */
+function shellOutput(text: string): string | undefined {
+  if (/^(?:Exit Code: -?[1-9]\d*|Signal: .+|Error: .+)$/m.test(text)) return undefined;
+  return text.replace(/^(?:<untrusted_context(?: source="shell_remote")?>\r?\n)?Output: /, "");
+}
+
 /** A tool call's run and its result, or an `ask_user` call's question and the person's answer. */
 function toolCallMessages(call: unknown, at: { at?: string }): ReaderMessage[] {
   const name = field(call, "name");
@@ -97,8 +103,14 @@ function toolCallMessages(call: unknown, at: { at?: string }): ReaderMessage[] {
   const command = words(field(args, "command"));
   const run: ReaderMessage = { who: "tool", text: command === undefined ? name : `${name}: ${command}`, ...at };
   const output = words(field(response, "output"));
-  if (output !== undefined) return [run, { ...toolResult(output, field(reply, "id")), ...done }];
-  const text = words(field(response, "error")) ?? words(field(call, "resultDisplay"));
+  const status = field(call, "status");
+  const id = field(reply, "id");
+  const matches = id === undefined || field(call, "id") === undefined || id === field(call, "id");
+  if (output !== undefined && matches && (status === undefined || status === "success") && field(response, "error") === undefined) {
+    const evidence = name === "run_shell_command" ? shellOutput(output) : output;
+    if (evidence !== undefined) return [run, { ...toolResult(evidence, id), text: output, ...done }];
+  }
+  const text = output ?? words(field(response, "error")) ?? words(field(call, "resultDisplay"));
   return text === undefined ? [run] : [run, { who: "tool", text, ...done }];
 }
 
