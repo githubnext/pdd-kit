@@ -127,9 +127,34 @@ export function placeTime(at: string): string {
 /** The reference as a Markdown link that reads well where it goes nowhere, such as on GitHub: `[chat, 12 Dec 01:34 UTC](pdd-chat:…)`. */
 export const chatLink = (place: ChatPlace): string => `[chat, ${placeTime(place.at)}](${chatReference(place)})`;
 
-const linkPattern = /\]\((pdd-chat:[^)\s]+)\)/g;
+/** One link to the chat in a Markdown text: where it starts (its `[`) and ends (after its `)`), and its reference. */
+export interface ChatLinkSpan { start: number; end: number; reference: string }
+
+/** How far before a link's `](` its `[` may be: a link text pdd-kit writes is short. */
+const longestLinkText = 64;
+
+/**
+ * Every link to the chat in `markdown`, in order, found in one pass: each `](pdd-chat:`, its reference up to the `)`
+ * that closes it, and the `[` that opens its text. A reference broken by a space or never closed is no link.
+ */
+export function chatLinkSpans(markdown: string): ChatLinkSpan[] {
+  const spans: ChatLinkSpan[] = [];
+  const opener = `](${referenceScheme}`;
+  for (let from = 0; ;) {
+    const at = markdown.indexOf(opener, from);
+    if (at < 0) return spans;
+    let end = at + 2;
+    while (end < markdown.length && markdown[end] !== ")" && !/\s/.test(markdown[end]!)) end++;
+    if (markdown[end] === ")") {
+      const text = markdown.lastIndexOf("[", at);
+      const start = text >= Math.max(from, at - longestLinkText) ? text : at;
+      spans.push({ start, end: end + 1, reference: markdown.slice(at + 2, end) });
+    }
+    from = end;
+  }
+}
 
 /** Every place a Markdown text links to, in the order they appear. */
 export function chatPlacesIn(markdown: string): ChatPlace[] {
-  return [...markdown.matchAll(linkPattern)].flatMap(match => parseChatReference(match[1]!) ?? []);
+  return chatLinkSpans(markdown).flatMap(span => parseChatReference(span.reference) ?? []);
 }

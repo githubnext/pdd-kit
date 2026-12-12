@@ -97,6 +97,11 @@ test("decisions.md's answered questions come back in order, with their links and
   assert.equal(decisions[0]!.text, "The question offered two options. **Answer:** paint what survives.");
   assert.deepEqual(decisions[0]!.place?.sessions, [{ agent: "atomic", session: "01a26286" }]);
   assert.equal(decisions[1]!.place, undefined);
+  const flood = `- **Long.** **Answer:** x ${"](pdd-chat:".repeat(20000)}${"\t".repeat(20000)}${"**a".repeat(20000)}`;
+  const started = performance.now();
+  assert.equal(decisionsIn(flood).length, 1);
+  assert.ok(previewOf({ kind: "decision", key: "f", decision: decisionsIn(flood)[0]! }).card[0]!.length > 0);
+  assert.ok(performance.now() - started < 2000, "a decisions.md built to slow a pattern down reads in one pass");
   assert.deepEqual(previewOf({ kind: "decision", key: "d", decision: decisions[0]! }).card, ["The question offered two options. Answer: paint what survives."], "the card shows the answer's words without Markdown's bold marks");
 });
 

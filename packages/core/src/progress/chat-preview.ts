@@ -42,8 +42,8 @@ export type PreviewChat =
 /** What a preview shows: its title, the card (the question and answer, or the steps), and the chat around the place. */
 export interface Preview { title: string; card: string[]; place?: ChatPlace; chat: PreviewChat }
 
-/** Markdown's bold and italic marks taken out, as the card shows a decision's words plainly. */
-const withoutEmphasis = (text: string) => text.replace(/(\*\*|__)(.+?)\1/g, "$2");
+/** Markdown's bold marks taken out, as the card shows a decision's words plainly. */
+const withoutEmphasis = (text: string) => text.replaceAll("**", "").replaceAll("__", "");
 
 /** The preview of `open` before its chat is read: the card, and the chat loading when it has a place. */
 export function previewOf(open: Openable): Preview {
