@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/hero-dark.png" />
     <source media="(prefers-color-scheme: light)" srcset=".github/assets/hero-light.png" />
-    <img src=".github/assets/hero-light.png" alt="PDD Kit: Make your agent prove it." width="100%" />
+    <img src=".github/assets/hero-light.png" alt="PDD Kit: Your agent wrote the code. Ask for proof." width="100%" />
   </picture>
 </p>
 
@@ -35,7 +35,7 @@ Start by asking PDD Kit to "Verify my codebase." PDD Kit reads your code, tests 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-plan-dark.webp" />
-    <img src=".github/assets/feature-plan-light.webp" alt="In src/cache.rs, insert must keep len() ≤ capacity. You choose first inserted over least recently used. Reading A in ABC, then inserting D, should leave BCD. After two reviewers approve, you reply “Prove the plan.”" width="600" />
+    <img src=".github/assets/feature-plan-light.webp" alt="You ask PDD Kit to verify your codebase. In src/cache.rs, insert must respect the capacity limit. You choose to evict the oldest entry, not the least recently used. Reading A in ABC, then inserting D, should leave BCD. Two reviewers have approved the plan. PDD Kit asks for your approval." width="600" />
   </picture>
 </p>
 
@@ -86,7 +86,7 @@ PDD Kit never overstates what is proven. For any code it ships, it returns one o
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-report-dark.webp" />
-    <img src=".github/assets/feature-report-light.webp" alt="Example report for src/cache.rs: insert preserves the capacity bound and evict removes the first key inserted. In a test, concurrent inserts of D and E evicted A and B from ABC. The hash function and allocator are trusted because the model excludes them. Runtime is outside the spec." width="600" />
+    <img src=".github/assets/feature-report-light.webp" alt="Example report for src/cache.rs: insert preserves the capacity bound and evict removes the oldest entry. Eviction order under concurrent inserts is tested. The standard library hash function and allocator are trusted because the model excludes them. Runtime and unspecified behavior are outside the proof." width="600" />
   </picture>
 </p>
 
