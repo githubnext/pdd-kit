@@ -35,7 +35,7 @@ Start by asking PDD Kit to "Verify my codebase." PDD Kit reads your code, tests 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-plan-dark.webp" />
-    <img src=".github/assets/feature-plan-light.webp" alt="PDD Kit asks which entry to evict when the cache is full. The oldest entry is selected over the least recently used one." width="600" />
+    <img src=".github/assets/feature-plan-light.webp" alt="In src/cache.rs, insert must keep len() ≤ capacity. You choose first inserted over least recently used. Reading A in ABC, then inserting D, should leave BCD. After two reviewers approve, you reply “Prove the plan.”" width="600" />
   </picture>
 </p>
 
@@ -46,7 +46,7 @@ PDD Kit proves the bodies of your code in the following [supported languages](#s
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-prove-dark.webp" />
-    <img src=".github/assets/feature-prove-light.webp" alt="Tests cover 4 of 24 inputs and pass. The proof checks all 24 and finds a failure among the untested inputs." width="600" />
+    <img src=".github/assets/feature-prove-light.webp" alt="For a cache of size 3, the grids pair four starting states (empty, A, AB, ABC) with six keys (A to F). All six tests pass. The proof check finds three failures: adding D, E or F to ABC gives four entries. Evicting A before inserting D leaves BCD." width="600" />
   </picture>
 </p>
 
@@ -57,7 +57,7 @@ A proof is a certificate that the code does what its spec says. It can't show th
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-fail-dark.webp" />
-    <img src=".github/assets/feature-fail-light.webp" alt="A enters the cache at 10:02. The clock rolls back, and B enters at 10:01. Evicting by timestamp removes B even though A arrived first." width="600" />
+    <img src=".github/assets/feature-fail-light.webp" alt="The initial proof checks size but allows any eviction. You approve a stronger spec: evict the first key inserted. A second adversary inserts A at 10:02, then B at 10:01 after the clock rolls back. The cache evicts B. The agent switches to an insertion counter and proves the fix. Neither adversary finds another failure." width="600" />
   </picture>
 </p>
 
@@ -66,10 +66,12 @@ A proof is a certificate that the code does what its spec says. It can't show th
 PDD Kit wires formal methods into your existing build and GitHub Actions CI, so a change that breaks a proof fails CI before your change merges.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-ci-dark.webp" />
-    <img src=".github/assets/feature-ci-light.webp" alt="A branch passes three parallel CI checks before merging." width="600" />
-  </picture>
+  <a href="https://github.com/githubnext/pdd-kit/actions/runs/48673272036">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-ci-dark.webp" />
+      <img src=".github/assets/feature-ci-light.webp" alt="View the passing GitHub Actions run for githubnext/pdd-kit at c3a2835: Verus checked the native kernel, 24 LemmaScript shards checked Lean proofs and trust, TLC checked TLA+ models, and 8 Ubuntu shards ran tests." width="600" />
+    </picture>
+  </a>
 </p>
 
 PDD Kit never overstates what is proven. For any code it ships, it returns one of four labels to understand the guarantees in your code:
@@ -84,7 +86,7 @@ PDD Kit never overstates what is proven. For any code it ships, it returns one o
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-report-dark.webp" />
-    <img src=".github/assets/feature-report-light.webp" alt="Cache report: the size limit is proven, concurrent inserts are tested, the unmodeled allocator is trusted, and runtime speed is not applicable." width="600" />
+    <img src=".github/assets/feature-report-light.webp" alt="Example report for src/cache.rs: insert preserves the capacity bound and evict removes the first key inserted. In a test, concurrent inserts of D and E evicted A and B from ABC. The hash function and allocator are trusted because the model excludes them. Runtime is outside the spec." width="600" />
   </picture>
 </p>
 
