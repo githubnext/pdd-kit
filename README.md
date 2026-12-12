@@ -35,7 +35,7 @@ Start by asking PDD Kit to "Verify my codebase." PDD Kit reads your code, tests 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-plan-dark.webp" />
-    <img src=".github/assets/feature-plan-light.webp" alt="A conversation. lavaman131 asks: Verify my codebase. pdd-plan replies: Found in src/cache.rs, insert should never grow the cache past its capacity. The code and tests don't say which entry goes when the cache is full, and offers two choices, The oldest, which is selected, and The least recently used. Below: plan, spec and tests, 2 reviewers passed, and an Approve button. Caption: You approve the spec first. PDD Kit reads your code, tests and history, and asks you when it needs more context." width="600" />
+    <img src=".github/assets/feature-plan-light.webp" alt="PDD Kit asks which entry to evict when the cache is full. The oldest entry is selected over the least recently used one." width="600" />
   </picture>
 </p>
 
@@ -46,7 +46,7 @@ PDD Kit proves the bodies of your code in the following [supported languages](#s
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-prove-dark.webp" />
-    <img src=".github/assets/feature-prove-light.webp" alt="Two grids of 72 squares, one square per input. Tests, 6 of 72 inputs: six squares are green, the rest were never checked, and the bug at len = capacity slips past. Proof, all 72: 71 squares are green and the same bug is caught in red. Caption: Tests check some inputs. A proof checks the property for every input the spec covers, so the case nobody thought of is caught too." width="600" />
+    <img src=".github/assets/feature-prove-light.webp" alt="Tests cover 4 of 24 inputs and pass. The proof checks all 24 and finds a failure among the untested inputs." width="600" />
   </picture>
 </p>
 
@@ -57,7 +57,7 @@ A proof is a certificate that the code does what its spec says. It can't show th
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-fail-dark.webp" />
-    <img src=".github/assets/feature-fail-light.webp" alt="A timeline of six steps. Proof passed, round 1: the proof checker ran and passed. Adversary A, from another model family: Vacuous spec: every output meets evict's ensures, so the proof promises nothing, marked spec broken. lavaman131, you: Approved the stronger spec your agent brought back: evict removes the oldest entry, marked approved. Adversary B, round 2: Counterexample: the proof trusts the clock never goes back. When it does, evict removes the newest entry, marked trust broken. Your agent: Fixed the code: entries are ordered by an insertion counter, not the clock, marked prove again. Round 3, both adversaries: Neither could break it, so the proof stands, marked stands. Caption: Security testing looks for what a proof can't show. Your agent fixes the code or the proof. A spec fix comes back to you to approve." width="600" />
+    <img src=".github/assets/feature-fail-light.webp" alt="A enters the cache at 10:02. The clock rolls back, and B enters at 10:01. Evicting by timestamp removes B even though A arrived first." width="600" />
   </picture>
 </p>
 
@@ -68,7 +68,7 @@ PDD Kit wires formal methods into your existing build and GitHub Actions CI, so 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-ci-dark.webp" />
-    <img src=".github/assets/feature-ci-light.webp" alt="A passing GitHub Actions workflow run for githubnext/pdd-kit test.yml on main at commit c3a2835. Four passing checks are listed with green checkmarks: proofs (Verus) for packages/natives/kernel with trust account: justified in 12m 40s, proofs (LemmaScript) across 24 runners with trust account: justified in 13m 56s, proofs (TLA+) for models/tla with no error has been found in 9m 10s, and test (ubuntu-latest) across 8 runners in 5m 53s. Footer reads GitHub Actions, Verus, LemmaScript and TLA+, All checks passed. Caption: Proofs run in Continuous Integration (CI). A change that breaks a proof or drops a TRUSTED reason fails CI before it merges." width="600" />
+    <img src=".github/assets/feature-ci-light.webp" alt="A branch passes three parallel CI checks before merging." width="600" />
   </picture>
 </p>
 
@@ -84,7 +84,7 @@ PDD Kit never overstates what is proven. For any code it ships, it returns one o
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/assets/feature-report-dark.webp" />
-    <img src=".github/assets/feature-report-light.webp" alt="An example report for src/cache.rs in three groups. Proven for every input: cache::insert keeps len() ≤ capacity, and cache::evict removes the oldest entry. Tested, or trusted with a reason: eviction order under concurrent inserts is tested; the hash function and the allocator are trusted, std, not modeled. Not applicable: how fast it runs, and anything nobody specified. Caption: Proven means the proof checker ran and passed. Every other claim is marked tested, trusted with its reason, or not applicable." width="600" />
+    <img src=".github/assets/feature-report-light.webp" alt="Cache report: the size limit is proven, concurrent inserts are tested, the unmodeled allocator is trusted, and runtime speed is not applicable." width="600" />
   </picture>
 </p>
 
