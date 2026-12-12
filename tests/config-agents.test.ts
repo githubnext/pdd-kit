@@ -127,10 +127,16 @@ test("Gemini CLI: the extension's one hook shows verification progress after eac
             {
               name: "pdd-kit-progress",
               type: "command",
-              // Gemini CLI runs this one string with bash -c on macOS and Linux and with PowerShell on Windows, and puts
-              // the extension's path in unquoted. A quoted path runs in both shells only through `.`: bash reads the
-              // .cmd file's first line as its own, and cmd.exe skips that line as a label.
-              command: '. "${extensionPath}${/}scripts${/}progress-hook.cmd" gemini',
+              // Gemini CLI runs this one string with bash -c on macOS and Linux and with PowerShell on Windows. It fills
+              // in ${extensionPath} without escaping it, so the path reaches the shell only as data, through env, and
+              // the command names no path. "${env:0}" reads the variable env in bash and the variable 0 in PowerShell.
+              // `.` runs the .cmd file in both: bash reads the file's first line as its own, and cmd.exe skips that
+              // line as a label.
+              command: '. "${env:0}" gemini',
+              env: {
+                env: "${extensionPath}${/}scripts${/}progress-hook.cmd",
+                "0": "${extensionPath}${/}scripts${/}progress-hook.cmd",
+              },
               timeout: 10000,
               description: "Shows PDD Kit's verification progress when its step changes",
             },
@@ -156,23 +162,46 @@ function writeHookPrinter(dir: string): void {
   );
 }
 
-/** The hook's command as Gemini CLI runs it for an extension in a folder whose name has a space. */
-function geminiHookCommand(): { command: string; extension: string } {
-  const extension = join(scratch("extension with spaces"), "pdd kit");
-  cpSync(join(repoRoot, "apps/gemini/.plugin-root/scripts"), join(extension, "scripts"), { recursive: true });
-  const [hook] = readJson("apps/gemini/.plugin-root/hooks/hooks.json").hooks.AfterTool[0].hooks;
-  return { command: hook.command.replaceAll("${extensionPath}", extension).replaceAll("${/}", sep), extension };
+/**
+ * What Gemini CLI 0.73.0's extension loader does to each string in hooks.json (hydrateString in
+ * packages/cli/src/config/extensions/variables.ts): it puts each value it knows in place of `${name}`, unescaped.
+ */
+function hydrate(value: unknown, context: Record<string, string>): unknown {
+  if (typeof value === "string") return value.replace(/\$\{(.*?)\}/g, (match, key: string) => context[key] ?? match);
+  if (Array.isArray(value)) return value.map(item => hydrate(item, context));
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, hydrate(item, context)]));
+  return value;
 }
 
-function runInBash(command: string, path: string[], project: string) {
-  return spawnSync("/bin/bash", ["--norc", "--noprofile", "-c", command], {
+/** A folder name that runs a command wherever a shell reads it as code: a quote, $(...), backticks and spaces. Windows forbids `"` and `/` in names. */
+const hostileName = posix ? `pdd kit " $(touch PWNED) \`touch PWNED\` 'q'` : "pdd kit $(New-Item PWNED) `New-Item PWNED` 'q'";
+
+/**
+ * The hook as Gemini CLI loads it for an extension in a folder with a hostile name: the command, which Gemini leaves as
+ * it is, and the variables it adds to the shell's environment.
+ */
+function geminiHook(): { command: string; env: Record<string, string> } {
+  const extension = join(scratch("extension"), hostileName);
+  cpSync(join(repoRoot, "apps/gemini/.plugin-root/scripts"), join(extension, "scripts"), { recursive: true });
+  const [hook] = readJson("apps/gemini/.plugin-root/hooks/hooks.json").hooks.AfterTool[0].hooks;
+  const loaded = hydrate(hook, { extensionPath: extension, workspacePath: scratch("workspace"), "/": sep, pathSeparator: sep }) as Json;
+  assert.equal(loaded.command, hook.command, "Gemini CLI puts nothing into the command");
+  assert.equal(loaded.env["0"], join(extension, "scripts", "progress-hook.cmd"));
+  return { command: hook.command, env: loaded.env };
+}
+
+/** Runs the hook as Gemini CLI's hook runner does: the shell, the project as its folder, the event on stdin, and the hook's env last. */
+function runHook(shell: string[], hook: { command: string; env: Record<string, string> }, env: Record<string, string>, project: string) {
+  return spawnSync(shell[0]!, [...shell.slice(1), hook.command], {
     cwd: project,
     input: hookInput,
     encoding: "utf8",
-    env: { HOME: scratch("home"), PATH: path.join(delimiter), GEMINI_PROJECT_DIR: project, CLAUDE_PROJECT_DIR: project },
-    timeout: 30_000,
+    env: { ...env, GEMINI_PROJECT_DIR: project, CLAUDE_PROJECT_DIR: project, ...hook.env },
+    timeout: 60_000,
   });
 }
+
+const bash = ["/bin/bash", "--norc", "--noprofile", "-c"];
 
 function plantNode(dir: string, record: string): void {
   mkdirSync(dir, { recursive: true });
@@ -180,43 +209,40 @@ function plantNode(dir: string, record: string): void {
   chmodSync(join(dir, "node"), 0o755);
 }
 
-test("Gemini CLI's hook command, run with bash -c as Gemini runs it, prints only pdd-kit's JSON and exits 0, with a Node from an absolute PATH folder", { skip: posix ? false : "Gemini CLI runs hooks with bash on macOS and Linux" }, () => {
-  const { command } = geminiHookCommand();
+test("Gemini CLI's hook, run with bash -c as Gemini runs it, prints only pdd-kit's JSON and exits 0, with a Node from an absolute PATH folder, and runs nothing that the extension's folder name holds", { skip: posix ? false : "Gemini CLI runs hooks with bash on macOS and Linux" }, () => {
+  const hook = geminiHook();
   const home = scratch("install");
   writeHookPrinter(join(home, "bin"));
   const project = scratch("project with spaces");
   const record = join(home, "planted.txt");
   plantNode(project, record);
   plantNode(join(project, "bin"), record);
-  const result = runInBash(command, [".", "", "bin", join(home, "bin"), dirname(process.execPath)], project);
+  const result = runHook(bash, hook, { HOME: scratch("home"), PATH: [".", "", "bin", join(home, "bin"), dirname(process.execPath)].join(delimiter) }, project);
   const expected = JSON.stringify({ systemMessage: ["tool progress hook gemini", project, hookInput].join("|") });
   assert.deepEqual([result.status, result.stdout, result.stderr], [0, expected, ""]);
   assert.equal(existsSync(record), false, "a node from the project ran");
+  assert.equal(existsSync(join(project, "PWNED")), false, "the folder name ran as a command");
 });
 
-test("Gemini CLI's hook command prints nothing and exits 0 without Node or pdd-kit in an absolute PATH folder, so the hook never turns into a message or a denied tool call", { skip: posix ? false : "Gemini CLI runs hooks with bash on macOS and Linux" }, () => {
-  const { command } = geminiHookCommand();
+test("Gemini CLI's hook prints nothing and exits 0 without Node or pdd-kit in an absolute PATH folder, so the hook never turns into a message or a denied tool call", { skip: posix ? false : "Gemini CLI runs hooks with bash on macOS and Linux" }, () => {
+  const hook = geminiHook();
   const project = scratch("project");
   for (const path of [[".", "bin"], [dirname(process.execPath)]]) {
-    const result = runInBash(command, path, project);
+    const result = runHook(bash, hook, { HOME: scratch("home"), PATH: path.join(delimiter) }, project);
     assert.deepEqual([result.status, result.stdout, result.stderr], [0, "", ""], path.join(delimiter));
   }
 });
 
-test("Gemini CLI's hook command, run with PowerShell as Gemini runs it on Windows, prints only pdd-kit's JSON and exits 0", { skip: posix ? "Gemini CLI runs hooks with PowerShell on Windows" : false }, () => {
-  const { command } = geminiHookCommand();
+test("Gemini CLI's hook, run with PowerShell as Gemini runs it on Windows, prints only pdd-kit's JSON and exits 0, and runs nothing that the extension's folder name holds", { skip: posix ? "Gemini CLI runs hooks with PowerShell on Windows" : false }, () => {
+  const hook = geminiHook();
+  hook.command = `${hook.command}; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`;
   const home = scratch("install");
   writeHookPrinter(join(home, "bin"));
   const project = scratch("project with spaces");
-  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH")) as Record<string, string>;
   const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", `${command}; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }`], {
-    cwd: project,
-    input: hookInput,
-    encoding: "utf8",
-    env: { ...env, PATH: [join(home, "bin"), dirname(process.execPath), process.env.PATH ?? ""].join(delimiter), GEMINI_PROJECT_DIR: project, CLAUDE_PROJECT_DIR: project },
-    timeout: 60_000,
-  });
+  const result = runHook([powershell, "-NoProfile", "-NonInteractive", "-Command"], hook, { ...env, PATH: [join(home, "bin"), dirname(process.execPath), process.env.PATH ?? ""].join(delimiter) }, project);
   const expected = JSON.stringify({ systemMessage: ["tool progress hook gemini", project, hookInput].join("|") });
   assert.deepEqual([result.status, result.stdout.trim(), result.stderr], [0, expected, ""]);
+  assert.equal(existsSync(join(project, "PWNED")), false, "the folder name ran as a command");
 });
