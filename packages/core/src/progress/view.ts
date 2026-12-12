@@ -3,7 +3,6 @@ import { unwatchFile, watchFile } from "node:fs";
 import type { ProofBackend } from "../backends/types.ts";
 import { progressFile, progressRoot, readProgress, RecordUnreadable } from "./progress-record.ts";
 import { chatLink, type Agent } from "./chat-place.ts";
-import { findChatPlace, readerContext, withHostReaders } from "./chat-find.ts";
 import { previewFound, previewSpans, previewOf, type Preview } from "./chat-preview.ts";
 import type { ChatReader } from "./chat-readers/reader.ts";
 import { planDecisions, type Decision } from "./decisions.ts";
@@ -23,7 +22,7 @@ async function registryTitles(): Promise<BackendTitles> {
 }
 
 /** What an agent integration draws: the status line, the checklist, and what is happening now and next. */
-export interface ProgressView { root: string; line: string; checklist: string[]; groups: ProgressGroup[]; title?: string; percent?: number; now?: string; nowTone?: Tone; next?: string; decisions?: Decision[] }
+export interface ProgressView { root: string; line: string; checklist: string[]; groups: ProgressGroup[]; title?: string; percent?: number; now?: string; nowTone?: Tone; next?: string; plan?: string }
 
 /**
  * The progress of the project `cwd` is in, as an integration draws it, or undefined when the project records none: an
@@ -43,13 +42,11 @@ export async function progressViewAt(root: string, width?: number, style: Render
     const plan = focusPlan(record);
     const title = progressTitle(record);
     const { now, next, tone } = progressNowNext(record, titles);
-    const decisions = plan === undefined || record.active?.kind === "quick" ? [] : await planDecisions(root, plan.slug);
     return {
       root, line: progressLine(record, titles, width, style), ...tone === undefined ? {} : { nowTone: tone }, checklist: progressChecklist(record, titles), groups: progressGroups(record, titles),
       now, ...next === undefined ? {} : { next },
       ...title === undefined ? {} : { title },
-      ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step) },
-      ...decisions.length === 0 ? {} : { decisions },
+      ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step), plan: plan.slug },
     };
   } catch (error) {
     if (!(error instanceof RecordUnreadable)) throw error;
@@ -260,12 +257,13 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   const aborter = new AbortController();
   const found = new Map<string, Preview>();
   const root = progressRoot(cwd).catch(() => cwd);
-  const readers = withHostReaders(host.readers ?? {});
   const openables = () => panelChecklist(content).flatMap(row => row.open === undefined ? [] : [row.open]);
   const load = async () => {
-    const view = await progressViewAt(await root).catch(() => undefined);
+    const at = await root;
+    const view = await progressViewAt(at).catch(() => undefined);
+    const decisions = view?.plan === undefined ? [] : await planDecisions(at, view.plan).catch(() => []);
     if (closed) return;
-    content = { groups: view?.groups ?? [], ...view?.title === undefined ? {} : { heading: view.title }, ...view?.now === undefined ? {} : { now: view.now }, ...view?.nowTone === undefined ? {} : { nowTone: view.nowTone }, ...view?.next === undefined ? {} : { next: view.next }, ...view?.decisions === undefined ? {} : { decisions: view.decisions } };
+    content = { groups: view?.groups ?? [], ...view?.title === undefined ? {} : { heading: view.title }, ...view?.now === undefined ? {} : { now: view.now }, ...view?.nowTone === undefined ? {} : { nowTone: view.nowTone }, ...view?.next === undefined ? {} : { next: view.next }, ...decisions.length === 0 ? {} : { decisions } };
     const keys = openables().map(entry => entry.key);
     if (selected === undefined || !keys.includes(selected)) selected = keys.findLast((key, index) => openables()[index]!.kind === "step") ?? keys[0];
     host.requestRender();
@@ -275,6 +273,8 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     open = { preview: cached ?? previewOf(target), scroll: 0, key: target.key };
     host.requestRender();
     if (cached !== undefined || open.preview.chat.state !== "loading") return;
+    const { findChatPlace, readerContext, withHostReaders } = await import("./chat-find.ts");
+    const readers = withHostReaders(host.readers ?? {});
     const result = await findChatPlace(open.preview.place, readerContext(await root, aborter.signal), readers).catch(() => undefined);
     if (closed || result === undefined) return;
     const preview = previewFound(previewOf(target), result, readers);

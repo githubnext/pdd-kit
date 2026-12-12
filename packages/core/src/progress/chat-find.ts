@@ -1,6 +1,6 @@
 import { homedir } from "node:os";
 
-import { agentNames, type Agent, type ChatPlace, type SessionClaim } from "./chat-place.ts";
+import type { Agent, ChatPlace, SessionClaim } from "./chat-place.ts";
 import { claudeReader } from "./chat-readers/claude.ts";
 import { codexReader } from "./chat-readers/codex.ts";
 import { copilotReader } from "./chat-readers/copilot.ts";
@@ -8,7 +8,7 @@ import { droidReader } from "./chat-readers/droid.ts";
 import { geminiReader } from "./chat-readers/gemini.ts";
 import { kiroReader } from "./chat-readers/kiro.ts";
 import { opencodeReader } from "./chat-readers/opencode.ts";
-import { defaultBudget, type ChatFound, type ChatReader, type ChatUnreachable, type ReaderContext } from "./chat-readers/reader.ts";
+import { defaultBudget, type ChatFound, type ChatReader, type ChatReaders, type ChatUnreachable, type ReaderContext } from "./chat-readers/reader.ts";
 import { atomicReader, piReader } from "./chat-readers/session-format.ts";
 
 /** Amp keeps its chats online, so no reader on this machine can show them: the preview names the command that can. */
@@ -21,7 +21,7 @@ export const ampReader: ChatReader = {
   },
 };
 
-export type ChatReaders = Readonly<Record<Agent, ChatReader>>;
+export type { ChatReaders } from "./chat-readers/reader.ts";
 
 /** pdd-kit's own reader for every agent, each through the agent's public way to read its chats. */
 export const coreReaders: ChatReaders = {
@@ -57,16 +57,4 @@ export async function findChatPlace(place: ChatPlace | undefined, context: Reade
     first ??= found.unreachable;
   }
   return { unreachable: first! };
-}
-
-/** Why a chat can't be shown, in a sentence for the person. */
-export function unreachableWords(why: ChatUnreachable): string {
-  switch (why.kind) {
-    case "no-place": return "This step was recorded before pdd-kit kept links to the chat.";
-    case "no-agent": return "pdd-kit couldn't tell which agent's chat this was.";
-    case "online": return `${agentNames[why.agent]} keeps its chats online, so pdd-kit can't read this one.`;
-    case "history-not-found": return `${agentNames[why.agent]}'s chat isn't on this machine. It may have been deleted or moved.`;
-    case "marker-not-found": return `${agentNames[why.agent]}'s chat doesn't hold this mark. It may have been rewound, or not written yet.`;
-    case "read-refused": return `pdd-kit didn't read ${agentNames[why.agent]}'s chat: ${why.reason}.`;
-  }
 }

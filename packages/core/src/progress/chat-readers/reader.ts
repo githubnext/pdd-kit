@@ -50,6 +50,9 @@ export interface ChatReader {
   find(claim: SessionClaim, place: ChatPlace, context: ReaderContext): Promise<ChatFound>;
 }
 
+/** A reader for each agent. */
+export type ChatReaders = Readonly<Record<Agent, ChatReader>>;
+
 /** How many messages the preview shows before and after the marked one. */
 export const messagesBefore = 6;
 export const messagesAfter = 4;

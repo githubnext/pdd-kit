@@ -1,4 +1,4 @@
-import { findChatPlace, panelChecklist, previewFound, previewSpans, previewOf, progressRoot, progressViewAt, readerContext, coreReaders, watchProgress, type Openable, type Preview, type ProgressView } from "@githubnext/pdd-kit-core";
+import { coreReaders, findChatPlace, panelChecklist, planDecisions, previewFound, previewOf, previewSpans, progressRoot, progressViewAt, readerContext, watchProgress, type Decision, type Openable, type Preview, type ProgressView } from "@githubnext/pdd-kit-core";
 
 /** The terminal OpenCode draws in, as its renderer reports it: how many columns it has, and when that changes. */
 interface Terminal {
@@ -37,9 +37,9 @@ const dialogColumns = 56;
 interface StatusOption { open: Openable; title: string; description: string; category: string }
 
 /** The status dialog's rows: each step that was recorded and each answered question, under its stage. */
-function statusOptions(view: ProgressView | undefined): StatusOption[] {
+function statusOptions(view: ProgressView | undefined, decisions: readonly Decision[]): StatusOption[] {
   if (view === undefined) return [];
-  const rows = panelChecklist({ groups: view.groups, ...view.decisions === undefined ? {} : { decisions: view.decisions } });
+  const rows = panelChecklist({ groups: view.groups, decisions });
   let category = "";
   return rows.flatMap(row => {
     if (row.kind === "stage") category = row.left.map(span => span.text).join("").replace(/^\S+ /, "");
@@ -66,7 +66,8 @@ export function registerStatusDialog(api: OpenCode1TuiApi): (() => void) | undef
   const open = async (): Promise<void> => {
     const at = await root;
     const view = await progressViewAt(at).catch(() => undefined);
-    const options = statusOptions(view);
+    const decisions = view?.plan === undefined ? [] : await planDecisions(at, view.plan).catch(() => []);
+    const options = statusOptions(view, decisions);
     if (options.length === 0) {
       ui.dialog.replace(() => ui.DialogAlert({ title: "PDD Kit", message: view === undefined ? "No verification in progress in this project." : view.line, onConfirm: () => ui.dialog.clear() }));
       return;

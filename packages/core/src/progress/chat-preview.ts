@@ -1,9 +1,20 @@
 import { agentNames, placeTime, type ChatPlace } from "./chat-place.ts";
-import { unreachableWords, type ChatReaders } from "./chat-find.ts";
-import type { ChatFound, ChatMessage } from "./chat-readers/reader.ts";
+import type { ChatFound, ChatMessage, ChatReaders, ChatUnreachable } from "./chat-readers/reader.ts";
 import type { Step } from "./progress-rules.ts";
 import { stepPlace, type Openable, type RenderStyle, type Span, type StepEntry, type Tone } from "./render.ts";
 import { printedText } from "../workflows/lib/printed-path.ts";
+
+/** Why a chat can't be shown, in a sentence for the person. */
+export function unreachableWords(why: ChatUnreachable): string {
+  switch (why.kind) {
+    case "no-place": return "This step was recorded before pdd-kit kept links to the chat.";
+    case "no-agent": return "pdd-kit couldn't tell which agent's chat this was.";
+    case "online": return `${agentNames[why.agent]} keeps its chats online, so pdd-kit can't read this one.`;
+    case "history-not-found": return `${agentNames[why.agent]}'s chat isn't on this machine. It may have been deleted or moved.`;
+    case "marker-not-found": return `${agentNames[why.agent]}'s chat doesn't hold this mark. It may have been rewound, or not written yet.`;
+    case "read-refused": return `pdd-kit didn't read ${agentNames[why.agent]}'s chat: ${why.reason}.`;
+  }
+}
 
 /** Each recorded step in a few plain words, as a step's preview lists them. */
 const stepNames: Record<Step, string> = {
