@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 
-import type { ChatPlace } from "../src/progress/chat-place.ts";
+import { chatLink, type ChatPlace } from "../src/progress/chat-place.ts";
 import { opencodeDatabase, opencodePartMessages, opencodeReader } from "../src/progress/chat-readers/opencode.ts";
 import { defaultBudget, type ReaderContext } from "../src/progress/chat-readers/reader.ts";
 
@@ -43,7 +43,7 @@ const chat: { id: string; data: Record<string, unknown>; parts: Record<string, u
   ] },
   { id: "msg_a3", data: assistant("msg_a1"), parts: [
     { type: "step-start" },
-    { type: "tool", tool: "bash", callID: "call_b1", state: { status: "completed", input: { command: "pdd-kit tool progress ref", description: "Mark this place" }, output: "[chat, 12 Dec 01:34 UTC](pdd-chat:pk3c91e07a?at=x)\n", metadata: { output: "[chat, 12 Dec 01:34 UTC](pdd-chat:pk3c91e07a?at=x)\n", exit: 0, truncated: false }, title: "pdd-kit tool progress ref", time: { start: t0 + 10_000, end: t0 + 11_000 } } },
+    { type: "tool", tool: "bash", callID: "call_b1", state: { status: "completed", input: { command: "pdd-kit tool progress ref", description: "Mark this place" }, output: `${chatLink(place())}\n`, metadata: { output: `${chatLink(place())}\n`, exit: 0, truncated: false }, title: "pdd-kit tool progress ref", time: { start: t0 + 10_000, end: t0 + 11_000 } } },
     finish,
   ] },
   { id: "msg_a4", data: assistant("msg_a1"), parts: [
@@ -93,7 +93,7 @@ test("the OpenCode reader finds the marker in its session's parts, with the ques
     { who: "agent", text: "Asked: Round half up? (Yes / No)", at: "2026-12-12T01:30:03.000Z" },
     { who: "you", text: "Answered: Yes", at: "2026-12-12T01:30:09.000Z" },
     { who: "tool", text: "bash: pdd-kit tool progress ref", at: "2026-12-12T01:30:10.000Z" },
-    { who: "tool", text: "[chat, 12 Dec 01:34 UTC](pdd-chat:pk3c91e07a?at=x)", at: "2026-12-12T01:30:11.000Z", call: "call_b1" },
+    { who: "tool", text: "[chat, 12 Dec 01:34 UTC](pdd-chat:pk3c91e07a?at=2026-12-12T01%3A34%3A07.000Z&opencode=ses_1)", at: "2026-12-12T01:30:11.000Z", call: "call_b1" },
     { who: "agent", text: "Recorded.", at: "2026-12-12T01:30:13.000Z" },
   ]);
   assert.equal(found.excerpt.marked, 5);
@@ -117,6 +117,18 @@ test("OpenCode uses the completed output, not the command text, an error, or a r
   assert.equal(named.excerpt.messages[5]!.call, "c2");
 });
 
+test("OpenCode finds the named output beyond twenty other calls and their surrounding messages", async t => {
+  const state = { status: "completed", output: "Chat mark: pk3c91e07a" };
+  const result = (callID: string) => ({ id: `msg_${callID}`, data: assistant("msg_a1"), parts: [{ type: "tool", tool: "bash", callID, state }] });
+  const other = Array.from({ length: 20 }, (_, i) => result(`other${i}`));
+  const gap = Array.from({ length: 20 }, (_, i) => ({ id: `msg_gap${i}`, data: { role: "user" }, parts: [{ type: "text", text: "Continue" }] }));
+  const { home } = await openCodeHome(t, [...other, ...gap, result("last")]);
+  const found = await opencodeReader.find({ ...claim, call: "last" }, place(), context(home));
+  assert.ok("excerpt" in found);
+  assert.equal(found.excerpt.messages[found.excerpt.marked]!.call, "last");
+  assert.deepEqual(await opencodeReader.find({ ...claim, call: "absent" }, place(), context(home)), { unreachable: { kind: "marker-not-found", ...claim } });
+});
+
 test("the OpenCode reader reads the database while OpenCode holds it open, and after it closes", async t => {
   const { home, db } = await openCodeHome(t);
   assert.ok("excerpt" in await opencodeReader.find(claim, place(), context(home)));
@@ -127,11 +139,15 @@ test("the OpenCode reader reads the database while OpenCode holds it open, and a
 test("the OpenCode reader names a missing marker, a missing session and a missing database apart", async t => {
   const { home } = await openCodeHome(t);
   assert.deepEqual(await opencodeReader.find(claim, place("pk99999999"), context(home)), { unreachable: { kind: "marker-not-found", agent: "opencode", session: "ses_1" } });
-  assert.deepEqual(await opencodeReader.find({ agent: "opencode", session: "ses_gone" }, place(), context(home)), { unreachable: { kind: "history-not-found", agent: "opencode", session: "ses_gone" } });
+  const missing = context(home);
+  assert.deepEqual(await opencodeReader.find({ agent: "opencode", session: "ses_gone" }, place(), missing), { unreachable: { kind: "history-not-found", agent: "opencode", session: "ses_gone" } });
+  assert.deepEqual(missing.budget, defaultBudget);
   assert.deepEqual(await opencodeReader.find({ agent: "opencode" }, place(), context(home)), { unreachable: { kind: "history-not-found", agent: "opencode" } });
   const empty = temporary("pdd-kit-opencode-empty-");
   t.after(() => rm(empty, { recursive: true, force: true }));
-  assert.deepEqual(await opencodeReader.find(claim, place(), context(empty)), { unreachable: { kind: "history-not-found", agent: "opencode", session: "ses_1" } });
+  const absent = context(empty);
+  assert.deepEqual(await opencodeReader.find(claim, place(), absent), { unreachable: { kind: "history-not-found", agent: "opencode", session: "ses_1" } });
+  assert.deepEqual(absent.budget, defaultBudget);
 });
 
 test("the OpenCode reader finds the database under XDG_DATA_HOME, or the file OPENCODE_DB names", async t => {
@@ -144,13 +160,25 @@ test("the OpenCode reader finds the database under XDG_DATA_HOME, or the file OP
   assert.ok("excerpt" in await opencodeReader.find(claim, place(), context(home, { XDG_DATA_HOME: join(home, "data") })));
 });
 
-test("the OpenCode reader refuses a session larger than its budget, and a marker only in a part it doesn't know", async t => {
-  const { home } = await openCodeHome(t);
-  const small = await opencodeReader.find(claim, place(), { home, env: {}, budget: { files: 8, bytes: 100 } });
-  assert.equal("unreachable" in small && small.unreachable.kind, "read-refused");
-  const spent = await opencodeReader.find(claim, place(), { home, env: {}, budget: { files: 0, bytes: defaultBudget.bytes } });
-  assert.equal("unreachable" in spent && spent.unreachable.kind, "read-refused");
+test("OpenCode charges one file and the session's message and part bytes only when they fit", async t => {
+  const data = { role: "assistant" };
+  const part = { type: "tool", tool: "bash", state: { status: "completed", output: "✓\nChat mark: pk3c91e07a" } };
+  const { home } = await openCodeHome(t, [{ id: "msg_1", data, parts: [part] }]);
+  const bytes = Buffer.byteLength(JSON.stringify(data) + JSON.stringify(part));
+  const budget = { files: 1, bytes: bytes - 1 };
+  const small = await opencodeReader.find(claim, place(), { home, env: {}, budget });
+  assert.ok("unreachable" in small && small.unreachable.kind === "read-refused");
+  assert.match(small.unreachable.reason, /larger than the search may read/);
+  assert.deepEqual(budget, { files: 1, bytes: bytes - 1 });
+  budget.bytes = bytes;
+  assert.ok("excerpt" in await opencodeReader.find(claim, place(), { home, env: {}, budget }));
+  assert.deepEqual(budget, { files: 0, bytes: 0 });
+  const spent = await opencodeReader.find(claim, place(), { home, env: {}, budget: { files: 0, bytes } });
+  assert.ok("unreachable" in spent && spent.unreachable.kind === "read-refused");
+  assert.match(spent.unreachable.reason, /as many files/);
+});
 
+test("the OpenCode reader refuses a marker only in a part it doesn't know", async t => {
   const unknown = await openCodeHome(t, [{ id: "msg_b1", data: assistant("msg_b0"), parts: [{ type: "future-part", text: "pk3c91e07a" }] }]);
   const refused = await opencodeReader.find(claim, place(), context(unknown.home));
   assert.ok("unreachable" in refused && refused.unreachable.kind === "read-refused");

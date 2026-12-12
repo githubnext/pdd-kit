@@ -3,7 +3,7 @@ import { isAbsolute, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 import type { ChatPlace, SessionClaim } from "../chat-place.ts";
-import { excerptMessages, toolResult, type ChatFound, type ChatReader, type ReaderContext, type ReaderMessage } from "./reader.ts";
+import { excerptMessages, notFound, printsMarker, toolResult, type ChatFound, type ChatReader, type ReaderContext, type ReaderMessage } from "./reader.ts";
 import { questionWords } from "./session-format.ts";
 
 const checkedAt = "OpenCode chats as of OpenCode 1.19.6";
@@ -92,24 +92,25 @@ const parsed = (text: unknown): Record<string, unknown> | undefined => {
 
 interface MessageRow { id: string; time_created: number; data: string }
 
-/** How many messages that hold the marker the reader looks at before it gives up: a quote can repeat it, the output prints it once. */
-const hitLimit = 20;
-
-/** The messages of `session` around the message `id`, in the order OpenCode shows them, each made into chat messages. */
-function messagesAround(db: DatabaseSync, session: string, hit: MessageRow): ReaderMessage[] {
+/** The rows around the message that printed the marker, in the order OpenCode shows them. */
+function rowsAround(db: DatabaseSync, session: string, hit: MessageRow): MessageRow[] {
   const before = db.prepare("SELECT id, time_created, data FROM message WHERE session_id = ? AND (time_created, id) < (?, ?) ORDER BY time_created DESC, id DESC LIMIT ?")
     .all(session, hit.time_created, hit.id, messageSpan) as unknown as MessageRow[];
   const from = db.prepare("SELECT id, time_created, data FROM message WHERE session_id = ? AND (time_created, id) >= (?, ?) ORDER BY time_created, id LIMIT ?")
     .all(session, hit.time_created, hit.id, messageSpan + 1) as unknown as MessageRow[];
-  const parts = db.prepare("SELECT data FROM part WHERE message_id = ? ORDER BY id");
-  return [...before.reverse(), ...from].flatMap(row => {
+  return [...before.reverse(), ...from];
+}
+
+function sessionMessages(db: DatabaseSync, session: string) {
+  const parts = db.prepare("SELECT data FROM part WHERE message_id = ? AND session_id = ? ORDER BY id");
+  return (row: MessageRow): ReaderMessage[] => {
     const message = parsed(row.data);
     const created = field(field(message, "time"), "created") ?? row.time_created;
-    return (parts.all(row.id) as unknown as { data: string }[]).flatMap(({ data }) => {
+    return parts.all(row.id, session).flatMap(({ data }) => {
       const part = parsed(data);
       return part === undefined ? [] : opencodePartMessages(field(message, "role"), created, part);
     });
-  });
+  };
 }
 
 /**
@@ -124,32 +125,45 @@ export const opencodeReader: ChatReader = {
   async find(claim: SessionClaim, place: ChatPlace, context: ReaderContext): Promise<ChatFound> {
     const session = claim.session;
     if (session === undefined) return { unreachable: { kind: "history-not-found", agent: "opencode" } };
-    const unreachable = (kind: "history-not-found" | "marker-not-found") => ({ unreachable: { kind, agent: "opencode" as const, session } });
+    const missing: ChatFound = { unreachable: { kind: "history-not-found", agent: "opencode", session } };
     const refused = (reason: string) => ({ unreachable: { kind: "read-refused" as const, agent: "opencode" as const, session, reason } });
     const file = opencodeDatabase(context);
     const info = file === undefined ? undefined : await lstat(file).catch(() => undefined);
-    if (file === undefined || info === undefined) return unreachable("history-not-found");
+    if (file === undefined || info === undefined) return missing;
     if (!info.isFile()) return refused(`${file} isn't a file`);
     context.signal?.throwIfAborted();
     if (context.budget.files <= 0) return refused("the search read as many files as it may");
-    context.budget.files -= 1;
     let db: DatabaseSync | undefined;
     try {
       db = new DatabaseSync(file, { readOnly: true, timeout: 5000 });
-      if (db.prepare("SELECT 1 FROM session WHERE id = ?").get(session) === undefined) return unreachable("history-not-found");
-      const size = Number(db.prepare("SELECT coalesce(sum(octet_length(data)), 0) AS bytes FROM part WHERE session_id = ?").get(session)?.bytes ?? 0);
+      db.exec("BEGIN"); // Measure and search the same snapshot while OpenCode writes to the database.
+      const row = db.prepare(`SELECT
+        (SELECT coalesce(sum(octet_length(data)), 0) FROM message WHERE session_id = session.id) +
+        (SELECT coalesce(sum(octet_length(data)), 0) FROM part WHERE session_id = session.id) AS bytes
+        FROM session WHERE id = ?`).get(session);
+      if (row === undefined) return missing;
+      const size = Number(row.bytes);
       if (size > context.budget.bytes) return refused(`the session's chat in ${file} is larger than the search may read`);
+      context.budget.files -= 1;
       context.budget.bytes -= size;
-      const hits = db.prepare("SELECT DISTINCT message.id, message.time_created, message.data FROM part JOIN message ON message.id = part.message_id WHERE part.session_id = ? AND part.data LIKE ? ORDER BY message.time_created, message.id LIMIT ?")
-        .all(session, `%${place.marker}%`, hitLimit) as unknown as MessageRow[];
-      if (hits.length === 0) return unreachable("marker-not-found");
-      let missed: "quoted" | "unread" = "unread";
+      const hits = db.prepare(`SELECT id, time_created, data FROM message WHERE session_id = ?
+        AND id IN (SELECT message_id FROM part WHERE session_id = ? AND instr(data, ?) > 0)
+        ORDER BY time_created, id`).iterate(session, session, place.marker) as unknown as Iterable<MessageRow>;
+      const messagesOf = sessionMessages(db, session);
+      let missed: "quoted" | "unread" | undefined;
       for (const hit of hits) {
-        const excerpt = excerptMessages(messagesAround(db, session, hit), place.marker, claim.call);
+        const messages = messagesOf(hit);
+        if (!messages.some(message => printsMarker(message, place.marker, claim.call))) {
+          if (messages.some(message => message.text.includes(place.marker))) missed = "quoted";
+          else missed ??= "unread";
+          continue;
+        }
+        const around = rowsAround(db, session, hit).flatMap(row => row.id === hit.id ? messages : messagesOf(row));
+        const excerpt = excerptMessages(around, place.marker, claim.call);
         if (typeof excerpt === "object") return { excerpt: { agent: "opencode", session, ...excerpt } };
-        if (excerpt === "quoted") missed = "quoted";
+        return refused("the marked output couldn't be read with its surrounding messages");
       }
-      return missed === "quoted" ? unreachable("marker-not-found") : refused(`its chat isn't in a form pdd-kit reads: pdd-kit reads ${checkedAt}`);
+      return notFound("opencode", claim, missed, checkedAt);
     } catch (error) {
       return refused(`${file} can't be read as ${checkedAt}: ${(error as Error).message.split("\n")[0]}`);
     } finally {
