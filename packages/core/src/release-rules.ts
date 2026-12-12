@@ -385,14 +385,14 @@ export function isReleaseVersion(version: string): boolean {
 
 /** Whether `tag` names a release, such as 0.0.1 or 0.2.0-rc.1. */
 export function isReleaseTag(tag: string): boolean {
-  // Note: the rule itself, which the release notes' spots rely on.
+  // The release notes take a bare version as the tag, except for the checkout's placeholder 0.0.0
   //@ ensures \result === (tag !== "0.0.0" && isReleaseVersion(tag))
   return tag !== "0.0.0" && isReleaseVersion(tag);
 }
 
 /** The release tag is the version itself. */
 export function releaseTagOf(version: string): string {
-  // The release notes take a bare version as the tag, except for the checkout's placeholder 0.0.0
+  // Note: the identity function used by the release tag examples.
   //@ ensures isReleaseTag(\result) === (version !== "0.0.0" && isReleaseVersion(version))
   //@ ensures \result === version
   return version;
