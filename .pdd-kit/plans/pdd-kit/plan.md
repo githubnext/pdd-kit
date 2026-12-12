@@ -14,7 +14,7 @@
   - `pdd-kit` → `parseCommandLine`, `routeLeadingWords`, `routeParsed`: Reads pdd-kit's command line and routes it to tool, mcp, setup, uninstall or help.
   - `pdd-kit tool backend` → `resolveBackend`, `subjectModel`, `inPlaceFirst`, `languageApplies`, `firstRoute`, `afterAnswer`, `splitAtStar`, `chooseAlias`, `fillTarget`, `isRelativeSpecifier`, `isTypeScriptPath`, `compiledSource`, `staysInRoot`, `withoutComments`, `withoutTrailingCommas`, `registryFaults`, `placeProblems`, `claimProblems`, `folderProblems`, `skillProblems`, `subjectNamed`, `withoutLocation`, `isTestPath`, `firstMentioned`, `exactSetting`, `folderSetting`, `tlaModuleName`: Names the proof backend that checks a unit of code, and why, or why none does.
   - `pdd-kit tool plan check` → `checkPlan`, `readFrom`, `cutsOf`, `bestIndex`, `isSpaceIn`, `isWordChar`, `runEnd`, `spaceEnd`, `blockCut`, `contractEnd`, `commentCut`, `decodeEntities`, `readTag`, `planVerdict`, `mergeUnread`, `boldLabelText`, `groupKindOf`, `groupLabelOf`, `sectionReferenceOf`, `isRefutedTestName`, `isTestNameText`, `inClass`, `inClass`, `runEndFrom`, `runEndFrom`, `runEnd`, `runEnd`, `numberedTitle`, `decimalOf`, `numberIs`, `subsectionOrder`, `outOfOrder`, `foldKind`, `homeOf`, `asciiLower`, `sameIgnoringCase`, `isCommitName`, `hasScheme`, `urlStartEnd`, `refKindEnd`, `refAt`, `refAfterSlash`, `codeRef`, `azureGitLink`, `linkPinsCommit`, `isWord`, `treeWord`, `dashFrom`, `commitPart`, `lemmaScriptClause`, `palClauses`, `csharpStrings`, `verbatimText`, `takesClauses`, `callReaches`, `boldTexts`, `explained`, `unexplained`, `lineKind`, `lineTags`, `readScenarios`, `testNamesOf`, `linkTargetsOf`, `declaresName`, `isUnknownTest`, `isTestsFile`, `isMissingTest`, `isMarkedAbove`, `hostedTail`, `canState`, `nextPlace`, `firstPlace`: Checks that a plan has the readable plan's shape and that its scenarios match the unit's tests.
-  - `pdd-kit tool env`, `sessionEnvironment` → `formatSessionEnvironment`, `sessionEnvironment`, `shQuote`, `powershellQuote`, `shPathLine`, `powershellPathLine`, `windowsAbsoluteFolders`, `windowsPathText`, `sessionFolders`, `verusZ3Setting`, `shellQuoteWord`, `isPlainWord`, `commandAction`, `continuationRefused`, `insertionVerdict`, `optionsEndAfter`, `parameterLength`, `pathOperand`: Gives an agent session the folders to put first on its PATH, the pinned Verus then pdd-kit's command, and prints them as shell lines.
+  - `pdd-kit tool env`, `sessionEnvironment` → `formatSessionEnvironment`, `sessionEnvironment`, `shQuote`, `powershellQuote`, `shPathLine`, `powershellPathLine`, `windowsAbsoluteFolders`, `windowsPathText`, `absolutePathText`, `sessionFolders`, `verusZ3Setting`, `shellQuoteWord`, `isPlainWord`, `commandAction`, `continuationRefused`, `insertionVerdict`, `optionsEndAfter`, `parameterLength`, `pathOperand`: Gives an agent session the folders to put first on its PATH, the pinned Verus then pdd-kit's command, and prints them as shell lines.
   - `pdd-kit tool <backend> <tool>` → `runTool`, `pinnedInstallLines`, `verifiedDownloadLines`, `matchesPin`, `isSafeGroupId`, `isMarkFor`, `writtenMarkPasses`, `readCText`, `agreeMask`, `agreeStarts`, `agreeReadings`, `commentLines`, `problemCount`, `justified`, `isFolderName`, `isPinnedCheckout`, `maskText`, `attributeLineFlags`, `isTargetFact`, `isGlobalFact`, `isLiteralFact`, `isExternalWindow`, `palWrote`, `headKind`, `isIndented`, `definesBody`, `fromRelative`, `slashedPrefix`, `symbolClass`, `readPosixLine`, `ruleNames`, `unescapeName`, `isAllowedAxiom`, `passesGate`, `isUnmarked`, `isAuditRecord`, `auditLineKind`, `blankLean`, `watchedWords`, `usesLocalInstance`, `usesSetOption`, `hasHiddenCharacter`, `stringBraces`, `dotRaws`, `treeText`, `platformName`, `buildFor`, `rowFor`, `platformLabel`, `nullFile`, `statGroupId`, `applied`, `keyOrder`, `sampledIndices`, `stopReason`, `tooManyTimeouts`, `fullRunProblem`, `scoredMutants`, `requiredRuns`, `claimsTooMany`, `mutantsWanted`, `countProblem`, `settledStatus`, `standing`, `gateStatus`, `linkingOf`, `buildOnlyRefusal`, `takenOnTrust`, `readVirForm`, `scanVirString`, `readVirEscapes`, `hexDigit`, `readVirSegment`, `readVirPathParts`, `jsonObjectTexts`, `functionResults`, `describeReports`, `jsonLines`, `innerAttributeLines`, `maskSpans`, `rustSpans`, `closingBracket`, `lineOf`, `wordBefore`, `verusBlocks`, `attributeRanges`, `toStandInPoints`, `readBack`, `commentOnlyLine`, `isTrustedText`, `blockStart`, `anchorIndex`, `siteOrder`, `siteStanding`, `strayComments`, `strayInSource`, `quotedEnd`, `isOperatorName`, `tlcConfigTokens`, `readConfigTokens`, `configGaps`, `markedTexts`, `reasonOf`, `driftedNames`, `entryPath`, `zip64Sizes`, `directoryFits`, `readsWhole`, `linkFits`, `replacedName`, `keptVariables`, `pathIndex`, `pinnedSettings`, `toolchainParts`, `isReleaseNumber`, `releaseNumberOf`, `toolchainTag`, `deriveListOpen`, `entryAt`, `derivedContext`, `readSpanText`, `localExpansionOf`, `keptToken`, `aroundOf`, `unmarkedAt`, `matchedInOrder`, `compiledOutCounts`, `globsOrRenames`, `useTreePaths`, `itemHeads`, `traceVerdict`, `replayPasses`, `findUnzipLines`, `unzipLine`, `spliceOffsets`, `cSegments`, `rustCommentEnd`, `rustLiteralEnd`, `rustLifetimeEnd`, `rustNumberEnd`, `checkOutcome`, `rerunsAlone`, `workerCount`, `takesNext`, `reportedLength`, `stoppedReason`, `SpecQualityJobsSpec`, `channelOf`, `rustFiles`, `entryStep`, `linkStep`, `stepVerdict`, `trustLine`, `configFolders`, `optionValue`, `specIndex`, `tlcOptions`, `configFileOf`, `modelIndex`, `isOneFolder`, `isPortableName`, `glibcAtLeast`, `glibcAllows`, `installRemedy`, `splitOutput`, `readLine`, `issueLine`, `describeReport`, `isCompletionLine`, `completeRun`, `tlcVerdict`, `uncheckedReasons`, `palAnnotationAt`, `isAnchorName`, `strippedPlan`, `palAssertAt`, `takesArguments`, `unpacks`, `wayStep`, `moveStep`, `toolStep`, `planCall`, `truncationNote`, `stderrExcerpt`, `processFailure`, `isEscapeName`, `isSolverOverride`, `isHarmlessOption`, `optionNames`, `isIndentedLang`, `isFenceLine`, `hasHiddenChar`, `lineOf`, `isFieldName`, `fstarMarks`, `step`, `linkFailure`, `readPlaces`, `rootVerdict`, `nodeVerdict`, `functionVerdict`, `placeLines`, `readRecords`, `unreadEntries`, `readEntries`, `readSdkLines`, `sdkVersion`, `trimmed`, `functionAudited`, `datatypeAudited`, `externalAudited`, `attributeItem`, `lineKey`, `piecesInOrder`, `withObligation`, `withEvidence`, `withSource`, `withRefusal`, `withUnread`, `withIncomplete`: Runs one proof backend's tool, installing its pinned toolchain first when it is missing.
   - `pdd-kit mcp` → `runMcpServer`, `negotiateVersion`, `insideFolder`, `McpRootsSpec`: Serves the ast_grep tool to a coding agent over the Model Context Protocol on stdin and stdout.
   - `ast_grep` → `runAstGrep`, `validSkip`, `nextPageSkip`, `limitLine`, `byteWindow`, `byteSpan`, `blankedBytes`, `compareBytes`: Searches code by its syntax tree, in 62 grammars, for agents with a PDD Kit extension and through pdd-kit mcp.
@@ -17416,7 +17416,7 @@ Scenario: with no name asked about, there is no question
 
 </details>
 
-## 7. `pdd-kit tool env`, `sessionEnvironment` → [`formatSessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session.ts#L240-L250), [`sessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session.ts#L216-L229), [`shQuote`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L156-L174), [`powershellQuote`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L177-L195), [`shPathLine`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L198-L214), [`powershellPathLine`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L217-L232), [`windowsAbsoluteFolders`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/path-folders.ts#L197-L203), [`windowsPathText`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/path-folders.ts#L240-L246), [`sessionFolders`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session-rules.ts#L7-L17), [`verusZ3Setting`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session-rules.ts#L23-L29), [`shellQuoteWord`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L89-L97), [`isPlainWord`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L69-L83), [`commandAction`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L110-L128), [`continuationRefused`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L134-L138), [`insertionVerdict`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L147-L155), [`optionsEndAfter`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L161-L166), [`parameterLength`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L203-L222), [`pathOperand`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L225-L231)
+## 7. `pdd-kit tool env`, `sessionEnvironment` → [`formatSessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session.ts#L240-L250), [`sessionEnvironment`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session.ts#L216-L229), [`shQuote`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L156-L174), [`powershellQuote`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L177-L195), [`shPathLine`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L198-L214), [`powershellPathLine`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-words.ts#L217-L232), [`windowsAbsoluteFolders`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/path-folders.ts#L197-L203), [`windowsPathText`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/path-folders.ts#L240-L246), [`absolutePathText`](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/backends/path-folders.ts#L276-L285), [`sessionFolders`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session-rules.ts#L7-L17), [`verusZ3Setting`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session-rules.ts#L23-L29), [`shellQuoteWord`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L89-L97), [`isPlainWord`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L69-L83), [`commandAction`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L110-L128), [`continuationRefused`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L134-L138), [`insertionVerdict`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L147-L155), [`optionsEndAfter`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L161-L166), [`parameterLength`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L203-L222), [`pathOperand`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/shell-line-rules.ts#L225-L231)
 
 - **Description:** Gives an agent session the folders to put first on its PATH, the pinned Verus then pdd-kit's command, and prints them as shell lines.
 
@@ -17485,6 +17485,19 @@ export function windowsPathText(folders: string[]): string {
   //@ ensures forall(k: nat, k < folders.length ==> plainFolder(folders[k])) ==> readWindowsFrom(\result, 0, false, "", []) === folders
   // Note: the encoding itself, so a caller can tell the text it gets.
   //@ ensures \result === windowsText(folders)
+```
+
+[`path-folders.ts:276-283`](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/backends/path-folders.ts#L276-L283)
+
+```typescript
+export function absolutePathText(path: string, windows: boolean): string {
+  // A started program's PATH reads back as exactly PATH's absolute folders, in their order, whenever there is one
+  //@ ensures windows ==> readWindowsFrom(\result, 0, false, "", []) === keptQualified(readWindowsFrom(path, 0, false, "", []))
+  //@ ensures !windows && keptRooted(readPosixFrom(path, 0, "", [])).length > 0 ==> readPosixFrom(\result, 0, "", []) === keptRooted(readPosixFrom(path, 0, "", []))
+  // A started program's PATH is empty, and so left out, exactly when PATH has no absolute folder
+  //@ ensures \result === "" <==> (windows ? keptQualified(readWindowsFrom(path, 0, false, "", [])).length === 0 : keptRooted(readPosixFrom(path, 0, "", [])).length === 0)
+  // Note: the text itself, so a caller can tell the text it gets.
+  //@ ensures \result === (windows ? windowsText(keptQualified(readWindowsFrom(path, 0, false, "", []))) : posixText(keptRooted(readPosixFrom(path, 0, "", []))))
 ```
 
 [`session-rules.ts:7-12`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/session-rules.ts#L7-L12)
@@ -18937,6 +18950,143 @@ Scenario: a child's PATH written from absolute folders reads back as exactly tho
   Given 1,000 generated lists of drive, share and POSIX folders, with semicolons, spaces inside, astral characters and lone surrogates
   When  windowsPathText and posixPathText write them and the PATH rule reads the text back
   Then  it gives the same folders, in their order, and the POSIX text splits back unfiltered
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A started program's PATH reads back as exactly PATH's absolute folders, in their order, whenever there is one</summary>
+
+```mermaid
+flowchart LR
+  W["C:\a;tools;#quot;D:\x;y#quot;;;"] -->|Windows| W1["C:\a;#quot;D:\x;y#quot;"]
+  P["/usr/bin::.:rel:/opt/a"] -->|POSIX| P1["/usr/bin:/opt/a"]
+```
+
+**Caption:** Windows reads back the same absolute folders even when none remain. POSIX reads them back when at least one remains, as in [these examples](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/backends/path-folders.ts#L399-L409).
+
+**Formal spec**
+
+[`path-folders.ts:276-283`](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/backends/path-folders.ts#L276-L283)
+
+```typescript
+export function absolutePathText(path: string, windows: boolean): string {
+  // A started program's PATH reads back as exactly PATH's absolute folders, in their order, whenever there is one
+  //@ ensures windows ==> readWindowsFrom(\result, 0, false, "", []) === keptQualified(readWindowsFrom(path, 0, false, "", []))
+  //@ ensures !windows && keptRooted(readPosixFrom(path, 0, "", [])).length > 0 ==> readPosixFrom(\result, 0, "", []) === keptRooted(readPosixFrom(path, 0, "", []))
+  //@ ensures \result === "" <==> (windows ? keptQualified(readWindowsFrom(path, 0, false, "", [])).length === 0 : keptRooted(readPosixFrom(path, 0, "", [])).length === 0)
+  // Note: the text itself, so a caller can tell the text it gets.
+  //@ ensures \result === (windows ? windowsText(keptQualified(readWindowsFrom(path, 0, false, "", []))) : posixText(keptRooted(readPosixFrom(path, 0, "", []))))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: Windows keeps the quoted semicolon and drops the relative folder</summary>
+
+```gherkin
+@test @proved @spotChildPathWindows
+Scenario: Windows keeps the quoted semicolon and drops the relative folder
+  Given the PATH C:\a;tools;"D:\x;y";;
+  When  absolutePathText reads it with windows set to true
+  Then  it returns C:\a;"D:\x;y"
+```
+
+</details>
+
+<details>
+<summary>Scenario: the Windows result cannot keep tools</summary>
+
+```gherkin
+@test @refuted @refuteChildPathWindows
+Scenario: the Windows result cannot keep tools
+  Given the PATH C:\a;tools;"D:\x;y";;
+  When  a test claims the Windows result is C:\a;tools;"D:\x;y"
+  Then  Lean refuses the claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: POSIX keeps the two absolute folders in order</summary>
+
+```gherkin
+@test @proved @spotChildPathPosix
+Scenario: POSIX keeps the two absolute folders in order
+  Given the PATH /usr/bin::.:rel:/opt/a
+  When  absolutePathText reads it with windows set to false
+  Then  it returns /usr/bin:/opt/a
+```
+
+</details>
+
+<details>
+<summary>Scenario: the POSIX result cannot keep the empty entry</summary>
+
+```gherkin
+@test @refuted @refuteChildPathPosix
+Scenario: the POSIX result cannot keep the empty entry
+  Given the PATH /usr/bin::.:rel:/opt/a
+  When  a test claims the POSIX result is /usr/bin::/opt/a
+  Then  Lean refuses the claim
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A started program's PATH is empty, and so left out, exactly when PATH has no absolute folder</summary>
+
+```mermaid
+flowchart LR
+  W["Windows: .;tools;C:tools"] --> A["absolutePathText"]
+  P["POSIX: bin::."] --> A
+  A --> E["empty string"]
+```
+
+**Caption:** The proof checks the empty string that absolutePathText returns. [programEnvironment](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/program-launch.ts#L141-L149) omits that value, but on Windows [childEnv](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/program-launch.ts#L52-L58) supplies a system folder instead.
+
+**Formal spec**
+
+[`path-folders.ts:276-283`](https://github.com/githubnext/pdd-kit/blob/69b6d656e4b6c2372831b2c76b9467473e846fa4/packages/core/src/backends/path-folders.ts#L276-L283)
+
+```typescript
+export function absolutePathText(path: string, windows: boolean): string {
+  //@ ensures windows ==> readWindowsFrom(\result, 0, false, "", []) === keptQualified(readWindowsFrom(path, 0, false, "", []))
+  //@ ensures !windows && keptRooted(readPosixFrom(path, 0, "", [])).length > 0 ==> readPosixFrom(\result, 0, "", []) === keptRooted(readPosixFrom(path, 0, "", []))
+  // A started program's PATH is empty, and so left out, exactly when PATH has no absolute folder
+  //@ ensures \result === "" <==> (windows ? keptQualified(readWindowsFrom(path, 0, false, "", [])).length === 0 : keptRooted(readPosixFrom(path, 0, "", [])).length === 0)
+  // Note: the text itself, so a caller can tell the text it gets.
+  //@ ensures \result === (windows ? windowsText(keptQualified(readWindowsFrom(path, 0, false, "", []))) : posixText(keptRooted(readPosixFrom(path, 0, "", []))))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: neither PATH contains an absolute folder</summary>
+
+```gherkin
+@test @proved @spotChildPathNone
+Scenario: neither PATH contains an absolute folder
+  Given the Windows PATH .;tools;C:tools and the POSIX PATH bin::.
+  When  the test joins the two absolutePathText results without a separator
+  Then  the combined text is ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: the combined result cannot keep the relative POSIX path</summary>
+
+```gherkin
+@test @refuted @refuteChildPathNone
+Scenario: the combined result cannot keep the relative POSIX path
+  Given the Windows PATH .;tools;C:tools and the POSIX PATH bin::.
+  When  a test claims the two absolutePathText results joined without a separator give bin::.
+  Then  Lean refuses the claim
 ```
 
 </details>
