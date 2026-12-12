@@ -5,7 +5,7 @@
 import { lstatSync, readdirSync, readFileSync, rmdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-import { shQuote } from "@githubnext/pdd-kit-core/shell-words";
+import { shQuote } from "../../core/src/shell-words.ts";
 import { jsonLike, writeAtomically } from "./json-file.ts";
 import { type Machine, saveState, type SetupState, sha256 } from "./machine.ts";
 import { present, readRegularFile, realPath } from "./programs.ts";
@@ -235,7 +235,7 @@ export function restoreStatusLine(agent: { id: string; label: string }, machine:
   }
 
   if (!machine.dryRun) {
-    const { [agent.id]: _, ...others } = state.statusLine ?? {};
+    const others = Object.fromEntries(Object.entries(state.statusLine ?? {}).filter(([id]) => id !== agent.id));
     if (Object.keys(others).length) state.statusLine = others;
     else delete state.statusLine;
   }

@@ -17,8 +17,5 @@
   ],
   "engines": {
     "node": ">=24.20.0"
-  },
-  "dependencies": {
-    "@githubnext/pdd-kit-core": "0.1.0-alpha.3"
   }
 }
