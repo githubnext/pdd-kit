@@ -17,7 +17,7 @@ TraceNext ==
     /\ CASE phase = "offered" ->
                 /\ call < Len(Script) /\ call' = call + 1
                 /\ req' = Script[call'].req /\ disk' = Script[call'].input
-         [] phase = "ask" -> UNCHANGED call /\ disk'[req.file].line = Event.during
+         [] phase = "ask" -> UNCHANGED call /\ disk'[req.file].line = Event.during /\ disk'.saved = Event.duringSaved
          [] OTHER -> UNCHANGED call
 
 \* Never filter a step on the expected result. Deadlock catches a missing

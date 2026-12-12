@@ -8,21 +8,22 @@
  values represent matching bytes, except that the saved command may be
  inaccessible through a link. No hash collisions. A mismatched listing is
  an input, not a model of path resolution, JSON serialization or links.
- Each call runs alone. Settings can change during a yes prompt and between
- calls. No other interference, I/O failures, thrown exceptions or crashes.
+ Calls run alone. A saved command can appear during either prompt reply;
+ the line may change on yes. Record and profile stay fixed during a call.
+ No other interference, I/O failures, thrown exceptions or crashes.
  Writes succeed separately. The record is the state argument: saveState
  persists it on offer. The caller's save after restore is outside this unit.
  Replies classify the main outcome, not message text or cleanup suffixes.
 ***************************************************************************)
-VARIABLES disk, entry, req, phase, asked, result  \* synth: live state, read snapshot, arguments, control and reply
-vars == <<disk, entry, req, phase, asked, result>>  \* synth: state tuple
+VARIABLES disk, initial, entry, req, phase, asked, result  \* synth: live state, initial and latest snapshots, arguments, control and reply
+vars == <<disk, initial, entry, req, phase, asked, result>>  \* synth: state tuple
 File(line) == [line |-> line, extra |-> FALSE]  \* synth: settings with no later edit
 NoRecord(kind) == [kind |-> kind, file |-> "A", created |-> FALSE, before |-> "empty", wrote |-> "empty", original |-> FALSE]  \* synth: absent or declined
 Request(file, mode, dry, cmd, again, bound) ==  \* synth: mode distinguishes flags, no terminal and two prompt replies
     [file |-> file, mode |-> mode, dry |-> dry, cmd |-> cmd, again |-> again, bound |-> bound]  \* synth: bound abstracts listed === bindingOf(record)
 Modes == {"yes", "no", "skip", "askYes", "askNo"}  \* synth: offer arguments
 Start(d, r) ==  \* synth: one call on the supplied state
-    /\ disk = d /\ entry = d /\ req = r /\ asked = FALSE /\ result = "pending"  \* synth: read snapshot
+    /\ disk = d /\ initial = d /\ entry = d /\ req = r /\ asked = FALSE /\ result = "pending"  \* synth: read snapshot
     /\ phase = IF r.mode = "restore" THEN "binding" ELSE "offer"  \* synth: dispatch
 Init ==  \* synth: first offer, no managed setting yet
     \E line \in {"missing", "empty", "mine", "bad"}, kind \in {"none", "declined"}, saved \in {"missing", "changed"}, mode \in Modes, dry \in BOOLEAN :  \* synth: inputs
@@ -30,7 +31,7 @@ Init ==  \* synth: first offer, no managed setting yet
               Request("A", mode, dry, "kit1", FALSE, FALSE))  \* synth: original command path
 
 Call(d, r) ==  \* synth: start the next call with fresh arguments and read snapshot
-    /\ disk' = d /\ entry' = d /\ req' = r /\ asked' = FALSE /\ result' = "pending"  \* synth: environment at entry
+    /\ disk' = d /\ initial' = d /\ entry' = d /\ req' = r /\ asked' = FALSE /\ result' = "pending"  \* synth: environment at entry
     /\ phase' = IF r.mode = "restore" THEN "binding" ELSE "offer"  \* synth: dispatch
 Retry ==  \* synth: second offer after an addition, optionally after clearing A
     /\ phase = "offered" /\ result = "added" /\ ~req.again  \* synth: at most two offers
@@ -49,31 +50,38 @@ Before == IF Current.line = "missing" THEN "empty" ELSE Current.line  \* src: if
 Go(p) == phase' = p /\ UNCHANGED result  \* synth: no reply yet
 Finish(p, r) == phase' = p /\ result' = r  \* synth: classify the return
 Return(r) == Finish("offered", r) /\ UNCHANGED disk  \* synth: setup returns without a write
-ReadOffer ==  \* src: let edit = editFor(agent, machine);
-    /\ phase \in {"offer", "reread"} /\ UNCHANGED asked  \* src: edit = editFor(agent, machine);
+ReadOffer ==  \* src: let edit = editFor(agent, machine, file);
+    /\ phase \in {"offer", "reread"} /\ UNCHANGED asked  \* src: edit = editFor(agent, machine, file);
     /\ CASE Current.line = req.cmd -> Return("set")  \* src: if ("set" in edit) return { ok: true, done: "status line already set" };
          [] Current.line # req.cmd ->  \* synth: preserve early return order
              IF req.mode = "no" \/ (req.mode # "yes" /\ disk.rec.kind = "declined") THEN Return("declined")  \* src: if (choice === "no" || (choice === undefined && record !== undefined && "declined" in record)) return { ok: true, done: "no status line, as you chose" };
              ELSE IF req.mode = "skip" THEN Return("skip")  \* src: if (choice === undefined && ask === undefined) return { ok: true, done: undefined };
              ELSE IF Current.line = "bad" THEN Return("problem")  \* src: if ("problem" in edit) return { ok: false, why: edit.problem };
-             ELSE Go(IF asked THEN "save" ELSE "profile") /\ UNCHANGED disk  \* synth: no second profile or saved-file check after yes
+             ELSE IF asked /\ Before # (IF initial[req.file].line = "missing" THEN "empty" ELSE initial[req.file].line)  \* src: if (!same(offered.before, edit.before)) {
+                  THEN Return("stale")  \* synth: no consent to a different setting
+             ELSE Go(IF asked THEN "save" ELSE "profile") /\ UNCHANGED disk  \* synth: rechecked the saved command before rereading
 Profile ==  \* synth: compare the two resolved paths
     /\ phase = "profile" /\ UNCHANGED asked  \* synth: before the prompt
     /\ IF disk.rec.kind = "live" /\ disk.rec.file # req.file THEN Return("other")  \* src: if (record !== undefined && "settings" in record && realPath(record.settings) !== realPath(file)) {
        ELSE Go("present") /\ UNCHANGED disk  \* synth: continue to saved file check
 Present ==  \* synth: check the agent's single saved command
     /\ phase = "present" /\ UNCHANGED disk  \* synth: no changes here
-    /\ IF disk.saved # "missing" THEN Return("saved") /\ UNCHANGED asked  \* src: if (present(saved)) return { ok: true, done: `kept your status line: setup won't reuse or replace the saved command in ${printedPath(saved)}` };
+    /\ IF disk.saved # "missing" THEN Return("saved") /\ UNCHANGED asked  \* src: if (present(saved)) return { ok: true, done: keepSaved };
        ELSE IF req.dry THEN Return("dry") /\ UNCHANGED asked  \* src: if (machine.dryRun) {
        ELSE IF req.mode = "yes" THEN Go("save") /\ UNCHANGED asked  \* src: if (choice === undefined) {
        ELSE Go("ask") /\ asked' = TRUE  \* src: const answer = await ask!(question(agent, file, edit.kept !== undefined));
-Answer ==  \* synth: an interactive yes reads again, a no may persist a decline
-    /\ phase = "ask" /\ UNCHANGED <<req, asked>>  \* src: if (!/^y(es)?$/i.test(answer.trim())) {
-    /\ IF req.mode = "askNo" THEN  \* synth: negative answer
+Answer ==  \* synth: environment while waiting for the answer
+    /\ phase = "ask" /\ UNCHANGED <<initial, req, asked>>  \* synth: retain the offer for comparison
+    /\ \E now \in (IF req.mode = "askYes" THEN {Current, File("mine"), File("empty"), File("bad"), File(req.cmd)} ELSE {Current}),  \* synth: line at reread
+          saved \in {"missing", "changed"} : disk' = [disk EXCEPT ![req.file] = now, !.saved = saved]  \* synth: a command may have appeared
+    /\ entry' = disk' /\ Go("recheck")  \* synth: no setup writes yet
+Recheck ==  \* synth: the profile and record are stable in this model
+    /\ phase = "recheck" /\ UNCHANGED asked  \* synth: one prompt only
+    /\ IF disk.saved # "missing" THEN Return("saved")  \* src: if (present(saved)) return { ok: true, done: keepSaved };
+       ELSE IF req.mode = "askNo" THEN  \* src: if (!/^y(es)?$/i.test(answer.trim())) {
            /\ disk' = IF disk.rec.kind = "none" THEN [disk EXCEPT !.rec = NoRecord("declined")] ELSE disk  \* src: if (record === undefined) {
-           /\ UNCHANGED entry /\ Finish("offered", "declined")  \* src: return { ok: true, done: "no status line, as you chose" };
-       ELSE /\ \E now \in {Current, File("mine"), File("empty"), File("bad"), File(req.cmd)} : disk' = [disk EXCEPT ![req.file] = now]  \* synth: environment while waiting for yes
-            /\ entry' = disk' /\ Go("reread")  \* src: edit = editFor(agent, machine);
+           /\ Finish("offered", "declined")  \* src: return { ok: true, done: "no status line, as you chose" };
+       ELSE Go("reread") /\ UNCHANGED disk  \* src: edit = editFor(agent, machine, file);
 SaveCommand ==  \* src: if (edit.kept) {
     /\ phase = "save" /\ UNCHANGED asked /\ Go("record")  \* synth: only a personal command is wrapped
     /\ disk' = IF Current.line = "mine" THEN [disk EXCEPT !.saved = "mine"] ELSE disk  \* src: writeAtomically(saved, edit.kept, ownerOnly);
@@ -109,8 +117,8 @@ Forget ==  \* src: if (!machine.dryRun) {
     /\ phase = "forget" /\ Go("restored")  \* src: return { ok: true, done };
     /\ disk' = IF req.dry THEN disk ELSE [disk EXCEPT !.rec = NoRecord("none")]  \* src: const others = Object.fromEntries(Object.entries(state.statusLine ?? {}).filter(([id]) => id !== agent.id));
 
-OfferStep == (ReadOffer \/ Profile \/ Present \/ SaveCommand \/ Record \/ Write) /\ UNCHANGED <<entry, req>>  \* synth: no environment changes
-RestoreStep == (Binding \/ ReadRestore \/ RestoreFile \/ Cleanup \/ Forget) /\ UNCHANGED <<entry, req, asked>>  \* synth: uninstall steps
+OfferStep == (ReadOffer \/ Profile \/ Present \/ Recheck \/ SaveCommand \/ Record \/ Write) /\ UNCHANGED <<initial, entry, req>>  \* synth: no environment changes
+RestoreStep == (Binding \/ ReadRestore \/ RestoreFile \/ Cleanup \/ Forget) /\ UNCHANGED <<initial, entry, req, asked>>  \* synth: uninstall steps
 Next == OfferStep \/ Answer \/ Retry \/ ListAndRestore \/ RestoreStep \/ (phase = "restored" /\ UNCHANGED vars)  \* synth: terminal self-loop
 Spec == Init /\ [][Next]_vars  \* synth: no fairness
 =============================================================================
