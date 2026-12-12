@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -213,6 +213,80 @@ describe("pdd-kit mcp", () => {
     assert.deepEqual((await server.reply(3)).result, { contents: [] });
     assert.deepEqual(JSON.parse((await server.reply(4)).result.contents[0].text).children, [reviewing], "a malformed thread state reads the folder the server started in");
     assert.equal(await server.close(), 0);
+  });
+
+  describe("keeps the status reads inside the client's roots", () => {
+    /** The footer's text for a thread in `folder`, or for no thread, and what pdd_status answers. */
+    const footer = async (client: Client, folder?: string) => {
+      const read = await client.readResource({ uri: statusLineUri, ...folder === undefined ? {} : { _meta: codexState(folder) } });
+      return JSON.stringify(JSON.parse((read.contents[0] as { text: string }).text).children);
+    };
+    const status = async (client: Client) => text(await client.callTool({ name: "pdd_status", arguments: {} }));
+    /** A git checkout whose record sits at its top, with a folder `sub` below it. */
+    const checkout = join(scratch, "checkout");
+    const below = join(checkout, "sub");
+    mkdirSync(below, { recursive: true });
+    spawnSync("git", ["init", "-q", checkout]);
+    recordProgress(checkout, "plan.review", { review: 2, attack: 0 });
+
+    test("a client that lists no roots sees no project's progress, not even the folder the server started in", async () => {
+      const client = await connect(tracked, { roots: [] });
+      try {
+        assert.equal(await footer(client, tracked), JSON.stringify([nothing]));
+        assert.equal(await footer(client), JSON.stringify([nothing]));
+        assert.equal(await status(client), nothing);
+      } finally {
+        await client.close();
+      }
+    });
+
+    test("reads a thread inside a root, and shows nothing for a sibling project outside it", async () => {
+      const client = await connect(project, { roots: [tracked] });
+      try {
+        assert.equal(await footer(client, tracked), JSON.stringify([reviewing]));
+        assert.equal(await footer(client, waiting), JSON.stringify([nothing]), "a sibling project with its own record");
+        assert.equal(await footer(client), JSON.stringify([reviewing]), "no thread reads the first root");
+        assert.equal(await status(client), reviewing);
+      } finally {
+        await client.close();
+      }
+    });
+
+    test("shows nothing once the client withdraws the root", async () => {
+      const client = await connect(project, { roots: async asked => asked === 1 ? [tracked] : [] });
+      try {
+        assert.equal(await footer(client, tracked), JSON.stringify([reviewing]));
+        await client.sendRootsListChanged();
+        assert.equal(await footer(client, tracked), JSON.stringify([nothing]));
+        assert.equal(await status(client), nothing);
+      } finally {
+        await client.close();
+      }
+    });
+
+    test("shows nothing when the record is at a project root above the folder the client shared", async () => {
+      const granted = await connect(project, { roots: [checkout] });
+      const narrower = await connect(project, { roots: [below] });
+      try {
+        assert.equal(await footer(granted, below), JSON.stringify([reviewing]), "the record at the checkout's top is the folder's progress");
+        assert.equal(await footer(narrower, below), JSON.stringify([nothing]));
+        assert.equal(await status(narrower), nothing);
+      } finally {
+        await granted.close();
+        await narrower.close();
+      }
+    });
+
+    test("a client without the roots capability, such as Codex, gets the thread's folder; a server started in its plugin folder has no workspace", async () => {
+      const client = await connect(tracked, { env: { PLUGIN_ROOT: tracked } });
+      try {
+        assert.equal(await footer(client, waiting), JSON.stringify(["⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · ", { type: "text", props: { color: "yellow", weight: "bold" }, children: ["Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)"] }]));
+        assert.equal(await footer(client), JSON.stringify([nothing]));
+        assert.equal(await status(client), nothing);
+      } finally {
+        await client.close();
+      }
+    });
   });
 
   test("answers a call with the same text the native tool gives", { skip: needsNativeAddon }, async () => {

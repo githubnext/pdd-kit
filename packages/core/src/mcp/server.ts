@@ -213,21 +213,49 @@ export async function runMcpServer({
     );
   };
 
-  /** The status line of the project the client's first root is in, else the folder the server started in. */
-  async function statusCall(id: Id): Promise<Response> {
+  /**
+   * Runs `check` against the client's latest roots: the fence it gets is undefined for a client without the roots
+   * capability, and empty for one that has listed no local folder. It waits for the latest roots request's answer first,
+   * and checks again when a roots request began while it ran, since that request withdrew the roots it checked against.
+   */
+  async function withLatestRoots<T>(check: (fenced: string[] | undefined) => Promise<T>): Promise<T> {
     if (clientCapabilities.roots && !roots) refreshRoots();
-    await roots;
-    return ok(id, { content: [{ type: "text", text: statusText(await progressOf(workspace ?? cwd)) }] });
+    for (;;) {
+      const pending = roots;
+      if (pending) await pending;
+      // Waiting for the latest roots request means waiting again when a newer one replaced it meanwhile.
+      if (pending !== roots) continue;
+      const asked = rootsAsked;
+      const result = await check(fence);
+      if (asked === rootsAsked) return result;
+    }
   }
 
   /**
-   * The status line as the one resource Codex accepts, for the thread's project folder, else the folder the server
-   * started in. It never answers with an error, which would stop Codex reading until the person picks the line again;
-   * another resource is simply not there.
+   * The progress of the project the folder `folderOf` names is in, read only when the folder, and then the record's file
+   * at the project root it is in, are inside the client's roots, by the check ast_grep's paths pass. Without a folder,
+   * or outside the roots, there is none to show.
+   */
+  const progressIn = (folderOf: () => string | undefined) => withLatestRoots(async fenced => {
+    const folder = folderOf();
+    if (folder === undefined || fenced?.length === 0) return undefined;
+    return progressOf(folder, async path => fenced === undefined || await pathOutside([path], folder, fenced) === undefined);
+  });
+
+  /** The status line of the workspace: the client's first root, else the folder the server started in outside a plugin. */
+  async function statusCall(id: Id): Promise<Response> {
+    return ok(id, { content: [{ type: "text", text: statusText(await progressIn(() => workspace)) }] });
+  }
+
+  /**
+   * The status line as the one resource Codex accepts, for the thread's project folder, else the workspace. It never
+   * answers with an error, which would stop Codex reading until the person picks the line again; another resource is
+   * simply not there.
    */
   async function readResource(id: Id, params: any): Promise<Response> {
     if (params?.uri !== statusLineUri) return ok(id, { contents: [] });
-    const view = await progressOf(codexFolder(params) ?? cwd);
+    const thread = codexFolder(params);
+    const view = await progressIn(() => thread ?? workspace);
     return ok(id, { contents: [{ uri: statusLineUri, mimeType: "application/json", text: JSON.stringify(statusTree(view)) }] });
   }
 
@@ -243,27 +271,17 @@ export async function runMcpServer({
     running.set(id, controller);
     const refused = (text: string) => controller.signal.aborted ? undefined : toolFailure(id, text);
     try {
-      if (clientCapabilities.roots && !roots) refreshRoots();
       const call = args as AstGrepParams;
-      let admitted: { fenced: string[] | undefined; base: string } | undefined;
-      while (admitted === undefined) {
-        const pending = roots;
-        if (pending) await pending;
-        // Waiting for the latest roots request means waiting again when a newer one replaced it meanwhile.
-        if (pending !== roots) continue;
-        const asked = rootsAsked;
-        const fenced = fence;
-        if (fenced?.length === 0) {
-          return refused("ast_grep has no folder it may search: the agent supports MCP roots but hasn't shared a local folder as one.");
-        }
+      const admitted = await withLatestRoots(async fenced => {
+        if (fenced?.length === 0) return { refusal: "ast_grep has no folder it may search: the agent supports MCP roots but hasn't shared a local folder as one." };
         const base = workspace ?? await folderOfAbsolutePaths(call.paths, cwd);
         const outside = fenced && await pathOutside(call.paths, base, fenced);
         if (fenced && outside !== undefined) {
-          return refused(`ast_grep searches only inside the folders the agent shared as its roots (${fenced.join(", ")}), and "${outside}" is outside them.`);
+          return { refusal: `ast_grep searches only inside the folders the agent shared as its roots (${fenced.join(", ")}), and "${outside}" is outside them.` };
         }
-        // A roots request that began while the paths were checked withdrew the roots they were checked against.
-        if (asked === rootsAsked) admitted = { fenced, base };
-      }
+        return { fenced, base };
+      });
+      if (admitted.refusal !== undefined) return refused(admitted.refusal);
       const { fenced, base } = admitted;
       const result = await runAstGrep(call, { cwd: base, signal: controller.signal, ...fenced ? { roots: fenced } : {} });
       return controller.signal.aborted ? undefined : ok(id, { content: result.content });

@@ -1,6 +1,6 @@
 import { isAbsolute } from "node:path";
 
-import { progressRoot } from "../progress/progress-record.ts";
+import { progressFile, progressRoot } from "../progress/progress-record.ts";
 import { linePrefix, type Tone } from "../progress/render.ts";
 import { progressViewAt, type ProgressView } from "../progress/view.ts";
 
@@ -48,16 +48,19 @@ export function codexFolder(params: any): string | undefined {
 }
 
 /**
- * Reads the progress of the project a folder is in. It finds each folder's project root once, so a read a second
- * starts no program; a failure is logged and reads as no progress, since Codex stops reading after an error.
+ * Reads the progress of the project a folder is in, when `admit` lets it use the folder, and then the record's file at
+ * the project root it finds. It finds each folder's project root once, so a read a second starts no program; a failure
+ * is logged and reads as no progress, since Codex stops reading after an error.
  */
-export function progressReader(log: (line: string) => void): (folder: string) => Promise<ProgressView | undefined> {
+export function progressReader(log: (line: string) => void): (folder: string, admit: (path: string) => Promise<boolean>) => Promise<ProgressView | undefined> {
   const roots = new Map<string, Promise<string>>();
-  return async folder => {
+  return async (folder, admit) => {
     try {
+      if (!await admit(folder)) return undefined;
       let root = roots.get(folder);
       if (root === undefined) roots.set(folder, root = progressRoot(folder));
-      return await progressViewAt(await root, longestLine);
+      const found = await root;
+      return await admit(progressFile(found)) ? await progressViewAt(found, longestLine) : undefined;
     } catch (error) {
       log(`the progress of ${folder} can't be read: ${error instanceof Error ? error.message : String(error)}`);
       return undefined;
