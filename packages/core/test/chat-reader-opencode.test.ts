@@ -68,13 +68,18 @@ function writeDatabase(file: string, messages = chat): DatabaseSync {
   return db;
 }
 
+/** Closes `db`, then removes `home`: Windows removes no file that a handle still holds open. */
+async function closeThenRemove(db: DatabaseSync, home: string): Promise<void> {
+  if (db.isOpen) db.close();
+  await rm(home, { recursive: true, force: true });
+}
+
 async function openCodeHome(t: TestContext, messages = chat, data = join(".local", "share")) {
   const home = temporary("pdd-kit-opencode-chat-");
-  t.after(() => rm(home, { recursive: true, force: true }));
   const folder = join(home, data, "opencode");
   await mkdir(folder, { recursive: true });
   const db = writeDatabase(join(folder, "opencode.db"), messages);
-  t.after(() => db.isOpen && db.close());
+  t.after(() => closeThenRemove(db, home));
   return { home, db };
 }
 
