@@ -10,6 +10,7 @@
 - **Entrypoints:**
   - `progressPanel(cwd, host)` → `progressPanel`: The panel lets you choose a row, open its preview, go back or paste its link.
   - `Atomic /pdd-status`, `Pi /pdd-status` → `pddKit`, `pddKit`: Both commands open the panel over the chat when the session has a terminal interface.
+  - `OpenCode 1 /pdd-status` → `registerStatusDialog`: The command lists recorded steps and answers, shows the selected card and returns to the list on confirmation.
 
 # Entrypoints
 
@@ -678,6 +679,88 @@ Scenario: Real handlers replay synthetic keys, replies and record changes
 
 </details>
 
+## 3. `OpenCode 1 /pdd-status` → [`registerStatusDialog`](https://github.com/githubnext/pdd-kit/blob/228bfb7f25b4eb5d916f45c5f01527d947b6c390/apps/opencode-plugin/tui-plugin.ts#L61-L119)
+
+- **Description:** The command lists recorded steps and answers, shows the selected card and returns to the list on confirmation.
+
+### Invariants
+
+<details>
+<summary>Only the current card can show a chat reply, and neither a dismissed dialog nor a disposed plugin can reopen it.</summary>
+
+```mermaid
+sequenceDiagram
+    participant You
+    participant Dialog
+    participant Reader
+    You->>Dialog: Open contracts
+    Dialog->>Reader: Read 1
+    You->>Dialog: Confirm, then select the same or another step
+    Dialog->>Reader: Read 2
+    Reader-->>Dialog: Read 2 finds the chat
+    Reader-->>Dialog: Read 1 misses it
+    Dialog-->>You: Still showing read 2
+```
+
+**Caption:** Each opening owns its reply, even when the row is the same. OpenCode uses separate dialogs, not the panel's cache. The [integration tests](https://github.com/githubnext/pdd-kit/blob/228bfb7f25b4eb5d916f45c5f01527d947b6c390/apps/opencode-plugin/test/status-dialog.test.ts#L60-L148) exercise the registered command with a synthetic host and a reader that can finish after cancellation. TLC does not check this adapter.
+
+**Tests**
+
+<details>
+<summary>Scenario: Confirm a card to return to the list</summary>
+
+```gherkin
+@integration @passed
+Scenario: Confirm a card to return to the list
+  Given a refunds plan with two steps and the Rounding answer
+  When  the person opens the contracts card and confirms it
+  Then  the list opens again even though OpenCode clears the old card after confirmation
+```
+
+</details>
+
+<details>
+<summary>Scenario: An older miss arrives after a newer success</summary>
+
+```gherkin
+@integration @passed
+Scenario: An older miss arrives after a newer success
+  Given a pending read for contracts
+  When  the person confirms and opens contracts again or opens the first step
+  And   the second read finds the chat before the first reports a missing marker
+  Then  the second card still shows the newer result in both cases
+```
+
+</details>
+
+<details>
+<summary>Scenario: A read completes after dismissal or disposal</summary>
+
+```gherkin
+@integration @passed
+Scenario: A read completes after dismissal or disposal
+  Given the contracts card is reading its chat
+  When  the host dismisses the card or disposes of the command before the reply arrives
+  Then  the reply opens no dialog
+```
+
+</details>
+
+<details>
+<summary>Scenario: A selection arrives after list dismissal</summary>
+
+```gherkin
+@integration @passed
+Scenario: A selection arrives after list dismissal
+  Given a list of recorded steps
+  When  the host closes the list before delivering a selection
+  Then  no card opens
+```
+
+</details>
+
+</details>
+
 # Glossary
 
 <details>
@@ -758,7 +841,7 @@ _Avoid_: proof of agreement on unseen executions
 ## Flagged ambiguities
 
 - “Same decision” means the same key, not matching words after another decision moves it.
-- A newer search for the same recording supersedes an older search. Opening a different recording does not supersede it.
+- In the panel cache, a newer search for the same recording supersedes an older search. Opening a different recording does not supersede it. OpenCode 1 has no such cache: each card gets a fresh read if linked.
 - “Current” means the last load to finish. The model does not establish that the disk still holds that version.
 
 ## Trusted Computing Base
@@ -779,7 +862,10 @@ Each uncached preview is a fresh object. A reader result changes only its chat. 
 Import succeeds. Each job can settle once with a result or rejection. Reads may finish out of order or never finish. → [`view.ts:271-288`](https://github.com/githubnext/pdd-kit/blob/1f7cfc384030343a4a4873797e3337fc356efff2/packages/core/src/progress/view.ts#L271-L288)
 
 **Host and link formatting** *(assumed)*:
-Both hosts offer paste. Callbacks return without reentry. The model omits scroll position, text width, redraw timing and return flags. It treats the link as a recording. → [`view.ts:306-351`](https://github.com/githubnext/pdd-kit/blob/1f7cfc384030343a4a4873797e3337fc356efff2/packages/core/src/progress/view.ts#L306-L351)
+Atomic and Pi offer paste. Callbacks return without reentry. The model omits scroll position, text width, redraw timing and return flags. It treats the link as a recording. → [`view.ts:306-351`](https://github.com/githubnext/pdd-kit/blob/1f7cfc384030343a4a4873797e3337fc356efff2/packages/core/src/progress/view.ts#L306-L351)
+
+**OpenCode 1 dialog callbacks** *(assumed)*:
+The [synthetic host](https://github.com/githubnext/pdd-kit/blob/228bfb7f25b4eb5d916f45c5f01527d947b6c390/apps/opencode-plugin/test/status-dialog.test.ts#L31-L58) follows OpenCode 1.19.6. [Dismissal, clear and replacement](https://github.com/anomalyco/opencode/blob/f4e363c8295fa90a03dddc451882fffe8fbce357/packages/tui/src/ui/dialog.tsx#L109-L165) call the outgoing dialog's close handler, and [confirmation](https://github.com/anomalyco/opencode/blob/f4e363c8295fa90a03dddc451882fffe8fbce357/packages/tui/src/ui/dialog-alert.tsx#L18-L50) runs before clear. The plugin host calls the registered cleanup on disposal. → [`tui-plugin.ts:251-262`](https://github.com/githubnext/pdd-kit/blob/228bfb7f25b4eb5d916f45c5f01527d947b6c390/apps/opencode-plugin/tui-plugin.ts#L251-L262)
 
 **Replay observations** *(assumed)*:
 Synthetic stores, terminal methods and parsing of rendered rows stand in for real hosts. These tests check the handlers, not installed agents. → [`replay.mjs:49-197`](https://github.com/githubnext/pdd-kit/blob/1f7cfc384030343a4a4873797e3337fc356efff2/models/tla/StatusPanel/crosscheck/replay.mjs#L49-L197)
