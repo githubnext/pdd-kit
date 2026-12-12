@@ -71036,7 +71036,7 @@ flowchart LR
     build --> tree["save that tree for git archive"]
 ```
 
-**Caption:** The [version check](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/scripts/release-version.mjs#L147-L155) reads 0.0.1 from the first release tag while main keeps 0.0.0. [Each build](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/.github/workflows/release.yml#L177-L185) writes 0.0.1 into its own copy before it runs npm.
+**Caption:** The [version check](https://github.com/githubnext/pdd-kit/blob/7e1a3ea79d79d4e7c0cb9ff457a195ca74a4dee9/scripts/release-version.mjs#L155-L163) reads 0.0.1 from the first release tag while main keeps 0.0.0. [Each build](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/.github/workflows/release.yml#L177-L185) writes 0.0.1 into its own copy before it runs npm.
 
 **Tests**
 
@@ -89513,7 +89513,7 @@ Each difference record the proved rule returns becomes one line naming its kind,
 A file is binary, and names no marker, when a NUL byte is among its first 8000, as grep -I decides; otherwise its bytes, one per character, go to the proved marker rule. → [`release-archive.mjs:54-57`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/scripts/release-archive.mjs#L54-L57)
 
 **git ls-files, the version files and their edits** *(assumed)*:
-The proof checks the version and tag rules, not the files. release-version.mjs checks the tag with isReleaseTag. It finds PDD Kit's versions in tracked package and plugin manifests, workspace dependencies, the native crate and loader, and both lockfiles. Its --set option changes those versions, not registry packages, workspace links or test fixtures. → [`release-version.mjs:19-155`](https://github.com/githubnext/pdd-kit/blob/72527a11a47deaec179ceedac29a8e22e6eb66a4/scripts/release-version.mjs#L19-L155)
+The proof checks the version and tag rules, not the files. release-version.mjs checks the tag with isReleaseTag. It finds PDD Kit's versions in tracked package and plugin manifests, workspace dependencies, the native crate and loader, and both lockfiles. Its --set option changes those versions, not registry packages, workspace links or test fixtures. → [`release-version.mjs:19-155`](https://github.com/githubnext/pdd-kit/blob/7e1a3ea79d79d4e7c0cb9ff457a195ca74a4dee9/scripts/release-version.mjs#L19-L163)
 
 **uname -s and ldd** *(assumed)*:
 uname -s names the system, and ldd --version mentions musl exactly on a musl C library; install.sh reads only these and the node's processor. → [`install.sh:198-215`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/scripts/install.sh#L198-L215)
