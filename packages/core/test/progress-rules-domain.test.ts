@@ -166,3 +166,19 @@ test("a target covers a file the plan proves as the file itself, a folder holdin
     assert.equal(rules.covers(target, folder, stem, unit), unit === target || inFolder || beside, JSON.stringify([target, folder, unit]));
   }
 });
+
+test("a gate's passing run records only its own step, from the steps before it in its stage, and never moves a plan back, for every step", () => {
+  const gates = { "plan check": ["plan.intent", "plan.backend", "plan.spec"], trust: [...proveSteps], "trust-gate": ["ship.build", "ship.ci"] } as const;
+  const stepOf = { "plan check": "plan.check", trust: "proved", "trust-gate": "ship.done" } as const;
+  for (const current of words) {
+    for (const gate of Object.keys(gates) as (keyof typeof gates)[]) {
+      const step = rules.gateStep(gate, current);
+      assert.equal(step, (gates[gate] as readonly string[]).includes(current) ? stepOf[gate] : "", `${gate} at ${JSON.stringify(current)}`);
+      if (step === "") continue;
+      assert.equal(rules.transitionRefusal(current, step), "", `${gate} at ${current}`);
+      assert.ok(rules.milestoneOf(step) >= rules.milestoneOf(current), `${gate} at ${current} moves the plan back`);
+    }
+    assert.equal(rules.gateStep("ready", current), current === "setup.ready" ? "" : "setup.ready", `ready at ${JSON.stringify(current)}`);
+    for (const other of ["", "plan.check", "proved", "Trust", "trust ", "tlc"]) assert.equal(rules.gateStep(other, current), "", `no gate ${JSON.stringify(other)} records a step`);
+  }
+});

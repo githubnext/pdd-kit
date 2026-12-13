@@ -13,7 +13,9 @@ A proof counts only when the spec it proves is the approved one, the checker rea
 code people run is the code that was proven. Each step below protects one of those.
 
 Record each step for the person as you reach it, with `pdd-kit tool progress record <slug> <step>`
-(`pdd-kit-manual`, Show the person where the run is):
+(`pdd-kit-manual`, Show the person where the run is). A passing `pdd-kit tool <backend> trust` (`tlc` for TLA+)
+records `proved` by itself, and a passing `trust-gate --check` records `ship.done`; recording either again is
+harmless:
 
 | When | Step |
 | --- | --- |

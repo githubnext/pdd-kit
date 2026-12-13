@@ -9,12 +9,15 @@ import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { checkPlan, planCheckMessage, questionsMessage } from "../plans/plan-check.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { fromRelative } from "../path-rules.ts";
+import { repositoryPath } from "../workflows/lib/repository-paths.ts";
+import { isSlug } from "../progress/progress-record.ts";
 import { configFileOf, optionValue, specIndex } from "./tla/tla-backend-rules.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
 import { progressRoot } from "../progress/progress-record.ts";
-import { inFingerprint, issueReceipt, receiptTools, type ReceiptTarget } from "../progress/receipts.ts";
+import { inFingerprint, issueReceipt, proofToolOf, receiptTools, type ReceiptTarget } from "../progress/receipts.ts";
+import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
 import { backendTitles } from "../progress/view.ts";
 import { runProcess } from "../workflows/lib/processes.ts";
 
@@ -86,7 +89,7 @@ const readyHelp = (backend: ProofBackend): ToolHelp => ({
   summary: readySummary,
   usage: `pdd-kit tool ${backend.id} ready`,
   details: [
-    `It runs the ready check pdd-kit tool ${backend.id} knowledge prints, in the project, and prints what the check printed. When the project keeps a progress record (.pdd-kit/state), it leaves a receipt there, which pdd-kit tool progress record --setup ${backend.id} setup.ready needs.`,
+    `It runs the ready check pdd-kit tool ${backend.id} knowledge prints, in the project, and prints what the check printed. When the project keeps a progress record (.pdd-kit/state), it leaves a receipt there, which pdd-kit tool progress record --setup ${backend.id} setup.ready needs, and once the check passes it records setup.ready itself.`,
   ],
   options: [],
   exitCodes: [
@@ -181,6 +184,33 @@ async function leaveReceipt(backend: string, tool: string, exitCode: number, io:
   }
 }
 
+/**
+ * Records in the project's progress record, at `root`, the steps a gate's passing run shows (see recordGateSteps),
+ * warning in one line when the record can't be read or written. It prints nothing else, so the gate's output and exit
+ * code stay its own.
+ */
+async function recordGateRun(root: string, run: GateRun, io: Io, signal: AbortSignal): Promise<void> {
+  try {
+    await recordGateSteps(root, run, signal);
+  } catch (error) {
+    io.err(`pdd-kit couldn't record the step this run shows in the progress record: ${error instanceof Error ? error.message : String(error)}\n`);
+  }
+}
+
+/** The gate run a backend's tool made, given `args`, when it is one that records a step once it passes. */
+function gateRunOf(backend: string, tool: string, args: readonly string[]): GateRun | undefined {
+  if (tool === proofToolOf(backend)) return { gate: "trust", backend };
+  if (tool === "trust-gate" && args.includes("--check")) return { gate: "trust-gate", backend };
+  return undefined;
+}
+
+/** The slug of the plan at `file`, when it is the plan.md of a plan folder in the project at `root`: .pdd-kit/plans/SLUG/plan.md. */
+function planSlugOf(root: string, file: string): string | undefined {
+  const parts = repositoryPath(root, file)?.split("/");
+  if (parts?.length !== 4 || parts[0] !== ".pdd-kit" || parts[1] !== "plans" || parts[3] !== "plan.md" || !isSlug(parts[2]!)) return undefined;
+  return parts[2];
+}
+
 /** `pdd-kit tool <backend> ready`: runs the backend's ready check in the project, prints what it printed, and leaves its receipt. */
 async function runReadyCheck(backend: ProofBackend, args: readonly string[], io: Io, signal: AbortSignal): Promise<number> {
   const read = readOptions(`pdd-kit tool ${backend.id} ready`, args, readyHelp(backend));
@@ -201,6 +231,7 @@ async function runReadyCheck(backend: ProofBackend, args: readonly string[], io:
   if (run.error !== undefined) io.err(`${backend.id}'s ready check couldn't start: ${run.error}\n`);
   else if (run.timed_out) io.err(`${backend.id}'s ready check took too long and was stopped.\n`);
   await leaveReceipt(backend.id, "ready", exitCode, io, signal);
+  if (exitCode === 0) await recordGateRun(root, { gate: "ready", backend: backend.id }, io, signal);
   return exitCode;
 }
 
@@ -394,6 +425,8 @@ async function runBackendTool(backend: ProofBackend, name: string, args: readonl
     io.out(`${typeof result === "string" ? result : result.text}\n`);
     const exitCode = typeof result === "string" ? 0 : result.exitCode;
     if (receiptTools.has(name)) await leaveReceipt(backend.id, name, exitCode, io, signal, { args: read.args, help });
+    const gate = exitCode === 0 ? gateRunOf(backend.id, name, read.args) : undefined;
+    if (gate !== undefined) await recordGateRun(await progressRoot(process.cwd(), signal), gate, io, signal);
     return exitCode;
   } catch (error) {
     if (error instanceof UsageError) {
@@ -439,6 +472,13 @@ async function printEnvironment(args: readonly string[], io: Io): Promise<number
   return 0;
 }
 
+/** Records plan.check for the plan at `file`, which passed its check, when it is a plan folder's plan.md in its project. */
+async function recordPlanCheck(file: string, io: Io, signal: AbortSignal): Promise<void> {
+  const root = await progressRoot(dirname(resolve(file)), signal);
+  const slug = planSlugOf(root, resolve(file));
+  if (slug !== undefined) await recordGateRun(root, { gate: "plan check", slug }, io, signal);
+}
+
 const planCheckUsage = formatToolHelp(planCheckHelp);
 const planCheckHint = "Run pdd-kit tool plan check --help for its options and an example.";
 
@@ -481,7 +521,10 @@ async function checkPlans(args: readonly string[], io: Io, signal: AbortSignal):
       if (verdict !== "passes") {
         failed = true;
         io.out(`${file}\n${planCheckMessage(check)}\n`);
-      } else io.out(`${file}: ${checked}\n${check.questions?.length ? `${questionsMessage(check.questions)}\n` : ""}`);
+      } else {
+        io.out(`${file}: ${checked}\n${check.questions?.length ? `${questionsMessage(check.questions)}\n` : ""}`);
+        await recordPlanCheck(file, io, signal);
+      }
     } catch (error) {
       failed = true;
       const reason = error instanceof Error ? error.message : String(error);

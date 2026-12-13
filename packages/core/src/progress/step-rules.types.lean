@@ -253,6 +253,21 @@ def covers (target : String) (folder : Bool) (stem : String) (unit : String) : B
     else
       stem ≠ "" ∧ JSString.slice unit 0 (stem.length + 1) = stem ++ "." ∧ JSString.indexOf (JSString.slice unit (stem.length + 1) (unit.length : Int)) "/" < 0
 
+def gateStep (gate : String) (current : String) : String :=
+  if gate = "plan check" ∧ (current = "plan.intent" ∨ current = "plan.backend" ∨ current = "plan.spec") then
+    "plan.check"
+  else
+    if gate = "trust" ∧ isProvingStep current then
+      "proved"
+    else
+      if gate = "trust-gate" ∧ (current = "ship.build" ∨ current = "ship.ci") then
+        "ship.done"
+      else
+        if gate = "ready" ∧ current ≠ "setup.ready" then
+          "setup.ready"
+        else
+          ""
+
 def spotProvingBeforeApproval  : String :=
   transitionRefusal "plan.write" "prove.implement"
 
@@ -408,5 +423,23 @@ def spotFolderMissesSibling  : Bool :=
 
 def spotTopCoversAll  : Bool :=
   covers "" true "" "crates/a/src/lib.rs"
+
+def spotGatePlanCheck  : String :=
+  gateStep "plan check" "plan.spec"
+
+def spotGatePlanCheckKeepsProving  : String :=
+  gateStep "plan check" "prove.implement"
+
+def spotGateTrustProves  : String :=
+  gateStep "trust" "prove.repair"
+
+def spotGateTrustBeforeApproval  : String :=
+  gateStep "trust" "plan.ready"
+
+def spotGateShips  : String :=
+  gateStep "trust-gate" "ship.ci"
+
+def spotGateReadyOnce  : String :=
+  gateStep "ready" "setup.ready"
 
 end Pure

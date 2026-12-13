@@ -286,6 +286,24 @@ export function covers(target: string, folder: boolean, stem: string, unit: stri
   return stem !== "" && unit.slice(0, stem.length + 1) === stem + "." && unit.slice(stem.length + 1).indexOf("/") < 0;
 }
 
+/**
+ * The step a gate's passing run records by itself, for a plan or a backend's setup at `current` ("" for none), or ""
+ * when it records none: `plan check` records plan.check while the contracts are being written, `trust` records proved
+ * while proving, `trust-gate` records ship.done while shipping, and `ready` records setup.ready for a setup that isn't
+ * ready yet. The step's evidence is still checked, as for any claim.
+ */
+export function gateStep(gate: string, current: string): string {
+  // Each gate records only its own step, and only from the steps before it in its stage
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  // A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone
+  //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
+  if (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec")) return "plan.check";
+  if (gate === "trust" && isProvingStep(current)) return "proved";
+  if (gate === "trust-gate" && (current === "ship.build" || current === "ship.ci")) return "ship.done";
+  if (gate === "ready" && current !== "setup.ready") return "setup.ready";
+  return "";
+}
+
 // The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
 // tests module without those helpers, so a spot there couldn't build. step-rules.test.ts runs them in Node, and its
 // refuted spots claim a wrong answer from a spot's proved contract.
@@ -597,4 +615,40 @@ export function spotFolderMissesSibling(): boolean {
 //@ ensures \result === true
 export function spotTopCoversAll(): boolean {
   return covers("", true, "", "crates/a/src/lib.rs");
+}
+
+// pdd_spot: a passing plan check records plan.check while the contracts are written.
+//@ ensures \result === "plan.check"
+export function spotGatePlanCheck(): string {
+  return gateStep("plan check", "plan.spec");
+}
+
+// pdd_spot: a passing plan check never moves a plan that is proving back to planning.
+//@ ensures \result === ""
+export function spotGatePlanCheckKeepsProving(): string {
+  return gateStep("plan check", "prove.implement");
+}
+
+// pdd_spot: a passing trust account records proved after a repair.
+//@ ensures \result === "proved"
+export function spotGateTrustProves(): string {
+  return gateStep("trust", "prove.repair");
+}
+
+// pdd_spot: a passing trust account records nothing before the person approves the plan.
+//@ ensures \result === ""
+export function spotGateTrustBeforeApproval(): string {
+  return gateStep("trust", "plan.ready");
+}
+
+// pdd_spot: a current trust gate records ship.done while CI is wired.
+//@ ensures \result === "ship.done"
+export function spotGateShips(): string {
+  return gateStep("trust-gate", "ship.ci");
+}
+
+// pdd_spot: a passing ready check records setup.ready once.
+//@ ensures \result === ""
+export function spotGateReadyOnce(): string {
+  return gateStep("ready", "setup.ready");
 }

@@ -130,6 +130,12 @@ method covers (target : String) (folder : Bool) (stem : String) (unit : String) 
   do
     return Pure.covers target folder stem unit
 
+method gateStep (gate : String) (current : String) returns (res : String)
+  ensures ensures_1: (res = (if gate = "plan check" ∧ (current = "plan.intent" ∨ current = "plan.backend" ∨ current = "plan.spec") then "plan.check" else if gate = "trust" ∧ Pure.isProvingStep current then "proved" else if gate = "trust-gate" ∧ (current = "ship.build" ∨ current = "ship.ci") then "ship.done" else if gate = "ready" ∧ current ≠ "setup.ready" then "setup.ready" else "") : Prop)
+  ensures ensures_2: (res = "" ∨ res = "setup.ready" ∨ Pure.transitionRefusal current res = "" ∧ Pure.milestoneOf current ≤ Pure.milestoneOf res : Prop)
+  do
+    return Pure.gateStep gate current
+
 method spotProvingBeforeApproval  returns (res : String)
   ensures ensures_1: (res = "proving starts only after the person approves the plan: record approved once they say to prove it" : Prop)
   do
@@ -384,3 +390,33 @@ method spotTopCoversAll  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
     return Pure.spotTopCoversAll
+
+method spotGatePlanCheck  returns (res : String)
+  ensures ensures_1: (res = "plan.check" : Prop)
+  do
+    return Pure.spotGatePlanCheck
+
+method spotGatePlanCheckKeepsProving  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    return Pure.spotGatePlanCheckKeepsProving
+
+method spotGateTrustProves  returns (res : String)
+  ensures ensures_1: (res = "proved" : Prop)
+  do
+    return Pure.spotGateTrustProves
+
+method spotGateTrustBeforeApproval  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    return Pure.spotGateTrustBeforeApproval
+
+method spotGateShips  returns (res : String)
+  ensures ensures_1: (res = "ship.done" : Prop)
+  do
+    return Pure.spotGateShips
+
+method spotGateReadyOnce  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    return Pure.spotGateReadyOnce

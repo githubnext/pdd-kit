@@ -95,6 +95,22 @@ prove_correct covers by
   velvet_vcgen [covers] with (expose_names; try finish)
   all_goals (unfold Pure.covers; split_ifs <;> simp_all)
 
+prove_correct gateStep by
+  velvet_vcgen [gateStep] with (expose_names; try finish)
+  · unfold Pure.gateStep; rfl
+  · unfold Pure.gateStep
+    split_ifs with hCheck hTrust hGate hReady
+    · obtain ⟨-, hCurrent⟩ := hCheck
+      right; right; rcases hCurrent with rfl | rfl | rfl <;> decide
+    · obtain ⟨-, hCurrent⟩ := hTrust
+      unfold Pure.isProvingStep at hCurrent
+      simp only [decide_eq_true_eq] at hCurrent
+      right; right; rcases hCurrent with rfl | rfl | rfl <;> decide
+    · obtain ⟨-, hCurrent⟩ := hGate
+      right; right; rcases hCurrent with rfl | rfl <;> decide
+    · right; left; rfl
+    · left; rfl
+
 prove_correct spotProvingBeforeApproval by
   velvet_vcgen [spotProvingBeforeApproval] with (expose_names; try finish)
   all_goals decide
@@ -297,4 +313,28 @@ prove_correct spotFolderMissesSibling by
 
 prove_correct spotTopCoversAll by
   velvet_vcgen [spotTopCoversAll] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGatePlanCheck by
+  velvet_vcgen [spotGatePlanCheck] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGatePlanCheckKeepsProving by
+  velvet_vcgen [spotGatePlanCheckKeepsProving] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGateTrustProves by
+  velvet_vcgen [spotGateTrustProves] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGateTrustBeforeApproval by
+  velvet_vcgen [spotGateTrustBeforeApproval] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGateShips by
+  velvet_vcgen [spotGateShips] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotGateReadyOnce by
+  velvet_vcgen [spotGateReadyOnce] with (expose_names; try finish)
   all_goals decide

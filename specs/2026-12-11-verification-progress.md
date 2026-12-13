@@ -341,6 +341,7 @@ Each item is one vertical red-green-refactor slice through a public door.
 12. A passing `verus prove` + justified `trust` writes receipts; `Proved { proved }` is accepted. A passing ready check writes a receipt; `Setup.ready` is accepted.
 13. Editing one unit file afterwards makes `Proved { proved }` refused as stale.
 14. `Ship.done` refused while `trustGateState` is `stale`.
+15. Gates record their own steps (#535). Through `runTool`, a passing `plan check` of `.pdd-kit/plans/SLUG/plan.md` records `plan.check` for a plan at `plan.intent`, `plan.backend` or `plan.spec`. A passing `trust` (`tlc` for TLA+) records `proved` for each proving plan of that backend, and a passing `trust-gate --check` records `ship.done` for each plan of that backend at `ship.build` or `ship.ci`. A passing `ready` records `setup.ready` unless the setup is there already. Each claim goes through the same `withClaim` as `record`, so its rules and evidence decide. `gateStep` in `step-rules.ts` names the step, and its proved contract says the step may follow the plan's and never moves it to an earlier milestone. A project with no `.pdd-kit/state/` gets no write and no new output, and a record that can't be read or written costs one line on stderr, never the gate's exit code.
 
 **Phase 4: opt-in status lines (Claude Code, Droid, Copilot CLI).**
 15. Setup asks; "no" writes nothing; `--dry-run` prints the edit.
@@ -361,7 +362,7 @@ Each item is one vertical red-green-refactor slice through a public door.
 Settled:
 - [x] **Sharing across teammates:** not supported. PDD Kit is a single-user application; the core guide and each integration's README say the record is local and per machine.
 - [x] **Inline work:** shown as "quick check" under the synthetic slug `inline`.
-- [x] **Who records:** the skills only; people read with `show`.
+- [x] **Who records:** the skills, and the gates for the steps their own result shows (#535): `plan check`, `trust` (`tlc` for TLA+), `trust-gate --check` and `ready`. A skill's own `record` of the same step is a harmless repeat. People read with `show`.
 - [x] **Evidence for `Setup.ready`:** a receipt from the backend's ready check, as for the other gate tools.
 
 Still open, to settle while implementing:

@@ -22,6 +22,12 @@ import {
   spotFileMissesOther,
   spotFolderCoversFileIn,
   spotFolderMissesSibling,
+  spotGatePlanCheck,
+  spotGatePlanCheckKeepsProving,
+  spotGateReadyOnce,
+  spotGateShips,
+  spotGateTrustBeforeApproval,
+  spotGateTrustProves,
   spotIsStep,
   spotMilestoneNotAStep,
   spotMilestoneResult,
@@ -159,6 +165,20 @@ export function refuteUncoveredRunPasses(): string {
   return spotReceiptUncovered();
 }
 
+// pdd_refute: plan_check_moves_proving_back
+//@ skip
+//@ ensures \result === "plan.check"
+export function refutePlanCheckMovesProvingBack(): string {
+  return spotGatePlanCheckKeepsProving();
+}
+
+// pdd_refute: trust_proves_before_approval
+//@ skip
+//@ ensures \result === "proved"
+export function refuteTrustProvesBeforeApproval(): string {
+  return spotGateTrustBeforeApproval();
+}
+
 test("spotProvingBeforeApproval", () => assert.equal(spotProvingBeforeApproval(), "proving starts only after the person approves the plan: record approved once they say to prove it"));
 test("spotApprovalFromReady", () => assert.equal(spotApprovalFromReady(), ""));
 test("spotApprovalElsewhere", () => assert.equal(spotApprovalElsewhere(), "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove"));
@@ -210,3 +230,9 @@ test("spotFileMissesFolderLikeIt", () => assert.equal(spotFileMissesFolderLikeIt
 test("spotFolderCoversFileIn", () => assert.equal(spotFolderCoversFileIn(), true));
 test("spotFolderMissesSibling", () => assert.equal(spotFolderMissesSibling(), false));
 test("spotTopCoversAll", () => assert.equal(spotTopCoversAll(), true));
+test("spotGatePlanCheck", () => assert.equal(spotGatePlanCheck(), "plan.check"));
+test("spotGatePlanCheckKeepsProving", () => assert.equal(spotGatePlanCheckKeepsProving(), ""));
+test("spotGateTrustProves", () => assert.equal(spotGateTrustProves(), "proved"));
+test("spotGateTrustBeforeApproval", () => assert.equal(spotGateTrustBeforeApproval(), ""));
+test("spotGateShips", () => assert.equal(spotGateShips(), "ship.done"));
+test("spotGateReadyOnce", () => assert.equal(spotGateReadyOnce(), ""));
