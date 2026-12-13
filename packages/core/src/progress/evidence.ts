@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-import { gateBackends, trustGateState, type GateBackend } from "../backends/trust-kit/file.ts";
+import { gateBackends, trustGateFolderOf, trustGateState, type GateBackend } from "../backends/trust-kit/file.ts";
 import { checkPlan } from "../plans/plan-check.ts";
 import { shownPath } from "../workflows/lib/repository-paths.ts";
 import { planFormalLinks } from "../plans/plan-shape.ts";
@@ -89,7 +89,7 @@ const isGateBackend = (backend: string): backend is GateBackend => (gateBackends
 /** Why the project's CI doesn't check the plan's proof yet: a backend's trust gate isn't the one this pdd-kit writes. */
 async function shippedRefusal(root: string, plan: PlanProgress | undefined): Promise<string | undefined> {
   for (const backend of (plan?.backends ?? []).filter(isGateBackend)) {
-    const gate = await trustGateState(root, backend);
+    const gate = await trustGateState(trustGateFolderOf(root), backend);
     if (gate.state !== "current") return `the project's trust gate for ${backend} is ${gate.state}: run pdd-kit tool ${backend} trust-gate --check for what to do`;
   }
   return undefined;
