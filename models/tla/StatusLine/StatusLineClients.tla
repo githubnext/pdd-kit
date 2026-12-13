@@ -13,6 +13,15 @@ RejectsEarlyInstall ==
     phase = "ask" /\ entry.A = File("missing") /\ req.mode = "askNo"
     => ~Instead([entry EXCEPT !.A = File("kit1")], "pending")!Consent
 
+RejectsPrematureWrite ==
+    phase = "write"
+    => ~Instead([disk EXCEPT ![req.file] = File(req.cmd)], result)!Consent
+
+RejectsIncompleteRecord ==
+    phase = "offered" /\ result = "added" /\ ~req.again
+    => /\ ~Instead([disk EXCEPT !.rec = entry.rec], result)!Consent
+       /\ ~Instead([disk EXCEPT !.rec.written = File("missing")], result)!Consent
+
 RejectsLostCommand ==
     phase = "write" /\ entry.A = File("mine")
     => ~Instead([disk EXCEPT !.saved = "missing"], "pending")!Consent
@@ -38,6 +47,14 @@ RejectsStaleFingerprint ==
 RejectsUnlistedRemoval ==
     phase = "restored" /\ ~req.bound /\ entry.saved = "mine" /\ ~req.dry
     => ~Instead([entry EXCEPT !.saved = "missing"], result)!Bound
+
+RejectsFalseRestore ==
+    phase = "restored" /\ (~req.bound \/ entry.rec.kind # "live" \/ entry.A.line = "bad")
+    => ~Instead(entry, "put")!Bound
+
+RejectsRetainedRecord ==
+    phase = "restored" /\ req.bound /\ ~req.dry /\ entry.rec.kind = "live" /\ entry.A.line # "bad"
+    => ~Instead([disk EXCEPT !.rec = entry.rec], result)!Undo
 
 RejectsLostEdit ==
     phase = "restored" /\ req.bound /\ ~req.dry /\ entry.rec.created /\ entry.A.extra /\ entry.A.line = entry.rec.wrote
