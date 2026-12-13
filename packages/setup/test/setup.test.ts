@@ -790,6 +790,39 @@ test("a later setup from another pdd-kit path renews setup's own status line and
   assert.ok(!existsSync(saved));
 });
 
+async function freshStatusLine() {
+  const { home } = world([]);
+  const first = machineFor({ env: { HOME: home }, platform: "linux", dryRun: false, say() {} });
+  const claude = agents.find(entry => entry.id === "claude") as StatusLineAgent;
+  const state: SetupState = {};
+  const settings = claude.statusLine.settings(first);
+  assert.equal(existsSync(settings), false);
+  assert.equal((await offerStatusLine(claude, first, state, "yes", undefined)).ok, true);
+  return { claude, settings, state, second: { ...first, command: join(home, "other", "pdd-kit") } };
+}
+
+test("uninstall keeps settings added to a setup-created file before renewal", { skip }, async () => {
+  const { claude, settings, state, second } = await freshStatusLine();
+  writeFileSync(settings, JSON.stringify({ ...readJson(settings), theme: "night" }));
+  assert.deepEqual(await offerStatusLine(claude, second, state, undefined, undefined), { ok: true, done: "status line updated for this pdd-kit" });
+  const listed = listedStatusLine(claude, state)!;
+  assert.equal(restoreStatusLine(claude, second, state, listed.binding)?.ok, true);
+  assert.deepEqual(readJson(settings), { theme: "night" });
+});
+
+test("renewal leaves the line and its record unchanged when an unowned saved command appears", { skip }, async () => {
+  const { claude, settings, state, second } = await freshStatusLine();
+  const saved = join(second.dataHome, "statusline", "claude.json");
+  mkdirSync(dirname(saved), { recursive: true });
+  writeFileSync(saved, JSON.stringify({ command: "echo other" }));
+  const before = readFileSync(settings, "utf8");
+  const record = structuredClone(state);
+  assert.equal((await offerStatusLine(claude, second, state, "yes", undefined)).ok, true);
+  assert.equal(readFileSync(settings, "utf8"), before);
+  assert.deepEqual(state, record);
+  assert.deepEqual(readJson(saved), { command: "echo other" });
+});
+
 test("renews nothing when the command setup saved changed since, and keeps the setting as it is", { skip }, async () => {
   const w = world([]);
   const config = join(w.root, "claude-config");

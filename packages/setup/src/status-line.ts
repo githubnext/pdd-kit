@@ -84,7 +84,7 @@ function readSettings(file: string): Settings {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") return { problem: `couldn't read ${printedPath(file)}: ${(error as Error).message}` };
     // A link whose target is gone isn't a missing file: writing one would replace the person's link.
     const target = danglingTarget(file);
-    if (target !== undefined) return { problem: `${printedPath(file)} is a link to ${target}, which isn't there; fix or remove the link, then run setup again` };
+    if (target !== undefined) return { problem: `${printedPath(file)} is a link to ${printedPath(target)}, which isn't there; fix or remove the link, then run setup again` };
     return { path, text: null, config: {} };
   }
   if (text.trim() === "") return { path, text, config: {} };
@@ -257,6 +257,9 @@ type Recorded = Exclude<StatusLineRecord, { declined: true }>;
  */
 function renewStatusLine(agent: StatusLineAgent, machine: Machine, state: SetupState, file: string, edit: Extract<Edit, { path: string }>, earlier: Recorded): Offered {
   const saved = originalFile(machine, agent);
+  if (earlier.original === undefined && present(saved)) {
+    return { ok: true, done: `kept your status line: setup won't reuse or replace the saved command in ${printedPath(saved)}` };
+  }
   if (earlier.original !== undefined) {
     const bytes = readRegularFile(saved);
     if (bytes === undefined || sha256(bytes) !== earlier.original) return { ok: true, done: `kept your status line: the saved command in ${printedPath(saved)} changed since setup wrote it` };
@@ -308,7 +311,8 @@ export function restoreStatusLine(agent: { id: string; label: string }, machine:
   const now = readSettings(path);
   if ("problem" in now) return { ok: false, why: `couldn't put back ${agent.label}'s status line: ${now.problem}` };
   let done: string;
-  if (same(now.config.statusLine, wrote) && created && now.text !== null && sha256(now.text) === written) {
+  const onlyStatusLine = Object.keys(now.config).length === 1 && Object.hasOwn(now.config, "statusLine");
+  if (same(now.config.statusLine, wrote) && created && onlyStatusLine && now.text !== null && sha256(now.text) === written) {
     machine.say(`  ${verb("removing", "would remove")} ${printedPath(path)}, which setup made`);
     if (!machine.dryRun) rmSync(now.path, { force: true });
     done = "removed the settings file setup made";

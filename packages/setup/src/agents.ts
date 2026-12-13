@@ -307,7 +307,7 @@ function openCodeConfig(machine: Machine, name: "opencode" | "tui" | "cli"): Ope
     // target is gone, which the rename would replace.
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") return failed(`couldn't read ${printedPath(path)}: ${(error as Error).message}`);
     const target = danglingTarget(path);
-    if (target !== undefined) return failed(`${printedPath(path)} is a link to ${target}, which isn't there; fix or remove the link, then run setup again`);
+    if (target !== undefined) return failed(`${printedPath(path)} is a link to ${printedPath(target)}, which isn't there; fix or remove the link, then run setup again`);
     const jsonc = join(folder, `${name}.jsonc`);
     if (present(jsonc)) {
       if (name !== "opencode") return { jsonc };
