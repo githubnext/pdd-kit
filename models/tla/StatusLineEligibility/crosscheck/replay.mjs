@@ -25,6 +25,7 @@ const edges = [
   offer("copilot", broken, "prior"), offer("claude", broken, "no"), offer("droid", broken, "ask"), offer("claude", broken, "yes", "Ann", true),
   offer("winCopilot", absent), offer("winCopilot", absent, "yes", "%USERNAME%"), offer("winCopilot", live, "yes", "50%"),
   offer("winCopilot", broken, "ask", "50%"), offer("winCopilot", broken, "no", "%"), offer("winCopilot", broken),
+  plugin("install", [broken, broken, absent]), plugin("uninstall", [broken, broken, broken]),
   plugin("install", [broken, absent, absent]), plugin("install", [absent, broken, absent]), plugin("install", [live, listed, broken]),
   plugin("install", [absent, live, broken], true), plugin("install", [file("invalid"), broken, absent]),
   plugin("uninstall", [broken, listed, listed]), plugin("uninstall", [listed, broken, listed]), plugin("uninstall", [listed, listed, broken]),

@@ -6,10 +6,13 @@ TraceInit == trace \in DOMAIN Runs /\ steps = 0 /\ Start(Event.req, Event.entry)
 TraceNext == Next /\ UNCHANGED trace /\ steps' = IF phase = "done" THEN steps ELSE steps + 1
 TraceSpec == TraceInit /\ [][TraceNext]_<<vars, trace, steps>>
 
-\* Fail, rather than filter out a call, if its input is outside the model,
-\* its result differs, or it takes more than eight steps without returning.
+\* An absent file has an observation. Dropping the observation entirely must
+\* fail even when both snapshots agree on the truncated list of paths.
+Truncated == SubSeq(Event.entry, 1, Len(Event.entry) - 1)
+Incomplete == INSTANCE StatusLineEligibility WITH entry <- Truncated, disk <- Truncated
+
 Matches ==
-    /\ steps = 0 => Init
+    /\ steps = 0 => Init /\ ~Incomplete!Init
     /\ steps <= 8
     /\ phase = "done" =>
         /\ result = Event.result /\ disk = Event.disk

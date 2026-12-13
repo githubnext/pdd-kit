@@ -30,6 +30,12 @@ RejectsHiddenFailure ==
     phase = "done" /\ Count > 1 /\ entry[1].link /\ entry[1].body = "gone" =>
     ~Instead(entry, "installed")!Preflight
 
+SecondFile == INSTANCE StatusLineEligibilitySpec WITH fault <- 2
+
+RejectsLaterFault ==
+    phase = "done" /\ Count > 1 /\ entry[1] = [link |-> TRUE, body |-> "gone"] /\ entry[2] = entry[1] =>
+    ~SecondFile!Preflight
+
 RejectsMissedRemoval ==
     phase = "done" /\ Count = 3 /\ ~req.dry /\ fault = 0 /\ entry[3].body = "kit" =>
     ~Instead([disk EXCEPT ![3] = entry[3]], result)!Lists
