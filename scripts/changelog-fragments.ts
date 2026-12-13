@@ -1,10 +1,10 @@
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { join, posix } from "node:path";
 
 import { resolveProgram, spawnProgramSync } from "../packages/core/src/program-launch.ts";
 import { completeNulList } from "../packages/core/src/readers/changelog-changes.ts";
 import { printedPath } from "../packages/core/src/workflows/lib/printed-path.ts";
-import { changelogDirectories, SECTIONS } from "./build-release-notes.ts";
+import { changelogDirectories, readChangelogFile, SECTIONS } from "./build-release-notes.ts";
 
 const unreleased = "## [Unreleased]";
 
@@ -107,22 +107,30 @@ export function checkFragments(root: string) {
       .sort().map(name => `${folder}/${name}`);
     if (!paths.length) continue;
     const file = posix.join(directory, "CHANGELOG.md");
-    if (!lstatSync(join(root, file), { throwIfNoEntry: false })?.isFile()) {
+    let changelog;
+    try {
+      changelog = readChangelogFile(join(root, file));
+    } catch (error) {
+      problems.push(`${printedPath(file)}: ${message(error)}`);
+      continue;
+    }
+    if (changelog === undefined) {
       problems.push(`${printedPath(folder)}: this package has no CHANGELOG.md file to collect into.`);
       continue;
     }
     const fragments: Fragment[] = [];
     for (const path of paths) {
       try {
-        if (!lstatSync(join(root, path)).isFile()) throw new Error(`${printedPath(path)}: expected a file, not a directory or link.`);
-        fragments.push(parseFragment(readFileSync(join(root, path), "utf8"), path));
+        const text = readChangelogFile(join(root, path));
+        if (text === undefined) throw new Error(`${printedPath(path)}: expected a file, not a directory or link.`);
+        fragments.push(parseFragment(text, path));
       } catch (error) {
         problems.push(message(error));
       }
     }
     if (fragments.length !== paths.length) continue;
     try {
-      const text = addToUnreleased(readFileSync(join(root, file), "utf8"), fragments);
+      const text = addToUnreleased(changelog, fragments);
       collected.push({ file, text, paths });
     } catch (error) {
       problems.push(`${printedPath(file)}: ${message(error)}`);

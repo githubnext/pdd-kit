@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import { spawnProgramSync, thisNode } from "../packages/core/src/program-launch.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
+import { needsLinks } from "../packages/core/test/support/links.ts";
 import { writeStandIn } from "../packages/core/test/support/stand-in.ts";
 import { checkFragments, collectFragments, packagesMissingFragments, parseFragment } from "../scripts/changelog-fragments.ts";
 
@@ -118,6 +119,20 @@ test("check reports all invalid fragments and unsafe destinations before collect
     if (text) assert.equal(readFileSync(join(root, `packages/${name}/CHANGELOG.md`), "utf8"), text);
     assert.ok(existsSync(join(root, `packages/${name}/changelog.d/valid.md`)));
   }
+});
+
+test("check rejects both a linked fragment and a linked destination", { skip: needsLinks }, () => {
+  const root = temporary();
+  put(root, "CHANGELOG.md", header);
+  put(root, "packages/a/changelog.d/valid.md", "### Fixed\n- A fix\n");
+  mkdirSync(join(root, "changelog.d"));
+  symlinkSync(join(root, "packages/a/changelog.d/valid.md"), join(root, "changelog.d/link.md"), "file");
+  symlinkSync(join(root, "CHANGELOG.md"), join(root, "packages/a/CHANGELOG.md"), "file");
+  const { collected, problems } = checkFragments(root);
+  assert.deepEqual(collected, []);
+  assert.equal(problems.length, 2);
+  assert.match(problems[0]!, /changelog\.d\/link\.md: expected a file/);
+  assert.match(problems[1]!, /packages\/a\/changelog\.d: this package has no CHANGELOG\.md/);
 });
 
 test("reminders match each changed workspace to its own changelog or fragment", () => {

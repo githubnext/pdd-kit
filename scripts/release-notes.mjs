@@ -1,9 +1,8 @@
 #!/usr/bin/env node
-import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { isReleaseTag } from "../packages/core/src/release-rules.ts";
-import { buildReleaseNotes, changelogDirectories } from "./build-release-notes.ts";
+import { buildReleaseNotes, changelogDirectories, readChangelogFile } from "./build-release-notes.ts";
 
 const [tag, prerelease] = process.argv.slice(2);
 if (!isReleaseTag(tag ?? "") || (prerelease !== "true" && prerelease !== "false")) {
@@ -45,9 +44,6 @@ The installer checks the archive for your machine against this release's \`SHA25
 `);
 
 const root = join(import.meta.dirname, "..");
-const changelogs = changelogDirectories(root).map(directory => {
-  const file = join(root, directory, "CHANGELOG.md");
-  return lstatSync(file, { throwIfNoEntry: false })?.isFile() ? readFileSync(file, "utf8") : "";
-});
+const changelogs = changelogDirectories(root).map(directory => readChangelogFile(join(root, directory, "CHANGELOG.md")) ?? "");
 const changes = buildReleaseNotes(tag, changelogs) || `[View commits through ${tag}](https://github.com/githubnext/pdd-kit/commits/${tag}/)`;
 process.stdout.write(`\n## What's changed\n\n${changes}`);

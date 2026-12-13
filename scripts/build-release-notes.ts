@@ -1,7 +1,26 @@
-import { lstatSync, readdirSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const SECTIONS: readonly string[] = ["Breaking Changes", "Added", "Changed", "Fixed", "Removed", "Security"];
+
+export function readChangelogFile(path: string): string | undefined {
+  let fd;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  } catch (error) {
+    if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return undefined;
+    throw error;
+  }
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    // Windows has no O_NOFOLLOW. Check the name against the open file before reading its descriptor.
+    const named = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+    if (!opened.isFile() || !named?.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) return undefined;
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
 
 export function changelogDirectories(root: string): string[] {
   const directories = [""];

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 
@@ -7,6 +7,7 @@ import { load } from "js-yaml";
 
 import { spawnProgramSync, thisNode } from "../packages/core/src/program-launch.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
+import { needsLinks } from "../packages/core/test/support/links.ts";
 
 test("the release job publishes the reviewed notes file without appending GitHub's PR titles or mentions", () => {
   const workflow = load(readFileSync(join(import.meta.dirname, "../.github/workflows/release.yml"), "utf8")) as {
@@ -69,6 +70,15 @@ The installer checks the archive for your machine against this release's \`SHA25
 
 [View commits through 0.2.0-rc.1](https://github.com/githubnext/pdd-kit/commits/0.2.0-rc.1/)`);
   assert.doesNotMatch(stdout, /\/main\/scripts\/|contents\/scripts\/install\.(sh|ps1) /, "no command fetches the installer from the default branch");
+});
+
+test("a linked changelog and a directory named CHANGELOG.md supply no release notes", { skip: needsLinks }, () => {
+  const root = checkout();
+  const target = join(temporary(), "other.md");
+  writeFileSync(target, "## [0.0.1]\n\nAnother project's release.\n");
+  symlinkSync(target, join(root, "CHANGELOG.md"), "file");
+  mkdirSync(join(root, "packages/core/CHANGELOG.md"));
+  assert.deepEqual(preview(root, "0.0.1", "false"), preview(withoutChangelogs, "0.0.1", "false"));
 });
 
 test("tells a stable release's readers to install it by its version", () => {
