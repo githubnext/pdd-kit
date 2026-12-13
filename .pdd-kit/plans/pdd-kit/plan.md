@@ -28,7 +28,7 @@
   - `pdd-kit mcp`, `ast_grep`, native `astGrep` → `runMcpServer`, `runAstGrep`, `ast_grep`: The MCP server, the tool and the native search together keep a roots-capable client's searches inside its roots.
   - `ast_grep`, native `astGrep` → `runAstGrep`, `ast_grep`, `validSkip`, `nextPageSkip`, `limitLine`: The tool pages the native search's ordered matches, and its limit line names where the next page starts.
   - `pdd-kit tool env`, `pdd-kit-atomic`, `pdd-kit-pi`, the OpenCode plugin → `sessionEnvironment`, `pddKit`, `pddKit`, `pddKit`: Every agent session, with an extension or a session hook, gets its PATH from the one sessionEnvironment.
-  - `pdd-kit tool progress record` → `runProgress`, `isStep`, `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `recordedWorktree`, `covers`: Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
+  - `pdd-kit tool progress record` → `runProgress`, `isStep`, `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `recordedWorktree`, `covers`, `gateStep`: Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
   - The install lock, `takeInstallLock` → `takeInstallLock`, `jobRecordOf`, `takeover`, `took_lock`, `created`, `opened`, `live`, `ends`, `list_step`, `add`, `take`, `open_job`, `end_each`: Takes the lock of installing one tool at one version, and on Windows ends what a killed holder's commands left in its job, before an install runs its own commands.
   - `pdd-kit setup`, `pdd-kit uninstall` → `runSetup`, `runUninstall`, `SetupProtocolSpec`: Setup and uninstall, run again after a run stopped partway, finish from a true record and never touch an item another source put there.
   - `tools.yml` → `tools`, `knownPlatform`, `linksKept`, `entryKind`, `nameKept`, `entryMode`, `externalAttributes`, `entryBefore`, `nameFlags`, `relativeTarget`, `linkKept`, `keepsCompressed`, `entryZip64`, `directoryRecord`, `readBack`, `zip64End`, `versionNeeded`, `glibcVersions`, `floorIndex`, `platformOf`, `lastEndAt`, `endRecordAt`, `zip64End`, `blockAfter`, `zip64Block`, `centralEntries`, `entrySpans`, `partsOf`, `firstTooLarge`, `readyModules`, `missingSources`, `isToolsTag`, `isCommit`, `unlisted`, `eachOnce`, `missingParts`, `wrongSums`, `tripleOf`, `bundleOf`, `lookup`, `renamed`, `archiveOf`, `toolchainArchives`, `fetchTakesArguments`, `wrongDigests`, `copyAllowed`: Builds every proof tool the backends install from pinned inputs on each platform, smoke-tests it, and publishes the set, checksummed and attested, as one release.
@@ -73309,7 +73309,7 @@ Scenario: a session's shell finds the pdd-kit command after session start
 
 </details>
 
-## 21. `pdd-kit tool progress record` → [`runProgress`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/progress-cli.ts#L230-L249), [`isStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L66-L70), [`transitionRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L77-L100), [`tryRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L123-L132), [`waitingOn`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L135-L144), [`milestoneOf`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L147-L160), [`finishesMilestone`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L163-L167), [`planClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L175-L196), [`setupClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L199-L206), [`quickClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L209-L216), [`triesAfter`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L225-L232), [`evidenceNeeded`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L239-L250), [`receiptProblem`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L257-L266), [`recordedWorktree`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L269-L274), [`covers`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L281-L287)
+## 21. `pdd-kit tool progress record` → [`runProgress`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/progress-cli.ts#L230-L249), [`isStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L66-L70), [`transitionRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L77-L100), [`tryRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L123-L132), [`waitingOn`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L135-L144), [`milestoneOf`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L147-L160), [`finishesMilestone`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L163-L167), [`planClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L175-L196), [`setupClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L199-L206), [`quickClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L209-L216), [`triesAfter`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L225-L232), [`evidenceNeeded`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L239-L250), [`receiptProblem`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L257-L266), [`recordedWorktree`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L269-L274), [`covers`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L281-L287), [`gateStep`](https://github.com/githubnext/pdd-kit/blob/c7250ec9d184c57a0420cb687ce57e1b9db569b5/packages/core/src/progress/step-rules.ts#L295-L305)
 
 - **Description:** Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
 
@@ -73439,6 +73439,16 @@ export function recordedWorktree(exitCode: number, worktree: string): string {
 export function covers(target: string, folder: boolean, stem: string, unit: string): boolean {
   // A target covers a file when it is the file, a folder holding it, or a file it shares its name with up to a dot in the same folder, as x.ts covers x.spec.lean
   //@ ensures \result === (unit === target || (folder ? (target === "" || unit.slice(0, target.length + 1) === target + "/") : (stem !== "" && unit.slice(0, stem.length + 1) === stem + "." && unit.slice(stem.length + 1).indexOf("/") < 0)))
+```
+
+[`step-rules.ts:295-299`](https://github.com/githubnext/pdd-kit/blob/c7250ec9d184c57a0420cb687ce57e1b9db569b5/packages/core/src/progress/step-rules.ts#L295-L299)
+
+```typescript
+export function gateStep(gate: string, current: string): string {
+  // Each gate records only its own step, and only from the steps before it in its stage
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  // A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone
+  //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
 ```
 
 </details>
@@ -74838,6 +74848,195 @@ Scenario: a gate's run is bound to what it was given to check: its files, Verus'
   Given trust and tlc calls with files, options, a crate and a spec
   When  their targets are read
   Then  each names its files, the crate's or spec's folder, and nothing outside the project
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>Each gate records only its own step, and only from the steps before it in its stage</summary>
+
+```mermaid
+flowchart LR
+  G["a gate passes"] --> P{"plan check, the plan at plan.intent, plan.backend or plan.spec?"}
+  P -- yes --> C["plan.check"]
+  G --> T{"trust, the plan proving?"}
+  T -- yes --> V["proved"]
+  G --> S{"trust-gate --check, the plan at ship.build or ship.ci?"}
+  S -- yes --> D["ship.done"]
+  G --> R{"ready, the setup not ready yet?"}
+  R -- yes --> Y["setup.ready"]
+```
+
+**Caption:** A passing plan check moves a plan at plan.spec to plan.check, a passing trust account moves a proving plan to proved, a current trust gate moves a plan at ship.ci to ship.done, and a passing ready check moves a setup to setup.ready once. The step's evidence is still checked, as for any claim.
+
+**Formal spec**
+
+[`step-rules.ts:295-299`](https://github.com/githubnext/pdd-kit/blob/c7250ec9d184c57a0420cb687ce57e1b9db569b5/packages/core/src/progress/step-rules.ts#L295-L299)
+
+```typescript
+export function gateStep(gate: string, current: string): string {
+  // Each gate records only its own step, and only from the steps before it in its stage
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a passing plan check records plan.check while the contracts are written.</summary>
+
+```gherkin
+@test @proved @spotGatePlanCheck
+Scenario: a passing plan check records plan.check while the contracts are written.
+  Given gateStep("plan check", "plan.spec")
+  When  the rule decides
+  Then  it gives "plan.check"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing trust account records proved after a repair.</summary>
+
+```gherkin
+@test @proved @spotGateTrustProves
+Scenario: a passing trust account records proved after a repair.
+  Given gateStep("trust", "prove.repair")
+  When  the rule decides
+  Then  it gives "proved"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a current trust gate records ship.done while CI is wired.</summary>
+
+```gherkin
+@test @proved @spotGateShips
+Scenario: a current trust gate records ship.done while CI is wired.
+  Given gateStep("trust-gate", "ship.ci")
+  When  the rule decides
+  Then  it gives "ship.done"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing ready check records setup.ready once.</summary>
+
+```gherkin
+@test @proved @spotGateReadyOnce
+Scenario: a passing ready check records setup.ready once.
+  Given gateStep("ready", "setup.ready")
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing trust account records proved for each plan its backend proves, once every backend's passing runs cover the plan; a failing one records nothing</summary>
+
+```gherkin
+@integration @passed
+Scenario: a passing trust account records proved for each plan its backend proves, once every backend's passing runs cover the plan; a failing one records nothing
+  Given a plan of Verus at prove.repair and a plan of Verus and LemmaScript at prove.implement
+  When  Verus's trust account fails, then passes, then LemmaScript's passes
+  Then  nothing moves, then the first plan is proved, then the second is too
+```
+
+</details>
+
+<details>
+<summary>Scenario: in a project that keeps no progress record, the gates write nothing and print what they always have</summary>
+
+```gherkin
+@integration @passed
+Scenario: in a project that keeps no progress record, the gates write nothing and print what they always have
+  Given a project with no .pdd-kit/state folder
+  When  trust, ready and plan check pass in it
+  Then  each prints only its own output, exits as before, and no file changes
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone</summary>
+
+```mermaid
+flowchart LR
+  A["plan at prove.implement"] -- "plan check passes" --> A
+  B["plan at plan.ready"] -- "trust passes" --> B
+  C["plan at prove.repair"] -- "trust passes" --> D["proved, a later step"]
+```
+
+**Caption:** A plan that is proving stays where it is when its plan check passes, and a plan waiting for approval isn't proved by a passing trust account.
+
+**Formal spec**
+
+[`step-rules.ts:295-299`](https://github.com/githubnext/pdd-kit/blob/c7250ec9d184c57a0420cb687ce57e1b9db569b5/packages/core/src/progress/step-rules.ts#L295-L299)
+
+```typescript
+export function gateStep(gate: string, current: string): string {
+  //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
+  // A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone
+  //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a passing plan check never moves a plan that is proving back to planning.</summary>
+
+```gherkin
+@test @proved @spotGatePlanCheckKeepsProving
+Scenario: a passing plan check never moves a plan that is proving back to planning.
+  Given gateStep("plan check", "prove.implement")
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: a passing trust account records nothing before the person approves the plan.</summary>
+
+```gherkin
+@test @proved @spotGateTrustBeforeApproval
+Scenario: a passing trust account records nothing before the person approves the plan.
+  Given gateStep("trust", "plan.ready")
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: plan_check_moves_proving_back</summary>
+
+```gherkin
+@test @refuted @refutePlanCheckMovesProvingBack
+Scenario: plan_check_moves_proving_back
+  Given gateStep("plan check", "prove.implement")
+  When  the rule decides
+  Then  it gives "plan.check", which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: trust_proves_before_approval</summary>
+
+```gherkin
+@test @refuted @refuteTrustProvesBeforeApproval
+Scenario: trust_proves_before_approval
+  Given gateStep("trust", "plan.ready")
+  When  the rule decides
+  Then  it gives "proved", which it can't
 ```
 
 </details>
@@ -87281,6 +87480,9 @@ The kind of try a step counts: tryKindOf("plan.review") is "review", tryKindOf("
 
 **transitionRefusal**:
 Why a plan can't move from its current step to the next, or "" when it can: transitionRefusal("plan.ready", "approved") is "", and transitionRefusal("plan.write", "prove.implement") says proving starts only after the person approves the plan.
+
+**milestoneOf**:
+The index of the milestone a plan's checklist shows a step under, 0 to 7 in the order a plan goes through them, or -1 for a word that isn't a plan's step: milestoneOf("plan.spec") is 1, milestoneOf("blocked") 6, and milestoneOf("setup.ready") -1.
 
 **tryRefusal**:
 Why a try of a kind can't follow the tries before it, or "" when it can: tryRefusal("review", 2, 3) is "", and tryRefusal("review", 5, 6) says reviewers get at most 5 tries, and this is try 6.
