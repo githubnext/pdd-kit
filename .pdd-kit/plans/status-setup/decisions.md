@@ -6,4 +6,13 @@ A status line belongs to the profile that accepted the offer. Setup preserves ot
 
 ## Limits
 
-The bounded model covers one agent, two profiles, two offers and one restore. The follow-ups in [issue 645](https://github.com/githubnext/pdd-kit/issues/645) are part of this plan now: setup refuses a dangling settings link, writes no Copilot command for a path with `%`, and renews its own line for another PDD Kit command. The maintainer confirmed that setup renews its own line for another PDD Kit command without asking again, since the person agreed when setup first wrote it, and that `--status-line no` still prevents it.
+The model covers one agent outside Windows, two profiles, at most two offers and one restore. The plan also keeps two [issue 645](https://github.com/githubnext/pdd-kit/issues/645) cases outside that model. Setup refuses a dangling settings link and leaves it in place. On Windows, setup writes no Copilot command if the PDD Kit path contains `%`.
+
+The maintainer confirmed that setup renews its own line for another PDD Kit command without asking again. The person agreed when setup first wrote the line. `--status-line no` still prevents renewal. Renewal keeps the earlier setting for uninstall, not the previous PDD Kit command.
+
+## Additional renewal cases (not reviewed)
+
+The plan assumes these rules for [#654](https://github.com/githubnext/pdd-kit/pull/654):
+
+- If setup saved no command and a command file appears before renewal, setup leaves the file, settings and record alone.
+- If setup created the settings file, uninstall still keeps other keys the person added before renewal. A matching file hash alone does not authorize deletion.
