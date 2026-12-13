@@ -46,6 +46,8 @@ const edges = [
   { retry: { cmd: "kit1", edit: "padded1" } }, { first: "mine", retry: { cmd: "kit2" }, edit: "padded2" },
   { first: "mine", mismatch: true }, { first: "mine", edit: "theirs" }, { first: "mine", edit: "extra" }, { edit: "extra" },
   { first: "mine", saved: "link" }, { first: "mine", saved: "changed" }, { first: "mine", preview: true }, { edit: "bad" },
+  { first: "mine", mode: "askYes" }, { first: "mine", retry: { cmd: "kit2", dry: true, mode: "skip" } },
+  { first: "mine", retry: { cmd: "kit2", saved: "link", mode: "yes" } },
 ];
 
 const commands = { mine: "echo sky", theirs: "echo night", kit1: "'/kit1' tool progress status-line claude", kit2: "'/kit2' tool progress status-line claude" };
