@@ -200,11 +200,11 @@ The command is `pdd-kit tool progress status-line AGENT`, with the full path of 
 - **If you say no**, setup changes nothing, and does not ask again in a later run. To add the status line later, run `pdd-kit setup --status-line yes`.
 - **If you already have a status line**, it keeps showing, above PDD Kit's line. Setup saves its command in `~/.pdd-kit/statusline/AGENT.json`, such as `claude.json`, and PDD Kit's command runs it first. Only you can read that file, since a command can hold a key or a password. Setup never prints the command. Setup keeps its other settings, such as `padding`. On Windows, setup keeps your status line and adds nothing, because PDD Kit cannot run your command beside its own there.
 - **If the settings file is not a JSON object**, or your status line is not a command, setup changes nothing. The agent's row says why.
-- **If the settings file is a link whose target is missing**, setup changes nothing, names the missing target, and leaves the link as it is. OpenCode's settings files get the same check.
-- **On Windows, if the path of the `pdd-kit` command holds a `%`**, setup adds no status line to Copilot CLI and says why: cmd.exe reads `%NAME%` as a variable, even inside quotes.
-- **Setup manages one settings file for each agent.** If it already set the status line in another file, such as another Claude Code profile in `$CLAUDE_CONFIG_DIR`, or the command it saved from before is still in `~/.pdd-kit/statusline`, setup changes nothing and says why. The one exception is updating its own line for another `pdd-kit`, which the next point describes. Run `pdd-kit uninstall` first to move PDD Kit's status line to another profile.
-- **If you run setup from PDD Kit in another place**, such as a new home folder, setup points the status line it added at the new `pdd-kit` command, without asking again. Your earlier status line stays recorded, so uninstall still puts it back. With `--status-line no`, setup leaves it as it is.
-- **The installer runs setup without a terminal to ask in**, so it adds no status line. Setup's output ends with the command to run.
+- **Missing link target.** Setup never replaces a settings link whose target is missing. If you request a change, setup reports the missing target. This check also applies to OpenCode settings.
+- **Copilot CLI on Windows.** If the `pdd-kit` path contains `%`, setup leaves the status line unchanged. Windows expands `%NAME%` even inside double quotes.
+- **One profile per agent.** To move the status line to another profile, run `pdd-kit uninstall` first.
+- **New command path.** Setup updates its own unchanged status line without asking again. It keeps your original setting for uninstall. If a saved command no longer matches the record, setup leaves the status line unchanged.
+- **Automatic installation.** Without a terminal, the installer can update an existing PDD Kit status line but cannot add one.
 - **Uninstall puts back the `statusLine` setting that was there**, or removes the setting if there was none. It changes no other setting. If you changed the status line since setup set it, uninstall keeps your setting and names it. If setup made the settings file and nothing else went in it, uninstall removes the file. Setup keeps no copy of the file, which can hold keys and other secrets: it records the setting that was there, the one it wrote, and a SHA-256 hash of the file it wrote, in `~/.pdd-kit/setup.json`, which only you can read. Uninstall changes only the settings file it listed: if setup's record or the file changes while uninstall asks, uninstall keeps it as it is and says so.
 
 Setup takes these options for the status line:
@@ -212,7 +212,7 @@ Setup takes these options for the status line:
 | Option | What it does |
 | --- | --- |
 | `--status-line yes` | Adds PDD Kit's status line without asking. |
-| `--status-line no` | Does not add PDD Kit's status line, and does not ask. |
+| `--status-line no` | Skips both installation and updates of the status line without asking. |
 | `--dry-run` | Prints the edit to each settings file, and changes nothing. |
 
 ## Run setup again
