@@ -6,35 +6,41 @@
 
 # Summary
 
-- **What it does:** Setup offers a status line for one agent. Uninstall uses the latest restore record, which can point back to an earlier PDD Kit command. TLC checked a model with two profiles, at most two offers and one restore. This draft does not prove the TypeScript.
+- **What it does:** Setup offers a status line for one agent, and renews its own line for another PDD Kit command. Uninstall uses the latest restore record, which keeps the person's earlier setting across a renewal. TLC checked a model with two profiles, at most two offers and one restore. This draft does not prove the TypeScript.
 - **Entrypoints:**
-  - `pdd-kit setup` → `offerStatusLine`: Offers one agent a status line and records an accepted edit for uninstall.
+  - `pdd-kit setup` → `offerStatusLine`: Offers one agent a status line, renews setup's own line for another PDD Kit command, and records each edit for uninstall.
   - `pdd-kit uninstall` → `restoreStatusLine`: Checks the listed record and settings path before restoring the previous setting or keeping a later edit.
 
 # Entrypoints
 
-## 1. `pdd-kit setup` → [`offerStatusLine`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/status-line.ts#L144-L227)
+## 1. `pdd-kit setup` → [`offerStatusLine`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/packages/setup/src/status-line.ts#L164-L274)
 
-- **Description:** Offers one agent a status line and records an accepted edit for uninstall.
+- **Description:** Offers one agent a status line, renews setup's own line for another PDD Kit command, and records each edit for uninstall.
 
 ### Formal Model
 
 <details>
 <summary>Formal model</summary>
 
-[`StatusLineSpec.tla:4-35`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L4-L35)
+[`StatusLineSpec.tla:4-50`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/models/tla/StatusLine/StatusLineSpec.tla#L4-L50)
 
 ```tla
+\* An offer for another pdd-kit command finds the line setup itself wrote, in the file its live record names.
+Renewing ==
+    /\ req.mode \notin {"restore", "no"}
+    /\ entry.rec.kind = "live" /\ entry.rec.file = req.file
+    /\ entry[req.file].line = entry.rec.wrote /\ entry.rec.wrote # req.cmd
+
 \* Setup skips the prompt for a saved command or another profile's record and keeps any command that appears during the prompt.
 KeepsOwner ==
     req.mode # "restore" =>
     /\ (initial.saved # "missing" \/ (initial.rec.kind = "live" /\ initial.rec.file # req.file))
-       => ~asked /\ disk = initial
-    /\ entry.saved # "missing" => disk = entry
+       => ~asked /\ IF Renewing THEN disk.saved = initial.saved ELSE disk = initial
+    /\ entry.saved # "missing" => IF Renewing THEN disk.saved = entry.saved ELSE disk = entry
 
 \* Setup needs a real yes to install. It records the previous setting before writing and keeps a live record on refusal.
 Consent ==
-    req.mode # "restore" =>
+    req.mode # "restore" /\ ~Renewing =>
     LET line == entry[req.file].line
         yes == ~req.dry /\ (req.mode = "yes" \/ (asked /\ req.mode = "askYes"))
         prior == IF line = "missing" THEN "empty" ELSE line
@@ -57,6 +63,15 @@ Consent ==
             /\ IF result = "added" THEN disk[req.file].line = req.cmd
                ELSE IF asked /\ req.mode = "askNo" /\ entry.rec.kind = "none" /\ entry.saved = "missing"
                     THEN disk.rec.kind = "declined" ELSE disk = entry
+
+\* Setup renews its own line for another command without asking and keeps the person's earlier setting. A changed saved command or a dry run changes nothing.
+Renew ==
+    Renewing /\ phase = "offered" =>
+    /\ ~asked /\ disk.B = entry.B /\ disk.saved = entry.saved
+    /\ IF ~req.dry /\ (~entry.rec.original \/ entry.saved = "mine")
+       THEN /\ result = "renewed" /\ disk[req.file] = [entry[req.file] EXCEPT !.line = req.cmd]
+            /\ disk.rec = [entry.rec EXCEPT !.wrote = req.cmd]
+       ELSE disk = entry
 ```
 
 </details>
@@ -72,18 +87,24 @@ Consent ==
 
 **Formal model**
 
-[`StatusLineSpec.tla:4-35`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L4-L35)
+[`StatusLineSpec.tla:4-50`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/models/tla/StatusLine/StatusLineSpec.tla#L4-L50)
 
 ```tla
+\* An offer for another pdd-kit command finds the line setup itself wrote, in the file its live record names.
+Renewing ==
+    /\ req.mode \notin {"restore", "no"}
+    /\ entry.rec.kind = "live" /\ entry.rec.file = req.file
+    /\ entry[req.file].line = entry.rec.wrote /\ entry.rec.wrote # req.cmd
+
 \* Setup skips the prompt for a saved command or another profile's record and keeps any command that appears during the prompt.
 KeepsOwner ==
     req.mode # "restore" =>
     /\ (initial.saved # "missing" \/ (initial.rec.kind = "live" /\ initial.rec.file # req.file))
-       => ~asked /\ disk = initial
-    /\ entry.saved # "missing" => disk = entry
+       => ~asked /\ IF Renewing THEN disk.saved = initial.saved ELSE disk = initial
+    /\ entry.saved # "missing" => IF Renewing THEN disk.saved = entry.saved ELSE disk = entry
 
 Consent ==
-    req.mode # "restore" =>
+    req.mode # "restore" /\ ~Renewing =>
     LET line == entry[req.file].line
         yes == ~req.dry /\ (req.mode = "yes" \/ (asked /\ req.mode = "askYes"))
         prior == IF line = "missing" THEN "empty" ELSE line
@@ -106,6 +127,14 @@ Consent ==
             /\ IF result = "added" THEN disk[req.file].line = req.cmd
                ELSE IF asked /\ req.mode = "askNo" /\ entry.rec.kind = "none" /\ entry.saved = "missing"
                     THEN disk.rec.kind = "declined" ELSE disk = entry
+
+Renew ==
+    Renewing /\ phase = "offered" =>
+    /\ ~asked /\ disk.B = entry.B /\ disk.saved = entry.saved
+    /\ IF ~req.dry /\ (~entry.rec.original \/ entry.saved = "mine")
+       THEN /\ result = "renewed" /\ disk[req.file] = [entry[req.file] EXCEPT !.line = req.cmd]
+            /\ disk.rec = [entry.rec EXCEPT !.wrote = req.cmd]
+       ELSE disk = entry
 ```
 
 **Tests**
@@ -248,18 +277,24 @@ flowchart LR
 
 **Formal model**
 
-[`StatusLineSpec.tla:4-35`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L4-L35)
+[`StatusLineSpec.tla:4-50`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/models/tla/StatusLine/StatusLineSpec.tla#L4-L50)
 
 ```tla
+\* An offer for another pdd-kit command finds the line setup itself wrote, in the file its live record names.
+Renewing ==
+    /\ req.mode \notin {"restore", "no"}
+    /\ entry.rec.kind = "live" /\ entry.rec.file = req.file
+    /\ entry[req.file].line = entry.rec.wrote /\ entry.rec.wrote # req.cmd
+
 KeepsOwner ==
     req.mode # "restore" =>
     /\ (initial.saved # "missing" \/ (initial.rec.kind = "live" /\ initial.rec.file # req.file))
-       => ~asked /\ disk = initial
-    /\ entry.saved # "missing" => disk = entry
+       => ~asked /\ IF Renewing THEN disk.saved = initial.saved ELSE disk = initial
+    /\ entry.saved # "missing" => IF Renewing THEN disk.saved = entry.saved ELSE disk = entry
 
 \* Setup needs a real yes to install. It records the previous setting before writing and keeps a live record on refusal.
 Consent ==
-    req.mode # "restore" =>
+    req.mode # "restore" /\ ~Renewing =>
     LET line == entry[req.file].line
         yes == ~req.dry /\ (req.mode = "yes" \/ (asked /\ req.mode = "askYes"))
         prior == IF line = "missing" THEN "empty" ELSE line
@@ -282,6 +317,14 @@ Consent ==
             /\ IF result = "added" THEN disk[req.file].line = req.cmd
                ELSE IF asked /\ req.mode = "askNo" /\ entry.rec.kind = "none" /\ entry.saved = "missing"
                     THEN disk.rec.kind = "declined" ELSE disk = entry
+
+Renew ==
+    Renewing /\ phase = "offered" =>
+    /\ ~asked /\ disk.B = entry.B /\ disk.saved = entry.saved
+    /\ IF ~req.dry /\ (~entry.rec.original \/ entry.saved = "mine")
+       THEN /\ result = "renewed" /\ disk[req.file] = [entry[req.file] EXCEPT !.line = req.cmd]
+            /\ disk.rec = [entry.rec EXCEPT !.wrote = req.cmd]
+       ELSE disk = entry
 ```
 
 **Tests**
@@ -553,11 +596,12 @@ Scenario: setup edits the target of a working link
 <summary>Scenario: a dangling link is not a working link</summary>
 
 ```gherkin
-@unit @passed
+@integration @passed
 Scenario: a dangling link is not a working link
-  Given a temporary Claude settings link points to an absent file
-  When offerStatusLine receives yes
-  Then setup replaces the link with a regular settings file
+  Given Claude's settings and OpenCode's tui.json are links to absent files
+  When setup runs with --status-line yes
+  Then both rows fail and name the absent target
+  And each link stays and nothing is written through it
 ```
 
 </details>
@@ -586,6 +630,19 @@ Scenario: simulated Windows setup keeps a personal Droid command
   When setup receives yes
   Then it keeps mine.cmd
   And for empty Copilot settings it double quotes the executable path
+```
+
+</details>
+
+<details>
+<summary>Scenario: a % in the path blocks Copilot's Windows command</summary>
+
+```gherkin
+@unit @passed
+Scenario: a % in the path blocks Copilot's Windows command
+  Given a simulated Windows pdd-kit path that contains %USERNAME%
+  When setup receives yes for Copilot CLI
+  Then it writes nothing and says that cmd.exe reads % as a variable even inside quotes
 ```
 
 </details>
@@ -636,18 +693,142 @@ Scenario: unrelated edits survive a first yes
 ```gherkin
 @differential @passed
 Scenario: the model accepts the observed offer results
-  Given 100 generated Claude traces with seed status-639 and 25 fixed cases
+  Given 300 generated Claude traces with seed 9a1f and 30 fixed cases
   When setup runs in temporary homes and the model follows the calls
   Then the question flags, reply classes and abstract files and records match after each offer
 ```
 
 </details>
 
-Still open: Should setup refuse a dangling settings link? Until someone answers, the plan assumes replacement is a known limitation, not a requirement.
+</details>
+
+<details>
+<summary>Setup renews its own line for another command without asking and keeps the person's earlier setting. A changed saved command or a dry run changes nothing.</summary>
+
+```mermaid
+flowchart LR
+  found["A holds kit1, which the record says setup wrote"] --> saved{"Saved command unchanged, or none recorded?"}
+  saved -- no --> keep["Keep kit1, the record and the saved command"]
+  saved -- yes --> dry{"Dry run?"}
+  dry -- yes --> keep
+  dry -- no --> record["Record kit2 as written; keep created, before and original"] --> write["Write kit2"]
+```
+
+**Caption:** Setup asks nothing. Only the setting and the record's written setting change. The person's earlier setting stays in the record for uninstall.
+
+**Formal model**
+
+[`StatusLineSpec.tla:4-50`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/models/tla/StatusLine/StatusLineSpec.tla#L4-L50)
+
+```tla
+\* An offer for another pdd-kit command finds the line setup itself wrote, in the file its live record names.
+Renewing ==
+    /\ req.mode \notin {"restore", "no"}
+    /\ entry.rec.kind = "live" /\ entry.rec.file = req.file
+    /\ entry[req.file].line = entry.rec.wrote /\ entry.rec.wrote # req.cmd
+
+KeepsOwner ==
+    req.mode # "restore" =>
+    /\ (initial.saved # "missing" \/ (initial.rec.kind = "live" /\ initial.rec.file # req.file))
+       => ~asked /\ IF Renewing THEN disk.saved = initial.saved ELSE disk = initial
+    /\ entry.saved # "missing" => IF Renewing THEN disk.saved = entry.saved ELSE disk = entry
+
+Consent ==
+    req.mode # "restore" /\ ~Renewing =>
+    LET line == entry[req.file].line
+        yes == ~req.dry /\ (req.mode = "yes" \/ (asked /\ req.mode = "askYes"))
+        prior == IF line = "missing" THEN "empty" ELSE line
+        offered == initial[req.file].line
+        eligible == line \notin {"bad", req.cmd} /\ entry.saved = "missing" /\
+                    (entry.rec.kind # "live" \/ entry.rec.file = req.file) /\
+                    prior = (IF offered = "missing" THEN "empty" ELSE offered)
+        personal == line = "mine"
+    IN /\ req.dry => ~asked /\ disk = entry
+       /\ ~yes => /\ disk.A = entry.A /\ disk.B = entry.B /\ disk.saved = entry.saved
+                   /\ (disk.rec # entry.rec => asked /\ req.mode = "askNo" /\ entry.rec.kind = "none" /\ disk.rec.kind = "declined")
+       /\ phase = "write" => disk.A = entry.A /\ disk.B = entry.B
+       /\ phase = "write" \/ (phase = "offered" /\ result = "added") =>
+            /\ yes /\ eligible /\ disk.rec.kind = "live" /\ disk.rec.file = req.file
+            /\ disk.rec.created = (line = "missing") /\ disk.rec.before = prior
+            /\ disk.rec.wrote = req.cmd /\ disk.rec.original = personal
+            /\ disk.saved = IF personal THEN "mine" ELSE "missing"
+       /\ phase = "offered" =>
+            /\ (result = "added" <=> yes /\ eligible)
+            /\ IF result = "added" THEN disk[req.file].line = req.cmd
+               ELSE IF asked /\ req.mode = "askNo" /\ entry.rec.kind = "none" /\ entry.saved = "missing"
+                    THEN disk.rec.kind = "declined" ELSE disk = entry
+
+\* Setup renews its own line for another command without asking and keeps the person's earlier setting. A changed saved command or a dry run changes nothing.
+Renew ==
+    Renewing /\ phase = "offered" =>
+    /\ ~asked /\ disk.B = entry.B /\ disk.saved = entry.saved
+    /\ IF ~req.dry /\ (~entry.rec.original \/ entry.saved = "mine")
+       THEN /\ result = "renewed" /\ disk[req.file] = [entry[req.file] EXCEPT !.line = req.cmd]
+            /\ disk.rec = [entry.rec EXCEPT !.wrote = req.cmd]
+       ELSE disk = entry
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a later setup from another path renews setup's own line</summary>
+
+```gherkin
+@test @checked @SpotRenewed
+Scenario: a later setup from another path renews setup's own line
+  Given A holds kit1, which the live record says setup wrote over echo sky
+  And the saved command is unchanged
+  When setup runs for kit2 with no terminal and no option
+  Then it asks nothing and writes kit2
+  And the record keeps echo sky as the earlier setting, and only its written setting changes
+```
 
 </details>
 
-## 2. `pdd-kit uninstall` → [`restoreStatusLine`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/status-line.ts#L257-L307)
+<details>
+<summary>Scenario: a renewal never records kit1 as the earlier setting</summary>
+
+```gherkin
+@test @refuted @RefutedRenewed
+Scenario: a renewal never records kit1 as the earlier setting
+  Given the same renewal
+  When a claim says the record's earlier setting becomes kit1
+  Then TLC finds a run that keeps echo sky
+```
+
+</details>
+
+<details>
+<summary>Scenario: a second pdd-kit path renews the line, and uninstall still restores the person's command</summary>
+
+```gherkin
+@unit @passed
+Scenario: a second pdd-kit path renews the line, and uninstall still restores the person's command
+  Given Claude's settings ran echo old-line with padding 2 before setup added its line for /first/pdd-kit
+  When setup runs for /second/pdd-kit with no terminal, after a dry run that writes nothing
+  Then the line runs /second/pdd-kit with padding 2
+  And the record's settings path, creation flag, earlier setting and saved command hash carry over
+  And uninstall puts back echo old-line byte for byte and removes the saved command
+```
+
+</details>
+
+<details>
+<summary>Scenario: a changed saved command blocks a renewal</summary>
+
+```gherkin
+@unit @passed
+Scenario: a changed saved command blocks a renewal
+  Given setup saved echo old-line, and the saved file now runs echo something-else
+  When setup runs for /second/pdd-kit with yes
+  Then it names the changed saved command and leaves the settings as they were
+```
+
+</details>
+
+</details>
+
+## 2. `pdd-kit uninstall` → [`restoreStatusLine`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/packages/setup/src/status-line.ts#L302-L352)
 
 - **Description:** Checks the listed record and settings path before restoring the previous setting or keeping a later edit.
 
@@ -656,7 +837,7 @@ Still open: Should setup refuse a dangling settings link? Until someone answers,
 <details>
 <summary>Formal model</summary>
 
-[`StatusLineSpec.tla:37-51`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L37-L51)
+[`StatusLineSpec.tla:52-66`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/models/tla/StatusLine/StatusLineSpec.tla#L52-L66)
 
 ```tla
 \* Uninstall changes nothing on a dry run, without a matching live record and path, or when it cannot read the settings.
@@ -694,7 +875,7 @@ flowchart LR
 
 **Formal model**
 
-[`StatusLineSpec.tla:37-51`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L37-L51)
+[`StatusLineSpec.tla:52-66`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/models/tla/StatusLine/StatusLineSpec.tla#L52-L66)
 
 ```tla
 \* Uninstall changes nothing on a dry run, without a matching live record and path, or when it cannot read the settings.
@@ -788,7 +969,7 @@ flowchart TD
 
 **Formal model**
 
-[`StatusLineSpec.tla:37-51`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLineSpec.tla#L37-L51)
+[`StatusLineSpec.tla:52-66`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/models/tla/StatusLine/StatusLineSpec.tla#L52-L66)
 
 ```tla
 Bound ==
@@ -877,28 +1058,28 @@ Scenario: a later personal command wins
 </details>
 
 <details>
-<summary>Scenario: a second executable path can leave the earlier command</summary>
+<summary>Scenario: uninstall after a renewal puts back the person's command</summary>
 
 ```gherkin
-@test @checked @SpotEarlierKit
-Scenario: a second executable path can leave the earlier command
-  Given A holds kit2 and the latest record says kit1 was there before
-  And no saved command exists
+@test @checked @SpotTheirsAfterRenewal
+Scenario: uninstall after a renewal puts back the person's command
+  Given A holds kit2 after a renewal, and the record says echo sky was there before
+  And the saved command is unchanged
   When uninstall has permission
-  Then it restores kit1
+  Then it restores echo sky and removes the saved command
 ```
 
 </details>
 
 <details>
-<summary>Scenario: uninstall does not always remove every PDD Kit command</summary>
+<summary>Scenario: uninstall after a renewal does not restore kit1</summary>
 
 ```gherkin
-@test @refuted @RefutedNoKitLeft
-Scenario: uninstall does not always remove every PDD Kit command
-  Given setup replaced kit1 with kit2 without a saved command
-  When a claim says no kit1 remains after uninstall
-  Then TLC finds a run that restores kit1
+@test @refuted @RefutedKitAfterRenewal
+Scenario: uninstall after a renewal does not restore kit1
+  Given the same renewal
+  When a claim says uninstall restores kit1
+  Then TLC finds a run that restores echo sky
 ```
 
 </details>
@@ -962,7 +1143,7 @@ Scenario: a path in place of a hash does not authorize deletion
 ```gherkin
 @differential @passed
 Scenario: the model accepts the observed restore results
-  Given 100 generated Claude traces with seed status-639 and 25 fixed cases
+  Given 300 generated Claude traces with seed 9a1f and 30 fixed cases
   When the real restore runs in temporary homes
   Then the model matches the reply classes, settings, saved commands and in-memory records
 ```
@@ -993,6 +1174,10 @@ _Avoid_: entire file
 **Restore record**:
 One agent's previous **setting**, written setting, settings path, creation flag and hashes. `live` means this record exists. `declined` remembers a no instead.
 _Avoid_: backup
+
+**Renewal**:
+Setup's update of its own **setting** for a PDD Kit command at another path. It keeps the **restore record**'s creation flag, earlier setting and **saved command**.
+_Avoid_: second install
 
 **Saved command**:
 A separate file holding only a personal command, such as `echo sky`. `original` records the presence of its hash in the model.
@@ -1037,7 +1222,7 @@ A description of the code's behavior in TLA+ that TLC checks instead of the code
 _Avoid_: TypeScript proof
 
 **TLC**:
-The checker that explored 3,577 distinct states per configuration. Both searches finished with no queued states.
+The checker that explored 3,855 distinct states per configuration. Both searches finished with no queued states.
 _Avoid_: proof of all executions
 
 **Differential test**:
@@ -1049,7 +1234,7 @@ The [rule for offers](#1-pdd-kit-setup--offerstatusline) that protects a differe
 _Avoid_: multiple records per agent
 
 **Consent**:
-The [rule for installation](#1-pdd-kit-setup--offerstatusline) that requires a yes for the same **setting** setup offered and records what it found before writing. A first interactive no can write `declined` without editing settings.
+The [rule for installation](#1-pdd-kit-setup--offerstatusline) that requires a yes for the same **setting** setup offered and records what it found before writing. It doesn't cover a **renewal**. A first interactive no can write `declined` without editing settings.
 _Avoid_: no writes of any kind on refusal
 
 **Bound**:
@@ -1060,6 +1245,14 @@ _Avoid_: a file content check alone
 The [rule for restoration](#2-pdd-kit-uninstall--restorestatusline) using the last record. A matching personal command file can go even when the **setting** changed.
 _Avoid_: full rollback
 
+**Renewing**:
+The condition for a **renewal**: the live **restore record** names this **profile**, its **setting** is the one setup wrote, and setup now runs another command. The `no` option never renews.
+_Avoid_: reinstall
+
+**Renew**:
+The [rule for renewal](#1-pdd-kit-setup--offerstatusline): no prompt, only the **setting** and the record's written setting change, and the earlier setting stays for uninstall.
+_Avoid_: new consent
+
 ## Relationships
 
 - One agent has at most one live **restore record** and one **saved command** across both **profiles**.
@@ -1068,26 +1261,26 @@ _Avoid_: full rollback
 
 ## Flagged ambiguities
 
-- “Restored” means the previous setting in the last record, not the whole file or necessarily the first setting. A different executable can leave `kit1` installed.
-- “No” at the prompt can save a refusal. The `no` option does not save a refusal.
+- “Restored” means the previous setting in the last record, not the whole file. A **renewal** keeps that setting, so a second executable doesn't leave `kit1` installed.
+- “No” at the prompt can save a refusal. The `no` option does not save a refusal. A **renewal** asks nothing, since the person agreed when setup first wrote its line.
 - “Same” means equal settings after sorting object keys. Whole-file deletion also needs a matching hash of the settings text.
-- “Windows support” here means tests of command construction only. [Issue 645](https://github.com/githubnext/pdd-kit/issues/645) notes that `cmd.exe` can expand `%NAME%` even inside Copilot's quotes.
-- “Link” in the working-link test has an existing target. A separate temporary test reproduced replacement of a dangling link.
+- “Windows support” here means tests of command construction only. Setup writes no Copilot command for a path with `%`, since `cmd.exe` expands `%NAME%` even inside quotes.
+- “Link” in the working-link test has an existing target. Setup refuses a dangling link and leaves it in place.
 - “Checked” means that TLC found no violation in these bounds. Some deliberately changed rules and model steps survived the tests.
 
 ## Trusted Computing Base
 
 **Translation of the calls** *(assumed)*:
-The hand-written TLA+ model uses one agent off Windows, two paths, four command values and one unrelated edit. Calls do not overlap or crash. Settings can change during an interactive yes and between calls. A saved command can appear during either prompt reply. → [`StatusLine.tla:1-123`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/models/tla/StatusLine/StatusLine.tla#L1-L123)
+The hand-written TLA+ model uses one agent off Windows, two paths, four command values and one unrelated edit. Calls do not overlap or crash. Settings can change during an interactive yes and between calls. A saved command can appear during either prompt reply. → [`StatusLine.tla:1-140`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/models/tla/StatusLine/StatusLine.tla#L1-L140)
 
 **Settings and prompt** *(assumed)*:
-The model assumes a stable profile and restore record during each call. The [setup regressions](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/test/setup.test.ts#L424-L526) exercise changes to both in temporary homes. Prompt replies reduce to yes or no. Output and command execution lie outside the model. → [`status-line.ts:95-206`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/status-line.ts#L95-L206)
+The model assumes a stable profile and restore record during each call. The [setup regressions](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/test/setup.test.ts#L424-L526) exercise changes to both in temporary homes. Prompt replies reduce to yes or no. Output and command execution lie outside the model. → [`status-line.ts:100-274`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/packages/setup/src/status-line.ts#L100-L274)
 
 **Path and listing comparison** *(assumed)*:
-The model takes agreement of the serialized record and resolved path as one input. It does not check identity changes after comparison. → [`status-line.ts:232-264`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/status-line.ts#L232-L264)
+The model takes agreement of the serialized record and resolved path as one input. It does not check identity changes after comparison. → [`status-line.ts:277-309`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/packages/setup/src/status-line.ts#L277-L309)
 
 **Equality and cleanup** *(assumed)*:
-The four command values distinguish all modeled settings. Matching bytes have matching hashes without collisions. Only the `mine` saved file represents unchanged bytes in real folders. → [`status-line.ts:266-305`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/status-line.ts#L266-L305)
+The four command values distinguish all modeled settings. Matching bytes have matching hashes without collisions. Only the `mine` saved file represents unchanged bytes in real folders. → [`status-line.ts:311-350`](https://github.com/githubnext/pdd-kit/blob/5cd2b7f8bd94ad5a91c1e24de37c61b3fab94002/packages/setup/src/status-line.ts#L311-L350)
 
 **File operations** *(assumed)*:
 JSON updates retain other settings. Each file operation succeeds separately. The checks exclude partial writes, exceptions and races between the checks and writes. → [`json-file.ts:5-42`](https://github.com/githubnext/pdd-kit/blob/c76f7c7fef1a2e64617dff749ad61b909ddd21f5/packages/setup/src/json-file.ts#L5-L42)
