@@ -606,6 +606,19 @@ Scenario: The rule rejects a hidden error
 </details>
 
 <details>
+<summary>Scenario: OpenCode reports the first missing target</summary>
+
+```gherkin
+@test @checked @RejectsLaterFault
+Scenario: OpenCode reports the first missing target
+  Given opencode.json and tui.json both link to missing files
+  When an example reports the second link as the first error
+  Then the rule rejects that reply
+```
+
+</details>
+
+<details>
 <summary>Scenario: Claude Code and OpenCode both name the missing target</summary>
 
 ```gherkin
@@ -774,7 +787,7 @@ Scenario: Linked dotfiles retain other settings
 @differential @passed
 Scenario: Replay compares the three real methods with their model
   Given temporary profiles including a dangling link and a command path containing 50%
-  When the replay runs 200 generated calls with seed 645 and 24 fixed cases
+  When the replay runs 200 generated calls with seed 645 and 26 fixed cases
   Then TLC finds no mismatch in the reply, reported file on failure, prompt, record kind or file observations
 ```
 
@@ -872,14 +885,15 @@ _Avoid_: statusLine command
 ## Relationships
 
 - One [modeled call](https://github.com/githubnext/pdd-kit/blob/8274b4125f4b50025afd45794e9514d8cb1066fb/models/tla/StatusLineEligibility/StatusLineEligibility.tla#L1-L75) has a fixed request and fixed input paths. It cannot overlap another call.
-- [Examples and false claims](https://github.com/githubnext/pdd-kit/blob/8274b4125f4b50025afd45794e9514d8cb1066fb/models/tla/StatusLineEligibility/StatusLineEligibilitySpots.tla#L4-L51) use the same starting cases. Each false claim produced a counterexample. [Separate checks](https://github.com/githubnext/pdd-kit/blob/8274b4125f4b50025afd45794e9514d8cb1066fb/models/tla/StatusLineEligibility/StatusLineEligibilityClients.tla#L4-L35) substitute wrong effects or replies.
+- [Examples and false claims](https://github.com/githubnext/pdd-kit/blob/8274b4125f4b50025afd45794e9514d8cb1066fb/models/tla/StatusLineEligibility/StatusLineEligibilitySpots.tla#L4-L51) use the same starting cases. Each false claim produced a counterexample. [Separate checks](https://github.com/githubnext/pdd-kit/blob/7fdde84a4273559a9db13907fbb717ff030ed5a0/models/tla/StatusLineEligibility/StatusLineEligibilityClients.tla#L4-L41) substitute wrong effects or replies.
 - The [setup tests](https://github.com/githubnext/pdd-kit/blob/ccee0db54547744c5dcc2efa3dad65ccfad34a24/packages/setup/test/setup.test.ts#L642-L751) cover linked settings and simulated Windows commands. The [removal test](https://github.com/githubnext/pdd-kit/blob/ccee0db54547744c5dcc2efa3dad65ccfad34a24/packages/setup/test/uninstall.test.ts#L695-L722) covers three live links.
 
 ## Flagged ambiguities
 
 - “No write” concerns modeled settings and status line records. The [outer setup loop](https://github.com/githubnext/pdd-kit/blob/ccee0db54547744c5dcc2efa3dad65ccfad34a24/packages/setup/src/index.ts#L137-L162) can install an integration and save state even after an offer fails.
 - “Success” can mean that setup explains why it kept existing settings. A [skipped offer](https://github.com/githubnext/pdd-kit/blob/ccee0db54547744c5dcc2efa3dad65ccfad34a24/packages/setup/src/index.ts#L93-L103) can also lead to advice from the caller.
-- “Checked” means TLC completed the finite searches. The separate quality check failed: one changed rule and three changed model variants survived testing. Replay measured no line coverage.
+- “Checked” means TLC completed the finite searches. The tests rejected 23 altered rules and 50 altered model variants. Independent review confirmed that three surviving changes preserve the same logic. The checker could not evaluate 14 changes.
+- The [replay coverage check](https://github.com/githubnext/pdd-kit/blob/7fdde84a4273559a9db13907fbb717ff030ed5a0/models/tla/StatusLineEligibility/crosscheck/coverage.mjs#L1-L63) covered 228 of 262 selected source lines. It does not establish equivalence for every input.
 
 ## Trusted Computing Base
 
@@ -902,6 +916,6 @@ No `.jsonc` alternative exists. Each valid list represents only whether the exac
 Each write succeeds separately at the resolved path. Failure during a write and changes between checking and writing lie outside the model. → [`json-file.ts:5-42`](https://github.com/githubnext/pdd-kit/blob/ccee0db54547744c5dcc2efa3dad65ccfad34a24/packages/setup/src/json-file.ts#L5-L42)
 
 **Trace comparison** *(assumed)*:
-The [recorder](https://github.com/githubnext/pdd-kit/blob/8274b4125f4b50025afd45794e9514d8cb1066fb/models/tla/StatusLineEligibility/crosscheck/replay.mjs#L43-L125) maps synthetic files and actual replies to the same categories. Replay compares input and output, not every internal read or write. It checks at most eight modeled transitions before return. → [`TraceEligibility.tla:5-17`](https://github.com/githubnext/pdd-kit/blob/8274b4125f4b50025afd45794e9514d8cb1066fb/models/tla/StatusLineEligibility/crosscheck/TraceEligibility.tla#L5-L17)
+The [recorder](https://github.com/githubnext/pdd-kit/blob/7fdde84a4273559a9db13907fbb717ff030ed5a0/models/tla/StatusLineEligibility/crosscheck/replay.mjs#L44-L126) maps synthetic files and actual replies to the same categories. Replay compares input and output, not every internal read or write. It checks at most eight modeled transitions before return. → [`TraceEligibility.tla:5-20`](https://github.com/githubnext/pdd-kit/blob/7fdde84a4273559a9db13907fbb717ff030ed5a0/models/tla/StatusLineEligibility/crosscheck/TraceEligibility.tla#L5-L20)
 
 </details>
