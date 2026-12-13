@@ -8,6 +8,8 @@
  values represent matching bytes, except that the saved command may be
  inaccessible through a link. No hash collisions. A mismatched listing is
  an input, not a model of path resolution, JSON serialization or links.
+ A later offer for another pdd-kit command renews setup's own line without
+ asking, carrying the record's created, before and original forward.
  Calls run alone. A saved command can appear during either prompt reply;
  the line may change on yes. Record and profile stay fixed during a call.
  No other interference, I/O failures, thrown exceptions or crashes.
@@ -54,7 +56,9 @@ ReadOffer ==  \* src: let edit = editFor(agent, machine, file);
     /\ phase \in {"offer", "reread"} /\ UNCHANGED asked  \* src: edit = editFor(agent, machine, file);
     /\ CASE Current.line = req.cmd -> Return("set")  \* src: if ("set" in edit) return { ok: true, done: "status line already set" };
          [] Current.line # req.cmd ->  \* synth: preserve early return order
-             IF req.mode = "no" \/ (req.mode # "yes" /\ disk.rec.kind = "declined") THEN Return("declined")  \* src: if (choice === "no" || (choice === undefined && record !== undefined && "declined" in record)) return { ok: true, done: "no status line, as you chose" };
+             IF phase = "offer" /\ disk.rec.kind = "live" /\ disk.rec.file = req.file /\ Current.line = disk.rec.wrote /\ req.mode # "no"  \* src: if (!("problem" in edit) && edit.renews !== undefined && choice !== "no") return renewStatusLine(agent, machine, state, file, edit, edit.renews);
+                THEN Go("renew") /\ UNCHANGED disk  \* synth: setup's own earlier line, for another pdd-kit
+             ELSE IF req.mode = "no" \/ (req.mode # "yes" /\ disk.rec.kind = "declined") THEN Return("declined")  \* src: if (choice === "no" || (choice === undefined && record !== undefined && "declined" in record)) return { ok: true, done: "no status line, as you chose" };
              ELSE IF req.mode = "skip" THEN Return("skip")  \* src: if (choice === undefined && ask === undefined) return { ok: true, done: undefined };
              ELSE IF Current.line = "bad" THEN Return("problem")  \* src: if ("problem" in edit) return { ok: false, why: edit.problem };
              ELSE IF asked /\ Before # (IF initial[req.file].line = "missing" THEN "empty" ELSE initial[req.file].line)  \* src: if (!same(offered.before, edit.before)) {
@@ -94,6 +98,18 @@ Write ==  \* synth: file hash represented by File(req.cmd)
     /\ phase = "write" /\ UNCHANGED asked /\ Finish("offered", "added")  \* src: return { ok: true, done: "status line added" };
     /\ disk' = [disk EXCEPT ![req.file] = File(req.cmd)]  \* src: writeAtomically(edit.path, edit.after);
 
+CheckRenewal ==  \* src: if (earlier.original !== undefined) {
+    /\ phase = "renew" /\ UNCHANGED asked  \* synth: no prompt for setup's own line
+    /\ IF disk.rec.original /\ disk.saved # "mine" THEN Return("saved")  \* src: if (bytes === undefined || sha256(bytes) !== earlier.original) return { ok: true, done: `kept your status line: the saved command in ${printedPath(saved)} changed since setup wrote it` };
+       ELSE IF req.dry THEN Return("dry")  \* src: if (machine.dryRun) {
+       ELSE Go("renewRecord") /\ UNCHANGED disk  \* synth: the record goes first
+RenewRecord ==  \* src: state.statusLine = { ...state.statusLine, [agent.id]: { ...earlier, wrote: edit.setting, written: sha256(edit.after) } };
+    /\ phase = "renewRecord" /\ UNCHANGED asked /\ Go("renewWrite")  \* src: saveState(machine, state);
+    /\ disk' = [disk EXCEPT !.rec.wrote = req.cmd]  \* synth: created, before and original carry over
+RenewWrite ==  \* src: writeAtomically(edit.path, edit.after);
+    /\ phase = "renewWrite" /\ UNCHANGED asked /\ Finish("offered", "renewed")  \* src: return { ok: true, done: "status line updated for this pdd-kit" };
+    /\ disk' = [disk EXCEPT ![req.file].line = req.cmd]  \* synth: the file's other settings stay
+
 Binding ==  \* src: const record = recorded(agent, state);
     /\ phase = "binding" /\ UNCHANGED disk  \* synth: no read of settings before the binding check
     /\ IF disk.rec.kind # "live" THEN Finish("restored", "none")  \* src: if (record === undefined) return undefined;
@@ -117,7 +133,7 @@ Forget ==  \* src: if (!machine.dryRun) {
     /\ phase = "forget" /\ Go("restored")  \* src: return { ok: true, done };
     /\ disk' = IF req.dry THEN disk ELSE [disk EXCEPT !.rec = NoRecord("none")]  \* src: const others = Object.fromEntries(Object.entries(state.statusLine ?? {}).filter(([id]) => id !== agent.id));
 
-OfferStep == (ReadOffer \/ Profile \/ Present \/ Recheck \/ SaveCommand \/ Record \/ Write) /\ UNCHANGED <<initial, entry, req>>  \* synth: no environment changes
+OfferStep == (ReadOffer \/ Profile \/ Present \/ Recheck \/ SaveCommand \/ Record \/ Write \/ CheckRenewal \/ RenewRecord \/ RenewWrite) /\ UNCHANGED <<initial, entry, req>>  \* synth: no environment changes
 RestoreStep == (Binding \/ ReadRestore \/ RestoreFile \/ Cleanup \/ Forget) /\ UNCHANGED <<initial, entry, req, asked>>  \* synth: uninstall steps
 Next == OfferStep \/ Answer \/ Retry \/ ListAndRestore \/ RestoreStep \/ (phase = "restored" /\ UNCHANGED vars)  \* synth: terminal self-loop
 Spec == Init /\ [][Next]_vars  \* synth: no fairness

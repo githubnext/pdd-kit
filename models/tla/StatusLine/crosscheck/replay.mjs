@@ -30,6 +30,8 @@ const edges = [
   { first: "mine", mode: "askYes", appears: true }, { mode: "askNo", appears: true },
   { first: "mine", retry: { file: "B", mode: "askNo" } }, { retry: { file: "B" } }, { retry: { clear: true, mode: "askNo" } },
   { first: "mine", retry: { clear: true } }, { retry: { cmd: "kit2" } }, { first: "mine", retry: { cmd: "kit2" } },
+  { first: "mine", retry: { cmd: "kit2", mode: "skip" } }, { first: "mine", retry: { cmd: "kit2", mode: "askNo" } },
+  { retry: { cmd: "kit2", mode: "no" } }, { first: "mine", retry: { cmd: "kit2", dry: true } }, { first: "missing", retry: { cmd: "kit2", mode: "skip" } },
   { first: "mine", mismatch: true }, { first: "mine", edit: "theirs" }, { first: "mine", edit: "extra" }, { edit: "extra" },
   { first: "mine", saved: "link" }, { first: "mine", saved: "changed" }, { first: "mine", preview: true }, { edit: "bad" },
 ];
@@ -81,8 +83,8 @@ function reply(outcome) {
   if (!outcome.ok) return "problem";
   if (outcome.done === undefined) return "skip";
   const names = [
-    ["status line added", "added"], ["status line already set", "set"], ["no status line", "declined"],
-    ["setup already manages", "other"], ["won't reuse", "saved"], ["changed while setup asked", "stale"], ["would", "dry"], ["changed after uninstall", "unbound"],
+    ["status line added", "added"], ["status line updated", "renewed"], ["status line already set", "set"], ["no status line", "declined"],
+    ["setup already manages", "other"], ["won't reuse", "saved"], ["kept your status line: the saved command in", "saved"], ["changed while setup asked", "stale"], ["would", "dry"], ["changed after uninstall", "unbound"],
     ["removed the settings file", "removed"], ["put back the status line", "put"], ["is as it was", "same"], ["changed since setup set it", "changed"],
   ];
   const found = names.find(([text]) => outcome.done.includes(text));
@@ -127,7 +129,7 @@ async function record(home, scenario) {
     const outcome = await offerStatusLine(agent, m, state, choice, mode === "skip" ? undefined : ask);
     const result = reply(outcome);
     const command = savedCommand(saved);
-    if (result === "added") {
+    if (result === "added" || result === "renewed") {
       const r = state.statusLine.claude;
       assert.deepEqual(readState(m), state);
       assert.equal(r.written, hash(readFileSync(paths[profile])));

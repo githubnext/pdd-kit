@@ -32,8 +32,14 @@ Edited == Restoring /\ req.bound /\ entry.A = File("theirs") /\ entry.saved = "m
 SpotEdited == Edited => result = "changed" /\ disk.A = File("theirs") /\ disk.saved = "missing" /\ disk.rec.kind = "none"
 RefutedEdited == Edited => disk.A = File("mine")
 
-\* Issue #645: without a saved command, changing the command path can record kit1 as the previous setting.
-Reinstalled == Restoring /\ req.bound /\ entry.A = File("kit2") /\ entry.rec.before = "kit1" /\ entry.saved = "missing"
-SpotEarlierKit == Reinstalled => result = "put" /\ disk.A = File("kit1")
-RefutedNoKitLeft == Reinstalled => disk.A.line # "kit1"
+\* A later setup from another pdd-kit path renews setup's own line, asks nothing, and keeps what the person had.
+Renewed == phase = "offered" /\ req.again /\ req.file = "A" /\ req.cmd = "kit2" /\ ~req.dry /\ req.mode = "skip" /\
+           entry.A = File("kit1") /\ entry.rec.before = "mine" /\ entry.saved = "mine"
+SpotRenewed == Renewed => result = "renewed" /\ ~asked /\ disk.A = File("kit2") /\ disk.saved = "mine" /\
+                          disk.rec = [entry.rec EXCEPT !.wrote = "kit2"]
+RefutedRenewed == Renewed => disk.rec.before = "kit1"
+
+Reinstalled == Restoring /\ req.bound /\ entry.A = File("kit2") /\ entry.rec.wrote = "kit2" /\ entry.rec.before = "mine" /\ entry.saved = "mine"
+SpotTheirsAfterRenewal == Reinstalled => result = "put" /\ disk.A = File("mine") /\ disk.saved = "missing"
+RefutedKitAfterRenewal == Reinstalled => disk.A = File("kit1")
 =============================================================================

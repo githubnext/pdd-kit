@@ -1,16 +1,22 @@
 ------------------------- MODULE StatusLineSpec -------------------------
 VARIABLES disk, initial, entry, req, phase, asked, result
 
+\* An offer for another pdd-kit command finds the line setup itself wrote, in the file its live record names.
+Renewing ==
+    /\ req.mode \notin {"restore", "no"}
+    /\ entry.rec.kind = "live" /\ entry.rec.file = req.file
+    /\ entry[req.file].line = entry.rec.wrote /\ entry.rec.wrote # req.cmd
+
 \* Setup skips the prompt for a saved command or another profile's record and keeps any command that appears during the prompt.
 KeepsOwner ==
     req.mode # "restore" =>
     /\ (initial.saved # "missing" \/ (initial.rec.kind = "live" /\ initial.rec.file # req.file))
-       => ~asked /\ disk = initial
-    /\ entry.saved # "missing" => disk = entry
+       => ~asked /\ IF Renewing THEN disk.saved = initial.saved ELSE disk = initial
+    /\ entry.saved # "missing" => IF Renewing THEN disk.saved = entry.saved ELSE disk = entry
 
 \* Setup needs a real yes to install. It records the previous setting before writing and keeps a live record on refusal.
 Consent ==
-    req.mode # "restore" =>
+    req.mode # "restore" /\ ~Renewing =>
     LET line == entry[req.file].line
         yes == ~req.dry /\ (req.mode = "yes" \/ (asked /\ req.mode = "askYes"))
         prior == IF line = "missing" THEN "empty" ELSE line
@@ -33,6 +39,15 @@ Consent ==
             /\ IF result = "added" THEN disk[req.file].line = req.cmd
                ELSE IF asked /\ req.mode = "askNo" /\ entry.rec.kind = "none" /\ entry.saved = "missing"
                     THEN disk.rec.kind = "declined" ELSE disk = entry
+
+\* Setup renews its own line for another command without asking and keeps the person's earlier setting. A changed saved command or a dry run changes nothing.
+Renew ==
+    Renewing /\ phase = "offered" =>
+    /\ ~asked /\ disk.B = entry.B /\ disk.saved = entry.saved
+    /\ IF ~req.dry /\ (~entry.rec.original \/ entry.saved = "mine")
+       THEN /\ result = "renewed" /\ disk[req.file] = [entry[req.file] EXCEPT !.line = req.cmd]
+            /\ disk.rec = [entry.rec EXCEPT !.wrote = req.cmd]
+       ELSE disk = entry
 
 \* Uninstall changes nothing on a dry run, without a matching live record and path, or when it cannot read the settings.
 Bound ==
