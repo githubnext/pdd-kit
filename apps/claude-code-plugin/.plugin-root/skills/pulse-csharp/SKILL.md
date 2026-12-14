@@ -121,17 +121,20 @@ gate: `pdd-kit tool pulse-csharp trust` in prove, and in CI the committed `.gith
 `z3cliopt`, a tactic's `set_options`) or option beyond a solver limit in the generated F*, an `[IncludePulse]`'s or
 `[PulseBody]`'s Pulse included; and unless each of those uses carries its own TRUSTED comment, with no TRUSTED comment
 anywhere else. It also fails unless what palcs proved is what the project's Release build compiles, as `dotnet msbuild`
-evaluates it (its symbols, language version, global usings and files): each member that isn't a `[Spec]` or a `[Lemma]`
-has the same tokens, binds each name to the same symbol, gives each expression the same type and runs the same
-`[Conditional]` calls in both, as the C# compiler reads them; so code behind `#if PAL`, `#if !PAL` or another symbol
-fails, and so does a member only the build has, or one only palcs reads that isn't ghost or a trust marker. A ghost
-member (a `[Spec]`, a `[Lemma]`, or a method whose every `[Conditional]` symbol the build leaves undefined) may be absent
-from Release, but where the build has it, it must be ghost there too.
+evaluates it (its symbols, language version, global usings and files). Ordinary members must have the same tokens,
+bindings and types in both builds. A `[Spec]` or `[Lemma]` may be absent from Release, but if present it must still be
+ghost. `[Conditional]` affects calls, not method declarations: the gate compares ordinary conditional methods too.
 
-Release must erase every ghost call. If the bound method has `[Conditional]` attributes and none of their symbols
-is defined at the call site, C# omits the call and all argument evaluation, including nested calls and lambdas. It
-still binds and type-checks the arguments. If even one symbol is defined, the call remains and the gate checks the
-calls in its arguments too.
+At a call site, C# omits a conditional call and all argument evaluation only if none of its symbols is defined.
+That doesn't make the call ghost in the proof. Check `LowerCallStatement` in `src/Pal.Compiler/Frontend/StmtLowerer.cs`:
+`palcs` can execute an ordinary conditional method and its arguments in the proof even when Release drops them.
+Don't rely on a mutation in such a call. Conversely, if `palcs` drops `Debug.Assert` or `Debug.Fail` but Release
+defines `DEBUG` and keeps the call, the gate reports `DRIFT`.
+
+Keep ghost expressions inside calls that **both** sides omit at runtime, such as `Pal.Assert` or a conditional
+`[Lemma]` with `PAL` undefined in Release. The gate still checks tokens, bindings and types inside the arguments,
+including nested calls and lambdas. Declaring a method in the `PalLang` namespace doesn't make it an intrinsic.
+
 The gate also fails on `[Wrapping]` where Release checks overflow (`CheckForOverflowUnderflow`), since the checked build
 throws where palcs takes the arithmetic to wrap. Prove compares the project above the unit's first file; CI translates
 each project that references the annotations, its files as MSBuild compiles them with `PAL` defined, compares it with its
