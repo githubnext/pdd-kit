@@ -193,7 +193,7 @@ test("OpenCode 2's /pdd-status, in its slash list and palette, shows the same li
   await eventually(() => dialogs.at(-1)?.kind === "select", t);
   const list = dialogs.at(-1)!;
   assert.equal(list.size, "large");
-  assert.equal(list.options.title, "PDD Kit · refunds · 19% · Writing the contracts");
+  assert.equal(list.options.title, "PDD Kit · refunds · 19% · Writing and checking the contracts");
   assert.deepEqual(list.options.options.map((option: Record<string, string>) => [option.category, option.title, option.footer]), [
     ["Plan", "✓ What it should do, and how to check it", "done"],
     ["Plan", "● Contracts written and checked", "now"],

@@ -151,8 +151,8 @@ test("the command palette's PDD Kit: pdd-status shows the project's checklist, a
     message: [
       "```text",
       "refunds · 19% done",
-      "Now:  Writing the contracts",
-      "Next: Check them",
+      "Now:  Writing and checking the contracts",
+      "Next: Reviewers check them",
       "",
       "● Plan                                       1 of 5 done",
       "  ✓ What it should do, and how to check it   done",
