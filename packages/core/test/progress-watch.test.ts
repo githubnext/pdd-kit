@@ -103,10 +103,10 @@ const record: ProgressRecord = {
   plans: [{ slug: "refunds", step: "plan.review", tries: { review: 1, attack: 0 }, backends: ["verus"], history: [{ step: "plan.intent", at }, { step: "plan.spec", at }, { step: "plan.check", at }, { step: "plan.review", try: 1, at }] }],
 };
 
-async function project(t: TestContext, seeded: ProgressRecord | undefined = record): Promise<string> {
+async function project(t: TestContext, seeded: ProgressRecord | null = record): Promise<string> {
   const root = temporary("pdd-kit-watch-");
   t.after(() => rm(root, { recursive: true, force: true }));
-  if (seeded !== undefined) {
+  if (seeded !== null) {
     await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
     await writeFile(progressFile(root), JSON.stringify(seeded));
   }
@@ -164,7 +164,7 @@ test("a dumb terminal gets ASCII and no colour, NO_COLOR keeps the marks and dro
 });
 
 test("with no record the panel says so and fills in when a run starts; a resize draws it again to the new width", native, async t => {
-  const root = await project(t, undefined);
+  const root = await project(t, null);
   const input = terminalInput();
   const output = terminalOutput(true, 100, 30);
   const closed = watchPanel(root, input.stream, output.stream, new AbortController().signal, utf8Terminal);
@@ -208,6 +208,38 @@ test("a panel that throws puts the terminal back before the error is reported", 
   assert.equal(err.join(""), "pdd-kit tool progress couldn't run: no columns\n");
   assert.ok(output.text().endsWith("\x1b[?1049l"));
   assert.deepEqual(input.modes, [true, false]);
+});
+
+test("a failed terminal setup restores the keyboard and releases the panel listeners", native, async t => {
+  const root = await project(t);
+  const input = terminalInput();
+  const output = terminalOutput();
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  input.stream.setEncoding = () => { throw new Error("keyboard disconnected"); };
+  await assert.rejects(watchPanel(root, input.stream, output.stream, stop.signal), /keyboard disconnected/);
+  assert.deepEqual(input.modes, [true, false]);
+  assert.equal(input.stream.listenerCount("data"), 0);
+  assert.equal(output.stream.listenerCount("resize"), 0);
+  assert.equal(output.text(), "");
+});
+
+test("closed terminal streams end the watch and restore the previous raw mode", native, async t => {
+  const root = await project(t);
+  for (const side of ["input", "output"]) {
+    const input = terminalInput();
+    input.stream.isRaw = true;
+    const output = terminalOutput();
+    const stop = new AbortController();
+    t.after(() => stop.abort());
+    const closed = watchPanel(root, input.stream, output.stream, stop.signal);
+    await eventually(() => output.plain().includes("PDD Kit"), t);
+    (side === "input" ? input.stream : output.stream).emit("close");
+    stop.abort();
+    assert.equal(await closed, side === "input" ? 0 : 1);
+    assert.deepEqual(input.modes, [true, true]);
+    assert.equal(output.text().endsWith("\x1b[?1049l"), side === "input");
+  }
 });
 
 const script = process.platform === "linux" ? resolveProgram("script") : undefined;

@@ -5,6 +5,7 @@
  */
 import { terminalStyle } from "./render.ts";
 import { progressPanel, type PanelKey, type ProgressPanelHost } from "./view.ts";
+import { missingTerminal, screenWindow, watchAction } from "./watch-rules.ts";
 
 /** How long a lone Esc waits for the rest of an escape sequence before it counts as the Esc key, as terminal libraries wait. */
 export const escapeWaitMs = 50;
@@ -54,20 +55,17 @@ export function splitKeys(input: string): { keys: string[]; rest: string } {
 /** The key that what is left of a read stands for once no more of it came in time: a lone Esc is the Esc key, the rest nothing. */
 export const unfinishedKeys = (rest: string): string[] => rest === "\x1b" ? ["\x1b"] : [];
 
-const panelKeys: Readonly<Record<string, PanelKey>> = {
-  "\x1b[A": "up", "\x1bOA": "up", "\x1b[B": "down", "\x1bOB": "down",
-  "\r": "open", "\n": "open", "\x1bOM": "open",
-  "\x1b[5~": "page-up", "\x1b[6~": "page-down",
-};
-
 /** Which of the panel's keys a key from `splitKeys` is: the arrows, Enter, Page Up and Page Down. */
-export const panelKeyOf = (key: string): PanelKey | undefined => Object.hasOwn(panelKeys, key) ? panelKeys[key] : undefined;
+export function panelKeyOf(key: string): PanelKey | undefined {
+  const action = watchAction(key);
+  return action === "close" || action === "interrupt" || action === "other" ? undefined : action;
+}
 
 /** Whether a key closes the panel, or in a preview goes back to the list: Esc, or q. */
-export const closesPanel = (key: string): boolean => key === "\x1b" || key === "q";
+export const closesPanel = (key: string): boolean => watchAction(key) === "close";
 
 /** Ctrl-C, which raw mode hands over as a key instead of a signal: it closes the panel from anywhere. */
-export const interruptKey = "\x03";
+export { interruptKey } from "./watch-rules.ts";
 
 const ansi = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g;
 const graphemes = new Intl.Segmenter();
@@ -142,14 +140,11 @@ export function fitColumns(text: string, width: number, ellipsis = "…"): strin
  * one, and as much of what lies between as fits, scrolled so the row the pointer is on stays in view.
  */
 export function screenLines(lines: readonly string[], rows: number, ascii: boolean): string[] {
-  if (lines.length <= rows) return [...lines];
-  if (rows < 3) return lines.slice(0, Math.max(0, rows));
-  const body = lines.slice(1, -1);
-  const room = rows - 2;
   const pointer = ascii ? "| > " : "│ ▸ ";
-  const at = body.findIndex(line => withoutAnsi(line).startsWith(pointer));
-  const top = Math.max(0, Math.min(at - room + 1, body.length - room));
-  return [lines[0]!, ...body.slice(top, top + room), lines.at(-1)!];
+  const at = lines.slice(1, -1).findIndex(line => withoutAnsi(line).startsWith(pointer));
+  const { framed, start, end } = screenWindow(lines.length, rows, at);
+  const visible = lines.slice(start, end);
+  return framed ? [lines[0]!, ...visible, lines.at(-1)!] : visible;
 }
 
 /** The terminal a person reads the panel in: its keys come in on `input`. */
@@ -168,9 +163,9 @@ export interface WatchOutput extends NodeJS.WritableStream {
 
 /** Why the panel can't open on `input` and `output`, or undefined when both are a terminal. */
 export function watchRefusal(input: { isTTY?: boolean }, output: { isTTY?: boolean }): string | undefined {
-  const missing = [input.isTTY !== true ? "input" : undefined, output.isTTY !== true ? "output" : undefined].filter(side => side !== undefined);
-  if (missing.length === 0) return undefined;
-  return `pdd-kit tool progress watch needs a terminal to draw in and read keys from, and its ${missing.length === 1 ? `${missing[0]} isn't one` : "input and output aren't terminals"}: run pdd-kit tool progress show --format checklist instead.`;
+  const missing = missingTerminal(input.isTTY === true, output.isTTY === true);
+  if (missing === "") return undefined;
+  return `pdd-kit tool progress watch needs a terminal to draw in and read keys from, and its ${missing}: run pdd-kit tool progress show --format checklist instead.`;
 }
 
 const enter = "\x1b[?1049h\x1b[?25l\x1b[?7l\x1b[2J";
@@ -192,6 +187,7 @@ export async function watchPanel(cwd: string, input: WatchInput, output: WatchOu
   return await new Promise<number>((resolve, reject) => {
     let finished = false;
     let gone = false;
+    let entered = false;
     let scheduled = false;
     let rest = "";
     let waiting: NodeJS.Timeout | undefined;
@@ -199,8 +195,11 @@ export async function watchPanel(cwd: string, input: WatchInput, output: WatchOu
       if (!gone) output.write(text);
     };
     const restore = () => {
-      write(leave);
-      input.setRawMode?.(wasRaw);
+      try {
+        if (entered) write(leave);
+      } finally {
+        input.setRawMode?.(wasRaw);
+      }
     };
     const finish = (code: number, error?: unknown) => {
       if (finished) return;
@@ -209,12 +208,20 @@ export async function watchPanel(cwd: string, input: WatchInput, output: WatchOu
       panel.dispose();
       input.off("data", received);
       input.off("end", ended);
+      input.off("close", ended);
+      input.off("error", inputFailed);
       output.off("resize", requestRender);
       output.off("error", failed);
+      output.off("close", failed);
       signal.removeEventListener("abort", aborted);
       process.off("exit", restore);
-      restore();
-      input.pause();
+      try {
+        restore();
+        input.pause();
+      } catch (restoreError) {
+        reject(error ?? restoreError);
+        return;
+      }
       if (error === undefined) resolve(code);
       else reject(error);
     };
@@ -239,7 +246,7 @@ export async function watchPanel(cwd: string, input: WatchInput, output: WatchOu
     const press = (keys: readonly string[]) => {
       for (const key of keys) {
         if (finished) return;
-        if (key === interruptKey) finish(0);
+        if (watchAction(key) === "interrupt") finish(0);
         else panel.handleInput(key);
       }
     };
@@ -267,6 +274,9 @@ export async function watchPanel(cwd: string, input: WatchInput, output: WatchOu
     function ended() {
       finish(0);
     }
+    function inputFailed(error: Error) {
+      finish(1, error);
+    }
     function failed() {
       gone = true;
       finish(1);
@@ -289,13 +299,22 @@ export async function watchPanel(cwd: string, input: WatchInput, output: WatchOu
     process.once("exit", restore);
     signal.addEventListener("abort", aborted, { once: true });
     output.on("error", failed);
+    output.on("close", failed);
     output.on("resize", requestRender);
-    input.on("data", received);
     input.on("end", ended);
-    input.setRawMode?.(true);
-    input.setEncoding("utf8");
-    input.resume();
-    write(enter);
-    requestRender();
+    input.on("close", ended);
+    input.on("error", inputFailed);
+    try {
+      input.setRawMode?.(true);
+      input.setEncoding("utf8");
+      entered = true;
+      write(enter);
+      if (finished) return;
+      input.on("data", received);
+      input.resume();
+      requestRender();
+    } catch (error) {
+      finish(1, error);
+    }
   });
 }

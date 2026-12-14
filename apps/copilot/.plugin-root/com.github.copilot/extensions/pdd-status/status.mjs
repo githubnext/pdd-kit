@@ -14,7 +14,8 @@ export function runProgress(args) {
 
 /**
  * The rows that open, as `show --format json --links` lists them in `opens`, each as a choice for the picker: its number
- * for `open`, its label, and "chat" when it links to its place in the chat.
+ * for `open`, its label, and "chat" when it links to its place in the chat. The digest, when supplied, keeps `open`
+ * from showing a different row if the run advances while the picker is open.
  */
 export function openRows(json) {
   let opens;
@@ -24,7 +25,11 @@ export function openRows(json) {
     return [];
   }
   if (!Array.isArray(opens)) return [];
-  return opens.flatMap((row) => (Number.isSafeInteger(row?.number) && typeof row.label === "string" ? [{ number: String(row.number), label: `${row.number}. ${row.label}${row.chat ? " · chat" : ""}` }] : []));
+  return opens.flatMap((row) => {
+    if (!Number.isSafeInteger(row?.number) || row.number < 1 || typeof row.label !== "string") return [];
+    if (row.digest !== undefined && (typeof row.digest !== "string" || !/^[0-9a-f]{64}$/.test(row.digest))) return [];
+    return [{ number: String(row.number), label: `${row.number}. ${row.label}${row.chat ? " · chat" : ""}`, digest: row.digest }];
+  });
 }
 
 const print = (result, log) => log(result.text || nothing, result.ok && result.text ? undefined : "error");
@@ -46,5 +51,5 @@ export async function pddStatus(args, { run, log, select }) {
   if (rows.length === 0) return;
   const picked = await select("Open what happened at a step or answer? Esc closes.", rows.map((row) => row.label));
   const row = rows.find((row) => row.label === picked || row.number === picked?.trim());
-  if (row) await print(run(["open", row.number]), log);
+  if (row) await print(run(["open", row.number, ...(row.digest === undefined ? [] : ["--expect", row.digest])]), log);
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { progressHookHelp, progressStatusLineHelp, runAgentProgress } from "./agent-cli.ts";
 import { chatLink, chatPlaceHere, parseChatReference, placeTime } from "./chat-place.ts";
 import { coreReaders, findChatPlace, readerContext } from "./chat-find.ts";
@@ -6,8 +7,9 @@ import { planDecisions } from "./decisions.ts";
 import { changeProgress, declarePlans, isSlug, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { withClaim } from "./record-steps.ts";
 import { isStep } from "./progress-rules.ts";
-import { focusPlan, layoutRows, linkWord, progressChecklist, progressChecklistRows, progressLine, progressPercent, progressWaitingOn, terminalStyle, type BackendTitles, type ChecklistRow } from "./render.ts";
+import { focusPlan, layoutRows, progressChecklist, progressChecklistRows, progressLine, progressPercent, progressWaitingOn, terminalStyle, type BackendTitles, type ChecklistRow, type Openable } from "./render.ts";
 import { watchPanel, watchRefusal, type WatchInput, type WatchOutput } from "./watch.ts";
+import { currentSelection } from "./watch-rules.ts";
 import { formatToolHelp, readOptions, type ToolHelp } from "../backends/tool-help.ts";
 
 type Io = { out(text: string): void; err(text: string): void };
@@ -86,7 +88,7 @@ export const progressShowHelp: ToolHelp = {
     "In a terminal, each status is coloured as well as marked and named; set NO_COLOR to turn colour off. A dumb terminal (TERM=dumb) or one whose locale isn't UTF-8 gets ASCII marks: [x] done, [>] now, [ ] to do, [!] stopped. Output that isn't a terminal is plain text.",
   ],
   options: [
-    { term: "--format {line|checklist|json}", description: "line: one status line. checklist: what is happening now and next, then the plan's steps grouped under Set up, Plan, Prove and Ship, each step with its status in words and each stage with how many of its steps are done. json: both, the plan's percentage, who the run waits on, and the record; with --links, also opens: each row that opens, with its number for pdd-kit tool progress open, its kind (step or decision), its label and whether it links to the chat. Default: line." },
+    { term: "--format {line|checklist|json}", description: "line: one status line. checklist: what is happening now and next, then the plan's steps grouped under Set up, Plan, Prove and Ship, each step with its status in words and each stage with how many of its steps are done. json: both, the plan's percentage, who the run waits on, and the record; with --links, also opens: each row that opens, with its number for pdd-kit tool progress open, its kind (step or decision), its label, its digest for --expect and whether it links to the chat. Default: line." },
     { term: "--links", description: "With --format checklist (or json, as opens): also lists the plan's answered questions, and ends each recorded step and each answer with chat, when it links to its place in the chat, or time only, and a number for pdd-kit tool progress open." },
     { term: "--width <n>", description: "Fits the output to n columns: the line drops what comes next, then its bar, before it cuts words, and the checklist shortens its steps. Default: the terminal's width, or no limit when the output isn't a terminal." },
     projectOption,
@@ -102,7 +104,7 @@ export const progressShowHelp: ToolHelp = {
 
 export const progressOpenHelp: ToolHelp = {
   summary: "Prints what a step or an answered question shows of its chat: the question and answer, or the steps, then the messages around it.",
-  usage: "pdd-kit tool progress open <number|pdd-chat:…> [--width <n>]",
+  usage: "pdd-kit tool progress open <number|pdd-chat:…> [--expect <digest>] [--width <n>]",
   details: [
     "The number is the one pdd-kit tool progress show --format checklist --links prints after chat or time only. A pdd-chat: link is one a skill wrote in decisions.md.",
     "It reads the agent's chat on this machine through the agent's public way to read it, and never changes it. When the chat can't be read, it says why, and how to reopen the session in its agent.",
@@ -110,6 +112,7 @@ export const progressOpenHelp: ToolHelp = {
   ],
   arguments: [{ term: "<number|pdd-chat:…>", description: "What to open: a number from show --links, or a link." }],
   options: [
+    { term: "--expect <digest>", description: "Use the digest from show --format json --links to reject a numbered row that has changed." },
     { term: "--width <n>", description: "Wraps the output at n columns. Default: the terminal's width, or 80." },
     projectOption,
   ],
@@ -318,9 +321,14 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
  * Each row of the checklist that opens, with the number pdd-kit tool progress open takes for it: a recorded step by its
  * label, or an answered question by its title, and whether it links to its place in the chat.
  */
-const openRows = (rows: readonly ChecklistRow[]) =>
-  rows.flatMap(row => (row.open === undefined ? [] : [{ open: row.open, chat: row.link?.text === linkWord }]))
-    .map(({ open, chat }, at) => ({ number: at + 1, kind: open.kind, label: open.kind === "step" ? open.label : open.decision.title, chat }));
+const openTargets = (rows: readonly ChecklistRow[]) => rows.flatMap(row => row.open === undefined ? [] : [row.open]);
+
+const targetDigest = (target: Openable) => createHash("sha256").update(JSON.stringify(target)).digest("hex");
+
+const openRows = (rows: readonly ChecklistRow[]) => openTargets(rows).map((target, at) => {
+  const { title, place } = previewOf(target);
+  return { number: at + 1, kind: target.kind, label: title, chat: place !== undefined, digest: targetDigest(target) };
+});
 
 async function open(args: readonly string[], io: Io, titles: BackendTitles, signal: AbortSignal): Promise<number> {
   const command = "pdd-kit tool progress open";
@@ -333,6 +341,11 @@ async function open(args: readonly string[], io: Io, titles: BackendTitles, sign
   const widthText = text(options, "--width");
   const width = widthText === undefined ? undefined : Number(widthText);
   const [what] = words;
+  const expected = text(options, "--expect");
+  if (expected !== undefined && (!/^[0-9a-f]{64}$/.test(expected) || !/^\d+$/.test(what ?? ""))) {
+    io.err(`${command} --expect needs a row number and a digest from show --format json --links.\n`);
+    return 2;
+  }
   if (words.length !== 1 || (widthText !== undefined && !(/^\d+$/.test(widthText) && width! > 0)) || !(/^\d+$/.test(what!) || what!.startsWith("pdd-chat:"))) {
     io.err(`${command} takes one number from show --links, or one pdd-chat: link, and --width a whole number above 0.\nRun ${command} --help for an example.\n`);
     return 2;
@@ -351,10 +364,14 @@ async function open(args: readonly string[], io: Io, titles: BackendTitles, sign
       const progress = await readProgress(root);
       const plan = focusPlan(progress);
       const decisions = plan === undefined ? [] : await planDecisions(root, plan.slug);
-      const openables = progressChecklistRows(progress, titles, { decisions }).flatMap(row => row.open === undefined ? [] : [row.open]);
+      const openables = openTargets(progressChecklistRows(progress, titles, { decisions }));
       const target = openables[Number(what) - 1];
       if (target === undefined) {
         io.err(`There is no number ${what}: pdd-kit tool progress show --format checklist --links numbers ${openables.length === 0 ? "nothing yet" : `1 to ${openables.length}`}.\n`);
+        return 1;
+      }
+      if (!currentSelection(expected !== undefined, expected ?? "", targetDigest(target))) {
+        io.err("The selected row changed. Run pdd-kit tool progress show --format checklist --links again.\n");
         return 1;
       }
       preview = previewOf(target);

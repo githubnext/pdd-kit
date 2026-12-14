@@ -724,6 +724,22 @@ test("Claude Code's /pdd-status mod has pdd-kit fit the checklist again to a pan
   assert.equal(pane.calls.filter((call) => call.run).length, 2, "a pane already fitted to its width runs pdd-kit no more");
 });
 
+test("Claude Code: a late resize of the links checklist cannot replace the step just opened", async () => {
+  const resize = Promise.withResolvers<Json>();
+  const { handlers, $ } = await claudeMod(true, async argv => {
+    if (argv.includes("--width")) return resize.promise;
+    return { stdout: argv.includes("2") ? "step two" : "a checklist wider than twelve" };
+  });
+  const run = handlers.get("command.run")!;
+  const render = () => handlers.get("ui.render")!($, { requestId: "pdd-status", props: { bodyColumns: 12 } });
+  await run($, { args: "links" });
+  await render();
+  await run($, { args: "2" });
+  resize.resolve({ stdout: "old list" });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(paneTexts(await render())[0], "step two");
+});
+
 test("Claude Code's /pdd-status mod says in one line when scripts/pdd-status can't start or prints nothing", async () => {
   for (const [run, expected] of [
     [async () => { throw new Error("spawn failed"); }, "PDD Kit can't show progress: Error: spawn failed"],
@@ -846,6 +862,27 @@ test("Copilot CLI's /pdd-status prints the checklist, offers each row that opens
     { run: "show --format json --links" }, select,
     { run: "open 3" }, { log: "chat of 3" },
   ]);
+});
+
+test("Copilot CLI checks the picked row's digest and shows the refusal when its number now opens another row", async () => {
+  const { pddStatus } = await import(pathToFileURL(join(repoRoot, copilotExtension, "status.mjs")).href);
+  const digest = "b".repeat(64);
+  const opens = [
+    { number: 1, kind: "step", label: "Contracts", chat: true, digest: "a".repeat(64) },
+    { number: 2, kind: "decision", label: "Rounding", chat: false, digest },
+  ];
+  const logged: unknown[] = [];
+  await pddStatus("links", {
+    run(words: string[]) {
+      if (words.includes("json")) return { ok: true, text: JSON.stringify({ opens }) };
+      if (words[0] === "show") return { ok: true, text: "Contracts · chat #1\nRounding #2" };
+      assert.deepEqual(words, ["open", "2", "--expect", digest]);
+      return { ok: false, text: "The row changed. Pick again." };
+    },
+    select: () => "2. Rounding",
+    log: (text: string, level?: string) => { logged.push([text, level]); },
+  });
+  assert.deepEqual(logged, [["Contracts · chat #1\nRounding #2", undefined], ["The row changed. Pick again.", "error"]]);
 });
 
 test("Copilot CLI's /pdd-status opens a number directly, shows no picker where Copilot can't draw one, and logs a failure as an error", async () => {

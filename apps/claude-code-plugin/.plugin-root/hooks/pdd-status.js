@@ -3,7 +3,6 @@
 const PANE = 'pdd-status'
 // What the pane shows: the words typed after /pdd-status, the width pdd-kit fitted them to (0: none), and the lines.
 let shown = { words: [], width: 0, lines: [] }
-let refitting = false
 
 async function readStatus($, words, width) {
   const argv = [$.plugin.root + '/scripts/pdd-status', ...words, ...(width > 0 ? ['--width', String(width)] : [])]
@@ -44,12 +43,12 @@ export function register(on) {
     // pdd-kit fits the checklist to the pane's width, shortening step names rather than wrapping a step's status.
     const room = e.props.bodyColumns
     const widest = Math.max(...shown.lines.map(line => line.length))
-    if (!refitting && room > 0 && room !== shown.width && (widest > room || shown.width > 0)) {
-      refitting = true
-      const words = shown.words
-      readStatus($, words, room).then(text => {
-        shown = { words, width: room, lines: text.split('\n') }
-        refitting = false
+    if (!shown.refitting && room > 0 && room !== shown.width && (widest > room || shown.width > 0)) {
+      const pane = shown
+      pane.refitting = true
+      readStatus($, pane.words, room).then(text => {
+        if (shown !== pane) return
+        shown = { words: pane.words, width: room, lines: text.split('\n') }
         $.ui.invalidate('ui.render')
       })
     }
