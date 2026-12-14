@@ -28,7 +28,7 @@
   - `pdd-kit mcp`, `ast_grep`, native `astGrep` → `runMcpServer`, `runAstGrep`, `ast_grep`: The MCP server, the tool and the native search together keep a roots-capable client's searches inside its roots.
   - `ast_grep`, native `astGrep` → `runAstGrep`, `ast_grep`, `validSkip`, `nextPageSkip`, `limitLine`: The tool pages the native search's ordered matches, and its limit line names where the next page starts.
   - `pdd-kit tool env`, `pdd-kit-atomic`, `pdd-kit-pi`, the OpenCode plugin → `sessionEnvironment`, `pddKit`, `pddKit`, `pddKit`: Every agent session, with an extension or a session hook, gets its PATH from the one sessionEnvironment.
-  - `pdd-kit tool progress record` → `runProgress`, `isStep`, `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `recordedWorktree`, `covers`, `gateStep`, `currentProof`, `allCovered`, `backendGate`, `planGate`: Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
+  - `pdd-kit tool progress record` → `runProgress`, `isStep`, `transitionRefusal`, `tryRefusal`, `waitingOn`, `milestoneOf`, `finishesMilestone`, `planClaimRefusal`, `setupClaimRefusal`, `quickClaimRefusal`, `triesAfter`, `evidenceNeeded`, `receiptProblem`, `recordedWorktree`, `covers`, `gateStep`, `currentProof`, `allCovered`, `backendGate`, `planGate`, `sourceCovers`, `checkedConfig`: Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
   - The install lock, `takeInstallLock` → `takeInstallLock`, `jobRecordOf`, `takeover`, `took_lock`, `created`, `opened`, `live`, `ends`, `list_step`, `add`, `take`, `open_job`, `end_each`: Takes the lock of installing one tool at one version, and on Windows ends what a killed holder's commands left in its job, before an install runs its own commands.
   - `pdd-kit setup`, `pdd-kit uninstall` → `runSetup`, `runUninstall`, `SetupProtocolSpec`: Setup and uninstall, run again after a run stopped partway, finish from a true record and never touch an item another source put there.
   - `tools.yml` → `tools`, `knownPlatform`, `linksKept`, `entryKind`, `nameKept`, `entryMode`, `externalAttributes`, `entryBefore`, `nameFlags`, `relativeTarget`, `linkKept`, `keepsCompressed`, `entryZip64`, `directoryRecord`, `readBack`, `zip64End`, `versionNeeded`, `glibcVersions`, `floorIndex`, `platformOf`, `lastEndAt`, `endRecordAt`, `zip64End`, `blockAfter`, `zip64Block`, `centralEntries`, `entrySpans`, `partsOf`, `firstTooLarge`, `readyModules`, `missingSources`, `isToolsTag`, `isCommit`, `unlisted`, `eachOnce`, `missingParts`, `wrongSums`, `tripleOf`, `bundleOf`, `lookup`, `renamed`, `archiveOf`, `toolchainArchives`, `fetchTakesArguments`, `wrongDigests`, `copyAllowed`: Builds every proof tool the backends install from pinned inputs on each platform, smoke-tests it, and publishes the set, checksummed and attested, as one release.
@@ -73309,7 +73309,7 @@ Scenario: a session's shell finds the pdd-kit command after session start
 
 </details>
 
-## 21. `pdd-kit tool progress record` → [`runProgress`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/progress-cli.ts#L349-L370), [`isStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L66-L70), [`transitionRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L77-L100), [`tryRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L123-L132), [`waitingOn`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L135-L144), [`milestoneOf`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L147-L160), [`finishesMilestone`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L163-L167), [`planClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L175-L196), [`setupClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L199-L206), [`quickClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L209-L216), [`triesAfter`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L225-L232), [`evidenceNeeded`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L239-L250), [`receiptProblem`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L257-L266), [`recordedWorktree`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L269-L274), [`covers`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L281-L287), [`gateStep`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L307), [`currentProof`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L310-L315), [`allCovered`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L318-L330), [`backendGate`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L340-L352), [`planGate`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L355-L361)
+## 21. `pdd-kit tool progress record` → [`runProgress`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/progress-cli.ts#L349-L370), [`isStep`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L66-L70), [`transitionRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L77-L100), [`tryRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L123-L132), [`waitingOn`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L135-L144), [`milestoneOf`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L147-L160), [`finishesMilestone`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L163-L167), [`planClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L175-L196), [`setupClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L199-L206), [`quickClaimRefusal`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L209-L216), [`triesAfter`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L225-L232), [`evidenceNeeded`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L239-L250), [`receiptProblem`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L257-L266), [`recordedWorktree`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L269-L274), [`covers`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/step-rules.ts#L281-L287), [`gateStep`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L295-L307), [`currentProof`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L310-L315), [`allCovered`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L318-L330), [`backendGate`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L340-L352), [`planGate`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/step-rules.ts#L355-L361), [`sourceCovers`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L364-L378), [`checkedConfig`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L381-L388)
 
 - **Description:** Records a step of a plan's verification only when it follows the step before it and its evidence holds, and shows where verification stands.
 
@@ -73487,6 +73487,23 @@ export function backendGate(backend: string, tool: string, args: readonly string
 export function planGate(gate: string, subject: string, slug: string, backends: readonly string[]): boolean {
   // A plan check concerns only the named plan, a proof or trust gate only plans using that backend, and a setup check no plan
   //@ ensures \result <==> ((gate === "plan check" && subject === slug) || ((gate === "trust" || gate === "trust-gate") && exists(i: nat, i < backends.length && backends[i] === subject)))
+```
+
+[`step-rules.ts:364-366`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L364-L366)
+
+```typescript
+export function sourceCovers(backend: string, target: string, folder: boolean, stem: string, unit: string, crate: string, lean: string): boolean {
+  // Only Verus covers folders, only for Rust in the same crate; other source gates cover their exact inputs and LemmaScript's own Lean files
+  //@ ensures \result <==> ((backend === "verus" && unit.length >= 3 && unit.slice(unit.length - 3, unit.length) === ".rs" && (folder ? covers(target, true, "", unit) && covers(crate, true, "", target) : unit === target)) || (!folder && stem !== "" && ((backend === "lemmascript" && (target === stem + ".ts" || target === stem + ".mts" || target === stem + ".cts") && (unit === target || (lean !== "" && (unit === lean + ".types.lean" || unit === lean + ".def.lean" || unit === lean + ".spec.lean" || unit === lean + ".proof.lean")))) || (backend === "pulse-c" && (target === stem + ".c" || target === stem + ".h") && unit === target) || (backend === "pulse-csharp" && target === stem + ".cs" && unit === target))))
+```
+
+[`step-rules.ts:381-384`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L381-L384)
+
+```typescript
+export function checkedConfig(spec: string, config: string, stem: string): string {
+  // A TLC run credits only the configuration with its own same-named module beside it, never another pair in that folder
+  //@ ensures \result !== "" <==> (stem !== "" && spec === stem + ".tla" && config === stem + ".cfg")
+  //@ ensures \result === "" || \result === config
 ```
 
 </details>
@@ -74746,7 +74763,7 @@ flowchart LR
   S -- no --> N
 ```
 
-**Caption:** src/a.ts covers src/a.ts and src/a.spec.lean; a crate or a spec folder covers the files in it.
+**Caption:** This rule compares names alone. The source rule below also checks the backend and the crate. A folder match alone never proves a file or a TLC model.
 
 **Formal spec**
 
@@ -74870,22 +74887,22 @@ Scenario: other_file_covered
 ```gherkin
 @integration @passed
 Scenario: proved needs passing runs that checked each file the plan's formal specs link, and names the ones they didn't
-  Given a plan whose formal spec links lib.rs, lib.spec.lean and other.rs
-  When  proved is recorded after a passing run on lib.rs, on an unrelated file, then on the crate
+  Given a plan whose formal spec links lib.ts, lib.spec.lean and other.ts
+  When  proved is recorded after a passing run on lib.ts, on an unrelated file, then on both TypeScript files
   Then  the first two are refused naming the files left, and the third is recorded
 ```
 
 </details>
 
 <details>
-<summary>Scenario: a gate's run is bound to what it was given to check: its files, Verus's crate, TLC's spec's folder, and nothing outside the project</summary>
+<summary>Scenario: a gate's run is bound to what it was given to check: its files, Verus's crate, TLC's module and configuration, and nothing outside the project</summary>
 
 ```gherkin
 @integration @passed
-Scenario: a gate's run is bound to what it was given to check: its files, Verus's crate, TLC's spec's folder, and nothing outside the project
+Scenario: a gate's run is bound to what it was given to check: its files, Verus's crate, TLC's module and configuration, and nothing outside the project
   Given trust and tlc calls with files, options, a crate and a spec
   When  their targets are read
-  Then  each names its files, the crate's or spec's folder, and nothing outside the project
+  Then  only project files, the Verus scope, or the exact TLC pair count
 ```
 
 </details>
@@ -74981,9 +74998,35 @@ Scenario: a passing ready check records setup.ready once.
 ```gherkin
 @integration @passed
 Scenario: a passing trust account records proved for each plan its backend proves, once every backend's passing runs cover the plan; a failing one records nothing
-  Given a plan of Verus at prove.repair and a plan of Verus and LemmaScript at prove.implement
-  When  Verus's trust account fails, then passes, then LemmaScript's passes
-  Then  nothing moves, then the first plan is proved, then the second is too
+  Given a Rust plan and a plan linking both the Rust file and two TypeScript files
+  When  Verus fails, then passes, and LemmaScript checks one TypeScript file and then the other
+  Then  only the Rust plan advances with Verus, and the mixed plan waits for both TypeScript checks
+```
+
+</details>
+
+<details>
+<summary>Scenario: outside Git a passing plan check records its own plan with an explicit matching --repo</summary>
+
+```gherkin
+@integration @passed
+Scenario: outside Git a passing plan check records its own plan with an explicit matching --repo
+  Given an unversioned project with a plan at plan.spec
+  When  plan check passes with the project as --repo
+  Then  the plan reaches plan.check
+```
+
+</details>
+
+<details>
+<summary>Scenario: a successful ready preflight records setup without replacing the plan waiting for approval</summary>
+
+```gherkin
+@integration @passed
+Scenario: a successful ready preflight records setup without replacing the plan waiting for approval
+  Given a plan waiting for the person's approval
+  When  a ready check passes
+  Then  the backend reaches setup.ready and the plan still waits on the person
 ```
 
 </details>
@@ -75254,7 +75297,7 @@ flowchart LR
   F -- no --> N
 ```
 
-**Caption:** The same rule checks two lists: the linked files against the files covered together, and the required backends against those that contributed at least one file. A missing link, an empty list or a gap prevents the claim.
+**Caption:** The same rule checks two lists: the required inputs against those covered together, and the required backends against those contributing a check. A TLA+ model requires all configurations directly beside it. A missing link, an empty list or a gap prevents the claim.
 
 **Formal spec**
 
@@ -75327,7 +75370,7 @@ Scenario: an empty list is not evidence.
 ```gherkin
 @integration @passed
 Scenario: every backend must cover a file of the plan, not just have a passing run in the project
-  Given a plan using Verus and LemmaScript and a passing Verus run covering the project
+  Given a plan using Verus and LemmaScript and a passing Verus run covering the Rust file
   When  LemmaScript passes on an unrelated file, then on a file of the plan
   Then  the plan is proved only after the second run
 ```
@@ -75572,6 +75615,272 @@ Scenario: a passing check of a linked plan or with another project's tests canno
   Given a plan at plan.spec
   When  the checker uses another repository or the plan file is reached through a link inside the project
   Then  the command succeeds but the record does not change
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>Only Verus covers folders, only for Rust in the same crate; other source gates cover their exact inputs and LemmaScript's own Lean files</summary>
+
+```mermaid
+flowchart LR
+  T["current receipt"] --> V{"Verus?"}
+  V -- yes --> R{"Rust in the checked scope and crate?"}
+  R -- yes --> Y["covered"]
+  V -- no --> E{"exact source or its own Lean module?"}
+  E -- yes --> Y
+  R -- no --> N["not covered"]
+  E -- no --> N
+```
+
+**Caption:** A crate cannot cover a nested package or a TypeScript file. Verus --files limits coverage to the listed Rust files and folders. LemmaScript companions use the module name the compiler reads. Unknown kinds get no credit.
+
+**Formal spec**
+
+[`step-rules.ts:364-366`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L364-L366)
+
+```typescript
+export function sourceCovers(backend: string, target: string, folder: boolean, stem: string, unit: string, crate: string, lean: string): boolean {
+  // Only Verus covers folders, only for Rust in the same crate; other source gates cover their exact inputs and LemmaScript's own Lean files
+  //@ ensures \result <==> ((backend === "verus" && unit.length >= 3 && unit.slice(unit.length - 3, unit.length) === ".rs" && (folder ? covers(target, true, "", unit) && covers(crate, true, "", target) : unit === target)) || (!folder && stem !== "" && ((backend === "lemmascript" && (target === stem + ".ts" || target === stem + ".mts" || target === stem + ".cts") && (unit === target || (lean !== "" && (unit === lean + ".types.lean" || unit === lean + ".def.lean" || unit === lean + ".spec.lean" || unit === lean + ".proof.lean")))) || (backend === "pulse-c" && (target === stem + ".c" || target === stem + ".h") && unit === target) || (backend === "pulse-csharp" && target === stem + ".cs" && unit === target))))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a crate covers one of its Rust files.</summary>
+
+```gherkin
+@test @proved @spotCrateRust
+Scenario: a crate covers one of its Rust files.
+  Given sourceCovers("verus", "crate", true, "", "crate/src/lib.rs", "crate", "")
+  When  the rule decides
+  Then  it gives true
+```
+
+</details>
+
+<details>
+<summary>Scenario: a root crate does not cover a TypeScript source.</summary>
+
+```gherkin
+@test @proved @spotCrateOtherLanguage
+Scenario: a root crate does not cover a TypeScript source.
+  Given sourceCovers("verus", "", true, "", "lib.ts", "", "")
+  When  the rule decides
+  Then  it gives false
+```
+
+</details>
+
+<details>
+<summary>Scenario: crate_checks_typescript</summary>
+
+```gherkin
+@test @refuted @refuteCrateOtherLanguage
+Scenario: crate_checks_typescript
+  Given sourceCovers("verus", "", true, "", "lib.ts", "", "")
+  When  the rule decides
+  Then  it gives true, which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: a root crate does not cover another package below it.</summary>
+
+```gherkin
+@test @proved @spotNestedCrate
+Scenario: a root crate does not cover another package below it.
+  Given sourceCovers("verus", "", true, "", "nested/lib.rs", "nested", "")
+  When  the rule decides
+  Then  it gives false
+```
+
+</details>
+
+<details>
+<summary>Scenario: crate_checks_nested_package</summary>
+
+```gherkin
+@test @refuted @refuteNestedCrate
+Scenario: crate_checks_nested_package
+  Given sourceCovers("verus", "", true, "", "nested/lib.rs", "nested", "")
+  When  the rule decides
+  Then  it gives true, which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: a named Rust file does not cover another file with its stem.</summary>
+
+```gherkin
+@test @proved @spotScopedRust
+Scenario: a named Rust file does not cover another file with its stem.
+  Given sourceCovers("verus", "src/a.rs", false, "src/a", "src/a.test.rs", "", "")
+  When  the rule decides
+  Then  it gives false
+```
+
+</details>
+
+<details>
+<summary>Scenario: scoped_file_checks_sibling</summary>
+
+```gherkin
+@test @refuted @refuteScopedRust
+Scenario: scoped_file_checks_sibling
+  Given sourceCovers("verus", "src/a.rs", false, "src/a", "src/a.test.rs", "", "")
+  When  the rule decides
+  Then  it gives true, which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: a TypeScript source covers the proof of its named Lean module.</summary>
+
+```gherkin
+@test @proved @spotLeanModule
+Scenario: a TypeScript source covers the proof of its named Lean module.
+  Given sourceCovers("lemmascript", "src/file.ts", false, "src/file", "src/Sum.proof.lean", "", "src/Sum")
+  When  the rule decides
+  Then  it gives true
+```
+
+</details>
+
+<details>
+<summary>Scenario: Verus credits only its crate-relative --files, never an outside crate or an unchecked Rust file</summary>
+
+```gherkin
+@integration @passed
+Scenario: Verus credits only its crate-relative --files, never an outside crate or an unchecked Rust file
+  Given a plan linking three Rust sources and one test in a crate
+  When  an outside check passes, then a partial --files check and then one for the last file
+  Then  no outside receipt is written and only the last check advances the plan
+```
+
+</details>
+
+<details>
+<summary>Scenario: a parent crate never checks a nested crate, other languages, or files of unknown kind</summary>
+
+```gherkin
+@integration @passed
+Scenario: a parent crate never checks a nested crate, other languages, or files of unknown kind
+  Given plans linking a nested package and files of other kinds
+  When  a parent crate passes, then the nested crate passes
+  Then  only the nested crate's own check advances its Rust plan
+```
+
+</details>
+
+<details>
+<summary>Scenario: LemmaScript credits the checked module's own generated names, not arbitrary same-stem files</summary>
+
+```gherkin
+@integration @passed
+Scenario: LemmaScript credits the checked module's own generated names, not arbitrary same-stem files
+  Given a source with a lean-module directive and a second source with an mts suffix
+  When  the two source files pass
+  Then  only the plan naming their own Lean files advances
+```
+
+</details>
+
+<details>
+<summary>Scenario: a legacy whole-crate receipt cannot stand in for a scoped proof</summary>
+
+```gherkin
+@integration @passed
+Scenario: a legacy whole-crate receipt cannot stand in for a scoped proof
+  Given an old receipt giving the entire crate as its scope
+  When  the plan claims proved
+  Then  the claim is refused until the gate runs again
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A TLC run credits only the configuration with its own same-named module beside it, never another pair in that folder</summary>
+
+```mermaid
+flowchart LR
+  M["linked model folder"] --> A["each configuration directly beside it"]
+  A --> P{"current pass on Name.tla with Name.cfg?"}
+  P -- yes --> C["credit Name.cfg only"]
+  P -- no --> N["not proved"]
+```
+
+**Caption:** A fresh pass on a different module cannot overwrite or satisfy a failed check. The coverage rule requires a nonempty list of configurations and a match for each one.
+
+**Formal spec**
+
+[`step-rules.ts:381-384`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/step-rules.ts#L381-L384)
+
+```typescript
+export function checkedConfig(spec: string, config: string, stem: string): string {
+  // A TLC run credits only the configuration with its own same-named module beside it, never another pair in that folder
+  //@ ensures \result !== "" <==> (stem !== "" && spec === stem + ".tla" && config === stem + ".cfg")
+  //@ ensures \result === "" || \result === config
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: TLC credits the matching module and configuration.</summary>
+
+```gherkin
+@test @proved @spotMatchingConfig
+Scenario: TLC credits the matching module and configuration.
+  Given checkedConfig("model/Full.tla", "model/Full.cfg", "model/Full")
+  When  the rule decides
+  Then  it gives "model/Full.cfg"
+```
+
+</details>
+
+<details>
+<summary>Scenario: checking another module with the same configuration does not count.</summary>
+
+```gherkin
+@test @proved @spotDifferentConfig
+Scenario: checking another module with the same configuration does not count.
+  Given checkedConfig("model/Tiny.tla", "model/Full.cfg", "model/Tiny")
+  When  the rule decides
+  Then  it gives ""
+```
+
+</details>
+
+<details>
+<summary>Scenario: other_module_checks_full</summary>
+
+```gherkin
+@test @refuted @refuteDifferentConfig
+Scenario: other_module_checks_full
+  Given checkedConfig("model/Tiny.tla", "model/Full.cfg", "model/Tiny")
+  When  the rule decides
+  Then  it gives "model/Full.cfg", which it can't
+```
+
+</details>
+
+<details>
+<summary>Scenario: TLC needs every configuration beside a linked model to pass with its own module</summary>
+
+```gherkin
+@integration @passed
+Scenario: TLC needs every configuration beside a linked model to pass with its own module
+  Given a model with three sibling configurations and another under crosscheck
+  When  one passes, another fails, a mismatched pair passes and then the third passes
+  Then  the failed configuration is still required, and its own passing rerun proves the model
 ```
 
 </details>
@@ -88016,6 +88325,9 @@ The kind of try a step counts: tryKindOf("plan.review") is "review", tryKindOf("
 **transitionRefusal**:
 Why a plan can't move from its current step to the next, or "" when it can: transitionRefusal("plan.ready", "approved") is "", and transitionRefusal("plan.write", "prove.implement") says proving starts only after the person approves the plan.
 
+**covers**:
+A path relation, not a proof by itself. For example, covers("src", true, "", "src/lib.rs") holds, but covers("src", true, "", "src2/lib.rs") does not. Source coverage adds backend, file type and crate checks.
+
 **gateStep**:
 The step a matching gate can claim from the current step, or "" for none. For example, gateStep("trust", "prove.attack") is "proved" and gateStep("trust", "proved") is "".
 
@@ -89916,13 +90228,13 @@ It keeps the steps' TypeScript types and lists, the eight milestones and the cap
 It reads and writes the record under its lock, checks the record's shape, finds the plan, trims a note, and passes the plan's step and tries to the rules. A claim's try is a whole number, as the CLI reads it (/^\d+$/ and a safe integer). → [`progress-record.ts:None-None`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/progress/progress-record.ts#LNone-LNone)
 
 **evidence.ts and receipts.ts** *(assumed)*:
-They run the plan check, resolve formal links, read the trust gates and receipts, and fingerprint files through Git before and after a proof and at claim time. A matching fingerprint assumes the tools saw the same files; matching samples cannot detect a change reversed between samples. The rules check fingerprint equality, target coverage and the lists of covered files and contributing backends. → [`evidence.ts`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/evidence.ts#L40-L137), [`receipts.ts`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/receipts.ts#L112-L185)
+They run the plan check, resolve formal links, read the trust gates and receipts, and fingerprint files through Git before and after a proof and at claim time. A matching fingerprint assumes the tools saw the same files; matching samples cannot detect a change reversed between samples. The rules check fingerprint equality, target coverage and the lists of covered files and contributing backends. → [`evidence.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/evidence.ts#L40-L192), [`receipts.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/receipts.ts#L37-L241)
 
 **tool-cli.ts and record-steps.ts** *(assumed)*:
-The command adapters supply the exit status, normalized options, project identity, receipt and subject to the rules. They wait for every named plan to pass, re-read the checked plan without following links, reselect candidates under the progress lock, apply the same claim and evidence checks as manual recording, and keep progress errors separate from gate results. These I/O and sequencing claims are integration-tested, not Lean theorems. The pinned backend rejects the command files, including closures capturing module bindings in record-steps.ts. → [`tool-cli.ts`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/backends/tool-cli.ts#L119-L574), [`record-steps.ts`](https://github.com/githubnext/pdd-kit/blob/2940d6e0c0ba40d26755520c72a678f04a6e738a/packages/core/src/progress/record-steps.ts#L12-L55)
+The command adapters supply the exit status, normalized options, project identity, receipt and subject to the rules. They wait for every named plan to pass, re-read the checked plan without following links, reselect candidates under the progress lock, apply the same claim and evidence checks as manual recording, and keep progress errors separate from gate results. These I/O and sequencing claims are integration-tested, not Lean theorems. The pinned backend rejects the command files, including closures capturing module bindings in record-steps.ts. → [`tool-cli.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/backends/tool-cli.ts#L119-L601), [`record-steps.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/record-steps.ts#L12-L57)
 
 **tool-cli.ts checkedTargets and evidence.ts provedFiles** *(assumed)*:
-checkedTargets reads what a gate run was given (the operands its help doesn't list as an option's value, Verus's --crate, TLC's spec) and names it from the project's top through fromRelative; provedFiles reads plan.md and resolves its formal specs' links with plan check's planFormalLinks and linkedFiles. The rules decide coverage and what a receipt shows. → [`tool-cli.ts:None-None`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tool-cli.ts#LNone-LNone)
+The adapters resolve contained paths, read Verus's crate and file limits, find Cargo package boundaries, obtain the Lean module name, and enumerate the configurations directly inside each linked TLA+ model folder. A model's published configurations are assumed to check the intended model; no proof of its dependency graph is claimed. The rules check backend-specific source coverage, an individual TLC pair and completeness of the supplied lists. → [`tool-cli.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/backends/tool-cli.ts#L119-L210), [`evidence.ts`](https://github.com/githubnext/pdd-kit/blob/9a1f69b8d1a80da985c1164e90a707fff5e99983/packages/core/src/progress/evidence.ts#L40-L147)
 
 **String.prototype.trim** *(assumed)*:
 The caller trims .git/HEAD with JavaScript's trim before the rule reads it; git writes HEAD as one line. → [`source.ts:91-93`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/source.ts#L91-L93)
