@@ -140,6 +140,7 @@ export function fitColumns(text: string, width: number, ellipsis = "…"): strin
  * one, and as much of what lies between as fits, scrolled so the row the pointer is on stays in view.
  */
 export function screenLines(lines: readonly string[], rows: number, ascii: boolean): string[] {
+  if (!Number.isSafeInteger(rows)) return [];
   const pointer = ascii ? "| > " : "│ ▸ ";
   const at = lines.slice(1, -1).findIndex(line => withoutAnsi(line).startsWith(pointer));
   const { framed, start, end } = screenWindow(lines.length, rows, at);

@@ -62,6 +62,7 @@ test("a screen too short for the box keeps its edges and scrolls to the row the 
   body[7] = "│ \x1b[1m▸ \x1b[22mrow 7 │";
   const lines = ["╭─ top ─╮", ...body, "╰─ keys ─╯"];
   assert.deepEqual(screenLines(lines, 20, false), lines);
+  for (const invalid of [NaN, Infinity, 3.5, Number.MAX_SAFE_INTEGER + 1]) assert.deepEqual(screenLines(lines, invalid, false), []);
   assert.deepEqual(screenLines(lines, 5, false), ["╭─ top ─╮", "│   row 5 │", "│   row 6 │", body[7], "╰─ keys ─╯"]);
   assert.deepEqual(screenLines(lines, 4, false), ["╭─ top ─╮", body[6], body[7], "╰─ keys ─╯"]);
   const ascii = ["+- top -+", "|   a |", "| > b |", "+- keys -+"];
