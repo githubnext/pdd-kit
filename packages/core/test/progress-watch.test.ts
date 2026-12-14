@@ -106,7 +106,7 @@ const record: ProgressRecord = {
 
 async function project(t: TestContext, seeded: ProgressRecord | null = record): Promise<string> {
   const root = temporary("pdd-kit-watch-");
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   if (seeded !== null) {
     await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
     await writeFile(progressFile(root), JSON.stringify(seeded));
@@ -136,13 +136,29 @@ test("the panel opens on the alternate screen in raw mode, takes its keys, and q
   assert.deepEqual(input.modes, [true, false]);
 });
 
+test("a three-row terminal can page through a preview to its last line", native, async t => {
+  const root = await project(t);
+  const input = terminalInput();
+  const output = terminalOutput(true, 100, 3);
+  const stop = new AbortController();
+  t.after(() => stop.abort());
+  const closed = watchPanel(root, input.stream, output.stream, stop.signal, utf8Terminal);
+  await eventually(() => output.last().includes("refunds"), t);
+  input.stream.write("\r");
+  await eventually(() => output.last().includes("Esc back"), t);
+  input.stream.write("\x1b[6~".repeat(8));
+  await eventually(() => output.last().includes("before pdd-kit kept links"), t);
+  input.stream.write("\x03");
+  assert.equal(await closed, 0);
+});
+
 test("a lone Esc closes the list once no sequence follows it, and Ctrl-C closes it at once", native, async t => {
   const root = await project(t);
   for (const key of ["\x1b", "\x03"]) {
     const input = terminalInput();
     const output = terminalOutput();
     const closed = watchPanel(root, input.stream, output.stream, new AbortController().signal, utf8Terminal);
-    await eventually(() => output.plain().includes("PDD Kit"), t);
+    await eventually(() => output.plain().includes("refunds"), t);
     input.stream.write(key);
     assert.equal(await closed, 0);
     assert.ok(output.text().endsWith("\x1b[?1049l"));
@@ -234,7 +250,7 @@ test("closed terminal streams end the watch and restore the previous raw mode", 
     const stop = new AbortController();
     t.after(() => stop.abort());
     const closed = watchPanel(root, input.stream, output.stream, stop.signal);
-    await eventually(() => output.plain().includes("PDD Kit"), t);
+    await eventually(() => output.plain().includes("refunds"), t);
     (side === "input" ? input.stream : output.stream).emit("close");
     stop.abort();
     assert.equal(await closed, side === "input" ? 0 : 1);
