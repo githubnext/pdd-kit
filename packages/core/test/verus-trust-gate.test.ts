@@ -549,8 +549,9 @@ test("verus trust checks the archive before installing Verus, reports the first 
     const platform = platformOf();
     const rust = join(env.PDD_KIT_TOOLS_HOME!, "rust", verusRust.version);
     const toolchain = join(rust, "rustup", "toolchains", verusToolchain);
-    const [bin, ...path] = env.PATH!.split(delimiter);
+    const [bin] = env.PATH!.split(delimiter);
     await cp(bin!, join(rust, "bin"), { recursive: true });
+    writeStandIn(join(rust, "bin", "rustc"), `#!/bin/sh\necho "rustc $*" >> ${JSON.stringify(join(root, "calls.log"))}\nprintf '%s\\n' ${JSON.stringify(toolchain)}\n`);
     for (const name of ["rustup", "rustdoc"]) writeStandIn(join(rust, "bin", name), "#!/bin/sh\nexit 1\n");
     await cp(join(env.RUSTUP_HOME!, "toolchains", "fake"), toolchain, { recursive: true });
     await cp(join(rust, "bin"), join(toolchain, "bin"), { recursive: true });
@@ -569,7 +570,8 @@ test("verus trust checks the archive before installing Verus, reports the first 
     const pin = verusTool.artifacts;
     verusTool.artifacts = () => ({ base: pathToFileURL(root).href + "/", files: { [platform]: { file, sha256, into: "." } } });
     t.after(() => { verusTool.artifacts = pin; });
-    const fromCache = { ...env, PATH: path.join(delimiter), RUSTUP_TOOLCHAIN: "", RUSTUP_AUTO_INSTALL: "" };
+    writeStandIn(join(root, "node"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} "$@"\n`);
+    const fromCache = { ...env, PATH: root, RUSTUP_HOME: "", RUSTUP_TOOLCHAIN: "", RUSTUP_AUTO_INSTALL: "" };
     const run = (offline: "0" | "1") => tool({ ...fromCache, ATOMIC_OFFLINE: offline }, "trust", ["--crate", crate, "--expect", join(crate, "trusted.txt")]);
     const folder = join(env.PDD_KIT_TOOLS_HOME!, "verus", verusRelease.version, ".verus", here);
     await writeFile(join(root, file), "not the pinned zip");
