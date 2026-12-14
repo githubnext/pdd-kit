@@ -12,14 +12,19 @@ export function runProgress(args) {
   return { ok: false, text: (result.stderr || result.stdout || "").trimEnd() || `PDD Kit can't show progress: ${result.error?.message ?? `pdd-kit exited with ${result.status}`}` };
 }
 
-/** The rows of `show --format checklist --links` that end with a number for `open`, each as a choice for the picker. */
-export function numberedRows(checklist) {
-  return checklist.split("\n").flatMap((line) => {
-    const match = /^(.*?)\s*#(\d+)$/.exec(line.trim());
-    if (!match) return [];
-    const parts = match[1].replace(/^[^\p{L}\p{N}]\s+/u, "").replace(/\s*·$/, "").split(/\s{2,}/);
-    return [{ number: match[2], label: `${match[2]}. ${parts.join(" · ")}` }];
-  });
+/**
+ * The rows that open, as `show --format json --links` lists them in `opens`, each as a choice for the picker: its number
+ * for `open`, its label, and "chat" when it links to its place in the chat.
+ */
+export function openRows(json) {
+  let opens;
+  try {
+    opens = JSON.parse(json).opens;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(opens)) return [];
+  return opens.flatMap((row) => (Number.isSafeInteger(row?.number) && typeof row.label === "string" ? [{ number: String(row.number), label: `${row.number}. ${row.label}${row.chat ? " · chat" : ""}` }] : []));
 }
 
 const print = (result, log) => log(result.text || nothing, result.ok && result.text ? undefined : "error");
@@ -36,8 +41,8 @@ export async function pddStatus(args, { run, log, select }) {
   const shown = run(["show", "--format", "checklist", ...(links ? ["--links"] : [])]);
   await print(shown, log);
   if (!shown.ok || !shown.text || select === undefined) return;
-  const listed = links ? shown : run(["show", "--format", "checklist", "--links"]);
-  const rows = listed.ok ? numberedRows(listed.text) : [];
+  const listed = run(["show", "--format", "json", "--links"]);
+  const rows = listed.ok ? openRows(listed.text) : [];
   if (rows.length === 0) return;
   const picked = await select("Open what happened at a step or answer? Esc closes.", rows.map((row) => row.label));
   const row = rows.find((row) => row.label === picked || row.number === picked?.trim());
