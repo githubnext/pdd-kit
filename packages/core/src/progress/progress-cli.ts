@@ -96,7 +96,7 @@ export const progressShowHelp: ToolHelp = {
     { term: "2", description: "An argument or option wasn't recognized." },
   ],
   example: "pdd-kit tool progress show --format checklist",
-  expectedOutput: "refunds · 19% done\nNow:  Writing the contracts\nNext: Check them\n\n✓ Set up                                     done\n  ✓ Verus                                    done\n● Plan                                       1 of 5 done\n  ✓ What it should do, and how to check it   done\n  ● Contracts written and checked            now\n  ○ Reviewers agree with the contracts       to do\n…",
+  expectedOutput: "refunds · 19% done\nNow:  Writing and checking the contracts\nNext: Reviewers check them\n\n✓ Set up                                     done\n  ✓ Verus                                    done\n● Plan                                       1 of 5 done\n  ✓ What it should do, and how to check it   done\n  ● Contracts written and checked            now\n  ○ Reviewers agree with the contracts       to do\n…",
 };
 
 export const progressOpenHelp: ToolHelp = {
@@ -135,7 +135,7 @@ const progressHelp: ToolHelp = {
   options: [],
   exitCodes: exitCodes("The command ran."),
   example: "pdd-kit tool progress show",
-  expectedOutput: "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them",
+  expectedOutput: "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them",
 };
 
 const asksForHelp = (arg: string | undefined) => arg === "-h" || arg === "--help";

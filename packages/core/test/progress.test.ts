@@ -417,7 +417,7 @@ test("inline work shows as a quick check until it is done", native, async t => {
 test("declared plans keep their order, and the line counts them", native, async t => {
   const root = await project(t);
   assert.equal((await progress(root, "plans", "refunds", "ledger", "payouts")).out, "⊢ PDD refunds (1 of 3) ░░░░░░░░░░░░ 0% · Not started\n");
-  assert.equal((await progress(root, "record", "ledger", "plan.spec")).out, "⊢ PDD ledger (2 of 3) ▓▓░░░░░░░░░░ 19% · Writing the contracts · Next: check them\n");
+  assert.equal((await progress(root, "record", "ledger", "plan.spec")).out, "⊢ PDD ledger (2 of 3) ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them\n");
   assert.equal((await progress(root, "plans", "Bad Slug")).code, 2);
 });
 
