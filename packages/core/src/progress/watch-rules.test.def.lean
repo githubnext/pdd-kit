@@ -16,6 +16,11 @@ method spotPipedOutput  returns (res : String)
   do
     return Pure.spotPipedOutput
 
+method spotEmptyPanel  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotEmptyPanel
+
 method spotExactFit  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do

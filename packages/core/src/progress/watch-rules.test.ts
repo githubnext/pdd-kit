@@ -41,6 +41,15 @@ export function refutePipedOutput(): string {
   return missingTerminal(true, false);
 }
 
+// pdd_spot: an empty panel has no rows or edges to draw.
+//@ ensures \result === true
+export function spotEmptyPanel(): boolean {
+  const noPointer = -1;
+  const slice = screenWindow(0, 0, noPointer);
+  return !slice.framed && slice.start === 0 && slice.end === 0;
+}
+test("spotEmptyPanel", () => assert.equal(spotEmptyPanel(), true));
+
 // pdd_spot: a panel that exactly fits is one unbroken slice.
 //@ ensures \result === true
 export function spotExactFit(): boolean {
@@ -60,7 +69,8 @@ test("spotTinyScreen", () => assert.equal(spotTinyScreen(), true));
 // pdd_spot: without a pointer a clipped panel starts at its first body row.
 //@ ensures \result === true
 export function spotNoPointer(): boolean {
-  const slice = screenWindow(8, 4, -1);
+  const noPointer = -1;
+  const slice = screenWindow(8, 4, noPointer);
   return slice.framed && slice.start === 1 && slice.end === 3;
 }
 test("spotNoPointer", () => assert.equal(spotNoPointer(), true));

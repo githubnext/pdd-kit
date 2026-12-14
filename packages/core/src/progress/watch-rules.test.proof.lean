@@ -8,6 +8,9 @@ prove_correct spotBothTerminals by
 prove_correct spotPipedOutput by
   velvet_vcgen [spotPipedOutput] with finish [Pure.spotPipedOutput]
 
+prove_correct spotEmptyPanel by
+  velvet_vcgen [spotEmptyPanel] with finish [Pure.spotEmptyPanel]
+
 prove_correct spotExactFit by
   velvet_vcgen [spotExactFit] with finish [Pure.spotExactFit]
 

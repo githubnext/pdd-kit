@@ -26,6 +26,11 @@ def spotBothTerminals  : String :=
 def spotPipedOutput  : String :=
   missingTerminal true false
 
+def spotEmptyPanel  : Bool :=
+  let noPointer := -1
+  let slice := screenWindow 0 0 noPointer
+  ¬(slice.framed) ∧ slice.start = 0 ∧ slice.«end» = 0
+
 def spotExactFit  : Bool :=
   let slice := screenWindow 5 5 2
   ¬(slice.framed) ∧ slice.start = 0 ∧ slice.«end» = 5
@@ -35,7 +40,8 @@ def spotTinyScreen  : Bool :=
   ¬(slice.framed) ∧ slice.start = 0 ∧ slice.«end» = 2
 
 def spotNoPointer  : Bool :=
-  let slice := screenWindow 8 4 (-1)
+  let noPointer := -1
+  let slice := screenWindow 8 4 noPointer
   slice.framed ∧ slice.start = 1 ∧ slice.«end» = 3
 
 def spotLastPointer  : Bool :=
