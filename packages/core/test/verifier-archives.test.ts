@@ -13,8 +13,8 @@ import { temporary } from "./support/hermetic.ts";
 
 const release = `https://github.com/githubnext/pdd-kit/releases/download/${verifierRelease.tag}/`;
 
-test("the installer covers the publisher's exact tool versions, platforms, aliases and archive parts", () => {
-  const result = spawnProgramSync(thisNode, [join(root, "scripts/tools/inventory.mjs"), root], { encoding: "utf8" });
+test("the installer covers its exact tool versions and every published platform, alias and archive part", () => {
+  const result = spawnProgramSync(thisNode, [join(root, "scripts/tools/inventory.mjs"), root, "--installer"], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr);
   const inventory: { tool: string; version: string; platforms: Platform[] | null; aliases?: Record<string, string> }[] = JSON.parse(result.stdout).tools;
   const expected: { tool: string; version: string; platform: string | null; alias?: string }[] = inventory.flatMap(({ tool, version, platforms, aliases }) => [

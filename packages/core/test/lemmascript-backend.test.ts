@@ -2021,7 +2021,13 @@ test("real LemmaScript: a clamp unit resolves in place, check and prove pass wit
             assert.equal(proved.code, 0, proved.out);
             const provedReport = await print("report", "src/pddclamp.ts", "--axioms");
             assert.match(provedReport, /clamp: has a prove_correct/);
-            assert.doesNotMatch(provedReport, /PROBLEM /);
+            const problems = provedReport.split(/\r?\n/).filter(line => line.startsWith("PROBLEM "));
+            if (process.platform === "win32") {
+                assert.equal(problems.length, 1, provedReport);
+                assert.match(problems[0]!, /^PROBLEM lsc claimcheck .+pddclamp\.ts --claims-only failed: on Windows, claimcheck's own lsc extract can't be bound to the pinned lsc, so pdd-kit doesn't run it$/);
+            } else {
+                assert.deepEqual(problems, [], provedReport);
+            }
             assert.match(provedReport, /\d+ theorem\(s\) depend on no axiom beyond propext, Classical\.choice, Quot\.sound\./);
             await writeFile(join(cwd, "src", "pddclamp.proof.lean"), proof("pddclamp", "sorry"));
             const sorried = await run("check");

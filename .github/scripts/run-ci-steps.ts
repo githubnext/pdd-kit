@@ -7,7 +7,7 @@ import { delimiter, isAbsolute, join } from "node:path";
 import { shellLine } from "../../packages/core/src/backends/knowledge.ts";
 import { lemmascriptBootstrap } from "../../packages/core/src/backends/lemmascript/index.ts";
 import { pulseCBootstrap } from "../../packages/core/src/backends/pulse-c/index.ts";
-import { dotnetInstall, ocamlInstall, palcsInstall } from "../../packages/core/src/backends/pulse-csharp/setup.ts";
+import { thisNode } from "../../packages/core/src/program-launch.ts";
 import { installTlaTools } from "../../packages/core/src/backends/tla/tlc.ts";
 import { verusBootstrap } from "../../packages/core/src/backends/verus/index.ts";
 import type { CiStep } from "../../packages/core/src/backends/types.ts";
@@ -126,7 +126,7 @@ export const proofBootstrap: Record<string, readonly CiStep[]> = {
   verus: verusBootstrap,
   tla: [{ name: "Install the pinned TLA+ tools", run: installTlaTools }],
   "pulse-c": pulseCBootstrap.map((run, index) => ({ name: `Bootstrap pulse-c (${index + 1})`, run })),
-  "pulse-csharp": [dotnetInstall, ocamlInstall, palcsInstall].map((run, index) => ({ name: `Bootstrap pulse-csharp (${index + 1})`, run })),
+  "pulse-csharp": [{ name: "Install the pinned C# verifier archives", run: { argv: [thisNode, "bin/pdd-kit.mjs", "tool", "pulse-csharp", "install"] } }],
 };
 
 function main(backendId: string | undefined): number {
