@@ -9,6 +9,12 @@ import type { Unit } from "../types.ts";
 import { dotnetEnv, dotnetSdkHome, pinnedDotnetProgram } from "./dotnet.ts";
 import { dotnetInstall, palcsCheckout, palcsPaths, palcsPin, palcsSdkPin } from "./setup.ts";
 
+export function configuredArchive(cwd: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+    if (!env.PDD_KIT_PALCS_HOME) return;
+    const home = resolve(cwd, env.PDD_KIT_PALCS_HOME);
+    if (existsSync(join(home, "pdd-kit-build.json"))) return home;
+}
+
 export function checkoutHome(cwd: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
     const cache = resolve(toolsHome(env), palcsPin.tool, palcsPin.version);
     return [resolve(cwd, env.PDD_KIT_PALCS_HOME || palcsCheckout), join(cache, palcsCheckout), cache].find(dir =>
@@ -17,7 +23,7 @@ export function checkoutHome(cwd: string, env: NodeJS.ProcessEnv = process.env):
 
 export function palcsHome(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
     const cache = resolve(toolsHome(env), palcsPin.tool, palcsPin.version);
-    return checkoutHome(cwd, env) ?? (existsSync(join(cache, "pdd-kit-build.json")) ? cache : resolve(cwd, env.PDD_KIT_PALCS_HOME || palcsCheckout));
+    return configuredArchive(cwd, env) ?? checkoutHome(cwd, env) ?? (existsSync(join(cache, "pdd-kit-build.json")) ? cache : resolve(cwd, env.PDD_KIT_PALCS_HOME || palcsCheckout));
 }
 
 /** One diagnostic palcs wrote to diagnostics.json: its severity, its PALCS id, where it is (1-based) and what it says. */

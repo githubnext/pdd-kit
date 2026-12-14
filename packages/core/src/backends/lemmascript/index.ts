@@ -15,7 +15,7 @@ import type { CheckStep, Command, ProjectLayout, ProofBackend, ToolPin, Translat
 import { lemmascriptCheckoutLines } from "./checkout.ts";
 import { lscInstallLines, lscPin, pinnedLscLines } from "./lsc.ts";
 import { verifierInstall, verifierInstallCommand } from "../verifier-archives.ts";
-import { installLemmaScript } from "./verifiers.ts";
+import { installLemmaScript, pinnedLakeOverrides } from "./verifiers.ts";
 import { faithfulClauseProblemsIn } from "./faithful.ts";
 import { lscLockCheck, lscLockName } from "./lsc-lock.ts";
 import { lemmascriptSupports } from "./support.ts";
@@ -229,7 +229,8 @@ function generateAndBuild(unit: Pick<Unit, "source" | "files">, strict: boolean)
       '}',
       'if ! (load_verifiers) >/dev/null 2>&1 || {',
       '  grep -Fq .pdd-kit/vendor/LemmaScript "$pkg/lakefile.lean" "$pkg/lakefile.toml" 2>/dev/null &&',
-      '  [ ! -f .pdd-kit/vendor/LemmaScript/.lake/build/lib/lean/LemmaScript.olean ]',
+      '  [ ! -f "$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.pdd-kit/vendor/LemmaScript/.lake/build/lib/lean/LemmaScript.olean" ] &&',
+      sh`  ! node -e ${pinnedLakeOverrides} -- "$pkg" ${lscPin.commit} 2>/dev/null`.text,
       '}; then',
       '  pdd-kit tool lemmascript install >/dev/null',
       'fi',

@@ -614,6 +614,29 @@ test("a Verus that is missing or another build than the pin is installed at the 
         assert.equal(account.env.RUSTUP_AUTO_INSTALL, "0");
         assert.deepEqual(account.env.PATH!.split(delimiter).slice(0, 2), [realpathSync(bundle), realpathSync(join(rust, "bin"))]);
         assert.equal(account.env.VERUS_Z3_PATH, realpathSync(join(bundle, programFile("z3"))));
+        await t.test("the trust account keeps the host's Rust programs and toolchain selection when the archive is installed", async () => {
+            const cargoHome = join(tools, "host-cargo");
+            const host = join(cargoHome, "bin");
+            await mkdir(host, { recursive: true });
+            for (const name of ["cargo", "rustc", "rustup"]) {
+                const program = join(host, programFile(name));
+                await writeFile(program, "", { mode: 0o755 });
+                const selected = buildEnvironment(dir, verusRelease.version, { ...original, CARGO_HOME: cargoHome, PATH: host });
+                assert.deepEqual(selected.problems, []);
+                assert.deepEqual(selected.env.PATH!.split(delimiter), [realpathSync(bundle), realpathSync(host)], name);
+                assert.equal(selected.env.RUSTUP_HOME, undefined);
+                assert.equal(selected.env.RUSTUP_TOOLCHAIN, undefined);
+                await rm(program);
+            }
+            const home = join(tools, "host-rustup");
+            for (const choice of [{ RUSTUP_HOME: home }, { RUSTUP_TOOLCHAIN: "stable" }, { PATH: join(rust, "bin"), RUSTUP_HOME: home, RUSTUP_TOOLCHAIN: "stable" }]) {
+                const selected = buildEnvironment(dir, verusRelease.version, { ...original, ...choice });
+                assert.deepEqual(selected.problems, []);
+                assert.equal(selected.env.RUSTUP_HOME, choice.RUSTUP_HOME);
+                assert.equal(selected.env.RUSTUP_TOOLCHAIN, choice.RUSTUP_TOOLCHAIN);
+                assert.equal(selected.env.PATH!.split(delimiter).includes(realpathSync(join(rust, "bin"))), !!choice.PATH);
+            }
+        });
         assert.deepEqual(await ask(), refusal);
         assert.equal((await readFile(log, "utf8")).trim().split("\n").length, 2);
         setVariables(t, { ATOMIC_OFFLINE: "1" });

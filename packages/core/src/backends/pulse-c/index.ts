@@ -215,7 +215,9 @@ const home = `\${PDD_KIT_PAL_HOME:-${palCheckout}}`;
 const palShell = [
     `d="${home}"`,
     sh`managed="\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/pal/"${palPin.version}`.text,
-    sh`if [ -d "$managed" ] && { [ ! -x "$d/target/debug/pal" ] || [ "$(cat "$d/.git/HEAD" 2>/dev/null)" != ${palPin.version} ]; }; then d="$managed"; fi`.text,
+    'if [ -d "$managed" ] && { [ -z "${PDD_KIT_PAL_HOME:-}" ] || [ ! -f "$d/pdd-kit-build.json" ]; }; then',
+    sh`    if [ ! -x "$d/target/debug/pal" ] || [ "$(cat "$d/.git/HEAD" 2>/dev/null)" != ${palPin.version} ]; then d="$managed"; fi`.text,
+    'fi',
     'if [ -f "$d/pdd-kit-build.json" ]; then',
     '    pal="$d/bin/pal"; pal_header_dir=include',
     '    [ ! -f "$d/bin/pal.exe" ] || pal="$d/bin/pal.exe"',
@@ -572,6 +574,14 @@ const pins: readonly ToolPin[] = [
 export { palTool };
 export const pulseCBootstrap = [fstarInstall, llvmInstall, rustup, palInstall];
 const install = verifierInstallCommand("pulse-c");
+const ciClang: Command = {
+    argv: ["sh", "-c", [
+        'case "${CI:-}" in "" | 0 | false) exit 0;; esac',
+        '[ "${RUNNER_OS:-$(uname -s)}" = Linux ] && command -v apt-get >/dev/null || exit 0',
+        sh`command -v ${`clang-${palLlvmMajor}`} >/dev/null && exit 0`.text,
+        llvmInstall.argv[2]!,
+    ].join("\n")],
+};
 
 /**
  * How the unit is verified, by the C-path rule. The survey, `pal` over its translation units (see `survey`), comes
@@ -651,7 +661,10 @@ export const pulseC = {
         checksTogether: true,
     },
     ci: {
-        install: [{ name: "Install the pinned PAL and F* archives with Z3 and KaRaMeL", run: install, cacheKey: [palPin.version, fstarPin.version] }],
+        install: [
+            { name: "Install the pinned PAL and F* archives with Z3 and KaRaMeL", run: install, cacheKey: [palPin.version, fstarPin.version] },
+            { name: `Install Clang ${palLlvmMajor} for the trust gate if missing on Linux runners with apt`, run: ciClang },
+        ],
         files: [{
             path: `${trustGateFolder}/${trustGateFile}`,
             write: { argv: ["pdd-kit", "tool", "pulse-c", "trust-gate"] },

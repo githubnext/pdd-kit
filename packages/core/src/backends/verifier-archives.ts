@@ -68,9 +68,10 @@ export async function verifierText(dir: string, name: string): Promise<string> {
 async function buildRecordNames(dir: string, legacyTool?: string): Promise<Set<string> | undefined> {
   const records = (names: string[]) => new Set(names.filter(name => /^pdd-kit-build(?:\.part\d+)?\.json$/i.test(name)));
   try {
-    const folder = await containedWrites(dir);
+    const root = realPathAsStored(resolve(dir), true);
+    const folder = await containedWrites(root);
     try {
-      const entries = await folder.list(dir);
+      const entries = await folder.list(root);
       return entries && records(entries.map(entry => entry.name));
     } finally {
       folder.close();

@@ -2,13 +2,15 @@ import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, cp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import fs, { chmod, cp, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join, relative } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
 import { palDefinedIn } from "../src/backends/pulse-csharp/il.ts";
+import { installPalcs } from "../src/backends/pulse-csharp/install.ts";
 import { csharpMarkers, lemmaConditionalAwk } from "../src/backends/pulse-csharp/markers.ts";
 import { palcsFStar, palcsTool, pulseCsharp } from "../src/backends/pulse-csharp/index.ts";
 import { platformOf, ToolInstallStop, toolsHome } from "../src/backends/install.ts";
@@ -166,6 +168,20 @@ test("an archived palcs requires its own checked library and F* merge with the p
     await put(fstar, "bin/fstar.exe", `#!/bin/sh\necho commit=${palcsFStar.commit}\n`);
     await put(fstar, `lib/fstar/z3-${palcsFStar.z3}/bin/z3`, "#!/bin/sh\necho wrong solver\n");
     await assert.rejects(pulseCsharp.ensureTool(project, signal()), { name: "ToolInstallStop", tool: "fstar", version: palcsFStar.commit });
+
+    const external = join(project, "unpacked palcs");
+    await cp(home, external, { recursive: true });
+    await put(home, "palcs/palcs.dll", "exit 99\n");
+    process.env.PDD_KIT_PALCS_HOME = external;
+    const inc = unit("Inc", source);
+    assert.ok((await pulseCsharp.supports(inc, signal())).ok, "translation uses the explicit archive, not the cached one");
+    assert.equal(pulseCsharp.translators[0]!.run(inc, "out").argv[1], join(external, "palcs", "palcs.dll"));
+    const check = csharp.commands.check(inc);
+    await execFileAsync(check.argv[0]!, check.argv.slice(1), { cwd: project });
+    await rm(join(external, "pulse", "_cache", "Pulse.Lib.CSharp.Arith.fst.checked"));
+    await assert.rejects(pulseCsharp.ensureTool(project, signal()), { name: "ToolInstallStop", tool: "pal-csharp", version: palcsPin.version });
+
+    process.env.PDD_KIT_PALCS_HOME = stale;
     await put(home, "pdd-kit-build.json", JSON.stringify({ ...build, uses: [{ tool: "fstar", version: "another build" }] }));
     await assert.rejects(pulseCsharp.ensureTool(project, signal()), { name: "ToolInstallStop", tool: "pal-csharp", version: palcsPin.version });
 });
@@ -496,6 +512,30 @@ function useInstalledTools(t: TestContext) {
         else process.env.PDD_KIT_TOOLS_HOME = saved;
     });
 }
+
+test("real palcs: install preserves a project assembly created while it reads the license", { skip: realPalcs }, async t => {
+    useInstalledTools(t);
+    const project = temporary("pdd-kit-real-palcs-race-");
+    const home = process.env.PDD_KIT_PALCS_HOME!;
+    const licenseFolder = existsSync(join(home, "pdd-kit-build.json")) ? join(home, "licenses", "pal-csharp") : home;
+    const target = palcsPaths(join(project, palcsCheckout), false).annotations;
+    const competing = join(project, "project.dll");
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(competing, "project assembly");
+    const lstat = fs.lstat;
+    t.mock.method(fs, "lstat", async (...args: Parameters<typeof lstat>) => {
+        if (args[0] === licenseFolder && !existsSync(target)) await fs.link(competing, target);
+        return lstat(...args);
+    });
+    syncBuiltinESMExports();
+    t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports(); });
+    await assert.rejects(installPalcs(project, signal()), /Cannot replace/);
+    assert.equal(await readFile(target, "utf8"), "project assembly");
+    await rm(target);
+    await cp(palcsPaths(home).annotations, competing);
+    await installPalcs(project, signal());
+    assert.equal((await fs.stat(target)).ino, (await fs.stat(competing)).ino, "a matching assembly keeps its identity");
+});
 
 test("real palcs and F*: setup's readiness check passes, the check command verifies C# and fails a wrong contract, palcs refuses LINQ it has no image for, and the tools print what a cheat leaves", { skip: realPalcs, timeout: 1_800_000 }, async t => {
     useInstalledTools(t);

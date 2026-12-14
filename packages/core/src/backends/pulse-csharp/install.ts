@@ -1,15 +1,17 @@
 import { constants } from "node:fs";
-import { access, lstat, readFile } from "node:fs/promises";
+import { access, lstat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
+import { openBelow } from "../../progress/project-files.ts";
 import { splitOutput } from "../../readers/fstar-rules.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 import { runProcess } from "../../workflows/lib/processes.ts";
 import { containedFolder } from "../contained-writes.ts";
-import { pinnedToolHome, platformOf, ToolInstallStop } from "../install.ts";
+import { pinnedToolHome, platformOf, ToolInstallStop, toolsHome } from "../install.ts";
+import { writeNewFile } from "../new-file.ts";
 import { fstarReleases, type FStarPlatform } from "../pulse-c/toolchain.ts";
 import { fileSha256, verifierText, verifierTool } from "../verifier-archives.ts";
-import { checkoutHome, palcsDotnet } from "./palcs.ts";
+import { checkoutHome, configuredArchive, palcsDotnet } from "./palcs.ts";
 import { dotnetRuntimePin, palcsCheckout, palcsFStar, palcsPaths, palcsPin, palcsSdkPin } from "./setup.ts";
 
 const file = (path: string) => lstat(path).then(info => info.isFile(), () => false);
@@ -48,8 +50,13 @@ const fstarTool = verifierTool("fstar", palcsFStar.commit, (dir, signal) =>
     checkedFStar(dir, fstarReleases[platformOf() as FStarPlatform]?.checksums.z3, signal));
 
 export async function ensurePalcs(cwd: string, signal: AbortSignal, translateOnly = false): Promise<string> {
-    const checkout = checkoutHome(cwd);
-    const home = checkout ?? resolve(await pinnedToolHome(palcsTool, signal));
+    const archive = configuredArchive(cwd);
+    const checkout = archive ? undefined : checkoutHome(cwd);
+    const external = archive === resolve(toolsHome(), palcsPin.tool, palcsPin.version) ? undefined : archive;
+    if (external && !await palcsTool.installed(external, signal)) {
+        throw new ToolInstallStop(palcsPin.tool, palcsPin.version, `${printedPath(external)} does not contain the pinned pal-csharp archive ${palcsPin.version}.`);
+    }
+    const home = checkout ?? external ?? resolve(await pinnedToolHome(palcsTool, signal));
     if (translateOnly) return home;
     if (!checkout) await pinnedToolHome(fstarTool, signal);
     else {
@@ -62,28 +69,49 @@ export async function ensurePalcs(cwd: string, signal: AbortSignal, translateOnl
     return home;
 }
 
+async function assemblyBytes(root: string, path: string): Promise<Buffer> {
+    const opened = await openBelow(resolve(root), path);
+    if (opened.kind !== "file") throw new Error(`${printedPath(path)} is not a regular file (${opened.kind}).`);
+    try {
+        return await opened.handle.readFile();
+    } finally {
+        await opened.handle.close();
+    }
+}
+
 export async function installPalcs(cwd: string, signal: AbortSignal): Promise<void> {
     const home = await ensurePalcs(cwd, signal);
     const project = resolve(cwd, palcsCheckout);
-    if (home === project) return;
-    const target = palcsPaths(project, false).annotations;
     const archive = await file(join(home, "pdd-kit-build.json"));
+    if (home === project && !archive) return;
+    const target = palcsPaths(project, false).annotations;
     const license = archive ? join(home, "licenses", "pal-csharp", "LICENSE") : join(home, "LICENSE");
     const files = await containedFolder(cwd);
     try {
         if (await files.kind(join(project, ".git")) !== "missing") throw new Error(`Cannot install annotations over the checkout in ${printedPath(project)}.`);
-        const bytes = await readFile(palcsPaths(home).annotations);
-        const kind = await files.kind(target);
-        if (kind !== "missing" && (kind !== "file" || !bytes.equals(await readFile(target)))) {
-            throw new Error(`Cannot replace ${printedPath(target)} with a different file.`);
-        }
+        const bytes = await assemblyBytes(home, palcsPaths(home, archive).annotations);
+        const alreadyInstalled = async () => {
+            const kind = await files.kind(target);
+            if (kind === "missing") return false;
+            if (kind !== "file" || !bytes.equals(await assemblyBytes(cwd, target))) {
+                throw new Error(`Cannot replace ${printedPath(target)} with a different file.`);
+            }
+            return true;
+        };
+        const installed = await alreadyInstalled();
         const notice = join(dirname(target), "LICENSE");
         const text = await verifierText(dirname(license), "LICENSE");
         if (!text) throw new Error(`Missing pal-csharp license at ${printedPath(license)}.`);
         if (!await files.writeNew(notice, text) && (await files.read(notice))?.text !== text) {
             throw new Error(`Cannot replace ${printedPath(notice)} with a different file.`);
         }
-        if (kind === "missing") await files.replace(target, bytes);
+        if (!installed) {
+            try {
+                await writeNewFile(target, bytes);
+            } catch (error) {
+                if (!await alreadyInstalled()) throw error;
+            }
+        }
     } finally {
         files.close();
     }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { repoRoot as root } from "./support/repo.ts";
@@ -75,6 +75,11 @@ test("a cached archive has to match the target, the pin and the backend's own re
   assert.equal(await tool.installed(dir, t.signal), false);
   await writeFile(join(dir, "version"), pin.version);
   assert.equal(await tool.installed(dir, t.signal), true);
+  const layered = join(temporary("verifier-layer-"), pin.version);
+  await symlink(dir, layered, "junction");
+  assert.equal(await tool.installed(layered, t.signal), true);
+  await writeFile(record, JSON.stringify({ ...valid, version: "stale" }));
+  assert.equal(await tool.installed(layered, t.signal), false);
 });
 
 test("a cache cannot supply an incomplete release, even if each available build record agrees", async t => {

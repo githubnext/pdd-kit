@@ -7,11 +7,12 @@ import { sha256Tree } from "../../../scripts/sha256-tree.mjs";
 import { realPathAsStored } from "../../workflows/lib/repository-paths.ts";
 import { splitOutput } from "../../readers/fstar-rules.ts";
 import { sh } from "../../shell-lines.ts";
+import { printedPath } from "../../workflows/lib/printed-path.ts";
 import { runProcess } from "../../workflows/lib/processes.ts";
-import { isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, toolsHome } from "../install.ts";
+import { isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome } from "../install.ts";
 import { programOnPath } from "../path-program.ts";
 import { fileSha256, verifierText, verifierTool } from "../verifier-archives.ts";
-import { palHome, palPaths, palPin } from "./pal.ts";
+import { externalPalArchive, palHome, palPaths, palPin } from "./pal.ts";
 import { fstarPin, fstarReleases, type FStarChecksums, type FStarPlatform } from "./toolchain.ts";
 
 const executable = async (path: string) => (await stat(path).catch(() => undefined))?.isFile() === true
@@ -37,18 +38,22 @@ const release = verifierTool("fstar", fstarPin.version, async (dir, signal) => {
 
 export const releaseShell = [
     sh`release="\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/fstar/"${fstarPin.version}`.text,
-    'if [ ! -d "$release" ] && ! command -v fstar.exe >/dev/null; then release="$HOME/.local/fstar"; fi',
+    'if [ ! -f "$release/bin/fstar.exe" ] && ! command -v fstar.exe >/dev/null; then release="$HOME/.local/fstar"; fi',
     'fstar=fstar.exe; krml=krml',
-    'if [ -d "$release" ]; then',
-    '    bin="$(cd "$release/bin" && pwd)"; fstar="$bin/fstar.exe"; krml="$bin/krml"',
+    'if [ -f "$release/bin/fstar.exe" ]; then',
+    '    bin="$(CDPATH= cd -P -- "$release/bin" && pwd -P)"; fstar="$bin/fstar.exe"; krml="$bin/krml"',
     '    [ ! -f "$bin/krml.exe" ] || krml="$bin/krml.exe"',
     'fi',
 ];
 
-const managedRelease = () => resolve(toolsHome(), release.tool, release.version);
+const managedReleaseBin = () => {
+    const bin = resolve(toolsHome(), release.tool, release.version, "bin");
+    return existsSync(join(bin, "fstar.exe")) ? bin : undefined;
+};
+
 export const releaseBin = () => {
-    const dir = managedRelease();
-    if (existsSync(dir)) return join(dir, "bin");
+    const bin = managedReleaseBin();
+    if (bin) return bin;
     const legacy = join(homedir(), ".local", "fstar", "bin");
     if (!programOnPath(process.platform === "win32" ? "fstar" : "fstar.exe") && existsSync(join(legacy, "fstar.exe"))) return legacy;
     return undefined;
@@ -60,7 +65,7 @@ export function releaseChecksums(): FStarChecksums | undefined {
 }
 
 async function legacyRelease(): Promise<string | undefined> {
-    if (existsSync(managedRelease())) return;
+    if (managedReleaseBin()) return;
     const pinned = releaseChecksums();
     if (!pinned) return;
     const path = programOnPath(process.platform === "win32" ? "fstar" : "fstar.exe");
@@ -79,8 +84,15 @@ async function legacyRelease(): Promise<string | undefined> {
 }
 
 export async function ensurePulseC(cwd: string, signal: AbortSignal, purpose: "survey" | "proof" = "proof"): Promise<void> {
-    const pal = await pinnedCheckout(palHome(cwd), "PDD_KIT_PAL_HOME", palTool, home => palPaths(home).pal, signal);
-    if (purpose === "survey" && !existsSync(join(pal, "pdd-kit-build.json"))) return;
+    const archive = externalPalArchive(cwd);
+    if (archive) {
+        if (!await palTool.installed(archive, signal)) {
+            throw new ToolInstallStop(palPin.tool, palPin.version, `PDD_KIT_PAL_HOME at ${printedPath(archive)} does not contain the pinned PAL ${palPin.version} for ${platformOf()}. Set it to the unpacked archive or unset it to use pdd-kit's copy.`);
+        }
+    } else {
+        const pal = await pinnedCheckout(palHome(cwd), "PDD_KIT_PAL_HOME", palTool, home => palPaths(home).pal, signal);
+        if (purpose === "survey" && !existsSync(join(pal, "pdd-kit-build.json"))) return;
+    }
     const dir = await legacyRelease() ?? await pinnedToolHome(release, signal);
     onPath(join(dir, "bin"));
 }

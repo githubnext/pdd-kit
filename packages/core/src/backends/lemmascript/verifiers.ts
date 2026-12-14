@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { completeGitList } from "../../readers/git-list.ts";
 import { printedPath } from "../../workflows/lib/printed-path.ts";
 import { runProcess } from "../../workflows/lib/processes.ts";
+import { repositoryTop } from "../contained.ts";
 import { containedFolder } from "../contained-writes.ts";
 import { pinnedToolHome, ToolInstallStop } from "../install.ts";
 import { elanLeanInstalled } from "../lean-kit/elan.ts";
@@ -11,6 +12,7 @@ import { leanToolchainPin } from "../lean-kit/pins.ts";
 import { programOnPath } from "../path-program.ts";
 import { verifierText, verifierTool } from "../verifier-archives.ts";
 import { lscPin, pinnedLsc } from "./lsc.ts";
+import { lscHomeSource, lscLockReader } from "./lsc-package.ts";
 
 const lean = verifierTool("lean", leanToolchainPin.version, async dir =>
   "env" in await elanLeanInstalled({ ELAN_HOME: resolve(dir) }));
@@ -22,9 +24,11 @@ const files = [
   `${mathlib}/.lake/build/lib/lean/Mathlib/Tactic/NormNum.olean`,
 ];
 
+const checkouts = [["LemmaScript", lscPin.commit], ["velvet", lscPin.velvetCommit], [mathlib, lscPin.mathlib]] as const;
+
 async function built(dir: string): Promise<boolean> {
   for (const name of files) if (!(await stat(join(dir, name)).catch(() => undefined))?.isFile()) return false;
-  for (const [name, commit] of [["LemmaScript", lscPin.commit], ["velvet", lscPin.velvetCommit], [mathlib, lscPin.mathlib]] as const) {
+  for (const [name, commit] of checkouts) {
     const head = await verifierText(dir, join(name, ".git", "HEAD"));
     if (head.trim() !== commit) return false;
   }
@@ -32,6 +36,24 @@ async function built(dir: string): Promise<boolean> {
 }
 
 const lake = verifierTool("lemmascript-lake", lscPin.commit, built);
+
+export const pinnedLakeOverrides = [
+  'const { basename, join, resolve } = require("node:path");',
+  'const { lstatSync } = require("node:fs");',
+  lscLockReader,
+  'const [pkg, version] = process.argv.slice(1);',
+  `const home = resolve(${lscHomeSource}, "../..", "lemmascript-lake", version);`,
+  'const overrides = JSON.parse(readLock(join(pkg, ".lake", "package-overrides.json")));',
+  'const build = JSON.parse(readLock(join(home, "pdd-kit-build.json")));',
+  'if (build.tool !== "lemmascript-lake" || build.version !== version || build.platform != null) process.exit(1);',
+  `for (const name of ${JSON.stringify(files)}) if (!lstatSync(join(home, name)).isFile()) process.exit(1);`,
+  `for (const [name, commit] of ${JSON.stringify(checkouts)}) {`,
+  '  const dir = join(home, name);',
+  '  if (readLock(join(dir, ".git", "HEAD")).toString().trim() !== commit) process.exit(1);',
+  '  const entry = overrides.packages.find(p => p.name === basename(dir));',
+  '  if (entry?.type !== "path" || entry.dir !== dir) process.exit(1);',
+  '}',
+].join("\n");
 
 async function lakefiles(cwd: string, signal: AbortSignal): Promise<string[]> {
   const names = ["lakefile.lean", "lakefile.toml"];
@@ -46,7 +68,7 @@ async function lakefiles(cwd: string, signal: AbortSignal): Promise<string[]> {
   return names;
 }
 
-async function configure(cwd: string, roots: Set<string>, home: string): Promise<void> {
+export async function configureLemmaScriptPackages(cwd: string, roots: Set<string>, home: string): Promise<void> {
   const script = join(home, "LemmaScript");
   const manifest: { version: string; packages: { name: string; scope: string; configFile: string }[] } = JSON.parse(await verifierText(home, join("LemmaScript", "lake-manifest.json")));
   const packages = [
@@ -72,9 +94,12 @@ async function configure(cwd: string, roots: Set<string>, home: string): Promise
 }
 
 export async function installLemmaScript(cwd: string, signal: AbortSignal, setup = true): Promise<void> {
+  const installed = await elanLeanInstalled();
+  if ("problem" in installed && !("missing" in installed)) throw new ToolInstallStop(lean.tool, lean.version, installed.problem);
   await pinnedLsc(signal);
-  if ("problem" in await elanLeanInstalled()) await pinnedToolHome(lean, signal);
-  if (await built(join(cwd, ".pdd-kit", "vendor"))) return;
+  if ("missing" in installed) await pinnedToolHome(lean, signal);
+  const top = await repositoryTop(cwd) ?? cwd;
+  if (await built(join(top, ".pdd-kit", "vendor"))) return;
   const roots = new Set<string>();
   let found = false;
   const project = await containedFolder(cwd);
@@ -91,5 +116,5 @@ export async function installLemmaScript(cwd: string, signal: AbortSignal, setup
   }
   if (!setup && found && !roots.size) return;
   const home = resolve(await pinnedToolHome(lake, signal));
-  if (roots.size) await configure(cwd, roots, home);
+  if (roots.size) await configureLemmaScriptPackages(cwd, roots, home);
 }

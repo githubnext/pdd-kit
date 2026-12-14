@@ -66,6 +66,37 @@ test("the check in a fresh shell uses the archived cargo-verus and its own Rust,
   assert.equal(result.trim(), `${join(rust, "rustup")} ${verusToolchain} 0`);
 });
 
+test("the Windows check puts the archive's drive paths on sh's PATH and names its z3.exe", async () => {
+  const root = temporary("pdd-kit-verus-drive-");
+  const tools = join(root, "tool cache");
+  const home = join(tools, "verus", verusRelease.version);
+  const bundle = join(home, ".verus", here);
+  const rust = join(tools, "rust", verusRust.version);
+  mkdirSync(bundle, { recursive: true });
+  mkdirSync(join(rust, "bin"), { recursive: true });
+  mkdirSync(join(rust, "rustup"));
+  for (const dir of [home, rust]) writeFileSync(join(dir, "pdd-kit-build.json"), "{}");
+  writeStandIn(join(root, "cargo"), "#!/bin/sh\nexit 23\n");
+  const windows = process.platform === "win32";
+  const cargo = '#!/bin/sh\n[ "$RUSTUP_HOME" -ef "$EXPECTED_HOME" ] && [ "$VERUS_Z3_PATH" -ef "$EXPECTED_Z3" ] && echo "$RUSTUP_TOOLCHAIN $RUSTUP_AUTO_INSTALL"\n';
+  writeStandIn(join(rust, "bin", "cargo"), cargo);
+  if (!windows) writeStandIn(join(rust, "bin", "cargo.exe"), cargo);
+  writeStandIn(join(bundle, windows ? "cargo-verus" : "cargo-verus.exe"), `#!/bin/sh\n[ "$1 $2" = 'verus verify' ] && cargo\n`);
+  const z3 = join(bundle, "z3.exe");
+  writeFileSync(z3, "", { mode: 0o755 });
+  const check = verusCheck.argv[2]!;
+  const drive = `system_run() {
+    case "$1" in
+      uname) echo MINGW64_NT ;;
+      cygpath) [ "$2" = -u ] && printf '%s\\n' "$DRIVE\${4#D:}" ;;
+    esac
+  }`;
+  const env = { ...systemEnv(), PATH: [root, systemEnv().PATH].join(delimiter), PDD_KIT_TOOLS_HOME: windows ? tools : "D:/tool cache", EXPECTED_Z3: z3, EXPECTED_HOME: join(rust, "rustup") };
+  const result = await shell('eval "$CHECK"', { shell: "sh", env, vars: { CHECK: windows ? check : check.replace(systemProgramLine, drive), DRIVE: root } });
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stdout.trim(), `${verusToolchain} 0`);
+});
+
 test("a legacy bundle can be reused at its pin but missing build metadata never passes a staged install", async () => {
   const stage = temporary("pdd-kit-verus-stage-");
   fakeBundle(join(stage, ".verus", here));

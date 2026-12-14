@@ -15,9 +15,19 @@ export const palPin = { tool: "pal", version: "5bff9b42a0fce69d8b991746b64f40ce8
 
 export const palCheckout = ".pdd-kit/vendor/pal";
 
+const managedPal = (env: NodeJS.ProcessEnv) => resolve(toolsHome(env), palPin.tool, palPin.version);
+
+export function externalPalArchive(cwd: string, env: NodeJS.ProcessEnv = process.env) {
+    if (!env.PDD_KIT_PAL_HOME) return;
+    const home = resolve(cwd, env.PDD_KIT_PAL_HOME);
+    if (home !== managedPal(env) && existsSync(join(home, "pdd-kit-build.json"))) return home;
+}
+
 export function palHome(cwd: string, env: NodeJS.ProcessEnv = process.env) {
+    const archive = externalPalArchive(cwd, env);
+    if (archive) return archive;
     const checkout = resolve(cwd, env.PDD_KIT_PAL_HOME || palCheckout);
-    const managed = resolve(toolsHome(env), palPin.tool, palPin.version);
+    const managed = managedPal(env);
     if (checkout === managed || !existsSync(managed)) return checkout;
     return isBuiltCheckout(checkout, palPin.version, join(checkout, "target", "debug", "pal")) ? checkout : managed;
 }

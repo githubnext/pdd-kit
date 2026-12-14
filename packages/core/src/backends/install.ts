@@ -861,7 +861,10 @@ async function moveInto(tool: PinnedTool, target: string, dir: string, signal: A
   const moved = await rename(target, dir).then(() => true, () => false);
   if (moved || await tool.installed(dir, signal)) return;
   const stale = `${dir}.stale-${randomBytes(6).toString("hex")}`;
-  await rename(dir, stale).catch(() => undefined);
+  await replaceFile(dir, stale, signal).catch((error: NodeJS.ErrnoException) => {
+    signal.throwIfAborted();
+    if (error.code !== "ENOENT") throw error;
+  });
   try {
     await replaceFile(target, dir, signal).catch(async (error: unknown) => {
       signal.throwIfAborted();

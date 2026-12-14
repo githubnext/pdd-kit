@@ -58,13 +58,16 @@ const inCrate = (command: Command, unit: Pick<Unit, "files">, project?: string):
  */
 export const verusCheck: Command = {
   argv: ["sh", "-c", [
-    sh`v="\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/verus/"${verusRelease.version}/.verus/verus-${verusBundleName()}`.text,
+    systemProgramLine,
+    'tools="${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}"',
+    'case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) tools="$(system_run cygpath -u -- "$tools")" || exit 125; exe=.exe ;; *) exe= ;; esac',
+    sh`v="$tools/verus/"${verusRelease.version}/.verus/verus-${verusBundleName()}`.text,
     'if [ -f "$v/../../pdd-kit-build.json" ]; then',
-    sh`  r="\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/rust/"${verusChannel}`.text,
-    '  [ -f "$r/pdd-kit-build.json" ] && [ -x "$r/bin/cargo" ] && [ -x "$v/cargo-verus" ] || { echo "The Verus or Rust archive is incomplete. Run pdd-kit tool verus install." >&2; exit 125; }',
+    sh`  r="$tools/rust/"${verusChannel}`.text,
+    '  [ -f "$r/pdd-kit-build.json" ] && [ -x "$r/bin/cargo$exe" ] && [ -x "$v/cargo-verus$exe" ] || { echo "The Verus or Rust archive is incomplete. Run pdd-kit tool verus install." >&2; exit 125; }',
     sh`  export RUSTUP_HOME="$r/rustup" RUSTUP_TOOLCHAIN=${verusToolchain} RUSTUP_AUTO_INSTALL=0`.text,
-    '  export PATH="$v:$r/bin:$PATH" VERUS_Z3_PATH="$v/z3"',
-    '  cargo() { "$v/cargo-verus" "$@"; }',
+    '  export PATH="$v:$r/bin:$PATH" VERUS_Z3_PATH="$v/z3$exe"',
+    '  cargo() { "$v/cargo-verus$exe" "$@"; }',
     'fi',
     'o="$(mktemp)"',
     "trap 'rm -f \"$o\"' EXIT",
@@ -319,7 +322,8 @@ const verusReady: Command = { argv: ["sh", "-c", [
   'if [ -f "$v/../../pdd-kit-build.json" ]; then',
   sh`  r="\${PDD_KIT_TOOLS_HOME:-$HOME/.pdd-kit/tools}/rust/"${verusChannel}`.text,
   sh`  t="$r/rustup/toolchains/"${verusToolchain}`.text,
-  '  [ -x "$v/z3" ] && [ -f "$r/pdd-kit-build.json" ] && [ -x "$r/bin/rustup" ] && [ -x "$t/bin/rustc" ] && [ -f "$t/lib/rustlib/src/rust/library/core/src/lib.rs" ] || { echo "The Verus or Rust archive is incomplete. Run pdd-kit tool verus install." >&2; exit 1; }',
+  '  case "$(system_run uname -s)" in MINGW* | MSYS* | CYGWIN*) exe=.exe ;; *) exe= ;; esac',
+  '  [ -x "$v/z3$exe" ] && [ -f "$r/pdd-kit-build.json" ] && [ -x "$r/bin/rustup$exe" ] && [ -x "$t/bin/rustc$exe" ] && [ -f "$t/lib/rustlib/src/rust/library/core/src/lib.rs" ] || { echo "The Verus or Rust archive is incomplete. Run pdd-kit tool verus install." >&2; exit 1; }',
   'fi',
   // Git for Windows' default PATH, which system_program searches, holds no git: its own git is in the folder of the system it
   // runs as (UCRT64 on x64, CLANGARM64 on ARM64, MINGW64 or MINGW32 before), and its launcher in its cmd folder.

@@ -2752,10 +2752,17 @@ export function buildEnvironment(crate: string, verusVersion: string, env: Reado
       break;
     }
   }
+  const clean: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) if (value !== undefined && passedVariables.test(name)) clean[name] = value;
+  const hostPath = kept.join(delimiter);
+  const hostRust = env.RUSTUP_HOME || env.RUSTUP_TOOLCHAIN || (hostPath && ["cargo", "rustc", "rustup"].some(name => onPath(name, { PATH: hostPath }, platform)));
+  if (rust && !hostRust && isTrusted(rust.env.RUSTUP_HOME) && [rust.bin, rust.toolchainBin].every(folder => isTrusted(folder) && !runsUntrusted(folder, new Set()))) {
+    kept.unshift(rust.bin);
+    Object.assign(clean, rust.env);
+  }
   // With no verus on that PATH, the pinned release in pdd-kit's tools folder, where pdd-kit's own install and the documented
   // one put it, goes first on it when it really is in a trusted folder and every program in it is: so neither a CI job nor
   // a shell has to put it on PATH, and nothing from it runs before that is known.
-  if (rust && isTrusted(rust.bin) && isTrusted(rust.env.RUSTUP_HOME) && !kept.includes(rust.bin) && !runsUntrusted(rust.bin, new Set())) kept.unshift(rust.bin);
   if (onPath("verus", { PATH: kept.join(delimiter), PATHEXT: cleanPathExtensions }, platform) === undefined) {
     if (existsSync(release) && statSync(release).isDirectory() && isTrusted(release) && !runsUntrusted(release, new Set())) kept.unshift(release);
   }
@@ -2784,9 +2791,6 @@ export function buildEnvironment(crate: string, verusVersion: string, env: Reado
     else if (name === "CARGO_ALIAS_VERUS") refuse("makes `cargo verus` run something else");
     else if (/^(?:LD_PRELOAD|LD_AUDIT|LD_LIBRARY_PATH|DYLD_.+|COMPILER_PATH|GCC_EXEC_PREFIX|LIBRARY_PATH|CPATH|C_INCLUDE_PATH|CPLUS_INCLUDE_PATH|(?:CC|CXX|LD|AR|CFLAGS|CXXFLAGS|LDFLAGS)(?:_.+)?|(?:MOLD|LLVM|CLANG)_.+)$/.test(name)) refuse("hands a C compiler, the linker or the loader other code, programs, flags or search paths");
   }
-  const clean: Record<string, string> = {};
-  for (const [name, value] of Object.entries(env)) if (value !== undefined && passedVariables.test(name)) clean[name] = value;
-  if (rust && kept.includes(rust.bin)) Object.assign(clean, rust.env);
   clean[pathName] = kept.join(delimiter);
   if (windows) clean.PATHEXT = cleanPathExtensions;
   if (bundled !== undefined) clean.VERUS_Z3_PATH = bundled;
@@ -2800,7 +2804,9 @@ function accountRust(tools: string, release: string) {
     if (!target) return undefined;
     const dir = join(realPath(tools), "rust", target[1]!);
     const rust = archivedRust(dir, target[0]);
-    if (rust && realPath(rust.bin) === rust.bin && realPath(rust.env.RUSTUP_HOME) === rust.env.RUSTUP_HOME) return rust;
+    if (!rust || realPathAsStored(rust.bin) !== rust.bin || realPathAsStored(rust.env.RUSTUP_HOME) !== rust.env.RUSTUP_HOME) return undefined;
+    const toolchainBin = realPathAsStored(join(rust.env.RUSTUP_HOME, "toolchains", target[0], "bin"));
+    if (under(toolchainBin, [rust.env.RUSTUP_HOME])) return { ...rust, toolchainBin };
   } catch {
     return undefined;
   }
