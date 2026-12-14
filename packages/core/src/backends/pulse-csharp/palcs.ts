@@ -1,15 +1,24 @@
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 import { printedPath, printedText } from "../../workflows/lib/printed-path.ts";
 import { processFailure, runProcess, shellQuote } from "../../workflows/lib/processes.ts";
-import { installRemedy, sessionOffline, setupCommand, ToolInstallStop, toolsHome } from "../install.ts";
+import { installRemedy, isBuiltCheckout, sessionOffline, setupCommand, ToolInstallStop, toolsHome } from "../install.ts";
 import type { Unit } from "../types.ts";
 import { dotnetEnv, dotnetSdkHome, pinnedDotnetProgram } from "./dotnet.ts";
-import { dotnetInstall, palcsCheckout, palcsPaths, palcsSdkPin } from "./setup.ts";
+import { dotnetInstall, palcsCheckout, palcsPaths, palcsPin, palcsSdkPin } from "./setup.ts";
 
-/** The pal-csharp checkout to use: PDD_KIT_PALCS_HOME when set, else the one pdd-setup makes in the project. */
-export const palcsHome = (cwd: string, env: NodeJS.ProcessEnv = process.env) => resolve(cwd, env.PDD_KIT_PALCS_HOME || palcsCheckout);
+export function checkoutHome(cwd: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+    const cache = resolve(toolsHome(env), palcsPin.tool, palcsPin.version);
+    return [resolve(cwd, env.PDD_KIT_PALCS_HOME || palcsCheckout), join(cache, palcsCheckout), cache].find(dir =>
+        !existsSync(join(dir, "pdd-kit-build.json")) && isBuiltCheckout(dir, palcsPin.version, palcsPaths(dir, false).palcsDll, false));
+}
+
+export function palcsHome(cwd: string, env: NodeJS.ProcessEnv = process.env): string {
+    const cache = resolve(toolsHome(env), palcsPin.tool, palcsPin.version);
+    return checkoutHome(cwd, env) ?? (existsSync(join(cache, "pdd-kit-build.json")) ? cache : resolve(cwd, env.PDD_KIT_PALCS_HOME || palcsCheckout));
+}
 
 /** One diagnostic palcs wrote to diagnostics.json: its severity, its PALCS id, where it is (1-based) and what it says. */
 export interface PalcsDiagnostic { severity: string; code: string; message: string; file: string; line: number }

@@ -1,5 +1,6 @@
 import { pinnedTools, temporary, withVariables } from "./support/hermetic.ts";
 import "./support/setup.ts";
+import { verifierPins } from "../src/backends/verifier-pins.ts";
 import { personalHomes } from "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -16,16 +17,15 @@ import { closureProblems, externContracts } from "../src/backends/lemmascript/cl
 import { lines, refused, accepted, spotFile, leadingVerify, verifiedCallback, recordProbe, routesProbe, moduleStateRefused, moduleStateAccepted, helperRepository, importsAllowed, importsRefused, contracted, externMember, externNamed, externStray, scopeAccepted, scopeRefused, spotFlagged } from "./support/closures-corpus.ts";
 import { resolveImport, tsconfigAliases } from "../src/backends/lemmascript/imports.ts";
 import { defaultProblems } from "../src/backends/lemmascript/defaults.ts";
-import { ToolInstallStop } from "../src/backends/install.ts";
-import { pinnedLeanLines } from "../src/backends/lean-kit/elan.ts";
+import { pinnedToolHome, ToolInstallStop } from "../src/backends/install.ts";
+import { pinnedLeanLines } from "../src/backends/lean-kit/lean-shell.ts";
 import { absolutePathLines } from "../src/backends/path-program.ts";
 import { lemmascriptCheckoutLines } from "../src/backends/lemmascript/checkout.ts";
-import { lakePackageFunction, leanBaseFunctions, lemmascript } from "../src/backends/lemmascript/index.ts";
+import { lakePackageFunction, leanBaseFunctions, lemmascript, lemmascriptBootstrap } from "../src/backends/lemmascript/index.ts";
 import { leanBase, leanFile, leanModule } from "../src/backends/lemmascript/lean-modules.ts";
-import { generateLean, lscInstallCommand, lscInstallLines, lscPin, lscSetupInstallLines, lscTool, pinnedLsc, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
+import { generateLean, lscInstallCommand, lscInstallLines, lscPin, lscTool, pinnedLscLines, runLsc } from "../src/backends/lemmascript/lsc.ts";
 import { lscLockFile, lscLockScript } from "../src/backends/lemmascript/lsc-lock.ts";
 import { lscLock } from "../src/backends/lemmascript/pins.ts";
-import { shellQuote } from "../src/workflows/lib/processes.ts";
 import { lemmascriptToolSource } from "../src/backends/lemmascript/sources.ts";
 import { tsMarkers } from "../src/backends/lemmascript/markers.ts";
 import { attemptsBlock, attemptTactic, lakePackage, lemmascriptTrust } from "../src/backends/lemmascript/trust.ts";
@@ -857,27 +857,83 @@ test("a default parameter that isn't a literal is a problem, and a literal one i
     for (const text of ["a.push(9)", "x + 1", "f()", "{}", "[1]", "`${x}`"]) assert.equal(defaultProblems(report({ n: text })).length, 1, text);
 });
 
-test("setup pins LemmaScript and installs lsc, Lean and the two checkouts; the runner commands generate with lsc and build with lake, and prove makes every warning fatal", { skip: skipWithoutShell }, async () => {
+async function fakeLakePackages(vendor: string): Promise<void> {
+    const contents = {
+        "LemmaScript/.git/HEAD": lscPin.commit,
+        "velvet/.git/HEAD": lscPin.velvetCommit,
+        "LemmaScript/.lake/packages/mathlib/.git/HEAD": lscPin.mathlib,
+        "LemmaScript/lakefile.lean": "lean_lib LemmaScript\n",
+        "LemmaScript/lake-manifest.json": JSON.stringify({ version: "1.2.0", packages: [{ name: "velvet", configFile: "lakefile.toml" }, { name: "mathlib", configFile: "lakefile.lean", rev: lscPin.mathlib }] }),
+        "velvet/lakefile.toml": "",
+        "LemmaScript/.lake/build/lib/lean/LemmaScript.olean": "",
+        "velvet/.lake/build/lib/lean/Velvet.olean": "",
+        "LemmaScript/.lake/packages/mathlib/.lake/build/lib/lean/Mathlib/Tactic/NormNum.olean": "",
+    };
+    for (const [file, text] of Object.entries(contents)) {
+        await mkdir(dirname(join(vendor, file)), { recursive: true });
+        await writeFile(join(vendor, file), text);
+    }
+}
+
+test("an offline install configures the pinned Lake packages for later check and prove processes and leaves other vendors alone", { skip: skipWithoutShell || needsNativeAddon }, async () => {
+    const cwd = await lemmascriptProject({ files: { "lakefile.lean": 'require LemmaScript from ".pdd-kit/vendor/LemmaScript"\n' } });
+    await withTools(async () => {
+        const tools = process.env.PDD_KIT_TOOLS_HOME!;
+        const lean = join(tools, "lean", "4.34.0");
+        await cp(process.env.ELAN_HOME!, lean, { recursive: true });
+        await writeFile(join(lean, "pdd-kit-build.json"), JSON.stringify({ tool: "lean", version: "4.34.0", platform: `${process.platform}-${process.arch}` }));
+        const lake = join(tools, "lemmascript-lake", lscPin.commit);
+        const vendor = join(cwd, ".pdd-kit", "vendor");
+        await mkdir(join(vendor, "pal"), { recursive: true });
+        const env = { ...process.env, ELAN_HOME: join(cwd, "no-elan"), ATOMIC_OFFLINE: "1", CI: "false" };
+        const run = (command: { argv: readonly string[] }) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env });
+        const install = { argv: ["pdd-kit", "tool", "lemmascript", "install"] };
+        await assert.rejects(run(install), /lemmascript-lake .*offline/);
+        await fakeLakePackages(lake);
+        for (const pin of verifierPins.filter(pin => pin.tool === "lemmascript-lake" && pin.version === lscPin.commit)) {
+            const name = pin.part && pin.part > 1 ? `pdd-kit-build.part${pin.part}.json` : "pdd-kit-build.json";
+            await writeFile(join(lake, name), JSON.stringify({ tool: "lemmascript-lake", version: lscPin.commit, platform: null, part: pin.part, parts: pin.parts }));
+        }
+        await run(ls.commands.check(unit()));
+        const overrides = join(cwd, ".lake", "package-overrides.json");
+        const packages = JSON.parse(await readFile(overrides, "utf8")).packages;
+        assert.deepEqual(packages.map((pkg: { dir: string }) => pkg.dir), [join(lake, "LemmaScript"), join(lake, "velvet"), join(lake, "LemmaScript", ".lake", "packages", "mathlib")]);
+        assert.equal(JSON.parse(await readFile(join(cwd, "lake-manifest.json"), "utf8")).version, "1.2.0");
+        await writeFile(join(cwd, "lake-manifest.json"), "{\"version\":\"1.2.0\",\"name\":\"existing\"}");
+        await run(install);
+        assert.equal(JSON.parse(await readFile(join(cwd, "lake-manifest.json"), "utf8")).name, "existing");
+        assert.deepEqual(await readdir(join(vendor, "pal")), []);
+        assert.match((await run(ls.commands.check(unit()))).stdout, /Built .*clamp.proof/);
+        assert.match((await run(ls.commands.prove(unit()))).stdout, /trust account: justified/);
+        await writeFile(overrides, "personal configuration");
+        await assert.rejects(run(install), /package-overrides.json/);
+        assert.equal(await readFile(overrides, "utf8"), "personal configuration");
+    });
+});
+
+test("a legacy installation of all three pinned Lake packages still works offline without a managed archive", { skip: skipWithoutShell }, async () => {
+    const cwd = temporary("pdd-kit-legacy-lake-");
+    const vendor = join(cwd, ".pdd-kit", "vendor");
+    await writeFile(join(cwd, "lakefile.lean"), 'require LemmaScript from ".pdd-kit/vendor/LemmaScript"\n');
+    await fakeLakePackages(vendor);
+    await withTools(() => withVariables({ ATOMIC_OFFLINE: "1" }, async () => {
+        await lemmascript.ensureTool(cwd, signal());
+        assert.equal(existsSync(join(cwd, ".lake", "package-overrides.json")), false);
+        await writeFile(join(vendor, "velvet", ".git", "HEAD"), "old");
+        await assert.rejects(lemmascript.ensureTool(cwd, signal()), /lemmascript-lake .*offline/);
+    }));
+});
+
+test("setup pins LemmaScript and installs lsc, Lean and the prebuilt packages; the runner commands generate with lsc and build with lake, and prove makes every warning fatal", { skip: skipWithoutShell }, async () => {
     assert.deepEqual(ls.setup.pins.map(pin => pin.tool), ["lemmascript", "LemmaScript", "velvet", "mathlib", "lean", "elan"]);
     assert.equal(lscPin.version, "0.6.19");
-    assert.deepEqual(ls.setup.install.map(command => command.argv[0]), ["/bin/sh", "/bin/sh", "/bin/sh", "/bin/sh"]);
-    assert.ok(ls.setup.install[0]!.argv[2]!.endsWith([
-        `lsc_home="$(node -e 'process.stdout.write(require("node:path").resolve((process.env.PDD_KIT_TOOLS_HOME ?? "").trim() || require("node:path").join(require("node:os").homedir(), ".pdd-kit", "tools"), "lemmascript", "0.6.19"))')"`,
-        `lsc_lock="$(node -e 'process.stdout.write(require("node:path").resolve(process.argv[1]))' -- ${shellQuote(lscLockFile)})"`,
-        ...lscSetupInstallLines.slice(3),
-    ].join("\n")), "lsc is installed where pdd-kit installs it for itself, never globally, from the lockfile this pdd-kit ships, so a project needs no trust gate first");
-    assert.deepEqual(lscSetupInstallLines.slice(3).map(line => line.split(" ")[0]), ["lsc_new=\"$(node", "lsc_stage=\"$lsc_new\"", "case", "trap", "cd", "node", "npm", "cd", "node"], "it makes its own new folder, installs there with npm ci, and renames it into place with Node.js");
-    assert.ok(lscSetupInstallLines.includes("npm ci --no-audit --no-fund"));
-    assert.ok(ls.setup.install[2]!.argv[2]!.includes('dest="$toolchains/leanprover--lean4---v4.34.0"'), "the pinned Lean, where elan finds leanprover/lean4:v4.34.0");
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false -C .pdd-kit/vendor/LemmaScript --git-dir=.git --work-tree=. checkout --quiet b360450d23a5b82be14dd40a7e6d861cc537b5b0"), "LemmaScript at its pinned commit");
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false clone --quiet --no-checkout --branch lemma2 https://github.com/namin/velvet .pdd-kit/vendor/velvet"), "Velvet's lemma2 branch beside it, since LemmaScript's lakefile requires ../velvet");
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false clone --quiet --no-checkout https://github.com/midspiral/LemmaScript .pdd-kit/vendor/LemmaScript"));
-    assert.ok(ls.setup.install[3]!.argv[2]!.includes("git -c submodule.recurse=false -C .pdd-kit/vendor/velvet --git-dir=.git --work-tree=. checkout --quiet 22ed7829f4a90e786eed9b193d29fe46e61fe949"));
+    const install = [{ argv: ["pdd-kit", "tool", "lemmascript", "install"] }];
+    assert.deepEqual(ls.setup.install, install);
+    assert.equal(ls.ci.install[0]!.run.argv.at(-1), ".github/pdd-kit/lemmascript-lock.json");
+    assert.deepEqual(ls.ci.install.slice(1).map(step => step.run), install);
     assert.ok(ls.setup.ready.argv[2]!.startsWith(`set -eu\n${absolutePathLines.join("\n")}\n${pinnedLscLines.join("\n")}\n${pinnedLeanLines().join("\n")}\n"$LAKE" --version\nw="$(mktemp -d)"\n`), "PATH keeps only its absolute folders (test/path-program.test.ts runs these lines), lake is the installed pinned toolchain's own, from an absolute elan home (test/lean-kit-elan.test.ts runs these lines), then lsc translates a smoke file in a scratch folder, never one in the project");
-    for (const command of [ls.setup.ready, ...ls.setup.install.slice(1), ls.commands.check(unit()), ls.commands.prove(unit()), ...ls.ci.install.slice(1).map(step => step.run), ...ls.ci.steps.map(step => step.run)]) {
+    for (const command of [ls.setup.ready, ls.commands.check(unit()), ls.commands.prove(unit()), ...ls.ci.steps.map(step => step.run)]) {
         assert.equal(command.argv[0], "/bin/sh", "every LemmaScript shell command names its sh by path, so no PATH lookup in the folder it runs in picks it");
-    }
-    for (const command of [ls.setup.ready, ...ls.setup.install.slice(3), ls.commands.check(unit()), ls.commands.prove(unit()), ...ls.ci.steps.map(step => step.run)]) {
         assert.ok(command.argv[2]!.startsWith(`set -eu\n${absolutePathLines.join("\n")}\n`), "every LemmaScript shell command keeps only PATH's absolute folders before it names a program");
     }
     assert.match(ls.setup.ready.argv[2]!, /\nlsc gen --backend=lean "\$w\/smoke\.ts"\n/);
@@ -1576,9 +1632,8 @@ test("the LemmaScript checkout keeps only its core library, so a unit named like
     } finally {
         for (const root of roots) await rm(root, { recursive: true, force: true });
     }
-    const step = ls.setup.install[3]!.argv[2]!;
-    assert.ok(step.includes(`\n${lemmascriptCheckoutLines(".pdd-kit/vendor", { repository: "https://github.com/midspiral/LemmaScript", commit: lscPin.commit }, { repository: "https://github.com/namin/velvet", branch: "lemma2", commit: lscPin.velvetCommit }).join("\n")}`), "setup and CI check out LemmaScript and Velvet with these lines");
-    assert.equal(ls.ci.install[3]!.run, ls.setup.install[3]);
+    const step = lemmascriptBootstrap[3]!.run.argv[2]!;
+    assert.ok(step.includes(`\n${lemmascriptCheckoutLines(".pdd-kit/vendor", { repository: "https://github.com/midspiral/LemmaScript", commit: lscPin.commit }, { repository: "https://github.com/namin/velvet", branch: "lemma2", commit: lscPin.velvetCommit }).join("\n")}`), "the internal CI bootstrap checks out LemmaScript and Velvet with these lines");
 });
 
 test("the report's Lake package and the build's lake_package agree, from any folder of the project", { skip: skipWithoutShell }, async () => {
@@ -2586,7 +2641,7 @@ test("lsc installs from the pinned lockfile: lemmascript at the pin and every pa
     } finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("on Windows, pdd-kit installs the pinned lsc itself with no Git Bash on PATH, and runs it", { skip: process.platform !== "win32" || !process.env.CI ? "it downloads lemmascript from npm, on Windows CI only" : false, timeout: 600_000 }, async () => {
+test("on Windows, the internal bootstrap installs the pinned lsc with no Git Bash on PATH, and runs it", { skip: process.platform !== "win32" || !process.env.CI ? "it downloads lemmascript from npm, on Windows CI only" : false, timeout: 600_000 }, async () => {
     const tools = temporary("pdd-kit-lsc-install-");
     const saved = { PATH: process.env.PATH, PDD_KIT_TOOLS_HOME: process.env.PDD_KIT_TOOLS_HOME, ATOMIC_OFFLINE: process.env.ATOMIC_OFFLINE, PI_OFFLINE: process.env.PI_OFFLINE };
     try {
@@ -2595,7 +2650,7 @@ test("on Windows, pdd-kit installs the pinned lsc itself with no Git Bash on PAT
         process.env.PDD_KIT_TOOLS_HOME = tools;
         delete process.env.ATOMIC_OFFLINE;
         delete process.env.PI_OFFLINE;
-        await pinnedLsc(AbortSignal.timeout(540_000));
+        await pinnedToolHome(lscTool, AbortSignal.timeout(540_000));
         const version = await runLsc(["version"], tools, AbortSignal.timeout(60_000));
         assert.equal(version.stdout.trim(), "0.6.19", version.why);
         assert.equal(lscPackage("0.6.19", join(tools, "lemmascript", "0.6.19")).entry, join(await realpath(tools), "lemmascript", "0.6.19", "node_modules", "lemmascript", "tools", "dist", "lsc.js"));

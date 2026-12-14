@@ -140,7 +140,7 @@ jobs:
           npm ci
           npm run build --workspace @githubnext/pdd-kit-natives
 
-      # The same install steps `pdd-kit tool <backend> knowledge` prints for a project's CI, and the proof jobs run.
+      # Bootstrap from source pins, as the checkout's proof jobs do before a tool set is published.
       - name: Install the backend's pinned tools
         if: steps.kind.outputs.run == 'true'
         run: node .github/scripts/run-ci-steps.ts "$BACKEND"
