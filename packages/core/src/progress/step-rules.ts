@@ -360,6 +360,33 @@ export function planGate(gate: string, subject: string, slug: string, backends: 
   return false;
 }
 
+/** Credit a source target, given its stem, the module path lsc names and the closest Cargo package containing the linked file ("" at the top). */
+export function sourceCovers(backend: string, target: string, folder: boolean, stem: string, unit: string, crate: string, lean: string): boolean {
+  // Only Verus covers folders, only for Rust in the same crate; other source gates cover their exact inputs and LemmaScript's own Lean files
+  //@ ensures \result <==> ((backend === "verus" && unit.length >= 3 && unit.slice(unit.length - 3, unit.length) === ".rs" && (folder ? covers(target, true, "", unit) && covers(crate, true, "", target) : unit === target)) || (!folder && stem !== "" && ((backend === "lemmascript" && (target === stem + ".ts" || target === stem + ".mts" || target === stem + ".cts") && (unit === target || (lean !== "" && (unit === lean + ".types.lean" || unit === lean + ".def.lean" || unit === lean + ".spec.lean" || unit === lean + ".proof.lean")))) || (backend === "pulse-c" && (target === stem + ".c" || target === stem + ".h") && unit === target) || (backend === "pulse-csharp" && target === stem + ".cs" && unit === target))))
+  if (backend === "verus") {
+    if (unit.length < 3 || unit.slice(unit.length - 3, unit.length) !== ".rs") return false;
+    if (!folder) return unit === target;
+    return covers(crate, true, "", target) && covers(target, true, "", unit);
+  }
+  if (folder || stem === "") return false;
+  if (backend === "pulse-c") return unit === target && (target === stem + ".c" || target === stem + ".h");
+  if (backend === "pulse-csharp") return unit === target && target === stem + ".cs";
+  if (backend !== "lemmascript") return false;
+  if (target !== stem + ".ts" && target !== stem + ".mts" && target !== stem + ".cts") return false;
+  return unit === target || (lean !== "" && (unit === lean + ".types.lean" || unit === lean + ".def.lean" || unit === lean + ".spec.lean" || unit === lean + ".proof.lean"));
+}
+
+/** The configuration proved by a current passing pair, given the spec path without its extension, or "". */
+export function checkedConfig(spec: string, config: string, stem: string): string {
+  // A TLC run credits only the configuration with its own same-named module beside it, never another pair in that folder
+  //@ ensures \result !== "" <==> (stem !== "" && spec === stem + ".tla" && config === stem + ".cfg")
+  //@ ensures \result === "" || \result === config
+  if (stem === "" || spec !== stem + ".tla") return "";
+  if (config !== stem + ".cfg") return "";
+  return config;
+}
+
 // The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
 // tests module without those helpers, so a spot there couldn't build. step-rules.test.ts runs them in Node, and its
 // refuted spots claim a wrong answer from a spot's proved contract.
@@ -785,4 +812,46 @@ export function spotPlanBackend(): boolean {
 //@ ensures \result === false
 export function spotWrongPlan(): boolean {
   return planGate("plan check", "verus", "refunds", ["verus"]);
+}
+
+// pdd_spot: a crate covers one of its Rust files.
+//@ ensures \result === true
+export function spotCrateRust(): boolean {
+  return sourceCovers("verus", "crate", true, "", "crate/src/lib.rs", "crate", "");
+}
+
+// pdd_spot: a root crate does not cover a TypeScript source.
+//@ ensures \result === false
+export function spotCrateOtherLanguage(): boolean {
+  return sourceCovers("verus", "", true, "", "lib.ts", "", "");
+}
+
+// pdd_spot: a root crate does not cover another package below it.
+//@ ensures \result === false
+export function spotNestedCrate(): boolean {
+  return sourceCovers("verus", "", true, "", "nested/lib.rs", "nested", "");
+}
+
+// pdd_spot: a named Rust file does not cover another file with its stem.
+//@ ensures \result === false
+export function spotScopedRust(): boolean {
+  return sourceCovers("verus", "src/a.rs", false, "src/a", "src/a.test.rs", "", "");
+}
+
+// pdd_spot: a TypeScript source covers the proof of its named Lean module.
+//@ ensures \result === true
+export function spotLeanModule(): boolean {
+  return sourceCovers("lemmascript", "src/file.ts", false, "src/file", "src/Sum.proof.lean", "", "src/Sum");
+}
+
+// pdd_spot: TLC credits the matching module and configuration.
+//@ ensures \result === "model/Full.cfg"
+export function spotMatchingConfig(): string {
+  return checkedConfig("model/Full.tla", "model/Full.cfg", "model/Full");
+}
+
+// pdd_spot: checking another module with the same configuration does not count.
+//@ ensures \result === ""
+export function spotDifferentConfig(): string {
+  return checkedConfig("model/Tiny.tla", "model/Full.cfg", "model/Tiny");
 }

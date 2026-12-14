@@ -22,6 +22,13 @@ import {
   spotFileMissesOther,
   spotFolderCoversFileIn,
   spotFolderMissesSibling,
+  spotCrateRust,
+  spotCrateOtherLanguage,
+  spotNestedCrate,
+  spotScopedRust,
+  spotLeanModule,
+  spotMatchingConfig,
+  spotDifferentConfig,
   spotGateRepeat,
   spotProofCurrent,
   spotProofChanged,
@@ -234,6 +241,34 @@ export function refuteWrongPlan(): boolean {
   return spotWrongPlan();
 }
 
+// pdd_refute: crate_checks_typescript
+//@ skip
+//@ ensures \result === true
+export function refuteCrateOtherLanguage(): boolean {
+  return spotCrateOtherLanguage();
+}
+
+// pdd_refute: crate_checks_nested_package
+//@ skip
+//@ ensures \result === true
+export function refuteNestedCrate(): boolean {
+  return spotNestedCrate();
+}
+
+// pdd_refute: scoped_file_checks_sibling
+//@ skip
+//@ ensures \result === true
+export function refuteScopedRust(): boolean {
+  return spotScopedRust();
+}
+
+// pdd_refute: other_module_checks_full
+//@ skip
+//@ ensures \result === "model/Full.cfg"
+export function refuteDifferentConfig(): string {
+  return spotDifferentConfig();
+}
+
 test("spotProvingBeforeApproval", () => assert.equal(spotProvingBeforeApproval(), "proving starts only after the person approves the plan: record approved once they say to prove it"));
 test("spotApprovalFromReady", () => assert.equal(spotApprovalFromReady(), ""));
 test("spotApprovalElsewhere", () => assert.equal(spotApprovalElsewhere(), "the plan isn't waiting for approval: record plan.ready first, which needs the plan to pass pdd-kit tool plan check and decisions.md to say Status: ready to prove"));
@@ -304,3 +339,10 @@ test("spotNoReceipt", () => assert.equal(spotNoReceipt(), ""));
 test("spotGateWrite", () => assert.equal(spotGateWrite(), ""));
 test("spotPlanBackend", () => assert.equal(spotPlanBackend(), true));
 test("spotWrongPlan", () => assert.equal(spotWrongPlan(), false));
+test("spotCrateRust", () => assert.equal(spotCrateRust(), true));
+test("spotCrateOtherLanguage", () => assert.equal(spotCrateOtherLanguage(), false));
+test("spotNestedCrate", () => assert.equal(spotNestedCrate(), false));
+test("spotScopedRust", () => assert.equal(spotScopedRust(), false));
+test("spotLeanModule", () => assert.equal(spotLeanModule(), true));
+test("spotMatchingConfig", () => assert.equal(spotMatchingConfig(), "model/Full.cfg"));
+test("spotDifferentConfig", () => assert.equal(spotDifferentConfig(), ""));

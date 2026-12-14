@@ -8,6 +8,6 @@
 
 ### Fixed
 
-- Progress requires matching file fingerprints before and after a proof. Each backend must cover a file of the plan, and the checks together must cover all linked files. A failed check of multiple plans records no steps. ([#535](https://github.com/githubnext/pdd-kit/issues/535))
+- Progress requires matching file fingerprints before and after a proof. Each backend must cover a file of the plan, and the checks together must cover all linked files. A failed check of multiple plans records no steps. Verus respects `--files` and crate boundaries. Every TLC configuration in a model folder must pass with its own module. Run the checks again to replace older proof receipts. ([#535](https://github.com/githubnext/pdd-kit/issues/535))
 
 - `pdd-kit tool progress record SLUG ship.done` is recorded once each backend's trust gate is current. Before, it was always refused, saying the trust gate was missing. ([#535](https://github.com/githubnext/pdd-kit/issues/535))

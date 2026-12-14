@@ -5,7 +5,7 @@ import { formatEntries, formatToolHelp, readOptions, UsageError, type ToolHelp }
 import type { BackendGate, BackendTool, ProofBackend } from "./types.ts";
 import { whichBackend, whichHelp, whichSummary } from "./which-backend.ts";
 import { readFile } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, posix, relative, resolve, sep } from "node:path";
 import { checkPlan, planCheckMessage, questionsMessage } from "../plans/plan-check.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { fromRelative } from "../path-rules.ts";
@@ -15,8 +15,8 @@ import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
 import { isSlug, keepsProgress, progressRoot } from "../progress/progress-record.ts";
-import { inFingerprint, issueReceipt, receiptTools, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
-import { backendGate } from "../progress/step-rules.ts";
+import { crateBoundary, inFingerprint, issueReceipt, receiptTools, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
+import { backendGate, covers } from "../progress/step-rules.ts";
 import { trustGateFolderOf } from "./trust-kit/file.ts";
 import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
 import { backendTitles } from "../progress/view.ts";
@@ -137,9 +137,8 @@ function projectPaths(root: string, cwd: string): (word: string) => string | und
 }
 
 /**
- * What a gate tool's run was given to check, from the project's top at `root`: Verus's crate folder (`--crate`, else
- * the folder it ran in), the folder of TLC's spec (whose modules TLC reads from there), and for any other the files
- * it was given. A path outside the project is none of its targets.
+ * What a gate tool's run was given to check, from the project's top at `root`: Verus's crate or its --files within
+ * the crate, TLC's spec and configuration, or the source files of another backend. Never a path outside the project.
  */
 export function checkedTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string): ReceiptTarget[] {
   const fromTop = projectPaths(root, cwd);
@@ -147,30 +146,44 @@ export function checkedTargets(backend: string, tool: string, args: readonly str
     // The spec and the configuration tla tlc reads, as it reads its arguments: bound only when both are the project's, so
     // the files' fingerprint can cover what TLC checked.
     const read = tlcReads(args, fromTop);
-    return read === undefined ? [] : [{ path: read.folder === "." ? "" : read.folder, folder: true }];
+    return read === undefined ? [] : [{ path: read.spec, folder: false }, { path: read.config, folder: false }];
   }
-  const at = args.indexOf("--crate");
-  const crate = at < 0 ? undefined : args[at + 1];
-  const named = backend === "verus" ? [{ word: crate ?? ".", folder: true }] : operands(args, help).map(word => ({ word, folder: false }));
-  return named.flatMap(({ word, folder }) => {
+  if (backend === "verus") {
+    const at = args.indexOf("--crate");
+    const crate = at < 0 ? "." : args[at + 1];
+    if (!crate) return [];
+    const top = fromTop(crate);
+    if (top === undefined) return [];
+    if (!args.includes("--files")) return [{ path: top === "." ? "" : top, folder: true }];
+    const files = args.flatMap((word, index) => word === "--files" ? (args[index + 1] ?? "").split(",") : []).map(file => file.trim()).filter(Boolean);
+    const targets: ReceiptTarget[] = [];
+    for (const file of files) {
+      const path = fromTop(resolve(cwd, crate, file));
+      const folder = /[\\/]$/.test(file);
+      if (path === undefined || (top !== "." && path !== top && !path.startsWith(`${top}/`)) || (!folder && !path.endsWith(".rs"))) return [];
+      targets.push({ path: path === "." ? "" : path, folder });
+    }
+    return targets;
+  }
+  const sources = operands(args, help);
+  if (backend === "pulse-c") sources.push(...args.filter((_, index) => args[index - 1] === "--spec"));
+  return sources.flatMap(word => {
     const path = fromTop(word);
-    if (path === undefined || (path === "." && !folder)) return [];
-    return [{ path: path === "." ? "" : path, folder }];
+    return path === undefined || path === "." ? [] : [{ path, folder: false }];
   });
 }
 
-/** The spec tla tlc checks, its folder and the configuration it reads, from the project's top, as tla tlc reads its arguments; undefined when one is outside the project. */
-function tlcReads(args: readonly string[], fromTop: (word: string) => string | undefined): { folder: string; spec: string; config: string } | undefined {
+/** The exact spec and configuration read by tla tlc, from the project top, or no unambiguous pair in the project. */
+function tlcReads(args: readonly string[], fromTop: (word: string) => string | undefined): { spec: string; config: string } | undefined {
   // TLC's own -config, which tla tlc refuses, would name another configuration than --config: then nothing is bound.
-  if (args.some(word => word === "-config" || word.startsWith("-config="))) return undefined;
+  if (args.some(word => word === "-config" || word.startsWith("-config=")) || args.indexOf("--config") !== args.lastIndexOf("--config")) return undefined;
   const at = specIndex([...args], "--config");
   if (at < 0) return undefined;
   const config = optionValue([...args], "--config");
   const spec = fromTop(args[at]!);
   const configPath = fromTop(config.given ? config.value : configFileOf(args[at]!));
-  const folder = fromTop(dirname(args[at]!));
-  if (spec === undefined || spec === "." || folder === undefined || configPath === undefined || configPath === ".") return undefined;
-  return { folder, spec, config: configPath };
+  if (!spec?.endsWith(".tla") || !configPath?.endsWith(".cfg")) return undefined;
+  return { spec, config: configPath };
 }
 
 /**
@@ -180,9 +193,20 @@ function tlcReads(args: readonly string[], fromTop: (word: string) => string | u
  */
 export async function receiptTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string, signal?: AbortSignal): Promise<ReceiptTarget[]> {
   const targets = checkedTargets(backend, tool, args, help, cwd, root);
-  if (tool === "tlc") {
-    const read = tlcReads(args, projectPaths(root, cwd));
-    return read !== undefined && await inFingerprint(root, [read.spec, read.config], signal) ? targets : [];
+  if (tool === "tlc") return await inFingerprint(root, targets.map(target => target.path), signal) ? targets : [];
+  if (backend === "verus") {
+    const at = args.indexOf("--crate");
+    if (at !== args.lastIndexOf("--crate")) return [];
+    const crate = at < 0 ? cwd : resolve(cwd, args[at + 1] ?? "");
+    const top = projectPaths(root, cwd)(crate);
+    if (top === undefined || repositoryPath(root, crate) !== top) return [];
+    for (const target of targets) {
+      if (target.folder && repositoryPath(root, resolve(root, target.path)) !== (target.path || ".")) return [];
+      if (args.includes("--files")) {
+        const boundary = await crateBoundary(root, target.folder ? target.path : posix.dirname(target.path));
+        if (!covers(boundary, true, "", top === "." ? "" : top)) return [];
+      }
+    }
   }
   const kept = await Promise.all(targets.map(async target => target.folder || await inFingerprint(root, [target.path], signal)));
   return targets.filter((_, at) => kept[at]);
@@ -192,6 +216,7 @@ export async function receiptTargets(backend: string, tool: string, args: readon
 async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string }): Promise<boolean> {
   try {
     const targets = check === undefined ? [] : await receiptTargets(backend, tool, check.args, check.help, process.cwd(), root, signal);
+    if (check !== undefined && targets.length === 0) return false;
     return await issueReceipt(root, backend, tool, exitCode, targets, signal, check?.before);
   } catch (error) {
     io.err(`pdd-kit couldn't record this run for the progress record: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -461,7 +486,7 @@ async function runBackendTool(backend: ProofBackend, name: string, args: readonl
     });
     io.out(`${typeof result === "string" ? result : result.text}\n`);
     const exitCode = typeof result === "string" ? 0 : result.exitCode;
-    if (progress !== undefined) {
+    if (progress !== undefined && Number.isSafeInteger(exitCode)) {
       const { root, local, before } = progress;
       const recorded = before !== undefined && await leaveReceipt(root, backend.id, name, exitCode, io, signal, { args: read.args, help, before });
       const gate = backendGate(backend.id, name, read.args, exitCode, local, recorded);
@@ -549,7 +574,7 @@ async function checkPlans(args: readonly string[], io: Io, signal: AbortSignal):
   for (const file of call.files) {
     try {
       const planDir = dirname(resolve(file));
-      const root = await repositoryRoot(planDir, signal);
+      const root = await repositoryRoot(planDir, signal) ?? repo;
       const text = await readFile(file, "utf8");
       const check = await checkPlan(text, signal, { tests: { repo: repo ?? root, planDir } });
       // Contracts or tests it couldn't read leave the plan unchecked, never passed.

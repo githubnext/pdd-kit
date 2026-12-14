@@ -172,6 +172,17 @@ method planGate (gate : String) (subject : String) (slug : String) (backends : A
   do
     return Pure.planGate gate subject slug backends
 
+method sourceCovers (backend : String) (target : String) (folder : Bool) (stem : String) (unit : String) (crate : String) (lean : String) returns (res : Bool)
+  ensures ensures_1: (res ↔ backend = "verus" ∧ unit.length ≥ 3 ∧ JSString.slice unit (unit.length - 3) unit.length = ".rs" ∧ (if folder then Pure.covers target true "" unit ∧ Pure.covers crate true "" target else unit = target) ∨ ¬(folder) ∧ stem ≠ "" ∧ (backend = "lemmascript" ∧ (target = stem ++ ".ts" ∨ target = stem ++ ".mts" ∨ target = stem ++ ".cts") ∧ (unit = target ∨ lean ≠ "" ∧ (unit = lean ++ ".types.lean" ∨ unit = lean ++ ".def.lean" ∨ unit = lean ++ ".spec.lean" ∨ unit = lean ++ ".proof.lean")) ∨ backend = "pulse-c" ∧ (target = stem ++ ".c" ∨ target = stem ++ ".h") ∧ unit = target ∨ backend = "pulse-csharp" ∧ target = stem ++ ".cs" ∧ unit = target) : Prop)
+  do
+    return Pure.sourceCovers backend target folder stem unit crate lean
+
+method checkedConfig (spec : String) (config : String) (stem : String) returns (res : String)
+  ensures ensures_1: (res ≠ "" ↔ stem ≠ "" ∧ spec = stem ++ ".tla" ∧ config = stem ++ ".cfg" : Prop)
+  ensures ensures_2: (res = "" ∨ res = config : Prop)
+  do
+    return Pure.checkedConfig spec config stem
+
 method spotProvingBeforeApproval  returns (res : String)
   ensures ensures_1: (res = "proving starts only after the person approves the plan: record approved once they say to prove it" : Prop)
   do
@@ -524,3 +535,38 @@ method spotWrongPlan  returns (res : Bool)
   ensures ensures_1: (res = false : Prop)
   do
     return Pure.spotWrongPlan
+
+method spotCrateRust  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotCrateRust
+
+method spotCrateOtherLanguage  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotCrateOtherLanguage
+
+method spotNestedCrate  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotNestedCrate
+
+method spotScopedRust  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotScopedRust
+
+method spotLeanModule  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotLeanModule
+
+method spotMatchingConfig  returns (res : String)
+  ensures ensures_1: (res = "model/Full.cfg" : Prop)
+  do
+    return Pure.spotMatchingConfig
+
+method spotDifferentConfig  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    return Pure.spotDifferentConfig

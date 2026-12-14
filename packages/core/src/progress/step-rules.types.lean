@@ -307,6 +307,42 @@ def planGate (gate : String) (subject : String) (slug : String) (backends : Arra
     else
       false
 
+def sourceCovers (backend : String) (target : String) (folder : Bool) (stem : String) (unit : String) (crate : String) (lean : String) : Bool :=
+  if backend = "verus" then
+    if unit.length < 3 ∨ JSString.slice unit (unit.length - 3) unit.length ≠ ".rs" then
+      false
+    else
+      if ¬(folder) then
+        unit = target
+      else
+        covers crate true "" target ∧ covers target true "" unit
+  else
+    if folder ∨ stem = "" then
+      false
+    else
+      if backend = "pulse-c" then
+        unit = target ∧ (target = stem ++ ".c" ∨ target = stem ++ ".h")
+      else
+        if backend = "pulse-csharp" then
+          unit = target ∧ target = stem ++ ".cs"
+        else
+          if backend ≠ "lemmascript" then
+            false
+          else
+            if target ≠ stem ++ ".ts" ∧ target ≠ stem ++ ".mts" ∧ target ≠ stem ++ ".cts" then
+              false
+            else
+              unit = target ∨ lean ≠ "" ∧ (unit = lean ++ ".types.lean" ∨ unit = lean ++ ".def.lean" ∨ unit = lean ++ ".spec.lean" ∨ unit = lean ++ ".proof.lean")
+
+def checkedConfig (spec : String) (config : String) (stem : String) : String :=
+  if stem = "" ∨ spec ≠ stem ++ ".tla" then
+    ""
+  else
+    if config ≠ stem ++ ".cfg" then
+      ""
+    else
+      config
+
 def spotProvingBeforeApproval  : String :=
   transitionRefusal "plan.write" "prove.implement"
 
@@ -510,5 +546,26 @@ def spotPlanBackend  : Bool :=
 
 def spotWrongPlan  : Bool :=
   planGate "plan check" "verus" "refunds" #["verus"]
+
+def spotCrateRust  : Bool :=
+  sourceCovers "verus" "crate" true "" "crate/src/lib.rs" "crate" ""
+
+def spotCrateOtherLanguage  : Bool :=
+  sourceCovers "verus" "" true "" "lib.ts" "" ""
+
+def spotNestedCrate  : Bool :=
+  sourceCovers "verus" "" true "" "nested/lib.rs" "nested" ""
+
+def spotScopedRust  : Bool :=
+  sourceCovers "verus" "src/a.rs" false "src/a" "src/a.test.rs" "" ""
+
+def spotLeanModule  : Bool :=
+  sourceCovers "lemmascript" "src/file.ts" false "src/file" "src/Sum.proof.lean" "" "src/Sum"
+
+def spotMatchingConfig  : String :=
+  checkedConfig "model/Full.tla" "model/Full.cfg" "model/Full"
+
+def spotDifferentConfig  : String :=
+  checkedConfig "model/Tiny.tla" "model/Full.cfg" "model/Tiny"
 
 end Pure

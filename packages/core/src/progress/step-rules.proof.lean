@@ -148,6 +148,15 @@ prove_correct planGate by
   unfold Pure.planGate
   split_ifs <;> simp_all
 
+prove_correct sourceCovers by
+  velvet_vcgen [sourceCovers] with (expose_names; try finish)
+  unfold Pure.sourceCovers
+  split_ifs <;> simp_all <;> grind
+
+prove_correct checkedConfig by
+  velvet_vcgen [checkedConfig] with (expose_names; try finish)
+  all_goals (unfold Pure.checkedConfig; split_ifs <;> simp_all <;> grind)
+
 prove_correct spotProvingBeforeApproval by
   velvet_vcgen [spotProvingBeforeApproval] with (expose_names; try finish)
   all_goals decide
@@ -427,4 +436,32 @@ prove_correct spotPlanBackend by
 
 prove_correct spotWrongPlan by
   velvet_vcgen [spotWrongPlan] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotCrateRust by
+  velvet_vcgen [spotCrateRust] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotCrateOtherLanguage by
+  velvet_vcgen [spotCrateOtherLanguage] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotNestedCrate by
+  velvet_vcgen [spotNestedCrate] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotScopedRust by
+  velvet_vcgen [spotScopedRust] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotLeanModule by
+  velvet_vcgen [spotLeanModule] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotMatchingConfig by
+  velvet_vcgen [spotMatchingConfig] with (expose_names; try finish)
+  all_goals decide
+
+prove_correct spotDifferentConfig by
+  velvet_vcgen [spotDifferentConfig] with (expose_names; try finish)
   all_goals decide

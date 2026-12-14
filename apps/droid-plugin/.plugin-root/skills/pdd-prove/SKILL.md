@@ -25,7 +25,7 @@ the review below:
 | Step 2 starts | `prove.implement` |
 | Each round of step 3 | `prove.attack --try <round>` |
 | Step 4 fixes what a round found | `prove.repair` |
-| The proof passes | `proved`, after one run of `pdd-kit tool <backend> trust` (`tlc` for TLA+) passes on the code as it is, given every file the plan's formal specs link (for Verus, their crate). Each set of files keeps its last run, so separate runs (each crate, each TLA+ model's folder) count together. A refusal names the files no passing run covered: "proved needs a passing run of pdd-kit tool lemmascript trust covering: src/a.ts" |
+| The proof passes | `proved`, once current passing runs of `pdd-kit tool <backend> trust` (`tlc` for TLA+) cover every file the plan's formal specs link. Use each Rust file's own crate; `--files` covers only the files or folders it lists. Run TLC on every `<Name>.cfg` directly in each model folder with its sibling `<Name>.tla`. Separate runs count together, each target set's last run. A refusal names the files no passing run covered: "proved needs a passing run of pdd-kit tool lemmascript trust covering: src/a.ts" |
 | The proof is blocked, or the rounds ran out | `blocked --note "<why>"` or `failed --note "<what remains>"` |
 
 ## 1. Start from the approved spec

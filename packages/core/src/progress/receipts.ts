@@ -1,5 +1,7 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, posix } from "node:path";
+
+import { containedFolder } from "../backends/contained-writes.ts";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
@@ -30,6 +32,19 @@ const targetsKey = (targets: readonly ReceiptTarget[]) => JSON.stringify([...new
 
 /** A target file's path without its last extension, as step-rules.ts's covers takes it: "" for a name with no extension. */
 export const stemOf = (path: string) => /^(.*\/)?([^/]+)\.[^./]+$/.exec(path)?.slice(1).join("") ?? "";
+
+/** The closest Cargo boundary at or above the given project-relative folder, or the project top. */
+export async function crateBoundary(root: string, folder: string): Promise<string> {
+  const files = await containedFolder(root);
+  try {
+    for (let dir = folder; dir !== "." && dir !== ""; dir = posix.dirname(dir)) {
+      if (await files.kind(join(root, dir, "Cargo.toml")) !== "missing") return dir;
+    }
+    return "";
+  } finally {
+    files.close();
+  }
+}
 
 /** The tools whose runs leave a receipt. */
 export const receiptTools: ReadonlySet<string> = new Set(["trust", "tlc", "ready"]);
@@ -181,7 +196,7 @@ export async function issueReceipt(root: string, backend: string, tool: string, 
   const earlier = (await readReceipt(root, backend, tool))?.runs ?? [];
   const runs = [run, ...earlier.filter(other => targetsKey(other.targets) !== targetsKey(run.targets))].slice(0, keptRuns);
   const receipt: Receipt = { backend, tool, runs };
-  return await writeState(root, receiptName(backend, tool), `${JSON.stringify({ version: 2, ...receipt }, null, 2)}\n`) && stable;
+  return await writeState(root, receiptName(backend, tool), `${JSON.stringify({ version: 3, ...receipt }, null, 2)}\n`) && stable;
 }
 
 const isTarget = (value: unknown): value is ReceiptTarget =>
@@ -201,9 +216,8 @@ function runOf(value: unknown): ReceiptRun | undefined {
 
 /**
  * The receipt of `backend`'s `tool` runs in the project, or undefined when there is none it can read: it is read
- * through the project's folder handle, never through a link, and only for a backend's and a tool's name. A receipt of
- * one run, as pdd-kit wrote before it kept each set of targets' last run, reads as that run, except a TLC run's: pdd-kit
- * then recorded TLC's runs with exit 0 whatever TLC found, so that one shows no run.
+ * through the project's folder handle, never through a link. Proof receipts before version 3 can conflate scoped
+ * Verus runs and TLC configurations, so they cannot establish coverage. Ready checks have no targets.
  */
 export async function readReceipt(root: string, backend: string, tool: string): Promise<Receipt | undefined> {
   try {
@@ -213,14 +227,14 @@ export async function readReceipt(root: string, backend: string, tool: string): 
     if (typeof value !== "object" || value === null) return undefined;
     const receipt = value as Record<string, unknown>;
     if (receipt.backend !== backend || receipt.tool !== tool) return undefined;
-    if (receipt.version === 2) {
+    if (receipt.version === 3 || (tool === "ready" && receipt.version === 2)) {
       if (!Array.isArray(receipt.runs)) return undefined;
       const runs = receipt.runs.map(runOf);
       return runs.every(run => run !== undefined) ? { backend, tool, runs: runs as ReceiptRun[] } : undefined;
     }
+    if (tool !== "ready" || receipt.version !== undefined) return undefined;
     const run = runOf(receipt);
-    if (run === undefined) return undefined;
-    return { backend, tool, runs: tool === "tlc" ? [] : [run] };
+    return run === undefined ? undefined : { backend, tool, runs: [run] };
   } catch {
     return undefined;
   }

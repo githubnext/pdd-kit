@@ -50,6 +50,8 @@ export async function recordGateSteps(root: string, run: GateRun, signal?: Abort
       const next = await withClaim(root, record, claim, at, signal);
       if (!("refused" in next)) record = next;
     }
-    return record === current ? { refused: "no step the gate shows" } : record;
+    if (record === current) return { refused: "no step the gate shows" };
+    if (run.gate === "ready" && current.active?.kind === "plan") record.active = current.active;
+    return record;
   });
 }
