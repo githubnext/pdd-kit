@@ -6,7 +6,8 @@ import { planDecisions } from "./decisions.ts";
 import { evidenceRefusal } from "./evidence.ts";
 import { applyClaim, changeProgress, claimRefusal, declarePlans, isSlug, progressRoot, readProgress, RecordBusy, RecordUnreadable, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { isStep } from "./progress-rules.ts";
-import { focusPlan, layoutRows, progressChecklist, progressChecklistRows, progressLine, progressPercent, progressWaitingOn, terminalStyle, type BackendTitles } from "./render.ts";
+import { focusPlan, layoutRows, linkWord, progressChecklist, progressChecklistRows, progressLine, progressPercent, progressWaitingOn, terminalStyle, type BackendTitles, type ChecklistRow } from "./render.ts";
+import { watchPanel, watchRefusal, type WatchInput, type WatchOutput } from "./watch.ts";
 import { formatToolHelp, readOptions, type ToolHelp } from "../backends/tool-help.ts";
 
 type Io = { out(text: string): void; err(text: string): void };
@@ -84,8 +85,8 @@ export const progressShowHelp: ToolHelp = {
     "In a terminal, each status is coloured as well as marked and named; set NO_COLOR to turn colour off. A dumb terminal (TERM=dumb) or one whose locale isn't UTF-8 gets ASCII marks: [x] done, [>] now, [ ] to do, [!] stopped. Output that isn't a terminal is plain text.",
   ],
   options: [
-    { term: "--format {line|checklist|json}", description: "line: one status line. checklist: what is happening now and next, then the plan's steps grouped under Set up, Plan, Prove and Ship, each step with its status in words and each stage with how many of its steps are done. json: both, the plan's percentage, who the run waits on, and the record. Default: line." },
-    { term: "--links", description: "With --format checklist: also lists the plan's answered questions, and ends each recorded step and each answer with chat, when it links to its place in the chat, or time only, and a number for pdd-kit tool progress open." },
+    { term: "--format {line|checklist|json}", description: "line: one status line. checklist: what is happening now and next, then the plan's steps grouped under Set up, Plan, Prove and Ship, each step with its status in words and each stage with how many of its steps are done. json: both, the plan's percentage, who the run waits on, and the record; with --links, also opens: each row that opens, with its number for pdd-kit tool progress open, its kind (step or decision), its label and whether it links to the chat. Default: line." },
+    { term: "--links", description: "With --format checklist (or json, as opens): also lists the plan's answered questions, and ends each recorded step and each answer with chat, when it links to its place in the chat, or time only, and a number for pdd-kit tool progress open." },
     { term: "--width <n>", description: "Fits the output to n columns: the line drops what comes next, then its bar, before it cuts words, and the checklist shortens its steps. Default: the terminal's width, or no limit when the output isn't a terminal." },
     projectOption,
   ],
@@ -120,15 +121,34 @@ export const progressOpenHelp: ToolHelp = {
   expectedOutput: "Reviewers agree with the contracts\nReviewers checked the contracts, try 1 · 11 Dec 21:01 UTC\n\nIn Claude Code, session 3d72b1c0\nAgent · 21:01\n  Both reviewers agree.\n…",
 };
 
+export const progressWatchHelp: ToolHelp = {
+  summary: "Shows the panel /pdd-status opens, full-screen in this terminal, and keeps it up to date while the run goes on.",
+  usage: "pdd-kit tool progress watch",
+  details: [
+    "Run it in a split pane or a second tab beside any agent, in the project's folder. It shows what is happening now and next, each stage with its steps, and the plan's answered questions, and draws again within a second of each recorded step. A project with no record shows that no verification is in progress, and fills in when a run starts.",
+    "Up and Down (or j and k) choose a step or an answer, and Enter opens what it shows of its chat. In the preview, Up, Down, Page Up and Page Down scroll, and Esc or q goes back. At the list, Esc or q closes it, and Ctrl-C closes it from anywhere.",
+    "It only reads: it never changes the record. It draws on the terminal's alternate screen and puts the terminal back as it was when it ends. Each status is coloured as well as marked and named; set NO_COLOR to turn colour off. A dumb terminal (TERM=dumb) or one whose locale isn't UTF-8 gets ASCII marks and box lines.",
+    "It needs a terminal for its input and output. Elsewhere, run pdd-kit tool progress show --format checklist.",
+  ],
+  options: [projectOption],
+  exitCodes: [
+    { term: "0", description: "The panel was closed." },
+    { term: "1", description: "The panel couldn't be drawn, or the terminal went away; stderr says why when it can." },
+    { term: "2", description: "Its input or output isn't a terminal, or an argument or option wasn't recognized." },
+  ],
+  example: "pdd-kit tool progress watch",
+  expectedOutput: "╭─ PDD Kit · refunds · 31% ───────────────────────────────────────────╮\n│ Now:  Reviewers are checking the contracts (try 1 of 5)             │\n│ Next: Write the plan                                                │\n…\n│ ▸ ● Reviewers agree with the contracts       now, try 1 of 5 · chat │\n…\n╰─ ↑↓ choose · Enter open · Esc close ────────────────────────────────╯",
+};
+
 export const progressSummary = "Records and shows where the project's verification stands.";
 
 const progressHelp: ToolHelp = {
   summary: progressSummary,
-  usage: "pdd-kit tool progress {record|ref|plans|show|open|status-line|hook} [args…]",
+  usage: "pdd-kit tool progress {record|ref|plans|show|watch|open|status-line|hook} [args…]",
   details: [
     "record: the skills record each step, and a step the project's files contradict is refused. Each step keeps a link to where it happened in the chat.",
     "ref: a link to this moment in the chat, which a skill writes beside the person's answer. open: what a step or a link shows of its chat.",
-    "plans: the plans a request needs, in order. show: the status line, checklist or JSON for people and agent integrations.",
+    "plans: the plans a request needs, in order. show: the status line, checklist or JSON for people and agent integrations. watch: the /pdd-status panel, full-screen in a terminal beside any agent.",
     "status-line: what an agent's statusLine setting runs (Claude Code, Copilot CLI, Droid). hook: what a plugin's after-tool hook runs (Gemini CLI, Copilot CLI).",
   ],
   options: [],
@@ -283,7 +303,10 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
     const shown: Record<Format, () => string> = {
       line: () => progressLine(progress, titles, columns, style),
       checklist: () => progressChecklist(progress, titles, { width: columns, style, footnote: true, ...decisions === undefined ? {} : { decisions } }).join("\n"),
-      json: () => JSON.stringify({ line: progressLine(progress, titles, width), checklist: progressChecklist(progress, titles), percent: focusPlan(progress) === undefined ? null : progressPercent(focusPlan(progress)!.step), waitingOn: progressWaitingOn(progress), record: progress }, null, 2),
+      json: () => JSON.stringify({
+        line: progressLine(progress, titles, width), checklist: progressChecklist(progress, titles), percent: focusPlan(progress) === undefined ? null : progressPercent(focusPlan(progress)!.step), waitingOn: progressWaitingOn(progress), record: progress,
+        ...decisions === undefined ? {} : { opens: openRows(progressChecklistRows(progress, titles, { decisions })) },
+      }, null, 2),
     };
     const printed = shown[format as Format]();
     if (printed !== "") io.out(`${printed}\n`);
@@ -292,6 +315,14 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
     return failure(io, error);
   }
 }
+
+/**
+ * Each row of the checklist that opens, with the number pdd-kit tool progress open takes for it: a recorded step by its
+ * label, or an answered question by its title, and whether it links to its place in the chat.
+ */
+const openRows = (rows: readonly ChecklistRow[]) =>
+  rows.flatMap(row => (row.open === undefined ? [] : [{ open: row.open, chat: row.link?.text === linkWord }]))
+    .map(({ open, chat }, at) => ({ number: at + 1, kind: open.kind, label: open.kind === "step" ? open.label : open.decision.title, chat }));
 
 async function open(args: readonly string[], io: Io, titles: BackendTitles, signal: AbortSignal): Promise<number> {
   const command = "pdd-kit tool progress open";
@@ -342,13 +373,37 @@ async function open(args: readonly string[], io: Io, titles: BackendTitles, sign
   }
 }
 
-const helps: Record<string, ToolHelp> = { record: progressRecordHelp, ref: progressRefHelp, open: progressOpenHelp, plans: progressPlansHelp, show: progressShowHelp, "status-line": progressStatusLineHelp, hook: progressHookHelp };
+async function watch(args: readonly string[], io: Io, signal: AbortSignal, input: WatchInput, output: WatchOutput): Promise<number> {
+  const command = "pdd-kit tool progress watch";
+  const read = readOptions(command, args, progressWatchHelp);
+  if ("problem" in read) {
+    io.err(`${read.problem}\n`);
+    return 2;
+  }
+  const { words, options } = split(read.args, new Set());
+  if (words.length > 0) {
+    io.err(`${command} takes no arguments.\nRun ${command} --help for what it shows.\n`);
+    return 2;
+  }
+  const refused = watchRefusal(input, output);
+  if (refused !== undefined) {
+    io.err(`${refused}\n`);
+    return 2;
+  }
+  try {
+    return await watchPanel(text(options, "--project") ?? process.cwd(), input, output, signal);
+  } catch (error) {
+    return failure(io, error);
+  }
+}
+
+const helps: Record<string, ToolHelp> = { record: progressRecordHelp, ref: progressRefHelp, open: progressOpenHelp, plans: progressPlansHelp, show: progressShowHelp, watch: progressWatchHelp, "status-line": progressStatusLineHelp, hook: progressHookHelp };
 
 /**
  * `pdd-kit tool progress <command> [args…]`: records or shows the project's verification progress. `stdin` is what an
  * agent's status line or hook writes to.
  */
-export async function runProgress(name: string | undefined, args: readonly string[], io: Io, titles: BackendTitles, signal: AbortSignal, stdin: NodeJS.ReadableStream & { isTTY?: boolean } = process.stdin): Promise<number> {
+export async function runProgress(name: string | undefined, args: readonly string[], io: Io, titles: BackendTitles, signal: AbortSignal, stdin: WatchInput = process.stdin, stdout: WatchOutput = process.stdout): Promise<number> {
   if (name === undefined || asksForHelp(name)) {
     io.out(`${formatToolHelp(progressHelp)}\n`);
     return 0;
@@ -356,7 +411,7 @@ export async function runProgress(name: string | undefined, args: readonly strin
   // Only the commands' own entries: a name like constructor or toString, which every object has, is no command.
   const help = Object.hasOwn(helps, name) ? helps[name] : undefined;
   if (help === undefined) {
-    io.err(`pdd-kit tool progress has no command "${name}": its commands are record, ref, plans, show, open, status-line and hook.\nRun pdd-kit tool progress --help for what each does.\n`);
+    io.err(`pdd-kit tool progress has no command "${name}": its commands are record, ref, plans, show, watch, open, status-line and hook.\nRun pdd-kit tool progress --help for what each does.\n`);
     return 2;
   }
   if (args.some(asksForHelp)) {
@@ -367,6 +422,7 @@ export async function runProgress(name: string | undefined, args: readonly strin
   if (name === "plans") return await plans(args, io, titles);
   if (name === "ref") return await ref(args, io);
   if (name === "open") return await open(args, io, titles, signal);
+  if (name === "watch") return await watch(args, io, signal, stdin, stdout);
   if (name === "status-line" || name === "hook") return await runAgentProgress(name, args, io, stdin, signal);
   return await show(args, io, titles);
 }

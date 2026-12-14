@@ -43,7 +43,7 @@ export async function progressViewAt(root: string, width?: number, style: Render
     const title = progressTitle(record);
     const { now, next, tone } = progressNowNext(record, titles);
     return {
-      root, line: progressLine(record, titles, width, style), ...tone === undefined ? {} : { nowTone: tone }, checklist: progressChecklist(record, titles), groups: progressGroups(record, titles),
+      root, line: progressLine(record, titles, width, style), ...tone === undefined ? {} : { nowTone: tone }, checklist: progressChecklist(record, titles, { footnote: true }), groups: progressGroups(record, titles),
       now, ...next === undefined ? {} : { next },
       ...title === undefined ? {} : { title },
       ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step), plan: plan.slug },
