@@ -133,8 +133,44 @@ method covers (target : String) (folder : Bool) (stem : String) (unit : String) 
 method gateStep (gate : String) (current : String) returns (res : String)
   ensures ensures_1: (res = (if gate = "plan check" ∧ (current = "plan.intent" ∨ current = "plan.backend" ∨ current = "plan.spec") then "plan.check" else if gate = "trust" ∧ Pure.isProvingStep current then "proved" else if gate = "trust-gate" ∧ (current = "ship.build" ∨ current = "ship.ci") then "ship.done" else if gate = "ready" ∧ current ≠ "setup.ready" then "setup.ready" else "") : Prop)
   ensures ensures_2: (res = "" ∨ res = "setup.ready" ∨ Pure.transitionRefusal current res = "" ∧ Pure.milestoneOf current ≤ Pure.milestoneOf res : Prop)
+  ensures ensures_3: (res = "" ∨ res ≠ current ∧ Pure.gateStep gate res = "" : Prop)
   do
     return Pure.gateStep gate current
+
+method currentProof (exitCode : Int) (saved : String) (now : String) returns (res : Bool)
+  ensures ensures_1: (res ↔ exitCode = 0 ∧ saved = now ∧ now ≠ "" : Prop)
+  do
+    return Pure.currentProof exitCode saved now
+
+method allCovered (required : Array String) (checked : Array String) returns (res : Bool)
+  ensures ensures_1: (res ↔ required.size > 0 ∧ (∀ k : Nat, k < required.size → checked.contains required[k]!) : Prop)
+  do
+    let mut i : Nat := 0
+    while i < required.size && checked.contains required[i]!
+      invariant invariant_1: (i ≤ required.size : Prop)
+      invariant invariant_2: (∀ k : Nat, k < i → checked.contains required[k]! : Prop)
+      decreasing required.size - i
+    do
+      i := i + 1
+    return i > 0 && i = required.size
+
+method proofToolOf (backend : String) returns (res : String)
+  ensures ensures_1: (res = (if backend = "tla" then "tlc" else "trust") : Prop)
+  do
+    return Pure.proofToolOf backend
+
+method backendGate (backend : String) (tool : String) (args : Array String) (exitCode : Int) (inProject : Bool) (recorded : Bool) returns (res : String)
+  ensures ensures_1: (res = "trust" ↔ inProject ∧ exitCode = 0 ∧ recorded ∧ (backend = "tla" ∧ tool = "tlc" ∨ backend ≠ "tla" ∧ tool = "trust") : Prop)
+  ensures ensures_2: (res = "ready" ↔ inProject ∧ exitCode = 0 ∧ recorded ∧ tool = "ready" : Prop)
+  ensures ensures_3: (res = "trust-gate" ↔ inProject ∧ exitCode = 0 ∧ tool = "trust-gate" ∧ args.contains "--check" : Prop)
+  ensures ensures_4: (res = "" ∨ res = "trust" ∨ res = "ready" ∨ res = "trust-gate" : Prop)
+  do
+    return Pure.backendGate backend tool args exitCode inProject recorded
+
+method planGate (gate : String) (subject : String) (slug : String) (backends : Array String) returns (res : Bool)
+  ensures ensures_1: (res ↔ gate = "plan check" ∧ subject = slug ∨ (gate = "trust" ∨ gate = "trust-gate") ∧ (∃ i : Nat, i < backends.size ∧ backends[i]! = subject) : Prop)
+  do
+    return Pure.planGate gate subject slug backends
 
 method spotProvingBeforeApproval  returns (res : String)
   ensures ensures_1: (res = "proving starts only after the person approves the plan: record approved once they say to prove it" : Prop)
@@ -420,3 +456,71 @@ method spotGateReadyOnce  returns (res : String)
   ensures ensures_1: (res = "" : Prop)
   do
     return Pure.spotGateReadyOnce
+
+method spotGateRepeat  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    return Pure.spotGateRepeat
+
+method spotProofCurrent  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotProofCurrent
+
+method spotProofChanged  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotProofChanged
+
+method spotProofUnreadable  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotProofUnreadable
+
+method spotCoverageTogether  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    let _t0 ← allCovered #["lib.rs", "app.ts"] #["app.ts", "lib.rs"]
+    return _t0
+
+method spotCoverageGap  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t1 ← allCovered #["lib.rs", "app.ts"] #["lib.rs", "lib.rs"]
+    return _t1
+
+method spotCoverageEmpty  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    let _t2 ← allCovered #[] #["lib.rs"]
+    return _t2
+
+method spotTlcCounts  returns (res : String)
+  ensures ensures_1: (res = "trust" : Prop)
+  do
+    return Pure.spotTlcCounts
+
+method spotReadyCounts  returns (res : String)
+  ensures ensures_1: (res = "ready" : Prop)
+  do
+    return Pure.spotReadyCounts
+
+method spotNoReceipt  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    return Pure.spotNoReceipt
+
+method spotGateWrite  returns (res : String)
+  ensures ensures_1: (res = "" : Prop)
+  do
+    return Pure.spotGateWrite
+
+method spotPlanBackend  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotPlanBackend
+
+method spotWrongPlan  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotWrongPlan

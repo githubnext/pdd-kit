@@ -268,6 +268,45 @@ def gateStep (gate : String) (current : String) : String :=
         else
           ""
 
+def currentProof (exitCode : Int) (saved : String) (now : String) : Bool :=
+  if saved = "" then
+    false
+  else
+    recordedWorktree exitCode now = saved
+
+def proofToolOf (backend : String) : String :=
+  if backend = "tla" then
+    "tlc"
+  else
+    "trust"
+
+def backendGate (backend : String) (tool : String) (args : Array String) (exitCode : Int) (inProject : Bool) (recorded : Bool) : String :=
+  if exitCode ≠ 0 ∨ ¬(inProject) then
+    ""
+  else
+    if tool = "trust-gate" ∧ args.contains "--check" then
+      tool
+    else
+      if ¬(recorded) then
+        ""
+      else
+        if tool = "ready" then
+          tool
+        else
+          if tool = proofToolOf backend then
+            "trust"
+          else
+            ""
+
+def planGate (gate : String) (subject : String) (slug : String) (backends : Array String) : Bool :=
+  if gate = "plan check" then
+    subject = slug
+  else
+    if gate = "trust" ∨ gate = "trust-gate" then
+      backends.contains subject
+    else
+      false
+
 def spotProvingBeforeApproval  : String :=
   transitionRefusal "plan.write" "prove.implement"
 
@@ -441,5 +480,35 @@ def spotGateShips  : String :=
 
 def spotGateReadyOnce  : String :=
   gateStep "ready" "setup.ready"
+
+def spotGateRepeat  : String :=
+  gateStep "trust" (gateStep "trust" "prove.attack")
+
+def spotProofCurrent  : Bool :=
+  currentProof 0 "ab12" "ab12"
+
+def spotProofChanged  : Bool :=
+  currentProof 0 "ab12" "ab13"
+
+def spotProofUnreadable  : Bool :=
+  currentProof 0 "" ""
+
+def spotTlcCounts  : String :=
+  backendGate "tla" "tlc" #["Safety.tla"] 0 true true
+
+def spotReadyCounts  : String :=
+  backendGate "verus" "ready" #[] 0 true true
+
+def spotNoReceipt  : String :=
+  backendGate "verus" "trust" #[] 0 true false
+
+def spotGateWrite  : String :=
+  backendGate "verus" "trust-gate" #[] 0 true false
+
+def spotPlanBackend  : Bool :=
+  planGate "trust" "tla" "refunds" #["verus", "tla"]
+
+def spotWrongPlan  : Bool :=
+  planGate "plan check" "verus" "refunds" #["verus"]
 
 end Pure

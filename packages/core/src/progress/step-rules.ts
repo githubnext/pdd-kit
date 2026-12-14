@@ -297,11 +297,67 @@ export function gateStep(gate: string, current: string): string {
   //@ ensures \result === (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec") ? "plan.check" : gate === "trust" && isProvingStep(current) ? "proved" : gate === "trust-gate" && (current === "ship.build" || current === "ship.ci") ? "ship.done" : gate === "ready" && current !== "setup.ready" ? "setup.ready" : "")
   // A plan's step that a gate records may follow the plan's step, and never moves the plan back to an earlier milestone
   //@ ensures \result === "" || \result === "setup.ready" || (transitionRefusal(current, \result) === "" && milestoneOf(current) <= milestoneOf(\result))
+  // Recording a gate's step once leaves the same gate no step to record again
+  //@ ensures \result === "" || (\result !== current && gateStep(gate, \result) === "")
   if (gate === "plan check" && (current === "plan.intent" || current === "plan.backend" || current === "plan.spec")) return "plan.check";
   if (gate === "trust" && isProvingStep(current)) return "proved";
   if (gate === "trust-gate" && (current === "ship.build" || current === "ship.ci")) return "ship.done";
   if (gate === "ready" && current !== "setup.ready") return "setup.ready";
   return "";
+}
+
+/** Whether a proof passed on the same readable files, both across its run and when the receipt is used. */
+export function currentProof(exitCode: number, saved: string, now: string): boolean {
+  // A proof counts only when it passed and both fingerprints are present and equal
+  //@ ensures \result <==> (exitCode === 0 && saved === now && now !== "")
+  if (saved === "") return false;
+  return recordedWorktree(exitCode, now) === saved;
+}
+
+/** Applied both to the plan's backends that contributed a file and to the files their current runs covered together. */
+export function allCovered(required: readonly string[], checked: readonly string[]): boolean {
+  //@ type i nat
+  // Coverage needs a nonempty list and a match for every required name, not merely the same number of names
+  //@ ensures \result <==> (required.length > 0 && forall(k: nat, k < required.length ==> checked.includes(required[k])))
+  let i = 0;
+  while (i < required.length && checked.includes(required[i]!)) {
+    //@ invariant i <= required.length
+    //@ invariant forall(k: nat, k < i ==> checked.includes(required[k]))
+    //@ decreases required.length - i
+    i = i + 1;
+  }
+  return i > 0 && i === required.length;
+}
+
+/** The tool that writes a backend's proof receipt. */
+export function proofToolOf(backend: string): string {
+  // Note: the reader and the rule that credits the writer must agree on the tool.
+  //@ ensures \result === (backend === "tla" ? "tlc" : "trust")
+  return backend === "tla" ? "tlc" : "trust";
+}
+
+/** The gate a backend command passed for this project, or "". Proof and setup both need this run's receipt. */
+export function backendGate(backend: string, tool: string, args: readonly string[], exitCode: number, inProject: boolean, recorded: boolean): string {
+  // Only a passing check of this project can trigger progress: a receipted proof or ready check, or a trust gate check rather than a write
+  //@ ensures \result === "trust" <==> (inProject && exitCode === 0 && recorded && ((backend === "tla" && tool === "tlc") || (backend !== "tla" && tool === "trust")))
+  //@ ensures \result === "ready" <==> (inProject && exitCode === 0 && recorded && tool === "ready")
+  //@ ensures \result === "trust-gate" <==> (inProject && exitCode === 0 && tool === "trust-gate" && args.includes("--check"))
+  //@ ensures \result === "" || \result === "trust" || \result === "ready" || \result === "trust-gate"
+  if (exitCode !== 0 || !inProject) return "";
+  if (tool === "trust-gate" && args.includes("--check")) return tool;
+  if (!recorded) return "";
+  if (tool === "ready") return tool;
+  if (tool === proofToolOf(backend)) return "trust";
+  return "";
+}
+
+/** Whether this gate concerns this plan. Its subject is the checked plan's slug or the backend that ran. */
+export function planGate(gate: string, subject: string, slug: string, backends: readonly string[]): boolean {
+  // A plan check concerns only the named plan, a proof or trust gate only plans using that backend, and a setup check no plan
+  //@ ensures \result <==> ((gate === "plan check" && subject === slug) || ((gate === "trust" || gate === "trust-gate") && exists(i: nat, i < backends.length && backends[i] === subject)))
+  if (gate === "plan check") return subject === slug;
+  if (gate === "trust" || gate === "trust-gate") return backends.includes(subject);
+  return false;
 }
 
 // The spot functions sit here, beside the helpers the contracts name: lsc writes an imported function's contract into the
@@ -651,4 +707,82 @@ export function spotGateShips(): string {
 //@ ensures \result === ""
 export function spotGateReadyOnce(): string {
   return gateStep("ready", "setup.ready");
+}
+
+// pdd_spot: another passing trust account after proved records no second step.
+//@ ensures \result === ""
+export function spotGateRepeat(): string {
+  return gateStep("trust", gateStep("trust", "prove.attack"));
+}
+
+// pdd_spot: a passing run on identical readable files counts.
+//@ ensures \result === true
+export function spotProofCurrent(): boolean {
+  return currentProof(0, "ab12", "ab12");
+}
+
+// pdd_spot: a passing run on changed files does not count.
+//@ ensures \result === false
+export function spotProofChanged(): boolean {
+  return currentProof(0, "ab12", "ab13");
+}
+
+// pdd_spot: two missing fingerprints cannot show a proof current.
+//@ ensures \result === false
+export function spotProofUnreadable(): boolean {
+  return currentProof(0, "", "");
+}
+
+// pdd_spot: separate runs cover both files in either order.
+//@ ensures \result === true
+export function spotCoverageTogether(): boolean {
+  return allCovered(["lib.rs", "app.ts"], ["app.ts", "lib.rs"]);
+}
+
+// pdd_spot: two checks of one file do not cover the other file.
+//@ ensures \result === false
+export function spotCoverageGap(): boolean {
+  return allCovered(["lib.rs", "app.ts"], ["lib.rs", "lib.rs"]);
+}
+
+// pdd_spot: an empty list is not evidence.
+//@ ensures \result === false
+export function spotCoverageEmpty(): boolean {
+  return allCovered([], ["lib.rs"]);
+}
+
+// pdd_spot: a passing TLC run with a receipt is a proof gate for TLA+.
+//@ ensures \result === "trust"
+export function spotTlcCounts(): string {
+  return backendGate("tla", "tlc", ["Safety.tla"], 0, true, true);
+}
+
+// pdd_spot: a passing ready check with a receipt is a setup gate.
+//@ ensures \result === "ready"
+export function spotReadyCounts(): string {
+  return backendGate("verus", "ready", [], 0, true, true);
+}
+
+// pdd_spot: a passing proof without a new receipt cannot trigger progress.
+//@ ensures \result === ""
+export function spotNoReceipt(): string {
+  return backendGate("verus", "trust", [], 0, true, false);
+}
+
+// pdd_spot: writing a trust gate does not check it.
+//@ ensures \result === ""
+export function spotGateWrite(): string {
+  return backendGate("verus", "trust-gate", [], 0, true, false);
+}
+
+// pdd_spot: trust concerns a plan using the backend among several.
+//@ ensures \result === true
+export function spotPlanBackend(): boolean {
+  return planGate("trust", "tla", "refunds", ["verus", "tla"]);
+}
+
+// pdd_spot: checking a slug that names a backend does not check that backend’s plans.
+//@ ensures \result === false
+export function spotWrongPlan(): boolean {
+  return planGate("plan check", "verus", "refunds", ["verus"]);
 }

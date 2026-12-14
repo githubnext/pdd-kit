@@ -14,8 +14,10 @@ code people run is the code that was proven. Each step below protects one of tho
 
 Record each step for the person as you reach it, with `pdd-kit tool progress record <slug> <step>`
 (`pdd-kit-manual`, Show the person where the run is). A passing `pdd-kit tool <backend> trust` (`tlc` for TLA+)
-records `proved` by itself, and a passing `trust-gate --check` records `ship.done`; recording either again is
-harmless:
+records `proved` when each backend has checked a file of the plan and their current runs cover all its files.
+A passing `trust-gate --check` records `ship.done` when every required gate is current. Check
+`pdd-kit tool progress show` first and skip a step the gate already recorded. A recorded step never replaces
+the review below:
 
 | When | Step |
 | --- | --- |

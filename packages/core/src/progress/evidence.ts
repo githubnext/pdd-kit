@@ -7,8 +7,8 @@ import { planFormalLinks } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
-import { inFingerprint, proofToolOf, readReceipt, stemOf, worktreeState } from "./receipts.ts";
-import { covers, evidenceNeeded, receiptProblem } from "./step-rules.ts";
+import { inFingerprint, readReceipt, stemOf, worktreeState } from "./receipts.ts";
+import { allCovered, covers, currentProof, evidenceNeeded, proofToolOf, receiptProblem } from "./step-rules.ts";
 
 export const planFolder = (root: string, slug: string) => join(root, ".pdd-kit", "plans", slug);
 
@@ -44,6 +44,7 @@ async function provedFiles(root: string, slug: string, signal?: AbortSignal): Pr
   if (plan === undefined) return { refused: `pdd-kit can't read ${shown}, whose formal specs link the files the proof is of` };
   const files = await linkedFiles(planFormalLinks(plan), { repo: root, planDir: folder }, signal);
   if (files === undefined) return { refused: `pdd-kit can't list the project's files to find the ones ${shown}'s formal specs link` };
+  if ("missing" in files) return { refused: `a formal spec in ${shown} links a file pdd-kit can't find in the project: ${files.missing}` };
   if (files.length === 0) return { refused: `${shown}'s formal specs link no file of the project, so pdd-kit can't tell which files the proof ran on: link each file the plan proves` };
   return { files };
 }
@@ -60,26 +61,39 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
   if (now === undefined) return `pdd-kit can't read the project's files through git, so it can't tell that a proof ran on them as they are: proved needs the project in a git repository`;
   const runs = await Promise.all(backends.map(async backend => {
     const tool = proofToolOf(backend);
-    return { command: `pdd-kit tool ${backend} ${tool}`, receipt: await readReceipt(root, backend, tool) };
+    const recorded = (await readReceipt(root, backend, tool))?.runs ?? [];
+    const current = recorded.filter(run => currentProof(run.exitCode, run.worktree ?? "", now));
+    return { backend, command: `pdd-kit tool ${backend} ${tool}`, recorded, current };
   }));
-  // Every backend's passing runs on the files as they are now, each set of targets' last run, cover the plan's files together.
-  const passing = runs.flatMap(({ receipt }) => (receipt?.runs ?? []).flatMap(run => run.exitCode === 0 && run.worktree === now ? run.targets : []));
   const proved = await provedFiles(root, plan.slug, signal);
   // A run is shown current only on files the fingerprint reads: one git ignores, or a link, could change unseen.
   if ("files" in proved) {
     const unread = (await Promise.all(proved.files.map(async file => await inFingerprint(root, [file], signal) ? [] : [file]))).flat();
     if (unread.length > 0) return `${unread.join(", ")} ${unread.length === 1 ? "isn't" : "aren't"} among the files whose fingerprint shows a run current (git ignores ${unread.length === 1 ? "it, or it is a link" : "them, or they are links"}), so no run on ${unread.length === 1 ? "it" : "them"} can be shown to hold now: let git read ${unread.length === 1 ? "it" : "them"} as ${unread.length === 1 ? "a file" : "files"} of the project`;
   }
-  const uncovered = "files" in proved ? proved.files.filter(file => !passing.some(target => covers(target.path, target.folder, target.folder ? "" : stemOf(target.path), file))) : [];
-  for (const { command, receipt } of runs) {
-    // A backend shows a pass when any of its runs passed, on the files as they are when one of those did; else its latest run failed.
-    const recorded = receipt?.runs ?? [];
-    const passed = recorded.filter(run => run.exitCode === 0);
-    const problem = receiptProblem(recorded.length > 0, passed.length > 0 ? 0 : recorded[0]?.exitCode ?? 0, passed.some(run => run.worktree === now), "files" in proved && uncovered.length === 0);
+  const files = "files" in proved ? proved.files : [];
+  const checked: string[] = [];
+  const contributing: string[] = [];
+  for (const { backend, current } of runs) {
+    const targets = current.flatMap(run => run.targets);
+    const covered = files.filter(file => targets.some(target => covers(target.path, target.folder, target.folder ? "" : stemOf(target.path), file)));
+    if (covered.length > 0) contributing.push(backend);
+    checked.push(...covered);
+  }
+  const complete = allCovered(files, checked) && allCovered(backends, contributing);
+  for (const { command, recorded, current } of runs) {
+    const passed = recorded.some(run => run.exitCode === 0);
+    const problem = receiptProblem(recorded.length > 0, passed ? 0 : recorded[0]?.exitCode ?? 0, current.length > 0, complete);
     if (problem === "none") return `no run of ${command} is recorded for this project: run it, and record proved once it passes`;
     if (problem === "failed") return `the last run of ${command} failed (exit ${recorded[0]!.exitCode}): fix what it named and run it again`;
     if (problem === "stale") return `the project's files changed since ${command} last passed: run it again, and record proved once it passes`;
-    if (problem === "uncovered") return "refused" in proved ? proved.refused : `proved needs a passing run of ${runs.map(run => run.command).join(" or ")} covering: ${uncovered.join(", ")}`;
+    if (problem === "uncovered") {
+      if ("refused" in proved) return proved.refused;
+      const uncovered = files.filter(file => !checked.includes(file));
+      if (uncovered.length > 0) return `proved needs a passing run of ${runs.map(run => run.command).join(" or ")} covering: ${uncovered.join(", ")}`;
+      const missing = runs.filter(run => !contributing.includes(run.backend));
+      return `proved needs a current passing run covering a file of this plan from each of: ${missing.map(run => run.command).join(", ")}`;
+    }
   }
   return undefined;
 }

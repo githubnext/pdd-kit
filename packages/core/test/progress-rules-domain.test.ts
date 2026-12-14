@@ -167,6 +167,30 @@ test("a target covers a file the plan proves as the file itself, a folder holdin
   }
 });
 
+test("only the project's successful backend checks can trigger progress, with receipts for proof and setup", () => {
+  for (const [backend, tool, args, gate] of [
+    ["tla", "tlc", ["Safety.tla"], "trust"], ["tla", "trust", [], ""], ["verus", "tlc", [], ""],
+    ["lemmascript", "trust", ["src/a.ts"], "trust"], ["pulse-c", "ready", [], "ready"],
+    ["verus", "trust-gate", ["--check"], "trust-gate"], ["verus", "trust-gate", ["--check-only"], ""], ["verus", "report", [], ""],
+  ] as const) {
+    assert.equal(rules.backendGate(backend, tool, args, 0, true, true), gate);
+    assert.equal(rules.backendGate(backend, tool, args, 0, false, true), "");
+    assert.equal(rules.backendGate(backend, tool, args, 0, true, false), gate === "trust-gate" ? gate : "");
+    for (const failed of [-1, 1, 2, 125, 255]) assert.equal(rules.backendGate(backend, tool, args, failed, true, true), "");
+  }
+});
+
+test("a plan check matches the slug and a backend check matches its membership, even for colliding names", () => {
+  const names = ["verus", "tla"];
+  assert.equal(rules.planGate("plan check", "verus", "refunds", names), false);
+  assert.equal(rules.planGate("plan check", "refunds", "refunds", names), true);
+  for (const gate of ["trust", "trust-gate"]) {
+    assert.equal(rules.planGate(gate, "verus", "verus", ["tla"]), false);
+    assert.equal(rules.planGate(gate, "tla", "refunds", names), true);
+  }
+  assert.equal(rules.planGate("ready", "verus", "verus", names), false);
+});
+
 test("a gate's passing run records only its own step, from the steps before it in its stage, and never moves a plan back, for every step", () => {
   const gates = { "plan check": ["plan.intent", "plan.backend", "plan.spec"], trust: [...proveSteps], "trust-gate": ["ship.build", "ship.ci"] } as const;
   const stepOf = { "plan check": "plan.check", trust: "proved", "trust-gate": "ship.done" } as const;

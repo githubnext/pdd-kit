@@ -29,7 +29,7 @@ export const progressRecordHelp: ToolHelp = {
   details: [
     "The skills run it at each step; people read progress with pdd-kit tool progress show. It writes .pdd-kit/state/progress.json, which ignores itself in git, under a lock, and prints the new status line.",
     "A plan's steps: plan.intent, plan.backend, plan.spec, plan.check, plan.review, plan.write, plan.intent-review, plan.ready, approved, prove.implement, prove.attack, prove.repair, proved, blocked, failed, ship.build, ship.ci, ship.done. A backend's setup: setup.install, setup.connect, setup.ready. Inline work: quick.checking, quick.done.",
-    "pdd-kit's gates record the steps their own result shows when they pass: pdd-kit tool plan check records plan.check, BACKEND trust (tlc for tla) proved, BACKEND trust-gate --check ship.done, and BACKEND ready setup.ready, each only where the step follows the plan's or setup's and its evidence holds. Recording one again is harmless.",
+    "pdd-kit's gates record the steps their own result shows when they pass: pdd-kit tool plan check records plan.check, BACKEND trust (tlc for tla) proved, BACKEND trust-gate --check ship.done, and BACKEND ready setup.ready, each only where the step follows the plan's or setup's and its evidence holds. Repeating the gate does not record that step twice. Use progress show before recording a step yourself.",
     "Some steps need evidence. plan.ready: the plan passes pdd-kit tool plan check and decisions.md starts with Status: ready to prove. approved: the plan is at plan.ready. proved: each of the plan's backends passed pdd-kit tool BACKEND trust (tlc for tla) on the files as they are now. ship.done: each backend's trust gate is current. setup.ready: pdd-kit tool BACKEND ready passed.",
   ],
   arguments: [

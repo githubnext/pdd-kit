@@ -8,7 +8,7 @@ import { readIndexEntries } from "../readers/git-index.ts";
 import { readNulList } from "../readers/git-list.ts";
 import { keepsProgress, readProjectFile, stateFolder, writeState } from "./progress-record.ts";
 import { openBelow } from "./project-files.ts";
-import { recordedWorktree } from "./step-rules.ts";
+import { currentProof, recordedWorktree } from "./step-rules.ts";
 
 /**
  * What a gate tool's run was given to check: a file, or a folder and everything in it (`folder`), by its path from the
@@ -30,9 +30,6 @@ const targetsKey = (targets: readonly ReceiptTarget[]) => JSON.stringify([...new
 
 /** A target file's path without its last extension, as step-rules.ts's covers takes it: "" for a name with no extension. */
 export const stemOf = (path: string) => /^(.*\/)?([^/]+)\.[^./]+$/.exec(path)?.slice(1).join("") ?? "";
-
-/** The tool whose passing run shows a backend's proof holds: TLC for a TLA+ model, the trust account for the rest. */
-export const proofToolOf = (backend: string) => backend === "tla" ? "tlc" : "trust";
 
 /** The tools whose runs leave a receipt. */
 export const receiptTools: ReadonlySet<string> = new Set(["trust", "tlc", "ready"]);
@@ -170,19 +167,21 @@ export async function inFingerprint(root: string, paths: readonly string[], sign
 /**
  * Records that `backend`'s `tool` exited with `exitCode` on the project's files as they are now, given `targets` to
  * check, when the project keeps a progress record: the run replaces the last one given the same targets, and the runs
- * of other targets stay. Returns whether a receipt was written. Two runs of one backend's tool written at the same
- * moment may keep only one of them, which leaves the other's files unshown until it runs again.
+ * of other targets stay. For a proof, `before` is the fingerprint when the tool started ("" if unreadable). Only a
+ * stable run can show a current proof. Returns whether the receipt was written and, when given, the fingerprint held.
  */
-export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal): Promise<boolean> {
+export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal, before?: string): Promise<boolean> {
   // An exit status is a whole number, as the proved rules below read it: anything else is no run to record.
   if (!Number.isSafeInteger(exitCode) || !await keepsProgress(root)) return false;
   // Only a passing run records the files' fingerprint, so a failed run's receipt edited to read as a pass matches no files.
-  const worktree = recordedWorktree(exitCode, await worktreeState(root, signal) ?? "") || undefined;
+  const now = await worktreeState(root, signal) ?? "";
+  const stable = before === undefined || currentProof(exitCode, before, now);
+  const worktree = recordedWorktree(exitCode, stable ? now : "") || undefined;
   const run: ReceiptRun = { exitCode, worktree, targets: [...targets], at: new Date().toISOString() };
   const earlier = (await readReceipt(root, backend, tool))?.runs ?? [];
   const runs = [run, ...earlier.filter(other => targetsKey(other.targets) !== targetsKey(run.targets))].slice(0, keptRuns);
   const receipt: Receipt = { backend, tool, runs };
-  return await writeState(root, receiptName(backend, tool), `${JSON.stringify({ version: 2, ...receipt }, null, 2)}\n`);
+  return await writeState(root, receiptName(backend, tool), `${JSON.stringify({ version: 2, ...receipt }, null, 2)}\n`) && stable;
 }
 
 const isTarget = (value: unknown): value is ReceiptTarget =>

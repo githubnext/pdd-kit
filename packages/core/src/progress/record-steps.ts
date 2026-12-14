@@ -1,7 +1,9 @@
-import { evidenceRefusal } from "./evidence.ts";
-import { applyClaim, changeProgress, claimRefusal, keepsProgress, readProgress, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
+import { join } from "node:path";
+
+import { evidenceRefusal, planFolder } from "./evidence.ts";
+import { applyClaim, changeProgress, claimRefusal, keepsProgress, readProgress, readProjectFile, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { isStep } from "./progress-rules.ts";
-import { gateStep } from "./step-rules.ts";
+import { gateStep, planGate } from "./step-rules.ts";
 
 /**
  * `record` with `claim` applied at time `at`, or why it is refused: the claim's rules first, then its evidence in the
@@ -13,7 +15,7 @@ export async function withClaim(root: string, record: ProgressRecord, claim: Ste
 }
 
 /** A gate's passing run: a plan's check, or a backend's trust account (TLC for TLA+), trust gate check or ready check. */
-export type GateRun = { gate: "plan check"; slug: string } | { gate: "trust" | "trust-gate" | "ready"; backend: string };
+export type GateRun = { gate: "plan check"; slug: string; text: string } | { gate: "trust" | "trust-gate" | "ready"; backend: string };
 
 /** A claim that `target` reached `step`, when gateStep gave one: none for "". */
 const claimOf = (target: StepTarget, step: string): StepClaim[] => isStep(step) ? [{ target, step }] : [];
@@ -24,7 +26,8 @@ const claimOf = (target: StepTarget, step: string): StepClaim[] => isStep(step) 
  */
 function gateClaims(record: ProgressRecord, run: GateRun): StepClaim[] {
   if (run.gate === "ready") return claimOf({ kind: "setup", backend: run.backend }, gateStep(run.gate, record.setup.find(entry => entry.backend === run.backend)?.step ?? ""));
-  const plans = run.gate === "plan check" ? record.plans.filter(plan => plan.slug === run.slug) : record.plans.filter(plan => plan.backends.includes(run.backend));
+  const subject = run.gate === "plan check" ? run.slug : run.backend;
+  const plans = record.plans.filter(plan => planGate(run.gate, subject, plan.slug, plan.backends));
   return plans.flatMap(plan => claimOf({ kind: "plan", slug: plan.slug }, gateStep(run.gate, plan.step ?? "")));
 }
 
@@ -38,6 +41,10 @@ export async function recordGateSteps(root: string, run: GateRun, signal?: Abort
   if (!await keepsProgress(root) || gateClaims(await readProgress(root), run).length === 0) return;
   const at = new Date().toISOString();
   await changeProgress(root, async current => {
+    if (run.gate === "plan check") {
+      const text = await readProjectFile(root, join(planFolder(root, run.slug), "plan.md")).catch(() => undefined);
+      if (text !== run.text) return { refused: "the project's plan is not the plan that passed" };
+    }
     let record = current;
     for (const claim of gateClaims(current, run)) {
       const next = await withClaim(root, record, claim, at, signal);
