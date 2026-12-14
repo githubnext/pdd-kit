@@ -404,6 +404,7 @@ void Bound(MemberDeclarationSyntax pal, SemanticModel palModel, MemberDeclaratio
 {
     var palNodes = Nodes(pal);
     var builtNodes = Nodes(built);
+    var erasedArguments = new HashSet<SyntaxNode>();
     for (var index = 0; index < palNodes.Count && index < builtNodes.Count; index++)
     {
         var (p, b) = (palNodes[index], builtNodes[index]);
@@ -415,7 +416,7 @@ void Bound(MemberDeclarationSyntax pal, SemanticModel palModel, MemberDeclaratio
             var (pt, bt) = (palModel.GetTypeInfo(p), buildModel.GetTypeInfo(b));
             if (Id(pt.Type) != Id(bt.Type) || Id(pt.ConvertedType) != Id(bt.ConvertedType)) { Print("drift", p.GetLocation(), name, $"\`{p}\` is a {Shown(pt.ConvertedType)} in palcs's compilation and a {Shown(bt.ConvertedType)} in {buildName}"); return; }
         }
-        if (p is InvocationExpressionSyntax && ps is IMethodSymbol method)
+        if (b is InvocationExpressionSyntax call && ps is IMethodSymbol method && !call.Ancestors().Any(erasedArguments.Contains))
         {
             // A call is ghost in palcs's reading when its target is PalLang's, a [Spec], a [Lemma], or erased there by
             // [Conditional]; the Release build must erase it too, by [Conditional] on a symbol it leaves undefined (a
@@ -425,6 +426,7 @@ void Bound(MemberDeclarationSyntax pal, SemanticModel palModel, MemberDeclaratio
             var ghost = target.ContainingNamespace?.ToDisplayString() == "PalLang" || Ghost(target) || (conditions.Count > 0 && !conditions.Any(c => Defined(p.SyntaxTree, c)));
             var released = Conditions(bs);
             var erased = bs is null || (released.Count > 0 && !released.Any(c => Defined(b.SyntaxTree, c)));
+            if (erased) erasedArguments.Add(call.ArgumentList);
             var shown = target.ContainingNamespace?.ToDisplayString() == "PalLang" ? "PalLang's" : Why(target);
             if (ghost && !erased) Print("drift", p.GetLocation(), name, $"the call to {target.ToDisplayString()}, {shown}, runs in {buildName} and not in palcs's compilation");
             else if (!ghost && erased) Print("drift", p.GetLocation(), name, $"the call to {target.ToDisplayString()}, {shown}, runs in palcs's compilation and not in {buildName}");
@@ -791,7 +793,8 @@ export async function palcsTrust(options: PalcsTrustOptions): Promise<{ text: st
 /**
  * The C# files the project `csproj` compiles with PAL defined, as MSBuild itself evaluates its Compile items, when the
  * project references pal-csharp's annotations (a Reference, ProjectReference or PackageReference naming
- * Pal.Annotations); none when it doesn't. CI translates each such project's files with palcs, as one compilation.
+ * Pal.Annotations, or the FStarLang.PalCSharp.Annotations package); none when it doesn't. CI translates each such
+ * project's files with palcs, as one compilation.
  */
 export async function csharpProjectFiles(csproj: string, cwd: string): Promise<string[] | string> {
   let dotnet: string;
@@ -807,7 +810,8 @@ export async function csharpProjectFiles(csproj: string, cwd: string): Promise<s
   try {
     const items = (JSON.parse(evaluated.stdout) as { Items?: Record<string, { Identity?: string; FullPath?: string; HintPath?: string }[]> }).Items ?? {};
     const references = [...items.Reference ?? [], ...items.ProjectReference ?? [], ...items.PackageReference ?? []];
-    if (!references.some(item => /Pal\.Annotations/i.test(`${item.Identity ?? ""} ${item.HintPath ?? ""}`))) return [];
+    const upstream = items.PackageReference?.some(item => item.Identity?.toLowerCase() === "fstarlang.palcsharp.annotations");
+    if (!upstream && !references.some(item => /Pal\.Annotations/i.test(`${item.Identity ?? ""} ${item.HintPath ?? ""}`))) return [];
     const compiled = (items.Compile ?? []).map(item => item.FullPath ?? resolve(dirname(project), item.Identity ?? "")).filter(file => !file.split(sep).some(part => part === "obj" || part === "bin"));
     if (!compiled.length) return `dotnet msbuild evaluates ${csproj}, which references pal-csharp's annotations, with no Compile item outside obj and bin`;
     return compiled;
