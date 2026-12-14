@@ -1,8 +1,11 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { join } from "node:path";
+import { readdir } from "node:fs/promises";
+import { join, resolve } from "node:path";
 
-import { containedFolder, containedWrites } from "./contained-writes.ts";
+import { realPathAsStored, repositoryPath } from "../workflows/lib/repository-paths.ts";
+import { linkOnTheWay, repositoryTop } from "./contained.ts";
+import { containedFolder, containedWrites, NativeModuleMissing } from "./contained-writes.ts";
 import { platformOf, toolsHome, ToolInstallStop, type Artifact, type ArtifactTable, type PinnedTool, type Platform } from "./install.ts";
 import { UsageError } from "./tool-help.ts";
 import type { BackendTool, Command } from "./types.ts";
@@ -62,18 +65,26 @@ export async function verifierText(dir: string, name: string): Promise<string> {
   }
 }
 
-async function buildRecordNames(dir: string): Promise<Set<string> | undefined> {
+async function buildRecordNames(dir: string, legacyTool?: string): Promise<Set<string> | undefined> {
+  const records = (names: string[]) => new Set(names.filter(name => /^pdd-kit-build(?:\.part\d+)?\.json$/i.test(name)));
   try {
     const folder = await containedWrites(dir);
     try {
       const entries = await folder.list(dir);
-      if (!entries) return undefined;
-      return new Set(entries.map(entry => entry.name).filter(name => /^pdd-kit-build(?:\.part\d+)?\.json$/i.test(name)));
+      return entries && records(entries.map(entry => entry.name));
     } finally {
       folder.close();
     }
-  } catch {
-    return undefined;
+  } catch (error) {
+    if (legacyTool !== "lemmascript" || !(error instanceof NativeModuleMissing)) return undefined;
+    try {
+      const home = realPathAsStored(resolve(dir));
+      if (await repositoryTop(dir) || await repositoryTop(home) || await linkOnTheWay(toolsHome(), dir)
+        || repositoryPath(process.cwd(), home) !== undefined) return undefined;
+      return records(await readdir(home));
+    } catch {
+      return undefined;
+    }
   }
 }
 
@@ -108,7 +119,7 @@ export function verifierTool(tool: string, version: string, installed: PinnedToo
     install: () => [],
     async installed(dir, signal) {
       if (legacy && dir === join(toolsHome(), tool, version)) {
-        if ((await buildRecordNames(dir))?.size === 0) return legacy(dir, signal);
+        if ((await buildRecordNames(dir, tool))?.size === 0) return legacy(dir, signal);
       }
       return await verifierBuild(dir, tool, version) && installed(dir, signal);
     },

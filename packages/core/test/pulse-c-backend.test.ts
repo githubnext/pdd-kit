@@ -15,10 +15,13 @@ import { palSmoke, palTool, pulseC } from "../src/backends/pulse-c/index.ts";
 import { platformOf, ToolInstallStop } from "../src/backends/install.ts";
 import { releaseBin } from "../src/backends/pulse-c/archives.ts";
 import { includeFolders, palHome, palPaths, palPin, survey } from "../src/backends/pulse-c/pal.ts";
-import { fstarArchive, fstarBuilds, fstarInstallCommand, fstarPin, fstarChecksums, fstarWindows } from "../src/backends/pulse-c/toolchain.ts";
+import { fstarArchive, fstarBuilds, fstarInstallCommand, fstarPin, fstarChecksums, fstarReleases, fstarWindows } from "../src/backends/pulse-c/toolchain.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
 import { resolveBackend } from "../src/backends/resolve.ts";
+import { shProgram } from "../src/backends/sh.ts";
+import { execProgramSync, resolveProgram } from "../src/program-launch.ts";
+import { runProcess } from "../src/workflows/lib/processes.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import type { Command, ProofBackend, Unit } from "../src/backends/types.ts";
 import { createHash } from "node:crypto";
@@ -573,7 +576,7 @@ test("the C scan ends a line at \\r\\n and at a lone \\r as at \\n, as the trust
 });
 
 test("pdd-kit tool pulse-c survey, report and toolchain print what PAL and F* say, with the markers the catalogue names", { skip: skipOnWindows }, async t => {
-    const { project, root } = await fakes(t);
+    const { project } = await fakes(t);
     const clean = await cFile(project, "src/admit.c", "#include \"pal.h\"\nint32_t inc(int32_t x) _ensures(return == x + 7) { _ghost_stmt(admit()); return x + 1; }\n", { normal: { modules: [incModule("  admit ();\n  (var_x `Int32.add` 1l)")] } });
     const counter = await cFile(project, "src/counter.c", counterC, { normal: { modules: [], diagnostics: [[2, "block-scope static storage is not supported"]] } });
     const print = async (name: string, ...args: string[]) => {
@@ -595,11 +598,15 @@ test("pdd-kit tool pulse-c survey, report and toolchain print what PAL and F* sa
     assert.equal(await runTool("pulse-c", "report", [], { out: text => unnamed.push(text), err: text => unnamed.push(text) }, signal()), 2);
     assert.match(unnamed.join(""), /^Name the C files to check/);
     const toolchain = await print("toolchain");
+    const release = Object.entries(fstarReleases).find(([platform]) => platform === platformOf())?.[1];
+    if (!release) {
+        assert.equal(toolchain.trim(), `F* ${fstarPin.version} has no pinned release for this platform.`);
+        return;
+    }
     assert.match(toolchain, /fstar\.exe .*pdd-kit-pulse-c-.*fstar\/bin\/fstar\.exe/);
     assert.match(toolchain, new RegExp(`pinned: F\\* ${fstarPin.version} \\(commit=${fstarPin.commit}\\), Z3 ${fstarPin.z3}`));
-    assert.match(toolchain, /DIFFERENT bin\/fstar\.exe sha256 [0-9a-f]{64}, pinned 360741f6/, "a wrapper isn't the release's fstar.exe");
+    assert.match(toolchain, new RegExp(`DIFFERENT bin/fstar\\.exe sha256 [0-9a-f]{64}, pinned ${release.checksums["fstar.exe"]}`), "a wrapper isn't the release's fstar.exe");
     assert.match(toolchain, /MISSING +lib\/krml/);
-    void root;
 });
 
 test("on Windows, pdd-kit tool pulse-c toolchain compares the F* on PATH with the Windows release's pins, its Z3 by the name z3.exe", { skip: skipOnWindows }, async t => {
@@ -623,6 +630,16 @@ test("on Windows, pdd-kit tool pulse-c toolchain compares the F* on PATH with th
 const realPal = process.env.PDD_KIT_REAL_PAL === "1" ? false : "set PDD_KIT_REAL_PAL=1 with pinned PAL and F* installed to run real proof tests";
 if (realPal === false) process.env.PDD_KIT_TOOLS_HOME = personalHomes.tools;
 
+async function runPalScript(command: Command, cwd: string, env: NodeJS.ProcessEnv) {
+    const shell = shProgram(process.platform, env);
+    assert.ok(shell, "PAL's checks need sh");
+    assert.equal(command.argv[0], "sh");
+    const ran = await runProcess([shell, ...command.argv.slice(1)], { cwd, env, signal: AbortSignal.timeout(900_000), maxStderrChars: 1 << 26 });
+    assert.equal(ran.error, undefined);
+    assert.ok(!ran.stdout_truncated && !ran.stderr_truncated && !ran.stdout_open && !ran.stderr_open, "the proof command must return all its output");
+    return { code: ran.exit_code, out: `${ran.stdout}${ran.stderr}` };
+}
+
 test("real PAL and F*: setup's readiness check passes, the check command verifies C and fails a wrong contract, and the tools print what a cheat leaves", { skip: realPal, timeout: 1_800_000 }, async t => {
     const project = temporary("pdd-kit-real-pal-");
     t.after(() => rm(project, { recursive: true, force: true }));
@@ -632,12 +649,10 @@ test("real PAL and F*: setup's readiness check passes, the check command verifie
     const wrong = await write("wrong.c", incC.replace("x + 1) {", "x + 2) {"));
     const cheat = await write("cheat.c", "#include \"pal.h\"\n#include <stdint.h>\n\nint32_t inc(int32_t x) _requires(x < 100) _ensures(return == x + 7) { _ghost_stmt(admit()); return x + 1; }\n");
     const staticLocal = await write("counter.c", "#include \"pal.h\"\n#include <stdint.h>\n\nint32_t counter(void) { static int32_t n = 0; n = n + 1; return n; }\n");
-    const ready = await execFileAsync(pulse.setup.ready.argv[0]!, pulse.setup.ready.argv.slice(1), { cwd: project, env });
-    assert.match(`${ready.stdout}${ready.stderr}`, /Verified module: Func_inc/, "the pinned PAL translates the smoke file and the pinned F* verifies every module it wrote");
-    const check = async (file: string) => {
-        const command = pulse.commands.check(unit("Inc", file));
-        return execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: project, env }).then(result => ({ code: 0, out: `${result.stdout}${result.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
-    };
+    const ready = await runPalScript(pulse.setup.ready, project, env);
+    assert.equal(ready.code, 0, ready.out);
+    assert.match(ready.out, /Verified module: Func_inc/, "the pinned PAL translates the smoke file and the pinned F* verifies every module it wrote");
+    const check = (file: string) => runPalScript(pulse.commands.check(unit("Inc", file)), project, env);
     const passed = await check(good);
     assert.equal(passed.code, 0, passed.out);
     assert.match(passed.out, /Verified module: Func_inc/);
@@ -666,13 +681,18 @@ test("real PAL and F*: setup's readiness check passes, the check command verifie
     // The extraction path, with the pinned F* release's Custard and its bundled KaRaMeL: a Pulse rewrite in KaRaMeL's subset becomes C that compiles.
     const counterUnit: Unit = { name: "Counter", language: "c", source: "src/counter.c", files: ["src/counter.c"] };
     const counterRewrite = "module Counter\n#lang-pulse\nopen Pulse\nmodule U32 = FStar.UInt32\n\nfn counter (x: U32.t)\n  requires pure (U32.v x < 100)\n  returns r: U32.t\n  ensures pure (U32.v r == U32.v x + 1)\n{\n  U32.add x 1ul\n}\n";
-    const extracted = () => extractRewrite(project, counterUnit, counterRewrite, (command, cwd) => execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd, env, timeout: 900_000 }));
+    const extracted = () => extractRewrite(project, counterUnit, counterRewrite, async (command, cwd) => {
+        const result = await runPalScript(command, cwd, env);
+        assert.equal(result.code, 0, result.out);
+    });
     const first = await extracted();
     assert.match(first.text, /counter/, "KaRaMeL wrote C for the rewrite");
     assert.equal((await extracted()).text, first.text, "extracting the same rewrite again writes the same bytes");
-    const fstarBin = releaseBin() ?? dirname(await realpath(execFileSync("sh", ["-c", "command -v fstar.exe"], { env, encoding: "utf8" }).trim()));
+    const fstarBin = releaseBin() ?? dirname(await realpath(resolveProgram("fstar.exe", env)!));
     const fstarHome = dirname(fstarBin);
-    execFileSync(process.env.CC || "cc", ["-c", "-o", join(project, "counter.o"), "-I", join(fstarHome, "include", "krml"), "-I", join(fstarHome, "lib", "krml", "dist", "minimal"), first.c], { stdio: "pipe" });
+    const cc = resolveProgram(env.CC || "cc", env);
+    assert.ok(cc, "set CC or put cc on PATH to compile the extracted C");
+    execProgramSync(cc, ["-c", "-o", join(project, "counter.o"), "-I", join(fstarHome, "include", "krml"), "-I", join(fstarHome, "lib", "krml", "dist", "minimal"), first.c], { stdio: "pipe" });
 });
 
 /** The probes of both reviews of the pulse-c trust gate, each a library and what the gate must say of it: prove on `unit`'s files, or with `ci`, the CI step over every file. */
@@ -910,7 +930,7 @@ test("real PAL and F*: prove and the CI step end with the trust gate, which fail
         const files = typeof probe.unit === "object" ? probe.unit : [probe.unit ?? "a.c"];
         const command = probe.ci ? pulse.ci.steps[0]!.run : pulse.commands.prove({ ...unit("Unit", files[0]!), files });
         // PAL's clang reads C17; a build that reads C23 by default is pinned to it, as a project would.
-        const result = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: project, env: { ...env, CFLAGS: "-std=gnu17", ...probe.env }, maxBuffer: 1 << 26 }).then(ran => ({ code: 0, out: `${ran.stdout}${ran.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        const result = await runPalScript(command, project, { ...env, CFLAGS: "-std=gnu17", ...probe.env });
         const account = result.out.split("\n").filter(line => !line.startsWith("{")).join("\n");
         assert.equal(result.code, probe.passes ? 0 : 1, `${probe.name}:\n${account}`);
         for (const expected of probe.expect) assert.match(account, expected, probe.name);
@@ -948,7 +968,7 @@ test("real PAL and F*: a compilation database whose command names a C file relat
         execFileSync("git", ["init", "-q", project]);
         execFileSync("git", ["add", "-A"], { cwd: project });
         const command = ci ? pulse.ci.steps[0]!.run : pulse.commands.prove(unit("Ring", "src/ring.c"));
-        const result = await execFileAsync(command.argv[0]!, command.argv.slice(1), { cwd: project, env, maxBuffer: 1 << 26 }).then(ran => ({ code: 0, out: `${ran.stdout}${ran.stderr}` }), (error: { code: number; stdout: string; stderr: string }) => ({ code: error.code, out: `${error.stdout}${error.stderr}` }));
+        const result = await runPalScript(command, project, env);
         return { code: result.code, out: result.out.split("\n").filter(line => !line.startsWith("{")).join("\n") };
     };
     // The CI step's trust gate refuses such a database; prove stops at it before PAL runs, as check does.

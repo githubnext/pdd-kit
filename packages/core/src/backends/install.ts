@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, statSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, statSync } from "node:fs";
 import { lstat, mkdir, open as openFile, readFile, rename, rm, rmdir, stat, writeFile, type FileHandle } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -445,13 +445,13 @@ async function writeInstallRecord(tool: PinnedTool, owned: boolean, finished: bo
  * replace a file while another process has it open, as an install waiting for the lock does when it reads a record, so
  * on Windows a refusal is tried again for a while.
  */
-async function replaceFile(from: string, to: string): Promise<void> {
+async function replaceFile(from: string, to: string, signal?: AbortSignal): Promise<void> {
   const again = process.platform === "win32" ? ["EPERM", "EACCES", "EBUSY"] : [];
   for (const wait of [...emptyFolderWaitsMs, undefined]) {
     const error = await rename(from, to).then(() => undefined, (failure: NodeJS.ErrnoException) => failure);
     if (error === undefined) return;
     if (wait === undefined || !again.includes(error.code ?? "")) throw error;
-    await sleep(wait);
+    await sleep(wait, undefined, { signal });
   }
 }
 
@@ -863,7 +863,8 @@ async function moveInto(tool: PinnedTool, target: string, dir: string, signal: A
   const stale = `${dir}.stale-${randomBytes(6).toString("hex")}`;
   await rename(dir, stale).catch(() => undefined);
   try {
-    await rename(target, dir).catch(async (error: unknown) => {
+    await replaceFile(target, dir, signal).catch(async (error: unknown) => {
+      signal.throwIfAborted();
       if (!await tool.installed(dir, signal)) throw error;
     });
   } finally {
@@ -889,10 +890,21 @@ async function sameFolder(a: string, b: string): Promise<boolean> {
  */
 export function isBuiltCheckout(home: string, commit: string, binary: string, executable = true): boolean {
   try {
-    const head = join(home, ".git", "HEAD");
-    if (!lstatSync(join(home, ".git")).isDirectory() || !lstatSync(head).isFile() || !statSync(binary).isFile()) return false;
+    if (!lstatSync(join(home, ".git")).isDirectory() || !statSync(binary).isFile()) return false;
     if (executable) accessSync(binary, constants.X_OK);
-    return readFileSync(head, "utf8").trim() === commit;
+    const head = join(home, ".git", "HEAD");
+    const fd = openSync(head, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    try {
+      const opened = fstatSync(fd, { bigint: true });
+      const named = lstatSync(head, { bigint: true });
+      if (!opened.isFile() || !named.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) return false;
+      const bytes = Buffer.alloc(commit.length + 2);
+      if (opened.size > bytes.length) return false;
+      const length = readSync(fd, bytes);
+      return BigInt(length) === opened.size && bytes.toString("utf8", 0, length).trimEnd() === commit;
+    } finally {
+      closeSync(fd);
+    }
   } catch {
     return false;
   }

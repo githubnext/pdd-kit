@@ -345,6 +345,13 @@ jobs:
           call scripts\install.cmd -Minimal || exit /b 1
           if exist packages\natives\target rmdir /s /q packages\natives\target
 
+      - name: Prepare the Windows C headers and compiler for PAL
+        if: matrix.backend == 'pulse-c' && matrix.leg.platform == 'win32-x64'
+        run: |
+          MSYSTEM=UCRT64 CHERE_INVOKING=1 /c/msys64/usr/bin/bash -lc 'pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-headers mingw-w64-ucrt-x86_64-gcc'
+          echo 'PAL_SYSROOT=C:/msys64/ucrt64' >> "$GITHUB_ENV"
+          echo 'CC=C:/msys64/ucrt64/bin/gcc.exe' >> "$GITHUB_ENV"
+
       - name: install (${{ matrix.backend }})
         env:
           GH_TOKEN: ${{ github.token }}
@@ -355,6 +362,12 @@ jobs:
 
       - name: refute (${{ matrix.backend }})
         run: in-leg node scripts/install-matrix.ts refute "$BACKEND" --project "$PROJECT"
+
+      - name: Install Clang for the Linux PAL trust tests
+        if: matrix.backend == 'pulse-c' && runner.os == 'Linux' && !matrix.leg.image
+        run: |
+          install="$(node --input-type=module -e 'import { llvmInstall } from "./packages/core/src/backends/pulse-c/llvm-install.ts"; console.log(llvmInstall.argv.at(-1))')"
+          sh -c "$install"
 
       - name: real-tool tests (${{ matrix.backend }})
         run: in-leg node scripts/install-matrix.ts real-tests "$BACKEND" --project "$PROJECT"

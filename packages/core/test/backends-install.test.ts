@@ -2,7 +2,8 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFile, spawn, spawnSync } from "node:child_process";
-import { closeSync, openSync } from "node:fs";
+import { closeSync, openSync, promises } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { access, chmod, copyFile, lstat, mkdir, readdir, readFile, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { delimiter, dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -46,6 +47,34 @@ const tool = (counter: string, options: { relocatable?: boolean; fail?: boolean 
     install: () => [{ argv: ["sh", "-c", options.fail ? `echo x >> "$1"; echo 'no route to host' >&2; exit 3` : 'echo x >> "$1"; echo 1.2.3 > tool', "sh", counter] }],
     hosts: ["widgets.example.org"],
     relocatable: options.relocatable ?? true,
+});
+
+test("a Windows sharing delay during publication retries the rename without reinstalling", async t => {
+    const tools = await online(t);
+    const counter = join(tools, "installs");
+    const pin = tool(counter);
+    const destination = join(toolsHome(), pin.tool, pin.version);
+    const rename = promises.rename;
+    let attempts = 0;
+    promises.rename = async (from, to) => {
+        if (to === destination && String(from).startsWith(destination + ".installing-")) {
+            if (++attempts === 1) t.mock.property(process, "platform", "win32");
+            if (attempts <= 2) throw Object.assign(new Error("sharing delay"), { code: "EPERM" });
+            t.mock.restoreAll();
+        }
+        return rename(from, to);
+    };
+    syncBuiltinESMExports();
+    try {
+        assert.equal(await pinnedToolHome(pin, signal()), destination);
+        assert.equal(attempts, 3);
+        assert.equal((await readFile(counter, "utf8")).trim(), "x");
+        assert.ok(await pin.installed(destination, signal()));
+    } finally {
+        t.mock.restoreAll();
+        promises.rename = rename;
+        syncBuiltinESMExports();
+    }
 });
 
 test("a tool that isn't in pdd-kit's tools folder is installed into <tools>/<tool>/<version> with a mark naming it, and a later run reuses that copy without installing again", async t => {

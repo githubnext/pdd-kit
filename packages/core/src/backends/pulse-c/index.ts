@@ -391,8 +391,13 @@ const namedAsGiven = [
     'cc=""',
     "pal_clang() {",
     '    [ -z "$cc" ] || return 0',
-    '    cc="$d/target/llvm-23-bin/clang"; [ -x "$cc" ] || cc=clang-23',
-    `    case "$cc" in (/*) ;; (*/*) cc="$(cd -P -- "\${cc%/*}" && pwd -P)/\${cc##*/}";; (*) cc="$(on_path "$cc")" || fail "no folder PATH names by its absolute path holds $cc, the clang PAL is built with, so pulse-c's check can't run PAL's preprocessor or driver";; esac`,
+    '    cc="$d/target/llvm-23-bin/clang"',
+    '    if [ -x "$cc" ]; then',
+    '        case "$cc" in (/*) ;; (*) cc="$(cd -P -- "${cc%/*}" && pwd -P)/${cc##*/}";; esac',
+    '    else',
+    sh`        compiler=${`clang-${palLlvmMajor}`}`.text,
+    `        cc="$(on_path "$compiler")" || fail "no folder PATH names by its absolute path holds $compiler, the clang PAL is built with, so pulse-c's check can't run PAL's preprocessor or driver"`,
+    '    fi',
     "}",
     // Node.js, in $nodejs, from PATH's absolute folders only, never a node a relative PATH entry finds in the project;
     // found once, when the check first reads a database. $1 says why the check needs it.
