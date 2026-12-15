@@ -803,7 +803,8 @@ test("a confirmed draft with local links can return to writing without skipping 
   const plan = await planPassing(root, "shopping");
   const pinned = await readFile(plan, "utf8");
   const decisions = join(dirname(plan), "decisions.md");
-  await writeFile(plan, pinned.replaceAll(/https:\/\/github\.com\/example\/loans\/blob\/[a-f0-9]{40}\//g, "../../../"));
+  const fixtureRoot = "https://github.com/example/loans/blob/4b1d2c3e5f60718293a4b5c6d7e8f9012a3b4c5d/";
+  await writeFile(plan, pinned.replaceAll(fixtureRoot, "../../../"));
   await writeFile(decisions, "Status: draft\n\nMatches my intent.\n");
   assert.equal((await progress(root, "record", "shopping", "plan.intent-review")).code, 0);
   const checked = await tool(root, registry, "plan", "check", plan);
