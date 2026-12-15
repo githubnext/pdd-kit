@@ -21,10 +21,10 @@ method spotFailed  returns (res : Int)
   do
     return Pure.spotFailed
 
-method spotStale  returns (res : Int)
+method spotStaleCompletion  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)
   do
-    return Pure.spotStale
+    return Pure.spotStaleCompletion
 
 method spotMissing  returns (res : Int)
   ensures ensures_1: (res = -1 : Prop)

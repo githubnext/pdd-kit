@@ -26,10 +26,10 @@ test("spotFailed", () => assert.equal(spotFailed(), -1));
 
 // pdd_spot: An old completion doesn't hide new work.
 //@ ensures \result === -1
-export function spotStale(): number {
+export function spotStaleCompletion(): number {
   return completionDelay("plan.spec", "ship.done", 1200, 7000);
 }
-test("spotStale", () => assert.equal(spotStale(), -1));
+test("spotStaleCompletion", () => assert.equal(spotStaleCompletion(), -1));
 
 // pdd_spot: An unconfirmed completion isn't enough.
 //@ ensures \result === -1

@@ -17,7 +17,7 @@ def spotWaiting  : Int :=
 def spotFailed  : Int :=
   completionDelay "failed" "failed" 1200 1200
 
-def spotStale  : Int :=
+def spotStaleCompletion  : Int :=
   completionDelay "plan.spec" "ship.done" 1200 7000
 
 def spotMissing  : Int :=

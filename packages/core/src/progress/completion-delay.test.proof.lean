@@ -11,8 +11,8 @@ prove_correct spotWaiting by
 prove_correct spotFailed by
   velvet_vcgen [spotFailed] with finish [Pure.spotFailed]
 
-prove_correct spotStale by
-  velvet_vcgen [spotStale] with finish [Pure.spotStale]
+prove_correct spotStaleCompletion by
+  velvet_vcgen [spotStaleCompletion] with finish [Pure.spotStaleCompletion]
 
 prove_correct spotMissing by
   velvet_vcgen [spotMissing] with finish [Pure.spotMissing]
