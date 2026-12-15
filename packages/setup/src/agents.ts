@@ -30,6 +30,7 @@ export interface Agent {
   readonly check: string;
   /** What the person still does after setup, if anything. */
   readonly afterwards?: string;
+  readonly installerAction?: string;
   /** For an agent that installs PDD Kit's plugin from a marketplace: how setup reads, adds and refreshes it. */
   readonly marketplace?: Marketplace;
   /** For an agent whose own settings take a status line command: how setup adds PDD Kit's, after a yes. */
@@ -631,6 +632,7 @@ export const agents: readonly Agent[] = [
     program: "amp",
     check: "amp plugins list",
     afterwards: "In Amp, run thread: reload configuration, or restart Amp.",
+    installerAction: "restart Amp",
     install(program, machine, state) {
       const link = ampLink(machine);
       const target = pluginRoot(machine, "amp-plugin");

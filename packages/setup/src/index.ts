@@ -102,12 +102,13 @@ async function withStatusLine(installed: string, ...offer: Parameters<typeof off
   }
   if (!offered.ok) return { outcome: { ok: false, why: `${installed}, but the status line wasn't added: ${offered.why}` } };
   if (offered.done === undefined) return { outcome: { ok: true, done: installed }, unasked: true };
-  return { outcome: { ok: true, done: `${installed}; ${offered.done}` }, ...offered.notice && { notice: offered.done } };
+  return { outcome: { ok: true, done: `${installed}; ${offered.done}` }, ...(offered.notice && { notice: offered.done }) };
 }
 
 function nextSteps(configured: Agent[]): string {
   const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
   const actions = configured.map(agent => {
+    if (agent.installerAction) return agent.installerAction;
     const instruction = agent.afterwards ?? `Restart ${agent.label}.`;
     return instruction.charAt(0).toLowerCase() + instruction.slice(1).replace(/\.$/, "");
   });
@@ -129,7 +130,8 @@ export async function runSetup(args: readonly string[], io: SetupIo, env: NodeJS
   const machine = machineFor({
     env, platform, dryRun: request.dryRun,
     say(line, kind) {
-      if (!compact || kind === "notice") io.out(`${line}\n`);
+      if (!compact) io.out(`${line}\n`);
+      else if (kind === "notice") io.err(`${line.trimStart()}\n`);
     },
   });
   const state = readState(machine);
@@ -185,10 +187,11 @@ export async function runSetup(args: readonly string[], io: SetupIo, env: NodeJS
     if (unasked.length) io.out(`\nTo show verification progress in the status line of ${listed(unasked)}, run pdd-kit setup in a terminal, or pdd-kit setup --status-line yes.\n`);
   }
   const native = await astGrepLine(machine.app, compact);
-  if (native) io.out(`\n${native}\n`);
+  if (compact && native) io.err(`${native}\n`);
+  else if (native) io.out(`\n${native}\n`);
   if (installer) {
     if (failures && !configured.length) io.err("Fix the errors above, then run pdd-kit setup.\n");
-    else io.out(nextSteps(configured));
+    else io.out((compact ? "" : "\n") + nextSteps(configured));
   }
   return failures ? 1 : 0;
 }

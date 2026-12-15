@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 
 import { addMarketplace, agents, type MarketplaceAgent, removeMarketplace } from "../src/agents.ts";
+import { runSetup } from "../src/index.ts";
 import { AgentProgram, machineFor, type SetupState } from "../src/machine.ts";
 import { trustedEnv } from "../src/programs.ts";
 import { listedStatusLine, offerStatusLine, restoreStatusLine, type StatusLineAgent } from "../src/status-line.ts";
@@ -129,6 +130,19 @@ test("a failed agent keeps its diagnostics and stays out of the installer succes
   assert.equal(failed.status, 1);
   assert.match(failed.out, /Fix the errors above, then run pdd-kit setup/);
   assert.doesNotMatch(failed.out, /installed for|Verify my codebase/);
+});
+
+test("installer diagnostics stay on stderr and Amp has one short start instruction", { skip }, async () => {
+  const w = world(["atomic", "amp", "pi"]);
+  w.env.PDD_KIT_INSTALL = "1";
+  writeFileSync(join(w.bin, "pi"), "#!/bin/sh\necho 'extension refused' >&2\nexit 1\n");
+  let out = "";
+  let err = "";
+  const status = await runSetup([], { out: text => (out += text), err: text => (err += text) }, w.env, "linux");
+  assert.equal(status, 1);
+  assert.match(err, /^extension refused\nPi setup failed: pi install failed\n/);
+  assert.doesNotMatch(out, /refused|failed|Pi|ast_grep|reload configuration/);
+  assert.match(out, /In your project folder, start a new Atomic session or restart Amp\.\n/);
 });
 
 test("installer previews remain previews and verbose diagnostics precede the final prompt", { skip }, async () => {

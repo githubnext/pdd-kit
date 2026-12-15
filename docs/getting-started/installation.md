@@ -44,7 +44,7 @@ By default, setup adds PDD Kit to each supported agent that it finds. To choose 
 The installer names the agents it set up and tells you how to start. For example, if you use Atomic and Claude Code, the output ends like this:
 
 ```text
-PDD Kit 0.0.4 installed for Atomic and Claude Code.
+PDD Kit 0.0.5 installed for Atomic and Claude Code.
 
 In your project folder, start a new Atomic session or restart Claude Code.
 Then ask your agent: “Verify my codebase.”
