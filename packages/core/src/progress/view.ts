@@ -71,7 +71,8 @@ function redrawDelay(plan: PlanProgress | undefined): number {
   if (last === undefined || plan?.step === undefined) return -1;
   const completedAt = Date.parse(last.at);
   const now = Date.now();
-  return Number.isSafeInteger(now - completedAt) ? completionDelay(plan.step, last.step, completedAt, now) : -1;
+  if (!Number.isSafeInteger(completedAt) || !Number.isSafeInteger(now)) return -1;
+  return completionDelay(plan.step, last.step, completedAt, now);
 }
 
 async function passiveSnapshot(root: string) {
