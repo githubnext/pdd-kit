@@ -612,7 +612,7 @@ export const agents: readonly Agent[] = [
       const problem = files.find(file => "ok" in file);
       if (problem) return problem as Failure;
       for (const file of files) {
-        if ("jsonc" in file) machine.say(`  OpenCode's terminal settings are in ${printedPath(file.jsonc)}, which setup doesn't edit; add ${openCodeEntry(machine)} to its plugin list to see verification progress there`);
+        if ("jsonc" in file) machine.say(`  OpenCode's terminal settings are in ${printedPath(file.jsonc)}, which setup doesn't edit; add ${openCodeEntry(machine)} to its plugin list to see verification progress there`, "notice");
       }
       const added = files.map(file => "path" in file && addOpenCodePlugin(machine, file));
       return done(added.includes(true) ? "installed" : "already in the plugin list");
