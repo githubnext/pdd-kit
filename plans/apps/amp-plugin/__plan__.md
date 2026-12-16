@@ -8,3 +8,4 @@ The Amp integration exposes PDD Kit tools and skills to Amp sessions.
 
 - [`bundledSkills`](bundled-skills.md)
 - [`Amp plugin`](pdd-kit.md)
+- [`Amp pdd-status`](pdd-status.md)

@@ -10,7 +10,7 @@ Status: draft
 
 - **What it does:** Lists a backend's pinned sources or checks out one and points to its tests and refusal messages.
 - **Entrypoints:**
-  - `pdd-kit tool <backend> source` → `sourceTool`, `isFolderName`, `isPinnedCheckout`: Lists a backend's pinned sources or checks out one and points to its tests and refusal messages.
+  - `pdd-kit tool <backend> source` → `sourceTool`, `isFolderName`, `isPinnedCheckout`, `toolchainParts`, `toolchainTag`, `releaseNumberOf`, `isReleaseNumber`, `major`, `minor`, `patch`: Lists a backend's pinned sources or checks out one and points to its tests and refusal messages.
 
 [Module](__plan__.md) · [Research](../../../../../research/packages/core/backends/source/source.md) · [Proof strategy](../../../../../research/packages/core/backends/source/source.md#proof-strategy) · [Source](../../../../../packages/core/src/backends/source.ts)
 
@@ -30,7 +30,7 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 
 # Entrypoints
 
-## 1. `pdd-kit tool <backend> source` → [`sourceTool`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/core/src/backends/source.ts#L156), [`isFolderName`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/source-rules.ts#L41-L43), `isPinnedCheckout`
+## 1. `pdd-kit tool <backend> source` → [`sourceTool`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/core/src/backends/source.ts#L156), [`isFolderName`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/source-rules.ts#L41-L43), `isPinnedCheckout`, `toolchainParts`, `toolchainTag`, `releaseNumberOf`, `isReleaseNumber`, `major`, `minor`, `patch`
 
 - **Description:** Lists a backend's pinned sources or checks out one and points to its tests and refusal messages.
 
@@ -53,6 +53,54 @@ export function isFolderName(text: string): boolean {
 export function isPinnedCheckout(head: string, pinned: boolean, commit: string, origin: string, repository: string): boolean {
   // The source rule takes a checkout as a tool's pinned source exactly when its HEAD is detached at a full commit, that commit is the pinned one when one is pinned, and its origin is the pinned repository
   //@ ensures \result <==> (head.length === 40 && forall(k: nat, k < head.length ==> isLowerHexDigit(head.slice(k, k + 1))) && (!pinned || head === commit) && origin !== "" && origin === repository)
+```
+
+[`toolchain-rules.ts:112-118`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/lean-kit/toolchain-rules.ts#L112-L118)
+
+```typescript
+export function toolchainParts(text: string): ToolchainParts {
+  // The parts rule splits a toolchain name at its first colon, or reads Lean's own repository when it has none, and takes the repository as an owner and a name only around exactly one slash
+  //@ ensures text.indexOf(":") < 0 ==> \result.ok && \result.owner === "leanprover" && \result.name === "lean4" && \result.version === text
+  //@ ensures text.indexOf(":") >= 0 ==> \result.version === text.slice(text.indexOf(":") + 1, text.length)
+  //@ ensures text.indexOf(":") >= 0 ==> (\result.ok <==> exists(o: string, exists(n: string, o.indexOf("/") < 0 && n.indexOf("/") < 0 && o + "/" + n === text.slice(0, text.indexOf(":")))))
+  //@ ensures text.indexOf(":") >= 0 && \result.ok ==> \result.owner + "/" + \result.name === text.slice(0, text.indexOf(":")) && \result.owner.indexOf("/") < 0 && \result.name.indexOf("/") < 0
+  //@ ensures !\result.ok ==> \result.owner === "" && \result.name === ""
+```
+
+[`toolchain-rules.ts:217-221`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/lean-kit/toolchain-rules.ts#L217-L221)
+
+```typescript
+export function toolchainTag(version: string): ToolchainTag {
+  // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+  //@ ensures isReleaseNumber(version) ==> \result.tag === "v" + version
+  //@ ensures !isReleaseNumber(version) ==> \result.tag === version
+  //@ ensures \result.ok <==> (\result.tag !== "stable" && \result.tag !== "nightly" && \result.tag !== "beta")
+```
+
+[`toolchain-rules.ts:195-197`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/lean-kit/toolchain-rules.ts#L195-L197)
+
+```typescript
+export function releaseNumberOf(t: string): boolean {
+  // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+  //@ ensures \result === isReleaseNumber(t)
+```
+
+[`toolchain-rules.ts:161-173`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/lean-kit/toolchain-rules.ts#L161-L173)
+
+```typescript
+//@ pure
+export function isReleaseNumber(t: string): boolean {
+  // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+  //@ ensures \result <==> exists(p: nat, exists(q: nat, exists(r: nat, 0 < p && p + 1 < q && q + 1 < r && r <= t.length && forall(k: nat, k < p ==> isDigit(t.slice(k, k + 1))) && t.slice(p, p + 1) === "." && forall(k: nat, p < k && k < q ==> isDigit(t.slice(k, k + 1))) && t.slice(q, q + 1) === "." && forall(k: nat, q < k && k < r ==> isDigit(t.slice(k, k + 1))) && (r === t.length || (t.slice(r, r + 3) === "-rc" && r + 3 < t.length && forall(k: nat, r + 3 <= k && k < t.length ==> isDigit(t.slice(k, k + 1))))))))
+  const major = digitsEnd(t, 0);
+  if (major === 0 || t.slice(major, major + 1) !== ".") return false;
+  const minor = digitsEnd(t, major + 1);
+  if (minor === major + 1 || t.slice(minor, minor + 1) !== ".") return false;
+  const patch = digitsEnd(t, minor + 1);
+  if (patch === minor + 1) return false;
+  if (patch === t.length) return true;
+  return t.slice(patch, patch + 3) === "-rc" && patch + 3 < t.length && digitsEnd(t, patch + 3) === t.length;
+}
 ```
 
 </details>
@@ -1039,6 +1087,546 @@ Scenario: the link entry rule keeps its contract on entries starting with astral
   Given tree entries starting with astral characters or lone surrogates
   When  isLinkEntry and its contract read as JavaScript judge them
   Then  both answer the same
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>The parts rule splits a toolchain name at its first colon, or reads Lean's own repository when it has none, and takes the repository as an owner and a name only around exactly one slash</summary>
+
+```mermaid
+flowchart LR
+  A["leanprover/lean4:v4.34.0:x"] --> R["parts rule"] --> B["leanprover, lean4, v4.34.0:x"]
+  C["v4.34.0"] --> R2["parts rule"] --> D["leanprover, lean4, v4.34.0"]
+  E["a/b/c:v4.34.0"] --> R3["parts rule"] --> F["not ok"]
+```
+
+**Caption:** The parts rule splits at the first colon and around exactly one slash; the caller then checks the owner, the name and the tag are folder names.
+
+**Formal spec**
+
+[`toolchain-rules.ts:112-118`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/lean-kit/toolchain-rules.ts#L112-L118)
+
+```typescript
+export function toolchainParts(text: string): ToolchainParts {
+  // The parts rule splits a toolchain name at its first colon, or reads Lean's own repository when it has none, and takes the repository as an owner and a name only around exactly one slash
+  //@ ensures text.indexOf(":") < 0 ==> \result.ok && \result.owner === "leanprover" && \result.name === "lean4" && \result.version === text
+  //@ ensures text.indexOf(":") >= 0 ==> \result.version === text.slice(text.indexOf(":") + 1, text.length)
+  //@ ensures text.indexOf(":") >= 0 ==> (\result.ok <==> exists(o: string, exists(n: string, o.indexOf("/") < 0 && n.indexOf("/") < 0 && o + "/" + n === text.slice(0, text.indexOf(":")))))
+  //@ ensures text.indexOf(":") >= 0 && \result.ok ==> \result.owner + "/" + \result.name === text.slice(0, text.indexOf(":")) && \result.owner.indexOf("/") < 0 && \result.name.indexOf("/") < 0
+  //@ ensures !\result.ok ==> \result.owner === "" && \result.name === ""
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: the first of two colons</summary>
+
+```gherkin
+@test @proved @spotSplitsAtFirstColon
+Scenario: the first of two colons
+  Given the name "leanprover/lean4:v4.34.0:x"
+  When  the parts rule splits the name
+  Then  the version is "v4.34.0:x"
+```
+
+</details>
+
+<details>
+<summary>Scenario: no colon</summary>
+
+```gherkin
+@test @proved @spotNoColonIsLean
+Scenario: no colon
+  Given the name "v4.34.0"
+  When  the parts rule splits the name
+  Then  the owner is "leanprover"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a fork</summary>
+
+```gherkin
+@test @proved @spotForkOwner
+Scenario: a fork
+  Given the name "myfork/lean4:v4.34.0"
+  When  the parts rule splits the name
+  Then  the owner is "myfork"
+```
+
+</details>
+
+<details>
+<summary>Scenario: two slashes</summary>
+
+```gherkin
+@test @proved @spotTwoSlashes
+Scenario: two slashes
+  Given the name "a/b/c:v4.34.0"
+  When  the parts rule splits the name
+  Then  the parts aren't ok
+```
+
+</details>
+
+<details>
+<summary>Scenario: no slash</summary>
+
+```gherkin
+@test @proved @spotNoSlash
+Scenario: no slash
+  Given the name "lean4:v4.34.0"
+  When  the parts rule splits the name
+  Then  the parts aren't ok
+```
+
+</details>
+
+<details>
+<summary>Scenario: empty parts around one slash</summary>
+
+```gherkin
+@test @proved @spotEmptyOwnerSplits
+Scenario: empty parts around one slash
+  Given the name "/:v4.34.0"
+  When  the parts rule splits the name
+  Then  the parts are ok, for the caller's folder-name check to refuse
+```
+
+</details>
+
+<details>
+<summary>Scenario: a leading colon</summary>
+
+```gherkin
+@test @proved @spotVersionAfterLeadingColon
+Scenario: a leading colon
+  Given the name ":v4.34.0"
+  When  the parts rule splits the name
+  Then  the version is "v4.34.0"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a leading colon leaves no repository</summary>
+
+```gherkin
+@test @proved @spotLeadingColonNoRepository
+Scenario: a leading colon leaves no repository
+  Given the name ":v4.34.0"
+  When  the parts rule splits the name
+  Then  the parts aren't ok
+```
+
+</details>
+
+<details>
+<summary>Scenario: a leading colon read as a repository</summary>
+
+```gherkin
+@test @refuted @refuteLeadingColonNoRepository
+Scenario: a leading colon read as a repository
+  Given the name ":v4.34.0"
+  When  the parts rule splits the name
+  Then  Lean can't prove that the parts are ok
+```
+
+</details>
+
+<details>
+<summary>Scenario: a split at the last colon</summary>
+
+```gherkin
+@test @refuted @refuteSplitsAtFirstColon
+Scenario: a split at the last colon
+  Given the name "leanprover/lean4:v4.34.0:x"
+  When  the parts rule splits the name
+  Then  Lean can't prove that the version is "x"
+```
+
+</details>
+
+<details>
+<summary>Scenario: no owner with no colon</summary>
+
+```gherkin
+@test @refuted @refuteNoColonIsLean
+Scenario: no owner with no colon
+  Given the name "v4.34.0"
+  When  the parts rule splits the name
+  Then  Lean can't prove that the owner is empty
+```
+
+</details>
+
+<details>
+<summary>Scenario: a fork read as Lean</summary>
+
+```gherkin
+@test @refuted @refuteForkOwner
+Scenario: a fork read as Lean
+  Given the name "myfork/lean4:v4.34.0"
+  When  the parts rule splits the name
+  Then  Lean can't prove that the owner is "leanprover"
+```
+
+</details>
+
+<details>
+<summary>Scenario: two slashes accepted</summary>
+
+```gherkin
+@test @refuted @refuteTwoSlashes
+Scenario: two slashes accepted
+  Given the name "a/b/c:v4.34.0"
+  When  the parts rule splits the name
+  Then  Lean can't prove that the parts are ok
+```
+
+</details>
+
+<details>
+<summary>Scenario: no slash accepted</summary>
+
+```gherkin
+@test @refuted @refuteNoSlash
+Scenario: no slash accepted
+  Given the name "lean4:v4.34.0"
+  When  the parts rule splits the name
+  Then  Lean can't prove that the parts are ok
+```
+
+</details>
+
+<details>
+<summary>Scenario: empty parts refused by the split</summary>
+
+```gherkin
+@test @refuted @refuteEmptyOwnerSplits
+Scenario: empty parts refused by the split
+  Given the name "/:v4.34.0"
+  When  the parts rule splits the name
+  Then  Lean can't prove that the parts aren't ok
+```
+
+</details>
+
+<details>
+<summary>Scenario: the leading colon kept in the version</summary>
+
+```gherkin
+@test @refuted @refuteVersionAfterLeadingColon
+Scenario: the leading colon kept in the version
+  Given the name ":v4.34.0"
+  When  the parts rule splits the name
+  Then  Lean can't prove that the version is ":v4.34.0"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a Lean toolchain is read the ways elan names one, at the pinned commit when it is LemmaScript's, and a fork's tag is kept apart</summary>
+
+```gherkin
+@integration @passed
+Scenario: a Lean toolchain is read the ways elan names one, at the pinned commit when it is LemmaScript's, and a fork's tag is kept apart
+  Given the pinned toolchain, leanprover/lean4:v4.40.0, a fork and names that aren't folder names
+  When  leanToolchainSource and parseToolchain read them
+  Then  the pin gets its commit, others their tag, a fork its own key
+  And   a name with an unsafe part reads as none
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version</summary>
+
+```mermaid
+flowchart LR
+  A["4.20.0"] --> T["tag rule"] --> B["v4.20.0"]
+  C["4.20.0-rc2"] --> T2["tag rule"] --> D["v4.20.0-rc2"]
+  E["v4.34.0"] --> T3["tag rule"] --> F["v4.34.0"]
+  G["stable"] --> T4["tag rule"] --> H["refused"]
+```
+
+**Caption:** A bare release number gets its v; any other version stays as written; a channel names no version and is refused.
+
+**Formal specs**
+
+[`toolchain-rules.ts:217-221`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/lean-kit/toolchain-rules.ts#L217-L221)
+
+```typescript
+export function toolchainTag(version: string): ToolchainTag {
+  // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+  //@ ensures isReleaseNumber(version) ==> \result.tag === "v" + version
+  //@ ensures !isReleaseNumber(version) ==> \result.tag === version
+  //@ ensures \result.ok <==> (\result.tag !== "stable" && \result.tag !== "nightly" && \result.tag !== "beta")
+```
+
+[`toolchain-rules.ts:195-197`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/lean-kit/toolchain-rules.ts#L195-L197)
+
+```typescript
+export function releaseNumberOf(t: string): boolean {
+  // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+  //@ ensures \result === isReleaseNumber(t)
+```
+
+[`toolchain-rules.ts:176-192`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/lean-kit/toolchain-rules.ts#L176-L192)
+
+```typescript
+export function digitsEndOf(s: string, p: number): number {
+  // Note: the loop that reads what digitsEnd specifies, so a long run of digits takes no stack.
+  //@ type p nat
+  //@ type \result nat
+  //@ ensures \result === digitsEnd(s, p)
+  //@ type at nat
+  let at = p;
+  while (at < s.length) {
+    //@ invariant p <= at
+    //@ invariant digitsEnd(s, at) === digitsEnd(s, p)
+    //@ decreases s.length - at
+    //@ done_with at < s.length ==> !isDigit(s.slice(at, at + 1))
+    if (!isDigit(s.slice(at, at + 1))) break;
+    at = at + 1;
+  }
+  return at;
+}
+```
+
+[`toolchain-rules.ts:161-173`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/lean-kit/toolchain-rules.ts#L161-L173)
+
+```typescript
+//@ pure
+export function isReleaseNumber(t: string): boolean {
+  // The tag rule writes a bare release number with a v before it, keeps every other version as written, and refuses a channel, which names no version
+  //@ ensures \result <==> exists(p: nat, exists(q: nat, exists(r: nat, 0 < p && p + 1 < q && q + 1 < r && r <= t.length && forall(k: nat, k < p ==> isDigit(t.slice(k, k + 1))) && t.slice(p, p + 1) === "." && forall(k: nat, p < k && k < q ==> isDigit(t.slice(k, k + 1))) && t.slice(q, q + 1) === "." && forall(k: nat, q < k && k < r ==> isDigit(t.slice(k, k + 1))) && (r === t.length || (t.slice(r, r + 3) === "-rc" && r + 3 < t.length && forall(k: nat, r + 3 <= k && k < t.length ==> isDigit(t.slice(k, k + 1))))))))
+  const major = digitsEnd(t, 0);
+  if (major === 0 || t.slice(major, major + 1) !== ".") return false;
+  const minor = digitsEnd(t, major + 1);
+  if (minor === major + 1 || t.slice(minor, minor + 1) !== ".") return false;
+  const patch = digitsEnd(t, minor + 1);
+  if (patch === minor + 1) return false;
+  if (patch === t.length) return true;
+  return t.slice(patch, patch + 3) === "-rc" && patch + 3 < t.length && digitsEnd(t, patch + 3) === t.length;
+}
+```
+
+[`toolchain-rules.ts:142-154`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/lean-kit/toolchain-rules.ts#L142-L154)
+
+```typescript
+//@ pure
+function digitsEnd(s: string, p: number): number {
+  // Note: the end of the longest run of digits from `p`, which each part of a release number is.
+  //@ type p nat
+  //@ type \result nat
+  //@ decreases s.length - p
+  //@ ensures p <= \result
+  //@ ensures p <= s.length ==> \result <= s.length
+  //@ ensures forall(k: nat, p <= k && k < \result ==> isDigit(s.slice(k, k + 1)))
+  //@ ensures \result < s.length ==> !isDigit(s.slice(\result, \result + 1))
+  if (p >= s.length || !isDigit(s.slice(p, p + 1))) return p;
+  return digitsEnd(s, p + 1);
+}
+```
+
+[`toolchain-rules.ts:131-136`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/lean-kit/toolchain-rules.ts#L131-L136)
+
+```typescript
+//@ pure
+export function isDigit(c: string): boolean {
+  // Note: the rule itself, so a proof that calls it reads its answer.
+  //@ ensures \result <==> (c.length === 1 && c >= "0" && c <= "9")
+  return c.length === 1 && c >= "0" && c <= "9";
+}
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a bare release</summary>
+
+```gherkin
+@test @proved @spotBareRelease
+Scenario: a bare release
+  Given the version "4.20.0"
+  When  the tag rule reads the version
+  Then  the tag is "v4.20.0"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a release candidate</summary>
+
+```gherkin
+@test @proved @spotReleaseCandidate
+Scenario: a release candidate
+  Given the version "4.20.0-rc2"
+  When  the tag rule reads the version
+  Then  the tag is "v4.20.0-rc2"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a release with its v</summary>
+
+```gherkin
+@test @proved @spotTaggedRelease
+Scenario: a release with its v
+  Given the version "v4.34.0"
+  When  the tag rule reads the version
+  Then  the tag is "v4.34.0"
+```
+
+</details>
+
+<details>
+<summary>Scenario: two parts</summary>
+
+```gherkin
+@test @proved @spotTwoParts
+Scenario: two parts
+  Given the version "4.20"
+  When  the tag rule reads the version
+  Then  the tag is "4.20"
+```
+
+</details>
+
+<details>
+<summary>Scenario: -rc with no number</summary>
+
+```gherkin
+@test @proved @spotRcWithoutNumber
+Scenario: -rc with no number
+  Given the version "4.20.0-rc"
+  When  the tag rule reads the version
+  Then  the tag is "4.20.0-rc"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a channel</summary>
+
+```gherkin
+@test @proved @spotChannel
+Scenario: a channel
+  Given the version "stable"
+  When  the tag rule reads the version
+  Then  it isn't ok
+```
+
+</details>
+
+<details>
+<summary>Scenario: a dated nightly</summary>
+
+```gherkin
+@test @proved @spotDatedNightly
+Scenario: a dated nightly
+  Given the version "nightly-2026-11-01"
+  When  the tag rule reads the version
+  Then  it is ok
+```
+
+</details>
+
+<details>
+<summary>Scenario: a bare release kept bare</summary>
+
+```gherkin
+@test @refuted @refuteBareRelease
+Scenario: a bare release kept bare
+  Given the version "4.20.0"
+  When  the tag rule reads the version
+  Then  Lean can't prove that the tag is "4.20.0"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a release candidate kept bare</summary>
+
+```gherkin
+@test @refuted @refuteReleaseCandidate
+Scenario: a release candidate kept bare
+  Given the version "4.20.0-rc2"
+  When  the tag rule reads the version
+  Then  Lean can't prove that the tag is "4.20.0-rc2"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a release tagged twice</summary>
+
+```gherkin
+@test @refuted @refuteTaggedRelease
+Scenario: a release tagged twice
+  Given the version "v4.34.0"
+  When  the tag rule reads the version
+  Then  Lean can't prove that the tag is "vv4.34.0"
+```
+
+</details>
+
+<details>
+<summary>Scenario: two parts read as a release</summary>
+
+```gherkin
+@test @refuted @refuteTwoParts
+Scenario: two parts read as a release
+  Given the version "4.20"
+  When  the tag rule reads the version
+  Then  Lean can't prove that the tag is "v4.20"
+```
+
+</details>
+
+<details>
+<summary>Scenario: -rc with no number read as a release</summary>
+
+```gherkin
+@test @refuted @refuteRcWithoutNumber
+Scenario: -rc with no number read as a release
+  Given the version "4.20.0-rc"
+  When  the tag rule reads the version
+  Then  Lean can't prove that the tag is "v4.20.0-rc"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a channel read as a toolchain</summary>
+
+```gherkin
+@test @refuted @refuteChannel
+Scenario: a channel read as a toolchain
+  Given the version "stable"
+  When  the tag rule reads the version
+  Then  Lean can't prove that it is ok
+```
+
+</details>
+
+<details>
+<summary>Scenario: a dated nightly read as a channel</summary>
+
+```gherkin
+@test @refuted @refuteDatedNightly
+Scenario: a dated nightly read as a channel
+  Given the version "nightly-2026-11-01"
+  When  the tag rule reads the version
+  Then  Lean can't prove that it isn't ok
 ```
 
 </details>

@@ -10,7 +10,7 @@ The trust handler checks filesWithExpect before useTrustedVerus and trustAccount
 
 ## Proof strategy
 
-Compare both option orders and repeated --files with the committed Verus gate. Require the same usage refusal before any build; silently ignoring the filter would misstate the scope.
+Compare both option orders with the committed gate. Repeated --files options are a separate case: the CLI combines them, whereas the committed gate refuses duplicates.
 
 Check the [quoted contracts](../../../../../../plans/packages/core/backends/verus/tools/trust.md#formal-spec) against their linked definitions. The contracts cover the named rules, not every caller or system dependency.
 

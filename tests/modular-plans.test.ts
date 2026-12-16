@@ -50,7 +50,8 @@ test("the two trees cover the public inventory once, under the source owner", ()
   for (const { source, name, plan, research } of operations) {
     assert.equal(plan, research);
     const owner = source.replace("/src/", "/").replace("/.plugin-root/", "/").replace(/\.[^.]+$/, "").replace(/\/index$/, "");
-    const module = source.startsWith(".github/workflows/") || source.startsWith("apps/claude-code-plugin/") ? posix.dirname(owner) : owner;
+    const hostEntry = source.includes("/.plugin-root/") && !source.endsWith("/index.ts");
+    const module = hostEntry || source.startsWith(".github/workflows/") || source.endsWith("/SKILL.md") ? posix.dirname(owner) : owner;
     assert.equal(posix.dirname(plan), module, source);
     const id = `${module}:${name}`;
     assert.ok(!owners.has(id), `Duplicate ${id}`);
@@ -75,6 +76,10 @@ test("the two trees cover the public inventory once, under the source owner", ()
       const full = `pdd-kit tool ${backend.id} ${command}`;
       assert.notEqual(names.has(full), names.has(`pdd-kit tool <backend> ${command}`), `Expected one owner for ${full}`);
     }
+  }
+  const hosts = ["Claude Code", "Droid", "Gemini CLI", "Atomic", "Pi", "OpenCode", "OpenCode 2", "Copilot CLI"];
+  for (const command of ["Amp pdd-status", "pdd-status", ...hosts.map(host => `${host} /pdd-status`)]) {
+    assert.ok(names.has(command), `Missing ${command}`);
   }
   for (const command of ["record", "plans", "ref", "open", "show", "watch", "hook", "status-line"]) {
     assert.ok(names.has(`pdd-kit tool progress ${command}`), `Missing progress ${command}`);

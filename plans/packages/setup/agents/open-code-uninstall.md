@@ -26,11 +26,13 @@ Related operations: [`OpenCode.install`](install-opencode.md).
 
 ## Decisions
 
+The eligibility model checks removal and installation together. It checks the extra list only for removal. [Shared cases](install-opencode.md#invariants).
+
 This is a proposed acceptance rule, not a reviewed proof claim.
 
 # Entrypoints
 
-## 1. `OpenCode.uninstall` → [`uninstall`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/setup/src/agents.ts#L39)
+## 1. `OpenCode.uninstall` → [`uninstall`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/setup/src/agents.ts#L621-L627)
 
 - **Description:** Removes the PDD Kit URL from OpenCode plugin lists.
 

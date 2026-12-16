@@ -35,14 +35,14 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 ### Invariants
 
 <details>
-<summary>If PI_SESSION_ID and ATOMIC_SESSION_ID contain the same valid ID, that ID contributes only the Atomic claim, not a second Pi claim.</summary>
+<summary>When PI_SESSION_ID and ATOMIC_SESSION_ID match, the Pi claim is omitted. Other agents may still claim the same ID.</summary>
 
 ```mermaid
 flowchart LR
     before["PI_SESSION_ID and ATOMIC_SESSION_ID both equal a1, COPILOT_AGENT_SESSION_ID is c1 and CLAUDE_CODE_SESSION_ID is ../other"] --> call["chatPlaceHere receives that environment, 2026-12-12T01:34:07Z and marker pk3c91e07a"] --> result["the place has marker pk3c91e07a, time 2026-12-12T01:34:07.000Z and only Copilot c1 followed by Atomic a1"]
 ```
 
-**Caption:** If PI_SESSION_ID and ATOMIC_SESSION_ID contain the same valid ID, that ID contributes only the Atomic claim, not a second Pi claim.
+**Caption:** When PI_SESSION_ID and ATOMIC_SESSION_ID match, the Pi claim is omitted. Other agents may still claim the same ID.
 
 **Tests**
 

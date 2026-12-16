@@ -8,9 +8,9 @@ Status: draft
 
 # Summary
 
-- **What it does:** Runs a check on the original project and on single changes in separate copies, then writes a mutation report.
+- **What it does:** Checks an unmodified snapshot and individual mutations in fresh copies, then writes a mutation report.
 - **Entrypoints:**
-  - `pdd-kit tool <backend> mutate` → `mutate`, `applied`, `keyOrder`, `sampledIndices`, `maskSpans`, `spliceOffsets`, `cSegments`, `rustCommentEnd`, `rustLiteralEnd`, `rustLifetimeEnd`, `rustNumberEnd`, `checkOutcome`, `rerunsAlone`, `workerCount`, `takesNext`, `reportedLength`, `stoppedReason`: Runs a check on the original project and on single changes in separate copies, then writes a mutation report.
+  - `pdd-kit tool <backend> mutate` → `mutate`, `applied`, `keyOrder`, `sampledIndices`, `maskSpans`, `spliceOffsets`, `cSegments`, `rustCommentEnd`, `rustLiteralEnd`, `rustLifetimeEnd`, `rustNumberEnd`, `checkOutcome`, `rerunsAlone`, `workerCount`, `takesNext`, `reportedLength`, `stoppedReason`: Checks an unmodified snapshot and individual mutations in fresh copies, then writes a mutation report.
 
 [Module](__plan__.md) · [Research](../../../../../research/packages/core/backends/spec-quality-tools/mutate.md) · [Proof strategy](../../../../../research/packages/core/backends/spec-quality-tools/mutate.md#proof-strategy) · [Source](../../../../../packages/core/src/backends/spec-quality-tools.ts)
 
@@ -32,7 +32,7 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 
 ## 1. `pdd-kit tool <backend> mutate` → [`mutate`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/core/src/backends/spec-quality-tools.ts#L569), [`applied`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/workflows/lib/mutant-rules.ts#L9-L15), `keyOrder`, `sampledIndices`, `maskSpans`, `spliceOffsets`, `cSegments`, `rustCommentEnd`, `rustLiteralEnd`, `rustLifetimeEnd`, `rustNumberEnd`, `checkOutcome`, `rerunsAlone`, `workerCount`, `takesNext`, `reportedLength`, `stoppedReason`
 
-- **Description:** Runs a check on the original project and on single changes in separate copies, then writes a mutation report.
+- **Description:** Checks an unmodified snapshot and individual mutations in fresh copies, then writes a mutation report.
 
 ### Formal Spec
 

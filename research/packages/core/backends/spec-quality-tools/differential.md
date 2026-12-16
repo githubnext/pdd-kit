@@ -6,7 +6,7 @@
 
 ## Evidence
 
-The replay branch compares replayed with caseCount plus edgeCount and writes errors alongside disagreements. Printing a report is not a passing gate verdict.
+The replay branch compares replayed with caseCount plus edgeCount and writes errors alongside disagreements. Printing a report is not a passing gate verdict. The replay predicates below describe the harness that supplies the report. The command reads its summary rather than invoking those predicates directly.
 
 ## Proof strategy
 

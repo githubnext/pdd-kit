@@ -6,6 +6,8 @@
 
 ## Evidence
 
+The shared host tests passed for both Atomic and Pi, including print mode. The proposed example here is a separate test of Pi. [Shared cases](../../../plans/apps/atomic-extension/pdd-status.md#invariants).
+
 Pi and Atomic share the panel but register commands in separate hosts.
 
 ## Proof strategy

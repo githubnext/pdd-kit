@@ -10,7 +10,7 @@ Status: draft
 
 - **What it does:** Installs the backend's pinned tools and reuses usable copies from the tools folder.
 - **Entrypoints:**
-  - `pdd-kit tool <backend> install` → `verifierInstall`, `pinnedInstallLines`, `isMarkFor`, `writtenMarkPasses`, `entryPath`, `zip64Sizes`, `directoryFits`, `readsWhole`, `linkFits`, `findUnzipLines`, `unzipLine`, `isOneFolder`, `isPortableName`, `glibcAtLeast`, `glibcAllows`, `installRemedy`, `takesArguments`, `unpacks`, `wayStep`, `moveStep`, `verifiedDownloadLines`, `matchesPin`: Installs the backend's pinned tools and reuses usable copies from the tools folder.
+  - `pdd-kit tool <backend> install` → `verifierInstall`, `isMarkFor`, `writtenMarkPasses`, `entryPath`, `zip64Sizes`, `directoryFits`, `readsWhole`, `linkFits`, `findUnzipLines`, `unzipLine`, `isOneFolder`, `isPortableName`, `glibcAtLeast`, `glibcAllows`, `installRemedy`, `takesArguments`, `unpacks`, `wayStep`, `moveStep`, `matchesPin`: Installs the backend's pinned tools and reuses usable copies from the tools folder.
 
 [Module](__plan__.md) · [Research](../../../../../research/packages/core/backends/verifier-archives/install.md) · [Proof strategy](../../../../../research/packages/core/backends/verifier-archives/install.md#proof-strategy) · [Source](../../../../../packages/core/src/backends/verifier-archives.ts)
 
@@ -30,7 +30,7 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 
 # Entrypoints
 
-## 1. `pdd-kit tool <backend> install` → [`verifierInstall`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/core/src/backends/verifier-archives.ts#L132), [`pinnedInstallLines`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/pinned-download-rules.ts#L102-L108), `isMarkFor`, `writtenMarkPasses`, `entryPath`, `zip64Sizes`, `directoryFits`, `readsWhole`, `linkFits`, `findUnzipLines`, `unzipLine`, `isOneFolder`, `isPortableName`, `glibcAtLeast`, `glibcAllows`, `installRemedy`, `takesArguments`, `unpacks`, `wayStep`, `moveStep`, `verifiedDownloadLines`, `matchesPin`
+## 1. `pdd-kit tool <backend> install` → [`verifierInstall`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/packages/core/src/backends/verifier-archives.ts#L132), [`isMarkFor`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tool-mark.ts#L67-L69), `writtenMarkPasses`, `entryPath`, `zip64Sizes`, `directoryFits`, `readsWhole`, `linkFits`, `findUnzipLines`, `unzipLine`, `isOneFolder`, `isPortableName`, `glibcAtLeast`, `glibcAllows`, `installRemedy`, `takesArguments`, `unpacks`, `wayStep`, `moveStep`, `matchesPin`
 
 - **Description:** Installs the backend's pinned tools and reuses usable copies from the tools folder.
 
@@ -38,18 +38,6 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 
 <details>
 <summary>Formal spec</summary>
-
-[`pinned-download-rules.ts:102-108`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/pinned-download-rules.ts#L102-L108)
-
-```typescript
-export function pinnedInstallLines(part: string, file: string, url: string, sha256: string, after: string[]): string[] {
-  //@ type k nat
-  // A tool download that pdd-kit pins by SHA-256 is unpacked or kept only after its SHA-256 matches the pin
-  //@ ensures \result.length === 5 + after.length
-  //@ ensures \result[0] === "set -eu"
-  //@ ensures forall(k: nat, k < 4 && k < verifiedDownloadLines(part, file, url, sha256).length ==> \result[k + 1] === verifiedDownloadLines(part, file, url, sha256)[k])
-  //@ ensures forall(k: nat, k < after.length ==> \result[k + 5] === after[k])
-```
 
 [`tool-mark.ts:67-69`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tool-mark.ts#L67-L69)
 
@@ -215,18 +203,6 @@ export function moveStep(thereFound: boolean, thereIsFolder: boolean, fromIsFold
   //@ ensures \result === "clash" <==> (thereFound && !(thereIsFolder && fromIsFolder))
 ```
 
-[`pinned-download-rules.ts:83-89`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/pinned-download-rules.ts#L83-L89)
-
-```typescript
-export function verifiedDownloadLines(part: string, file: string, url: string, sha256: string): string[] {
-  // A pinned download goes to a file of its own and becomes the destination only by its last line, after one that exits 1 unless its SHA-256 is the pinned one
-  //@ ensures \result.length === 4
-  //@ ensures \result[0] === "curl -sSfL --retry 3 -o " + part + " " + url
-  //@ ensures \result[1] === "sum=$( (sha256sum " + part + " 2>/dev/null || shasum -a 256 " + part + ") | cut -d' ' -f1)"
-  //@ ensures \result[2] === "if [ \"$sum\" != " + sha256 + " ]; then echo " + file + "\" from \"" + url + "\" has sha256 $sum, not the pinned " + sha256 + "\" >&2; rm -f " + part + "; exit 1; fi"
-  //@ ensures \result[3] === "mv " + part + " " + file
-```
-
 [`pinned-download-rules.ts:23-25`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/pinned-download-rules.ts#L23-L25)
 
 ```typescript
@@ -260,168 +236,6 @@ Scenario: the command reports an offline session, exits 1 and downloads no Java 
   Given ATOMIC_OFFLINE=1 on a supported Linux host and PDD_KIT_TOOLS_HOME points to an empty folder
   When I run pdd-kit tool tla install
   Then the command reports an offline session, exits 1 and downloads no Java or TLC archive
-```
-
-</details>
-
-</details>
-
-<details>
-<summary>A tool download that pdd-kit pins by SHA-256 is unpacked or kept only after its SHA-256 matches the pin</summary>
-
-```mermaid
-flowchart LR
-    d["verus-0.2026.11.29-x86-linux.zip"] --> sum{"SHA-256 is the pinned one?"}
-    sum -- no --> stop["stops, naming both hashes; nothing installed"]
-    sum -- yes --> unpack["unpacked, then moved into the tools folder"]
-```
-
-**Caption:** A download whose SHA-256 isn't the pinned one stops the install before anything is unpacked.
-
-**Formal spec**
-
-[`pinned-download-rules.ts:102-108`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/pinned-download-rules.ts#L102-L108)
-
-```typescript
-export function pinnedInstallLines(part: string, file: string, url: string, sha256: string, after: string[]): string[] {
-  //@ type k nat
-  // A tool download that pdd-kit pins by SHA-256 is unpacked or kept only after its SHA-256 matches the pin
-  //@ ensures \result.length === 5 + after.length
-  //@ ensures \result[0] === "set -eu"
-  //@ ensures forall(k: nat, k < 4 && k < verifiedDownloadLines(part, file, url, sha256).length ==> \result[k + 1] === verifiedDownloadLines(part, file, url, sha256)[k])
-  //@ ensures forall(k: nat, k < after.length ==> \result[k + 5] === after[k])
-```
-
-**Tests**
-
-<details>
-<summary>Scenario: Apalache's archive is unpacked only after its download is checked and moved into place</summary>
-
-```gherkin
-@test @proved @spotApalacheInstall
-Scenario: Apalache's archive is unpacked only after its download is checked and moved into place
-  Given Apalache's archive, its pin, and tar xzf then rm as what follows
-  When  the install lines are written
-  Then  they are set -eu, the four download lines, tar xzf apalache.tgz and rm apalache.tgz, in that order
-```
-
-</details>
-
-<details>
-<summary>Scenario: refuted: the archive is unpacked before the download</summary>
-
-```gherkin
-@test @refuted @refuteUnpackFirst
-Scenario: refuted: the archive is unpacked before the download
-  Given the same install
-  When  the install lines are written
-  Then  the second line would be tar xzf, which Lean doesn't prove
-```
-
-</details>
-
-<details>
-<summary>Scenario: refuted: the install goes on after a failed line</summary>
-
-```gherkin
-@test @refuted @refuteNoErrexit
-Scenario: refuted: the install goes on after a failed line
-  Given the same install
-  When  the install lines are written
-  Then  the first line would be set -u, which Lean doesn't prove
-```
-
-</details>
-
-<details>
-<summary>Scenario: refuted: the unpack line is dropped</summary>
-
-```gherkin
-@test @refuted @refuteUnpackDropped
-Scenario: refuted: the unpack line is dropped
-  Given the same install
-  When  the install lines are written
-  Then  the sixth line would be rm apalache.tgz, which Lean doesn't prove
-```
-
-</details>
-
-<details>
-<summary>Scenario: the jar's install ends with the move</summary>
-
-```gherkin
-@test @proved @spotJarInstall
-Scenario: the jar's install ends with the move
-  Given the jar and nothing to follow
-  When  the install lines are written
-  Then  there are five, the last moving tla2tools.jar.part to tla2tools.jar
-```
-
-</details>
-
-<details>
-<summary>Scenario: the documented Verus install checks the zip's SHA-256 before it unpacks anything</summary>
-
-```gherkin
-@integration @passed
-Scenario: the documented Verus install checks the zip's SHA-256 before it unpacks anything
-  Given a Verus download
-  When  the documented install runs
-  Then  it checks the SHA-256 before it unpacks
-```
-
-</details>
-
-<details>
-<summary>Scenario: a download whose SHA-256 isn't the pinned one is never installed: the install stops naming both hashes</summary>
-
-```gherkin
-@integration @passed
-Scenario: a download whose SHA-256 isn't the pinned one is never installed: the install stops naming both hashes
-  Given a TLA+ tools download with the wrong SHA-256
-  When  the install runs
-  Then  it stops naming both hashes
-  And   nothing is installed
-```
-
-</details>
-
-<details>
-<summary>Scenario: the TLA+ tools jar's and Apalache's downloads are what tla/pins.ts ran before the rule: the same lines, and a check that prints the same message</summary>
-
-```gherkin
-@integration @passed
-Scenario: the TLA+ tools jar's and Apalache's downloads are what tla/pins.ts ran before the rule: the same lines, and a check that prints the same message
-  Given the jar's and Apalache's pins
-  When  their download lines are written and their checks run in sh with another SHA-256
-  Then  the lines are the ones tla/pins.ts wrote, but for the message line, which prints the same message, exits 1 and removes the download
-```
-
-</details>
-
-<details>
-<summary>Scenario: a download whose SHA-256 isn't the pin says so with its name and address as they are, removes it and exits 1, and runs nothing they hold</summary>
-
-```gherkin
-@integration @passed
-Scenario: a download whose SHA-256 isn't the pin says so with its name and address as they are, removes it and exits 1, and runs nothing they hold
-  Given a name holding $(touch ran) and an address holding `touch ran` and $HOME
-  When  the check runs in sh with another SHA-256
-  Then  it prints them as they are, removes the download and exits 1
-  And   nothing named ran is made
-```
-
-</details>
-
-<details>
-<summary>Scenario: the pinned download rules keep their contracts in Node on edge words, lone surrogates included</summary>
-
-```gherkin
-@integration @passed
-Scenario: the pinned download rules keep their contracts in Node on edge words, lone surrogates included
-  Given 144 pairs of edge words, astral characters and lone surrogates among them
-  When  the download and install lines are written and the pin check decides
-  Then  each is what its contract says
 ```
 
 </details>
@@ -4121,101 +3935,6 @@ Scenario: refuted: file there overwritten
   Given moveStep(true, false, false)
   When  a proof claims it answers "move"
   Then  the claim doesn't prove
-```
-
-</details>
-
-</details>
-
-<details>
-<summary>A pinned download goes to a file of its own and becomes the destination only by its last line, after one that exits 1 unless its SHA-256 is the pinned one</summary>
-
-```mermaid
-flowchart LR
-  C["curl -o tla2tools.jar.part"] --> H["sum: its SHA-256"] --> Q{"sum is 936a...0e88?"}
-  Q -- no --> R["rm -f tla2tools.jar.part; exit 1"]
-  Q -- yes --> M["mv tla2tools.jar.part tla2tools.jar"]
-```
-
-**Caption:** The jar's download is written to tla2tools.jar.part, removed with exit 1 unless its SHA-256 is the pin, and only then moved to tla2tools.jar by the last line.
-
-**Formal spec**
-
-[`pinned-download-rules.ts:83-89`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/pinned-download-rules.ts#L83-L89)
-
-```typescript
-export function verifiedDownloadLines(part: string, file: string, url: string, sha256: string): string[] {
-  // A pinned download goes to a file of its own and becomes the destination only by its last line, after one that exits 1 unless its SHA-256 is the pinned one
-  //@ ensures \result.length === 4
-  //@ ensures \result[0] === "curl -sSfL --retry 3 -o " + part + " " + url
-  //@ ensures \result[1] === "sum=$( (sha256sum " + part + " 2>/dev/null || shasum -a 256 " + part + ") | cut -d' ' -f1)"
-  //@ ensures \result[2] === "if [ \"$sum\" != " + sha256 + " ]; then echo " + file + "\" from \"" + url + "\" has sha256 $sum, not the pinned " + sha256 + "\" >&2; rm -f " + part + "; exit 1; fi"
-  //@ ensures \result[3] === "mv " + part + " " + file
-```
-
-**Tests**
-
-<details>
-<summary>Scenario: the TLA+ tools jar's download, word for word</summary>
-
-```gherkin
-@test @proved @spotJarDownload
-Scenario: the TLA+ tools jar's download, word for word
-  Given the jar's name, address and pinned SHA-256, its .part beside it
-  When  the download lines are written
-  Then  curl writes the .part, its SHA-256 is read, a different one removes it and exits 1, and only the last line moves it to tla2tools.jar
-```
-
-</details>
-
-<details>
-<summary>Scenario: refuted: curl writes the jar itself</summary>
-
-```gherkin
-@test @refuted @refuteStraightToFile
-Scenario: refuted: curl writes the jar itself
-  Given the same jar
-  When  the download lines are written
-  Then  curl would write tla2tools.jar directly, which Lean doesn't prove
-```
-
-</details>
-
-<details>
-<summary>Scenario: refuted: the move comes before the check</summary>
-
-```gherkin
-@test @refuted @refuteMoveBeforeCheck
-Scenario: refuted: the move comes before the check
-  Given the same jar
-  When  the download lines are written
-  Then  the third line would move it into place, which Lean doesn't prove
-```
-
-</details>
-
-<details>
-<summary>Scenario: refuted: the check has no line of its own</summary>
-
-```gherkin
-@test @refuted @refuteThreeLines
-Scenario: refuted: the check has no line of its own
-  Given the same jar
-  When  the download lines are written
-  Then  there would be three lines, which Lean doesn't prove
-```
-
-</details>
-
-<details>
-<summary>Scenario: the caller's quoted words stay as they are spelled</summary>
-
-```gherkin
-@test @proved @spotQuotedWords
-Scenario: the caller's quoted words stay as they are spelled
-  Given the words 'a b.part', 'a b' and 'file:///x y'
-  When  the download lines are written
-  Then  the download, the message, the removal and the move hold them as spelled
 ```
 
 </details>

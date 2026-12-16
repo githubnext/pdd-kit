@@ -18,13 +18,15 @@ Status: draft
 
 **Conditions and security:** Use the thread location only under the active project permissions.
 
-**Boundary case:** Given an initialized client, it requests an unlisted URI file:///outside. The required outcome: the server returns an error, not a status line.
+**Boundary case:** Given an initialized client, it requests an unlisted URI file:///outside. The required outcome: the server returns success with an empty contents array.
 
 **Formal coverage:** The scenarios specify observable behavior. No end-to-end proof is claimed.
 
 Related operations: [`pdd_status`](pdd-status.md).
 
 ## Decisions
+
+The recorded integration test already covers another URI and an absent URI. Both requests produce empty contents. [Shared cases](pdd-status.md#invariants).
 
 This is a proposed acceptance rule, not a reviewed proof claim.
 
@@ -37,26 +39,26 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 ### Invariants
 
 <details>
-<summary>A different resource URI does not expose a project footer.</summary>
+<summary>Another resource URI returns empty contents, not an error or a project footer.</summary>
 
 ```mermaid
 flowchart LR
-    before["an initialized client"] --> call["it requests an unlisted URI file:///outside"] --> result["the server returns an error, not a status line"]
+    before["an initialized client"] --> call["it requests an unlisted URI file:///outside"] --> result["the server returns success with an empty contents array"]
 ```
 
-**Caption:** A different resource URI does not expose a project footer.
+**Caption:** Another resource URI returns empty contents, not an error or a project footer.
 
 **Tests**
 
 <details>
-<summary>Scenario: the server returns an error, not a status line</summary>
+<summary>Scenario: the server returns success with an empty contents array</summary>
 
 ```gherkin
 @integration @planned
-Scenario: the server returns an error, not a status line
+Scenario: the server returns success with an empty contents array
   Given an initialized client
   When it requests an unlisted URI file:///outside
-  Then the server returns an error, not a status line
+  Then the server returns success with an empty contents array
 ```
 
 </details>

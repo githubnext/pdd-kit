@@ -69,14 +69,14 @@ export function driftedNames(files: GeneratedFile[]): string[] {
 ### Invariants
 
 <details>
-<summary>A prove_correct declaration for a longer function name does not count as a declaration for its shorter prefix.</summary>
+<summary>A prove_correct marker for a longer name does not match its prefix when the next character is an ASCII letter, digit, underscore or dollar sign.</summary>
 
 ```mermaid
 flowchart LR
     before["lsc extracts clamp from src/clamp.ts but src/clamp.proof.lean contains only prove_correct clampy by"] --> call["I run pdd-kit tool lemmascript report src/clamp.ts"] --> result["the report says NO PROOF clamp and names clamp.proof.lean"]
 ```
 
-**Caption:** A prove_correct declaration for a longer function name does not count as a declaration for its shorter prefix.
+**Caption:** A prove_correct marker for a longer name does not match its prefix when the next character is an ASCII letter, digit, underscore or dollar sign.
 
 **Tests**
 

@@ -12,10 +12,10 @@ survey groups severity-1 messages starting with '(internal' as later errors. sur
 
 Compare an internal array-type diagnostic with a block-scope static storage refusal at the same line. Reject treating every severity-1 diagnostic as a reason to rewrite the unit.
 
-Check the [quoted contracts](../../../../../../plans/packages/core/backends/pulse-c/tools/survey.md#formal-spec) against their linked definitions. The contracts cover the named rules, not every caller or system dependency.
+This is a proposed test strategy. The boundary example is not a proof for other inputs.
 
 **Trust boundary:** A survey reports translation limits, not proof success. A type error may still require an annotation before verification can succeed.
 
-[PDD Kit scope and limits](../../../../../verification-scope.md) · [PDD Kit terms](../../../../../../plans/glossary.md)
+[PDD Kit terms](../../../../../../plans/glossary.md)
 
 Related operations: [`pdd-kit tool <backend> <tool>`](../../tool-cli/run-tool.md).

@@ -16,7 +16,7 @@ Status: draft
 
 [PDD Kit: show where verification stands, in every agent's terminal](../../../../../research/packages/core/progress/verification-progress.md) · [PDD Kit: open the chat behind each step and decision from /pdd-status](../../../../../research/packages/core/progress/status-chat-links.md) · [Chat sources by agent](../../../../../research/packages/core/progress/agent-observations.md) · [ChatLinks correspondence](../../../../../research/packages/core/progress/reference-order-model.md)
 
-**Conditions and security:** The proposed reader must keep plan keys within the plans tree. A recorded chat reference is only a claim; selecting an answer must not load the chat.
+**Conditions and security:** The reader validates the operation key. Listing answers does not open a chat. A stored reference does not establish that the chat is available.
 
 **Boundary case:** Given plans/packages/core/refunds.md has an answered Rounding item under ## Decisions and an answered Currency item under the following ## Examples heading, planDecisions reads the key packages/core/refunds under the project root. The required outcome: the result contains only Rounding, not Currency.
 
@@ -35,14 +35,14 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 ### Invariants
 
 <details>
-<summary>Only answered items inside the requested plan's Decisions section contribute results, in document order.</summary>
+<summary>Within Decisions, bullets with an answer or a valid chat reference appear in document order.</summary>
 
 ```mermaid
 flowchart LR
     before["plans/packages/core/refunds.md has an answered Rounding item under ## Decisions and an answered Currency item under the following ## Examples heading"] --> call["planDecisions reads the key packages/core/refunds under the project root"] --> result["the result contains only Rounding, not Currency"]
 ```
 
-**Caption:** Only answered items inside the requested plan's Decisions section contribute results, in document order.
+**Caption:** Within Decisions, bullets with an answer or a valid chat reference appear in document order.
 
 **Tests**
 

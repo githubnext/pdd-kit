@@ -16,7 +16,7 @@ Status: draft
 
 [PDD Kit: show where verification stands, in every agent's terminal](../../../../../research/packages/core/progress/verification-progress.md) · [PDD Kit: open the chat behind each step and decision from /pdd-status](../../../../../research/packages/core/progress/status-chat-links.md) · [Chat sources by agent](../../../../../research/packages/core/progress/agent-observations.md)
 
-**Conditions and security:** The prompt cue requires both a stored place and a host prompt hook. Drawing the box neither calls that hook nor verifies the place.
+**Conditions and security:** The prompt cue requires a defined place and a defined putInPrompt value. Rendering checks neither callability nor the place itself.
 
 **Boundary case:** Given a loading preview titled t with 30 card lines numbered 0 through 29 on a plain 40-column screen, previewRows draws a height of 10 with scroll 999. The required outcome: the 10 rows include lines 24 through 29, a blank line and 'Reading the chat…' between the borders.
 

@@ -6,6 +6,8 @@
 
 ## Evidence
 
+The shared installer checks include a passing Windows refusal case: the existing copy survives a checksum mismatch. [Shared cases](../../../plans/scripts/install/install.md#invariants).
+
 The Windows path uses the same release checksum policy as the shell installer.
 
 ## Proof strategy

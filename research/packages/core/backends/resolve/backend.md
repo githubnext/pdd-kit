@@ -6,7 +6,7 @@
 
 ## Evidence
 
-The original plan singles out this case: the plan's backend wins over every other choice.
+The Verus support probe collects diagnostic candidates before reporting whether the file can be translated.
 
 ## Proof strategy
 

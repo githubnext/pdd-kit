@@ -14,7 +14,7 @@ Status: draft
 
 [Module](__plan__.md) · [Research](../../../../../research/packages/core/backends/tool-cli/ready.md) · [Proof strategy](../../../../../research/packages/core/backends/tool-cli/ready.md#proof-strategy) · [Source](../../../../../packages/core/src/backends/tool-cli.ts)
 
-**Conditions and security:** The check exercises the installed tools, not the project's proofs. A passing check needs a recorded receipt to advance setup.
+**Conditions and security:** The readiness check is backend-specific. Verus inspects installed files and crate metadata. LemmaScript builds Lake packages. A pass is not a proof verdict.
 
 **Boundary case:** Given TLA+ setup is at setup.connect, the TLC jar is present and java -version exits 7 with the message bad runtime, I run pdd-kit tool tla ready. The required outcome: stderr includes bad runtime, the CLI exits 1 and setup stays at setup.connect.
 

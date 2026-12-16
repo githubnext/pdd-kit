@@ -14,6 +14,6 @@ Compare large offsets against the final body rows of an unscrolled full-height r
 
 This is a proposed test strategy. The boundary example is not a proof for other inputs.
 
-**Trust boundary:** The prompt cue requires both a stored place and a host prompt hook. Drawing the box neither calls that hook nor verifies the place.
+**Trust boundary:** The prompt cue requires a defined place and a defined putInPrompt value. Rendering checks neither callability nor the place itself.
 
 [PDD Kit: show where verification stands, in every agent's terminal](../verification-progress.md) · [PDD Kit: open the chat behind each step and decision from /pdd-status](../status-chat-links.md) · [Chat sources by agent](../agent-observations.md) · [PDD Kit terms](../../../../../plans/glossary.md)

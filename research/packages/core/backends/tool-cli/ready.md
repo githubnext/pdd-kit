@@ -14,7 +14,7 @@ Vary the ready program's exit across 0, 1, 7 and 125 in a project that records p
 
 This is a proposed test strategy. The boundary example is not a proof for other inputs.
 
-**Trust boundary:** The check exercises the installed tools, not the project's proofs. A passing check needs a recorded receipt to advance setup.
+**Trust boundary:** The readiness check is backend-specific. Verus inspects installed files and crate metadata. LemmaScript builds Lake packages. A pass is not a proof verdict.
 
 [PDD Kit terms](../../../../../plans/glossary.md)
 

@@ -12,6 +12,5 @@ Opening a row starts a read for that recording. Completion may update only the m
 
 - [`progressPanel`](packages/core/progress/view/progress-panel.md#proof-strategy)
 - [`Atomic /pdd-status`](apps/atomic-extension/pdd-status.md#proof-strategy)
-- [`OpenCode /pdd-status`](apps/opencode-plugin/tui-plugin/status-dialog.md#proof-strategy)
-- [`OpenCode 2 /pdd-status`](apps/opencode-plugin/tui-plugin/status-command.md#proof-strategy)
 - [`Pi /pdd-status`](apps/pi-extension/pdd-status.md#proof-strategy)
+- [`OpenCode /pdd-status`](apps/opencode-plugin/tui-plugin/status-dialog.md#proof-strategy)

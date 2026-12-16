@@ -6,4 +6,5 @@ The plugin connects the agent’s session and MCP launcher to PDD Kit.
 
 ## Modules
 
+- [hooks](hooks/__plan__.md)
 - [scripts](scripts/__plan__.md)

@@ -10,7 +10,7 @@ reportFile calls hasProveCorrect for each extracted name in the selected proof f
 
 ## Proof strategy
 
-Generate exact names and longer names ending in y or a dollar sign, then compare the marker report with the intended declaration name. Reject a prefix search that accepts clampy for clamp.
+Vary the next character after clamp. A plain prefix match would incorrectly accept clampy. The boundary check is not a Unicode identifier parser: clampπ still counts for clamp.
 
 Check the [quoted contracts](../../../../../../plans/packages/core/backends/lemmascript/tools/report.md#formal-spec) against their linked definitions. The contracts cover the named rules, not every caller or system dependency.
 

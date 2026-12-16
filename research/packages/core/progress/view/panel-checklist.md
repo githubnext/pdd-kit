@@ -14,6 +14,6 @@ Generate histories with and without chat places, keeping the key fixed. Compare 
 
 This is a proposed test strategy. The boundary example is not a proof for other inputs.
 
-**Trust boundary:** A row denotes available local history. Even a chat label only reports a stored place, not that any reader has found its marker.
+**Trust boundary:** Unrecorded steps also get rows. A row opens only with a key and defined entries. A chat label indicates a stored place, not a verified marker.
 
 [PDD Kit: show where verification stands, in every agent's terminal](../verification-progress.md) · [PDD Kit: open the chat behind each step and decision from /pdd-status](../status-chat-links.md) · [Chat sources by agent](../agent-observations.md) · [PDD Kit terms](../../../../../plans/glossary.md)

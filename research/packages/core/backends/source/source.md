@@ -6,7 +6,7 @@
 
 ## Evidence
 
-sourceTool returns the list before calling pinnedToolHome. The TLA+ source table places tla2tools first and Apalache second, so the list includes more than the default.
+sourceTool returns the list before calling pinnedToolHome. The TLA+ source table places tla2tools first and Apalache second, so the list includes more than the default. For Lean, the source resolver separates a release tag from the toolchain repository name.
 
 ## Proof strategy
 

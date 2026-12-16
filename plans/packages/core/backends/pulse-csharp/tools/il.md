@@ -16,7 +16,7 @@ Status: draft
 
 **Conditions and security:** The IL comes from a scratch library, not the project's deployed assembly. Nearby projects are evaluated separately by MSBuild with their selected SDKs.
 
-**Boundary case:** Given src/Ledger.cs builds cleanly without PAL and src/Ledger.csproj evaluates to TRACE;PAL for Release and TRACE;DEBUG for Debug, I run pdd-kit tool pulse-csharp il src/Ledger.cs. The required outcome: the stock build reports no PalLang callee and the project report marks Release but not Debug as DEFINES PAL.
+**Boundary case:** Given src/Ledger.cs has no stock IL calls to PalLang outside [Spec] and [Lemma] and src/Ledger.csproj evaluates to TRACE;PAL for Release and TRACE;DEBUG for Debug, I run pdd-kit tool pulse-csharp il src/Ledger.cs. The required outcome: the stock build reports no PalLang callee and the project report marks Release but not Debug as DEFINES PAL.
 
 **Formal coverage:** The scenarios specify observable behavior. No end-to-end proof is claimed.
 
@@ -39,7 +39,7 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 
 ```mermaid
 flowchart LR
-    before["src/Ledger.cs builds cleanly without PAL and src/Ledger.csproj evaluates to TRACE;PAL for Release and TRACE;DEBUG for Debug"] --> call["I run pdd-kit tool pulse-csharp il src/Ledger.cs"] --> result["the stock build reports no PalLang callee and the project report marks Release but not Debug as DEFINES PAL"]
+    before["src/Ledger.cs has no stock IL calls to PalLang outside [Spec] and [Lemma] and src/Ledger.csproj evaluates to TRACE;PAL for Release and TRACE;DEBUG for Debug"] --> call["I run pdd-kit tool pulse-csharp il src/Ledger.cs"] --> result["the stock build reports no PalLang callee and the project report marks Release but not Debug as DEFINES PAL"]
 ```
 
 **Caption:** A nearby project that defines PAL in Release only is flagged for Release even if the stock build has no PalLang calls.
@@ -52,7 +52,7 @@ flowchart LR
 ```gherkin
 @integration @planned
 Scenario: the stock build reports no PalLang callee and the project report marks Release but not Debug as DEFINES PAL
-  Given src/Ledger.cs builds cleanly without PAL and src/Ledger.csproj evaluates to TRACE;PAL for Release and TRACE;DEBUG for Debug
+  Given src/Ledger.cs has no stock IL calls to PalLang outside [Spec] and [Lemma] and src/Ledger.csproj evaluates to TRACE;PAL for Release and TRACE;DEBUG for Debug
   When I run pdd-kit tool pulse-csharp il src/Ledger.cs
   Then the stock build reports no PalLang callee and the project report marks Release but not Debug as DEFINES PAL
 ```

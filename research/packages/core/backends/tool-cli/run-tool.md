@@ -6,7 +6,7 @@
 
 ## Evidence
 
-The original plan singles out this case: spotLowestPid.
+The shared rules include the shell commands supplied to setup and CI, and the construction of backend-wide check commands. A single TLC invocation does not enumerate all model folders.
 
 ## Proof strategy
 
@@ -18,7 +18,7 @@ Check the [quoted contracts](../../../../../plans/packages/core/backends/tool-cl
 
 [PDD Kit scope and limits](../../../../verification-scope.md) · [PDD Kit terms](../../../../../plans/glossary.md)
 
-Related operations: [`pdd-kit uninstall`](../../../setup/uninstall/uninstall.md), [`pdd-kit tool <backend> install`](../verifier-archives/install.md), [`pdd-kit tool <backend> source`](../source/source.md), [`pdd-kit tool <backend> mutate`](../spec-quality-tools/mutate.md), [`pdd-kit tool <backend> spec-quality`](../spec-quality-tools/spec-quality.md), [`pdd-kit tool <backend> differential`](../spec-quality-tools/differential.md), [`pdd-kit tool pulse-c trust`](../pulse-c/tools/trust.md), [`pdd-kit tool lemmascript trust`](../lemmascript/tools/trust.md), [`pdd-kit tool verus trust`](../verus/tools/trust.md), [`pdd-kit tool verus report`](../verus/tools/report.md), [`pdd-kit tool tla tlc`](../tla/tools/tlc.md), [`pdd-kit tool lemmascript report`](../lemmascript/tools/report.md), [`pdd-kit tool pulse-c survey`](../pulse-c/tools/survey.md), [`pdd-kit tool pulse-csharp report`](../pulse-csharp/tools/report.md).
+Related operations: [`pdd-kit uninstall`](../../../setup/uninstall/uninstall.md), [`pdd-kit tool backend`](../resolve/backend.md), [`pdd-kit tool <backend> install`](../verifier-archives/install.md), [`pdd-kit tool <backend> source`](../source/source.md), [`pdd-kit tool <backend> mutate`](../spec-quality-tools/mutate.md), [`pdd-kit tool <backend> spec-quality`](../spec-quality-tools/spec-quality.md), [`pdd-kit tool <backend> differential`](../spec-quality-tools/differential.md), [`pdd-kit tool pulse-c trust`](../pulse-c/tools/trust.md), [`pdd-kit tool lemmascript trust`](../lemmascript/tools/trust.md), [`pdd-kit tool verus trust`](../verus/tools/trust.md), [`pdd-kit tool verus report`](../verus/tools/report.md), [`pdd-kit tool tla tlc`](../tla/tools/tlc.md), [`pdd-kit tool tla cfg`](../tla/tools/cfg.md), [`pdd-kit tool lemmascript report`](../lemmascript/tools/report.md), [`pdd-kit tool pulse-csharp trust`](../pulse-csharp/tools/trust.md).
 
 ## Source revisions
 

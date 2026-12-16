@@ -24,6 +24,8 @@ Related operations: [`install.sh`](install.md).
 
 ## Decisions
 
+The shared installer checks include a passing Windows refusal case: the existing copy survives a checksum mismatch. [Shared cases](install.md#invariants).
+
 This is a proposed acceptance rule, not a reviewed proof claim.
 
 # Entrypoints

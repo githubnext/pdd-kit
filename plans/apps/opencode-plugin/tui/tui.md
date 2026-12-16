@@ -26,7 +26,7 @@ This is a proposed acceptance rule, not a reviewed proof claim.
 
 # Entrypoints
 
-## 1. `@githubnext/pdd-kit-opencode/tui` → [`pddKitTui`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/apps/opencode-plugin/tui.tsx#L4)
+## 1. `@githubnext/pdd-kit-opencode/tui` → [`pddKitTui`](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/apps/opencode-plugin/tui-plugin.ts#L310)
 
 - **Description:** Displays project progress near the session prompt and on the home screen in OpenCode 1 and 2.
 

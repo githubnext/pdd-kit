@@ -10,7 +10,7 @@ Status: draft
 
 - **What it does:** Runs one proof backend's tool, installing its pinned toolchain first when it is missing.
 - **Entrypoints:**
-  - `pdd-kit tool <backend> <tool>` → `runTool`, `isSafeGroupId`, `readCText`, `agreeMask`, `agreeStarts`, `agreeReadings`, `commentLines`, `justified`, `problemCount`, `maskText`, `attributeLineFlags`, `fromRelative`, `slashedPrefix`, `char`, `treeText`, `platformName`, `buildFor`, `rowFor`, `platformLabel`, `nullFile`, `statGroupId`, `blockStart`, `anchorIndex`, `siteOrder`, `siteStanding`, `strayComments`, `strayInSource`, `isTrustedText`, `commentOnlyLine`, `quotedEnd`, `channelOf`, `rustFiles`, `entryStep`, `linkStep`, `stepVerdict`, `trustLine`, `splitOutput`, `readLine`, `issueLine`, `describeReport`, `toolStep`, `planCall`, `truncationNote`, `stderrExcerpt`, `processFailure`, `isEscapeName`, `isSolverOverride`, `isHarmlessOption`, `optionNames`, `isIndentedLang`, `isFenceLine`, `hasHiddenChar`, `lineOf`, `isFieldName`, `fstarMarks`, `step`, `pick`, `tokenEnd`, `close`, `lineEnd`, `line`, `linkFailure`, `readEntries`, `readSdkLines`, `sdkVersion`, `trimmed`, `withSource`, `withObligation`, `withEvidence`, `withRefusal`, `withUnread`, `withIncomplete`: Runs one proof backend's tool, installing its pinned toolchain first when it is missing.
+  - `pdd-kit tool <backend> <tool>` → `runTool`, `pinnedInstallLines`, `isSafeGroupId`, `readCText`, `agreeMask`, `agreeStarts`, `agreeReadings`, `commentLines`, `justified`, `problemCount`, `maskText`, `attributeLineFlags`, `fromRelative`, `slashedPrefix`, `char`, `treeText`, `platformName`, `buildFor`, `rowFor`, `platformLabel`, `nullFile`, `statGroupId`, `blockStart`, `anchorIndex`, `siteOrder`, `siteStanding`, `strayComments`, `strayInSource`, `isTrustedText`, `commentOnlyLine`, `quotedEnd`, `channelOf`, `rustFiles`, `entryStep`, `linkStep`, `stepVerdict`, `trustLine`, `configFolders`, `splitOutput`, `readLine`, `issueLine`, `describeReport`, `toolStep`, `planCall`, `verifiedDownloadLines`, `truncationNote`, `stderrExcerpt`, `processFailure`, `isEscapeName`, `isSolverOverride`, `isHarmlessOption`, `optionNames`, `isIndentedLang`, `isFenceLine`, `hasHiddenChar`, `lineOf`, `isFieldName`, `fstarMarks`, `step`, `pick`, `tokenEnd`, `close`, `lineEnd`, `line`, `linkFailure`, `readEntries`, `readSdkLines`, `sdkVersion`, `trimmed`, `withSource`, `withObligation`, `withEvidence`, `withRefusal`, `withUnread`, `withIncomplete`: Runs one proof backend's tool, installing its pinned toolchain first when it is missing.
 
 [Module](__plan__.md) · [Research](../../../../../research/packages/core/backends/tool-cli/run-tool.md) · [Proof strategy](../../../../../research/packages/core/backends/tool-cli/run-tool.md#proof-strategy) · [Source](../../../../../packages/core/src/backends/tool-cli.ts)
 
@@ -18,7 +18,7 @@ Status: draft
 
 **Conditions and security:** Dispatch a known backend and tool with the supplied arguments. Do not run a partially installed tool.
 
-Related operations: [`pdd-kit uninstall`](../../../setup/uninstall/uninstall.md), [`pdd-kit tool <backend> install`](../verifier-archives/install.md), [`pdd-kit tool <backend> source`](../source/source.md), [`pdd-kit tool <backend> mutate`](../spec-quality-tools/mutate.md), [`pdd-kit tool <backend> spec-quality`](../spec-quality-tools/spec-quality.md), [`pdd-kit tool <backend> differential`](../spec-quality-tools/differential.md), [`pdd-kit tool pulse-c trust`](../pulse-c/tools/trust.md), [`pdd-kit tool lemmascript trust`](../lemmascript/tools/trust.md), [`pdd-kit tool verus trust`](../verus/tools/trust.md), [`pdd-kit tool verus report`](../verus/tools/report.md), [`pdd-kit tool tla tlc`](../tla/tools/tlc.md), [`pdd-kit tool lemmascript report`](../lemmascript/tools/report.md), [`pdd-kit tool pulse-c survey`](../pulse-c/tools/survey.md), [`pdd-kit tool pulse-csharp report`](../pulse-csharp/tools/report.md).
+Related operations: [`pdd-kit uninstall`](../../../setup/uninstall/uninstall.md), [`pdd-kit tool backend`](../resolve/backend.md), [`pdd-kit tool <backend> install`](../verifier-archives/install.md), [`pdd-kit tool <backend> source`](../source/source.md), [`pdd-kit tool <backend> mutate`](../spec-quality-tools/mutate.md), [`pdd-kit tool <backend> spec-quality`](../spec-quality-tools/spec-quality.md), [`pdd-kit tool <backend> differential`](../spec-quality-tools/differential.md), [`pdd-kit tool pulse-c trust`](../pulse-c/tools/trust.md), [`pdd-kit tool lemmascript trust`](../lemmascript/tools/trust.md), [`pdd-kit tool verus trust`](../verus/tools/trust.md), [`pdd-kit tool verus report`](../verus/tools/report.md), [`pdd-kit tool tla tlc`](../tla/tools/tlc.md), [`pdd-kit tool tla cfg`](../tla/tools/cfg.md), [`pdd-kit tool lemmascript report`](../lemmascript/tools/report.md), [`pdd-kit tool pulse-csharp trust`](../pulse-csharp/tools/trust.md).
 
 ## Decisions
 
@@ -26,7 +26,7 @@ Related operations: [`pdd-kit uninstall`](../../../setup/uninstall/uninstall.md)
 
 # Entrypoints
 
-## 1. `pdd-kit tool <backend> <tool>` → [`runTool`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tool-cli.ts#L254-L314), [`isSafeGroupId`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/process-group-rules.ts#L7-L10), `readCText`, `agreeMask`, `agreeStarts`, `agreeReadings`, `commentLines`, `justified`, `problemCount`, `maskText`, `attributeLineFlags`, `fromRelative`, `slashedPrefix`, `char`, `treeText`, `platformName`, `buildFor`, `rowFor`, `platformLabel`, `nullFile`, `statGroupId`, `blockStart`, `anchorIndex`, `siteOrder`, `siteStanding`, `strayComments`, `strayInSource`, `isTrustedText`, `commentOnlyLine`, `quotedEnd`, `channelOf`, `rustFiles`, `entryStep`, `linkStep`, `stepVerdict`, `trustLine`, `splitOutput`, `readLine`, `issueLine`, `describeReport`, `toolStep`, `planCall`, `truncationNote`, `stderrExcerpt`, `processFailure`, `isEscapeName`, `isSolverOverride`, `isHarmlessOption`, `optionNames`, `isIndentedLang`, `isFenceLine`, `hasHiddenChar`, `lineOf`, `isFieldName`, `fstarMarks`, `step`, `pick`, `tokenEnd`, `close`, `lineEnd`, `line`, `linkFailure`, `readEntries`, `readSdkLines`, `sdkVersion`, `trimmed`, `withSource`, `withObligation`, `withEvidence`, `withRefusal`, `withUnread`, `withIncomplete`
+## 1. `pdd-kit tool <backend> <tool>` → [`runTool`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tool-cli.ts#L254-L314), [`pinnedInstallLines`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/pinned-download-rules.ts#L102-L108), `isSafeGroupId`, `readCText`, `agreeMask`, `agreeStarts`, `agreeReadings`, `commentLines`, `justified`, `problemCount`, `maskText`, `attributeLineFlags`, `fromRelative`, `slashedPrefix`, `char`, `treeText`, `platformName`, `buildFor`, `rowFor`, `platformLabel`, `nullFile`, `statGroupId`, `blockStart`, `anchorIndex`, `siteOrder`, `siteStanding`, `strayComments`, `strayInSource`, `isTrustedText`, `commentOnlyLine`, `quotedEnd`, `channelOf`, `rustFiles`, `entryStep`, `linkStep`, `stepVerdict`, `trustLine`, `configFolders`, `splitOutput`, `readLine`, `issueLine`, `describeReport`, `toolStep`, `planCall`, `verifiedDownloadLines`, `truncationNote`, `stderrExcerpt`, `processFailure`, `isEscapeName`, `isSolverOverride`, `isHarmlessOption`, `optionNames`, `isIndentedLang`, `isFenceLine`, `hasHiddenChar`, `lineOf`, `isFieldName`, `fstarMarks`, `step`, `pick`, `tokenEnd`, `close`, `lineEnd`, `line`, `linkFailure`, `readEntries`, `readSdkLines`, `sdkVersion`, `trimmed`, `withSource`, `withObligation`, `withEvidence`, `withRefusal`, `withUnread`, `withIncomplete`
 
 - **Description:** Runs one proof backend's tool, installing its pinned toolchain first when it is missing.
 
@@ -34,6 +34,18 @@ Related operations: [`pdd-kit uninstall`](../../../setup/uninstall/uninstall.md)
 
 <details>
 <summary>Formal spec</summary>
+
+[`pinned-download-rules.ts:102-108`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/pinned-download-rules.ts#L102-L108)
+
+```typescript
+export function pinnedInstallLines(part: string, file: string, url: string, sha256: string, after: string[]): string[] {
+  //@ type k nat
+  // A tool download that pdd-kit pins by SHA-256 is unpacked or kept only after its SHA-256 matches the pin
+  //@ ensures \result.length === 5 + after.length
+  //@ ensures \result[0] === "set -eu"
+  //@ ensures forall(k: nat, k < 4 && k < verifiedDownloadLines(part, file, url, sha256).length ==> \result[k + 1] === verifiedDownloadLines(part, file, url, sha256)[k])
+  //@ ensures forall(k: nat, k < after.length ==> \result[k + 5] === after[k])
+```
 
 [`process-group-rules.ts:7-10`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/process-group-rules.ts#L7-L10)
 
@@ -522,6 +534,18 @@ export function trustLine(hasFiles: boolean): string {
   //@ ensures !hasFiles ==> \result === "if [ -s trusted.txt ]; then pdd-kit tool verus trust --crate . --expect trusted.txt; else pdd-kit tool verus trust --crate .; fi"
 ```
 
+[`tla-backend-rules.ts:96-102`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tla-backend-rules.ts#L96-L102)
+
+```typescript
+export function configFolders(paths: string[], root: string, legacyRoot: string, unitFolder: string, legacyFolder: string): string[] {
+  //@ type k nat
+  // The TLC check runs the configurations of each folder right below models/tla or verified/tla that a unit's file path names, once each in the paths' order, and of the unit's own folders when none does
+  //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> \result === foldersFrom(paths, root, legacyRoot, 0, [])
+  //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> forall(f: string, (f in \result) <==> exists(k: nat, k < paths.length && f !== "" && (f === configFolder(paths[k], root) || f === configFolder(paths[k], legacyRoot))))
+  //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> forall(i: nat, forall(j: nat, i < j && j < \result.length ==> \result[i] !== \result[j]))
+  //@ ensures !exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> \result.length === 2 && \result[0] === unitFolder && \result[1] === legacyFolder
+```
+
 [`fstar-rules.ts:71-74`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/readers/fstar-rules.ts#L71-L74)
 
 ```typescript
@@ -610,6 +634,18 @@ export function planCall(words: string[]): PlanCall {
   //@ ensures forall(p: nat, p < words.length && words[p] === "--repo" && forall(k: nat, k < p ==> words[k] !== "--repo") ==> \result.files === words.slice(0, p).concat(words.slice(p + 2)) && (\result.hasRepo <==> p + 1 < words.length) && (\result.hasRepo ==> \result.repo === words[p + 1]))
   //@ ensures !\result.hasRepo ==> \result.repo === ""
   //@ ensures \result.ok <==> (\result.files.length > 0 && forall(k: nat, k < \result.files.length ==> \result.files[k].slice(0, 2) !== "--") && (("--repo" in words) ==> (\result.hasRepo && \result.repo.slice(0, 2) !== "--")))
+```
+
+[`pinned-download-rules.ts:83-89`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/pinned-download-rules.ts#L83-L89)
+
+```typescript
+export function verifiedDownloadLines(part: string, file: string, url: string, sha256: string): string[] {
+  // A pinned download goes to a file of its own and becomes the destination only by its last line, after one that exits 1 unless its SHA-256 is the pinned one
+  //@ ensures \result.length === 4
+  //@ ensures \result[0] === "curl -sSfL --retry 3 -o " + part + " " + url
+  //@ ensures \result[1] === "sum=$( (sha256sum " + part + " 2>/dev/null || shasum -a 256 " + part + ") | cut -d' ' -f1)"
+  //@ ensures \result[2] === "if [ \"$sum\" != " + sha256 + " ]; then echo " + file + "\" from \"" + url + "\" has sha256 $sum, not the pinned " + sha256 + "\" >&2; rm -f " + part + "; exit 1; fi"
+  //@ ensures \result[3] === "mv " + part + " " + file
 ```
 
 [`process-result-rules.ts:10-12`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/workflows/lib/process-result-rules.ts#L10-L12)
@@ -880,6 +916,168 @@ export function withIncomplete(line: string, ledger: Ledger): Ledger {
 </details>
 
 ### Invariants
+
+<details>
+<summary>A tool download that pdd-kit pins by SHA-256 is unpacked or kept only after its SHA-256 matches the pin</summary>
+
+```mermaid
+flowchart LR
+    d["verus-0.2026.11.29-x86-linux.zip"] --> sum{"SHA-256 is the pinned one?"}
+    sum -- no --> stop["stops, naming both hashes; nothing installed"]
+    sum -- yes --> unpack["unpacked, then moved into the tools folder"]
+```
+
+**Caption:** A download whose SHA-256 isn't the pinned one stops the install before anything is unpacked.
+
+**Formal spec**
+
+[`pinned-download-rules.ts:102-108`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/pinned-download-rules.ts#L102-L108)
+
+```typescript
+export function pinnedInstallLines(part: string, file: string, url: string, sha256: string, after: string[]): string[] {
+  //@ type k nat
+  // A tool download that pdd-kit pins by SHA-256 is unpacked or kept only after its SHA-256 matches the pin
+  //@ ensures \result.length === 5 + after.length
+  //@ ensures \result[0] === "set -eu"
+  //@ ensures forall(k: nat, k < 4 && k < verifiedDownloadLines(part, file, url, sha256).length ==> \result[k + 1] === verifiedDownloadLines(part, file, url, sha256)[k])
+  //@ ensures forall(k: nat, k < after.length ==> \result[k + 5] === after[k])
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: Apalache's archive is unpacked only after its download is checked and moved into place</summary>
+
+```gherkin
+@test @proved @spotApalacheInstall
+Scenario: Apalache's archive is unpacked only after its download is checked and moved into place
+  Given Apalache's archive, its pin, and tar xzf then rm as what follows
+  When  the install lines are written
+  Then  they are set -eu, the four download lines, tar xzf apalache.tgz and rm apalache.tgz, in that order
+```
+
+</details>
+
+<details>
+<summary>Scenario: refuted: the archive is unpacked before the download</summary>
+
+```gherkin
+@test @refuted @refuteUnpackFirst
+Scenario: refuted: the archive is unpacked before the download
+  Given the same install
+  When  the install lines are written
+  Then  the second line would be tar xzf, which Lean doesn't prove
+```
+
+</details>
+
+<details>
+<summary>Scenario: refuted: the install goes on after a failed line</summary>
+
+```gherkin
+@test @refuted @refuteNoErrexit
+Scenario: refuted: the install goes on after a failed line
+  Given the same install
+  When  the install lines are written
+  Then  the first line would be set -u, which Lean doesn't prove
+```
+
+</details>
+
+<details>
+<summary>Scenario: refuted: the unpack line is dropped</summary>
+
+```gherkin
+@test @refuted @refuteUnpackDropped
+Scenario: refuted: the unpack line is dropped
+  Given the same install
+  When  the install lines are written
+  Then  the sixth line would be rm apalache.tgz, which Lean doesn't prove
+```
+
+</details>
+
+<details>
+<summary>Scenario: the jar's install ends with the move</summary>
+
+```gherkin
+@test @proved @spotJarInstall
+Scenario: the jar's install ends with the move
+  Given the jar and nothing to follow
+  When  the install lines are written
+  Then  there are five, the last moving tla2tools.jar.part to tla2tools.jar
+```
+
+</details>
+
+<details>
+<summary>Scenario: the documented Verus install checks the zip's SHA-256 before it unpacks anything</summary>
+
+```gherkin
+@integration @passed
+Scenario: the documented Verus install checks the zip's SHA-256 before it unpacks anything
+  Given a Verus download
+  When  the documented install runs
+  Then  it checks the SHA-256 before it unpacks
+```
+
+</details>
+
+<details>
+<summary>Scenario: a download whose SHA-256 isn't the pinned one is never installed: the install stops naming both hashes</summary>
+
+```gherkin
+@integration @passed
+Scenario: a download whose SHA-256 isn't the pinned one is never installed: the install stops naming both hashes
+  Given a TLA+ tools download with the wrong SHA-256
+  When  the install runs
+  Then  it stops naming both hashes
+  And   nothing is installed
+```
+
+</details>
+
+<details>
+<summary>Scenario: the TLA+ tools jar's and Apalache's downloads are what tla/pins.ts ran before the rule: the same lines, and a check that prints the same message</summary>
+
+```gherkin
+@integration @passed
+Scenario: the TLA+ tools jar's and Apalache's downloads are what tla/pins.ts ran before the rule: the same lines, and a check that prints the same message
+  Given the jar's and Apalache's pins
+  When  their download lines are written and their checks run in sh with another SHA-256
+  Then  the lines are the ones tla/pins.ts wrote, but for the message line, which prints the same message, exits 1 and removes the download
+```
+
+</details>
+
+<details>
+<summary>Scenario: a download whose SHA-256 isn't the pin says so with its name and address as they are, removes it and exits 1, and runs nothing they hold</summary>
+
+```gherkin
+@integration @passed
+Scenario: a download whose SHA-256 isn't the pin says so with its name and address as they are, removes it and exits 1, and runs nothing they hold
+  Given a name holding $(touch ran) and an address holding `touch ran` and $HOME
+  When  the check runs in sh with another SHA-256
+  Then  it prints them as they are, removes the download and exits 1
+  And   nothing named ran is made
+```
+
+</details>
+
+<details>
+<summary>Scenario: the pinned download rules keep their contracts in Node on edge words, lone surrogates included</summary>
+
+```gherkin
+@integration @passed
+Scenario: the pinned download rules keep their contracts in Node on edge words, lone surrogates included
+  Given 144 pairs of edge words, astral characters and lone surrogates among them
+  When  the download and install lines are written and the pin check decides
+  Then  each is what its contract says
+```
+
+</details>
+
+</details>
 
 <details>
 <summary>The process group rule accepts a PID only from 2 to 2147483647, never pdd-kit's own PID, and never its own process group when that group is known</summary>
@@ -8789,6 +8987,263 @@ Scenario: verus-backend-rules-domain.test.ts: each rule against the expression i
 </details>
 
 <details>
+<summary>The TLC check runs the configurations of each folder right below models/tla or verified/tla that a unit's file path names, once each in the paths' order, and of the unit's own folders when none does</summary>
+
+```mermaid
+flowchart LR
+  p["verified/tla/Old/Old.tla, models/tla/B/B.tla, verified/tla/Old/MC.cfg, models/tla/A/A.tla"] --> r["configuration rule"]
+  r --> o["verified/tla/Old, models/tla/B, models/tla/A"]
+  n["unit Unit, files models/tla/Spec.tla and specs/Unit/Unit.tla"] --> r2["configuration rule"]
+  r2 --> o2["models/tla/Unit, verified/tla/Unit"]
+```
+
+**Caption:** Each folder a path names is checked once, in the order the paths first name it. With none, TLC checks the unit's own two folders.
+
+**Formal spec**
+
+[`tla-backend-rules.ts:96-102`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tla-backend-rules.ts#L96-L102)
+
+```typescript
+export function configFolders(paths: string[], root: string, legacyRoot: string, unitFolder: string, legacyFolder: string): string[] {
+  //@ type k nat
+  // The TLC check runs the configurations of each folder right below models/tla or verified/tla that a unit's file path names, once each in the paths' order, and of the unit's own folders when none does
+  //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> \result === foldersFrom(paths, root, legacyRoot, 0, [])
+  //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> forall(f: string, (f in \result) <==> exists(k: nat, k < paths.length && f !== "" && (f === configFolder(paths[k], root) || f === configFolder(paths[k], legacyRoot))))
+  //@ ensures exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> forall(i: nat, forall(j: nat, i < j && j < \result.length ==> \result[i] !== \result[j]))
+  //@ ensures !exists(k: nat, k < paths.length && (configFolder(paths[k], root) !== "" || configFolder(paths[k], legacyRoot) !== "")) ==> \result.length === 2 && \result[0] === unitFolder && \result[1] === legacyFolder
+```
+
+[`tla-backend-rules.ts:79-88`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tla-backend-rules.ts#L79-L88)
+
+```typescript
+export function foldersFrom(paths: string[], root: string, legacyRoot: string, k: number, acc: string[]): string[] {
+  //@ type k nat
+  //@ decreases paths.length - k
+  if (k >= paths.length) return acc;
+  const inRoot = configFolder(paths[k]!, root);
+  const withRoot = inRoot !== "" && !acc.includes(inRoot) ? acc.concat([inRoot]) : acc;
+  const inLegacy = configFolder(paths[k]!, legacyRoot);
+  const withLegacy = inLegacy !== "" && !withRoot.includes(inLegacy) ? withRoot.concat([inLegacy]) : withRoot;
+  return foldersFrom(paths, root, legacyRoot, k + 1, withLegacy);
+}
+```
+
+[`tla-backend-rules.ts:60-65`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/tla/tla-backend-rules.ts#L60-L65)
+
+```typescript
+export function configFolder(path: string, root: string): string {
+  // Note: a call is the function itself, which the configuration rule's loop relies on.
+  //@ ensures \result === configFolder(path, root)
+  // Note: the rule itself, which the configuration rule's contract names.
+  //@ ensures path.slice(0, root.length + 1) === root + "/" && path.slice(root.length + 1, path.length).indexOf("/") >= 0 ==> \result === root + "/" + path.slice(root.length + 1, path.length).slice(0, path.slice(root.length + 1, path.length).indexOf("/"))
+  //@ ensures !(path.slice(0, root.length + 1) === root + "/" && path.slice(root.length + 1, path.length).indexOf("/") >= 0) ==> \result === ""
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: folders come once each, in the order the paths first name them, a path's models/tla folder before its verified/tla one</summary>
+
+```gherkin
+@test @proved @spotFoldersInOrder
+Scenario: folders come once each, in the order the paths first name them, a path's models/tla folder before its verified/tla one
+  Given the unit's files verified/tla/Old/Old.tla, models/tla/B/B.tla, verified/tla/Old/MC.cfg, models/tla/A/A.tla and models/tla/B/MC.cfg
+  When  the configuration rule picks the folders
+  Then  they are verified/tla/Old, models/tla/B and models/tla/A, in that order
+```
+
+</details>
+
+<details>
+<summary>Scenario: the folders reordered</summary>
+
+```gherkin
+@test @refuted @refuteFoldersReordered
+Scenario: the folders reordered
+  Given the same files as spotFoldersInOrder
+  When  the configuration rule picks the folders
+  Then  Lean can't prove the first is models/tla/B
+```
+
+</details>
+
+<details>
+<summary>Scenario: a repeated folder kept twice</summary>
+
+```gherkin
+@test @refuted @refuteRepeatedFolderKeptTwice
+Scenario: a repeated folder kept twice
+  Given the same files as spotFoldersInOrder
+  When  the configuration rule picks the folders
+  Then  Lean can't prove there are 4
+```
+
+</details>
+
+<details>
+<summary>Scenario: a unit's files name the folders whose configurations TLC checks, one in each place</summary>
+
+```gherkin
+@test @proved @spotFoldersOfUnitFiles
+Scenario: a unit's files name the folders whose configurations TLC checks, one in each place
+  Given the unit's files models/tla/Handshake/Handshake.tla, models/tla/Handshake/MCHandshake.cfg, verified/tla/Old/Old.tla and README.md
+  When  the configuration rule picks the folders
+  Then  models/tla/Handshake and verified/tla/Old are among them
+  And   models/tla and models/tla/Handshake/MCHandshake.cfg are not
+```
+
+</details>
+
+<details>
+<summary>Scenario: a unit with no file in a folder under either place checks its own two folders</summary>
+
+```gherkin
+@test @proved @spotOwnFolders
+Scenario: a unit with no file in a folder under either place checks its own two folders
+  Given the unit's files models/tla/Spec.tla, specs/Unit/Unit.tla and models/tlax/Unit/Unit.tla
+  When  the configuration rule picks the folders
+  Then  they are models/tla/Unit and verified/tla/Unit
+```
+
+</details>
+
+<details>
+<summary>Scenario: a file taken for a folder</summary>
+
+```gherkin
+@test @refuted @refuteFileTakenForAFolder
+Scenario: a file taken for a folder
+  Given the same files as spotFoldersOfUnitFiles
+  When  the configuration rule picks the folders
+  Then  Lean can't prove models/tla/Handshake/MCHandshake.cfg is among them
+```
+
+</details>
+
+<details>
+<summary>Scenario: the verified/tla folder left out</summary>
+
+```gherkin
+@test @refuted @refuteLegacyFolderLeftOut
+Scenario: the verified/tla folder left out
+  Given the same files as spotFoldersOfUnitFiles
+  When  the configuration rule picks the folders
+  Then  Lean can't prove verified/tla/Old is left out
+```
+
+</details>
+
+<details>
+<summary>Scenario: the unit's own folders dropped</summary>
+
+```gherkin
+@test @refuted @refuteOwnFoldersDropped
+Scenario: the unit's own folders dropped
+  Given the same files as spotOwnFolders
+  When  the configuration rule picks the folders
+  Then  Lean can't prove it picks none
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>The tlc and cfg tools and the TLC check act on the rules' answers as the code they replaced did</summary>
+
+```mermaid
+flowchart LR
+  g["8,421 argument lists and 432 paths, astral and lone surrogate names among them"] --> old["the code the rules replaced"]
+  g --> new["the proved rules"]
+  old --> same["the same answer every time"]
+  new --> same
+```
+
+**Caption:** On every generated argument list and path, the rules give the answer the code they replaced gave.
+
+**Tests**
+
+<details>
+<summary>Scenario: the option rule gives each option the value the code it replaced gave, on every argument list</summary>
+
+```gherkin
+@integration @passed
+Scenario: the option rule gives each option the value the code it replaced gave, on every argument list
+  Given every argument list of up to three words from --config, --out, Spec.tla, an astral and a lone surrogate .tla name and others
+  When  the option rule reads --config and --out
+  Then  each value is the one indexOf and the next argument gave
+```
+
+</details>
+
+<details>
+<summary>Scenario: the spec rule and the options rule pick the spec and TLC's arguments the code they replaced picked</summary>
+
+```gherkin
+@integration @passed
+Scenario: the spec rule and the options rule pick the spec and TLC's arguments the code they replaced picked
+  Given the same argument lists
+  When  the spec rule and the options rule pick the spec and TLC's arguments
+  Then  they are the ones filter, find and endsWith gave
+```
+
+</details>
+
+<details>
+<summary>Scenario: the configuration file rule names the file the code it replaced named</summary>
+
+```gherkin
+@integration @passed
+Scenario: the configuration file rule names the file the code it replaced named
+  Given each word, alone, after /w/, and doubled
+  When  the configuration file rule names the configuration
+  Then  it is the one replace(/\.tla$/, ".cfg") gave
+```
+
+</details>
+
+<details>
+<summary>Scenario: the model rule picks the argument the code it replaced picked</summary>
+
+```gherkin
+@integration @passed
+Scenario: the model rule picks the argument the code it replaced picked
+  Given the same argument lists
+  When  the model rule looks for the model
+  Then  it is the one find with startsWith("--") gave
+```
+
+</details>
+
+<details>
+<summary>Scenario: the configuration rule picks the folders the code it replaced picked, on paths written with slashes or backslashes</summary>
+
+```gherkin
+@integration @passed
+Scenario: the configuration rule picks the folders the code it replaced picked, on paths written with slashes or backslashes
+  Given paths of two segments from models, tla, models/tla, verified/tla, an astral and a lone surrogate name, written with / or \
+  When  the configuration rule picks the folders
+  Then  they are the ones split("/") and a Set gave, in that order
+```
+
+</details>
+
+<details>
+<summary>Scenario: the check and prove commands run TLC from the pinned jar on every configuration of the unit's folder, and prove also fails on an unchecked result</summary>
+
+```gherkin
+@integration @passed
+Scenario: the check and prove commands run TLC from the pinned jar on every configuration of the unit's folder, and prove also fails on an unchecked result
+  Given a TLA+ unit
+  When  the backend's check and prove commands are read
+  Then  each runs TLC on the unit folder's configurations
+```
+
+</details>
+
+</details>
+
+<details>
 <summary>The F* output rule splits F*'s output at each line feed, and drops one carriage return before each line feed and no other character.</summary>
 
 ```mermaid
@@ -10579,6 +11034,101 @@ Scenario: planCall answers what its contract says, for words that are plans, --r
   Given every list of up to four words from a.md, --repo, dir, --x, the empty word and a lone surrogate
   When  planCall reads each list
   Then  its files, folder and verdict are the contract's
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>A pinned download goes to a file of its own and becomes the destination only by its last line, after one that exits 1 unless its SHA-256 is the pinned one</summary>
+
+```mermaid
+flowchart LR
+  C["curl -o tla2tools.jar.part"] --> H["sum: its SHA-256"] --> Q{"sum is 936a...0e88?"}
+  Q -- no --> R["rm -f tla2tools.jar.part; exit 1"]
+  Q -- yes --> M["mv tla2tools.jar.part tla2tools.jar"]
+```
+
+**Caption:** The jar's download is written to tla2tools.jar.part, removed with exit 1 unless its SHA-256 is the pin, and only then moved to tla2tools.jar by the last line.
+
+**Formal spec**
+
+[`pinned-download-rules.ts:83-89`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/pinned-download-rules.ts#L83-L89)
+
+```typescript
+export function verifiedDownloadLines(part: string, file: string, url: string, sha256: string): string[] {
+  // A pinned download goes to a file of its own and becomes the destination only by its last line, after one that exits 1 unless its SHA-256 is the pinned one
+  //@ ensures \result.length === 4
+  //@ ensures \result[0] === "curl -sSfL --retry 3 -o " + part + " " + url
+  //@ ensures \result[1] === "sum=$( (sha256sum " + part + " 2>/dev/null || shasum -a 256 " + part + ") | cut -d' ' -f1)"
+  //@ ensures \result[2] === "if [ \"$sum\" != " + sha256 + " ]; then echo " + file + "\" from \"" + url + "\" has sha256 $sum, not the pinned " + sha256 + "\" >&2; rm -f " + part + "; exit 1; fi"
+  //@ ensures \result[3] === "mv " + part + " " + file
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: the TLA+ tools jar's download, word for word</summary>
+
+```gherkin
+@test @proved @spotJarDownload
+Scenario: the TLA+ tools jar's download, word for word
+  Given the jar's name, address and pinned SHA-256, its .part beside it
+  When  the download lines are written
+  Then  curl writes the .part, its SHA-256 is read, a different one removes it and exits 1, and only the last line moves it to tla2tools.jar
+```
+
+</details>
+
+<details>
+<summary>Scenario: refuted: curl writes the jar itself</summary>
+
+```gherkin
+@test @refuted @refuteStraightToFile
+Scenario: refuted: curl writes the jar itself
+  Given the same jar
+  When  the download lines are written
+  Then  curl would write tla2tools.jar directly, which Lean doesn't prove
+```
+
+</details>
+
+<details>
+<summary>Scenario: refuted: the move comes before the check</summary>
+
+```gherkin
+@test @refuted @refuteMoveBeforeCheck
+Scenario: refuted: the move comes before the check
+  Given the same jar
+  When  the download lines are written
+  Then  the third line would move it into place, which Lean doesn't prove
+```
+
+</details>
+
+<details>
+<summary>Scenario: refuted: the check has no line of its own</summary>
+
+```gherkin
+@test @refuted @refuteThreeLines
+Scenario: refuted: the check has no line of its own
+  Given the same jar
+  When  the download lines are written
+  Then  there would be three lines, which Lean doesn't prove
+```
+
+</details>
+
+<details>
+<summary>Scenario: the caller's quoted words stay as they are spelled</summary>
+
+```gherkin
+@test @proved @spotQuotedWords
+Scenario: the caller's quoted words stay as they are spelled
+  Given the words 'a b.part', 'a b' and 'file:///x y'
+  When  the download lines are written
+  Then  the download, the message, the removal and the move hold them as spelled
 ```
 
 </details>

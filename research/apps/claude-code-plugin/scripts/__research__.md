@@ -7,4 +7,5 @@ The session hook and server launcher are shared with other plugin distributions.
 ## Operations
 
 - [`pdd-kit-mcp`](pdd-kit-mcp.md)
+- [`progress-hook.mjs`](progress-hook.md)
 - [`session-env.mjs`](session-env.md)

@@ -10,7 +10,7 @@ Status: draft
 
 - **What it does:** Names the proof backend that checks a unit of code, and why, or why none does.
 - **Entrypoints:**
-  - `pdd-kit tool backend` → `resolveBackend`, `firstRoute`, `afterAnswer`, `languageApplies`, `subjectModel`, `inPlaceFirst`, `splitAtStar`, `chooseAlias`, `fillTarget`, `isRelativeSpecifier`, `isTypeScriptPath`, `compiledSource`, `staysInRoot`, `withoutComments`, `withoutTrailingCommas`, `placeProblems`, `claimProblems`, `registryFaults`, `folderProblems`, `skillProblems`, `subjectNamed`, `withoutLocation`, `isTestPath`, `firstMentioned`, `exactSetting`, `folderSetting`, `tlaModuleName`: Names the proof backend that checks a unit of code, and why, or why none does.
+  - `pdd-kit tool backend` → `resolveBackend`, `firstRoute`, `afterAnswer`, `languageApplies`, `subjectModel`, `inPlaceFirst`, `splitAtStar`, `chooseAlias`, `fillTarget`, `isRelativeSpecifier`, `isTypeScriptPath`, `compiledSource`, `staysInRoot`, `withoutComments`, `withoutTrailingCommas`, `placeProblems`, `claimProblems`, `registryFaults`, `folderProblems`, `skillProblems`, `subjectNamed`, `withoutLocation`, `isTestPath`, `firstMentioned`, `exactSetting`, `folderSetting`, `tlaModuleName`, `jsonLines`, `innerAttributeLines`: Names the proof backend that checks a unit of code, and why, or why none does.
 
 [Module](__plan__.md) · [Research](../../../../../research/packages/core/backends/resolve/backend.md) · [Proof strategy](../../../../../research/packages/core/backends/resolve/backend.md#proof-strategy) · [Source](../../../../../packages/core/src/backends/resolve.ts)
 
@@ -26,7 +26,7 @@ Related operations: [`pdd-kit tool <backend> <tool>`](../tool-cli/run-tool.md).
 
 # Entrypoints
 
-## 1. `pdd-kit tool backend` → [`resolveBackend`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/resolve.ts#L179-L220), [`firstRoute`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/route-rules.ts#L53-L83), `afterAnswer`, `languageApplies`, `subjectModel`, `inPlaceFirst`, `splitAtStar`, `chooseAlias`, `fillTarget`, `isRelativeSpecifier`, `isTypeScriptPath`, `compiledSource`, `staysInRoot`, `withoutComments`, `withoutTrailingCommas`, `placeProblems`, `claimProblems`, `registryFaults`, `folderProblems`, `skillProblems`, `subjectNamed`, `withoutLocation`, `isTestPath`, `firstMentioned`, `exactSetting`, `folderSetting`, `tlaModuleName`
+## 1. `pdd-kit tool backend` → [`resolveBackend`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/resolve.ts#L179-L220), [`firstRoute`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/route-rules.ts#L53-L83), `afterAnswer`, `languageApplies`, `subjectModel`, `inPlaceFirst`, `splitAtStar`, `chooseAlias`, `fillTarget`, `isRelativeSpecifier`, `isTypeScriptPath`, `compiledSource`, `staysInRoot`, `withoutComments`, `withoutTrailingCommas`, `placeProblems`, `claimProblems`, `registryFaults`, `folderProblems`, `skillProblems`, `subjectNamed`, `withoutLocation`, `isTestPath`, `firstMentioned`, `exactSetting`, `folderSetting`, `tlaModuleName`, `jsonLines`, `innerAttributeLines`
 
 - **Description:** Names the proof backend that checks a unit of code, and why, or why none does.
 
@@ -331,6 +331,22 @@ export function tlaModuleName(name: string): string {
   //@ ensures moduleWordsPrefix(name, name.length) === "" ==> \result === "Unit"
   //@ ensures moduleWordsPrefix(name, name.length) !== "" && isLocationDigit(moduleWordsPrefix(name, name.length).slice(0, 1)) ==> \result === "U" + moduleWordsPrefix(name, name.length)
   //@ ensures moduleWordsPrefix(name, name.length) !== "" && !isLocationDigit(moduleWordsPrefix(name, name.length).slice(0, 1)) ==> \result === moduleWordsPrefix(name, name.length)
+```
+
+[`verus-result-rules.ts:209-211`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/verus-result-rules.ts#L209-L211)
+
+```typescript
+export function jsonLines(output: string): string[] {
+  // The Verus probe takes as diagnostic candidates exactly the lines of the output, cut at each newline, that start with a brace
+  //@ ensures \result === jsonLinesFrom(output, 0, 0, [])
+```
+
+[`verus-result-rules.ts:300-302`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/verus-result-rules.ts#L300-L302)
+
+```typescript
+export function innerAttributeLines(lines: string[]): boolean[] {
+  // The Verus probe marks to move before verus! exactly the opening marker lines a file starts with, passing over plain comment lines, and stops at its first other line
+  //@ ensures \result === movedLinesFrom(lines, 0, 0, 0, [])
 ```
 
 </details>
@@ -5522,6 +5538,308 @@ Scenario: a unit's source and project setting are what the code they replaced ch
   Given phrase and :: sources over the same texts, and every three keys among folders, files, the name and lone surrogates
   When  asUnit and unitSetting choose
   Then  each chooses what the replaced code did
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>The Verus probe takes as diagnostic candidates exactly the lines of the output, cut at each newline, that start with a brace</summary>
+
+```mermaid
+flowchart LR
+    o["output lines: a, {x}, indented {y}, {z}"] --> p["probe"] --> d["candidates {x} and {z} only"]
+```
+
+**Caption:** Only lines that begin with a brace become diagnostic candidates, the last line included; an indented line does not. Value domain: no number comes from outside; the positions are the code's own. Strings are proved as Unicode characters and run in Node on UTF-16. Every character the rules test is ASCII, they cut a text only at an ASCII character and return no position, so both readings agree on well-formed text; tests/verus-result-rules.test.ts checks the replaced code against the core on astral characters and lone surrogates.
+
+**Formal spec**
+
+[`verus-result-rules.ts:209-211`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/verus-result-rules.ts#L209-L211)
+
+```typescript
+export function jsonLines(output: string): string[] {
+  // The Verus probe takes as diagnostic candidates exactly the lines of the output, cut at each newline, that start with a brace
+  //@ ensures \result === jsonLinesFrom(output, 0, 0, [])
+```
+
+[`verus-result-rules.ts:192-203`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/verus-result-rules.ts#L192-L203)
+
+```typescript
+//@ pure
+export function jsonLinesFrom(output: string, i: number, start: number, found: string[]): string[] {
+  //@ type i nat
+  //@ type start nat
+  //@ decreases output.length - i
+  if (i >= output.length) return output.slice(start, start + 1) === "{" ? [...found, output.slice(start, output.length)] : found;
+  if (output.slice(i, i + 1) === "\n") {
+    const kept = output.slice(start, start + 1) === "{" ? [...found, output.slice(start, i)] : found;
+    return jsonLinesFrom(output, i + 1, i + 1, kept);
+  }
+  return jsonLinesFrom(output, i + 1, start, found);
+}
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: only the lines that start with a brace are read, the last one included, and an indented one is not</summary>
+
+```gherkin
+@test @proved @spotJsonLines
+Scenario: only the lines that start with a brace are read, the last one included, and an indented one is not
+  Given the output lines a, {x}, " {y}" and {z}
+  When  the probe takes its diagnostic lines
+  Then  it takes {x} and {z}
+```
+
+</details>
+
+<details>
+<summary>Scenario: an empty output has no diagnostic line</summary>
+
+```gherkin
+@test @proved @spotNoJsonLines
+Scenario: an empty output has no diagnostic line
+  Given an empty output
+  When  the probe takes its diagnostic lines
+  Then  it takes none
+```
+
+</details>
+
+<details>
+<summary>Scenario: an indented line read as a diagnostic (a wrong answer that must not prove)</summary>
+
+```gherkin
+@test @refuted @refuteJsonLines
+Scenario: an indented line read as a diagnostic (a wrong answer that must not prove)
+  Given the output lines a, {x}, " {y}" and {z}
+  When  the probe takes its diagnostic lines
+  Then  the claim that it would take " {y}" too does not prove
+```
+
+</details>
+
+<details>
+<summary>Scenario: what Verus refuses is whatever the installed Verus says, never a list in pdd-kit: a file it reports nothing for is taken, and each error it reports is a reason</summary>
+
+```gherkin
+@integration @passed
+Scenario: what Verus refuses is whatever the installed Verus says, never a list in pdd-kit: a file it reports nothing for is taken, and each error it reports is a reason
+  Given a stand-in Verus that prints rustc's JSON diagnostics
+  When  supports() asks it about a file
+  Then  each error it reports is a reason, at its line
+```
+
+</details>
+
+<details>
+<summary>Scenario: real Verus: supports() takes an async fn and refuses an async block and a function pointer type with Verus's own words</summary>
+
+```gherkin
+@integration @passed
+Scenario: real Verus: supports() takes an async fn and refuses an async block and a function pointer type with Verus's own words
+  Given the pinned Verus
+  When  supports() asks it about each file
+  Then  the refusals are Verus's own diagnostics, at their lines
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>The Verus probe marks to move before verus! exactly the opening marker lines a file starts with, passing over plain comment lines, and stops at its first other line</summary>
+
+```mermaid
+flowchart TD
+    l1["//! doc: moved"] --> l2["blank: stays"] --> l3["// plain: stays"] --> l4["#![allow(: moved"] --> l5["x)]: moved"] --> l6["fn f() {}: ends the list"]
+```
+
+**Caption:** Opening marker lines are marked to move, plain comment lines between them stay, and the first other line ends the scan. Value domain: no number comes from outside; the positions are the code's own. Strings are proved as Unicode characters and run in Node on UTF-16. Every character the rules test is ASCII, they cut a text only at an ASCII character and return no position, so both readings agree on well-formed text; tests/verus-result-rules.test.ts checks the replaced code against the core on astral characters and lone surrogates.
+
+**Formal spec**
+
+[`verus-result-rules.ts:300-302`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/verus-result-rules.ts#L300-L302)
+
+```typescript
+export function innerAttributeLines(lines: string[]): boolean[] {
+  // The Verus probe marks to move before verus! exactly the opening marker lines a file starts with, passing over plain comment lines, and stops at its first other line
+  //@ ensures \result === movedLinesFrom(lines, 0, 0, 0, [])
+```
+
+[`verus-result-rules.ts:264-291`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/verus-result-rules.ts#L264-L291)
+
+```typescript
+//@ pure
+export function movedLinesFrom(lines: string[], at: number, mode: number, depth: number, moved: boolean[]): boolean[] {
+  //@ type at nat
+  //@ decreases lines.length - at
+  if (at >= lines.length) return moved;
+  const line = lines[at]!;
+  if (mode === 1) {
+    const commentNext = line.indexOf("*/") >= 0 ? 0 : 1;
+    return movedLinesFrom(lines, at + 1, commentNext, depth, [...moved, true]);
+  }
+  if (mode === 2) {
+    const stillInside = bracketsFrom(line, 0, depth);
+    const attributeNext = stillInside <= 0 ? 0 : 2;
+    return movedLinesFrom(lines, at + 1, attributeNext, stillInside, [...moved, true]);
+  }
+  if (line === "" || (line.slice(0, 2) === "//" && line.slice(0, 3) !== "//!" && line.slice(0, 3) !== "///")) return movedLinesFrom(lines, at + 1, 0, depth, [...moved, false]);
+  if (line.slice(0, 3) === "//!") return movedLinesFrom(lines, at + 1, 0, depth, [...moved, true]);
+  if (line.slice(0, 3) === "/*!") {
+    const openedNext = line.indexOf("*/") >= 0 ? 0 : 1;
+    return movedLinesFrom(lines, at + 1, openedNext, depth, [...moved, true]);
+  }
+  if (line.slice(0, 3) === "#![") {
+    const openInside = bracketsFrom(line, 0, 0);
+    const openNext = openInside <= 0 ? 0 : 2;
+    return movedLinesFrom(lines, at + 1, openNext, openInside, [...moved, true]);
+  }
+  return moved;
+}
+```
+
+[`verus-result-rules.ts:242-257`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/verus-result-rules.ts#L242-L257)
+
+```typescript
+export function bracketDepth(line: string, depth: number): number {
+  // Note: the rule itself, which innerAttributeLines applies to each line of an inner attribute.
+  //@ ensures \result === bracketsFrom(line, 0, depth)
+  //@ type i nat
+  let i = 0;
+  let at = depth;
+  while (i < line.length) {
+    //@ invariant i <= line.length
+    //@ invariant bracketsFrom(line, i, at) === bracketsFrom(line, 0, depth)
+    //@ decreases line.length - i
+    if (line.slice(i, i + 1) === "[") at = at + 1;
+    else if (line.slice(i, i + 1) === "]") at = at - 1;
+    i = i + 1;
+  }
+  return at;
+}
+```
+
+[`verus-result-rules.ts:231-239`](https://github.com/githubnext/pdd-kit/blob/426f1f5c98e97019bd36a7620485ecef6ea79239/packages/core/src/backends/verus/verus-result-rules.ts#L231-L239)
+
+```typescript
+//@ pure
+export function bracketsFrom(line: string, i: number, depth: number): number {
+  //@ type i nat
+  //@ decreases line.length - i
+  if (i >= line.length) return depth;
+  if (line.slice(i, i + 1) === "[") return bracketsFrom(line, i + 1, depth + 1);
+  if (line.slice(i, i + 1) === "]") return bracketsFrom(line, i + 1, depth - 1);
+  return bracketsFrom(line, i + 1, depth);
+}
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: inner doc comments and an inner attribute over two lines are moved, blank lines and plain comments among them are not, and the first code line ends the list</summary>
+
+```gherkin
+@test @proved @spotOpeningItems
+Scenario: inner doc comments and an inner attribute over two lines are moved, blank lines and plain comments among them are not, and the first code line ends the list
+  Given the trimmed lines "//! doc", "", "// plain", "#![allow(", "x)]", "fn f() {}" and "//! late"
+  When  the probe picks the lines to move before verus!
+  Then  it answers moved, not moved, not moved, moved and moved, and nothing for the last two lines
+```
+
+</details>
+
+<details>
+<summary>Scenario: a /*! comment is moved through the line that closes it</summary>
+
+```gherkin
+@test @proved @spotBlockComment
+Scenario: a /*! comment is moved through the line that closes it
+  Given the trimmed lines "/*! a", "b */" and "use x;"
+  When  the probe picks the lines to move before verus!
+  Then  it answers moved and moved, and nothing for use x;
+```
+
+</details>
+
+<details>
+<summary>Scenario: an outer doc comment ends the list, so nothing after it is moved</summary>
+
+```gherkin
+@test @proved @spotOuterDocStops
+Scenario: an outer doc comment ends the list, so nothing after it is moved
+  Given the trimmed lines "/// outer" and "//! inner"
+  When  the probe picks the lines to move before verus!
+  Then  it answers nothing
+```
+
+</details>
+
+<details>
+<summary>Scenario: an inner attribute whose brackets never close is moved through the file's last line</summary>
+
+```gherkin
+@test @proved @spotUnclosedAttribute
+Scenario: an inner attribute whose brackets never close is moved through the file's last line
+  Given the trimmed lines "#![a(" and "b"
+  When  the probe picks the lines to move before verus!
+  Then  it answers moved and moved
+```
+
+</details>
+
+<details>
+<summary>Scenario: a code line ends nothing (a wrong answer that must not prove)</summary>
+
+```gherkin
+@test @refuted @refuteOpeningItems
+Scenario: a code line ends nothing (a wrong answer that must not prove)
+  Given the trimmed lines "//! doc", "", "// plain", "#![allow(", "x)]", "fn f() {}" and "//! late"
+  When  the probe picks the lines to move before verus!
+  Then  the claim that it would go on past fn f() {} and move the late //! line does not prove
+```
+
+</details>
+
+<details>
+<summary>Scenario: an outer doc comment moved (a wrong answer that must not prove)</summary>
+
+```gherkin
+@test @refuted @refuteOuterDocStops
+Scenario: an outer doc comment moved (a wrong answer that must not prove)
+  Given the trimmed lines "/// outer" and "//! inner"
+  When  the probe picks the lines to move before verus!
+  Then  the claim that it would answer for both lines does not prove
+```
+
+</details>
+
+<details>
+<summary>Scenario: the probe moves the lines the code it replaced moved, each line trimmed as before, Unicode spaces and lone surrogates included</summary>
+
+```gherkin
+@integration @passed
+Scenario: the probe moves the lines the code it replaced moved, each line trimmed as before, Unicode spaces and lone surrogates included
+  Given generated files of inner and outer doc comments, block comments, inner attributes and code
+  When  the probe and the code it replaced pick the lines to move
+  Then  both move the same lines
+```
+
+</details>
+
+<details>
+<summary>Scenario: real Verus: a file that opens with inner doc comments or inner attributes is asked about as it is, and a refusal keeps its own line</summary>
+
+```gherkin
+@integration @passed
+Scenario: real Verus: a file that opens with inner doc comments or inner attributes is asked about as it is, and a refusal keeps its own line
+  Given the pinned Verus and files that open with //!, /*! and #![allow(dead_code)]
+  When  supports() asks it about each
+  Then  the documented file is taken and the refusal names line 5
 ```
 
 </details>

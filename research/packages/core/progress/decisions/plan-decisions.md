@@ -14,6 +14,6 @@ Generate plan pages with matching answered bullets before, inside and after the 
 
 This is a proposed test strategy. The boundary example is not a proof for other inputs.
 
-**Trust boundary:** The proposed reader must keep plan keys within the plans tree. A recorded chat reference is only a claim; selecting an answer must not load the chat.
+**Trust boundary:** The reader validates the operation key. Listing answers does not open a chat. A stored reference does not establish that the chat is available.
 
 [PDD Kit: show where verification stands, in every agent's terminal](../verification-progress.md) · [PDD Kit: open the chat behind each step and decision from /pdd-status](../status-chat-links.md) · [Chat sources by agent](../agent-observations.md) · [ChatLinks correspondence](../reference-order-model.md) · [PDD Kit terms](../../../../../plans/glossary.md)

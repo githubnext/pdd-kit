@@ -14,8 +14,6 @@ Status: draft
 
 [Module](__plan__.md) · [Research](../../../../research/apps/opencode-plugin/tui-plugin/status-command.md) · [Proof strategy](../../../../research/apps/opencode-plugin/tui-plugin/status-command.md#proof-strategy) · [Source](../../../../apps/opencode-plugin/tui-plugin.ts)
 
-[StatusPanel correspondence](../../../../research/preview-ownership-model.md)
-
 **Conditions and security:** The lookup may read local chat text. Closing the card prevents a late display update, not necessarily completion of the underlying read.
 
 **Boundary case:** Given I selected the second row, Contracts written and checked, and its preview says Reading the chat, I press Esc and the pending lookup later returns the text late result. The required outcome: the preview stays closed and no dialog displays late result.

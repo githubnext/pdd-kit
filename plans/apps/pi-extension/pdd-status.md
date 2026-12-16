@@ -26,6 +26,8 @@ Related operations: [`Atomic /pdd-status`](../atomic-extension/pdd-status.md).
 
 ## Decisions
 
+The shared host tests passed for both Atomic and Pi, including print mode. The proposed example here is a separate test of Pi. [Shared cases](../atomic-extension/pdd-status.md#invariants).
+
 This is a proposed acceptance rule, not a reviewed proof claim.
 
 # Entrypoints

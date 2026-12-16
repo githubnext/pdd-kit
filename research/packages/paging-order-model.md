@@ -6,7 +6,9 @@ A sequence of keys represents an ordered result set. Each accepted skip extends 
 
 ## Trace evidence
 
-The paging integration test follows the cursor over real search results. There is no TLC replay harness for this model. Treat correspondence beyond the observed pages as an assumption.
+The [end-to-end test](../../packages/core/test/ast-grep-paging-end-to-end.test.ts) follows the cursor over 130 matches. A separate migration check replayed 30 traces on unchanged files. For each total from zero through five, the native search ran with limits 0, 1, 2 and 3. The public wrapper ran with its default limit of 50. Each request ran twice at the same offset.
+
+A temporary TLC module extended the [model checker module](../../models/tla/AstGrepPaging/MCAstGrepPaging.tla). It compared the accumulated line numbers, next offset and completion flag after every Follow step with the observations. All 86 expected states matched, with no states left in the queue. This was a one-time comparison, not an ongoing replay gate or a guarantee about changing files.
 
 ## Operations
 

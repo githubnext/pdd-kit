@@ -2,7 +2,7 @@
 
 [Module](__research__.md) · [Plan](../../../../plans/apps/opencode-plugin/tui/tui.md) · [Invariants](../../../../plans/apps/opencode-plugin/tui/tui.md#invariants)
 
-[Current implementation](../../../../apps/opencode-plugin/tui.tsx) · [`pddKitTui` at the reference revision](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/apps/opencode-plugin/tui.tsx#L4)
+[Current implementation](../../../../apps/opencode-plugin/tui.tsx) · [`pddKitTui` implementation](https://github.com/githubnext/pdd-kit/blob/65714b3bb140feac8076adb4d2b22cd8c48404f5/apps/opencode-plugin/tui-plugin.ts#L310)
 
 ## Evidence
 

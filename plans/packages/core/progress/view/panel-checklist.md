@@ -16,7 +16,7 @@ Status: draft
 
 [PDD Kit: show where verification stands, in every agent's terminal](../../../../../research/packages/core/progress/verification-progress.md) · [PDD Kit: open the chat behind each step and decision from /pdd-status](../../../../../research/packages/core/progress/status-chat-links.md) · [Chat sources by agent](../../../../../research/packages/core/progress/agent-observations.md)
 
-**Conditions and security:** A row denotes available local history. Even a chat label only reports a stored place, not that any reader has found its marker.
+**Conditions and security:** Unrecorded steps also get rows. A row opens only with a key and defined entries. A chat label indicates a stored place, not a verified marker.
 
 **Boundary case:** Given a Plan group with key plan:refunds:1 on the contracts item and one plan.check entry at 2026-12-11T19:13:00Z without a chat place, panelChecklist builds the rows for that group. The required outcome: the contracts row opens step plan:refunds:1 and has no link field.
 

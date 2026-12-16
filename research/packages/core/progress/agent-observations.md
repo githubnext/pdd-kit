@@ -3,9 +3,11 @@
 [Module](__research__.md)
 
 These notes back [the chat-links spec](status-chat-links.md). Each file answers the same
-questions for one agent, at the release installed in December 2026, with a citation for every claim: a run of the
+questions for one agent, at the release installed in December 2026, with evidence from a run of the
 installed agent in a throwaway home with no model calls, a file and line in the installed package, or the source at
 the release tag.
+
+The reports retain the original investigators’ shorthand. References in code spans to temporary paths and earlier notes such as `../IMPLEMENT.md` are historical citations. Those files were not in the checkout. They are not links to additional repository evidence.
 
 1. **Session ID in the shell:** the environment variable, if any, that holds the current session when the agent's
    model runs a shell command, and any variable for the current message or tool call.

@@ -6,7 +6,9 @@
 
 ## Evidence
 
-The resource handler distinguishes its own URI from other requests before constructing a footer.
+The recorded integration test already covers another URI and an absent URI. Both requests produce empty contents. [Shared cases](../../../../../plans/packages/core/mcp/server/pdd-status.md#invariants).
+
+An error would stop Codex refreshing the footer. The handler returns empty contents for an unknown or absent URI. See the [passing cases](../../../../../packages/core/test/mcp.test.ts).
 
 ## Proof strategy
 

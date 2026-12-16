@@ -16,4 +16,4 @@ This is a proposed test strategy. The boundary example is not a proof for other 
 
 **Trust boundary:** The lookup may read local chat text. Closing the card prevents a late display update, not necessarily completion of the underlying read.
 
-[StatusPanel correspondence](../../../preview-ownership-model.md) · [PDD Kit terms](../../../../plans/glossary.md)
+[PDD Kit terms](../../../../plans/glossary.md)
