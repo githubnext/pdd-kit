@@ -36,7 +36,13 @@ export interface PlanCheckResult {
   questions?: string[];
 }
 
-const glossaryHeading = /^# Glossary[ \t]*$/m;
+function splitGlossary(markdown: string) {
+  const heading = planBlocks(markdown).find(block => block.kind === "heading" && block.level === 1 && block.title === "Glossary");
+  if (heading?.kind !== "heading") return;
+  const lines = markdown.split("\n");
+  const start = heading.lineIndex + 1;
+  return { throughHeading: lines.slice(0, start).join("\n"), body: lines.slice(start).join("\n").trim() };
+}
 
 async function glossaryFold(files: ContainedWrites, repo: string, planPath: string, target: string): Promise<string | undefined> {
   const name = decodeURIComponent(target);
@@ -45,9 +51,8 @@ async function glossaryFold(files: ContainedWrites, repo: string, planPath: stri
   if (!pathFrom(repo, file).startsWith("plans/")) return;
   const text = (await files.read(file))?.text.replace(/\r\n?/g, "\n");
   if (!text) return;
-  const heading = glossaryHeading.exec(text);
-  if (!heading) return;
-  const body = text.slice(heading.index + heading[0].length).trim();
+  const body = splitGlossary(text)?.body;
+  if (!body) return;
   const blocks = planBlocks(body);
   if (blocks[0]?.kind !== "fold" || blocks.at(-1)?.kind !== "foldEnd" || blocks.filter(block => block.kind === "fold").length !== 1) return;
   return body;
@@ -55,14 +60,12 @@ async function glossaryFold(files: ContainedWrites, repo: string, planPath: stri
 
 async function operationPlan(markdown: string, place?: TestsPlace) {
   if (!inPlanTree(place)) return { markdown };
-  const heading = glossaryHeading.exec(markdown);
-  const start = heading ? heading.index + heading[0].length : markdown.length;
-  const body = markdown.slice(start).trim();
-  if (!body.startsWith("[Glossary](")) return { markdown, glossaryCount: 1 };
+  const glossary = splitGlossary(markdown);
+  if (!glossary?.body.startsWith("[Glossary](")) return { markdown, glossaryCount: 1 };
   const folds: string[] = [];
   const files = await containedFolder(place.repo);
   try {
-    for (const line of body.split("\n").map(line => line.trim()).filter(Boolean)) {
+    for (const line of glossary.body.split("\n").map(line => line.trim()).filter(Boolean)) {
       const target = /^\[Glossary\]\(([^()]+)\)$/.exec(line)?.[1];
       const fold = target && await glossaryFold(files, place.repo, place.planPath, target).catch(() => undefined);
       if (!fold) return { markdown, badLink: target ?? line };
@@ -71,7 +74,7 @@ async function operationPlan(markdown: string, place?: TestsPlace) {
   } finally {
     files.close();
   }
-  return { markdown: `${markdown.slice(0, start)}\n\n${folds.join("\n\n")}`, glossaryCount: folds.length };
+  return { markdown: `${glossary.throughHeading}\n\n${folds.join("\n\n")}`, glossaryCount: folds.length };
 }
 
 /** A plan's checks, reading each tool's source once; its tests only with a place to read them from. */

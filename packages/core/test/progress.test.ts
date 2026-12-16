@@ -441,7 +441,7 @@ test("plan keys preserve the owning path and casing, but exclude traversal, inde
   assert.equal((await progress(root, "record", key, "plan.spec")).code, 0);
   const record = await readProgress(root);
   assert.deepEqual(record.plans.map(plan => [plan.slug, plan.step]), [[key, "plan.spec"], [other, undefined]]);
-  for (const bad of ["../entry", "a/../entry", "a/./entry", "/entry", "a//entry", "a/", "a\\entry", "C:/entry", "a/\nentry", "a/__plan__", "__research__", "x/refund.md"]) {
+  for (const bad of ["../entry", "a/../entry", "a/./entry", "/entry", "a//entry", "a/", "a\\entry", "C:/entry", "a/\nentry", "a/__plan__", "__research__", "x/refund.md", "a/\u202erefund", "a/".repeat(2048) + "refund"]) {
     assert.equal((await progress(root, "plans", bad)).code, 2, bad);
     assert.equal((await progress(root, "record", bad, "plan.spec")).code, 1, bad);
     assert.throws(() => parseRecord(JSON.stringify(planAt(bad, "plan.spec")), "progress.json"), RecordUnreadable, bad);

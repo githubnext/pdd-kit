@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { palSource } from "../src/backends/pulse-c/sources.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { checkPlan, planCheckMessage, planFails } from "../src/plans/plan-check.ts";
-import { planTestProblems } from "../src/plans/plan-tests.ts";
+import { inPlanTree, planTestProblems } from "../src/plans/plan-tests.ts";
 import { planShapeMessage, planShapeProblems, planTests, shapeProblemKinds, type ShapeProblem } from "../src/plans/plan-shape.ts";
 import { withToolSource } from "./support/tool-source.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
@@ -384,6 +384,29 @@ test("an operation can use its module's and its parent's glossaries without losi
   const another = operation().replace("# Glossary", "## 2. Other\n\n# Glossary");
   assert.ok((await check(another)).shape.some(({ problem }) => problem === "operation"));
   assert.ok((await check(operation().replace("## Decisions", ""))).shape.some(({ problem }) => problem === "operation"));
+});
+
+test("quoted headings in the plan and shared definitions do not start a glossary", { skip: needsNativeAddon }, async t => {
+  const repo = await loanRepository({ "plans/glossary.md": `# Glossary\n\n${parts.glossary}` });
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const planDir = join(repo, "plans");
+  const tests = { repo, planDir, planPath: join(planDir, "renew.md") };
+  const glossary = "[Glossary](glossary.md)";
+  const example = "# Glossary\n[Glossary](missing.md)";
+  for (const quoted of ["# Glossary", example]) {
+    const summary = `${parts.summary}\n\n\`\`\`wireframe\n${quoted}\n\`\`\`\n\n**Caption:** An example heading.`;
+    const result = await checkPlan(operation({ summary, glossary }), undefined, { tests });
+    assert.equal(planFails(result), false, planCheckMessage(result));
+  }
+  for (const quoted of [`~~~~markdown\n${example}\n~~~~`, fold("Example", example)]) {
+    await writeFile(join(planDir, "glossary.md"), `${quoted}\n\n# Glossary\n\n${parts.glossary}`);
+    const result = await checkPlan(operation({ glossary }), undefined, { tests });
+    assert.equal(planFails(result), false, planCheckMessage(result));
+  }
+});
+
+test("a relative plan path outside the named repository is not one of its operations", () => {
+  assert.equal(inPlanTree({ repo: join(repoRoot, "packages"), planPath: "plans/renew.md" }), false);
 });
 
 test("a shared glossary cannot come from outside plans or through a link", { skip: needsNativeAddon }, async t => {

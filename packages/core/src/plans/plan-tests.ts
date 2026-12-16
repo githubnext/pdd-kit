@@ -53,7 +53,7 @@ export interface TestsPlace {
 }
 
 export function inPlanTree(place?: TestsPlace): place is TestsPlace & { repo: string; planPath: string } {
-  return place?.repo !== undefined && place.planPath !== undefined && pathFrom(place.repo, place.planPath).startsWith("plans/");
+  return place?.repo !== undefined && place.planPath !== undefined && pathFrom(place.repo, resolve(place.planPath)).startsWith("plans/");
 }
 
 /** What the plan's tests break, what to ask about them, and why they couldn't be read, when they couldn't. */

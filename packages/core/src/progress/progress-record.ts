@@ -35,11 +35,14 @@ export const progressFile = (root: string) => join(stateFolder(root), "progress.
 const lockFile = (root: string) => join(stateFolder(root), "progress.lock");
 const ignoreFile = (root: string) => join(stateFolder(root), ".gitignore");
 
+const maxPlanKeyLength = 4096;
+
 export function isPlanKey(key: string): boolean {
+  if (key.length > maxPlanKeyLength) return false;
   const parts = key.split("/");
   const name = parts.at(-1)!;
   if (/^(?:__plan__|__research__)$/i.test(name) || /\.md$/i.test(name)) return false;
-  return parts.every(part => part !== "" && part.trim() === part && !part.endsWith(".") && !/[\\:*?"<>|\p{Cc}\p{Zl}\p{Zp}]/u.test(part));
+  return parts.every(part => part !== "" && part.trim() === part && !part.endsWith(".") && !/[\\:*?"<>|\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(part));
 }
 
 export const planFile = (root: string, key: string) => join(root, "plans", `${key}.md`);
