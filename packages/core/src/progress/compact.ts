@@ -10,7 +10,7 @@
  * The label is built here too, from the station's short name and the checklist's words, by pure functions the
  * drawing's own definition calls: a loop or a call into another file would keep lsc from writing it as one.
  */
-import { compactColumn, hookGlyph, hookRowCount, hookRows, isRunAt, lineGlyph, lineMarkOf, pitchFor, runStation, stageOf, stagesShown } from "./compact-rules.ts";
+import { compactColumn, hookGlyph, hookRowCount, hookRows, lineGlyph, lineMarkOf, pitchFor, runStation, stageOf, stagesShown } from "./compact-rules.ts";
 import { milestoneShortName } from "./marks.ts";
 
 /** A piece of text the compact line places: its row from the top, its column, its text and how it is painted. */
@@ -23,6 +23,39 @@ export interface CompactPiece { row: number; col: number; text: string; tone: st
  * and `hooks` three slots for each station: its left bracket, its hook and its right bracket.
  */
 export interface CompactDrawing { rows: number; hookRows: number; line: CompactPiece[]; label: CompactPiece[]; stages: CompactPiece[]; hooks: CompactPiece[] }
+
+/** The digit `d`, 0 to 9, as a character, and "" for any other number. */
+//@ pure
+export function digitChar(d: number): string {
+  // Note: the ten decimal digits.
+  //@ ensures \result === (d === 0 ? "0" : d === 1 ? "1" : d === 2 ? "2" : d === 3 ? "3" : d === 4 ? "4" : d === 5 ? "5" : d === 6 ? "6" : d === 7 ? "7" : d === 8 ? "8" : d === 9 ? "9" : "")
+  return d === 0 ? "0" : d === 1 ? "1" : d === 2 ? "2" : d === 3 ? "3" : d === 4 ? "4" : d === 5 ? "5" : d === 6 ? "6" : d === 7 ? "7" : d === 8 ? "8" : d === 9 ? "9" : "";
+}
+
+/** How many tens `n`, 0 to 99, holds. */
+//@ pure
+export function tensOf(n: number): number {
+  // Note: the tens digit.
+  //@ ensures n >= 0 && n <= 99 ==> 10 * \result <= n && n < 10 * \result + 10
+  return n < 10 ? 0 : n < 20 ? 1 : n < 30 ? 2 : n < 40 ? 3 : n < 50 ? 4 : n < 60 ? 5 : n < 70 ? 6 : n < 80 ? 7 : n < 90 ? 8 : 9;
+}
+
+/** A count's decimal digits, as a hook reads them: the count written in base ten. */
+//@ pure
+export function digitsOf(n: number): string {
+  // A count from 0 to 99 reads as its decimal digits
+  //@ ensures n >= 0 && n <= 9 ==> \result === digitChar(n)
+  //@ ensures n >= 10 && n <= 99 ==> \result === digitChar(tensOf(n)) + digitChar(n - 10 * tensOf(n))
+  return `${n}`;
+}
+
+/** Whether the character `c` is one the compact line measures one column wide: printable ASCII, or "×". */
+//@ pure
+export function plainChar(c: string): boolean {
+  // Note: the characters of the line's words, each one column and one code unit, so JavaScript and Lean count them alike.
+  //@ ensures \result <==> ((c >= " " && c <= "~") || c === "×")
+  return (c >= " " && c <= "~") || c === "×";
+}
 
 /** What ends a cut name: … in Unicode, and . in ASCII. */
 //@ pure
@@ -72,6 +105,9 @@ export interface LabelText { head: string; tail: string }
 //@ pure
 export function labelFor(name: string, words: string[], room: number, ascii: boolean): LabelText {
   //@ requires room >= 1
+  // Note: plain text, so a column, a character and a code unit are one thing, and at most four words.
+  //@ requires forall(i: nat, i < name.length ==> plainChar(name.slice(i, i + 1)))
+  //@ requires words.length <= 4 && forall(j: nat, j < words.length ==> forall(i: nat, i < words[j].length ==> plainChar(words[j].slice(i, i + 1))))
   // The label fits from its station's column to the edge
   //@ ensures \result.head.length + \result.tail.length <= room
   // The label starts with the station's whole short name when it fits, and words follow only then
@@ -234,6 +270,12 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires statuses.length === 8 && redone.length === 8 && redoneTexts.length === 8 && words.length === 8 && chosen.length === 8
   //@ requires width >= 20
   //@ requires forall(k: nat, k < 8 ==> statuses[k] === "done" || statuses[k] === "now" || statuses[k] === "to-do" || statuses[k] === "stopped")
+  // Note: each count is at most 99 and its text is its decimal digits; nothing moves back to ship.
+  //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
+  // Note: the words are plain text, at most four for each station.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: one item is selected, a station or the hooks of a move back.
+  //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
   //@ ensures \result.hookRows >= 0 && \result.rows === \result.hookRows + 3
   //@ ensures \result.line.length === 31 && \result.label.length === 2 && \result.stages.length === 3 && \result.hooks.length === 24
@@ -296,7 +338,13 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ ensures pieceAt(\result.stages, 0).text === (stagesShown(pitchFor(width), width, stageOf(runStation(statuses))).plan ? "Plan" : "") && pieceAt(\result.stages, 0).col === 2
   //@ ensures pieceAt(\result.stages, 1).text === (stagesShown(pitchFor(width), width, stageOf(runStation(statuses))).prove ? "Prove" : "") && pieceAt(\result.stages, 1).col === 2 + pitchFor(width) * 5
   //@ ensures pieceAt(\result.stages, 2).text === (stagesShown(pitchFor(width), width, stageOf(runStation(statuses))).ship ? "Ship" : "") && pieceAt(\result.stages, 2).col === 2 + pitchFor(width) * 7
-  //@ ensures forall(i: nat, i < 3 ==> pieceAt(\result.stages, i).tone === (isRunAt(statusAt(statuses, runStation(statuses))) && stageOf(runStation(statuses)) === i ? "strong" : "muted"))
+  //@ ensures forall(i: nat, i < 3 ==> pieceAt(\result.stages, i).tone === (stageOf(runStation(statuses)) === i ? "strong" : "muted"))
+  // A hook stands above station m exactly when redone[m] is more than 0
+  //@ ensures forall(k: nat, k < 8 ==> (pieceAt(\result.hooks, 3 * k + 1).text !== "" <==> countAt(redone, k) > 0))
+  // The selection shows once: a selected station's mark, and then no hook
+  //@ ensures selected >= 0 ==> forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k + 1).tone !== "selected")
+  // From 22 columns no text is cut: the label starts with the station's whole short name
+  //@ ensures width >= 22 ==> pieceAt(\result.label, 0).text === milestoneShortName(runStation(statuses))
   const pitch = pitchFor(width);
   const rows = hookRows(redone, redoneTexts, pitch, width);
   const height = hookRowCount(rows);
@@ -306,7 +354,7 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   const status = pickStatus(statuses, runAt);
   const label = labelFor(milestoneShortName(runAt), pickWords(words, runAt), width - x, ascii);
   const shown = stagesShown(pitch, width, stageOf(runAt));
-  const strongStage = isRunAt(status) ? stageOf(runAt) : 3;
+  const strongStage = stageOf(runAt);
   const leadText = !colour && selected === 0 ? "[" : "";
   const trailText = !colour && selected === 7 ? "]" : "";
   const line: CompactPiece[] = [

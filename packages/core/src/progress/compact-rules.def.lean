@@ -106,6 +106,8 @@ method stageOf (station : Int) returns (res : Int)
 
 method stagesShown (pitch : Int) (width : Int) (runStage : Int) returns (res : StagesShown)
   requires require_1: (pitch ≥ 2 : Prop)
+  requires require_2: (runStage ≥ 0 : Prop)
+  requires require_3: (runStage ≤ 2 : Prop)
   ensures ensures_1: (res.plan → 6 ≤ width : Prop)
   ensures ensures_2: (res.prove → 5 * pitch + 7 ≤ width : Prop)
   ensures ensures_3: (res.ship → 7 * pitch + 6 ≤ width : Prop)

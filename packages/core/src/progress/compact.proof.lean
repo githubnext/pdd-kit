@@ -8,6 +8,22 @@ rules' contracts give (`cd_facts`). -/
 set_option velvet.semantics.termination "total"
 open Compact
 
+prove_correct digitChar by
+  velvet_vcgen [digitChar] with (expose_names; try finish)
+  all_goals (unfold Pure.digitChar; rfl)
+
+prove_correct tensOf by
+  velvet_vcgen [tensOf] with (expose_names; try finish)
+  all_goals (intro h; unfold Pure.tensOf; split_ifs <;> omega)
+
+prove_correct digitsOf by
+  velvet_vcgen [digitsOf] with (expose_names; try finish)
+  all_goals (intro h0 h1; first | exact digitsOf_one n (by omega) (by omega) | exact digitsOf_two n (by omega) (by omega))
+
+prove_correct plainChar by
+  velvet_vcgen [plainChar] with (expose_names; try finish)
+  all_goals (unfold Pure.plainChar; simp)
+
 prove_correct cutMark by
   velvet_vcgen [cutMark] with (expose_names; try finish)
   all_goals (unfold Pure.cutMark; split_ifs <;> first | rfl | decide | simp_all)
@@ -123,7 +139,7 @@ macro "cd_facts" : tactic => `(tactic| (
     · left; exact h0
   have hpr : pitchFor width * runStation statuses ≤ pitchFor width * 7 := Int.mul_le_mul_of_nonneg_left (by omega) (by omega)
   have hpr0 : 0 ≤ pitchFor width * runStation statuses := Int.mul_nonneg (by omega) (by omega)
-  have hst := stagesShown_spec (pitchFor width) width (stageOf (runStation statuses)) (by omega)
+  have hst := stagesShown_spec (pitchFor width) width (stageOf (runStation statuses)) (by omega) (stage_bounds _)
   have hl := labelFor_post (milestoneShortName (runStation statuses)) (Pure.pickWords words (runStation statuses)) (width - compactColumn (runStation statuses) (pitchFor width)) ascii (by rw [compactColumn_eq]; omega)
   simp only [compactColumn_eq] at hl))
 
@@ -266,8 +282,35 @@ prove_correct compactDrawing by
   case ensures_62 => cd_simp
   case ensures_63 => cd_simp
   case ensures_64 => cd_simp
-  case ensures_65 =>
-    intro i hi
-    interval_cases i <;> cd_simp <;> (try rw [pick_eq statuses _ require_1 hrs.1 hrs.2]) <;>
-      (by_cases hb : isRunAt (Pure.statusAt statuses (runStation statuses)) = true <;> simp [hb])
+  case ensures_65 => intro i hi; interval_cases i <;> cd_simp <;> simp
+  case ensures_66 =>
+    intro k hk
+    have e1 := hra k hk
+    have e2 := hsa k hk
+    have e3 := hca k hk
+    have e4 := hr.2.1 k (by omega)
+    have r8 := require_8 k hk
+    have hl := digits_len _ r8.1 r8.2.1
+    rw [← r8.2.2] at hl
+    have hp7 : k = 7 → redone[k]! = 0 := fun h => h ▸ require_9
+    interval_cases k <;> cd_min <;> rw [hookText_not_empty_iff] <;>
+      (try simp only [Nat.cast_ofNat, Nat.cast_zero, Nat.cast_one] at e1 e2 e3 e4 hl hp7 ⊢) <;> rw [e1, e3, e4] <;>
+      constructor <;> (try exact And.left) <;> intro h <;> (try simp only [natCast_eq] at *) <;> first | exact ⟨h, by omega⟩ | (exfalso; have := hp7 rfl; omega)
+  case ensures_67 =>
+    intro hsel k hk
+    have r := require_11 hsel k hk
+    have ef : Pure.flagAt chosen k = false := by unfold Pure.flagAt; simp [require_5, hk]; simpa using r
+    interval_cases k <;> (try simp only [Nat.cast_ofNat, Nat.cast_zero, Nat.cast_one] at ef) <;> cd_simp <;> simp [ef]
+  case ensures_68 =>
+    intro hw
+    cd_simp
+    apply hl.2.1
+    have hps := pitchFor_spec width
+    have h3 : 5 * pitchFor width + 12 ≤ width ∧ 6 * pitchFor width + 10 ≤ width ∧ 7 * pitchFor width + 6 ≤ width := by
+      rcases hps.2.1 with h | h
+      · rw [h]; omega
+      · exact h
+    obtain ⟨hr0, hr7⟩ := hrs
+    generalize runStation statuses = r at *
+    interval_cases r <;> simp only [msn0, msn1, msn2, msn3, msn4, msn5, msn6, msn7, natCast_eq] <;> omega
 

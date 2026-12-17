@@ -7,7 +7,7 @@ import { compactDrawing } from "../src/progress/compact.ts";
 import { progressGraph } from "../src/progress/graph.ts";
 import type { ProgressRecord } from "../src/progress/progress-record.ts";
 import { progressGroups, progressNowNext, progressTitle, type ProgressGroup, type RenderStyle, type Span } from "../src/progress/render.ts";
-import { graphPanelRows, graphViewRows, panelChecklist, panelRows, type PanelContent } from "../src/progress/view.ts";
+import { graphPanelRows, graphViewRows, panelChecklist, panelCues, panelRows, type PanelContent } from "../src/progress/view.ts";
 
 type History = ProgressRecord["plans"][number]["history"];
 const entry = (step: string, at: string, extra: { try?: number } = {}) => ({ step, at: `2026-12-15T${at}:00Z`, ...extra }) as History[number];
@@ -241,4 +241,125 @@ test("a narrow box keeps the percentage in its title and the view switch in its 
   }
   assert.equal(graphViewRows(content, 24, plainHost, "plan:refunds:2", "metro", 24)[0], "╭─ refunds · 31% ──────╮");
   assert.equal(graphViewRows(content, 24, plainHost, "plan:refunds:2", "metro", 24).at(-1), "╰─ g checklist · Esc ──╯");
+});
+
+// Review round 1's findings, each a regression through the real panel or the compact line's adapter.
+
+const asciiHost = { ...plainHost, ascii: true };
+const clocksOf = (progress: ProgressRecord) => planGroups(progress).flatMap(group => group.items).flatMap(item => item.jump === undefined ? [] : [item.jump.at.slice(11, 16)]);
+/** The panel's rows from its first row to its bottom edge, joined: the panel as text. */
+const shownText = (lines: readonly string[]) => lines.join("\n");
+
+test("the switch rule measures the drawing in the style it is drawn in: a full drawing shows every move's time whole (§5.7)", () => {
+  for (const [name, progress] of Object.entries({ stateA, stateB })) for (const host of [plainHost, asciiHost]) for (const chosen of ["metro", "flow"] as const) {
+    const content = contentOf(progress);
+    for (let width = 24; width <= 80; width++) for (const rows of [24, 40, 60, 80]) {
+      const shown = graphViewRows(content, width, host, undefined, chosen, rows);
+      if (shown.join("\n") !== graphPanelRows(content, width, host, undefined, chosen).join("\n")) continue;
+      for (const clock of clocksOf(progress)) assert.ok(shownText(shown).includes(clock), `${name} ${chosen} ${host === asciiHost ? "ascii" : "unicode"} ${width}×${rows}: ${clock}\n${shownText(shown)}`);
+      assert.ok(!shownText(shown).includes("…"), `${name} ${chosen} ${width}×${rows}`);
+    }
+  }
+  // The case review round 1 found: in ASCII the metro map's stub cuts "14:02" at 30 columns, so the compact line shows.
+  assert.deepEqual(graphViewRows(contentOf(stateA), 30, asciiHost, undefined, "metro", 60), graphPanelRows(contentOf(stateA), 30, asciiHost, undefined, "compact"));
+  assert.deepEqual(graphViewRows(contentOf(stateA), 30, plainHost, undefined, "metro", 60), graphPanelRows(contentOf(stateA), 30, plainHost, undefined, "metro"));
+});
+
+test("a height that isn't a whole number draws what was asked for: compact when forced, else the chosen drawing", () => {
+  for (const rows of [Number.NaN, 24.5, Number.POSITIVE_INFINITY]) {
+    assert.deepEqual(graphViewRows(contentOf(stateA), 40, plainHost, "plan:refunds:2", "compact", rows), graphPanelRows(contentOf(stateA), 40, plainHost, "plan:refunds:2", "compact"));
+    assert.deepEqual(graphViewRows(contentOf(stateA), 40, plainHost, "plan:refunds:2", "metro", rows), graphPanelRows(contentOf(stateA), 40, plainHost, "plan:refunds:2", "metro"));
+  }
+});
+
+test("a selected answered question, a selected setup row and a stopped step's chat link are named in full from 24 columns (§5.4)", () => {
+  const question = "Should duplicate refunds retry after an interrupted request?";
+  const withDecision = { ...contentOf(stateA), decisions: [{ title: question, text: "Yes." }] };
+  const key = panelChecklist(withDecision).flatMap(row => row.open?.kind === "decision" ? [row.open.key] : [])[0]!;
+  const words = (lines: readonly string[]) => lines.map(line => line.slice(2, -2).trim()).join(" ").replace(/ +/g, " ");
+  for (const host of [plainHost, asciiHost]) for (let width = 24; width <= 80; width++) {
+    const lines = graphPanelRows(withDecision, width, host, key, "compact");
+    assert.ok(words(lines).includes(`${host === asciiHost ? ">" : "▸"} ${question}`), `${width}\n${lines.join("\n")}`);
+    assert.ok(lines.every(line => [...line].length <= width), `${width}`);
+  }
+  const lemma = { ...stateA, setup: [{ backend: "lemmascript", step: "setup.ready" as const, at: "2026-12-15T13:00:00Z" }] };
+  const lemmaContent = { ...contentOf(lemma), groups: progressGroups(lemma, { lemmascript: "Lean / LemmaScript" }) };
+  const setupKey = panelChecklist(lemmaContent).flatMap(row => row.open?.key.startsWith("setup:") ? [row.open.key] : [])[0]!;
+  assert.ok(words(graphPanelRows(lemmaContent, 24, plainHost, setupKey, "compact")).includes("Lean / LemmaScript"));
+  const chat = { marker: "pk0a1b2c3d", at: "2026-12-15T16:20:00Z", sessions: [{ agent: "atomic" as const, session: "s1" }] };
+  const linked = record(plan("blocked", [...toSecurity.slice(0, -1), { ...toSecurity.at(-1)!, chat }, entry("blocked", "16:35")], { review: 2, attack: 2 }));
+  for (let width = 24; width <= 40; width++) {
+    const lines = graphPanelRows(contentOf(linked), width, asciiHost, "plan:refunds:6", "compact");
+    const named = lines.slice(lines.findIndex(line => line.startsWith("| > ")), -1);
+    assert.ok(named.every(line => !line.includes("...")), `${width}\n${named.join("\n")}`);
+    assert.match(words(named), /stopped/);
+    assert.match(words(named), /chat/);
+  }
+});
+
+test("the compact box keeps the record note when it draws no line, as a record with only setup does", () => {
+  const setupOnly: ProgressRecord = { version: 1, setup: [{ backend: "verus", step: "setup.ready", at: "2026-12-15T13:00:00Z" }], plans: [] };
+  assert.ok(graphPanelRows(contentOf(setupOnly), 40, plainHost, undefined, "compact").some(line => line.includes("Recorded by pdd-kit")));
+});
+
+test("a selected '+N earlier' fold whose moves went back to two steps brackets both hooks", () => {
+  const steps = ["plan.intent", "plan.spec", "plan.check", "plan.review", "plan.intent", "plan.spec", "plan.check", "plan.review", ...Array.from({ length: 4 }, () => ["plan.spec", "plan.check", "plan.review"]).flat()];
+  const folding = record(plan("plan.review", steps.map((step, index) => entry(step, `1${Math.floor(index / 6)}:${String((index % 6) * 10).padStart(2, "0")}`, step === "plan.review" ? { try: 1 } : {})), { review: 5, attack: 0 }));
+  const fold = keysOf(folding).find(key => key.startsWith("fold:"))!;
+  const lines = draw(folding, 44, {}, fold);
+  assert.ok(lines.some(line => line.includes("[↩×1]")) && lines.some(line => line.includes("[↩×4]")), lines.join("\n"));
+});
+
+test("the label names the run's station with its redos and repairs, in the checklist's words", () => {
+  const redoing = record(plan("plan.spec", [entry("plan.intent", "13:10"), entry("plan.spec", "13:30"), entry("plan.check", "13:40"), entry("plan.review", "13:50", { try: 1 }), entry("plan.spec", "14:02")], { review: 1, attack: 0 }));
+  assert.ok(draw(redoing, 60).some(line => line.includes("contracts (now, redone ×1)")), draw(redoing, 60).join("\n"));
+  assert.ok(draw(stopped, 120).some(line => line.includes("security (stopped, 1 repair)")), draw(stopped, 120).join("\n"));
+  const groups = planGroups(stateA).map(group => ({ ...group, items: group.items.map(item => item.milestone === 2 ? { ...item, redone: 0, repairs: 0 } : item) }));
+  assert.ok(!text(compactRows({ groups }, 80, {})).join("\n").includes("×0"));
+});
+
+test("the compact line paints each part in its tone: done, now, to do, stopped, the dim line ahead and the bold label", () => {
+  const toned = (progress: ProgressRecord) => compactRows({ groups: planGroups(progress) }, 40, colour).flat().filter(span => span.text.trim() !== "");
+  const tonesOf = (progress: ProgressRecord, text: string) => toned(progress).filter(span => span.text.includes(text)).map(span => span.tone);
+  assert.deepEqual(tonesOf(stateA, "✓"), ["done", "done"]);
+  assert.deepEqual(tonesOf(stateA, "●"), ["now"]);
+  assert.ok(tonesOf(stateA, "○").every(tone => tone === "to-do") && tonesOf(stateA, "○").length === 5);
+  assert.ok(tonesOf(stateA, "┄").every(tone => tone === "muted"));
+  assert.ok(tonesOf(stateA, "━").every(tone => tone === "done"));
+  assert.deepEqual(tonesOf(stateA, "reviewers"), ["strong"]);
+  assert.deepEqual(tonesOf(stateA, "Plan"), ["strong"]);
+  assert.deepEqual(tonesOf(stopped, "✗"), ["stopped"]);
+});
+
+test("the compact line draws nothing for stations out of milestone order", () => {
+  const groups = planGroups(stateA);
+  const swapped = groups.map((group, index) => index === 0 ? { ...group, items: [group.items[1]!, group.items[0]!, ...group.items.slice(2)] } : group);
+  assert.deepEqual(compactRows({ groups: swapped }, 40, {}), []);
+});
+
+test("on a narrow box the title keeps the percentage and the bottom edge keeps g, then Esc", () => {
+  const long = { ...contentOf(stateA), heading: "a-plan-with-a-very-long-name · 31%" };
+  const top = graphPanelRows(long, 24, plainHost, undefined, "compact")[0]!;
+  assert.match(top, /31%/);
+  assert.doesNotMatch(top, /very-long-name/);
+  const bottom = (width: number) => panelRows(contentOf(stateA), width, plainHost, undefined, panelCues.graph).at(-1)!;
+  assert.match(bottom(24), /g checklist · Esc ─/);
+  assert.match(bottom(16), /Esc/);
+  assert.doesNotMatch(bottom(16), /g checklist/);
+});
+
+test("a step redone 100 times gets the checklist, which names the count; 99 still draws the compact line", () => {
+  const loops = (count: number): History => [entry("plan.intent", "09:00"), ...Array.from({ length: count + 1 }, (_, index) => round(1, `1${Math.floor(index / 60) % 10}:${String(index % 60).padStart(2, "0")}`)).flat()];
+  const hundred = contentOf(record(plan("plan.review", loops(100), { review: 1, attack: 0 })));
+  const shown = graphViewRows(hundred, 40, plainHost, undefined, "metro", 24);
+  assert.ok(shown.some(line => line.includes("redone ×100")) && !shown.some(line => line.includes("━")), shown.join("\n"));
+  const ninetyNine = contentOf(record(plan("plan.review", loops(99), { review: 1, attack: 0 })));
+  assert.ok(graphViewRows(ninetyNine, 40, plainHost, undefined, "metro", 24).some(line => line.includes("↩×99")));
+});
+
+test("the words of a step are cleaned of control and wide characters before the compact line draws them", () => {
+  const groups = planGroups(stateA).map(group => ({ ...group, items: group.items.map(item => item.milestone === 2 ? { ...item, tries: "界\u001b[31mhi\n" } : item) }));
+  const lines = text(compactRows({ groups }, 60, {}));
+  assert.ok(lines.every(line => !/[\u0000-\u001f\u007f]/.test(line) && !line.includes("界")), lines.join("\n"));
+  assert.ok(lines.some(line => line.includes("reviewers (now, ?[31mhi)")), lines.join("\n"));
 });

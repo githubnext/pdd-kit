@@ -105,7 +105,7 @@ prove_correct spotStagesProve by
   velvet_vcgen [spotStagesProve] with (expose_names; try finish)
   all_goals (
     simp only [Pure.spotStagesProve]
-    have h := stagesShown_spec 2 20 1 (by decide)
+    have h := stagesShown_spec 2 20 1 (by decide) (by decide)
     obtain ⟨-, -, -, -, -, h6, -, h8, -, -, h11⟩ := h
     have hp := (h6 rfl).mpr (by decide)
     have hl := (h8 (by decide)).mpr (by decide)
@@ -118,7 +118,7 @@ prove_correct spotStagesShip by
   velvet_vcgen [spotStagesShip] with (expose_names; try finish)
   all_goals (
     simp only [Pure.spotStagesShip]
-    have h := stagesShown_spec 2 20 2 (by decide)
+    have h := stagesShown_spec 2 20 2 (by decide) (by decide)
     obtain ⟨-, -, -, -, -, -, h7, h8, -, h10, -⟩ := h
     have hs := (h7 rfl).mpr (by decide)
     have hl := (h8 (by decide)).mpr (by decide)
