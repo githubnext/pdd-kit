@@ -134,12 +134,68 @@ prove_correct labelTone by
 
 prove_correct cut by
   velvet_vcgen [cut] with (expose_names; try finish)
+  all_goals first
+    | exact (cut_eq text room ascii).1
+    | exact (cut_eq text room ascii).2.1
+    | exact (cut_eq text room ascii).2.2
+    | (intro h; exact (cut_eq text room ascii).2.1 h.1 h.2)
+    | (intro h; exact (cut_eq text room ascii).2.2 h.1 h.2)
 
+prove_correct triesWord by
+  velvet_vcgen [triesWord] with (expose_names; try finish)
+
+prove_correct capNote by
+  velvet_vcgen [capNote] with (expose_names; try finish)
+
+prove_correct redoneNote by
+  velvet_vcgen [redoneNote] with (expose_names; try finish)
+
+prove_correct repairsNote by
+  velvet_vcgen [repairsNote] with (expose_names; try finish)
+
+prove_correct hasLoopNote by
+  velvet_vcgen [hasLoopNote] with (expose_names; try finish)
+
+prove_correct mayStop by
+  velvet_vcgen [mayStop] with (expose_names; try finish)
+
+prove_correct notesUnder by
+  velvet_vcgen [notesUnder] with (expose_names; try finish)
+
+set_option maxHeartbeats 1600000 in
 prove_correct noteTexts by
   velvet_vcgen [noteTexts] with (expose_names; try finish)
+  all_goals first
+    | (unfold Pure.notesUnder Pure.hasLoopNote Pure.mayStop
+       simp only [Array.size_push, List.size_toArray, List.length_nil]
+       split_ifs <;> first | omega | (simp_all; done) | (exfalso; simp_all))
+    | (intro h
+       have ha : a = Pure.glyph "loop" ascii := by rw [ensures_25 rfl]; simp [Pure.glyph]
+       rw [ha]
+       refine ⟨by simp, ?_⟩
+       simp only [push_get_first, Array.size_push, List.size_toArray, List.length_nil]
+       simp
+       simp [Pure.triesWord])
+    | (intro h1 h2 h3
+       have ha : a = Pure.glyph "loop" ascii := by rw [ensures_25 rfl]; simp [Pure.glyph]
+       rw [ha]
+       refine ⟨by simp, ?_⟩
+       simp only [push_get_first, Array.size_push, List.size_toArray, List.length_nil]
+       simp
+       simp [Pure.capNote])
+    | (intro h; exfalso; simp [Pure.mayStop] at h; simp_all; done)
+    | (intro h
+       refine ⟨by simp, ?_⟩
+       rw [push_get_at (by simp)]
+       done)
 
 prove_correct noteTones by
   velvet_vcgen [noteTones] with (expose_names; try finish)
+  all_goals first
+    | (unfold Pure.notesUnder Pure.hasLoopNote Pure.mayStop
+       simp only [Array.size_push, List.size_toArray, List.length_nil]
+       split_ifs <;> first | omega | (simp_all; done) | (exfalso; simp_all))
+    | (simp_all [Pure.notesUnder, Pure.hasLoopNote, Pure.mayStop, Pure.capNote]; done)
 
 prove_correct moveText by
   velvet_vcgen [moveText] with (expose_names; try finish)
@@ -198,6 +254,24 @@ prove_correct placeSnake by
 prove_correct stationColumns by
   velvet_vcgen [stationColumns] with (expose_names; try finish)
 
+prove_correct tagFrom by
+  velvet_vcgen [tagFrom] with (expose_names; try finish)
+
+prove_correct tagIn by
+  velvet_vcgen [tagIn] with (expose_names; try finish)
+  all_goals first
+    | (by_cases hf : found = true
+       · rw [hf, invariant_2 hf]
+       · have hk : tags.size ≤ t := by simp [hf] at h_done_with; omega
+         rw [← invariant_3 hf, tagFrom_end _ _ _ _ hk]
+         simpa using hf)
+    | (intro _
+       have hl : t < tags.size ∧ found = false := by simpa using h_loop
+       rw [← invariant_3 (by simp [hl.2]), tagFrom_hit _ _ _ _ hl.1 (by simpa using if_cond)])
+    | (intro hh
+       have hl : t < tags.size := by simp [hh] at h_loop; omega
+       rw [← invariant_3 hh, tagFrom_miss _ _ _ _ hl (by simpa using if_cond)])
+
 prove_correct crossesRows by
   velvet_vcgen [crossesRows] with (expose_names; try finish)
 
@@ -219,8 +293,34 @@ prove_correct crossings by
 prove_correct tagCountText by
   velvet_vcgen [tagCountText] with (expose_names; try finish)
 
+prove_correct nextTagFrom by
+  velvet_vcgen [nextTagFrom] with (expose_names; try finish)
+
+set_option maxHeartbeats 1600000 in
 prove_correct tagCounts by
-  velvet_vcgen [tagCounts] with (expose_names; try finish)
+  velvet_vcgen [tagCounts] with (expose_names)
+  all_goals first
+    | omega
+    | rfl
+    | (intro i hi; simp at hi; done)
+    | (simp [Array.size_push]; omega)
+    | (rw [← invariant_5, nextTagFrom_step _ _ _ _ _ _ _ h_loop_1, if_neg (by rw [← ensures_1_2, ← ensures_1_3]; simpa using if_cond)])
+    | (rw [← invariant_5, nextTagFrom_step _ _ _ _ _ _ _ h_loop_1, if_pos (by rw [← ensures_1_2, ← ensures_1_3]; simpa using if_cond)]
+       congr 1
+       first | (rw [ensures_1_4]; unfold Pure.smaller; rfl) | (simp_all [Pure.smaller]))
+    | (have hu : tags.size ≤ u := by omega
+       have hn : nextTag = Pure.nextTagFrom tags rows xs a_1 a 0 turn := by
+         rw [← invariant_5, nextTagFrom_end _ _ _ _ _ _ _ hu]
+       intro i hi hti
+       simp only [Array.size_push] at hi
+       by_cases h : i < out.size
+       · rw [push_get_lt h]; exact invariant_3 i h hti
+       · have he : i = out.size := by omega
+         rw [push_get_at he]
+         have hit : i = t := by omega
+         subst hit
+         simp only [hn, ensures_1_4, ensures_1_5, ensures_1_6, ensures_1, ensures_1_1, ensures_1_2, ensures_1_3]
+         simp [Pure.larger, Pure.tagCountText, and_assoc])
 
 set_option maxHeartbeats 1600000 in
 prove_correct metroLayout by

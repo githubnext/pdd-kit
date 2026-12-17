@@ -154,7 +154,7 @@ export function refuteEmptyLayout(): number {
 // The recursive lookups are spec functions that contracts name: no code that runs calls them, only their own
 // definitions do, so no list or text is too long for the stack.
 test("only clauses and the spec functions themselves call the recursive lookups", () => {
-  const recursive = new Set(["numberFrom", "numberAt", "textFrom", "textAt", "flagFrom", "flagAt", "repeated", "stationLine"]);
+  const recursive = new Set(["numberFrom", "numberAt", "textFrom", "textAt", "flagFrom", "flagAt", "repeated", "stationLine", "tagFrom", "nextTagFrom"]);
   const file = fileURLToPath(new URL("./metro-map.ts", import.meta.url));
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
   const callers: string[] = [];

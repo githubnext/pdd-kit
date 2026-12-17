@@ -17,6 +17,7 @@ deriving Repr, Inhabited, DecidableEq
 structure MapMove where
   «from» : Int
   «to» : Int
+  fold : Bool
   clock : String
   folded : Int
   selected : Bool
@@ -53,7 +54,6 @@ structure MetroLayout where
   rowSize : Array Int
   rowTagLine : Array Int
   rowLine : Array Int
-  rowBottom : Array Int
   moveLine : Array Int
   moveStart : Array Int
   moveCrosses : Array Bool
@@ -61,8 +61,6 @@ structure MetroLayout where
   legX : Array Int
   legFrom : Array Int
   legTo : Array Int
-  startX : Array Int
-  startY : Array Int
 deriving Repr, Inhabited, DecidableEq
 
 structure MapCommand where
@@ -439,8 +437,55 @@ def cut (text : String) (room : Int) (ascii : Bool) : String :=
     else
       JSString.slice text 0 keep ++ glyph "ellipsis" ascii
 
+def triesWord (tries : String) (ascii : Bool) : String :=
+  if ascii then
+    tries
+  else
+    if JSString.indexOf tries "try " = 0 then
+      JSString.slice tries 4 (tries.length : Int)
+    else
+      tries
+
+def capNote (cap : Int) (ascii : Bool) : String :=
+  "" ++ glyph "loop" ascii ++ "up to " ++ toString cap
+
+def redoneNote (redone : Int) (ascii : Bool) : String :=
+  "redone " ++ glyph "times" ascii ++ toString redone
+
+def repairsNote (repairs : Int) (ascii : Bool) : String :=
+  "" ++ glyph "repair" ascii ++ toString repairs ++ " repair" ++ (if repairs = 1 then "" else "s")
+
+def hasLoopNote (station : MapStation) : Bool :=
+  station.tries ≠ "" ∨ station.cap > 0 ∧ station.status = "to-do"
+
+def mayStop (station : MapStation) : Bool :=
+  station.milestone = 6 ∧ (station.status = "to-do" ∨ station.status = "now")
+
+def notesUnder (station : MapStation) : Int :=
+  (if hasLoopNote station then 1 else 0) + (if station.redone > 0 then 1 else 0) + (if station.repairs > 0 then 1 else 0) + (if mayStop station then 1 else 0)
+
+def tagFrom (tags : Array MapTag) (first : Int) (next : Int) (t : Nat) : Bool :=
+  if t ≥ tags.size then
+    false
+  else
+    if (tags[t]!).station ≥ first ∧ (tags[t]!).station < next then
+      true
+    else
+      tagFrom tags first next (t + 1)
+termination_by tags.size - t
+
 def tagCountText (tag : MapTag) : String :=
   "  " ++ toString tag.done ++ " of " ++ toString tag.total ++ " done"
+
+def nextTagFrom (tags : Array MapTag) (rows : Array Int) (xs : Array Int) (row : Int) (x : Int) (u : Nat) (best : Int) : Int :=
+  if u ≥ tags.size then
+    best
+  else
+    if numberAt rows (tags[u]!).station otherStation = row ∧ numberAt xs (tags[u]!).station 0 > x then
+      nextTagFrom tags rows xs row x (u + 1) (smaller best (numberAt xs (tags[u]!).station 0))
+    else
+      nextTagFrom tags rows xs row x (u + 1) best
+termination_by tags.size - u
 
 def stationLine (layout : MetroLayout) (i : Int) : Int :=
   numberAt layout.rowLine (numberAt layout.stationRow i 0) 0

@@ -284,4 +284,64 @@ theorem code_eq (station : MapStation) (a : String)
   · rw [if_pos s]; exact h1 s
   · rw [if_neg s]; exact h2 s
 
+/-! The stage tags' searches: a step of tagFrom and of nextTagFrom. -/
+
+theorem tagFrom_end (tags : Array MapTag) (first next : Int) (t : Nat) (h : tags.size ≤ t) :
+    Pure.tagFrom tags first next t = false := by
+  rw [Pure.tagFrom]; simp [show t ≥ tags.size from h]
+
+theorem tagFrom_hit (tags : Array MapTag) (first next : Int) (t : Nat) (h : t < tags.size)
+    (hc : first ≤ tags[t]!.station ∧ tags[t]!.station < next) : Pure.tagFrom tags first next t = true := by
+  rw [Pure.tagFrom]; simp [show ¬ t ≥ tags.size by omega, hc]
+
+theorem tagFrom_miss (tags : Array MapTag) (first next : Int) (t : Nat) (h : t < tags.size)
+    (hc : ¬(first ≤ tags[t]!.station ∧ tags[t]!.station < next)) :
+    Pure.tagFrom tags first next t = Pure.tagFrom tags first next (t + 1) := by
+  rw [Pure.tagFrom, if_neg (by omega), if_neg (by simpa using hc)]
+
+theorem nextTagFrom_end (tags : Array MapTag) (rows xs : Array Int) (row x : Int) (u : Nat) (best : Int)
+    (h : tags.size ≤ u) : Pure.nextTagFrom tags rows xs row x u best = best := by
+  rw [Pure.nextTagFrom]; simp [show u ≥ tags.size from h]
+
+theorem nextTagFrom_step (tags : Array MapTag) (rows xs : Array Int) (row x : Int) (u : Nat) (best : Int)
+    (h : u < tags.size) : Pure.nextTagFrom tags rows xs row x u best =
+      Pure.nextTagFrom tags rows xs row x (u + 1)
+        (if Pure.numberAt rows tags[u]!.station otherStation = row ∧ Pure.numberAt xs tags[u]!.station 0 > x
+         then Pure.smaller best (Pure.numberAt xs tags[u]!.station 0) else best) := by
+  rw [Pure.nextTagFrom, if_neg (by omega)]
+  split_ifs <;> rfl
+
+/-! A text cut to its room, read from cutKeep's contract. -/
+
+theorem cut_eq (text : String) (room : Int) (ascii : Bool) :
+    ((text.length : Int) ≤ room → Pure.cut text room ascii = text) ∧
+    ((text.length : Int) > room → room ≥ 1 →
+      Pure.cut text room ascii = JSString.slice text 0 (if room > 1 then room - 1 else 0) ++ Pure.glyph "ellipsis" ascii) ∧
+    ((text.length : Int) > room → room < 1 → Pure.cut text room ascii = "") := by
+  have hk := cutKeep_spec (text.length : Int) room
+  refine ⟨fun h => ?_, fun h h1 => ?_, fun h h1 => ?_⟩
+  · unfold Pure.cut; dsimp only; simp [hk.1 h]
+  · unfold Pure.cut
+    dsimp only
+    rw [hk.2 h]
+    split_ifs with e1 e2 <;> first | omega | rfl | (have h0 : text.length = 0 := (by omega); simp [String.length_eq_zero_iff.mp h0])
+  · unfold Pure.cut
+    dsimp only
+    rw [hk.2 h]
+    split_ifs with e1 e2 <;> first | omega | rfl | (have h0 : text.length = 0 := (by omega); simp [String.length_eq_zero_iff.mp h0])
+
+/-! The first element of an array built by pushes. -/
+
+theorem push_get_zero {α : Type} [Inhabited α] (xs : Array α) (x : α) (h : 0 < xs.size) :
+    (xs.push x)[0]! = xs[0]! := push_get_lt h
+
+theorem empty_push_zero {α : Type} [Inhabited α] (x : α) : ((#[] : Array α).push x)[0]! = x :=
+  push_get_at (by simp)
+
+theorem push_get_first {α : Type} [Inhabited α] (xs : Array α) (x : α) :
+    (xs.push x)[0]! = if xs.size = 0 then x else xs[0]! := by
+  split_ifs with h
+  · exact push_get_at (by omega)
+  · exact push_get_lt (by omega)
+
 end MetroMap

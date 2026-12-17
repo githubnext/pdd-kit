@@ -14,7 +14,7 @@ const tones: Readonly<Record<string, Tone>> = { d: "done", n: "now", t: "to-do",
 /** The groups' milestones as stations, their moves back, and each counted stage's tag above its first station. */
 function mapInput(content: GraphContent) {
   const stations: MapStation[] = [];
-  const moves: { from: number; target: number; clock: string; folded: number; selected: boolean }[] = [];
+  const moves: { from: number; target: number; fold: boolean; clock: string; folded: number; selected: boolean }[] = [];
   const tags: MapTag[] = [];
   const selected = (key: string | undefined) => key !== undefined && key === content.selected;
   for (const group of content.groups) {
@@ -29,16 +29,17 @@ function mapInput(content: GraphContent) {
         stations.push({ milestone: item.milestone, status: item.status, selected: selected(item.key), tries: item.tries ?? "", cap, redone: item.redone ?? 0, repairs: item.repairs ?? 0 });
       } else if (stations.length > 0 && (item.jump !== undefined || item.folded !== undefined)) {
         const from = stations.length - 1;
-        if (item.jump === undefined) moves.push({ from, target: -1, clock: "", folded: item.folded ?? 0, selected: selected(item.key) });
-        else moves.push({ from, target: item.jump.to, clock: clockOf(item.jump.at), folded: 0, selected: selected(item.key) });
+        if (item.jump === undefined) moves.push({ from, target: -1, fold: true, clock: "", folded: item.folded ?? 0, selected: selected(item.key) });
+        else moves.push({ from, target: item.jump.to, fold: false, clock: clockOf(item.jump.at), folded: 0, selected: selected(item.key) });
       }
     }
   }
-  // A move back's target is the station of the milestone it went back to; one whose milestone has no station is left out.
-  const mapped: MapMove[] = moves.flatMap(move => {
-    if (move.target < 0) return [{ from: move.from, to: -1, clock: move.clock, folded: move.folded, selected: move.selected }];
+  // A move back's target is the station of the milestone it went back to; one whose milestone has no station is left
+  // out. A fold has no target. The moves keep their stations' order, which metroMap requires.
+  const mapped: MapMove[] = moves.flatMap((move): MapMove[] => {
+    if (move.fold) return [{ from: move.from, to: move.from, fold: true, clock: move.clock, folded: move.folded, selected: move.selected }];
     const to = stations.findIndex(station => station.milestone === move.target);
-    return to < 0 ? [] : [{ from: move.from, to, clock: move.clock, folded: move.folded, selected: move.selected }];
+    return to < 0 ? [] : [{ from: move.from, to, fold: false, clock: move.clock, folded: move.folded, selected: move.selected }];
   });
   return { stations, moves: mapped, tags };
 }
