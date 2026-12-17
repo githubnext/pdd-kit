@@ -112,14 +112,42 @@ export function timeRank(at: string): number {
 }
 
 /**
- * The plan the person is most likely looking at: the active one, else the one that moved last, else the first, as
- * graph-rules.ts's focusIndex proves it chooses from the record's plans and the times of their last steps.
+ * `text` as graph-rules.ts reads it: each backslash doubled, and each lone half of a surrogate pair written as `\u` and
+ * its four hex digits. Lean's strings hold no lone half, and two texts read alike exactly when they are alike, so the
+ * rules compare and join them as node does the originals; the shown text is read from the record, never from this.
+ */
+export function leanText(text: string): string {
+  return text.replace(/\\|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+    unit => unit === "\\" ? "\\\\" : `\\u${unit.charCodeAt(0).toString(16)}`);
+}
+
+/**
+ * The plan the person is most likely looking at: the active one, else the one whose last plan step is latest, else the
+ * first, as graph-rules.ts's focusIndex proves it chooses from the record's plans. Only plan steps count, as everywhere
+ * the plan is drawn: an inline check or a setup step recorded in a plan's history moves no plan.
  */
 export function focusPlan(record: ProgressRecord): PlanProgress | undefined {
   const active = record.active;
-  const index = focusIndex(active?.kind ?? "", active?.kind === "plan" ? active.slug : "", record.plans.map(plan => plan.slug),
-    record.plans.map(plan => timeRank(plan.history.at(-1)?.at ?? "")), record.plans.map(plan => plan.history.length > 0));
+  const last = (plan: PlanProgress) => plan.history.findLast(recorded => isPlanStep(recorded.step));
+  const index = focusIndex(active?.kind ?? "", active?.kind === "plan" ? leanText(active.slug) : "", record.plans.map(plan => leanText(plan.slug)),
+    record.plans.map(plan => timeRank(last(plan)?.at ?? "")), record.plans.map(plan => last(plan) !== undefined));
   return index < 0 ? undefined : record.plans[index];
+}
+
+/**
+ * The plan the checklist and the graph draw, as graph-rules.ts reads its history: its plan steps, each one's place in
+ * the whole history, its milestone and whether the rules allow the move into it. None while the inline check is the
+ * active entry or there is no plan.
+ */
+export function drawnPlan(record: ProgressRecord): { plan: PlanProgress; origin: number[]; steps: HistoryEntry[]; ms: number[]; legal: boolean[] } | undefined {
+  const plan = record.active?.kind === "quick" && record.quick !== undefined ? undefined : focusPlan(record);
+  if (plan === undefined) return undefined;
+  const origin = plan.history.flatMap((recorded, k) => isPlanStep(recorded.step) ? [k] : []);
+  const steps = origin.map(k => plan.history[k]!);
+  return {
+    plan, origin, steps, ms: steps.map(recorded => milestoneOf(recorded.step as PlanStep)),
+    legal: steps.map((recorded, k) => k === 0 || transitionRefusal(steps[k - 1]!.step, recorded.step) === ""),
+  };
 }
 
 const ofPlans = (record: ProgressRecord, plan: PlanProgress) =>
@@ -317,32 +345,31 @@ export interface GroupOptions { expanded?: ReadonlySet<string> }
  */
 export function progressGroups(record: ProgressRecord, titles: BackendTitles = {}, options: GroupOptions = {}): ProgressGroup[] {
   const quick = record.active?.kind === "quick" ? record.quick : undefined;
-  const plan = quick === undefined ? focusPlan(record) : undefined;
+  const drawn = drawnPlan(record);
+  const plan = drawn?.plan;
   const history = plan?.history ?? [];
-  const origin = history.flatMap((recorded, k) => isPlanStep(recorded.step) ? [k] : []);
-  const steps = origin.map(k => history[k]!);
+  const steps = drawn?.steps ?? [];
   const step = plan?.step;
   const at = step === undefined ? -1 : milestoneOfStep(step);
   const review = plan?.tries.review ?? 0;
   const attack = plan?.tries.attack ?? 0;
+  // graph-rules.ts reads numbers as safe integers and text as Lean strings, which hold no lone half of a surrogate pair.
+  // Text the rules compare or join into keys (a slug, a backend, a recorded time) goes in as leanText, which keeps two
+  // texts apart exactly when they differ; the times the items show are read back from the record. Text only shown, a
+  // backend's title or the inline check's note, shows a lone half as U+FFFD. A plan whose tries count or a recorded try
+  // isn't a safe integer is drawn as no plan: the setup and the inline check stay, and no plan's groups.
   const titled = record.setup.map(setup => titleOf(titles, setup.backend).toWellFormed());
   const setupSteps = record.setup.map(setup => setup.step);
-  const backends = record.setup.map(setup => setup.backend);
+  const backends = record.setup.map(setup => leanText(setup.backend));
   const note = quick === undefined ? "" : noteOf(quick.note, "Checking").toWellFormed();
-  // graph-rules.ts reads numbers as safe integers and text as Lean strings, which hold no lone half of a surrogate pair.
-  // A plan the record holds in another form (a tries count or a recorded try that isn't a safe integer, a slug or a
-  // recorded time that isn't well-formed text) is drawn as no plan: the setup and the inline check stay, and no plan's
-  // groups. A label only shown, a backend's title or the inline check's note, shows such a half as U+FFFD instead.
-  const readable = (plan === undefined || plan.slug.isWellFormed())
-    && steps.every(recorded => Number.isSafeInteger(recorded.try ?? 1) && recorded.at.isWellFormed());
-  const grouped = Number.isSafeInteger(review) && Number.isSafeInteger(attack) && readable
+  const counted = steps.every(recorded => Number.isSafeInteger(recorded.try ?? 1));
+  const grouped = Number.isSafeInteger(review) && Number.isSafeInteger(attack) && counted && drawn !== undefined
     ? progressGroupsOf(
-      titled, setupSteps, backends, quick !== undefined, note, plan === undefined ? -1 : 0,
-      plan?.slug ?? "", step ?? "", at, step !== undefined && finishesMilestone(step), review, attack,
-      steps.map(recorded => milestoneOf(recorded.step as PlanStep)), steps.map((recorded, k) => k === 0 || transitionRefusal(steps[k - 1]!.step, recorded.step) === ""),
-      steps.map(recorded => recorded.step === "plan.review"), steps.map(recorded => recorded.step === "prove.attack"), steps.map(recorded => recorded.step === "prove.repair"),
-      steps.map(recorded => recorded.try ?? 1), steps.map(recorded => recorded.step), steps.map(recorded => recorded.at), origin,
-      [...options.expanded ?? []].filter(key => key.isWellFormed()),
+      titled, setupSteps, backends, quick !== undefined, note, 0,
+      leanText(drawn.plan.slug), step ?? "", at, step !== undefined && finishesMilestone(step), review, attack,
+      drawn.ms, drawn.legal, steps.map(recorded => recorded.step === "plan.review"), steps.map(recorded => recorded.step === "prove.attack"),
+      steps.map(recorded => recorded.step === "prove.repair"), steps.map(recorded => recorded.try ?? 1), steps.map(recorded => recorded.step),
+      steps.map(recorded => leanText(recorded.at)), drawn.origin, [...options.expanded ?? []],
     )
     : progressGroupsOf(titled, setupSteps, backends, quick !== undefined, note, -1, "", "", -1, false, 0, 0, [], [], [], [], [], [], [], [], [], []);
   const recorded = (item: GroupItem) => item.kind === "setup"
@@ -352,7 +379,7 @@ export function progressGroups(record: ProgressRecord, titles: BackendTitles = {
     const mark = markOf(item.status);
     const opens = entriesOf(recorded(item), item.key);
     if (item.kind === "fold") return { status: item.status, mark, folded: item.folded, label: item.label, ...opens };
-    if (item.kind === "move") return { status: item.status, mark, label: item.label, jump: { from: item.from, to: item.to, at: item.at }, ...opens };
+    if (item.kind === "move") return { status: item.status, mark, label: item.label, jump: { from: item.from, to: item.to, at: history[item.entries[0]!]!.at }, ...opens };
     if (item.kind !== "milestone") return { status: item.status, mark, label: item.label, ...opens };
     return {
       status: item.status, mark, label: item.label, ...item.tries === "" ? {} : { tries: item.tries }, ...opens, milestone: item.milestone,

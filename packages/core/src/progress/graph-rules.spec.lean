@@ -171,6 +171,28 @@ theorem flagsBetween_succ (flags : Array Bool) (f k : Nat) (hk : k < flags.size)
     simp [hf, h2, show ¬ k ≥ f by omega]
   · simp [hf, show ¬ (k + 1 > flags.size) by omega, show k ≥ f by omega]
 
+theorem jumpsBefore_zero (ms : Array Int) (legal : Array Bool) : Pure.jumpsBefore ms legal 0 = 0 := by
+  rw [Pure.jumpsBefore]; simp
+
+theorem jumpsBefore_succ (ms : Array Int) (legal : Array Bool) (k : Nat) (hk : k < ms.size) :
+    Pure.jumpsBefore ms legal (k + 1) = Pure.jumpsBefore ms legal k + (if Pure.isJump ms legal k = true then 1 else 0) := by
+  rw [Pure.jumpsBefore]; simp [show ¬ (k + 1 > ms.size) by omega]
+
+theorem moveAt_push_lt (moves : Array MoveOut) (x : MoveOut) (i : Nat) (h : i < moves.size) :
+    Pure.moveAt (moves.push x) i = Pure.moveAt moves i := by
+  unfold Pure.moveAt
+  have h' : i < (moves.push x).size := by simp; omega
+  simp only [h, h', ↓reduceIte]
+  rw [getElem!_pos (moves.push x) i h', Array.getElem_push_lt h, getElem!_pos moves i h]
+
+theorem moveAt_push_at (moves : Array MoveOut) (x : MoveOut) (i : Nat) (h : i = moves.size) :
+    Pure.moveAt (moves.push x) i = x := by
+  unfold Pure.moveAt
+  subst h
+  have h' : moves.size < (moves.push x).size := by simp
+  simp only [h', ↓reduceIte]
+  rw [getElem!_pos (moves.push x) moves.size h', Array.getElem_push_eq]
+
 theorem atMilestone_zero (ms : Array Int) (m : Int) : Pure.atMilestone ms m 0 = 0 := by
   rw [Pure.atMilestone]; simp
 

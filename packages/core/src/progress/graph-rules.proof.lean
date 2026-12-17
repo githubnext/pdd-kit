@@ -303,6 +303,50 @@ prove_correct milestoneEntries by
                 | (have h := holdsNumber_push_at (xs := out) if_cond.2; exact_mod_cast h))
            | (exfalso; apply if_cond; simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨hmj, by omega⟩))
 
+prove_correct jumpsBefore by
+  velvet_vcgen [jumpsBefore] with finish
+
+prove_correct moveAt by
+  velvet_vcgen [moveAt] with finish
+
+prove_correct allMoves by
+  velvet_vcgen [allMoves] with (expose_names; try finish)
+  all_goals (try simp only [Array.size_push] at *)
+  all_goals (try (simp [jumpsBefore_zero]; done))
+  all_goals first
+    | (rw [jumpsBefore_succ ms legal k h_loop]
+       have hj : Pure.isJump ms legal k = true := by
+         simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond
+         simp only [Pure.isJump, decide_eq_true_eq]; exact ⟨if_cond.1.1, h_loop, by omega, if_cond.1.2, if_cond.2⟩
+       simp [hj, invariant_2])
+    | (rw [jumpsBefore_succ ms legal k h_loop]
+       have hj : ¬ Pure.isJump ms legal k = true := by
+         intro hj; apply if_cond
+         simp only [Pure.isJump, decide_eq_true_eq] at hj
+         simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨⟨hj.1, hj.2.2.2.1⟩, hj.2.2.2.2⟩
+       simp [hj, invariant_2])
+    | (intro j hjk1 hj1 hj2 hj3
+       by_cases hjk : j < k
+       · obtain ⟨h1, h2, h3, h4⟩ := invariant_3 j hjk hj1 hj2 hj3
+         refine ⟨by omega, ?_, ?_, ?_⟩ <;> rw [moveAt_push_lt _ _ _ h1] <;> assumption
+       · have hjk' : j = k := by omega
+         subst hjk'
+         refine ⟨by omega, ?_, ?_, ?_⟩ <;> rw [moveAt_push_at _ _ _ invariant_2.symm])
+    | (intro j hjk1 hj1 hj2 hj3
+       by_cases hjk : j < k
+       · exact invariant_3 j hjk hj1 hj2 hj3
+       · have hjk' : j = k := by omega
+         subst hjk'
+         exfalso; apply if_cond
+         simp only [Pure.isJump, decide_eq_true_eq] at hj3
+         simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨⟨hj3.1, hj3.2.2.2.1⟩, hj3.2.2.2.2⟩)
+    | (have hk : k = ms.size := by omega
+       subst hk
+       first
+         | exact invariant_2
+         | (intro j hj1 hj2 hj3; exact invariant_3 j hj2 hj1 hj2 hj3)
+         | (intro j hj1 hj2 hj3 hj4; exact invariant_3 j (by omega) hj2 hj3 hj4))
+
 prove_correct planningRoundStart by
   velvet_vcgen [planningRoundStart] with (expose_names; try finish)
   all_goals first
@@ -1139,3 +1183,34 @@ prove_correct spotRefusedReentryKeepsRepairs by
        rw [hr, hs]
        simp (config := { decide := true }) [Pure.milestoneStatus, Pure.repairsBetween, Pure.roundStart]
        done)
+
+set_option maxRecDepth 20000 in
+prove_correct spotAllFiveMoves by
+  velvet_vcgen [spotAllFiveMoves] with (expose_names)
+  all_goals first
+    | (simp; done)
+    | (rw [ensures_1]; simp (config := { decide := true }) [Pure.jumpsBefore, Pure.isJump])
+
+set_option maxRecDepth 20000 in
+prove_correct spotOldestMoveFirst by
+  velvet_vcgen [spotOldestMoveFirst] with (expose_names)
+  all_goals first
+    | (simp; done)
+    | (have h := ensures_2 2 (by decide) (by decide) (by simp (config := { decide := true }) [Pure.isJump])
+       have hj : Pure.jumpsBefore #[1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1] #[true, true, true, true, true, true, true, true, true, true, true] 2 = 0 := by
+         simp (config := { decide := true }) [Pure.jumpsBefore, Pure.isJump]
+       rw [hj] at h
+       rw [ensures_1_1, h.2.2.2]; decide)
+
+set_option maxRecDepth 20000 in
+prove_correct spotMoveFromSecurity by
+  velvet_vcgen [spotMoveFromSecurity] with (expose_names)
+  all_goals first
+    | (simp; done)
+    | (have h := ensures_2 2 (by decide) (by decide) (by simp (config := { decide := true }) [Pure.isJump])
+       have hj : Pure.jumpsBefore #[5, 6, 1, 4, 5, 6, 1] #[true, true, true, true, true, true, false] 2 = 0 := by
+         simp (config := { decide := true }) [Pure.jumpsBefore, Pure.isJump]
+       have hn : a.size = 1 := by
+         rw [ensures_1]; simp (config := { decide := true }) [Pure.jumpsBefore, Pure.isJump]
+       rw [hj] at h
+       rw [if_pos hn, ensures_1_1, h.2.1]; decide)

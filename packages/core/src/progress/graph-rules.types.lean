@@ -51,6 +51,12 @@ structure ItemGroups where
   items : Array GroupItem
 deriving Repr, Inhabited, DecidableEq
 
+structure MoveOut where
+  «from» : Int
+  «to» : Int
+  entry : Int
+deriving Repr, Inhabited, DecidableEq
+
 opaque milestoneLabel (index : Int) : String
 @[grind] axiom milestoneLabel_spec (index : Int) : (milestoneLabel index = (if index = 0 then "What it should do, and how to check it" else if index = 1 then "Contracts written and checked" else if index = 2 then "Reviewers agree with the contracts" else if index = 3 then "Plan written for you to read" else if index = 4 then "You approve the plan" else if index = 5 then "Code and its proof" else if index = 6 then "Proof passes security testing" else if index = 7 then "Build and CI check the proof" else ""))
 
@@ -227,6 +233,19 @@ def isFoldItem (item : GroupItem) (slug : String) (m : Int) («open» : Bool) (f
 
 def isMoveItem (item : GroupItem) (slug : String) (m : Int) (k : Nat) (ms : Array Int) (legal : Array Bool) (steps : Array String) (ats : Array String) (origin : Array Int) : Bool :=
   k ≥ 1 ∧ k < ms.size ∧ k < steps.size ∧ k < ats.size ∧ k < origin.size ∧ isJump ms legal k ∧ ms[k - 1]! = m ∧ item.kind = ItemKind.move ∧ item.status = MilestoneStatus.done ∧ item.entry = k ∧ item.«from» = m ∧ item.«to» = ms[k]! ∧ item.«at» = ats[k]! ∧ item.label = "back to the " ++ milestoneShortName ms[k]! ∧ item.key = "jump:plan:" ++ slug ++ ":" ++ toString m ++ ":" ++ steps[k - 1]! ++ ">" ++ steps[k]! ++ "@" ++ ats[k]! ++ "#" ++ toString (sameMovesBefore ms legal steps ats m k k) ∧ (item.entries).size = 1 ∧ item.entries[0]! = origin[k]! ∧ item.tries = "" ∧ item.milestone = -1 ∧ item.redone = 0 ∧ item.repairs = 0 ∧ item.folded = 0 ∧ item.stop = ""
+
+def jumpsBefore (ms : Array Int) (legal : Array Bool) (n : Nat) : Nat :=
+  if n ≤ 0 ∨ n > ms.size then
+    0
+  else
+    jumpsBefore ms legal (n - 1) + (if isJump ms legal (n - 1) then 1 else 0)
+termination_by n
+
+def moveAt (moves : Array MoveOut) (i : Nat) : MoveOut :=
+  if i < moves.size then
+    moves[i]!
+  else
+    { «from» := -1, «to» := -1, entry := -1 }
 
 def itemsBetween (ms : Array Int) (legal : Array Bool) (slug : String) (expanded : Array String) («from» : Nat) («to» : Nat) : Nat :=
   if «to» ≤ «from» then

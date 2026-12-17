@@ -469,6 +469,51 @@ export function isMoveItem(item: GroupItem, slug: string, m: number, k: number, 
     && item.tries === "" && item.milestone === -1 && item.redone === 0 && item.repairs === 0 && item.folded === 0 && item.stop === "";
 }
 
+/** A move back as the Mermaid chart draws it: the milestone it left, the one it went back to, and its entry's place in the history. */
+export interface MoveOut { from: number; to: number; entry: number }
+
+/** How many of the first `n` entries of a history are moves back. */
+//@ pure
+export function jumpsBefore(ms: number[], legal: boolean[], n: number): number {
+  //@ type n nat
+  //@ type \result nat
+  //@ decreases n
+  if (n <= 0 || n > ms.length) return 0;
+  return jumpsBefore(ms, legal, n - 1) + (isJump(ms, legal, n - 1) ? 1 : 0);
+}
+
+/** Move `i` of `moves`, or a placeholder past their end. */
+//@ pure
+export function moveAt(moves: MoveOut[], i: number): MoveOut {
+  // Note: the call is the function itself, which the proof tests that read a move rely on.
+  //@ ensures \result === moveAt(moves, i)
+  //@ type i nat
+  return i < moves.length ? moves[i]! : { from: -1, to: -1, entry: -1 };
+}
+
+/**
+ * Every move back the history recorded, oldest first, none folded: the Mermaid chart draws each of them, whatever
+ * folds the checklist shows. `origin` gives each entry's place in the whole history.
+ */
+export function allMoves(ms: number[], legal: boolean[], origin: number[]): MoveOut[] {
+  //@ requires legal.length === ms.length && origin.length === ms.length
+  //@ type k nat
+  // Note: every move back the history records, each once and in order, from the milestone it left to the one it went back to.
+  //@ ensures \result.length === jumpsBefore(ms, legal, ms.length)
+  //@ ensures forall(k: nat, (k >= 1 && k < ms.length && isJump(ms, legal, k)) ==> jumpsBefore(ms, legal, k) < \result.length && moveAt(\result, jumpsBefore(ms, legal, k)).from === ms[k - 1] && moveAt(\result, jumpsBefore(ms, legal, k)).to === ms[k] && moveAt(\result, jumpsBefore(ms, legal, k)).entry === origin[k])
+  const out: MoveOut[] = [];
+  let k = 0;
+  while (k < ms.length) {
+    //@ invariant k <= ms.length
+    //@ invariant out.length === jumpsBefore(ms, legal, k)
+    //@ invariant forall(j: nat, (j < k && j >= 1 && j < ms.length && isJump(ms, legal, j)) ==> jumpsBefore(ms, legal, j) < out.length && moveAt(out, jumpsBefore(ms, legal, j)).from === ms[j - 1] && moveAt(out, jumpsBefore(ms, legal, j)).to === ms[j] && moveAt(out, jumpsBefore(ms, legal, j)).entry === origin[j])
+    //@ decreases ms.length - k
+    if (k >= 1 && legal[k]! && ms[k]! < ms[k - 1]!) out.push({ from: ms[k - 1]!, to: ms[k]!, entry: origin[k]! });
+    k = k + 1;
+  }
+  return out;
+}
+
 /** Where milestone `index`'s recorded steps are in the history: each entry at that milestone, in order. */
 export function milestoneEntries(ms: number[], origin: number[], index: number): number[] {
   //@ requires origin.length === ms.length
@@ -1338,4 +1383,27 @@ export function spotRefusedReentryKeepsRepairs(): number {
     [false, false, false, false, false, false, false, false, true, false, false, false, false],
     [1, 1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
   return made.repairs;
+}
+
+// pdd_spot: Five moves back from the reviewers are five moves for the chart: none is folded.
+//@ ensures \result === 5
+export function spotAllFiveMoves(): number {
+  const made = allMoves([1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1], [true, true, true, true, true, true, true, true, true, true, true], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  return made.length;
+}
+
+// pdd_spot: The oldest of them, the one the checklist folds first, is the chart's first move, at its place in the history.
+//@ ensures \result === 2
+export function spotOldestMoveFirst(): number {
+  const made = allMoves([1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1], [true, true, true, true, true, true, true, true, true, true, true], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const first = moveAt(made, 0);
+  return first.entry;
+}
+
+// pdd_spot: A move back from security testing to the contracts leaves 6 for 1, and a refused one is no move.
+//@ ensures \result === 6
+export function spotMoveFromSecurity(): number {
+  const made = allMoves([5, 6, 1, 4, 5, 6, 1], [true, true, true, true, true, true, false], [0, 2, 3, 4, 5, 6, 8]);
+  const first = moveAt(made, 0);
+  return made.length === 1 ? first.from : -1;
 }

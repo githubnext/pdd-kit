@@ -109,4 +109,11 @@ def wayOut (stations : Array Station) : Nat :=
   else
     0
 
+def keptBefore (stations : Array Station) (moves : Array MoveBack) (n : Nat) : Nat :=
+  if n ≤ 0 ∨ n > moves.size then
+    0
+  else
+    keptBefore stations moves (n - 1) + (if hasMilestone stations (moves[n - 1]!).«from» stations.size ∧ hasMilestone stations (moves[n - 1]!).«to» stations.size then 1 else 0)
+termination_by n
+
 end Pure

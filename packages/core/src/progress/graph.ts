@@ -3,10 +3,9 @@ import { fitColumns } from "./columns.ts";
 import { compactRows } from "./compact-drawing.ts";
 import { flowRows } from "./flow.ts";
 import { metroRows } from "./metro.ts";
-import { milestones } from "./progress-rules.ts";
-import { foldKey } from "./graph-rules.ts";
+import { allMoves } from "./graph-rules.ts";
 import { mermaidChart, type MoveBack, type Station } from "./mermaid.ts";
-import { checklistHeading, checklistRows, clockOf, focusPlan, layoutRows, progressGroups, progressNowNext, recordFootnote, type BackendTitles, type RenderStyle, type Span } from "./render.ts";
+import { checklistHeading, checklistRows, clockOf, drawnPlan, layoutRows, progressGroups, progressNowNext, recordFootnote, type BackendTitles, type RenderStyle, type Span } from "./render.ts";
 import type { ProgressRecord } from "./progress-record.ts";
 
 /** The width a graph is drawn for when nothing says how wide the screen is, as when an agent relays the output. */
@@ -37,15 +36,16 @@ export function progressGraph(record: ProgressRecord, titles: BackendTitles = {}
  * The focused plan as a Mermaid flow chart, for a pull request or a plan: each milestone a box, the three that decide
  * something a diamond, done steps and the moves back drawn solid, steps still ahead dotted, and each move back an arrow
  * labelled with its answer and its time. Undefined when the checklist draws no plan, the inline check's or a plan it
- * can't read: the stations come from progressGroups, with every fold open, so the two always agree, and mermaid.ts,
- * proven, draws no chart for no stations. This prints each move back's time.
+ * can't read: the stations come from progressGroups, so the two always agree, and mermaid.ts, proven, draws no chart
+ * for no stations. The moves back are graph-rules.ts's allMoves, proven to hold every one the history records, none
+ * folded; this prints each one's time from its recorded entry.
  */
 export function mermaidGraph(record: ProgressRecord, titles: BackendTitles = {}): string | undefined {
-  const plan = focusPlan(record);
-  const folds = plan === undefined ? [] : milestones.map((_, index) => Number.isSafeInteger(index) ? foldKey(plan.slug, index) : "");
-  const items = progressGroups(record, titles, { expanded: new Set(folds) }).flatMap(group => group.items);
+  const items = progressGroups(record, titles).flatMap(group => group.items);
   const stations: Station[] = items.flatMap(item => item.milestone === undefined ? [] : [{ milestone: item.milestone, status: item.status, tries: item.tries ?? "", redone: item.redone ?? 0 }]);
-  const moves: MoveBack[] = items.flatMap(item => item.jump === undefined ? [] : [{ from: item.jump.from, to: item.jump.to, clock: clockOf(item.jump.at) }]);
+  const drawn = drawnPlan(record);
+  const moves: MoveBack[] = stations.length === 0 || drawn === undefined ? [] : allMoves(drawn.ms, drawn.legal, drawn.origin)
+    .map(move => ({ from: move.from, to: move.to, clock: clockOf(drawn.plan.history[move.entry]!.at) }));
   const lines = mermaidChart(stations, moves);
   return lines.length === 0 ? undefined : lines.join("\n");
 }

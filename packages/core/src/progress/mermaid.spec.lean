@@ -34,6 +34,35 @@ theorem hasMilestone_succ (stations : Array Station) (m : Int) (k : Nat) (hk : k
   simp only [show ¬ (k + 1 ≤ 0 ∨ k + 1 > stations.size) by omega, ↓reduceIte, Nat.add_sub_cancel]
   by_cases h : stations[k]!.milestone = m <;> simp [h]
 
+theorem keptBefore_zero (stations : Array Station) (moves : Array MoveBack) : Pure.keptBefore stations moves 0 = 0 := by
+  rw [Pure.keptBefore]; simp
+
+theorem keptBefore_succ (stations : Array Station) (moves : Array MoveBack) (k : Nat) (hk : k < moves.size) :
+    Pure.keptBefore stations moves (k + 1) = Pure.keptBefore stations moves k
+      + (if Pure.hasMilestone stations moves[k]!.from stations.size = true ∧ Pure.hasMilestone stations moves[k]!.to stations.size = true then 1 else 0) := by
+  rw [Pure.keptBefore]; simp [show ¬ (k + 1 > moves.size) by omega]
+
+theorem keptBefore_mono (stations : Array Station) (moves : Array MoveBack) (k j : Nat) (hkj : k ≤ j) (hj : j ≤ moves.size) :
+    Pure.keptBefore stations moves k ≤ Pure.keptBefore stations moves j := by
+  induction j with
+  | zero => have : k = 0 := by omega
+            subst this; omega
+  | succ n ih =>
+    by_cases h : k = n + 1
+    · subst h; omega
+    · have := ih (by omega) (by omega)
+      rw [keptBefore_succ stations moves n (by omega)]
+      split_ifs <;> omega
+
+/-- A kept move counts before every later place. -/
+theorem keptBefore_lt (stations : Array Station) (moves : Array MoveBack) (k j : Nat) (hkj : k < j) (hj : j ≤ moves.size)
+    (hf : Pure.hasMilestone stations moves[k]!.from stations.size = true) (ht : Pure.hasMilestone stations moves[k]!.to stations.size = true) :
+    Pure.keptBefore stations moves k < Pure.keptBefore stations moves j := by
+  have h1 := keptBefore_succ stations moves k (by omega)
+  rw [if_pos ⟨hf, ht⟩] at h1
+  have h2 := keptBefore_mono stations moves (k + 1) j (by omega) hj
+  omega
+
 /-- The way out's line count, as arithmetic omega reads. -/
 theorem wayOut_cases (stations : Array Station) :
     (Pure.hasMilestone stations 6 stations.size = true → Pure.wayOut stations = 1) ∧
