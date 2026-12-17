@@ -98,6 +98,20 @@ test("new projects and fresh migrations default to native Lean without overridin
   assert.match(lean, /not a PDD Kit backend ID/);
 });
 
+test("Lean layouts follow Lake modules rather than the upstream Rust workspace", async () => {
+  const lean = await skill("lean4");
+  assert.match(lean, /`Refunds\.lean` beside `Refunds\/`/);
+  assert.match(lean, /`import Refunds\.Limit`/);
+  assert.match(lean, /`Refunds\.Rounding\.Basic` lives at `Refunds\/Rounding\/Basic\.lean`/);
+  assert.match(lean, /Don't invent `crates\/`, `src\/`/);
+  assert.match(lean, /Preserve a real destination workspace and its configured source roots/);
+  for (const name of ["pdd-plan", "pdd-setup", "lean-proof", "lean-mwe"]) {
+    assert.match(await skill(name), /\.\.\/lean4\/SKILL\.md#package-layout/, name);
+  }
+  const layout = await skillWithReferences("create-plan-artifact");
+  for (const tree of ["plans", "research"]) assert.ok(layout.includes(`${tree}/Refunds/Limit/issue_refund.md`));
+});
+
 test("planning chooses the target layout and checks new files only once they exist", async () => {
   const manual = await skill("pdd-kit-manual");
   assert.match(manual, /\| [^|]*new project[^|]*migration[^|]*\| `pdd-plan`/i);

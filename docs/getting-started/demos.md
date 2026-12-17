@@ -37,6 +37,8 @@ Build a verified refund calculator from scratch. Refuse refunds above the remain
 
 With no target language specified, your agent uses Lean for both the code and the proofs. Your agent runs `pdd-kit tool lean install` and records the toolchain it prints in the new package's `lean-toolchain` file. You review the proposed modules and theorem statements before implementation. Your agent builds the package with Lake and checks the proofs with Lean.
 
+A new Lean library follows the layout of [Mathlib](https://github.com/leanprover-community/mathlib4) and [Batteries](https://github.com/leanprover-community/batteries). For example, `Refunds.lean` sits beside `Refunds/` and the Lake configuration. It imports `Refunds.Limit` from `Refunds/Limit.lean`, where the function and its proof live. A port from Rust doesn't need a `crates/` or `src/` wrapper.
+
 The same default applies when the source exists but the destination is new:
 
 ```text

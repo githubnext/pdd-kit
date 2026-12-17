@@ -16,13 +16,18 @@ name: lean-proof
 These habits keep a Lean proof moving. Load `lean4` for tactics, error messages and Mathlib search, and
 `lemmascript-typescript` only for proofs generated from TypeScript.
 
+For native Lean, follow the [Lake package layout](../lean4/SKILL.md#package-layout). Prove a definition
+in its owning module or a related module that imports it. For example, keep the refund limit and its
+theorems in `Refunds/Limit.lean`. Make sure a built target imports the proof. Don't mirror upstream
+crates in a separate proof tree.
+
 ## One step at a time
 
 Write one tactic, check the diagnostics, repeat. Several tactics written blind produce a pile of errors where only
 the first one is real.
 
 - See the goal: the `lean_goal` and `lean_diagnostic_messages` tools when the Lean LSP server is set up, otherwise
-  `lake env lean <file>` from the project root (file-level messages only).
+  `lake env lean <file>` from the Lake package root (file-level messages only).
 - End an unfinished proof with `done`: its error shows the goals that are left.
 - `by sorry` is fine for a placeholder you are not working on yet.
 

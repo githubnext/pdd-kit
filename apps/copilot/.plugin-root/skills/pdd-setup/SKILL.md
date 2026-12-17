@@ -32,7 +32,8 @@ For a new project or migration from scratch with no target language, start with 
 [target choice](../pdd-plan/SKILL.md) before setup. For native Lean, follow
 [Native Lean projects](../lean4/SKILL.md#native-lean-projects) instead of the backend commands below.
 Reuse the target's Lake package. For a fresh native Lean target, run `pdd-kit tool lean install`
-and use the exact toolchain it prints. Don't install LemmaScript for a native Lean project.
+and use the exact toolchain it prints. Initialize the [Lake package](../lean4/SKILL.md#package-layout)
+in the destination itself, without introducing a Rust workspace. Don't install LemmaScript for native Lean.
 
 ## 1. Learn each backend from the tool
 

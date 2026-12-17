@@ -77,8 +77,10 @@ Mirror that target layout in `plans/` and `research/`, not the upstream layout. 
 [a separate coverage map](../create-plan-artifact/references/layout.md#map-the-operations-before-writing).
 
 For native Lean, follow [Native Lean projects](../lean4/SKILL.md#native-lean-projects) for setup,
-contracts, checks and evidence instead of the backend commands and backend-specific progress steps. Use Lean for both the implementation and its proofs. Keep the same intent, review and approval
-steps. A protocol between actors can still need a separate TLA+ model.
+contracts, checks and evidence instead of backend commands and backend-specific progress steps.
+Use the [Lake package layout](../lean4/SKILL.md#package-layout), not an upstream workspace layout.
+Use Lean for both the implementation and its proofs. Keep the same intent, review and approval steps.
+A protocol between actors can still need a separate TLA+ model.
 
 For other languages, prove a unit in place when its backend accepts the code, because that proof is
 about the code that ships. Otherwise model it in TLA+ if it is a state machine or a protocol between several
@@ -125,7 +127,10 @@ goes into the user's code and its existing test layout, never into a parallel co
 - **Never `verified/`.** Nothing new goes there. A project that already has one keeps verifying; put new
   work in place, and move the old work only when asked, as the backend's skill shows.
 
-For example, in a new Rust library, create `Cargo.toml` and declare the `refunds` module in `src/lib.rs`.
+For a new Lean library, put `Refunds.lean` beside `Refunds/` at the package root. Import `Refunds.Limit`
+from `Refunds.lean` and put the declaration and theorem in `Refunds/Limit.lean`.
+
+For a Rust target, create `Cargo.toml` and declare the `refunds` module in `src/lib.rs` if missing.
 Put `issue_refund` and its contract in `src/refunds.rs`. In a migration where the target already has a
 refunds module, add `issue_refund` there and keep `validate_refund`'s body when adding its contract.
 

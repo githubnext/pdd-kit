@@ -1,6 +1,6 @@
 ---
 description: >
-  Native Lean 4 projects, migration targets, Lake builds and LemmaScript proofs: fix lake build errors (type mismatch, unsolved goals,
+  Native Lean project layout, ports, Lake builds and LemmaScript proofs: fix lake build errors (type mismatch, unsolved goals,
   failed to synthesize, unknown identifier, termination, sorry or axiom warnings), pick tactics (simp,
   omega, decide, grind), find Mathlib lemmas, and refute a false theorem with a checked counterexample.
   Use it for any Lean or lakefile task, even a one-line proof; the step-by-step proving method and
@@ -10,7 +10,7 @@ metadata:
     upstream-repo: https://github.com/cameronfreer/lean4-skills
     upstream-path: plugins/lean4/skills/lean4
     upstream-commit: 3f913c66251b8712bb58e6ce83a453fa96e3f94f
-    pdd-kit-changes: covers native Lean projects and LemmaScript proofs; uses plain Lake and the configured Lean language server instead of plugin commands; checks support against the installed Lean and fixes reference examples and prerequisites
+    pdd-kit-changes: covers Lake layouts for native projects and ports as well as LemmaScript proofs; uses plain Lake and the configured Lean language server instead of plugin commands; checks support against the installed Lean and fixes reference examples and prerequisites
 name: lean4
 ---
 
@@ -26,12 +26,45 @@ from scratch when neither the user nor the target project specifies a language. 
 destination from the upstream language. For a plan-only request, describe the target without setup
 or source edits.
 
+### Package layout
+
+Start with the destination's Lake package. For a new library, follow the structure of
+[Mathlib](https://github.com/leanprover-community/mathlib4) and
+[Batteries](https://github.com/leanprover-community/batteries), not the source project's build system.
+For example, a library named `Refunds` can start at the repository root:
+
+```text
+lean-toolchain
+lakefile.toml
+Refunds.lean
+Refunds/
+  Limit.lean
+  Rounding/
+    Basic.lean
+```
+
+- Use one Lake configuration, `lakefile.toml` or `lakefile.lean`. Let Lake manage `lake-manifest.json`.
+- Keep the root module `Refunds.lean` beside `Refunds/`. Import the public modules there, for example
+  `import Refunds.Limit`. Match the project's import style. Inside the library, import dependencies
+  directly, not the root module that imports you.
+- Organize by subject. The module `Refunds.Rounding.Basic` lives at `Refunds/Rounding/Basic.lean`.
+  Keep definitions, theorems and proofs together. Split a topic only when its size or dependencies warrant it.
+- Add a sibling `RefundsTest/` only for separate tests, with a Lake test target. For an executable,
+  use `Main.lean` as the entrypoint. Don't create unused directories, add Mathlib just for its layout,
+  or write source under Lake's generated `.lake/`.
+- When migrating from Rust, map behavior, not folders. For example, `crates/refunds/src/limit.rs`
+  can become `Refunds/Limit.lean`. Don't invent `crates/`, `src/` or a package wrapper per upstream crate.
+  Preserve a real destination workspace and its configured source roots. A Rust example elsewhere
+  doesn't set the layout for Lean. Keep LemmaScript-generated files beside their TypeScript sources.
+
+### Build and check
+
 1. **Set up.** Reuse an existing project's `lean-toolchain` and Lake configuration. For a fresh target,
    run `pdd-kit tool lean install`. If it fails, stop and report the error. Put the exact toolchain name
    it prints after `Native Lean toolchain:` in the new package's `lean-toolchain`. Don't change the
    global default. Make sure the Elan home's `bin` is on PATH. In the new directory, run
-   `lake init Refunds lib` for a library, replacing `Refunds` with the package name. For an application
-   use the executable template. Run `lake build`. A starter build checks setup, not application behavior.
+   `lake init Refunds lib` for a library, replacing `Refunds` with the package name. Use `std` for a
+   library with an executable or `exe` for an executable alone. Run `lake build`. A starter build checks setup, not application behavior.
 2. **Plan.** Put executable definitions and theorems about them in the actual modules, for example
    `Refunds/Limit.lean`. State the result as a predicate on inputs and output. Check examples and
    counterexamples against that predicate without relying on unfinished declarations. Use `sorry` only
@@ -69,7 +102,7 @@ Cheapest first:
    server's tools. Read goals with `lean_goal`, inspect errors with `lean_diagnostic_messages`, and try
    candidate tactics with `lean_multi_attempt`. See [Check a Lean proof with the language
    server](references/lean-lsp-server.md) for setup, calls, and search.
-2. **The file**: `lake env lean path/to/File.lean` from the project root. It checks against the imports already
+2. **The file**: `lake env lean path/to/File.lean` from the Lake package root. It checks against the imports already
    built, so after editing an imported module rebuild that module first (`lake build Module.Name`).
 3. **The project**: `lake build`. A fresh checkout or worktree builds everything once; a Mathlib project fetches
    its cache with `lake exe cache get` (it needs the network).

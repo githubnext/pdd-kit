@@ -5,6 +5,7 @@ These map typical prompts to the next action. They are not results.
 | User prompt | Interpretation and next action |
 | --- | --- |
 | "Build a verified refund calculator from scratch." | Start with `pdd-plan`. Use Lean for the implementation and proofs because no target language is specified. |
+| "Port our Rust workspace into a new Lean library." | Follow the [Lake package layout](../../lean4/SKILL.md#package-layout). Map the old APIs to Lean modules, not one folder per Rust crate. |
 | "Port the Python refund calculator into a new project and prove it preserves the refund limit." | Use Lean for the new target. Use Python as the behavior reference. Map the APIs and compare results on shared cases. |
 | "Migrate the calculator into our existing Rust service." | Keep the target service in Rust. Follow its modules and check the code with Verus. |
 | "Start a new verified TypeScript library." | Honor the explicit target. Use TypeScript and LemmaScript. |

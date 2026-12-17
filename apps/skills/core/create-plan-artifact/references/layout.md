@@ -9,6 +9,11 @@ For a project or migration from scratch with no specified or established target 
 Use the destination's module names, not the source language's tree. For a documentation-only request,
 describe the proposed layout without creating the Lake package.
 
+For [native Lean](../../lean4/SKILL.md#package-layout), follow the Lake library's import paths.
+For a root package, `Refunds/Limit.lean` maps to `plans/Refunds/Limit/issue_refund.md` and
+`research/Refunds/Limit/issue_refund.md` for `issueRefund`. An import-only `Refunds.lean` adds no
+second operation. Don't carry `crates/` or `src/` over from a Rust source tree.
+
 1. Inventory the existing documents, decisions, diagrams and inbound links. Separately enumerate public functions,
    methods, routes, commands, message or event handlers and user actions in scope. Check declarations, exports,
    registrations, imports and callers. Record the implementing symbol, file and owner for each operation.
@@ -28,7 +33,8 @@ Examples of owners below **both** roots, not folders to copy:
 
 | Source | Owner |
 | --- | --- |
-| Lean `games/fair/Fair/Tickets.lean` (module `Fair.Tickets`) | `games/fair/Fair/Tickets/` |
+| Lean `Fair/Tickets.lean` (module `Fair.Tickets` in a root package) | `Fair/Tickets/` |
+| Lean `games/fair/Fair/Tickets.lean` (existing Lake package in `games/fair/`) | `games/fair/Fair/Tickets/` |
 | Rust `games/fair/src/lib.rs` (package `moon-fair`) | `games/fair/` |
 | Rust `games/fair/src/rides/carousel.rs` or `games/fair/src/rides/carousel/mod.rs` | `games/fair/rides/carousel/` |
 | TypeScript `packages/Arcade/src/PrizeBooth/index.ts` | `packages/Arcade/PrizeBooth/` |
