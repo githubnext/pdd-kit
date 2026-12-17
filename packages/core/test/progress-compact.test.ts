@@ -363,3 +363,16 @@ test("the words of a step are cleaned of control and wide characters before the 
   assert.ok(lines.every(line => !/[\u0000-\u001f\u007f]/.test(line) && !line.includes("界")), lines.join("\n"));
   assert.ok(lines.some(line => line.includes("reviewers (now, ?[31mhi)")), lines.join("\n"));
 });
+
+test("one item shows the selection: a station's key that a move back shares selects the station alone", () => {
+  const groups = planGroups(stateA).map(group => ({ ...group, items: group.items.map(item => item.jump !== undefined ? { ...item, key: "plan:refunds:2" } : item) }));
+  const lines = text(compactRows({ groups, selected: "plan:refunds:2" }, 40, {}));
+  assert.equal(lines.join("\n").split("[").length - 1, 1, lines.join("\n"));
+  assert.ok(lines.some(line => line.includes("[●]")) && !lines.some(line => line.includes("[↩")), lines.join("\n"));
+});
+
+test("show --drawing compact prints the plan's stages as the checklist lists them when a step was redone more than 99 times", () => {
+  const loops: History = [entry("plan.intent", "09:00"), ...Array.from({ length: 101 }, (_, index) => round(1, `1${Math.floor(index / 60) % 10}:${String(index % 60).padStart(2, "0")}`)).flat()];
+  const lines = progressGraph(record(plan("plan.review", loops, { review: 1, attack: 0 })), titles, { width: 60, drawing: "compact" });
+  assert.ok(lines.some(line => line.includes("redone ×100")) && !lines.some(line => line.includes("↩×")), lines.join("\n"));
+});

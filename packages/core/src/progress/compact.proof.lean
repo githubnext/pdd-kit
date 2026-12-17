@@ -299,7 +299,10 @@ prove_correct compactDrawing by
   case ensures_67 =>
     intro hsel k hk
     have r := require_11 hsel k hk
-    have ef : Pure.flagAt chosen k = false := by unfold Pure.flagAt; simp [require_5, hk]; simpa using r
+    have ef : Pure.flagAt chosen k = false := by
+      unfold Pure.flagAt
+      rw [if_pos ⟨by omega, by rw [require_5]; omega⟩, Int.toNat_natCast]
+      simpa using r
     interval_cases k <;> (try simp only [Nat.cast_ofNat, Nat.cast_zero, Nat.cast_one] at ef) <;> cd_simp <;> simp [ef]
   case ensures_68 =>
     intro hw
