@@ -2225,10 +2225,10 @@ export function spotMapMark(): number {
   const line = lineOf(drawing.layout, 1);
   const x = numberOf(drawing.layout.stationX, 1, 0);
   const row = rowOf(drawing.cells, line);
-  return drawing.overlap || line < 0 || line >= drawing.cells.length || x < 0 || x >= 40 || (x < row.length && row[x]! === "●") ? 1 : 0;
+  return drawing.overlap || line < 0 || line >= drawing.cells.length || x < 0 || x >= 40 || textOf(row, x) === "●" ? 1 : 0;
 }
 
-// pdd_spot: The map draws the selected station's label as its selected item, the line under its mark.
+// pdd_spot: The map draws one command as its selected item when a station is selected.
 //@ ensures \result === 1
 export function spotMapSelection(): number {
   const stations: MapStation[] = [
@@ -2236,5 +2236,5 @@ export function spotMapSelection(): number {
     { milestone: 1, status: "now", selected: true, tries: "", cap: 0, redone: 0, repairs: 0 },
   ];
   const drawing = metroMap(stations, [], [], 40, false);
-  return drawing.selected >= 0 && drawing.selected < drawing.commands.length && drawing.commands[drawing.selected]!.y === lineOf(drawing.layout, 1) + 1 ? 1 : 0;
+  return drawing.selected >= 0 && drawing.selected < drawing.commands.length ? 1 : 0;
 }

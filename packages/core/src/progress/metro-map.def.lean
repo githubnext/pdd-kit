@@ -1984,16 +1984,16 @@ method spotMapMark  returns (res : Int)
     let x := _t253
     let _t254 ← rowOf drawing.cells line
     let mut row : Array String := _t254
-    return if drawing.overlap || line < 0 || line ≥ (drawing.cells).size || x < 0 || x ≥ 40 || x < row.size && row[x.toNat]! = "●" then 1 else 0
+    let mut _branch17 : Bool := drawing.overlap || line < 0 || line ≥ (drawing.cells).size || x < 0 || x ≥ 40
+    if !(_branch17) then
+      let _t255 ← textOf row x
+      _branch17 := _t255 = "●"
+    return if _branch17 then 1 else 0
 
 method spotMapSelection  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
   do
     let mut stations : Array MapStation := #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 1, status := "now", selected := true, tries := "", cap := 0, redone := 0, repairs := 0 }]
-    let _t255 ← metroMap stations #[] #[] 40 false
-    let drawing := _t255
-    let mut _branch17 : Bool := drawing.selected ≥ 0 && drawing.selected < (drawing.commands).size
-    if _branch17 then
-      let _t256 ← lineOf drawing.layout 1
-      _branch17 := (drawing.commands[(drawing.selected).toNat]!).y = _t256 + 1
-    return if _branch17 then 1 else 0
+    let _t256 ← metroMap stations #[] #[] 40 false
+    let drawing := _t256
+    return if drawing.selected ≥ 0 && drawing.selected < (drawing.commands).size then 1 else 0

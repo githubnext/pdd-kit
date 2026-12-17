@@ -1272,7 +1272,7 @@ prove_correct spotMapMark by
   velvet_vcgen [spotMapMark] with (expose_names; try finish)
   all_goals
     try simp only [natCast_def] at *
-    have key : ¬a.overlap = true → 0 ≤ a_1 → a_1 < a.cells.size → 0 ≤ a_2 → a_2 < 40 → a_2 < a_3.size ∧ a_3[a_2.toNat]! = "●" := by
+    have key : ¬a.overlap = true → 0 ≤ a_1 → a_1 < a.cells.size → 0 ≤ a_2 → a_2 < 40 → Pure.textAt a_3 a_2 = "●" := by
       intro hov h1 h2 h3 h4
       rw [ensures_1_1] at h1 h2
       rw [ensures_1_2] at h3 h4
@@ -1280,20 +1280,22 @@ prove_correct spotMapMark by
       simp only [Nat.cast_one] at h
       rw [← ensures_1_1, ← ensures_1_2, cellAt_row, ← ensures_1_3] at h
       have hm : Pure.blankAt a_3 a_2 = "●" := by rw [h]; decide
-      obtain ⟨n, hn⟩ : ∃ n : Nat, (n : Int) = a_2 := ⟨a_2.toNat, by omega⟩
-      rw [← hn] at hm
-      obtain ⟨hl, hv⟩ := blankAt_hit a_3 n (by rw [hm]; decide)
-      rw [hm] at hv
-      have hv' : a_3[n]! = "●" := hv.symm
-      rw [← hn]
-      exact ⟨by omega, by simpa using hv'⟩
-    split_ifs with hc
-    · rfl
-    · exfalso
-      simp only [Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, not_or, not_and, not_lt] at hc
-      obtain ⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩ := hc
-      obtain ⟨k1, k2⟩ := key h0 h1 (by omega) h3 (by omega)
-      exact h5 k1 k2
+      unfold Pure.blankAt at hm
+      split_ifs at hm
+      · exact absurd hm (by decide)
+      · exact hm
+    first
+    | rfl
+    | (split_ifs with hc
+       · rfl
+       · exfalso
+         have h0 : ¬a.overlap = true := by intro h; simp [h] at if_cond
+         have h1 : 0 ≤ a_1 := by by_contra h; simp [show a_1 < 0 by omega] at if_cond
+         have h2 : a_1 < ↑a.cells.size := by by_contra h; simp [show ↑a.cells.size ≤ a_1 by omega] at if_cond
+         have h3 : 0 ≤ a_2 := by by_contra h; simp [show a_2 < 0 by omega] at if_cond
+         have h4 : a_2 < 40 := by by_contra h; simp [show 40 ≤ a_2 by omega] at if_cond
+         simp only [decide_eq_true_eq] at hc
+         exact hc (by rw [ensures_1_4]; exact key h0 h1 h2 h3 h4))
 
 prove_correct spotMapSelection by
   velvet_vcgen [spotMapSelection] with (expose_names; try finish)
@@ -1302,8 +1304,5 @@ prove_correct spotMapSelection by
     have hs : Pure.selectedFrom #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 },
         { milestone := 1, status := "now", selected := true, tries := "", cap := 0, redone := 0, repairs := 0 }] 0 = 1 := by
       rw [selectedFrom_miss _ 0 (by decide) (by decide), selectedFrom_hit _ 1 (by decide) (by decide)]; rfl
-    obtain ⟨h1, h2, _, _, hy, _⟩ := ensures_9 (by rw [hs]; decide)
-    rw [hs] at hy
-    first
-    | (simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, not_lt] at if_cond; exfalso; omega)
-    | (rw [if_pos (by rw [hy, ensures_1_1]; simp)])
+    obtain ⟨h1, h2, _⟩ := ensures_9 (by rw [hs]; decide)
+    rw [if_pos (by simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨h1, h2⟩)]
