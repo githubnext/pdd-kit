@@ -102,6 +102,7 @@ You can also run the `pdd-kit` command yourself:
 | --- | --- |
 | `pdd-kit setup` | Adds PDD Kit to each agent on this machine, or updates it. It takes `--agents LIST` and `--dry-run`, as the installer does. |
 | `pdd-kit uninstall` | Removes PDD Kit from each agent and from this machine. |
+| `pdd-kit update` | Updates PDD Kit to its latest stable release, then sets up your agents again. |
 | `pdd-kit tool …` | Runs a proof backend's tools and checks plans. `pdd-kit tool backend src/parser.rs::parse` names the backend for that function, and why. |
 | `pdd-kit mcp` | Serves `ast_grep` to an agent over the Model Context Protocol (MCP). |
 | `pdd-kit help` | Prints the usage, or with `COMMAND`, the help of one command. |

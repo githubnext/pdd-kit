@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { PluginAPI, StatusItem } from "@ampcode/plugin";
-import { astGrepTool, progressDisplay, progressView, runAstGrep, type AstGrepParams } from "@githubnext/pdd-kit-core";
+import { astGrepTool, progressDisplay, progressView, runAstGrep, updateNotice, type AstGrepParams } from "@githubnext/pdd-kit-core";
 
 export const description = "PDD Kit: plan a spec with you, prove your code against it, and search code by its syntax tree with ast_grep.";
 
@@ -88,4 +88,8 @@ export default async function pddKit(amp: PluginAPI): Promise<void> {
     await ctx.ui.confirm({ title: "PDD Kit", message: await statusMessage(cwd), confirmButtonText: "Close" });
   });
   await showProgress(amp, cwd);
+  amp.on("session.start", () => {
+    const notice = updateNotice({ inProcess: true });
+    if (notice !== undefined) amp.ui.notify(notice).catch(() => {});
+  });
 }

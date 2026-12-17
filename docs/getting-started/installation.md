@@ -221,11 +221,21 @@ To see what setup would change, run `pdd-kit setup --dry-run`.
 
 ## Update
 
-To update to the latest stable release, [run the installer](#run-the-installer) from `main` without a version or prerelease option. Don't reuse a command from an older release's notes: it requests that exact version.
+To update to the latest stable release, run:
+
+```bash
+pdd-kit update
+```
+
+`pdd-kit update` asks GitHub for the latest stable release and compares its version with yours. If yours is as new, it says so and changes nothing. It never installs a prerelease or an older release. Otherwise it runs the installer that came with your release for the new version. The installer checks the release's SHA-256 sums and provenance, replaces your copy only after the new one loads, and runs setup again. Setup sets up the agents that you named in your last `pdd-kit setup --agents`, or every agent that it finds, and says which agents to restart. Your settings, projects, and their progress records stay as they are. If the update fails, your installed version stays and works as before.
+
+You can also [run the installer](#run-the-installer) from `main` without a version or prerelease option. Don't reuse a command from an older release's notes: it requests that exact version.
 
 The installer removes only the files that it installed earlier. A file that you added or changed stays in `~/.pdd-kit/app.old-…/app`. The installer prints the folder name.
 
-If you installed from a checkout, do these steps:
+When a newer stable release is out, your agent shows a notice at most once a day: `PDD Kit 0.0.9 is available (installed: 0.0.8). Run pdd-kit update to update.` PDD Kit looks up the latest release in the background, at most once a day, and never installs anything because of the notice. To turn the lookup and the notice off, set `PDD_KIT_NO_UPDATE_CHECK=1` or `PDD_KIT_OFFLINE=1` in your environment. Kiro CLI shows no notice, because its hooks can't show text to you.
+
+If you installed from a checkout, `pdd-kit update` doesn't replace it. Do these steps:
 
 1. In the checkout, run `git pull`.
 1. Run the installer from the checkout again. It installs changed dependencies and runs setup.

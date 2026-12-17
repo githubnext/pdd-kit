@@ -141,11 +141,11 @@ test("a project with no progress record shows no status item until a record appe
   assert.equal(items[0]!.text, "⊢ PDD refunds ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them", "the record's watch draws it with no event from Amp");
 });
 
-test("an Amp without the experimental status items still loads the plugin and listens for nothing", async () => {
+test("an Amp without the experimental status items still loads the plugin and listens only for a session start, for the update notice", async () => {
   const host = fakeAmp(projectAt("progress-no-api", "plan.spec").folder);
   await pddKit(host.amp as never);
   assert.equal(host.tools.length, 1);
-  assert.deepEqual(host.events(), []);
+  assert.deepEqual(host.events(), ["session.start"]);
 });
 
 /** Runs the palette's pdd-status command as Amp would, and returns each dialog it showed. */

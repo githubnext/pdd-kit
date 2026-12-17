@@ -314,7 +314,7 @@ test("pdd-kit tool progress hook reads the agent's stdin, and status-line and ho
   for (const args of [["hook"], ["hook", "claude"], ["status-line", "gemini"], ["status-line", "droid", "claude"]]) {
     const ran = await progressWith("{}", ...args);
     assert.equal(ran.code, 2, args.join(" "));
-    assert.match(ran.err, /^Name the agent: pdd-kit tool progress (hook <gemini\|copilot>|status-line <claude\|copilot\|droid>)\n/);
+    assert.match(ran.err, /^Name the agent: pdd-kit tool progress (hook <gemini\|copilot\|session-start>|status-line <claude\|copilot\|droid>)\n/);
   }
   assert.equal((await progressWith("{}", "hook", "gemini", "--project", root)).code, 2, "the project comes from stdin, not an option");
 });
@@ -327,7 +327,7 @@ test("pdd-kit tool progress status-line reads its stdin from the agent's pipe", 
   assert.deepEqual({ code: ran.status, out: ran.stdout, err: ran.stderr }, { code: 0, out: `${specLine}\n`, err: "" });
   const help = spawnSync(process.execPath, [cliBin, "tool", "progress", "hook", "--help"], { env, cwd: env.HOME, encoding: "utf8", timeout: 30_000 });
   assert.equal(help.status, 0);
-  assert.match(help.stdout, /^Prints the status line for a plugin's after-tool hook, only when it changed in that session\.\n\nUsage:\n  pdd-kit tool progress hook <gemini\|copilot>\n/);
+  assert.match(help.stdout, /^Prints what a plugin's hook shows: an update notice, and the status line when it changed\.\n\nUsage:\n  pdd-kit tool progress hook <gemini\|copilot\|session-start>\n/);
 });
 
 test("a chat message carries the plan's percentage without the bar's cells, keeps a stopped run's mark, and leaves lines with no bar as they are", () => {

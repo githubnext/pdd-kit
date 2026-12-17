@@ -42,7 +42,7 @@ export interface Plugin {
 export const plugins: readonly Plugin[] = [
   { root: "apps/amp-plugin/.plugin-root" },
   { root: "apps/claude-code-plugin/.plugin-root", mcpLauncher: true, mcpStartScripts: true, sessionHook: true, projectDirVariable: "CLAUDE_PROJECT_DIR", envFileVariable: "CLAUDE_ENV_FILE" },
-  { root: "apps/codex/.plugin-root", agentSkills: ["pdd-status"] },
+  { root: "apps/codex/.plugin-root", sessionHook: true, agentSkills: ["pdd-status"] },
   { root: "apps/copilot/.plugin-root", mcpLauncher: true, progressHook: true, projectDirVariable: "COPILOT_SESSION_CWD", agentSkills: ["pdd-status"] },
   { root: "apps/droid-plugin/.plugin-root", mcpLauncher: true, mcpStartScripts: true, sessionHook: true, envFileVariable: "CLAUDE_ENV_FILE" },
   { root: "apps/gemini/.plugin-root", mcpLauncher: true, mcpStartScripts: true, progressHook: true },
@@ -92,7 +92,8 @@ export function syncSkillCopies(): void {
     const copy = join(repoRoot, plugin, "scripts", script);
     if (copy !== join(repoRoot, launcherDir, script)) cpSync(join(repoRoot, launcherDir, script), copy);
   };
-  for (const plugin of pluginsWithMcpLauncher) {
+  // A hook starts pdd-kit through the launcher too, so a plugin with one carries it, whether or not it starts pdd-kit mcp.
+  for (const plugin of new Set([...pluginsWithMcpLauncher, ...pluginsWithSessionHook, ...pluginsWithProgressHook])) {
     for (const script of launcherScripts) copyScript(plugin, script);
   }
   for (const plugin of pluginsWithMcpStartScripts) {
