@@ -13,7 +13,7 @@ test("spotNarrowColumn", () => assert.equal(spotNarrowColumn(), 0));
 test("spotSecondMarkColumn", () => assert.equal(spotSecondMarkColumn(), 14));
 test("spotSecondMark", () => assert.equal(spotSecondMark(), "●"));
 test("spotSecondMarkAscii", () => assert.equal(spotSecondMarkAscii(), "*"));
-test("spotSelectedLabel", () => assert.equal(spotSelectedLabel(), "SSSSSSSSS"));
+test("spotSelectedLabel", () => assert.equal(spotSelectedLabel(), 1));
 test("spotPlainLabel", () => assert.equal(spotPlainLabel(), "      "));
 test("spotRowCut", () => assert.equal(spotRowCut(), 3));
 test("spotHeight", () => assert.equal(spotHeight(), 3));
@@ -74,10 +74,10 @@ export function refuteSecondMarkAscii(): string {
   return spotSecondMarkAscii();
 }
 
-// pdd_refute: selected_label_in_its_status_tone
+// pdd_refute: selected_label_not_drawn_selected
 //@ skip
-//@ ensures \result === "ggggggggg"
-export function refuteSelectedLabel(): string {
+//@ ensures \result === 0
+export function refuteSelectedLabel(): number {
   return spotSelectedLabel();
 }
 
@@ -154,7 +154,7 @@ export function refuteEmptyLayout(): number {
 // The recursive lookups are spec functions that contracts name: no code that runs calls them, only their own
 // definitions do, so no list or text is too long for the stack.
 test("only clauses and the spec functions themselves call the recursive lookups", () => {
-  const recursive = new Set(["numberFrom", "numberAt", "textFrom", "textAt", "flagFrom", "flagAt", "repeated", "stationLine", "tagFrom", "nextTagFrom"]);
+  const recursive = new Set(["numberFrom", "numberAt", "textFrom", "textAt", "flagFrom", "flagAt", "repeated", "stationLine", "tagFrom", "nextTagFrom", "rowFrom", "rowAt", "ownersFrom", "ownersAt", "blankAt", "cellAt", "ownerAt", "selectedFrom", "selectedMoveFrom", "commandFrom", "commandAt"]);
   const file = fileURLToPath(new URL("./metro-map.ts", import.meta.url));
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
   const callers: string[] = [];

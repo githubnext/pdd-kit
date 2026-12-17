@@ -147,12 +147,6 @@ prove_correct triesWord by
 prove_correct capNote by
   velvet_vcgen [capNote] with (expose_names; try finish)
 
-prove_correct redoneNote by
-  velvet_vcgen [redoneNote] with (expose_names; try finish)
-
-prove_correct repairsNote by
-  velvet_vcgen [repairsNote] with (expose_names; try finish)
-
 prove_correct hasLoopNote by
   velvet_vcgen [hasLoopNote] with (expose_names; try finish)
 
@@ -202,6 +196,20 @@ prove_correct moveText by
 
 prove_correct mapTexts by
   velvet_vcgen [mapTexts] with (expose_names; try finish)
+  all_goals (try simp only [natCast_def] at *)
+  all_goals first
+    | (intro j hj
+       rw [textAt_eq, if_pos (by simp only [Array.size_push]; omega)]
+       by_cases hlt : j < labels.size
+       · have hold := invariant_3 j (by omega)
+         rw [textAt_eq, if_pos (by omega)] at hold
+         simp only [Int.toNat_natCast] at hold ⊢
+         rw [push_get_lt hlt]; exact hold
+       · simp only [Int.toNat_natCast]
+         rw [push_get_at (by omega)]
+         have hji : j = i := by omega
+         subst hji
+         exact cut_of _ _ _ _ ensures_1 ensures_2 ensures_3)
 
 prove_correct stationWidth by
   velvet_vcgen [stationWidth] with (expose_names; try finish)
@@ -326,13 +334,73 @@ set_option maxHeartbeats 1600000 in
 prove_correct metroLayout by
   velvet_vcgen [metroLayout] with (expose_names; try finish)
   all_goals first
+    | omega
+    | (have h := h_loop_1; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega)
     | (simp only [Pure.larger] at *; split_ifs at * <;> omega)
 
-prove_correct putCommand by
-  velvet_vcgen [putCommand] with (expose_names; try finish)
+prove_correct selectedFrom by
+  velvet_vcgen [selectedFrom] with (expose_names; try finish)
 
+prove_correct selectedMoveFrom by
+  velvet_vcgen [selectedMoveFrom] with (expose_names; try finish)
+
+prove_correct firstSelected by
+  velvet_vcgen [firstSelected] with (expose_names; try finish)
+  all_goals first
+    | (intro h; exfalso; simp [noStation] at h; done)
+    | (by_cases hf : found < 0
+       · obtain ⟨h1, h2⟩ := invariant_2 hf
+         have hk : stations.size ≤ k := by simp [hf] at h_done_with; omega
+         rw [h1, ← h2, selectedFrom_end _ _ hk]
+       · exact invariant_3 (by omega))
+    | (intro _
+       have hl : k < stations.size ∧ found < 0 := by simpa using h_loop
+       obtain ⟨_, h2⟩ := invariant_2 hl.2
+       rw [← h2, selectedFrom_hit _ _ hl.1 if_cond])
+    | (intro hf
+       have hl : k < stations.size := by simp [hf] at h_loop; omega
+       obtain ⟨h1, h2⟩ := invariant_2 hf
+       exact ⟨h1, by rw [← h2, selectedFrom_miss _ _ hl if_cond]⟩)
+
+prove_correct firstSelectedMove by
+  velvet_vcgen [firstSelectedMove] with (expose_names; try finish)
+  all_goals first
+    | (intro h; exfalso; simp [noStation] at h; done)
+    | (by_cases hf : found < 0
+       · obtain ⟨h1, h2⟩ := invariant_2 hf
+         have hk : moves.size ≤ k := by simp [hf] at h_done_with; omega
+         rw [h1, ← h2, selectedMoveFrom_end _ _ hk]
+       · exact invariant_3 (by omega))
+    | (intro _
+       have hl : k < moves.size ∧ found < 0 := by simpa using h_loop
+       obtain ⟨_, h2⟩ := invariant_2 hl.2
+       rw [← h2, selectedMoveFrom_hit _ _ hl.1 if_cond])
+    | (intro hf
+       have hl : k < moves.size := by simp [hf] at h_loop; omega
+       obtain ⟨h1, h2⟩ := invariant_2 hf
+       exact ⟨h1, by rw [← h2, selectedMoveFrom_miss _ _ hl if_cond]⟩)
+
+prove_correct commandFrom by
+  velvet_vcgen [commandFrom] with (expose_names; try finish)
+
+prove_correct commandAt by
+  velvet_vcgen [commandAt] with (expose_names; try finish)
+
+prove_correct markSelected by
+  velvet_vcgen [markSelected] with (expose_names; try finish)
+
+prove_correct lineCommand by
+  velvet_vcgen [lineCommand] with (expose_names; try finish)
+
+prove_correct textCommand by
+  velvet_vcgen [textCommand] with (expose_names; try finish)
+  all_goals (simp [Pure.textCommand])
+
+set_option maxHeartbeats 8000000 in
 prove_correct rowCommands by
   velvet_vcgen [rowCommands] with (expose_names; try finish)
+  all_goals first
+    | (intro h; simp [noStation] at h)
 
 prove_correct stationLine by
   velvet_vcgen [stationLine] with (expose_names; try finish)
@@ -341,80 +409,667 @@ prove_correct lineOf by
   velvet_vcgen [lineOf] with (expose_names; try finish)
   all_goals (rw [ensures_1_1, ensures_1]; rfl)
 
-prove_correct labelCode by
-  velvet_vcgen [labelCode] with (expose_names; try finish)
-  all_goals (intro h; simp [Pure.labelCode, h])
-
 prove_correct labelCommands by
   velvet_vcgen [labelCommands] with (expose_names; try finish)
-  all_goals (have hc := code_eq _ _ ensures_1_3 ensures_2)
-  all_goals (
-    intro m hm1 hm2
-    simp only [Array.size_push] at hm1
-    by_cases hlt : m < out.size
-    · rw [push_get_lt hlt]; exact invariant_3 m hlt hm2
-    · have he : m = out.size := by omega
-      rw [push_get_at he]
-      have hi : m = i := by omega
-      subst hi
-      exact ⟨rfl, ensures_1_1, by rw [ensures_1_2], ensures_1, by rw [ensures_1_4, hc, ensures_1]⟩)
+  all_goals first
+    | (intro m hm hms
+       simp only [Array.size_push] at hm
+       by_cases hlt : m < out.size
+       · rw [push_get_lt hlt]; exact invariant_3 m hlt hms
+       · have he : m = out.size := by omega
+         rw [push_get_at he]
+         have hmi : m = i := by omega
+         subst hmi
+         refine ⟨ensures_1_5, ensures_6, ensures_7, by rw [ensures_2_1, ensures_1_1], by rw [ensures_3_1, ensures_1_2], by rw [ensures_4, ensures_1], ?_⟩
+         rw [ensures_5, ensures_1_4, ensures_1, labelTone_of _ _ ensures_1_3 ensures_2 ensures_3])
 
 prove_correct noteCommands by
   velvet_vcgen [noteCommands] with (expose_names; try finish)
 
 prove_correct markCommands by
   velvet_vcgen [markCommands] with (expose_names; try finish)
-  all_goals (have hm := mark_eq _ _ _ ensures_1_2 ensures_2 ensures_3 ensures_5)
-  all_goals (have ht := tone_eq _ _ ensures_1_3 ensures_2_1 ensures_3_1 ensures_5_1)
-  all_goals (
-    intro m hm1 hm2
-    simp only [Array.size_push] at hm1
-    by_cases hlt : m < out.size
-    · rw [push_get_lt hlt]; exact invariant_3 m hlt hm2
-    · have he : m = out.size := by omega
-      rw [push_get_at he]
-      have hi : m = i := by omega
-      subst hi
-      exact ⟨rfl, ensures_1, ensures_1_1, hm, ht⟩)
+  all_goals first
+    | (intro m hm hms
+       simp only [Array.size_push] at hm
+       by_cases hlt : m < out.size
+       · rw [push_get_lt hlt]; exact invariant_3 m hlt hms
+       · have he : m = out.size := by omega
+         rw [push_get_at he]
+         have hmi : m = i := by omega
+         subst hmi
+         exact ⟨ensures_1_4, ensures_6, ensures_7, by rw [ensures_2_2, ensures_1], by rw [ensures_3_2, ensures_1_1], by rw [ensures_4_2]; exact mark_eq _ _ _ ensures_1_2 ensures_2 ensures_3 ensures_5, by rw [ensures_5_2]; exact tone_eq _ _ ensures_1_3 ensures_2_1 ensures_3_1 ensures_5_1⟩)
 
+set_option maxHeartbeats 4000000 in
 prove_correct metroDraw by
   velvet_vcgen [metroDraw] with (expose_names; try finish)
+  all_goals first
+    | (intro h; exfalso; simp [noStation] at h; done)
+    | (try simp only [natCast_def] at *
+       intro i hi
+       have hs : (out ++ a_1 ++ a_2 ++ a_3).size = out.size + a_1.size + a_2.size + a_3.size := by simp; omega
+       have hidx : ((out.size : Int) + (a_1.size : Int) + (a_2.size : Int) + (i : Int)) = ((out.size + a_1.size + a_2.size + i : Nat) : Int) := by push_cast; rfl
+       rw [hidx, commandAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       obtain ⟨k1, k2, k3, k4, k5, _, k7, _⟩ := ensures_2_3 (out.size + a_1.size + a_2.size + i) (by omega) (by omega)
+       have hget : (out ++ a_1 ++ a_2 ++ a_3)[out.size + a_1.size + a_2.size + i]! = a_3[i]! := by
+         rw [append_get_ge (by simp; omega) (by simp; omega)]
+         congr 1; simp; omega
+       rw [k1, k2, k3, k4, k5, k7, hget]
+       obtain ⟨m1, m2, _, m4, m5, m6, m7⟩ := ensures_2_2 i (by omega) hi
+       exact ⟨m1, m2, m4, m5, m6, m7⟩)
+    | (try simp only [natCast_def] at *
+       intro i hi
+       have hs : (out ++ a_1 ++ a_2 ++ a_3).size = out.size + a_1.size + a_2.size + a_3.size := by simp; omega
+       have hidx : ((out.size : Int) + (i : Int)) = ((out.size + i : Nat) : Int) := by push_cast; rfl
+       rw [hidx, commandAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       obtain ⟨k1, k2, k3, k4, k5, _, k7, _⟩ := ensures_2_3 (out.size + i) (by omega) (by omega)
+       have hget : (out ++ a_1 ++ a_2 ++ a_3)[out.size + i]! = a_1[i]! := by
+         rw [append_get_lt (by simp; omega), append_get_lt (by simp; omega), append_get_ge (by omega) (by omega)]
+         congr 1; omega
+       rw [k1, k2, k3, k4, k7, hget]
+       obtain ⟨m1, m2, _, m4, m5, m6, _⟩ := ensures_2_1 i (by omega) hi
+       exact ⟨m1, m2, m4, m5, by rw [m6, ensures_2 i hi]⟩)
+    | (try simp only [natCast_def] at *
+       intro _
+       obtain ⟨h1, h2, h3, h4, h5⟩ := ensures_1_1 if_cond
+       have hsel : ¬ 0 ≤ sel := by
+         intro hs; rw [if_pos hs] at h2; simp [noStation] at h2
+       rw [if_neg hsel] at h2 h5
+       have hidx : ((out.size : Int) + a_1.selected).toNat = out.size + a_1.selected.toNat := by omega
+       rw [hidx, append_get_ge (by omega) (by omega), show out.size + a_1.selected.toNat - out.size = a_1.selected.toNat by omega]
+       exact ⟨by simp; omega, h2, h3, h4, h5⟩)
+    | (try simp only [natCast_def] at *
+       intro _ hs
+       obtain ⟨h1, h2, h3, h4, h5⟩ := invariant_1 hs
+       have hs4 : a_4.size = out.size + a_1.size + a_2.size + a_3.size := by rw [ensures_1_4]; simp; omega
+       obtain ⟨k1, _, k3, _, _, _, k7, _⟩ := ensures_2_3 sel.toNat (by omega) (by simp; omega)
+       have hget : (out ++ a_1 ++ a_2 ++ a_3)[sel.toNat]! = out[sel.toNat]! := by
+         rw [append_get_lt (by simp; omega), append_get_lt (by simp; omega), append_get_lt (by omega)]
+       exact ⟨h2, by rw [k1, hget]; exact h3, by rw [k7, hget]; exact h4, by rw [k3, hget]; exact h5⟩)
+    | (simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond; omega)
+    | (by_cases hs : 0 ≤ sel
+       · have := (invariant_1 hs).1; omega
+       · have := invariant_2 (by omega); simp only [noStation] at this; omega)
 
-prove_correct padded by
-  velvet_vcgen [padded] with (expose_names; try finish)
-  all_goals (have h1 : (" " : String).length = 1 := rfl
-             simp only [String.length_append, h1, Nat.cast_add, Nat.cast_one]
-             simp only [natCast_def] at *
-             rw [Int.toNat_lt_toNat (by omega)]
-             omega)
+prove_correct rowFrom by
+  velvet_vcgen [rowFrom] with (expose_names; try finish)
 
-prove_correct withLine by
-  velvet_vcgen [withLine] with (expose_names; try finish)
+prove_correct rowAt by
+  velvet_vcgen [rowAt] with (expose_names; try finish)
 
-prove_correct canvasPut by
-  velvet_vcgen [canvasPut] with (expose_names; try finish)
+prove_correct ownersFrom by
+  velvet_vcgen [ownersFrom] with (expose_names; try finish)
+
+prove_correct ownersAt by
+  velvet_vcgen [ownersAt] with (expose_names; try finish)
+
+prove_correct cellAt by
+  velvet_vcgen [cellAt] with (expose_names; try finish)
+
+prove_correct ownerAt by
+  velvet_vcgen [ownerAt] with (expose_names; try finish)
+
+prove_correct rowOf by
+  velvet_vcgen [rowOf] with (expose_names; try finish)
+  all_goals (try simp only [natCast_def] at *)
+  all_goals first
+    | (intro _; exact ⟨rfl, rfl⟩)
+    | (by_cases hf : hit = true
+       · exact invariant_2 hf
+       · obtain ⟨h1, h2⟩ := invariant_3 hf
+         have hk : grid.size ≤ k := by simp [hf] at h_done_with; omega
+         rw [← h2, rowFrom_eq _ _ _ k rfl, if_neg (by omega)]
+         exact Array.eq_empty_of_size_eq_zero h1)
+    | (intro _
+       have hl : k < grid.size := by simp at h_loop; omega
+       rw [rowAt_eq, if_pos ⟨by omega, by omega⟩]
+       congr 1; omega)
+    | (intro hh
+       obtain ⟨h1, h2⟩ := invariant_3 hh
+       refine ⟨h1, ?_⟩
+       rw [← h2, rowFrom_eq _ _ _ (k + 1) rfl, rowFrom_eq _ _ _ k rfl]
+       by_cases hc : (k : Int) ≤ y ∧ y < grid.size
+       · rw [if_pos hc, if_pos (by omega)]
+       · rw [if_neg hc, if_neg (by omega)])
+
+prove_correct ownersOf by
+  velvet_vcgen [ownersOf] with (expose_names; try finish)
+  all_goals (try simp only [natCast_def] at *)
+  all_goals first
+    | (intro _; exact ⟨rfl, rfl⟩)
+    | (by_cases hf : hit = true
+       · exact invariant_2 hf
+       · obtain ⟨h1, h2⟩ := invariant_3 hf
+         have hk : grid.size ≤ k := by simp [hf] at h_done_with; omega
+         rw [← h2, ownersFrom_eq _ _ _ k rfl, if_neg (by omega)]
+         exact Array.eq_empty_of_size_eq_zero h1)
+    | (intro _
+       have hl : k < grid.size := by simp at h_loop; omega
+       rw [ownersAt_eq, if_pos ⟨by omega, by omega⟩]
+       congr 1; omega)
+    | (intro hh
+       obtain ⟨h1, h2⟩ := invariant_3 hh
+       refine ⟨h1, ?_⟩
+       rw [← h2, ownersFrom_eq _ _ _ (k + 1) rfl, ownersFrom_eq _ _ _ k rfl]
+       by_cases hc : (k : Int) ≤ y ∧ y < grid.size
+       · rw [if_pos hc, if_pos (by omega)]
+       · rw [if_neg hc, if_neg (by omega)])
+
+prove_correct isControl by
+  velvet_vcgen [isControl] with (expose_names; try finish)
+
+prove_correct plainCell by
+  velvet_vcgen [plainCell] with (expose_names; try finish)
+  all_goals first
+    | exact plainCell_def ch
+
+prove_correct paintCode by
+  velvet_vcgen [paintCode] with (expose_names; try finish)
+  all_goals first
+    | exact paintCode_def command k
+
+set_option maxHeartbeats 4000000 in
+prove_correct putRow by
+  velvet_vcgen [putRow] with (expose_names; try finish)
+  all_goals (try dsimp only at *)
+  all_goals first
+    | omega
+    | (rw [Int.toNat_lt_toNat (by omega)]; omega)
+    | (have h2 : (m:Int) < a := h_loop
+       have t1 : (a - ((m+1 : Nat) : Int)).toNat < (a - (m:Int)).toNat := by omega
+       exact t1)
+    | (intro j hj h1 h2 h3
+       simp only [Array.size_push] at hj
+       by_cases hlt : j < outCells.size
+       · rw [push_get_lt hlt, push_get_lt (by omega), push_get_lt (by omega)]
+         first | exact invariant_6 j hlt h1 h2 h3 | exact invariant_7 j hlt h1 h2 h3
+       · have he : j = m := by omega
+         subst he
+         rw [push_get_at (by omega), push_get_at (by omega), push_get_at (by omega)]
+         simp only [plainCell_def, paintCode_def] at *
+         simp_all)
+    | (intro j hj h1
+       simp only [Array.size_push] at hj
+       by_cases hlt : j < outCells.size
+       · rw [push_get_lt hlt, push_get_lt (by omega), push_get_lt (by omega)]
+         exact invariant_5 j hlt h1
+       · have he : j = m := by omega
+         subst he
+         rw [push_get_at (by omega), push_get_at (by omega), push_get_at (by omega)]
+         simp_all)
+    | (intro j hj h1 h2 h3 h4 h5
+       by_cases hlt : j < m
+       · have := invariant_8 j hlt h1 h2 h3 h4 h5; simp_all
+       · have he : j = m := by omega
+         subst he
+         simp only [plainCell_def, paintCode_def] at *
+         simp_all)
+
+prove_correct withRow by
+  velvet_vcgen [withRow] with (expose_names; try finish)
+
+prove_correct withOwners by
+  velvet_vcgen [withOwners] with (expose_names; try finish)
 
 prove_correct startsAt by
   velvet_vcgen [startsAt] with (expose_names; try finish)
 
+prove_correct downAction by
+  velvet_vcgen [downAction] with (expose_names; try finish)
+  all_goals first
+    | (unfold Pure.downAction; split_ifs <;> simp_all)
+
+prove_correct downGlyph by
+  velvet_vcgen [downGlyph] with (expose_names; try finish)
+  all_goals first
+    | (unfold Pure.downGlyph; split_ifs <;> simp)
+
+set_option maxHeartbeats 4000000 in
 prove_correct canvasDown by
   velvet_vcgen [canvasDown] with (expose_names; try finish)
+  all_goals (try simp only [natCast_def] at *)
+  all_goals first
+    | (rw [Int.toNat_lt_toNat (by omega)]; omega)
+    | (have hb : 0 ≤ below ∧ below < out.cells.size := by
+         simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_2; omega
+       rw [ensures_1, ensures_1_1, rowAt_eq, rowAt_eq, if_pos ⟨hb.1, hb.2⟩, if_pos ⟨hb.1, by omega⟩]
+       exact (invariant_4 below.toNat (by omega)).1)
+    | (have hb : 0 ≤ below ∧ below < out.cells.size := by
+         simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_2; omega
+       rw [ensures_1, ensures_1_2, rowAt_eq, ownersAt_eq, if_pos ⟨hb.1, hb.2⟩, if_pos ⟨hb.1, by omega⟩]
+       exact (invariant_4 below.toNat (by omega)).2)
+    | (intro i m hch
+       have hb : 0 ≤ below ∧ below < out.cells.size ∧ 0 ≤ command.x := by
+         simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_2; omega
+       have h7 : a_7.length = 1 := by rcases ensures_1_7 with h|h|h|h|h|h <;> subst h <;> rfl
+       have hnz : ¬Pure.plainCell (JSString.slice a_7 0 1) = " " := by
+         rcases ensures_1_7 with h|h|h|h|h|h <;> subst h <;> decide
+       rw [cellAt_replace out.cells a_9 below a_8.cells ensures_1_9 ensures_2_2,
+         cellAt_replace out.tones a_10 below a_8.tones ensures_1_10 ensures_2_3,
+         ownerAt_replace out.owners a_11 below a_8.owners ensures_1_11 ensures_2_4] at hch
+       rw [cellAt_replace out.cells a_9 below a_8.cells ensures_1_9 ensures_2_2,
+         cellAt_replace out.tones a_10 below a_8.tones ensures_1_10 ensures_2_3]
+       by_cases hrow : (i : Int) = below
+       · have hsz1 : out.tones.size = out.cells.size := by omega
+         have hsz2 : out.owners.size = out.cells.size := by omega
+         rw [if_pos ⟨hrow, by omega, by omega⟩, if_pos ⟨hrow, by omega, by omega⟩,
+           if_pos ⟨hrow, by omega, by omega⟩] at hch
+         rw [if_pos ⟨hrow, by omega, by omega⟩, if_pos ⟨hrow, by omega, by omega⟩]
+         -- row `below` of out is grid's row: a change there would sit above `below`
+         have hsame : ∀ m' : Nat, Pure.cellAt out.cells i m' = Pure.cellAt grid.cells i m' ∧
+             Pure.cellAt out.tones i m' = Pure.cellAt grid.tones i m' ∧
+             Pure.ownerAt out.owners i m' = Pure.ownerAt grid.owners i m' := by
+           intro m'
+           by_contra hne
+           rw [not_and_or, not_and_or] at hne
+           have := (invariant_5 i m' hne).1
+           omega
+         obtain ⟨s1, s2, s3⟩ := hsame m
+         have hra : a.size = a_1.size ∧ a.size = a_2.size := by
+           rw [ensures_1, ensures_1_1, ensures_1_2, rowAt_eq, rowAt_eq, ownersAt_eq, if_pos ⟨hb.1, hb.2.1⟩,
+             if_pos ⟨hb.1, by omega⟩, if_pos ⟨hb.1, by omega⟩]
+           exact invariant_4 below.toNat (by omega)
+         by_cases hm : (m : Int) = command.x
+         · have hm' : m < a_8.cells.size := by omega
+           have hk : (m : Int) - command.x = 0 := by omega
+           obtain ⟨e1, e2, e3⟩ := ensures_6 m hm' (by omega) (by omega) (by rw [hk]; exact hnz)
+           -- the owner this line draws over may be crossed
+           have hown : Pure.ownerAt grid.owners i m = a_4 := by
+             rw [← s3, ownerAt_row, hrow, ← ensures_1_2, hm, ← ensures_1_4]
+           refine ⟨by omega, ?_, ?_, ?_⟩
+           · rw [hown]
+             by_contra hn
+             exact if_cond_1 (ensures_1_6 (by rw [ensures_1_5]; simpa using hn))
+           · rw [blankAt_in _ _ (by omega), e2, hk]
+             simp [paintCode_def]
+             decide
+           · rw [blankAt_in _ _ (by omega), e1]
+             split_ifs
+             · decide
+             · simp [plainCell_ok]
+         · have k1 := blank_keep a a_8.cells m (by omega) (fun h => (ensures_5 m h (by omega)).1)
+           have k2 := blank_keep a_1 a_8.tones m (by omega) (fun h => (ensures_5 m (by omega) (by omega)).2.1)
+           have k3 := number_keep a_2 a_8.owners m (by omega) (fun h => (ensures_5 m (by omega) (by omega)).2.2)
+           rw [k1, k2, k3, ensures_1, ensures_1_1, ensures_1_2, ← cellAt_row, ← cellAt_row, ← ownerAt_row, ← hrow] at hch
+           have := (invariant_5 i m hch).1
+           omega
+       · rw [if_neg (fun h => hrow h.1), if_neg (fun h => hrow h.1), if_neg (fun h => hrow h.1)] at hch
+         rw [if_neg (fun h => hrow h.1), if_neg (fun h => hrow h.1)]
+         obtain ⟨h1, h2, h3, h4⟩ := invariant_5 i m hch
+         exact ⟨by omega, h2, h3, h4⟩)
 
 prove_correct drawnLength by
   velvet_vcgen [drawnLength] with (expose_names; try finish)
 
+prove_correct shownCells by
+  velvet_vcgen [shownCells] with (expose_names; try finish)
+  all_goals (try simp only [natCast_def] at *)
+  all_goals first
+    | (have h := h_done_with; simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, not_lt] at h; split_ifs <;> omega)
+    | (intro j hj
+       simp only [Array.size_push] at hj
+       by_cases hlt : j < out.size
+       · rw [push_get_lt hlt]; exact invariant_4 j hlt
+       · have he : j = m := by omega
+         have hm : m < row.size := by simp at h_loop; omega
+         rw [push_get_at (by omega), he, blankAt_in _ _ hm])
+
+prove_correct ownersPrefix by
+  velvet_vcgen [ownersPrefix] with (expose_names; try finish)
+  all_goals (try simp only [natCast_def] at *)
+  all_goals first
+    | (have h := h_done_with; simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, not_lt] at h; split_ifs <;> omega)
+
+prove_correct crossableOf by
+  velvet_vcgen [crossableOf] with (expose_names; try finish)
+
+set_option maxHeartbeats 4000000 in
 prove_correct metroCompose by
   velvet_vcgen [metroCompose] with (expose_names; try finish)
-  all_goals (have hb := shown_bound a_2 width (ensures_2 (Int.natCast_nonneg _)))
+  all_goals (try simp only [natCast_def] at *)
   all_goals first
-    | exact push_slice_bound _ _ _ _ (ensures_2_1 hb.1) (Int.le_trans ensures_1_3 hb.2) invariant_9
-    | exact push_slice_bound _ _ _ _ (ensures_2_1 hb.1) (Int.le_trans ensures_1_3 hb.2) invariant_10
+    | (have hy : 0 ≤ commands[c]!.y ∧ commands[c]!.y < grid.cells.size := by
+         simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1; omega
+       rw [ensures_1_1, ensures_1_2, rowAt_eq, rowAt_eq, if_pos hy, if_pos ⟨hy.1, by omega⟩]
+       exact (invariant_10 _ (by omega)).1)
+    | (have hy : 0 ≤ commands[c]!.y ∧ commands[c]!.y < grid.cells.size := by
+         simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1; omega
+       rw [ensures_1_1, ensures_1_3, rowAt_eq, ownersAt_eq, if_pos hy, if_pos ⟨hy.1, by omega⟩]
+       exact (invariant_10 _ (by omega)).2)
+    | (intro i hi
+       rw [ensures_2_2 i hi (by omega), ensures_2_3 i (by omega) (by omega), ensures_2_4 i (by omega) (by omega)]
+       split_ifs
+       · exact ⟨ensures_1_4, ensures_2_1⟩
+       · exact invariant_10 i (by omega))
+    | (omega)
+    | (intro i m
+       rw [cellAt_eq]
+       split_ifs with h
+       · have h0 := invariant_4 i (by omega)
+         rw [blankAt_eq, if_neg (by simp only [Int.toNat_natCast]; omega)]
+         decide
+       · decide)
+    | (intro hov d hd hdc hk ht hy0 hy1 hx k hkl hpc
+       have hdlt : d < c := by
+         rcases Nat.lt_succ_iff_lt_or_eq.mp hd with h | h
+         · exact h
+         · subst h; exact absurd hk if_cond
+       obtain ⟨e1, e2, e3⟩ := invariant_11 (fun h => hov (ensures_6 h)) d hdlt hdc hk ht hy0 hy1 hx k hkl hpc
+       have hY : ((commands[d]!.y.toNat : Nat) : Int) = commands[d]!.y := by omega
+       have hX : (((commands[d]!.x + (k : Int)).toNat : Nat) : Int) = commands[d]!.x + (k : Int) := by omega
+       have h5 := ensures_5 commands[d]!.y.toNat (commands[d]!.x + (k : Int)).toNat
+       rw [hY, hX] at h5
+       by_cases hsame : Pure.cellAt a_1.cells commands[d]!.y (commands[d]!.x + ↑k) = Pure.cellAt grid.cells commands[d]!.y (commands[d]!.x + ↑k) ∧
+           Pure.cellAt a_1.tones commands[d]!.y (commands[d]!.x + ↑k) = Pure.cellAt grid.tones commands[d]!.y (commands[d]!.x + ↑k) ∧
+           Pure.ownerAt a_1.owners commands[d]!.y (commands[d]!.x + ↑k) = Pure.ownerAt grid.owners commands[d]!.y (commands[d]!.x + ↑k)
+       · rw [hsame.1, hsame.2.1, hsame.2.2]; exact ⟨e1, e2, e3⟩
+       · rw [not_and_or, not_and_or] at hsame
+         have h := (h5 hsame).1
+         rw [e3] at h
+         rcases h with h | h
+         · exact absurd h (Int.not_lt.mpr (Int.natCast_nonneg d))
+         · rw [flagAt_eq, if_pos ⟨by omega, by omega⟩] at h
+           have h2 := ensures_2 d (by omega) hdc
+           simp only [Int.toNat_natCast] at h
+           rw [h] at h2
+           have : commands[d]!.kind = "down" ∨ commands[d]!.track = true := by rw [← h2]
+           rcases this with h3 | h3
+           · rw [hk] at h3; exact absurd h3 (by decide)
+           · exact absurd h3 ht)
+    | (intro i m hs
+       by_cases hsame : Pure.cellAt a_1.tones ↑i ↑m = Pure.cellAt grid.tones ↑i ↑m
+       · rw [hsame] at hs; exact invariant_12 i m hs
+       · exact absurd hs (ensures_5 i m (Or.inr (Or.inl hsame))).2.1)
+    | (have hb : 0 ≤ commands[c]!.y ∧ commands[c]!.y < height ∧ 0 ≤ commands[c]!.x := by
+         simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1; omega
+       have key : ∀ m < a_1.size, ¬a_1[m]! = "" → ¬Pure.isControl a_1[m]! = true := by
+         intro m hm hne
+         have h := invariant_13 commands[c]!.y.toNat m
+         rw [show ((commands[c]!.y.toNat : Nat) : Int) = commands[c]!.y by omega, cellAt_row, ← ensures_1_1,
+           blankAt_in _ _ hm, if_neg hne] at h
+         exact h
+       intro i m
+       rw [cellAt_replace grid.cells a_5 commands[c]!.y a_4.cells ensures_1_5 ensures_2_2]
+       split_ifs with hi
+       · rw [blankAt_eq]
+         split_ifs with hm h0
+         · decide
+         · simp only [Int.toNat_natCast] at h0 ⊢
+           have hm' : m < a_4.cells.size := by omega
+           by_cases hin : commands[c]!.x ≤ (m : Int) ∧ (m : Int) < commands[c]!.x + commands[c]!.text.length
+           · by_cases hpc : Pure.plainCell (JSString.slice commands[c]!.text (↑m - commands[c]!.x) (↑m - commands[c]!.x + 1)) = " "
+             · have h7 := ensures_7 m hm' hin.1 hin.2 hpc
+               split_ifs at h7 with ho
+               · rw [h7.1]; rw [h7.1] at h0; exact key m ho.1 h0
+               all_goals (rw [h7.1]; decide)
+             · rw [(ensures_6 m hm' hin.1 hin.2 hpc).1, plainCell_ok]; decide
+           · have h5 := (ensures_5 m hm' (by omega)).1
+             split_ifs at h5 with ho
+             · rw [h5]; rw [h5] at h0; exact key m ho h0
+             · rw [h5]; decide
+         · decide
+       · exact invariant_13 i m)
+    | (have hb : 0 ≤ commands[c]!.y ∧ commands[c]!.y < height ∧ 0 ≤ commands[c]!.x := by
+         simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1; omega
+       intro i m hs
+       rw [cellAt_replace grid.tones a_6 commands[c]!.y a_4.tones ensures_1_6 ensures_2_3] at hs
+       split_ifs at hs with hi
+       · have toS : ∀ n : Nat, n < a_2.size → a_2[n]! = "S" → Pure.cellAt grid.tones ↑i ↑m = "S" → Pure.cellAt grid.tones ↑i ↑m = "S" := fun _ _ _ h => h
+         have fromA2 : m < a_2.size → a_2[m]! = "S" → Pure.cellAt grid.tones ↑i ↑m = "S" := by
+           intro hm h
+           rw [cellAt_row, hi.1, ← ensures_1_2, blankAt_in _ _ hm, h]; rfl
+         have selOf : ∀ k : Int, Pure.paintCode commands[c]! k = "S" → commands[c]!.x ≤ ↑m → ↑m < commands[c]!.x + ↑commands[c]!.text.length →
+             0 ≤ selected ∧ selected < ↑commands.size ∧ commands[selected.toNat]!.y = ↑i ∧
+               commands[selected.toNat]!.x ≤ ↑m ∧ ↑m < commands[selected.toNat]!.x + ↑commands[selected.toNat]!.text.length := by
+           intro k hk h1 h2
+           have hsel := require_2 c h_loop (paintCode_S _ _ hk)
+           rw [← hsel, Int.toNat_natCast]
+           exact ⟨by omega, by omega, hi.1.symm, h1, h2⟩
+         rw [blankAt_eq] at hs
+         split_ifs at hs with hm h0
+         · exact absurd hs (by decide)
+         · simp only [Int.toNat_natCast] at hs hm
+           have hm' : m < a_4.cells.size := by omega
+           by_cases hin : commands[c]!.x ≤ (m : Int) ∧ (m : Int) < commands[c]!.x + commands[c]!.text.length
+           · by_cases hpc : Pure.plainCell (JSString.slice commands[c]!.text (↑m - commands[c]!.x) (↑m - commands[c]!.x + 1)) = " "
+             · have h7 := ensures_7 m hm' hin.1 hin.2 hpc
+               split_ifs at h7 with ho
+               · rw [h7.2.1] at hs
+                 have hm2 : m < a_2.size := by
+                   have := (invariant_10 commands[c]!.y.toNat (by omega)).1
+                   rw [ensures_1_1, rowAt_eq, if_pos ⟨hb.1, by omega⟩] at ho
+                   rw [ensures_1_2, rowAt_eq, if_pos ⟨hb.1, by omega⟩]
+                   omega
+                 exact invariant_12 i m (fromA2 hm2 hs)
+               all_goals (rw [h7.2.1] at hs; exact selOf _ hs hin.1 hin.2)
+             · rw [(ensures_6 m hm' hin.1 hin.2 hpc).2.1] at hs
+               exact selOf _ hs hin.1 hin.2
+           · have h5 := (ensures_5 m hm' (by omega)).2.1
+             split_ifs at h5 with ho
+             · rw [h5] at hs; exact invariant_12 i m (fromA2 ho hs)
+             · rw [h5] at hs; exact absurd hs (by decide)
+         · exact absurd hs (by decide)
+       · exact invariant_12 i m hs)
+    | (have hb : 0 ≤ commands[c]!.y ∧ commands[c]!.y < height ∧ 0 ≤ commands[c]!.x := by
+         simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond_1; omega
+       have hrow1 : a_1 = grid.cells[commands[c]!.y.toNat]! := by rw [ensures_1_1, rowAt_eq, if_pos ⟨hb.1, by omega⟩]
+       have hrow2 : a_2 = grid.tones[commands[c]!.y.toNat]! := by rw [ensures_1_2, rowAt_eq, if_pos ⟨hb.1, by omega⟩]
+       have hrow3 : a_3 = grid.owners[commands[c]!.y.toNat]! := by rw [ensures_1_3, ownersAt_eq, if_pos ⟨hb.1, by omega⟩]
+       have hsz := invariant_10 commands[c]!.y.toNat (by omega)
+       rw [← hrow1, ← hrow2, ← hrow3] at hsz
+       intro hov d hd hdc hk ht hy0 hy1 hx k hkl hpc
+       have hno : ¬grid.overlap = true ∧ ¬a_4.clash = true := by
+         constructor <;> intro h <;> apply hov <;> simp [h]
+       obtain ⟨Xn, hX⟩ : ∃ n : Nat, (n : Int) = commands[d]!.x + ↑k := ⟨_, Int.toNat_of_nonneg (by omega)⟩
+       rw [cellAt_replace grid.cells a_5 commands[c]!.y a_4.cells ensures_1_5 ensures_2_2,
+         cellAt_replace grid.tones a_6 commands[c]!.y a_4.tones ensures_1_6 ensures_2_3,
+         ownerAt_replace grid.owners a_7 commands[c]!.y a_4.owners ensures_1_7 ensures_2_4, ← hX]
+       rcases Nat.lt_succ_iff_lt_or_eq.mp hd with hlt | heq
+       · obtain ⟨e1, e2, e3⟩ := invariant_11 hno.1 d hlt hdc hk ht hy0 hy1 hx k hkl hpc
+         rw [← hX] at e1 e2 e3
+         by_cases hrow : commands[d]!.y = commands[c]!.y
+         · rw [if_pos ⟨hrow, hy0, by omega⟩, if_pos ⟨hrow, hy0, by omega⟩, if_pos ⟨hrow, hy0, by omega⟩]
+           rw [cellAt_row, hrow, ← ensures_1_1] at e1
+           rw [cellAt_row, hrow, ← ensures_1_2] at e2
+           rw [ownerAt_row, hrow, ← ensures_1_3] at e3
+           have hpc' : Pure.blankAt a_1 ↑Xn ≠ " " := by rw [e1]; exact hpc
+           obtain ⟨hx1, hb1⟩ := blankAt_hit a_1 Xn hpc'
+           obtain ⟨hx3, hb3⟩ := numberAt_hit a_3 Xn d (by omega) e3
+           have hx4 : Xn < a_4.cells.size := by omega
+           have keep : a_4.cells[Xn]! = a_1[Xn]! ∧ a_4.tones[Xn]! = a_2[Xn]! ∧ a_4.owners[Xn]! = a_3[Xn]! := by
+             by_cases hin : commands[c]!.x ≤ (Xn : Int) ∧ (Xn : Int) < commands[c]!.x + commands[c]!.text.length
+             · by_cases hcp : Pure.plainCell (JSString.slice commands[c]!.text (↑Xn - commands[c]!.x) (↑Xn - commands[c]!.x + 1)) = " "
+               · have h7 := ensures_7 Xn hx4 hin.1 hin.2 hcp
+                 have hne : ¬a_1[Xn]! = " " := by rw [← hb1, e1]; exact hpc
+                 rw [if_pos ⟨hx1, hne⟩] at h7
+                 exact h7
+               · exact absurd (ensures_8 Xn hx3 hin.1 hin.2 hcp (by rw [hb3]; omega)) hno.2
+             · have h5 := ensures_5 Xn hx4 (by omega)
+               rw [if_pos hx1, if_pos (by omega), if_pos hx3] at h5
+               exact h5
+           have hne1 : a_1[Xn]! ≠ "" := by
+             rw [← hb1, e1]; exact plainCell_ne _ (slice_one_ne _ _ (by omega))
+           refine ⟨?_, ?_, ?_⟩
+           · rw [blankAt_of _ _ hx4 (by rw [keep.1]; exact hne1), keep.1, ← hb1, e1]
+           · have hx2 : Xn < a_2.size := by omega
+             have ht2 : Pure.blankAt a_4.tones ↑Xn = Pure.blankAt a_2 ↑Xn := by
+               rw [blankAt_in _ _ (by omega), blankAt_in _ _ hx2, keep.2.1]
+             rw [ht2, e2]
+           · rw [numberAt_in _ _ _ (by omega), keep.2.2, hb3]
+         · rw [if_neg (fun h => hrow h.1), if_neg (fun h => hrow h.1), if_neg (fun h => hrow h.1)]
+           exact ⟨e1, e2, e3⟩
+       · subst heq
+         have hXk : (Xn : Int) - commands[d]!.x = ↑k := by omega
+         have hx4 : Xn < a_4.cells.size := by omega
+         have hpc2 : ¬Pure.plainCell (JSString.slice commands[d]!.text (↑Xn - commands[d]!.x) (↑Xn - commands[d]!.x + 1)) = " " := by
+           rw [hXk]; exact hpc
+         obtain ⟨g1, g2, g3⟩ := ensures_6 Xn hx4 (by omega) (by omega) hpc2
+         rw [hXk] at g1 g2
+         rw [if_pos ⟨rfl, hy0, by omega⟩, if_pos ⟨rfl, hy0, by omega⟩, if_pos ⟨rfl, hy0, by omega⟩]
+         refine ⟨?_, ?_, ?_⟩
+         · rw [blankAt_of _ _ hx4 (by rw [g1]; exact plainCell_ne _ (slice_one_ne _ _ (by omega))), g1]
+         · rw [blankAt_of _ _ (by omega) (by rw [g2]; exact paintCode_ne _ _), g2]
+         · rw [numberAt_in _ _ _ (by omega), g3])
+    | (intro i m hs
+       exfalso
+       rw [cellAt_eq] at hs
+       split_ifs at hs with h
+       · have h0 := invariant_4 i (by omega)
+         rw [blankAt_eq, if_neg (by simp only [Int.toNat_natCast]; omega)] at hs
+         exact absurd hs (by decide)
+       · exact absurd hs (by decide))
+    | (intro hov c' hc hk ht hy0 hy1 hx k hkl hpc hw
+       obtain ⟨e1, e2, e3⟩ := invariant_11 hov c' (by omega) hc hk ht hy0 hy1 hx k hkl hpc
+       obtain ⟨Yn, hY⟩ : ∃ n : Nat, (n : Int) = commands[c']!.y := ⟨_, Int.toNat_of_nonneg hy0⟩
+       obtain ⟨Xn, hX⟩ : ∃ n : Nat, (n : Int) = commands[c']!.x + ↑k := ⟨_, Int.toNat_of_nonneg (by omega)⟩
+       rw [← hY, ← hX] at e1 e2 e3 ⊢
+       have hYc : Yn < cells.size := by omega
+       have hne : ¬Pure.cellAt grid.cells ↑Yn ↑Xn = " " := by rw [e1]; exact hpc
+       have hlen := invariant_20 Yn Xn hYc (by omega) hne
+       obtain ⟨f1, f2, f3⟩ := invariant_19 Yn Xn hYc hlen
+       obtain ⟨_, g2, g3⟩ := invariant_18 Yn hYc
+       have hp : Pure.plainCell (JSString.slice commands[c']!.text ↑k (↑k + 1)) ≠ "" := plainCell_ne _ (slice_one_ne _ _ (by omega))
+       refine ⟨?_, ?_, ?_⟩
+       · rw [cellAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast, blankAt_of _ _ hlen (by rw [f1, e1]; exact hp), f1, e1]
+       · rw [cellAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast, blankAt_of _ _ (by omega) (by rw [f2, e2]; exact paintCode_ne _ _), f2, e2]
+       · rw [ownerAt_eq, if_pos ⟨by omega, by omega, by omega, by simp only [Int.toNat_natCast]; omega⟩]
+         simp only [Int.toNat_natCast]
+         rw [f3, e3])
+    | (intro yy xx hy hx hs
+       have hc : xx < cells[yy]!.size := by have := (invariant_18 yy (by omega)).2.1; omega
+       obtain ⟨_, f2, _⟩ := invariant_19 yy xx (by omega) hc
+       rw [f2] at hs
+       exact invariant_12 yy xx hs)
+    | (have hr1 : a_1 = grid.cells[y]! := by rw [ensures_1_1, rowAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       have hr2 : a_2 = grid.tones[y]! := by rw [ensures_1_2, rowAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       have hr7 : a_7 = grid.owners[y]! := by rw [ensures_1_7, ownersAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       have hs := invariant_10 y h_loop
+       rw [← hr1, ← hr2, ← hr7] at hs
+       have h5 : a_5.size = a_6.size ∧ a_5.size = a_8.size ∧ (a_5.size : Int) ≤ a_4 ∧ a_5.size ≤ a_1.size ∧ (a_4 < a_1.size → (a_5.size : Int) = a_4) := by
+         split_ifs at ensures_1_5 ensures_1_6 ensures_1_8 <;> omega
+       have hsw := shownWidth_spec a_3 width
+       intro j hj
+       simp only [Array.size_push] at hj
+       by_cases hlt : j < cells.size
+       · rw [push_get_lt hlt, push_get_lt (by omega), push_get_lt (by omega)]; exact invariant_18 j hlt
+       · rw [push_get_at (by omega), push_get_at (by omega), push_get_at (by omega)]
+         have hw : a_4 ≤ (if 0 < width then width else 0) := by
+           by_cases ha : a_3 ≤ width
+           · rw [hsw.1 ha] at ensures_3_1
+             have := ensures_3_1 ensures_1_3
+             split_ifs <;> omega
+           · rw [hsw.2 (by omega)] at ensures_3_1
+             split_ifs at ensures_3_1 with hw0 <;> split_ifs <;> omega
+         exact ⟨by omega, h5.1.symm, h5.2.1.symm⟩)
+    | (have hr1 : a_1 = grid.cells[y]! := by rw [ensures_1_1, rowAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       have hr2 : a_2 = grid.tones[y]! := by rw [ensures_1_2, rowAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       have hr7 : a_7 = grid.owners[y]! := by rw [ensures_1_7, ownersAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       have hs := invariant_10 y h_loop
+       rw [← hr1, ← hr2, ← hr7] at hs
+       have h5 : a_5.size = a_6.size ∧ a_5.size = a_8.size ∧ (a_5.size : Int) ≤ a_4 ∧ a_5.size ≤ a_1.size ∧ (a_4 < a_1.size → (a_5.size : Int) = a_4) := by
+         split_ifs at ensures_1_5 ensures_1_6 ensures_1_8 <;> omega
+       have hsw := shownWidth_spec a_3 width
+       intro j m hj hm
+       simp only [Array.size_push] at hj
+       by_cases hlt : j < cells.size
+       · rw [push_get_lt hlt] at hm ⊢
+         rw [push_get_lt (by omega), push_get_lt (by omega)]
+         exact invariant_19 j m hlt hm
+       · have he : j = y := by omega
+         subst he
+         rw [push_get_at (by omega)] at hm ⊢
+         rw [push_get_at (by omega), push_get_at (by omega)]
+         refine ⟨?_, ?_, ?_⟩
+         · rw [ensures_2_3 m hm, cellAt_row, ← ensures_1_1]
+         · rw [ensures_2_4 m (by omega), cellAt_row, ← ensures_1_2]
+         · rw [ensures_2_5 m (by omega) (by omega), ownerAt_row, ← ensures_1_7, numberAt_in _ _ _ (by omega)])
+    | (have hr1 : a_1 = grid.cells[y]! := by rw [ensures_1_1, rowAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       have hr2 : a_2 = grid.tones[y]! := by rw [ensures_1_2, rowAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       have hr7 : a_7 = grid.owners[y]! := by rw [ensures_1_7, ownersAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       have hs := invariant_10 y h_loop
+       rw [← hr1, ← hr2, ← hr7] at hs
+       have h5 : a_5.size = a_6.size ∧ a_5.size = a_8.size ∧ (a_5.size : Int) ≤ a_4 ∧ a_5.size ≤ a_1.size ∧ (a_4 < a_1.size → (a_5.size : Int) = a_4) := by
+         split_ifs at ensures_1_5 ensures_1_6 ensures_1_8 <;> omega
+       have hsw := shownWidth_spec a_3 width
+       intro j m hj hw' hne
+       simp only [Array.size_push] at hj
+       by_cases hlt : j < cells.size
+       · rw [push_get_lt hlt]; exact invariant_20 j m hlt hw' hne
+       · have he : j = y := by omega
+         subst he
+         rw [push_get_at (by omega)]
+         rw [cellAt_row, ← ensures_1_1] at hne
+         obtain ⟨hm1, _⟩ := blankAt_hit a_1 m hne
+         have hne' : ¬a_1[m]! = " " := by
+           intro h; apply hne; rw [blankAt_in _ _ hm1, h]; rfl
+         have h1 := ensures_4 m (by omega) hm1 (by omega) (fun h => hne' h.1)
+         have hsm : (m : Int) < shownWidth a_3 width := by
+           by_cases ha : a_3 ≤ width
+           · rw [hsw.1 ha]; exact h1
+           · rw [hsw.2 (by omega)]; split_ifs <;> omega
+         have h2 := ensures_4_1 m hsm hm1 (by omega) (fun h => hne' h.1)
+         by_cases h4 : a_4 < a_1.size
+         · have := h5.2.2.2.2 h4; omega
+         · have : a_5.size = a_1.size := by split_ifs at ensures_1_5 <;> omega
+           omega)
 
-prove_correct metroDrawn by
-  velvet_vcgen [metroDrawn] with (expose_names; try finish)
+prove_correct emptyLayout by
+  velvet_vcgen [emptyLayout] with (expose_names; try finish)
+  all_goals first | rfl | simp [Pure.emptyLayout]
 
+set_option maxHeartbeats 4000000 in
 prove_correct metroMap by
   velvet_vcgen [metroMap] with (expose_names; try finish)
+  all_goals (try simp only [natCast_def] at *)
+  all_goals first
+    | (simp [noStation]; done)
+    | (intro h
+       rw [selectedFrom_end _ _ (by omega)] at h
+       simp [noStation] at h)
+    | (intro _ h
+       simp [noStation] at h)
+    | (intro hov c hc hk ht hy0 hy1
+       exact ensures_5_2 hov c hc hk ht hy0 (by omega))
+    | (intro hov i hi hl0 hl1 hx0 hx1
+       obtain ⟨k1, k2, k3, k4, k5, k6⟩ := ensures_3_1 i hi
+       have hM0 : 0 ≤ a_2.markStart + ↑i := by omega
+       have hMl : a_2.markStart + ↑i < ↑a_2.commands.size := by omega
+       rw [commandAt_eq, if_pos ⟨hM0, hMl⟩] at k1 k2 k3 k4 k5 k6
+       have hsel : ¬a_2.commands[(a_2.markStart + ↑i).toNat]!.selected = true := by
+         rw [ensures_7_1 _ (by omega)]; omega
+       obtain ⟨mk1, mk2, mk3⟩ := mark_cell stations[i]!.status ascii
+       have hpc : ¬Pure.plainCell (JSString.slice a_2.commands[(a_2.markStart + ↑i).toNat]!.text ↑(0:Nat) (↑(0:Nat) + 1)) = " " := by
+         rw [k5]; simp only [Nat.cast_zero, zero_add]; rw [mk2]; exact mk3
+       have h := ensures_5_2 hov _ (by omega) k1 k2 (by rw [k4]; exact hl0) (by rw [k4]; omega) (by rw [k3]; exact hx0) 0 (by rw [k5]; omega) hpc (by rw [k3]; simpa using hx1)
+       rw [k4, k3, k5] at h
+       simp only [Nat.cast_zero, add_zero, zero_add] at h
+       rw [mk2, tone_code _ _ hsel k6] at h
+       exact ⟨h.1, h.2.1⟩)
+    | (intro hov i hi hl0 hl1 hx0 hx1
+       obtain ⟨k1, k2, k3, k4, k5, k6⟩ := ensures_3_1 i hi
+       have hM0 : 0 ≤ a_3.markStart + ↑i := by omega
+       have hMl : a_3.markStart + ↑i < ↑a_3.commands.size := by omega
+       rw [commandAt_eq, if_pos ⟨hM0, hMl⟩] at k1 k2 k3 k4 k5 k6
+       have hsel : ¬a_3.commands[(a_3.markStart + ↑i).toNat]!.selected = true := by
+         rw [ensures_7_1 _ (by omega)]; omega
+       obtain ⟨mk1, mk2, mk3⟩ := mark_cell stations[i]!.status ascii
+       have hpc : ¬Pure.plainCell (JSString.slice a_3.commands[(a_3.markStart + ↑i).toNat]!.text ↑(0:Nat) (↑(0:Nat) + 1)) = " " := by
+         rw [k5]; simp only [Nat.cast_zero, zero_add]; rw [mk2]; exact mk3
+       have h := ensures_5_2 hov _ (by omega) k1 k2 (by rw [k4]; exact hl0) (by rw [k4]; omega) (by rw [k3]; exact hx0) 0 (by rw [k5]; omega) hpc (by rw [k3]; simpa using hx1)
+       rw [k4, k3, k5] at h
+       simp only [Nat.cast_zero, add_zero, zero_add] at h
+       rw [mk2, tone_code _ _ hsel k6] at h
+       exact ⟨h.1, h.2.1⟩)
+    | (intro hs
+       have ha : a < stations.size := by rw [ensures_1]; exact selectedFrom_lt stations _ 0 rfl hs
+       have hsel := ensures_11_1 if_cond_1 ha
+       obtain ⟨l1, l2, l3, l4, l5⟩ := ensures_6_1 a.toNat (by omega)
+       rw [commandAt_eq, if_pos ⟨by omega, by omega⟩] at l1 l2 l3 l4 l5
+       rw [← ensures_1]
+       have he : a_2.labelStart + ↑a.toNat = a_2.selected := by omega
+       rw [he] at l1 l2 l3 l4 l5
+       have ha' : ((a.toNat : Nat) : Int) = a := Int.toNat_of_nonneg if_cond_1
+       rw [ha'] at l3 l4
+       exact ⟨by omega, by omega, l1, l3, l4, l5⟩)
 
 prove_correct spotFourthStationWraps by
   velvet_vcgen [spotFourthStationWraps] with (expose_names; try finish)
@@ -433,7 +1088,7 @@ prove_correct spotSecondMarkColumn by
   all_goals first
     | (have hs : a.size = 2 := by rw [ensures_1]; rfl
        have h := ensures_2 1 (by omega) (by simp)
-       simp only [show 1 < a.size by omega, ↓reduceIte, h.2.1]
+       simp only [show 1 < a.size by omega, ↓reduceIte, h.2.2.2.1]
        simp [Pure.numberAt, Pure.numberFrom])
 
 prove_correct spotSecondMark by
@@ -441,7 +1096,7 @@ prove_correct spotSecondMark by
   all_goals first
     | (have hs : a.size = 2 := by rw [ensures_1]; rfl
        have h := ensures_2 1 (by omega) (by simp)
-       simp only [show 1 < a.size by omega, ↓reduceIte, h.2.2.2.1]
+       simp only [show 1 < a.size by omega, ↓reduceIte, h.2.2.2.2.2.1]
        simp [Pure.stationMark])
 
 prove_correct spotSecondMarkAscii by
@@ -449,25 +1104,19 @@ prove_correct spotSecondMarkAscii by
   all_goals first
     | (have hs : a.size = 2 := by rw [ensures_1]; rfl
        have h := ensures_2 1 (by omega) (by simp)
-       simp only [show 1 < a.size by omega, ↓reduceIte, h.2.2.2.1]
+       simp only [show 1 < a.size by omega, ↓reduceIte, h.2.2.2.2.2.1]
        simp [Pure.stationMark])
 
 prove_correct spotSelectedLabel by
   velvet_vcgen [spotSelectedLabel] with (expose_names; try finish)
-  all_goals first
-    | (have hs : a.size = 2 := by rw [ensures_1]; rfl
-       have h := ensures_2 1 (by omega) (by simp)
-       simp only [show 1 < a.size by omega, ↓reduceIte, h.2.2.2.2]
-       simp [Pure.labelCode, Pure.labelTone, Pure.textAt, Pure.textFrom, repeated_nat]
-       try rfl)
 
 prove_correct spotPlainLabel by
   velvet_vcgen [spotPlainLabel] with (expose_names; try finish)
   all_goals first
     | (have hs : a.size = 2 := by rw [ensures_1]; rfl
        have h := ensures_2 0 (by omega) (by simp)
-       simp only [show 0 < a.size by omega, ↓reduceIte, h.2.2.2.2]
-       simp [Pure.labelCode, Pure.labelTone, Pure.textAt, Pure.textFrom, repeated_nat]
+       simp only [show 0 < a.size by omega, ↓reduceIte, h.2.2.2.2.2.2]
+       simp [Pure.labelTone, Pure.textAt, Pure.textFrom, repeated_nat]
        try rfl)
 
 prove_correct spotRowCut by
@@ -475,10 +1124,6 @@ prove_correct spotRowCut by
 
 prove_correct spotHeight by
   velvet_vcgen [spotHeight] with (expose_names; try finish)
-  all_goals first
-    | decide
-    | (simp at ensures_1 ⊢; omega)
-    | simp
 
 prove_correct spotMarksUnicode by
   velvet_vcgen [spotMarksUnicode] with (expose_names; try finish)
@@ -488,7 +1133,7 @@ prove_correct spotMarksUnicode by
        have h1 := ensures_2 1 (by omega) (by simp)
        have h2 := ensures_2 2 (by omega) (by simp)
        have h3 := ensures_2 3 (by omega) (by simp)
-       simp only [hs, ↓reduceIte, h0.2.2.2.1, h1.2.2.2.1, h2.2.2.2.1, h3.2.2.2.1]
+       simp only [hs, ↓reduceIte, h0.2.2.2.2.2.1, h1.2.2.2.2.2.1, h2.2.2.2.2.2.1, h3.2.2.2.2.2.1]
        simp [Pure.stationMark]
        try rfl)
 
@@ -500,7 +1145,7 @@ prove_correct spotMarksAscii by
        have h1 := ensures_2 1 (by omega) (by simp)
        have h2 := ensures_2 2 (by omega) (by simp)
        have h3 := ensures_2 3 (by omega) (by simp)
-       simp only [hs, ↓reduceIte, h0.2.2.2.1, h1.2.2.2.1, h2.2.2.2.1, h3.2.2.2.1]
+       simp only [hs, ↓reduceIte, h0.2.2.2.2.2.1, h1.2.2.2.2.2.1, h2.2.2.2.2.2.1, h3.2.2.2.2.2.1]
        simp [Pure.stationMark]
        try rfl)
 
@@ -512,7 +1157,7 @@ prove_correct spotMarkTones by
        have h1 := ensures_2 1 (by omega) (by simp)
        have h2 := ensures_2 2 (by omega) (by simp)
        have h3 := ensures_2 3 (by omega) (by simp)
-       simp only [hs, ↓reduceIte, h0.2.2.2.2, h1.2.2.2.2, h2.2.2.2.2, h3.2.2.2.2]
+       simp only [hs, ↓reduceIte, h0.2.2.2.2.2.2, h1.2.2.2.2.2.2, h2.2.2.2.2.2.2, h3.2.2.2.2.2.2]
        simp [Pure.statusTone]
        try rfl)
 
@@ -524,13 +1169,12 @@ prove_correct spotLabelTones by
        have h1 := ensures_2 1 (by omega) (by simp)
        have h2 := ensures_2 2 (by omega) (by simp)
        have h3 := ensures_2 3 (by omega) (by simp)
-       simp only [hs, ↓reduceIte, h0.2.2.2.2, h1.2.2.2.2, h2.2.2.2.2, h3.2.2.2.2]
-       simp [Pure.labelCode, Pure.labelTone, Pure.textAt, Pure.textFrom, repeated_nat]
+       simp only [hs, ↓reduceIte, h0.2.2.2.2.2.2, h1.2.2.2.2.2.2, h2.2.2.2.2.2.2, h3.2.2.2.2.2.2]
+       simp [Pure.labelTone, Pure.textAt, Pure.textFrom, repeated_nat]
        try rfl)
 
 prove_correct spotEmptyMap by
   velvet_vcgen [spotEmptyMap] with (expose_names; try finish)
-  all_goals (have h := ensures_3 (by simp); omega)
 
 prove_correct spotOneStation by
   velvet_vcgen [spotOneStation] with (expose_names; try finish)

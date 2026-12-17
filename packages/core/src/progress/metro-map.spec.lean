@@ -21,6 +21,19 @@ theorem push_get_at {α : Type} [Inhabited α] {xs : Array α} {x : α} {i : Nat
   have h' : xs.size < (xs.push x).size := by simp
   rw [getElem!_pos (xs.push x) xs.size h', Array.getElem_push_eq]
 
+/-- An element of the first part of two arrays put together is that part's element. -/
+theorem append_get_lt {α : Type} [Inhabited α] {xs ys : Array α} {i : Nat} (h : i < xs.size) :
+    (xs ++ ys)[i]! = xs[i]! := by
+  have h' : i < (xs ++ ys).size := by simp; omega
+  rw [getElem!_pos (xs ++ ys) i h', getElem!_pos xs i h, Array.getElem_append_left h]
+
+/-- An element of the second part of two arrays put together is that part's element, counted from its start. -/
+theorem append_get_ge {α : Type} [Inhabited α] {xs ys : Array α} {i : Nat} (h1 : xs.size ≤ i) (h2 : i < xs.size + ys.size) :
+    (xs ++ ys)[i]! = ys[i - xs.size]! := by
+  have h' : i < (xs ++ ys).size := by simp; omega
+  have h'' : i - xs.size < ys.size := by omega
+  rw [getElem!_pos (xs ++ ys) i h', getElem!_pos ys (i - xs.size) h'', Array.getElem_append_right h1]
+
 /-- A string's slice from 0 to `n` is at most `n` characters long. -/
 theorem slice_zero_length (s : String) (n : Int) (h : 0 ≤ n) : (JSString.slice s 0 n).length ≤ n.toNat := by
   unfold JSString.slice
@@ -276,14 +289,6 @@ theorem tone_eq (status : String) (a : String)
   · rw [if_neg d, if_neg n, if_pos t]; exact h3 t
   rw [if_neg d, if_neg n, if_neg t]; exact h5 d n t
 
-theorem code_eq (station : MapStation) (a : String)
-    (h1 : station.selected = true → a = "S") (h2 : ¬station.selected = true → a = Pure.labelTone station.status) :
-    a = Pure.labelCode station := by
-  unfold Pure.labelCode
-  by_cases s : station.selected = true
-  · rw [if_pos s]; exact h1 s
-  · rw [if_neg s]; exact h2 s
-
 /-! The stage tags' searches: a step of tagFrom and of nextTagFrom. -/
 
 theorem tagFrom_end (tags : Array MapTag) (first next : Int) (t : Nat) (h : tags.size ≤ t) :
@@ -343,5 +348,390 @@ theorem push_get_first {α : Type} [Inhabited α] (xs : Array α) (x : α) :
   split_ifs with h
   · exact push_get_at (by omega)
   · exact push_get_lt (by omega)
+
+/-! The lookups read by position: element `i` when it is there, else the fallback. -/
+
+theorem numberFrom_eq (xs : Array Int) (i : Int) (fb : Int) :
+    ∀ (n k : Nat), xs.size - k = n →
+      Pure.numberFrom xs i k fb = if (k : Int) ≤ i ∧ i < xs.size then xs[i.toNat]! else fb := by
+  intro n
+  induction n with
+  | zero =>
+    intro k hk
+    rw [numberFrom_end _ _ _ _ (by omega)]
+    rw [if_neg (by omega)]
+  | succ n ih =>
+    intro k hk
+    by_cases hki : (k : Int) = i
+    · rw [numberFrom_hit _ _ _ _ (by omega) hki, if_pos (by omega)]
+      congr 1; omega
+    · rw [numberFrom_miss _ _ _ _ (by omega) hki, ih (k + 1) (by omega)]
+      by_cases hc : (k : Int) ≤ i ∧ i < xs.size
+      · rw [if_pos (by omega), if_pos hc]
+      · rw [if_neg (by omega), if_neg hc]
+
+theorem numberAt_eq (xs : Array Int) (i : Int) (fb : Int) :
+    Pure.numberAt xs i fb = if 0 ≤ i ∧ i < xs.size then xs[i.toNat]! else fb := by
+  unfold Pure.numberAt
+  rw [numberFrom_eq xs i fb _ 0 rfl]
+  simp
+
+theorem textFrom_eq (xs : Array String) (i : Int) :
+    ∀ (n k : Nat), xs.size - k = n →
+      Pure.textFrom xs i k = if (k : Int) ≤ i ∧ i < xs.size then xs[i.toNat]! else "" := by
+  intro n
+  induction n with
+  | zero =>
+    intro k hk
+    rw [textFrom_end _ _ _ (by omega)]
+    rw [if_neg (by omega)]
+  | succ n ih =>
+    intro k hk
+    by_cases hki : (k : Int) = i
+    · rw [textFrom_hit _ _ _ (by omega) hki, if_pos (by omega)]
+      congr 1; omega
+    · rw [textFrom_miss _ _ _ (by omega) hki, ih (k + 1) (by omega)]
+      by_cases hc : (k : Int) ≤ i ∧ i < xs.size
+      · rw [if_pos (by omega), if_pos hc]
+      · rw [if_neg (by omega), if_neg hc]
+
+theorem textAt_eq (xs : Array String) (i : Int) :
+    Pure.textAt xs i = if 0 ≤ i ∧ i < xs.size then xs[i.toNat]! else "" := by
+  unfold Pure.textAt
+  rw [textFrom_eq xs i _ 0 rfl]
+  simp
+
+theorem flagFrom_eq (xs : Array Bool) (i : Int) :
+    ∀ (n k : Nat), xs.size - k = n →
+      Pure.flagFrom xs i k = if (k : Int) ≤ i ∧ i < xs.size then xs[i.toNat]! else false := by
+  intro n
+  induction n with
+  | zero =>
+    intro k hk
+    rw [flagFrom_end _ _ _ (by omega)]
+    rw [if_neg (by omega)]
+  | succ n ih =>
+    intro k hk
+    by_cases hki : (k : Int) = i
+    · rw [flagFrom_hit _ _ _ (by omega) hki, if_pos (by omega)]
+      congr 1; omega
+    · rw [flagFrom_miss _ _ _ (by omega) hki, ih (k + 1) (by omega)]
+      by_cases hc : (k : Int) ≤ i ∧ i < xs.size
+      · rw [if_pos (by omega), if_pos hc]
+      · rw [if_neg (by omega), if_neg hc]
+
+theorem flagAt_eq (xs : Array Bool) (i : Int) :
+    Pure.flagAt xs i = if 0 ≤ i ∧ i < xs.size then xs[i.toNat]! else false := by
+  unfold Pure.flagAt
+  rw [flagFrom_eq xs i _ 0 rfl]
+  simp
+
+/-! One character of a text, read by slice. -/
+
+theorem slice_one (s : String) (i : Nat) (h : i < s.length) :
+    JSString.slice s i (i + 1) = String.singleton (s.toList[i]'(by rw [String.length_toList]; exact h)) := by
+  have hl : i < s.toList.length := by rw [String.length_toList]; exact h
+  unfold JSString.slice
+  have h1 : ((if (i : Int) < 0 then max 0 ((s.length : Int) + i) else min (s.length : Int) i).toNat) = i := by
+    have : ¬ ((i : Int) < 0) := by omega
+    simp only [this, ↓reduceIte]; omega
+  have h2 : ((if (i : Int) + 1 < 0 then max 0 ((s.length : Int) + (i + 1)) else min (s.length : Int) (i + 1)).toNat) = i + 1 := by
+    have : ¬ ((i : Int) + 1 < 0) := by omega
+    simp only [this, ↓reduceIte]; omega
+  simp only [h1, h2, Nat.add_sub_cancel_left, List.drop_eq_getElem_cons hl, List.take_succ_cons, List.take_zero]
+  apply String.toList_injective
+  simp [String.toList_singleton]
+
+/-! The grid's rows and the commands read by position. -/
+
+theorem rowFrom_eq (xs : Array (Array String)) (i : Int) :
+    ∀ (n k : Nat), xs.size - k = n →
+      Pure.rowFrom xs i k = if (k : Int) ≤ i ∧ i < xs.size then xs[i.toNat]! else #[] := by
+  intro n
+  induction n with
+  | zero => intro k hk; rw [Pure.rowFrom, if_pos (by omega), if_neg (by omega)]
+  | succ n ih =>
+    intro k hk
+    rw [Pure.rowFrom, if_neg (by omega)]
+    by_cases hki : (k : Int) = i
+    · rw [if_pos hki, if_pos (by omega)]; congr 1; omega
+    · rw [if_neg hki, ih (k + 1) (by omega)]
+      by_cases hc : (k : Int) ≤ i ∧ i < xs.size
+      · rw [if_pos (by omega), if_pos hc]
+      · rw [if_neg (by omega), if_neg hc]
+
+theorem ownersFrom_eq (xs : Array (Array Int)) (i : Int) :
+    ∀ (n k : Nat), xs.size - k = n →
+      Pure.ownersFrom xs i k = if (k : Int) ≤ i ∧ i < xs.size then xs[i.toNat]! else #[] := by
+  intro n
+  induction n with
+  | zero => intro k hk; rw [Pure.ownersFrom, if_pos (by omega), if_neg (by omega)]
+  | succ n ih =>
+    intro k hk
+    rw [Pure.ownersFrom, if_neg (by omega)]
+    by_cases hki : (k : Int) = i
+    · rw [if_pos hki, if_pos (by omega)]; congr 1; omega
+    · rw [if_neg hki, ih (k + 1) (by omega)]
+      by_cases hc : (k : Int) ≤ i ∧ i < xs.size
+      · rw [if_pos (by omega), if_pos hc]
+      · rw [if_neg (by omega), if_neg hc]
+
+theorem commandFrom_eq (xs : Array MapCommand) (i : Int) :
+    ∀ (n k : Nat), xs.size - k = n →
+      Pure.commandFrom xs i k = if (k : Int) ≤ i ∧ i < xs.size then xs[i.toNat]! else { kind := "start", x := 0, y := 0, text := "", tones := "", «to» := 0, track := false, selected := false } := by
+  intro n
+  induction n with
+  | zero => intro k hk; rw [Pure.commandFrom, if_pos (by omega), if_neg (by omega)]
+  | succ n ih =>
+    intro k hk
+    rw [Pure.commandFrom, if_neg (by omega)]
+    by_cases hki : (k : Int) = i
+    · rw [if_pos hki, if_pos (by omega)]; congr 1; omega
+    · rw [if_neg hki, ih (k + 1) (by omega)]
+      by_cases hc : (k : Int) ≤ i ∧ i < xs.size
+      · rw [if_pos (by omega), if_pos hc]
+      · rw [if_neg (by omega), if_neg hc]
+
+theorem rowAt_eq (g : Array (Array String)) (y : Int) :
+    Pure.rowAt g y = if 0 ≤ y ∧ y < g.size then g[y.toNat]! else #[] := by
+  unfold Pure.rowAt; rw [rowFrom_eq g y _ 0 rfl]; simp
+
+theorem ownersAt_eq (g : Array (Array Int)) (y : Int) :
+    Pure.ownersAt g y = if 0 ≤ y ∧ y < g.size then g[y.toNat]! else #[] := by
+  unfold Pure.ownersAt; rw [ownersFrom_eq g y _ 0 rfl]; simp
+
+theorem commandAt_eq (cs : Array MapCommand) (c : Int) :
+    Pure.commandAt cs c = if 0 ≤ c ∧ c < cs.size then cs[c.toNat]! else
+      { kind := "start", x := 0, y := 0, text := "", tones := "", «to» := 0, track := false, selected := false } := by
+  unfold Pure.commandAt; rw [commandFrom_eq cs c _ 0 rfl]; simp
+
+theorem blankAt_eq (xs : Array String) (m : Int) :
+    Pure.blankAt xs m = if 0 ≤ m ∧ m < xs.size then (if xs[m.toNat]! = "" then " " else xs[m.toNat]!) else " " := by
+  unfold Pure.blankAt
+  rw [textAt_eq]
+  split_ifs <;> simp_all
+
+theorem cellAt_eq (g : Array (Array String)) (y x : Int) :
+    Pure.cellAt g y x = if 0 ≤ y ∧ y < g.size then Pure.blankAt g[y.toNat]! x else " " := by
+  unfold Pure.cellAt
+  rw [rowAt_eq]
+  split_ifs
+  · rfl
+  · rw [blankAt_eq]; simp
+
+theorem ownerAt_eq (g : Array (Array Int)) (y x : Int) :
+    Pure.ownerAt g y x = if 0 ≤ y ∧ y < g.size ∧ 0 ≤ x ∧ x < (g[y.toNat]!).size then (g[y.toNat]!)[x.toNat]! else noStation := by
+  unfold Pure.ownerAt; rw [ownersAt_eq, numberAt_eq]
+  by_cases hy : 0 ≤ y ∧ y < g.size
+  · rw [if_pos hy]
+    by_cases hx : 0 ≤ x ∧ x < (g[y.toNat]!).size
+    · rw [if_pos hx, if_pos ⟨hy.1, hy.2, hx.1, hx.2⟩]
+    · rw [if_neg hx, if_neg (fun h => hx ⟨h.2.2.1, h.2.2.2⟩)]
+  · have hn : ¬(0 ≤ y ∧ y < g.size ∧ 0 ≤ x ∧ x < (g[y.toNat]!).size) := fun h => hy ⟨h.1, h.2.1⟩
+    simp only [if_neg hy, if_neg hn]
+    simp
+
+theorem selectedFrom_end (xs : Array MapStation) (k : Nat) (h : xs.size ≤ k) : Pure.selectedFrom xs k = noStation := by
+  rw [Pure.selectedFrom, if_pos (by omega)]
+
+theorem selectedFrom_hit (xs : Array MapStation) (k : Nat) (h : k < xs.size) (hs : xs[k]!.selected = true) :
+    Pure.selectedFrom xs k = k := by
+  rw [Pure.selectedFrom, if_neg (by omega), if_pos hs]
+
+theorem selectedFrom_miss (xs : Array MapStation) (k : Nat) (h : k < xs.size) (hs : ¬xs[k]!.selected = true) :
+    Pure.selectedFrom xs k = Pure.selectedFrom xs (k + 1) := by
+  rw [Pure.selectedFrom, if_neg (by omega), if_neg hs]
+
+theorem selectedMoveFrom_end (xs : Array MapMove) (k : Nat) (h : xs.size ≤ k) : Pure.selectedMoveFrom xs k = noStation := by
+  rw [Pure.selectedMoveFrom, if_pos (by omega)]
+
+theorem selectedMoveFrom_hit (xs : Array MapMove) (k : Nat) (h : k < xs.size) (hs : xs[k]!.selected = true) :
+    Pure.selectedMoveFrom xs k = k := by
+  rw [Pure.selectedMoveFrom, if_neg (by omega), if_pos hs]
+
+theorem selectedMoveFrom_miss (xs : Array MapMove) (k : Nat) (h : k < xs.size) (hs : ¬xs[k]!.selected = true) :
+    Pure.selectedMoveFrom xs k = Pure.selectedMoveFrom xs (k + 1) := by
+  rw [Pure.selectedMoveFrom, if_neg (by omega), if_neg hs]
+
+/-! A cell as a put writes it: never a control character, and a character of a text, which is never empty. -/
+
+theorem plainCell_ok (ch : String) : Pure.isControl (Pure.plainCell ch) = false := by
+  unfold Pure.plainCell
+  split_ifs with hc
+  · decide
+  · unfold Pure.isControl; simpa using hc
+
+theorem slice_one_ne (s : String) (k : Nat) (h : k < s.length) : JSString.slice s k (k + 1) ≠ "" := by
+  rw [slice_one s k h]
+  intro e
+  have := congrArg String.length e
+  simp at this
+
+theorem plainCell_ne (ch : String) (h : ch ≠ "") : Pure.plainCell ch ≠ "" := by
+  unfold Pure.plainCell
+  split_ifs
+  · decide
+  · exact h
+
+theorem cut_of (text : String) (room : Int) (ascii : Bool) (a : String)
+    (h1 : (text.length : Int) ≤ room → a = text)
+    (h2 : room < (text.length : Int) → 1 ≤ room → a = JSString.slice text 0 (if 1 < room then room - 1 else 0) ++ Pure.glyph "ellipsis" ascii)
+    (h3 : room < (text.length : Int) → room < 1 → a = "") : a = Pure.cut text room ascii := by
+  have hc := cut_eq text room ascii
+  by_cases ha : (text.length : Int) ≤ room
+  · rw [h1 ha, hc.1 ha]
+  · by_cases hr : 1 ≤ room
+    · rw [h2 (by omega) hr, hc.2.1 (by omega) (by omega)]
+    · rw [h3 (by omega) (by omega), hc.2.2 (by omega) (by omega)]
+
+theorem plainCell_def (ch : String) : Pure.plainCell ch = if Pure.isControl ch = true then " " else ch := by
+  unfold Pure.plainCell Pure.isControl
+  simp only [decide_eq_true_eq, ge_iff_le]
+
+theorem paintCode_def (command : MapCommand) (k : Int) :
+    Pure.paintCode command k = if command.selected = true then "S" else
+      if JSString.slice command.tones k (k + 1) = "S" ∨ JSString.slice command.tones k (k + 1) = "" then " "
+      else JSString.slice command.tones k (k + 1) := by
+  unfold Pure.paintCode; rfl
+
+/-! A grid with one row replaced: every cell of the other rows is as it was. -/
+
+theorem cellAt_replace (g g' : Array (Array String)) (y : Int) (row : Array String)
+    (hs : g'.size = g.size) (he : ∀ i < g'.size, i < g.size → g'[i]! = if (i : Int) = y then row else g[i]!)
+    (i m : Int) :
+    Pure.cellAt g' i m = if i = y ∧ 0 ≤ i ∧ i < g.size then Pure.blankAt row m else Pure.cellAt g i m := by
+  rw [cellAt_eq g', cellAt_eq g]
+  by_cases hi : 0 ≤ i ∧ i < g.size
+  · have hg := he i.toNat (by omega) (by omega)
+    rw [show ((i.toNat : Nat) : Int) = i by omega] at hg
+    rw [if_pos ⟨hi.1, by omega⟩, if_pos hi, hg]
+    by_cases hy : i = y
+    · rw [if_pos hy, if_pos ⟨hy, hi⟩]
+    · rw [if_neg hy, if_neg (fun h => hy h.1)]
+  · rw [if_neg (fun h => hi ⟨h.1, by omega⟩), if_neg hi, if_neg (fun h => hi h.2)]
+
+theorem ownerAt_replace (g g' : Array (Array Int)) (y : Int) (row : Array Int)
+    (hs : g'.size = g.size) (he : ∀ i < g'.size, i < g.size → g'[i]! = if (i : Int) = y then row else g[i]!)
+    (i m : Int) :
+    Pure.ownerAt g' i m = if i = y ∧ 0 ≤ i ∧ i < g.size then Pure.numberAt row m noStation else Pure.ownerAt g i m := by
+  unfold Pure.ownerAt
+  by_cases hi : 0 ≤ i ∧ i < g.size
+  · have hg := he i.toNat (by omega) (by omega)
+    rw [show ((i.toNat : Nat) : Int) = i by omega] at hg
+    rw [ownersAt_eq g', ownersAt_eq g, if_pos ⟨hi.1, by omega⟩, if_pos hi, hg]
+    by_cases hy : i = y
+    · rw [if_pos hy, if_pos ⟨hy, hi⟩]
+    · rw [if_neg hy, if_neg (fun h => hy h.1)]
+  · rw [ownersAt_eq g', ownersAt_eq g, if_neg (fun h => hi ⟨h.1, by omega⟩), if_neg hi, if_neg (fun h => hi h.2)]
+
+theorem textAt_in (xs : Array String) (m : Nat) (h : m < xs.size) : Pure.textAt xs m = xs[m]! := by
+  rw [textAt_eq, if_pos ⟨by omega, by omega⟩]; simp
+
+theorem numberAt_in (xs : Array Int) (m : Nat) (fb : Int) (h : m < xs.size) : Pure.numberAt xs m fb = xs[m]! := by
+  rw [numberAt_eq, if_pos ⟨by omega, by omega⟩]; simp
+
+theorem labelTone_of (status : String) (a : String) (h1 : status = "now" → a = "g") (h2 : status = "to-do" → a = "m")
+    (h3 : ¬status = "now" → ¬status = "to-do" → a = " ") : a = Pure.labelTone status := by
+  unfold Pure.labelTone
+  by_cases n : status = "now"
+  · rw [if_pos n]; exact h1 n
+  by_cases t : status = "to-do"
+  · rw [if_neg n, if_pos t]; exact h2 t
+  rw [if_neg n, if_neg t]; exact h3 n t
+
+/-! A put leaves the cells outside its text as they were: past the old row's end, a blank. -/
+
+theorem blank_keep (old new : Array String) (m : Nat) (hsz : old.size ≤ new.size)
+    (h : m < new.size → new[m]! = if m < old.size then old[m]! else " ") :
+    Pure.blankAt new m = Pure.blankAt old m := by
+  rw [blankAt_eq, blankAt_eq]
+  simp only [Int.toNat_natCast, Int.natCast_nonneg, true_and, Nat.cast_lt]
+  by_cases hm : m < new.size
+  · rw [h hm]
+    by_cases ho : m < old.size <;> simp [hm, ho]
+  · have ho : ¬ m < old.size := by omega
+    simp [hm, ho]
+
+theorem number_keep (old new : Array Int) (m : Nat) (hsz : old.size ≤ new.size)
+    (h : m < new.size → new[m]! = if m < old.size then old[m]! else noStation) :
+    Pure.numberAt new m noStation = Pure.numberAt old m noStation := by
+  rw [numberAt_eq, numberAt_eq]
+  simp only [Int.toNat_natCast, Int.natCast_nonneg, true_and, Nat.cast_lt]
+  by_cases hm : m < new.size
+  · rw [h hm]
+    by_cases ho : m < old.size <;> simp [hm, ho]
+  · have ho : ¬ m < old.size := by omega
+    simp [hm, ho]
+
+theorem cellAt_row (g : Array (Array String)) (y m : Int) : Pure.cellAt g y m = Pure.blankAt (Pure.rowAt g y) m := rfl
+
+theorem ownerAt_row (g : Array (Array Int)) (y m : Int) : Pure.ownerAt g y m = Pure.numberAt (Pure.ownersAt g y) m noStation := rfl
+
+theorem blankAt_in (xs : Array String) (m : Nat) (h : m < xs.size) :
+    Pure.blankAt xs m = if xs[m]! = "" then " " else xs[m]! := by
+  rw [blankAt_eq, if_pos ⟨by omega, by omega⟩]; simp
+
+theorem paintCode_S (command : MapCommand) (k : Int) (h : Pure.paintCode command k = "S") : command.selected = true := by
+  rw [paintCode_def] at h
+  split_ifs at h with h1 h2
+  · exact h1
+  · exact absurd h (by decide)
+  · exact absurd h (fun e => h2 (Or.inl e))
+
+theorem paintCode_ne (command : MapCommand) (k : Int) : Pure.paintCode command k ≠ "" := by
+  rw [paintCode_def]
+  split_ifs with h1 h2
+  · decide
+  · decide
+  · exact fun e => h2 (Or.inr e)
+
+theorem blankAt_of (xs : Array String) (m : Nat) (h : m < xs.size) (hne : xs[m]! ≠ "") : Pure.blankAt xs m = xs[m]! := by
+  rw [blankAt_in _ _ h, if_neg hne]
+
+theorem blankAt_hit (xs : Array String) (m : Nat) (h : Pure.blankAt xs m ≠ " ") : m < xs.size ∧ Pure.blankAt xs m = xs[m]! := by
+  rw [blankAt_eq] at h ⊢
+  simp only [Int.toNat_natCast, Int.natCast_nonneg, true_and, Nat.cast_lt] at h ⊢
+  split_ifs at h ⊢ with h1 h2
+  · exact absurd rfl h
+  · exact ⟨h1, rfl⟩
+  · exact absurd rfl h
+
+theorem numberAt_hit (xs : Array Int) (m : Nat) (v : Int) (hv : 0 ≤ v) (h : Pure.numberAt xs m noStation = v) : m < xs.size ∧ xs[m]! = v := by
+  rw [numberAt_eq] at h
+  simp only [Int.toNat_natCast, Int.natCast_nonneg, true_and, Nat.cast_lt] at h
+  split_ifs at h with h1
+  · exact ⟨h1, h⟩
+  · simp [noStation] at h; omega
+
+/-- A station's mark is one character a cell shows as it is. -/
+theorem mark_cell (status : String) (ascii : Bool) :
+    (Pure.stationMark status ascii).length = 1 ∧
+      Pure.plainCell (JSString.slice (Pure.stationMark status ascii) 0 1) = Pure.stationMark status ascii ∧
+      Pure.stationMark status ascii ≠ " " := by
+  unfold Pure.stationMark
+  split_ifs <;> decide
+
+/-- A command that is not selected paints its first character in its first tone, when that tone is a status's. -/
+theorem tone_code (command : MapCommand) (status : String) (h : ¬command.selected = true)
+    (ht : command.tones = Pure.statusTone status) : Pure.paintCode command 0 = Pure.statusTone status := by
+  rw [paintCode_def, if_neg h, ht]
+  unfold Pure.statusTone
+  split_ifs <;> first | rfl | (exfalso; simp_all; done) | (simp_all; done) | (revert ‹_›; decide)
+
+/-- The first selected station, when there is one, is a station. -/
+theorem selectedFrom_lt (xs : Array MapStation) :
+    ∀ (n k : Nat), xs.size - k = n → 0 ≤ Pure.selectedFrom xs k → Pure.selectedFrom xs k < xs.size := by
+  intro n
+  induction n with
+  | zero =>
+    intro k hk h
+    rw [selectedFrom_end xs k (by omega)] at h
+    simp [noStation] at h
+  | succ n ih =>
+    intro k hk h
+    by_cases hs : xs[k]!.selected = true
+    · rw [selectedFrom_hit xs k (by omega) hs]; omega
+    · rw [selectedFrom_miss xs k (by omega) hs] at h ⊢
+      exact ih (k + 1) (by omega) h
 
 end MetroMap
