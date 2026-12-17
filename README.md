@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> · <a href="#what-you-install">What you install</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-languages">Supported languages</a> · <a href="#supported-agents">Supported agents</a>
+  <a href="#install">Install</a> · <a href="#example">Example</a> · <a href="#how-it-works">How it works</a> · <a href="#supported-languages">Supported languages</a> · <a href="#supported-agents">Supported agents</a>
 </p>
 
 **Proof-Driven Development Kit (PDD Kit)** gives your coding agent skills and tools for formal verification. You describe what your code should do. Your agent works with you to define the rules your code must follow, writes proofs, and runs a verifier to check them.
@@ -34,18 +34,7 @@ PDD Kit helps your agent trace the call back to checkout and ask you about the m
 
 You decide which total counts. Your agent adds that rule to the spec for checkout and runs the [verifier for your language](#supported-languages).
 
-## What you install
-
-The [installer](#install) puts PDD Kit in `~/.pdd-kit/app`. It adds a plugin or other integration to each [supported agent](#supported-agents) it finds. There's no separate app to open. Here's what your agent uses:
-
-- **Skills** are written instructions for turning your requirements into a spec, testing it against examples, and proving that the code meets it.
-- **Local code search** ([`ast_grep`](packages/core/docs/ast-grep.md)) matches code by structure. It finds calls to `shipping_fee` across line breaks without matching comments that mention it.
-- **Paper search** (`pldb`) lets your agent look up published proof techniques in a remote catalog of research papers.
-- **The `pdd-kit` command** checks plans and manages proof tools. It downloads the required version of each tool when your project first needs it.
-
-See [what goes on your machine and what changes in your project](docs/getting-started/installation.md#what-you-install).
-
-## Example: free shipping at $50
+## Example
 
 Here's how you and your agent could verify the shipping rule from checkout to the final fee.
 

@@ -8,7 +8,7 @@ The search pattern depends on the language. In TypeScript or Rust, `shipping_fee
 
 ## Get `ast_grep`
 
-`ast_grep` comes with PDD Kit's [skills and tools for formal verification](../../../README.md#what-you-install). It runs locally, without a verifier. To install PDD Kit on macOS or Linux, run:
+`ast_grep` comes with PDD Kit's [skills and tools for formal verification](../../../docs/getting-started/installation.md#what-you-install). It runs locally, without a verifier. To install PDD Kit on macOS or Linux, run:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/main/scripts/install.sh | bash
