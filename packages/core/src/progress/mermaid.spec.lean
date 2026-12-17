@@ -25,6 +25,51 @@ theorem stepCount_cases (n : Nat) : (n ≥ 2 → Pure.stepCount n = n - 1) ∧ (
   unfold Pure.stepCount
   constructor <;> intro h <;> split_ifs <;> omega
 
+theorem hasMilestone_zero (stations : Array Station) (m : Int) : Pure.hasMilestone stations m 0 = false := by
+  rw [Pure.hasMilestone]; simp
+
+theorem hasMilestone_succ (stations : Array Station) (m : Int) (k : Nat) (hk : k < stations.size) :
+    Pure.hasMilestone stations m (k + 1) = (decide (stations[k]!.milestone = m) || Pure.hasMilestone stations m k) := by
+  rw [Pure.hasMilestone]
+  simp only [show ¬ (k + 1 ≤ 0 ∨ k + 1 > stations.size) by omega, ↓reduceIte, Nat.add_sub_cancel]
+  by_cases h : stations[k]!.milestone = m <;> simp [h]
+
+theorem keptBefore_zero (stations : Array Station) (moves : Array MoveBack) : Pure.keptBefore stations moves 0 = 0 := by
+  rw [Pure.keptBefore]; simp
+
+theorem keptBefore_succ (stations : Array Station) (moves : Array MoveBack) (k : Nat) (hk : k < moves.size) :
+    Pure.keptBefore stations moves (k + 1) = Pure.keptBefore stations moves k
+      + (if Pure.hasMilestone stations moves[k]!.from stations.size = true ∧ Pure.hasMilestone stations moves[k]!.to stations.size = true then 1 else 0) := by
+  rw [Pure.keptBefore]; simp [show ¬ (k + 1 > moves.size) by omega]
+
+theorem keptBefore_mono (stations : Array Station) (moves : Array MoveBack) (k j : Nat) (hkj : k ≤ j) (hj : j ≤ moves.size) :
+    Pure.keptBefore stations moves k ≤ Pure.keptBefore stations moves j := by
+  induction j with
+  | zero => have : k = 0 := by omega
+            subst this; omega
+  | succ n ih =>
+    by_cases h : k = n + 1
+    · subst h; omega
+    · have := ih (by omega) (by omega)
+      rw [keptBefore_succ stations moves n (by omega)]
+      split_ifs <;> omega
+
+/-- A kept move counts before every later place. -/
+theorem keptBefore_lt (stations : Array Station) (moves : Array MoveBack) (k j : Nat) (hkj : k < j) (hj : j ≤ moves.size)
+    (hf : Pure.hasMilestone stations moves[k]!.from stations.size = true) (ht : Pure.hasMilestone stations moves[k]!.to stations.size = true) :
+    Pure.keptBefore stations moves k < Pure.keptBefore stations moves j := by
+  have h1 := keptBefore_succ stations moves k (by omega)
+  rw [if_pos ⟨hf, ht⟩] at h1
+  have h2 := keptBefore_mono stations moves (k + 1) j (by omega) hj
+  omega
+
+/-- The way out's line count, as arithmetic omega reads. -/
+theorem wayOut_cases (stations : Array Station) :
+    (Pure.hasMilestone stations 6 stations.size = true → Pure.wayOut stations = 1) ∧
+    (Pure.hasMilestone stations 6 stations.size = false → Pure.wayOut stations = 0) := by
+  unfold Pure.wayOut
+  constructor <;> intro h <;> simp [h]
+
 /-- A string none of whose characters could end a Mermaid label. -/
 def Clean (s : String) : Prop := ∀ c ∈ s.toList, Pure.isLabelSyntax (String.singleton c) = false
 
@@ -148,6 +193,31 @@ theorem mark_done : statusMarkOf "done" false = "✓" := (statusMarkOf_spec "don
 theorem mark_now : statusMarkOf "now" false = "●" := (statusMarkOf_spec "now" false).2.1 rfl
 theorem mark_todo : statusMarkOf "to-do" false = "○" := (statusMarkOf_spec "to-do" false).2.2.1 rfl
 theorem mark_stopped : statusMarkOf "stopped" false = "✗" := (statusMarkOf_spec "stopped" false).2.2.2 rfl
+
+/-- Stations in milestone order hold each milestone once: any earlier one's milestone is below any later one's. -/
+theorem ascending_lt (s : Array Station) (n : Nat) (h : Pure.ascending s n = true) (hn : n ≤ s.size) :
+    ∀ i k, i < k → k < n → s[i]!.milestone < s[k]!.milestone := by
+  induction n with
+  | zero => intro i k _ hk; omega
+  | succ m ih =>
+    intro i k hik hk
+    by_cases hm : m = 0
+    · subst hm; omega
+    rw [Pure.ascending] at h
+    simp only [show ¬ (m + 1 ≤ 1 ∨ m + 1 > s.size) by omega, ↓reduceIte, Nat.add_sub_cancel] at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hp, hlast⟩ := h
+    have hlast' : s[m - 1]!.milestone < s[m]!.milestone := by
+      have e : m + 1 - 2 = m - 1 := by omega
+      rw [e] at hlast; exact hlast
+    by_cases hkm : k < m
+    · exact ih hp (by omega) i k hik hkm
+    · have hk' : k = m := by omega
+      subst hk'
+      by_cases him : i = k - 1
+      · subst him; exact hlast'
+      · have := ih hp (by omega) i (k - 1) (by omega) (by omega)
+        omega
 
 end Mermaid
 

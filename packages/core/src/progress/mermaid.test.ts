@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mermaidChart, mermaidLabel, spotApprovalAnswersYes, spotApprovalDiamond, spotClockCleaned, spotDoneToDone, spotDoneToStopped, spotDottedAhead, spotEditBack, spotLabelCleaned, spotLabelKeeps, spotLabelSyntaxGone, spotMoveBack, spotNoStations, spotOneStation, spotRedoneBox, spotReviewersDiamond, spotSolidProven, spotStoppedSecurity, spotTwoStations } from "./mermaid.ts";
+import { mermaidChart, mermaidLabel, spotApprovalAnswersYes, spotApprovalDiamond, spotClockCleaned, spotDoneToDone, spotDuplicateMilestone, spotDoneToStopped, spotDottedAhead, spotEditBack, spotLabelCleaned, spotLabelKeeps, spotLabelSyntaxGone, spotKeptBetweenPhantoms, spotMoveBack, spotNoPhantomStation, spotNoPhantomTarget, spotNoStations, spotOneStation, spotRedoneBox, spotReviewersDiamond, spotSecurityWayOut, spotSolidProven, spotSparseInOrder, spotStoppedSecurity, spotTwoStations } from "./mermaid.ts";
 
 // The proof tests are in mermaid.ts, beside the helpers their contracts name; these run them and refute their wrong twins.
 test("spotReviewersDiamond", () => assert.equal(spotReviewersDiamond(), "  m2{\"● reviewers? · try 2 of 5\"}:::now"));
@@ -21,7 +21,6 @@ test("spotLabelKeeps", () => assert.equal(spotLabelKeeps(), "✓ é·x+y"));
 test("spotTwoStations", () => assert.deepEqual(spotTwoStations(), [
   "flowchart LR",
   "  m0([\"✓ intent\"]):::done --> m1([\"● contracts · redone ×1\"]):::now",
-  "  m6 -.->|blocked or failed| x([\"stops\"]):::todo",
   "  m1 ==>|\"edit · ↩ 14:02\"| m0",
   "  classDef done fill:#dafbe1,stroke:#1a7f37,color:#1a7f37",
   "  classDef now fill:#fff1e5,stroke:#bc4c00,color:#bc4c00,stroke-width:3px",
@@ -31,13 +30,30 @@ test("spotTwoStations", () => assert.deepEqual(spotTwoStations(), [
 test("spotOneStation", () => assert.deepEqual(spotOneStation(), [
   "flowchart LR",
   "  m0([\"● intent\"]):::now",
-  "  m6 -.->|blocked or failed| x([\"stops\"]):::todo",
   "  classDef done fill:#dafbe1,stroke:#1a7f37,color:#1a7f37",
   "  classDef now fill:#fff1e5,stroke:#bc4c00,color:#bc4c00,stroke-width:3px",
   "  classDef stopped fill:#ffebe9,stroke:#cf222e,color:#cf222e",
   "  classDef todo fill:#ffffff,stroke:#8c959f,color:#57606a,stroke-dasharray:4 3",
 ]));
 test("spotNoStations", () => assert.deepEqual(spotNoStations(), []));
+test("spotNoPhantomStation", () => assert.deepEqual(spotNoPhantomStation().length, 6));
+test("spotDuplicateMilestone", () => assert.equal(spotDuplicateMilestone(), false));
+test("spotSparseInOrder", () => assert.equal(spotSparseInOrder(), true));
+test("spotNoPhantomTarget", () => assert.deepEqual(spotNoPhantomTarget().length, 6));
+test("spotKeptBetweenPhantoms", () => assert.deepEqual(spotKeptBetweenPhantoms().slice(0, 3), [
+  "flowchart LR",
+  "  m0([\"✓ intent\"]):::done --> m1([\"● contracts · redone ×1\"]):::now",
+  "  m1 ==>|\"edit · ↩ 14:05\"| m0",
+]));
+test("spotSecurityWayOut", () => assert.deepEqual(spotSecurityWayOut(), [
+  "flowchart LR",
+  "  m5([\"✓ code+proof\"]):::done --> m6{\"● security?\"}:::now",
+  "  m6 -.->|blocked or failed| x([\"stops\"]):::todo",
+  "  classDef done fill:#dafbe1,stroke:#1a7f37,color:#1a7f37",
+  "  classDef now fill:#fff1e5,stroke:#bc4c00,color:#bc4c00,stroke-width:3px",
+  "  classDef stopped fill:#ffebe9,stroke:#cf222e,color:#cf222e",
+  "  classDef todo fill:#ffffff,stroke:#8c959f,color:#57606a,stroke-dasharray:4 3",
+]));
 
 // A label of any length is cleaned in one pass: the old regular expressions took 20,000 characters, and so does the loop.
 test("mermaidLabel cleans a 20,000-character label", () => {
@@ -168,16 +184,16 @@ export function refuteLabelKeeps(): string {
   return spotLabelKeeps();
 }
 
-// pdd_refute: move_back_before_the_way_out
+// pdd_refute: way_out_without_security
 //@ skip
-//@ ensures \result[2] === "  m1 ==>|\"edit · ↩ 14:02\"| m0"
+//@ ensures \result[2] === "  m6 -.->|blocked or failed| x([\"stops\"]):::todo"
 export function refuteTwoStations(): string[] {
   return spotTwoStations();
 }
 
-// pdd_refute: lone_station_not_drawn
+// pdd_refute: lone_station_draws_a_way_out
 //@ skip
-//@ ensures \result.length === 6
+//@ ensures \result.length === 7
 export function refuteOneStation(): string[] {
   return spotOneStation();
 }
@@ -194,4 +210,46 @@ export function refuteNoStations(): string[] {
 //@ ensures \result === "a b c d e f g h i j k l m n#o p"
 export function refuteLabelSyntaxGone(): string {
   return spotLabelSyntaxGone();
+}
+
+// pdd_refute: security_drawn_without_its_way_out
+//@ skip
+//@ ensures \result.length === 6
+export function refuteSecurityWayOut(): string[] {
+  return spotSecurityWayOut();
+}
+
+// pdd_refute: phantom_station_drawn
+//@ skip
+//@ ensures \result.length === 7
+export function refuteNoPhantomStation(): string[] {
+  return spotNoPhantomStation();
+}
+
+// pdd_refute: phantom_move_drawn_first
+//@ skip
+//@ ensures \result[2] === "  m6 ==>|\"edit · ↩ 14:02\"| m0"
+export function refuteKeptBetweenPhantoms(): string[] {
+  return spotKeptBetweenPhantoms();
+}
+
+// pdd_refute: phantom_target_drawn
+//@ skip
+//@ ensures \result.length === 7
+export function refuteNoPhantomTarget(): string[] {
+  return spotNoPhantomTarget();
+}
+
+// pdd_refute: duplicate_milestone_in_order
+//@ skip
+//@ ensures \result === true
+export function refuteDuplicateMilestone(): boolean {
+  return spotDuplicateMilestone();
+}
+
+// pdd_refute: sparse_stations_refused
+//@ skip
+//@ ensures \result === false
+export function refuteSparseInOrder(): boolean {
+  return spotSparseInOrder();
 }

@@ -11,6 +11,8 @@ import { checklistRows, focusPlan, layoutRows, linePrefix, statusMark, terminalS
 import type { Drawing, GraphRows } from "./graph-view.ts";
 import { metroRows } from "./metro.ts";
 import { flowRows } from "./flow.ts";
+import { compactRows } from "./compact-drawing.ts";
+import { panelDrawing } from "./compact-rules.ts";
 
 /** The short name people know each backend by: its title up to the first comma, such as Verus. */
 export const backendTitles = (backends: readonly ProofBackend[]): BackendTitles =>
@@ -252,15 +254,41 @@ export interface PanelContent { heading?: string; now?: string; nowTone?: Tone; 
 
 type BoxHost = Pick<ProgressPanelHost, "measure" | "fit" | "paint" | "ascii">;
 
+/**
+ * The box's title in `room` columns: whole when it fits; else without "PDD Kit", then with the plan's name cut, so the
+ * percentage stays in view.
+ */
+function fittedHeading(heading: string, room: number, host: Pick<BoxHost, "measure" | "fit">): string {
+  if (host.measure(heading) <= room) return heading;
+  const short = heading.replace(/^PDD Kit [·-] /, "");
+  if (host.measure(short) <= room) return short;
+  const parts = /^(.*)( [·-] \d+%)$/.exec(short);
+  if (parts === null || host.measure(parts[2]!) + 1 > room) return short;
+  return `${host.fit(parts[1]!, room - host.measure(parts[2]!))}${parts[2]}`;
+}
+
+/**
+ * The cues the bottom edge has room for in `room` columns: from the right, every cue but the view switch (g) and the
+ * last drops first; then the last keeps only its key, as "Esc"; then the view switch drops.
+ */
+function fittedCues(cues: readonly string[], room: number, dot: string, host: Pick<BoxHost, "measure">): string[] {
+  let shown = [...cues];
+  const fits = () => host.measure(shown.join(dot)) <= room;
+  for (let at = shown.length - 2; at >= 0 && !fits(); at--) if (!shown[at]!.startsWith("g ")) shown.splice(at, 1);
+  if (!fits() && shown.length > 1 && shown.at(-1)!.includes(" ")) shown = [...shown.slice(0, -1), shown.at(-1)!.split(" ")[0]!];
+  if (!fits() && shown.length > 1) shown = [shown.at(-1)!];
+  return shown;
+}
+
 /** `lines` in a box titled `heading`, the cues in its bottom edge, as many of them as fit, the box at most `width` wide. */
 function boxed(heading: string, lines: readonly string[], cues: readonly string[], width: number, natural: number, host: BoxHost): string[] {
   const dot = host.ascii ? " - " : " · ";
   if (width < 5) return [host.paint?.("strong", heading) ?? heading, ...lines, host.paint?.("muted", cues.join(dot)) ?? cues.join(dot)].map(line => host.fit(line, Math.max(1, width)));
-  const title = ` ${host.paint?.("strong", heading) ?? heading} `;
-  const inner = Math.max(1, Math.min(Math.max(natural, host.measure(title) + 2, host.measure(` ${cues.join(dot)} `) + 2) + 2, width - 2));
-  let shown = [...cues];
-  while (shown.length > 1 && host.measure(` ${shown.join(dot)} `) > inner - 1) shown = [...shown.slice(0, -2), shown.at(-1)!];
-  const cue = ` ${shown.join(dot)} `;
+  const whole = ` ${host.paint?.("strong", heading) ?? heading} `;
+  const inner = Math.max(1, Math.min(Math.max(natural, host.measure(whole) + 2, host.measure(` ${cues.join(dot)} `) + 2) + 2, width - 2));
+  const shortHeading = fittedHeading(heading, inner - 3, host);
+  const title = ` ${host.paint?.("strong", shortHeading) ?? shortHeading} `;
+  const cue = ` ${fittedCues(cues, inner - 3, dot, host).join(dot)} `;
   const box = host.ascii ? { across: "-", down: "|", top: ["+", "+"], bottom: ["+", "+"] } : { across: "─", down: "│", top: ["╭", "╮"], bottom: ["╰", "╯"] };
   const edge = (left: string, label: string, right: string) => `${left}${box.across}${label}${box.across.repeat(Math.max(0, inner - host.measure(label) - 1))}${right}`;
   const room = Math.max(1, inner - 2);
@@ -281,12 +309,15 @@ export function panelChecklist(content: PanelContent, style: RenderStyle = {}): 
     : checklistRows({ now: content.now, ...content.nowTone === undefined ? {} : { nowTone: content.nowTone }, next: content.next, groups: content.groups, footnote: true, links: true, ...content.decisions === undefined ? {} : { decisions: content.decisions } }, style);
 }
 
-/** `rows` with the row that opens `selected` marked by a pointer and in bold, so the choice never rests on colour alone. */
+/**
+ * `rows` with the row that opens `selected` marked by a pointer and in bold, so the choice never rests on colour alone.
+ * That row wraps instead of cutting its name or words, so the selection is always named in full.
+ */
 function pointed(rows: readonly ChecklistRow[], selected: string | undefined, style: RenderStyle): ChecklistRow[] {
   return rows.map(row => {
     if (row.open === undefined || row.open.key !== selected) return row;
     const [, ...rest] = row.left;
-    return { ...row, left: [{ text: style.ascii ? "> " : "▸ ", tone: "strong" }, ...rest.map(span => span.text.trim() === "" || (span.tone !== "muted" && span.tone !== undefined) ? span : { ...span, tone: "strong" as const })] };
+    return { ...row, wrap: true, left: [{ text: style.ascii ? "> " : "▸ ", tone: "strong" }, ...rest.map(span => span.text.trim() === "" || (span.tone !== "muted" && span.tone !== undefined) ? span : { ...span, tone: "strong" as const })] };
   });
 }
 
@@ -324,7 +355,7 @@ function drawnOrNothing(draw: () => Span[][]): Span[][] | undefined {
 }
 
 /** The drawing each candidate's name stands for. */
-export const graphDrawings: Readonly<Record<Drawing, GraphRows>> = { metro: metroRows, flow: flowRows };
+export const graphDrawings: Readonly<Record<Drawing, GraphRows>> = { metro: metroRows, flow: flowRows, compact: compactRows };
 
 /** The plans a request needs, each with its mark, the shown one in bold: `plans  ✓ ledger  ● refunds  ○ payouts`. */
 function plansRow(content: PanelContent, style: RenderStyle): ChecklistRow[] {
@@ -337,7 +368,7 @@ function selectedRow(groups: readonly ProgressGroup[], selected: string | undefi
   const item = selected === undefined ? undefined : groups.flatMap(group => group.items).find(entry => entry.key === selected);
   if (item === undefined) return [];
   const rows = checklistRows({ groups: [{ label: "", status: item.status, mark: item.mark, items: [item] }], links: true }, style).filter(row => row.kind === "step");
-  return pointed(rows.map(row => ({ ...row, open: { kind: "step", key: item.key!, label: item.label, entries: item.entries ?? [] } })), selected, style).map(row => ({ ...row, left: row.left.map((span, index) => index === 0 ? span : span.text === "    " ? { text: "" } : span) }));
+  return pointed(rows.map(row => ({ ...row, wrap: true, open: { kind: "step", key: item.key!, label: item.label, entries: item.entries ?? [] } })), selected, style).map(row => ({ ...row, left: row.left.map((span, index) => index === 0 ? span : span.text === "    " ? { text: "" } : span) }));
 }
 
 /** The selected answered question, named as the checklist names it, after the checklist's pointer: `▸ Mode`. */
@@ -368,13 +399,58 @@ export function graphPanelRows(content: PanelContent, width: number, host: BoxHo
   const paintSpan = (span: Span) => span.tone === undefined || host.paint === undefined ? span.text : host.paint(span.tone, span.text);
   const drawnLines = drawn.map(row => row.map(paintSpan).join(""));
   const named = [...selectedRow(planGroups, selected, style), ...selectedDecision(content.decisions, selected, style)];
-  const bottom = [...named, ...named.length > 0 || drawn.length === 0 ? [{ kind: "gap" as const, left: [] }] : [], { kind: "note" as const, left: [{ text: recordFootnote, tone: "muted" as const }] }];
+  // The compact box leaves out the record note, so it fits a short terminal; the checklist and the full drawings keep it.
+  const note = drawing === "compact" && drawn.length > 0 ? [] : [...named.length > 0 || drawn.length === 0 ? [{ kind: "gap" as const, left: [] }] : [], { kind: "note" as const, left: [{ text: recordFootnote, tone: "muted" as const }] }];
+  const bottom: ChecklistRow[] = [...named, ...note];
   const natural = Math.max(host.measure(heading) + 4, ...layoutRows(top.filter(row => row.kind !== "note"), plain).map(line => host.measure(line)), ...drawn.map(row => row.reduce((sum, span) => sum + host.measure(span.text), 0)), ...layoutRows(bottom.filter(row => row.kind !== "note"), plain).map(line => host.measure(line)));
   const room = Math.max(1, Math.min(natural, inner));
-  const lines = [...topLines, ...topLines.length > 0 && drawnLines.length > 0 ? [""] : [], ...drawnLines, ...drawnLines.length > 0 ? [""] : [], ...layoutRows(bottom, style, room)].map(line => host.measure(line) > inner ? host.fit(line, inner) : line);
+  const lines = [...topLines, ...topLines.length > 0 && drawnLines.length > 0 ? [""] : [], ...drawnLines, ...drawnLines.length > 0 && bottom.length > 0 ? [""] : [], ...layoutRows(bottom, style, room)].map(line => host.measure(line) > inner ? host.fit(line, inner) : line);
   const opens = content.groups.some(group => group.items.some(item => item.key !== undefined)) || (content.decisions ?? []).length > 0;
   const cues = (opens ? panelCues.graph : idleGraphCues).map(cue => host.ascii ? cue.replace("↑↓", "Up/Down") : cue);
   return boxed(host.ascii ? heading.replaceAll("·", "-") : heading, lines, cues, width, room, host);
+}
+
+/**
+ * Whether a drawing cuts any of its own text at `width`, in the style it will be drawn in and with any of `selections`
+ * selected, or faults: then it doesn't fit, whatever the rows. A cut ends in its style's ellipsis: "…" in Unicode, and
+ * in ASCII "." on the metro map and "..." at a row's end on the flow chart. Below 4 columns a cut may have no room for
+ * its ellipsis, so a drawing that narrow counts as cutting.
+ */
+function drawingCuts(content: PanelContent, width: number, drawing: "metro" | "flow", host: BoxHost, selections: readonly (string | undefined)[]): boolean {
+  const planGroups = content.groups.filter(group => group.label === "Plan" || group.label === "Prove" || group.label === "Ship");
+  if (planGroups.length === 0) return false;
+  const inner = Math.max(1, width - 4);
+  if (inner < 4) return true;
+  const style: RenderStyle = host.ascii ? { ascii: true } : {};
+  const cut = (row: readonly Span[]) => {
+    const text = row.map(span => span.text).join("");
+    return !host.ascii ? text.includes("…") : drawing === "metro" ? text.includes(".") : text.trimEnd().endsWith("...");
+  };
+  return selections.some(selected => {
+    const drawn = drawnOrNothing(() => graphDrawings[drawing]({ groups: planGroups, ...selected === undefined ? {} : { selected } }, inner, style));
+    return drawn === undefined || drawn.some(cut);
+  });
+}
+
+/**
+ * The graph view for the room the panel has (§5.7 of the /pdd-graph design): the person's drawing, metro or flow, when
+ * its whole box, with the tallest selected row any item gives, fits `rows` lines and the drawing cuts none of its text;
+ * else the compact line from 24 columns; else the checklist. `compact` forces the compact line. Nothing is stored, so
+ * the panel decides again at every render, and a resize brings the chosen drawing back.
+ */
+export function graphViewRows(content: PanelContent, width: number, host: BoxHost, selected: string | undefined, drawing: Drawing, rows: number): string[] {
+  const chosen = drawing === "flow" ? "flow" : "metro";
+  const full = drawing === "compact" ? [] : graphPanelRows(content, width, host, selected, chosen);
+  const keys = drawing === "compact" ? [] : panelChecklist(content).flatMap(row => row.open === undefined ? [] : [row.open.key]);
+  const tallest = Math.max(full.length, ...keys.map(key => graphPanelRows(content, width, host, key, chosen).length));
+  const cuts = drawing !== "compact" && drawingCuts(content, width, chosen, host, [selected, ...keys]);
+  // A height or width that isn't a whole number gives no room to measure, so the panel draws what was asked for, as
+  // `show` does: the person's drawing, or the compact line when it is forced.
+  if (!Number.isSafeInteger(tallest) || !Number.isSafeInteger(rows) || !Number.isSafeInteger(width)) return drawing === "compact" ? graphPanelRows(content, width, host, selected, "compact") : full;
+  const shown = panelDrawing(chosen, tallest, rows, cuts, width, drawing === "compact");
+  if (shown === "compact") return graphPanelRows(content, width, host, selected, "compact");
+  if (shown === "checklist") return panelRows(content, width, host, selected, panelCues.graph, idleGraphCues);
+  return full;
 }
 
 /** A preview in a box: `scroll` lines down, as many lines as `height` holds, and the keys it takes in its bottom edge. */
@@ -457,7 +533,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   const height = () => Math.max(3, host.rows?.() ?? 24);
   return {
     render: width => open !== undefined ? previewRows(open.preview, width, height(), open.scroll, host)
-      : view === "graph" ? graphPanelRows(content, width, host, selected, host.drawing ?? "metro")
+      : view === "graph" ? graphViewRows(content, width, host, selected, host.drawing ?? "metro", height())
       : panelRows(content, width, host, selected, panelCues.checklist, idleChecklistCues),
     invalidate() {},
     handleInput(data) {

@@ -138,21 +138,22 @@ export function foldStart(ms: number[], legal: boolean[], m: number): number {
 
 /**
  * Where the current round of proving starts among the first `n` entries of a history: the entry after the last one in
- * planning (milestones 0 to 4), or 0 when none of them is.
+ * planning (milestones 0 to 4) that the plan moved into by a move the rules allow (`legal`), or 0 when none of them is.
+ * A refused move is drawn as no move, so it starts no round.
  */
 //@ pure
-export function roundStart(ms: number[], n: number): number {
+export function roundStart(ms: number[], legal: boolean[], n: number): number {
   //@ type n nat
   //@ type \result nat
   //@ decreases n
-  // Note: the round starts right after the last entry in planning among the first n entries, or at 0 when none is.
+  // Note: the round starts right after the last entry in planning among the first n entries that the plan moved into legally, or at 0 when none is.
   //@ ensures \result <= n && \result <= ms.length
-  //@ ensures \result >= 1 ==> ms[\result - 1] < 5
-  //@ ensures forall(k: nat, (n <= ms.length && \result <= k && k < n && k < ms.length) ==> ms[k] >= 5)
-  //@ ensures (n <= 0 || n > ms.length) ==> \result === 0
-  if (n <= 0 || n > ms.length) return 0;
-  if (ms[n - 1]! < 5) return n;
-  return roundStart(ms, n - 1);
+  //@ ensures \result >= 1 ==> \result <= ms.length && \result <= legal.length && ms[\result - 1] < 5 && legal[\result - 1]
+  //@ ensures forall(k: nat, (n <= ms.length && n <= legal.length && \result <= k && k < n && k < ms.length && k < legal.length) ==> ms[k] >= 5 || !legal[k])
+  //@ ensures (n <= 0 || n > ms.length || n > legal.length) ==> \result === 0
+  if (n <= 0 || n > ms.length || n > legal.length) return 0;
+  if (ms[n - 1]! < 5 && legal[n - 1]!) return n;
+  return roundStart(ms, legal, n - 1);
 }
 
 /** How many of the entries from `from` up to entry `n` are repairs. */
@@ -169,20 +170,20 @@ export function repairsBetween(repairs: boolean[], from: number, n: number): num
  * How many repairs the current round of proving made: the repairs recorded after the plan last went back into
  * planning (milestones 0 to 4), since a changed contract starts proving over.
  */
-export function repairCount(ms: number[], repairs: boolean[]): number {
-  //@ requires repairs.length === ms.length
+export function repairCount(ms: number[], legal: boolean[], repairs: boolean[]): number {
+  //@ requires repairs.length === ms.length && legal.length === ms.length
   //@ type i nat
   //@ type start nat
   //@ type k nat
   // The repair count covers only the repairs since the plan last went back into planning
-  //@ ensures \result === repairsBetween(repairs, roundStart(ms, ms.length), ms.length)
+  //@ ensures \result === repairsBetween(repairs, roundStart(ms, legal, ms.length), ms.length)
   let start = 0;
   let i = 0;
   while (i < ms.length) {
     //@ invariant i <= ms.length
-    //@ invariant start === roundStart(ms, i)
+    //@ invariant start === roundStart(ms, legal, i)
     //@ decreases ms.length - i
-    if (ms[i]! < 5) start = i + 1;
+    if (ms[i]! < 5 && legal[i]!) start = i + 1;
     i = i + 1;
   }
   let count = 0;
@@ -273,16 +274,18 @@ export interface ItemGroups { groups: ItemGroup[]; items: GroupItem[] }
 
 /**
  * Where the reviewers' current round starts among the first `n` entries of a history: the entry where the plan last
- * went back from proving (milestones 5 to 7) into planning, or 0 when it never did.
+ * went back into planning (milestones 0 to 4) from proving or shipping (5 to 7) or from its approval, by a move the
+ * rules allow (`legal`), or 0 when it never did. Approval sets the reviewers' count back to 0, as step-rules.ts's
+ * triesAfter does, and a refused move is drawn as no move, so it starts no round.
  */
 //@ pure
-export function reentryStart(ms: number[], n: number): number {
+export function reentryStart(ms: number[], legal: boolean[], steps: string[], n: number): number {
   //@ type n nat
   //@ type \result nat
   //@ decreases n
-  if (n <= 1 || n > ms.length) return 0;
-  if (ms[n - 1]! < 5 && ms[n - 2]! >= 5) return n - 1;
-  return reentryStart(ms, n - 1);
+  if (n <= 1 || n > ms.length || n > legal.length || n > steps.length) return 0;
+  if (legal[n - 1]! && ms[n - 1]! < 5 && (ms[n - 2]! >= 5 || steps[n - 2]! === "approved")) return n - 1;
+  return reentryStart(ms, legal, steps, n - 1);
 }
 
 /**
@@ -291,9 +294,9 @@ export function reentryStart(ms: number[], n: number): number {
  * count only the round since the plan last went back into planning.
  */
 //@ pure
-export function loopStart(ms: number[], index: number): number {
+export function loopStart(ms: number[], legal: boolean[], steps: string[], index: number): number {
   //@ type \result nat
-  return index === 6 ? roundStart(ms, ms.length) : reentryStart(ms, ms.length);
+  return index === 6 ? roundStart(ms, legal, ms.length) : reentryStart(ms, legal, steps, ms.length);
 }
 
 /** The try of the last of the entries from `from` up to entry `n` that `flags` marks, or 0 when none of them is. */
@@ -332,11 +335,11 @@ export function atMilestone(ms: number[], m: number, n: number): number {
  * round, and 0 otherwise, a round with no try included.
  */
 //@ pure
-export function shownTries(index: number, status: MilestoneStatus, ms: number[], reviews: boolean[], attacks: boolean[], tries: number[]): number {
+export function shownTries(index: number, status: MilestoneStatus, ms: number[], legal: boolean[], steps: string[], reviews: boolean[], attacks: boolean[], tries: number[]): number {
   return (index === 2 || index === 6) && status === "done"
-    && (lastTryFrom(index === 2 ? reviews : attacks, tries, loopStart(ms, index), (index === 2 ? reviews : attacks).length) > 1
-      || flagsBetween(index === 2 ? reviews : attacks, loopStart(ms, index), (index === 2 ? reviews : attacks).length) > 1)
-    ? lastTryFrom(index === 2 ? reviews : attacks, tries, loopStart(ms, index), (index === 2 ? reviews : attacks).length) : 0;
+    && (lastTryFrom(index === 2 ? reviews : attacks, tries, loopStart(ms, legal, steps, index), (index === 2 ? reviews : attacks).length) > 1
+      || flagsBetween(index === 2 ? reviews : attacks, loopStart(ms, legal, steps, index), (index === 2 ? reviews : attacks).length) > 1)
+    ? lastTryFrom(index === 2 ? reviews : attacks, tries, loopStart(ms, legal, steps, index), (index === 2 ? reviews : attacks).length) : 0;
 }
 
 /**
@@ -345,18 +348,18 @@ export function shownTries(index: number, status: MilestoneStatus, ms: number[],
  * shows none.
  */
 //@ pure
-export function triesWords(index: number, status: MilestoneStatus, step: string, reviewTries: number, attackTries: number, ms: number[], reviews: boolean[], attacks: boolean[], tries: number[]): string {
+export function triesWords(index: number, status: MilestoneStatus, step: string, reviewTries: number, attackTries: number, ms: number[], legal: boolean[], steps: string[], reviews: boolean[], attacks: boolean[], tries: number[]): string {
   return status === "now" && index === 2 && step === "plan.review" ? "try " + reviewTries + " of 5"
     : status === "now" && index === 6 && step === "prove.attack" ? "try " + attackTries + " of 10"
-    : shownTries(index, status, ms, reviews, attacks, tries) > 0
-      ? shownTries(index, status, ms, reviews, attacks, tries) + (shownTries(index, status, ms, reviews, attacks, tries) === 1 ? " try" : " tries") : "";
+    : shownTries(index, status, ms, legal, steps, reviews, attacks, tries) > 0
+      ? shownTries(index, status, ms, legal, steps, reviews, attacks, tries) + (shownTries(index, status, ms, legal, steps, reviews, attacks, tries) === 1 ? " try" : " tries") : "";
 }
 
 /** The fold key of milestone `m` of the plan `slug`, which opens and shuts its older moves back. */
 //@ pure
 export function foldKey(slug: string, m: number): string {
-  // Note: the call is the function itself, which the proofs of the functions that call it rely on.
-  //@ ensures \result === foldKey(slug, m)
+  // Note: the fold key names the plan and the milestone, so each milestone's fold opens alone.
+  //@ ensures \result === "fold:plan:" + slug + ":" + m
   return "fold:plan:" + slug + ":" + m;
 }
 
@@ -424,13 +427,13 @@ export function itemAt(items: GroupItem[], i: number): GroupItem {
  */
 //@ pure
 export function isMilestoneItem(item: GroupItem, slug: string, index: number, step: string, at: number, finished: boolean, reviewTries: number, attackTries: number,
-  ms: number[], legal: boolean[], reviews: boolean[], attacks: boolean[], repairs: boolean[], tries: number[]): boolean {
+  ms: number[], legal: boolean[], steps: string[], reviews: boolean[], attacks: boolean[], repairs: boolean[], tries: number[]): boolean {
   return item.kind === "milestone" && item.milestone === index
     && item.status === milestoneStatus(index, at, finished, step === "blocked" || step === "failed")
     && item.label === milestoneLabel(index)
-    && item.tries === triesWords(index, item.status, step, reviewTries, attackTries, ms, reviews, attacks, tries)
+    && item.tries === triesWords(index, item.status, step, reviewTries, attackTries, ms, legal, steps, reviews, attacks, tries)
     && item.redone === jumpsInto(ms, legal, index, ms.length)
-    && item.repairs === (index === 6 && item.status !== "to-do" ? repairsBetween(repairs, roundStart(ms, ms.length), ms.length) : 0)
+    && item.repairs === (index === 6 && item.status !== "to-do" ? repairsBetween(repairs, roundStart(ms, legal, ms.length), ms.length) : 0)
     && item.entries.length === atMilestone(ms, index, ms.length)
     && item.key === (item.entries.length > 0 ? "plan:" + slug + ":" + index : "")
     && item.stop === (item.status === "stopped" && (step === "blocked" || step === "failed") ? step : "")
@@ -466,6 +469,51 @@ export function isMoveItem(item: GroupItem, slug: string, m: number, k: number, 
     && item.tries === "" && item.milestone === -1 && item.redone === 0 && item.repairs === 0 && item.folded === 0 && item.stop === "";
 }
 
+/** A move back as the Mermaid chart draws it: the milestone it left, the one it went back to, and its entry's place in the history. */
+export interface MoveOut { from: number; to: number; entry: number }
+
+/** How many of the first `n` entries of a history are moves back. */
+//@ pure
+export function jumpsBefore(ms: number[], legal: boolean[], n: number): number {
+  //@ type n nat
+  //@ type \result nat
+  //@ decreases n
+  if (n <= 0 || n > ms.length) return 0;
+  return jumpsBefore(ms, legal, n - 1) + (isJump(ms, legal, n - 1) ? 1 : 0);
+}
+
+/** Move `i` of `moves`, or a placeholder past their end. */
+//@ pure
+export function moveAt(moves: MoveOut[], i: number): MoveOut {
+  // Note: the call is the function itself, which the proof tests that read a move rely on.
+  //@ ensures \result === moveAt(moves, i)
+  //@ type i nat
+  return i < moves.length ? moves[i]! : { from: -1, to: -1, entry: -1 };
+}
+
+/**
+ * Every move back the history recorded, oldest first, none folded: the Mermaid chart draws each of them, whatever
+ * folds the checklist shows. `origin` gives each entry's place in the whole history.
+ */
+export function allMoves(ms: number[], legal: boolean[], origin: number[]): MoveOut[] {
+  //@ requires legal.length === ms.length && origin.length === ms.length
+  //@ type k nat
+  // Note: every move back the history records, each once and in order, from the milestone it left to the one it went back to.
+  //@ ensures \result.length === jumpsBefore(ms, legal, ms.length)
+  //@ ensures forall(k: nat, (k >= 1 && k < ms.length && isJump(ms, legal, k)) ==> jumpsBefore(ms, legal, k) < \result.length && moveAt(\result, jumpsBefore(ms, legal, k)).from === ms[k - 1] && moveAt(\result, jumpsBefore(ms, legal, k)).to === ms[k] && moveAt(\result, jumpsBefore(ms, legal, k)).entry === origin[k])
+  const out: MoveOut[] = [];
+  let k = 0;
+  while (k < ms.length) {
+    //@ invariant k <= ms.length
+    //@ invariant out.length === jumpsBefore(ms, legal, k)
+    //@ invariant forall(j: nat, (j < k && j >= 1 && j < ms.length && isJump(ms, legal, j)) ==> jumpsBefore(ms, legal, j) < out.length && moveAt(out, jumpsBefore(ms, legal, j)).from === ms[j - 1] && moveAt(out, jumpsBefore(ms, legal, j)).to === ms[j] && moveAt(out, jumpsBefore(ms, legal, j)).entry === origin[j])
+    //@ decreases ms.length - k
+    if (k >= 1 && legal[k]! && ms[k]! < ms[k - 1]!) out.push({ from: ms[k - 1]!, to: ms[k]!, entry: origin[k]! });
+    k = k + 1;
+  }
+  return out;
+}
+
 /** Where milestone `index`'s recorded steps are in the history: each entry at that milestone, in order. */
 export function milestoneEntries(ms: number[], origin: number[], index: number): number[] {
   //@ requires origin.length === ms.length
@@ -487,38 +535,40 @@ export function milestoneEntries(ms: number[], origin: number[], index: number):
 }
 
 /** Where the current round of proving starts: right after the plan's last entry in planning, or 0. */
-export function planningRoundStart(ms: number[]): number {
+export function planningRoundStart(ms: number[], legal: boolean[]): number {
   //@ type i nat
   //@ type \result nat
   //@ type start nat
   // Note: the round roundStart says.
-  //@ ensures \result === roundStart(ms, ms.length)
+  //@ ensures \result === roundStart(ms, legal, ms.length)
   let start = 0;
   let i = 0;
   while (i < ms.length) {
     //@ invariant i <= ms.length
-    //@ invariant start === roundStart(ms, i)
+    //@ invariant start === roundStart(ms, legal, i)
     //@ decreases ms.length - i
-    if (ms[i]! < 5) start = i + 1;
+    if (i >= legal.length) start = 0;
+    else if (ms[i]! < 5 && legal[i]!) start = i + 1;
     i = i + 1;
   }
   return start;
 }
 
 /** Where the reviewers' current round starts: the entry where the plan last went back from proving into planning, or 0. */
-export function reentry(ms: number[]): number {
+export function reentry(ms: number[], legal: boolean[], steps: string[]): number {
   //@ type i nat
   //@ type \result nat
   //@ type start nat
   // Note: the round reentryStart says.
-  //@ ensures \result === reentryStart(ms, ms.length)
+  //@ ensures \result === reentryStart(ms, legal, steps, ms.length)
   let start = 0;
   let i = 0;
   while (i < ms.length) {
     //@ invariant i <= ms.length
-    //@ invariant start === reentryStart(ms, i)
+    //@ invariant start === reentryStart(ms, legal, steps, i)
     //@ decreases ms.length - i
-    if (i >= 1 && ms[i]! < 5 && ms[i - 1]! >= 5) start = i;
+    if (i >= legal.length || i >= steps.length) start = 0;
+    else if (i >= 1 && legal[i]! && ms[i]! < 5 && (ms[i - 1]! >= 5 || steps[i - 1]! === "approved")) start = i;
     i = i + 1;
   }
   return start;
@@ -566,22 +616,22 @@ export function flagsAfter(flags: boolean[], from: number): number {
  * finishes it): what the checklist and the graph both draw for it.
  */
 export function milestoneItem(slug: string, index: number, step: string, at: number, finished: boolean, reviewTries: number, attackTries: number,
-  ms: number[], legal: boolean[], reviews: boolean[], attacks: boolean[], repairs: boolean[], tries: number[], origin: number[]): GroupItem {
-  //@ requires legal.length === ms.length && reviews.length === ms.length && attacks.length === ms.length && repairs.length === ms.length && tries.length === ms.length && origin.length === ms.length
+  ms: number[], legal: boolean[], steps: string[], reviews: boolean[], attacks: boolean[], repairs: boolean[], tries: number[], origin: number[]): GroupItem {
+  //@ requires legal.length === ms.length && reviews.length === ms.length && attacks.length === ms.length && repairs.length === ms.length && tries.length === ms.length && origin.length === ms.length && steps.length === ms.length
   // Every milestone before the plan's is done, every one after it is to do, and the plan's own is done, stopped or now
-  //@ ensures isMilestoneItem(\result, slug, index, step, at, finished, reviewTries, attackTries, ms, legal, reviews, attacks, repairs, tries)
+  //@ ensures isMilestoneItem(\result, slug, index, step, at, finished, reviewTries, attackTries, ms, legal, steps, reviews, attacks, repairs, tries)
   // Note: the milestone's recorded steps, each entry at it in order.
   //@ ensures forall(k: nat, k < ms.length && ms[k] === index ==> holdsEntry(\result, atMilestone(ms, index, k), origin, k))
   //@ type from nat
   const status = milestoneStatus(index, at, finished, step === "blocked" || step === "failed");
-  const from = index === 6 ? planningRoundStart(ms) : reentry(ms);
+  const from = index === 6 ? planningRoundStart(ms, legal) : reentry(ms, legal, steps);
   const last = lastTryAfter(index === 2 ? reviews : attacks, tries, from);
   const runs = flagsAfter(index === 2 ? reviews : attacks, from);
   const taken = (index === 2 || index === 6) && status === "done" && (last > 1 || runs > 1) ? last : 0;
   const words = status === "now" && index === 2 && step === "plan.review" ? "try " + reviewTries + " of 5"
     : status === "now" && index === 6 && step === "prove.attack" ? "try " + attackTries + " of 10"
     : taken > 0 ? taken + (taken === 1 ? " try" : " tries") : "";
-  const round = repairCount(ms, repairs);
+  const round = repairCount(ms, legal, repairs);
   const entries = milestoneEntries(ms, origin, index);
   return {
     kind: "milestone", status, label: milestoneLabel(index), tries: words, key: entries.length > 0 ? "plan:" + slug + ":" + index : "", entries,
@@ -707,8 +757,8 @@ export function isQuickItem(item: GroupItem, label: string): boolean {
 /** Whether `item` is a move back or a fold, which a group doesn't count among its steps. */
 //@ pure
 export function isMoveKind(item: GroupItem): boolean {
-  // Note: the call is the function itself, which the proofs of the functions that call it rely on.
-  //@ ensures \result === isMoveKind(item)
+  // Note: a move back or a fold, and nothing else, is left out of a group's steps.
+  //@ ensures \result <==> (item.kind === "move" || item.kind === "fold")
   return item.kind === "move" || item.kind === "fold";
 }
 
@@ -857,7 +907,7 @@ export function planItems(slug: string, from: number, to: number, step: string, 
   // Note: each milestone adds its own item, its fold and the moves back it shows, in milestone order.
   //@ ensures \result.length === itemsBetween(ms, legal, slug, expanded, from, to)
   // Every milestone before the plan's is done, every one after it is to do, and the plan's own is done, stopped or now
-  //@ ensures forall(i: nat, from <= i && i < to ==> isMilestoneItem(itemAt(\result, itemsBetween(ms, legal, slug, expanded, from, i)), slug, i, step, at, finished, reviewTries, attackTries, ms, legal, reviews, attacks, repairs, tries))
+  //@ ensures forall(i: nat, from <= i && i < to ==> isMilestoneItem(itemAt(\result, itemsBetween(ms, legal, slug, expanded, from, i)), slug, i, step, at, finished, reviewTries, attackTries, ms, legal, steps, reviews, attacks, repairs, tries))
   // Note: each milestone's recorded steps, each entry at it in order.
   //@ ensures forall(i: nat, forall(k: nat, (from <= i && i < to && k < ms.length && ms[k] === i) ==> holdsEntry(itemAt(\result, itemsBetween(ms, legal, slug, expanded, from, i)), atMilestone(ms, i, k), origin, k)))
   // A milestone shows its three most recent moves back and folds every older one
@@ -869,13 +919,13 @@ export function planItems(slug: string, from: number, to: number, step: string, 
   while (i < to) {
     //@ invariant from <= i && i <= to
     //@ invariant out.length === itemsBetween(ms, legal, slug, expanded, from, i)
-    //@ invariant forall(p: nat, from <= p && p < i ==> isMilestoneItem(itemAt(out, itemsBetween(ms, legal, slug, expanded, from, p)), slug, p, step, at, finished, reviewTries, attackTries, ms, legal, reviews, attacks, repairs, tries))
+    //@ invariant forall(p: nat, from <= p && p < i ==> isMilestoneItem(itemAt(out, itemsBetween(ms, legal, slug, expanded, from, p)), slug, p, step, at, finished, reviewTries, attackTries, ms, legal, steps, reviews, attacks, repairs, tries))
     //@ invariant forall(p: nat, forall(k: nat, (from <= p && p < i && k < ms.length && ms[k] === p) ==> holdsEntry(itemAt(out, itemsBetween(ms, legal, slug, expanded, from, p)), atMilestone(ms, p, k), origin, k)))
     //@ invariant forall(p: nat, (from <= p && p < i && foldedMoves(ms, legal, p) > 0) ==> isFoldItem(itemAt(out, itemsBetween(ms, legal, slug, expanded, from, p) + 1), slug, p, expanded.includes(foldKey(slug, p)), foldedMoves(ms, legal, p)))
     //@ invariant forall(p: nat, forall(k: nat, (from <= p && p < i && k >= 1 && k < ms.length && isJump(ms, legal, k) && ms[k - 1] === p && jumpsOutOf(ms, legal, p, k) < foldedMoves(ms, legal, p)) ==> holdsEntry(itemAt(out, itemsBetween(ms, legal, slug, expanded, from, p) + 1), jumpsOutOf(ms, legal, p, k), origin, k)))
     //@ invariant forall(p: nat, forall(k: nat, (from <= p && p < i && k >= 1 && k < ms.length && isJump(ms, legal, k) && ms[k - 1] === p && (expanded.includes(foldKey(slug, p)) || jumpsOutOf(ms, legal, p, k) >= foldedMoves(ms, legal, p))) ==> isMoveItem(itemAt(out, itemsBetween(ms, legal, slug, expanded, from, p) + 1 + (foldedMoves(ms, legal, p) > 0 ? 1 : 0) + jumpsOutOf(ms, legal, p, k) - (expanded.includes(foldKey(slug, p)) ? 0 : foldedMoves(ms, legal, p))), slug, p, k, ms, legal, steps, ats, origin)))
     //@ decreases to - i
-    const own = milestoneItem(slug, i, step, at, finished, reviewTries, attackTries, ms, legal, reviews, attacks, repairs, tries, origin);
+    const own = milestoneItem(slug, i, step, at, finished, reviewTries, attackTries, ms, legal, steps, reviews, attacks, repairs, tries, origin);
     const moves = moveItems(slug, i, expanded.includes(foldKey(slug, i)), ms, legal, steps, ats, origin);
     out = [...out, own, ...moves];
     i = i + 1;
@@ -910,7 +960,7 @@ export function progressGroupsOf(titles: string[], setupSteps: string[], backend
   //@ ensures forall(s: nat, s < titles.length ==> isSetupItem(itemAt(\result.items, s), titles[s], setupSteps[s], backends[s], s))
   //@ ensures quickShown ==> isQuickItem(itemAt(\result.items, titles.length), quickLabel)
   // Every milestone before the plan's is done, every one after it is to do, and the plan's own is done, stopped or now
-  //@ ensures forall(i: nat, (!quickShown && focus >= 0 && i < 8) ==> isMilestoneItem(itemAt(\result.items, titles.length + itemsBetween(ms, legal, slug, expanded, 0, i)), slug, i, step, at, finished, reviewTries, attackTries, ms, legal, reviews, attacks, repairs, tries))
+  //@ ensures forall(i: nat, (!quickShown && focus >= 0 && i < 8) ==> isMilestoneItem(itemAt(\result.items, titles.length + itemsBetween(ms, legal, slug, expanded, 0, i)), slug, i, step, at, finished, reviewTries, attackTries, ms, legal, steps, reviews, attacks, repairs, tries))
   // Note: each milestone's recorded steps, each entry at it in order.
   //@ ensures forall(i: nat, forall(k: nat, (!quickShown && focus >= 0 && i < 8 && k < ms.length && ms[k] === i) ==> holdsEntry(itemAt(\result.items, titles.length + itemsBetween(ms, legal, slug, expanded, 0, i)), atMilestone(ms, i, k), origin, k)))
   // A milestone shows its three most recent moves back and folds every older one
@@ -1025,7 +1075,8 @@ export function spotFourJumpsFoldToThirdMostRecent(): number {
 export function spotRepairsAfterLastPlanningEntry(): number {
   const ms = [5, 6, 6, 1, 5, 6, 6, 4, 5, 6, 6];
   const repairs = [false, false, true, false, false, false, true, false, false, false, true];
-  return repairCount(ms, repairs);
+  const legal = [true, true, true, true, true, true, true, true, true, true, true];
+  return repairCount(ms, legal, repairs);
 }
 
 // pdd_spot: Without a planning entry, all repairs count, including one at the first entry.
@@ -1033,7 +1084,8 @@ export function spotRepairsAfterLastPlanningEntry(): number {
 export function spotRepairsWithoutPlanning(): number {
   const ms = [6, 6, 6, 7];
   const repairs = [true, false, true, false];
-  return repairCount(ms, repairs);
+  const legal = [true, true, true, true];
+  return repairCount(ms, legal, repairs);
 }
 
 // pdd_spot: Writing the code and its proof is not planning, so a repair before it still counts in the round.
@@ -1041,7 +1093,8 @@ export function spotRepairsWithoutPlanning(): number {
 export function spotCodeEntryIsNotPlanning(): number {
   const ms = [6, 5, 6];
   const repairs = [true, false, true];
-  return repairCount(ms, repairs);
+  const legal = [true, true, true];
+  return repairCount(ms, legal, repairs);
 }
 
 // pdd_spot: A move back that the record's rules refuse, such as from a passing proof back to writing the code, is no move back.
@@ -1079,7 +1132,7 @@ export function spotNoTries(): number {
 // pdd_spot: While the reviewers are on their second try, their milestone says which try of five it is.
 //@ ensures \result === "try 2 of 5"
 export function spotReviewersOnTheirTry(): string {
-  const made = milestoneItem("refunds", 2, "plan.review", 2, false, 2, 0, [0, 1, 2], [true, true, true], [false, false, true], [false, false, false],
+  const made = milestoneItem("refunds", 2, "plan.review", 2, false, 2, 0, [0, 1, 2], [true, true, true], ["plan.intent", "plan.spec", "plan.review"], [false, false, true], [false, false, false],
     [false, false, false], [1, 1, 2], [0, 1, 2]);
   return made.tries;
 }
@@ -1087,7 +1140,7 @@ export function spotReviewersOnTheirTry(): string {
 // pdd_spot: Once the plan is written, the reviewers' loop shows the tries it took.
 //@ ensures \result === "2 tries"
 export function spotFinishedLoopTries(): string {
-  const made = milestoneItem("refunds", 2, "plan.write", 3, false, 2, 0, [1, 2, 2, 3], [true, true, true, true], [false, true, true, false],
+  const made = milestoneItem("refunds", 2, "plan.write", 3, false, 2, 0, [1, 2, 2, 3], [true, true, true, true], ["plan.spec", "plan.review", "plan.review", "plan.write"], [false, true, true, false],
     [false, false, false, false], [false, false, false, false], [1, 1, 2, 1], [0, 1, 2, 3]);
   return made.tries;
 }
@@ -1127,7 +1180,8 @@ export function spotQuickCheckShown(): number {
 //@ ensures \result === ""
 export function spotNoStaleAttacks(): string {
   const made = milestoneItem("refunds", 6, "proved", 6, true, 0, 0, [5, 6, 6, 1, 1, 2, 3, 4, 4, 5, 6],
-    [true, true, true, true, true, true, true, true, true, true, true], [false, false, false, false, false, true, false, false, false, false, false],
+    [true, true, true, true, true, true, true, true, true, true, true],
+    ["prove.implement", "prove.attack", "prove.attack", "plan.spec", "plan.check", "plan.review", "plan.write", "plan.ready", "approved", "prove.implement", "proved"], [false, false, false, false, false, true, false, false, false, false, false],
     [false, true, true, false, false, false, false, false, false, false, false], [false, false, false, false, false, false, false, false, false, false, false],
     [1, 1, 2, 1, 1, 1, 1, 1, 1, 1, 1], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
   return made.tries;
@@ -1138,6 +1192,7 @@ export function spotNoStaleAttacks(): string {
 export function spotReviewersNewRound(): string {
   const made = milestoneItem("refunds", 2, "prove.attack", 6, false, 0, 1, [2, 1, 2, 3, 4, 5, 6, 1, 2, 3, 4, 5, 6],
     [true, true, true, true, true, true, true, true, true, true, true, true, true],
+    ["plan.review", "plan.spec", "plan.review", "plan.write", "approved", "prove.implement", "prove.attack", "plan.spec", "plan.review", "plan.write", "approved", "prove.implement", "prove.attack"],
     [true, false, true, false, false, false, false, false, true, false, false, false, false],
     [false, false, false, false, false, false, true, false, false, false, false, false, true],
     [false, false, false, false, false, false, false, false, false, false, false, false, false],
@@ -1148,14 +1203,14 @@ export function spotReviewersNewRound(): string {
 // pdd_spot: Only the reviewers' milestone says which review try the plan is on, whatever step it is given.
 //@ ensures \result === ""
 export function spotReviewTryOnItsMilestone(): string {
-  const made = milestoneItem("refunds", 0, "plan.review", 0, false, 3, 0, [0], [true], [false], [false], [false], [1], [0]);
+  const made = milestoneItem("refunds", 0, "plan.review", 0, false, 3, 0, [0], [true], ["plan.intent"], [false], [false], [false], [1], [0]);
   return made.tries;
 }
 
 // pdd_spot: Security testing under way shows the repairs of its current round.
 //@ ensures \result === 1
 export function spotRoundRepairs(): number {
-  const made = milestoneItem("refunds", 6, "prove.attack", 6, false, 0, 2, [4, 5, 6, 6, 6], [true, true, true, true, true],
+  const made = milestoneItem("refunds", 6, "prove.attack", 6, false, 0, 2, [4, 5, 6, 6, 6], [true, true, true, true, true], ["approved", "prove.implement", "prove.attack", "prove.repair", "prove.attack"],
     [false, false, false, false, false], [false, false, true, false, true], [false, false, false, true, false], [1, 1, 1, 1, 2], [0, 1, 2, 3, 4]);
   return made.repairs;
 }
@@ -1163,7 +1218,7 @@ export function spotRoundRepairs(): number {
 // pdd_spot: Blocked security testing is stopped on the blocked step.
 //@ ensures \result === "blocked"
 export function spotStoppedOnBlocked(): string {
-  const made = milestoneItem("refunds", 6, "blocked", 6, false, 0, 0, [5, 6], [true, true], [false, false], [false, true], [false, false], [1, 1], [0, 1]);
+  const made = milestoneItem("refunds", 6, "blocked", 6, false, 0, 0, [5, 6], [true, true], ["prove.implement", "blocked"], [false, false], [false, true], [false, false], [1, 1], [0, 1]);
   return made.stop;
 }
 
@@ -1252,4 +1307,127 @@ export function spotGroupCountsSteps(): number {
     { kind: "milestone", status: "stopped", label: "", tries: "", key: "", entries: [], milestone: 6, redone: 0, repairs: 0, from: -1, to: -1, at: "", folded: 0, stop: "blocked", entry: -1 },
   ], 5, true);
   return made.total;
+}
+
+// pdd_spot: Back into planning right after approval, the reviewers start a new round: one clean review shows no tries.
+//@ ensures \result === ""
+export function spotApprovedBackToContracts(): string {
+  const made = milestoneItem("refunds", 2, "plan.write", 3, false, 0, 0, [0, 0, 1, 1, 2, 1, 2, 3, 4, 4, 1, 2, 3],
+    [true, true, true, true, true, true, true, true, true, true, true, true, true],
+    ["plan.intent", "plan.backend", "plan.spec", "plan.check", "plan.review", "plan.spec", "plan.review", "plan.write", "plan.ready", "approved", "plan.spec", "plan.review", "plan.write"],
+    [false, false, false, false, true, false, true, false, false, false, false, true, false],
+    [false, false, false, false, false, false, false, false, false, false, false, false, false],
+    [false, false, false, false, false, false, false, false, false, false, false, false, false],
+    [1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 1], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  return made.tries;
+}
+
+// pdd_spot: Back into planning after approval with no review yet, the reviewers' old round shows nothing.
+//@ ensures \result === ""
+export function spotApprovedBackNoReview(): string {
+  const made = milestoneItem("refunds", 2, "plan.write", 3, false, 0, 0, [0, 0, 1, 1, 2, 1, 2, 3, 4, 4, 1, 3],
+    [true, true, true, true, true, true, true, true, true, true, true, true],
+    ["plan.intent", "plan.backend", "plan.spec", "plan.check", "plan.review", "plan.spec", "plan.review", "plan.write", "plan.ready", "approved", "plan.spec", "plan.write"],
+    [false, false, false, false, true, false, true, false, false, false, false, false],
+    [false, false, false, false, false, false, false, false, false, false, false, false],
+    [false, false, false, false, false, false, false, false, false, false, false, false],
+    [1, 1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  return made.tries;
+}
+
+// pdd_spot: From approval on into proving, the reviewers' round goes on: their two tries still show.
+//@ ensures \result === "2 tries"
+export function spotApprovedOnIntoProving(): string {
+  const made = milestoneItem("refunds", 2, "prove.attack", 6, false, 0, 1, [1, 2, 1, 2, 3, 4, 4, 5, 6],
+    [true, true, true, true, true, true, true, true, true],
+    ["plan.spec", "plan.review", "plan.spec", "plan.review", "plan.write", "plan.ready", "approved", "prove.implement", "prove.attack"],
+    [false, true, false, true, false, false, false, false, false], [false, false, false, false, false, false, false, false, true],
+    [false, false, false, false, false, false, false, false, false], [1, 1, 1, 2, 1, 1, 1, 1, 1], [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  return made.tries;
+}
+
+// pdd_spot: A refused move from security testing back to approval starts no round: the reviewers keep their two tries.
+//@ ensures \result === "2 tries"
+export function spotRefusedReentryKeepsReviews(): string {
+  const made = milestoneItem("refunds", 2, "proved", 6, true, 0, 0, [1, 2, 2, 3, 4, 4, 5, 6, 6, 6, 4, 5, 6],
+    [true, true, true, true, true, true, true, true, true, true, false, true, true],
+    ["plan.spec", "plan.review", "plan.review", "plan.write", "plan.ready", "approved", "prove.implement", "prove.attack", "prove.repair", "prove.attack", "approved", "prove.implement", "proved"],
+    [false, true, true, false, false, false, false, false, false, false, false, false, false],
+    [false, false, false, false, false, false, false, true, false, true, false, false, false],
+    [false, false, false, false, false, false, false, false, true, false, false, false, false],
+    [1, 1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  return made.tries;
+}
+
+// pdd_spot: The same refused move leaves security testing its two tries.
+//@ ensures \result === "2 tries"
+export function spotRefusedReentryKeepsAttacks(): string {
+  const made = milestoneItem("refunds", 6, "proved", 6, true, 0, 0, [1, 2, 2, 3, 4, 4, 5, 6, 6, 6, 4, 5, 6],
+    [true, true, true, true, true, true, true, true, true, true, false, true, true],
+    ["plan.spec", "plan.review", "plan.review", "plan.write", "plan.ready", "approved", "prove.implement", "prove.attack", "prove.repair", "prove.attack", "approved", "prove.implement", "proved"],
+    [false, true, true, false, false, false, false, false, false, false, false, false, false],
+    [false, false, false, false, false, false, false, true, false, true, false, false, false],
+    [false, false, false, false, false, false, false, false, true, false, false, false, false],
+    [1, 1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  return made.tries;
+}
+
+// pdd_spot: The same refused move leaves security testing its repair.
+//@ ensures \result === 1
+export function spotRefusedReentryKeepsRepairs(): number {
+  const made = milestoneItem("refunds", 6, "proved", 6, true, 0, 0, [1, 2, 2, 3, 4, 4, 5, 6, 6, 6, 4, 5, 6],
+    [true, true, true, true, true, true, true, true, true, true, false, true, true],
+    ["plan.spec", "plan.review", "plan.review", "plan.write", "plan.ready", "approved", "prove.implement", "prove.attack", "prove.repair", "prove.attack", "approved", "prove.implement", "proved"],
+    [false, true, true, false, false, false, false, false, false, false, false, false, false],
+    [false, false, false, false, false, false, false, true, false, true, false, false, false],
+    [false, false, false, false, false, false, false, false, true, false, false, false, false],
+    [1, 1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  return made.repairs;
+}
+
+// pdd_spot: Five moves back from the reviewers are five moves for the chart: none is folded.
+//@ ensures \result === 5
+export function spotAllFiveMoves(): number {
+  const made = allMoves([1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1], [true, true, true, true, true, true, true, true, true, true, true], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  return made.length;
+}
+
+// pdd_spot: The oldest of them, the one the checklist folds first, is the chart's first move, at its place in the history.
+//@ ensures \result === 2
+export function spotOldestMoveFirst(): number {
+  const made = allMoves([1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1], [true, true, true, true, true, true, true, true, true, true, true], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  const first = moveAt(made, 0);
+  return first.entry;
+}
+
+// pdd_spot: A move back from security testing to the contracts leaves 6 for 1, and a refused one is no move.
+//@ ensures \result === 6
+export function spotMoveFromSecurity(): number {
+  const made = allMoves([5, 6, 1, 4, 5, 6, 1], [true, true, true, true, true, true, false], [0, 2, 3, 4, 5, 6, 8]);
+  const first = moveAt(made, 0);
+  return made.length === 1 ? first.from : -1;
+}
+
+// pdd_spot: A stage holding a fold counts its steps alone: a step, a fold, a move back and a step make two steps.
+//@ ensures \result === 2
+export function spotFoldNotCounted(): number {
+  const made = groupOf("Prove", [
+    { kind: "milestone", status: "to-do", label: "", tries: "", key: "", entries: [], milestone: 5, redone: 0, repairs: 0, from: -1, to: -1, at: "", folded: 0, stop: "", entry: -1 },
+    { kind: "fold", status: "done", label: "", tries: "", key: "", entries: [], milestone: -1, redone: 0, repairs: 0, from: -1, to: -1, at: "", folded: 1, stop: "", entry: -1 },
+    { kind: "move", status: "done", label: "", tries: "", key: "", entries: [], milestone: -1, redone: 0, repairs: 0, from: 6, to: 1, at: "", folded: 0, stop: "", entry: 3 },
+    { kind: "milestone", status: "to-do", label: "", tries: "", key: "", entries: [], milestone: 6, redone: 0, repairs: 0, from: -1, to: -1, at: "", folded: 0, stop: "", entry: -1 },
+  ], 5, true);
+  return made.total;
+}
+
+// pdd_spot: Security testing's fold has a key of its own, apart from the reviewers'.
+//@ ensures \result === "fold:plan:refunds:6"
+export function spotSecurityFoldKey(): string {
+  const made = moveItems("refunds", 6, false, [5, 6, 1, 4, 5, 6, 1, 4, 5, 6, 1, 4, 5, 6, 1, 4, 5, 6, 1],
+    [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true],
+    ["prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec"],
+    ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s"],
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+  const item = itemAt(made, 0);
+  return item.key;
 }

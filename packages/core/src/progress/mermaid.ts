@@ -189,31 +189,89 @@ export function lineAt(lines: string[], i: number): string {
   return i < lines.length ? lines[i]! : "";
 }
 
+/** Whether one of the first `n` stations is milestone `m`. */
+//@ pure
+export function hasMilestone(stations: Station[], m: number, n: number): boolean {
+  //@ type n nat
+  //@ decreases n
+  if (n <= 0 || n > stations.length) return false;
+  return stations[n - 1]!.milestone === m || hasMilestone(stations, m, n - 1);
+}
+
+/** How many lines the way out of security testing takes: one when security testing is among the stations, else none. */
+//@ pure
+export function wayOut(stations: Station[]): number {
+  //@ type \result nat
+  return hasMilestone(stations, 6, stations.length) ? 1 : 0;
+}
+
+/** Whether the first `n` stations come in milestone order, each milestone at most once. */
+//@ pure
+export function ascending(stations: Station[], n: number): boolean {
+  //@ type n nat
+  //@ decreases n
+  if (n <= 1 || n > stations.length) return true;
+  return ascending(stations, n - 1) && stations[n - 2]!.milestone < stations[n - 1]!.milestone;
+}
+
+/** Whether milestone `m` is one of the stations. */
+export function drawsMilestone(stations: Station[], m: number): boolean {
+  //@ type i nat
+  // Note: milestone m is one of the stations.
+  //@ ensures \result === hasMilestone(stations, m, stations.length)
+  let found = false;
+  let i = 0;
+  while (i < stations.length) {
+    //@ invariant i <= stations.length
+    //@ invariant found === hasMilestone(stations, m, i)
+    //@ decreases stations.length - i
+    if (stations[i]!.milestone === m) found = true;
+    i = i + 1;
+  }
+  return found;
+}
+
+/** How many of the first `n` moves back join two of the stations: the ones the chart draws. */
+//@ pure
+export function keptBefore(stations: Station[], moves: MoveBack[], n: number): number {
+  //@ type n nat
+  //@ type \result nat
+  //@ decreases n
+  if (n <= 0 || n > moves.length) return 0;
+  return keptBefore(stations, moves, n - 1)
+    + (hasMilestone(stations, moves[n - 1]!.from, stations.length) && hasMilestone(stations, moves[n - 1]!.to, stations.length) ? 1 : 0);
+}
+
 /**
  * The plan as the lines of a Mermaid flow chart, read left to right: its heading, each station's arrow to the next, the
- * way out of security testing when it stops, each move back in order, and the four classes the nodes use. No stations
- * draw no chart.
+ * way out of security testing when it stops and it is among the stations, each move back between two of the stations
+ * in order, and the four classes the nodes use. No stations draw no chart, and a move back to or from a milestone
+ * that isn't a station draws no arrow, so every node the chart names is a station's. The stations come in milestone
+ * order, each milestone at most once, so no node is drawn two ways; any of them may be missing.
  */
 export function mermaidChart(stations: Station[], moves: MoveBack[]): string[] {
+  //@ requires ascending(stations, stations.length)
   //@ type at nat
   //@ type j nat
   // Note: no stations draw no chart.
   //@ ensures stations.length === 0 ==> \result.length === 0
   // Note: a chart is a left-to-right flow chart.
-  //@ ensures stations.length > 0 ==> \result.length === 6 + stepCount(stations.length) + moves.length
+  //@ ensures stations.length > 0 ==> \result.length === 5 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, moves.length)
   //@ ensures stations.length > 0 ==> \result[0] === "flowchart LR"
   // Each milestone is one node, drawn the same wherever the chart names it, and each step leads to the next
   //@ ensures forall(k: nat, k + 1 < stations.length ==> 1 + k < \result.length && \result[1 + k] === "  " + stationNode(stations[k], stationLabel(stations[k])) + " " + (stations[k + 1].status === "to-do" ? "-.->" : "-->") + (stations[k].milestone === 6 ? "|proven|" : stations[k].milestone === 2 || stations[k].milestone === 4 ? "|yes|" : "") + " " + stationNode(stations[k + 1], stationLabel(stations[k + 1])))
   //@ ensures stations.length === 1 ==> 1 < \result.length && \result[1] === "  " + stationNode(stations[0], stationLabel(stations[0]))
-  // Security testing can stop the plan when it is blocked or fails
-  //@ ensures stations.length > 0 ==> \result[1 + stepCount(stations.length)] === "  m6 -.->|blocked or failed| x([\"stops\"]):::todo"
-  // Each move back is an arrow from the milestone it left to the one it went back to, labelled no or edit and its time
-  //@ ensures stations.length > 0 ==> forall(k: nat, k < moves.length ==> lineAt(\result, 2 + stepCount(stations.length) + k) === "  m" + moves[k].from + " ==>|\"" + labelFrom((moves[k].from === 2 || moves[k].from === 4 ? "no" : "edit") + " · ↩ " + moves[k].clock, 0, false, false) + "\"| m" + moves[k].to)
+  // Security testing can stop the plan when it is blocked or fails, and the chart draws that way out only when security testing is one of its stations
+  //@ ensures stations.length > 0 && wayOut(stations) === 1 ==> \result[1 + stepCount(stations.length)] === "  m6 -.->|blocked or failed| x([\"stops\"]):::todo"
+  // Each move back is an arrow from the milestone it left to the one it went back to, labelled no or edit and its time, and each move back between two stations is drawn, in order
+  //@ ensures stations.length > 0 ==> forall(k: nat, (k < moves.length && hasMilestone(stations, moves[k].from, stations.length) && hasMilestone(stations, moves[k].to, stations.length)) ==> lineAt(\result, 1 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, k)) === "  m" + moves[k].from + " ==>|\"" + labelFrom((moves[k].from === 2 || moves[k].from === 4 ? "no" : "edit") + " · ↩ " + moves[k].clock, 0, false, false) + "\"| m" + moves[k].to)
   // Note: the four classes the nodes use.
-  //@ ensures stations.length > 0 ==> \result[2 + stepCount(stations.length) + moves.length] === "  classDef done fill:#dafbe1,stroke:#1a7f37,color:#1a7f37"
-  //@ ensures stations.length > 0 ==> \result[3 + stepCount(stations.length) + moves.length] === "  classDef now fill:#fff1e5,stroke:#bc4c00,color:#bc4c00,stroke-width:3px"
-  //@ ensures stations.length > 0 ==> \result[4 + stepCount(stations.length) + moves.length] === "  classDef stopped fill:#ffebe9,stroke:#cf222e,color:#cf222e"
-  //@ ensures stations.length > 0 ==> \result[5 + stepCount(stations.length) + moves.length] === "  classDef todo fill:#ffffff,stroke:#8c959f,color:#57606a,stroke-dasharray:4 3"
+  //@ ensures stations.length > 0 ==> \result[1 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, moves.length)] === "  classDef done fill:#dafbe1,stroke:#1a7f37,color:#1a7f37"
+  //@ ensures stations.length > 0 ==> \result[2 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, moves.length)] === "  classDef now fill:#fff1e5,stroke:#bc4c00,color:#bc4c00,stroke-width:3px"
+  //@ ensures stations.length > 0 ==> \result[3 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, moves.length)] === "  classDef stopped fill:#ffebe9,stroke:#cf222e,color:#cf222e"
+  //@ ensures stations.length > 0 ==> \result[4 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, moves.length)] === "  classDef todo fill:#ffffff,stroke:#8c959f,color:#57606a,stroke-dasharray:4 3"
+  // Note: each milestone is one station at most, so the chart draws each node one way.
+  //@ ensures forall(i: nat, forall(k: nat, (i < k && k < stations.length) ==> stations[i].milestone < stations[k].milestone))
   const lines: string[] = [];
   if (stations.length === 0) return lines;
   lines.push("flowchart LR");
@@ -232,19 +290,24 @@ export function mermaidChart(stations: Station[], moves: MoveBack[]): string[] {
     const alone = nodeLine(stations[0]!);
     lines.push(alone);
   }
-  lines.push("  m6 -.->|blocked or failed| x([\"stops\"]):::todo");
+  const security = drawsMilestone(stations, 6);
+  if (security) lines.push("  m6 -.->|blocked or failed| x([\"stops\"]):::todo");
   let j = 0;
   while (j < moves.length) {
     //@ invariant j <= moves.length
-    //@ invariant lines.length === 2 + stepCount(stations.length) + j
+    //@ invariant lines.length === 1 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, j)
     //@ invariant lines[0] === "flowchart LR"
     //@ invariant forall(k: nat, k + 1 < stations.length ==> 1 + k < lines.length && lines[1 + k] === "  " + stationNode(stations[k], stationLabel(stations[k])) + " " + (stations[k + 1].status === "to-do" ? "-.->" : "-->") + (stations[k].milestone === 6 ? "|proven|" : stations[k].milestone === 2 || stations[k].milestone === 4 ? "|yes|" : "") + " " + stationNode(stations[k + 1], stationLabel(stations[k + 1])))
     //@ invariant stations.length === 1 ==> 1 < lines.length && lines[1] === "  " + stationNode(stations[0], stationLabel(stations[0]))
-    //@ invariant lines[1 + stepCount(stations.length)] === "  m6 -.->|blocked or failed| x([\"stops\"]):::todo"
-    //@ invariant forall(k: nat, k < j ==> k < moves.length && lineAt(lines, 2 + stepCount(stations.length) + k) === "  m" + moves[k].from + " ==>|\"" + labelFrom((moves[k].from === 2 || moves[k].from === 4 ? "no" : "edit") + " · ↩ " + moves[k].clock, 0, false, false) + "\"| m" + moves[k].to)
+    //@ invariant wayOut(stations) === 1 ==> lines[1 + stepCount(stations.length)] === "  m6 -.->|blocked or failed| x([\"stops\"]):::todo"
+    //@ invariant forall(k: nat, (k < j && k < moves.length && hasMilestone(stations, moves[k].from, stations.length) && hasMilestone(stations, moves[k].to, stations.length)) ==> lineAt(lines, 1 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, k)) === "  m" + moves[k].from + " ==>|\"" + labelFrom((moves[k].from === 2 || moves[k].from === 4 ? "no" : "edit") + " · ↩ " + moves[k].clock, 0, false, false) + "\"| m" + moves[k].to)
     //@ decreases moves.length - j
-    const back = moveLine(moves[j]!);
-    lines.push(back);
+    const fromShown = drawsMilestone(stations, moves[j]!.from);
+    const toShown = drawsMilestone(stations, moves[j]!.to);
+    if (fromShown && toShown) {
+      const back = moveLine(moves[j]!);
+      lines.push(back);
+    }
     j = j + 1;
   }
   lines.push("  classDef done fill:#dafbe1,stroke:#1a7f37,color:#1a7f37");
@@ -345,14 +408,14 @@ export function spotLabelKeeps(): string {
   return mermaidLabel("\t✓  é·x+y ");
 }
 
-// pdd_spot: Two stations and a move back make a chart of eight lines: the step, the way out, the move back, then the classes.
-//@ ensures \result.length === 8 && \result[0] === "flowchart LR" && \result[1] === "  m0([\"✓ intent\"]):::done --> m1([\"● contracts · redone ×1\"]):::now" && \result[2] === "  m6 -.->|blocked or failed| x([\"stops\"]):::todo" && \result[3] === "  m1 ==>|\"edit · ↩ 14:02\"| m0"
+// pdd_spot: Two stations before security testing and a move back make a chart of seven lines: the step, the move back, then the classes, and no way out of a security test that isn't drawn.
+//@ ensures \result.length === 7 && \result[0] === "flowchart LR" && \result[1] === "  m0([\"✓ intent\"]):::done --> m1([\"● contracts · redone ×1\"]):::now" && \result[2] === "  m1 ==>|\"edit · ↩ 14:02\"| m0"
 export function spotTwoStations(): string[] {
   return mermaidChart([{ milestone: 0, status: "done", tries: "", redone: 0 }, { milestone: 1, status: "now", tries: "", redone: 1 }], [{ from: 1, to: 0, clock: "14:02" }]);
 }
 
 // pdd_spot: A station alone is drawn as its node on a line of its own.
-//@ ensures \result.length === 7 && \result[1] === "  m0([\"● intent\"]):::now"
+//@ ensures \result.length === 6 && \result[1] === "  m0([\"● intent\"]):::now"
 export function spotOneStation(): string[] {
   return mermaidChart([{ milestone: 0, status: "now", tries: "", redone: 0 }], []);
 }
@@ -361,4 +424,41 @@ export function spotOneStation(): string[] {
 //@ ensures \result.length === 0
 export function spotNoStations(): string[] {
   return mermaidChart([], [{ from: 2, to: 1, clock: "14:02" }]);
+}
+
+// pdd_spot: With security testing among the stations, the way out of it follows the steps.
+//@ ensures \result.length === 7 && \result[1] === "  m5([\"✓ code+proof\"]):::done --> m6{\"● security?\"}:::now" && \result[2] === "  m6 -.->|blocked or failed| x([\"stops\"]):::todo"
+export function spotSecurityWayOut(): string[] {
+  return mermaidChart([{ milestone: 5, status: "done", tries: "", redone: 0 }, { milestone: 6, status: "now", tries: "", redone: 0 }], []);
+}
+
+// pdd_spot: A move back to or from a milestone that isn't a station draws no arrow, so the chart names no node it lacks.
+//@ ensures \result.length === 6 && \result[1] === "  m0([\"● intent\"]):::now"
+export function spotNoPhantomStation(): string[] {
+  return mermaidChart([{ milestone: 0, status: "now", tries: "", redone: 0 }], [{ from: 6, to: 0, clock: "14:02" }]);
+}
+
+// pdd_spot: Between moves that join no stations, a move back between two stations is still drawn.
+//@ ensures \result.length === 7 && \result[2] === "  m1 ==>|\"edit · ↩ 14:05\"| m0"
+export function spotKeptBetweenPhantoms(): string[] {
+  return mermaidChart([{ milestone: 0, status: "done", tries: "", redone: 0 }, { milestone: 1, status: "now", tries: "", redone: 1 }],
+    [{ from: 6, to: 0, clock: "14:02" }, { from: 1, to: 0, clock: "14:05" }, { from: 2, to: 1, clock: "14:07" }]);
+}
+
+// pdd_spot: A move back from a station to a milestone that isn't one draws no arrow either.
+//@ ensures \result.length === 6
+export function spotNoPhantomTarget(): string[] {
+  return mermaidChart([{ milestone: 2, status: "now", tries: "", redone: 0 }], [{ from: 2, to: 1, clock: "14:02" }]);
+}
+
+// pdd_spot: Two stations of one milestone aren't in milestone order, so the chart never takes them.
+//@ ensures \result === false
+export function spotDuplicateMilestone(): boolean {
+  return ascending([{ milestone: 6, status: "done", tries: "", redone: 0 }, { milestone: 6, status: "now", tries: "", redone: 0 }], 2);
+}
+
+// pdd_spot: Sparse stations in milestone order are, so the chart takes any of them missing.
+//@ ensures \result === true
+export function spotSparseInOrder(): boolean {
+  return ascending([{ milestone: 0, status: "done", tries: "", redone: 0 }, { milestone: 2, status: "now", tries: "", redone: 0 }, { milestone: 6, status: "to-do", tries: "", redone: 0 }], 3);
 }

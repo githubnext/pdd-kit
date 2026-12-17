@@ -35,37 +35,49 @@ theorem jumpsOutOf_pred (ms : Array Int) (legal : Array Bool) (m : Int) (k : Nat
   rw [show k - 1 + 1 = k by omega] at h
   exact h
 
-theorem roundStart_zero (ms : Array Int) : Pure.roundStart ms 0 = 0 := by
+theorem roundStart_zero (ms : Array Int) (legal : Array Bool) : Pure.roundStart ms legal 0 = 0 := by
   rw [Pure.roundStart]; simp
 
-theorem roundStart_succ (ms : Array Int) (k : Nat) (hk : k < ms.size) :
-    Pure.roundStart ms (k + 1) = if ms[k]! < 5 then k + 1 else Pure.roundStart ms k := by
-  rw [Pure.roundStart]; simp [show ¬ (k + 1 > ms.size) by omega]
+theorem roundStart_succ (ms : Array Int) (legal : Array Bool) (k : Nat) (hk : k < ms.size) (hl : k < legal.size) :
+    Pure.roundStart ms legal (k + 1) = if ms[k]! < 5 ∧ legal[k]! = true then k + 1 else Pure.roundStart ms legal k := by
+  rw [Pure.roundStart]; simp [show ¬ (k + 1 > ms.size) by omega, show ¬ (k + 1 > legal.size) by omega]
 
-theorem roundStart_le (ms : Array Int) (n : Nat) : Pure.roundStart ms n ≤ n := by
+theorem roundStart_succ_short (ms : Array Int) (legal : Array Bool) (k : Nat) (hl : legal.size ≤ k) :
+    Pure.roundStart ms legal (k + 1) = 0 := by
+  rw [Pure.roundStart, if_pos (by omega)]
+
+theorem roundStart_le (ms : Array Int) (legal : Array Bool) (n : Nat) : Pure.roundStart ms legal n ≤ n := by
   induction n with
   | zero => rw [roundStart_zero]
   | succ k ih =>
     rw [Pure.roundStart]
     split_ifs <;> simp_all <;> omega
 
-theorem roundStart_le_size (ms : Array Int) (n : Nat) : Pure.roundStart ms n ≤ ms.size := by
+theorem roundStart_le_size (ms : Array Int) (legal : Array Bool) (n : Nat) : Pure.roundStart ms legal n ≤ ms.size := by
   induction n with
   | zero => rw [roundStart_zero]; omega
   | succ k ih =>
     rw [Pure.roundStart]
     split_ifs <;> simp_all <;> omega
 
-theorem roundStart_planning (ms : Array Int) (n : Nat) (h : 1 ≤ Pure.roundStart ms n) :
-    ms[Pure.roundStart ms n - 1]! < 5 := by
+theorem roundStart_le_legal (ms : Array Int) (legal : Array Bool) (n : Nat) : Pure.roundStart ms legal n ≤ legal.size := by
+  induction n with
+  | zero => rw [roundStart_zero]; omega
+  | succ k ih =>
+    rw [Pure.roundStart]
+    split_ifs <;> simp_all <;> omega
+
+theorem roundStart_planning (ms : Array Int) (legal : Array Bool) (n : Nat) (h : 1 ≤ Pure.roundStart ms legal n) :
+    ms[Pure.roundStart ms legal n - 1]! < 5 ∧ legal[Pure.roundStart ms legal n - 1]! = true := by
   induction n with
   | zero => rw [roundStart_zero] at h; omega
   | succ k ih =>
     rw [Pure.roundStart] at h ⊢
     split_ifs at h ⊢ with h1 h2 <;> simp_all
 
-theorem roundStart_after (ms : Array Int) (n k : Nat) (hn : n ≤ ms.size) (hr : Pure.roundStart ms n ≤ k) (hk : k < n) :
-    ms[k]! ≥ 5 := by
+theorem roundStart_after (ms : Array Int) (legal : Array Bool) (n k : Nat) (hn : n ≤ ms.size) (hl : n ≤ legal.size)
+    (hr : Pure.roundStart ms legal n ≤ k) (hk : k < n) :
+    ms[k]! ≥ 5 ∨ legal[k]! = false := by
   induction n with
   | zero => omega
   | succ m ih =>
@@ -75,10 +87,14 @@ theorem roundStart_after (ms : Array Int) (n k : Nat) (hn : n ≤ ms.size) (hr :
     · omega
     · omega
     · by_cases hkm : k = m
-      · subst hkm; omega
-      · exact ih (by omega) hr (by omega)
+      · subst hkm
+        by_cases h5 : ms[k]! < 5
+        · right; simpa [h5] using h2
+        · left; omega
+      · exact ih (by omega) (by omega) hr (by omega)
 
-theorem roundStart_outside (ms : Array Int) (n : Nat) (h : n ≤ 0 ∨ n > ms.size) : Pure.roundStart ms n = 0 := by
+theorem roundStart_outside (ms : Array Int) (legal : Array Bool) (n : Nat) (h : n ≤ 0 ∨ n > ms.size ∨ n > legal.size) :
+    Pure.roundStart ms legal n = 0 := by
   rw [Pure.roundStart, if_pos h]
 
 theorem repairsBetween_self (repairs : Array Bool) (s : Nat) : Pure.repairsBetween repairs s s = 0 := by
@@ -112,19 +128,26 @@ theorem lastTryIn_succ (flags : Array Bool) (tries : Array Int) (k : Nat) (hk : 
     Pure.lastTryIn flags tries (k + 1) = if flags[k]! then tries[k]! else Pure.lastTryIn flags tries k := by
   rw [Pure.lastTryIn]; simp [show ¬ (k + 1 > flags.size) by omega, show ¬ (k + 1 > tries.size) by omega]
 
-theorem reentryStart_zero (ms : Array Int) : Pure.reentryStart ms 0 = 0 := by
+theorem reentryStart_zero (ms : Array Int) (legal : Array Bool) (steps : Array String) : Pure.reentryStart ms legal steps 0 = 0 := by
   rw [Pure.reentryStart]; simp
 
-theorem reentryStart_succ (ms : Array Int) (k : Nat) (hk : k < ms.size) :
-    Pure.reentryStart ms (k + 1) = if 1 ≤ k ∧ ms[k]! < 5 ∧ ms[k - 1]! ≥ 5 then k else Pure.reentryStart ms k := by
+theorem reentryStart_succ (ms : Array Int) (legal : Array Bool) (steps : Array String) (k : Nat) (hk : k < ms.size)
+    (hl : k < legal.size) (hs : k < steps.size) :
+    Pure.reentryStart ms legal steps (k + 1)
+      = if 1 ≤ k ∧ legal[k]! = true ∧ ms[k]! < 5 ∧ (ms[k - 1]! ≥ 5 ∨ steps[k - 1]! = "approved") then k
+        else Pure.reentryStart ms legal steps k := by
   rw [Pure.reentryStart]
   by_cases h0 : k = 0
   · subst h0; simp [reentryStart_zero]
-  · simp only [show ¬ (k + 1 ≤ 1 ∨ k + 1 > ms.size) by omega, ↓reduceIte, show k + 1 - 1 = k by omega,
-      show k + 1 - 2 = k - 1 by omega]
-    by_cases h : ms[k]! < 5 ∧ ms[k - 1]! ≥ 5
-    · simp [h, show 1 ≤ k by omega]
+  · simp only [show ¬ (k + 1 ≤ 1 ∨ k + 1 > ms.size ∨ k + 1 > legal.size ∨ k + 1 > steps.size) by omega, ↓reduceIte,
+      show k + 1 - 1 = k by omega, show k + 1 - 2 = k - 1 by omega]
+    by_cases h : legal[k]! = true ∧ ms[k]! < 5 ∧ (ms[k - 1]! ≥ 5 ∨ steps[k - 1]! = "approved")
+    · rw [if_pos h, if_pos ⟨by omega, h⟩]
     · rw [if_neg h, if_neg (by tauto)]
+
+theorem reentryStart_succ_short (ms : Array Int) (legal : Array Bool) (steps : Array String) (k : Nat)
+    (h : legal.size ≤ k ∨ steps.size ≤ k) : Pure.reentryStart ms legal steps (k + 1) = 0 := by
+  rw [Pure.reentryStart, if_pos (by omega)]
 
 theorem lastTryFrom_zero (flags : Array Bool) (tries : Array Int) (f : Nat) : Pure.lastTryFrom flags tries f 0 = 0 := by
   rw [Pure.lastTryFrom]; simp
@@ -147,6 +170,28 @@ theorem flagsBetween_succ (flags : Array Bool) (f k : Nat) (hk : k < flags.size)
   · have h2 : Pure.flagsBetween flags f k = 0 := by rw [Pure.flagsBetween]; simp [show k ≤ f by omega]
     simp [hf, h2, show ¬ k ≥ f by omega]
   · simp [hf, show ¬ (k + 1 > flags.size) by omega, show k ≥ f by omega]
+
+theorem jumpsBefore_zero (ms : Array Int) (legal : Array Bool) : Pure.jumpsBefore ms legal 0 = 0 := by
+  rw [Pure.jumpsBefore]; simp
+
+theorem jumpsBefore_succ (ms : Array Int) (legal : Array Bool) (k : Nat) (hk : k < ms.size) :
+    Pure.jumpsBefore ms legal (k + 1) = Pure.jumpsBefore ms legal k + (if Pure.isJump ms legal k = true then 1 else 0) := by
+  rw [Pure.jumpsBefore]; simp [show ¬ (k + 1 > ms.size) by omega]
+
+theorem moveAt_push_lt (moves : Array MoveOut) (x : MoveOut) (i : Nat) (h : i < moves.size) :
+    Pure.moveAt (moves.push x) i = Pure.moveAt moves i := by
+  unfold Pure.moveAt
+  have h' : i < (moves.push x).size := by simp; omega
+  simp only [h, h', ↓reduceIte]
+  rw [getElem!_pos (moves.push x) i h', Array.getElem_push_lt h, getElem!_pos moves i h]
+
+theorem moveAt_push_at (moves : Array MoveOut) (x : MoveOut) (i : Nat) (h : i = moves.size) :
+    Pure.moveAt (moves.push x) i = x := by
+  unfold Pure.moveAt
+  subst h
+  have h' : moves.size < (moves.push x).size := by simp
+  simp only [h', ↓reduceIte]
+  rw [getElem!_pos (moves.push x) moves.size h', Array.getElem_push_eq]
 
 theorem atMilestone_zero (ms : Array Int) (m : Int) : Pure.atMilestone ms m 0 = 0 := by
   rw [Pure.atMilestone]; simp
@@ -386,8 +431,8 @@ theorem itemAt_append_entry (a b : Array GroupItem) (p : Int) (place : Int) (ori
     simp at h; omega
 
 theorem kind_of_milestoneItem {item : GroupItem} {slug : String} {index : Int} {step : String} {at' : Int} {finished : Bool}
-    {reviewTries attackTries : Int} {ms : Array Int} {legal reviews attacks repairs : Array Bool} {tries : Array Int}
-    (h : Pure.isMilestoneItem item slug index step at' finished reviewTries attackTries ms legal reviews attacks repairs tries = true) :
+    {reviewTries attackTries : Int} {ms : Array Int} {legal reviews attacks repairs : Array Bool} {steps : Array String} {tries : Array Int}
+    (h : Pure.isMilestoneItem item slug index step at' finished reviewTries attackTries ms legal steps reviews attacks repairs tries = true) :
     item.kind ≠ ItemKind.quick := by
   unfold Pure.isMilestoneItem at h; simp only [decide_eq_true_eq, Bool.and_eq_true] at h
   intro hk; rw [hk] at h; simp at h
@@ -478,5 +523,12 @@ theorem region0_entry (S P0 P1 P2 : Array GroupItem) (q : Int) (h0 : 0 ≤ q) (p
     Pure.itemAt (((S ++ P0) ++ P1) ++ P2) (S.size + q) = Pure.itemAt P0 q := by
   have h := region_entry S P0 P1 q h0 place origin k he
   rw [itemAt_append_entry ((S ++ P0) ++ P1) P2 _ place origin k (by rw [h]; exact he), h]
+
+/-- foldKey's contract states its key; the proofs that read a fold item's key name it as foldKey's. -/
+theorem foldKey_text (slug : String) (m : Int) : "fold:plan:" ++ slug ++ ":" ++ toString m = Pure.foldKey slug m := rfl
+
+/-- isMoveKind's contract states which kinds it holds for; the proofs that count steps name it as isMoveKind's. -/
+theorem isMoveKind_kinds (item : GroupItem) : (item.kind = ItemKind.move ∨ item.kind = ItemKind.fold) ↔ Pure.isMoveKind item = true := by
+  simp [Pure.isMoveKind]
 
 end GraphRules

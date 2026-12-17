@@ -98,6 +98,18 @@ lean_lib CommitLinkRules where
   roots := #[`«commit-link-rules.types», `«commit-link-rules.def», `«commit-link-rules.spec», `«commit-link-rules.proof»,
     `«commit-link-rules.test.def»]
 
+-- src/progress/compact.ts and its tests
+lean_lib Compact where
+  srcDir := "src/progress"
+  roots := #[`«compact.types», `«compact.def», `«compact.spec», `«compact.proof», `«compact.test.types», `«compact.test.def»,
+    `«compact.test.proof»]
+
+-- src/progress/compact-rules.ts and its tests
+lean_lib CompactRules where
+  srcDir := "src/progress"
+  roots := #[`«compact-rules.types», `«compact-rules.def», `«compact-rules.spec», `«compact-rules.proof», `«compact-rules.test.types»,
+    `«compact-rules.test.def», `«compact-rules.test.proof»]
+
 lean_lib CompletionDelay where
   srcDir := "src/progress"
   roots := #[`«completion-delay.types», `«completion-delay.def», `«completion-delay.proof», `«completion-delay.test.types», `«completion-delay.test.def», `«completion-delay.test.proof»]
@@ -146,6 +158,11 @@ lean_lib FStarLexerRules where
 lean_lib FStarScanRules where
   srcDir := "src/backends/fstar-kit"
   roots := #[`«fstar-scan-rules.types», `«fstar-scan-rules.def», `«fstar-scan-rules.proof», `«fstar-scan-rules.test.def»]
+
+-- src/progress/flow-chart.ts and its tests
+lean_lib FlowChart where
+  srcDir := "src/progress"
+  roots := #[`«flow-chart.types», `«flow-chart.def», `«flow-chart.spec», `«flow-chart.proof», `«flow-chart.test.def»]
 
 -- src/progress/flow-rules.ts and its tests
 lean_lib FlowRules where

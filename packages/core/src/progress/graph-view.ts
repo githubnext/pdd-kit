@@ -1,9 +1,12 @@
 import type { ProgressGroup, RenderStyle, Span } from "./render.ts";
 
-/** Which drawing /pdd-graph shows while both candidates exist: the metro map or the flow chart. */
-export type Drawing = "metro" | "flow";
+/**
+ * Which drawing /pdd-graph shows: the metro map or the flow chart, the two candidates, or the compact line, which the
+ * panel shows by itself when the chosen one doesn't fit and which `--drawing compact` forces.
+ */
+export type Drawing = "metro" | "flow" | "compact";
 
-export const drawings: readonly Drawing[] = ["metro", "flow"];
+export const drawings: readonly Drawing[] = ["metro", "flow", "compact"];
 
 /**
  * What a drawing draws: a plan's Plan, Prove and Ship groups as progressGroups builds them, and the key of the selected

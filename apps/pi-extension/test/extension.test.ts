@@ -172,11 +172,12 @@ describe("PDD Kit for Pi", () => {
     let options: any;
     let panel: any;
     let result: Promise<unknown> | undefined;
+    const terminal = { rows: 40 };
     const ui = {
       custom: (factory: any, given: any) => {
         options = given;
         result = new Promise(done => {
-          panel = factory({ requestRender: () => rendered() }, { fg: (_color: string, text: string) => text, bold: (text: string) => text }, {}, done);
+          panel = factory({ requestRender: () => rendered(), terminal }, { fg: (_color: string, text: string) => text, bold: (text: string) => text }, {}, done);
         });
         return result;
       },
@@ -189,6 +190,12 @@ describe("PDD Kit for Pi", () => {
     assert.match(graph.at(-1)!, /^╰─ ↑↓ choose · Enter open · g checklist · Esc close ─+╯$/);
     assert.ok(graph.some(line => line.includes("intent") && line.includes("contracts") && line.includes("reviewers")), `the graph names each station: ${graph.join("\n")}`);
     assert.deepEqual(chosen(graph), ["▸ ● Contracts written and checked now"]);
+    terminal.rows = 12;
+    const compact: string[] = panel.render(100);
+    assert.ok(compact.length <= 12 && !compact.some(line => line.includes("Recorded by")), `a short terminal gets the compact line: ${compact.join("\n")}`);
+    assert.deepEqual(chosen(compact), ["▸ ● Contracts written and checked now"]);
+    terminal.rows = 40;
+    assert.deepEqual(panel.render(100), graph, "the map comes back when the terminal grows");
     assert.equal(panel.handleInput("g"), true);
     const checklist: string[] = panel.render(100);
     assert.match(checklist.at(-1)!, /^╰─ ↑↓ choose · Enter open · g graph · Esc close ─+╯$/);
