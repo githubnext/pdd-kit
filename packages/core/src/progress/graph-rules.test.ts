@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { focusIndex, milestoneStatus, spotAllFiveMoves, spotAllowedMoveRedone, spotApprovedBackNoReview, spotApprovedBackToContracts, spotApprovedOnIntoProving, spotCodeEntryIsNotPlanning, spotEqualMilestonesNotLeft, spotEqualMilestonesNotRedone, spotFinishedLoopTries, spotFirstEntryNotRedone, spotFirstSameMove, spotFoldOpen, spotFoldOpenShowsAll, spotFoldShut, spotFoldShutShowsThree, spotFourJumpsFoldToThirdMostRecent, spotGroupCountsSteps, spotJumpsLandingOnMilestone, spotJumpsLeavingMilestone, spotMoveFromSecurity, spotNoPlanNoPlanGroups, spotNoStaleAttacks, spotNoTries, spotOldestMoveFirst, spotOtherSourceMove, spotPlanAddsItsStages, spotQuickCheckShown, spotRefusedMoveNotRedone, spotRefusedReentryKeepsAttacks, spotRefusedReentryKeepsRepairs, spotRefusedReentryKeepsReviews, spotRepairsAfterLastPlanningEntry, spotRepairsWithoutPlanning, spotReviewersNewRound, spotReviewersOnTheirTry, spotReviewTryOnItsMilestone, spotRoundRepairs, spotSecondSameMove, spotSetupInstalling, spotSingleEntryNotLeft, spotStoppedGroup, spotStoppedOnBlocked, spotThreeJumpsDoNotFold, spotTriesAfterRestart, type MilestoneStatus } from "./graph-rules.ts";
+import { focusIndex, milestoneStatus, spotAllFiveMoves, spotAllowedMoveRedone, spotApprovedBackNoReview, spotApprovedBackToContracts, spotApprovedOnIntoProving, spotCodeEntryIsNotPlanning, spotEqualMilestonesNotLeft, spotEqualMilestonesNotRedone, spotFinishedLoopTries, spotFirstEntryNotRedone, spotFirstSameMove, spotFoldNotCounted, spotFoldOpen, spotFoldOpenShowsAll, spotFoldShut, spotFoldShutShowsThree, spotFourJumpsFoldToThirdMostRecent, spotGroupCountsSteps, spotJumpsLandingOnMilestone, spotJumpsLeavingMilestone, spotMoveFromSecurity, spotNoPlanNoPlanGroups, spotNoStaleAttacks, spotNoTries, spotOldestMoveFirst, spotOtherSourceMove, spotPlanAddsItsStages, spotQuickCheckShown, spotRefusedMoveNotRedone, spotRefusedReentryKeepsAttacks, spotRefusedReentryKeepsRepairs, spotRefusedReentryKeepsReviews, spotRepairsAfterLastPlanningEntry, spotRepairsWithoutPlanning, spotReviewersNewRound, spotReviewersOnTheirTry, spotReviewTryOnItsMilestone, spotRoundRepairs, spotSecondSameMove, spotSecurityFoldKey, spotSetupInstalling, spotSingleEntryNotLeft, spotStoppedGroup, spotStoppedOnBlocked, spotThreeJumpsDoNotFold, spotTriesAfterRestart, type MilestoneStatus } from "./graph-rules.ts";
 
 
 // milestoneStatus's contract names only its parameters, so these spots hold through it alone.
@@ -169,6 +169,8 @@ test("spotRefusedReentryKeepsRepairs", () => assert.equal(spotRefusedReentryKeep
 test("spotAllFiveMoves", () => assert.equal(spotAllFiveMoves(), 5));
 test("spotOldestMoveFirst", () => assert.equal(spotOldestMoveFirst(), 2));
 test("spotMoveFromSecurity", () => assert.equal(spotMoveFromSecurity(), 6));
+test("spotFoldNotCounted", () => assert.equal(spotFoldNotCounted(), 2));
+test("spotSecurityFoldKey", () => assert.equal(spotSecurityFoldKey(), "fold:plan:refunds:6"));
 test("spotNoPlanNoFocus", () => assert.equal(spotNoPlanNoFocus(), -1));
 test("spotActivePlanNoPlans", () => assert.equal(spotActivePlanNoPlans(), -1));
 test("spotLatestPlanFocused", () => assert.equal(spotLatestPlanFocused(), 1));
@@ -416,4 +418,18 @@ export function refuteOldestMoveFirst(): number {
 //@ ensures \result === -1
 export function refuteMoveFromSecurity(): number {
   return spotMoveFromSecurity();
+}
+
+// pdd_refute: folds_counted_as_steps
+//@ skip
+//@ ensures \result === 3
+export function refuteFoldNotCounted(): number {
+  return spotFoldNotCounted();
+}
+
+// pdd_refute: security_fold_shares_the_reviewers_key
+//@ skip
+//@ ensures \result === "fold:plan:refunds:2"
+export function refuteSecurityFoldKey(): string {
+  return spotSecurityFoldKey();
 }

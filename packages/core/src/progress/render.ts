@@ -357,7 +357,8 @@ export function progressGroups(record: ProgressRecord, titles: BackendTitles = {
   // Text the rules compare or join into keys (a slug, a backend, a recorded time) goes in as leanText, which keeps two
   // texts apart exactly when they differ; the times the items show are read back from the record. Text only shown, a
   // backend's title or the inline check's note, shows a lone half as U+FFFD. A plan whose tries count or a recorded try
-  // isn't a safe integer is drawn as no plan: the setup and the inline check stay, and no plan's groups.
+  // isn't a safe integer is drawn as no plan: the setup and the inline check stay, and no plan's groups. An opened fold's
+  // key that isn't well-formed is no key graph-rules.ts mints, so it opens nothing and stays out.
   const titled = record.setup.map(setup => titleOf(titles, setup.backend).toWellFormed());
   const setupSteps = record.setup.map(setup => setup.step);
   const backends = record.setup.map(setup => leanText(setup.backend));
@@ -369,7 +370,7 @@ export function progressGroups(record: ProgressRecord, titles: BackendTitles = {
       leanText(drawn.plan.slug), step ?? "", at, step !== undefined && finishesMilestone(step), review, attack,
       drawn.ms, drawn.legal, steps.map(recorded => recorded.step === "plan.review"), steps.map(recorded => recorded.step === "prove.attack"),
       steps.map(recorded => recorded.step === "prove.repair"), steps.map(recorded => recorded.try ?? 1), steps.map(recorded => recorded.step),
-      steps.map(recorded => leanText(recorded.at)), drawn.origin, [...options.expanded ?? []],
+      steps.map(recorded => leanText(recorded.at)), drawn.origin, [...options.expanded ?? []].filter(key => key.isWellFormed()),
     )
     : progressGroupsOf(titled, setupSteps, backends, quick !== undefined, note, -1, "", "", -1, false, 0, 0, [], [], [], [], [], [], [], [], [], []);
   const recorded = (item: GroupItem) => item.kind === "setup"

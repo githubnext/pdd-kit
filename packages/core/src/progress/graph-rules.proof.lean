@@ -213,7 +213,8 @@ prove_correct triesWords by
   velvet_vcgen [triesWords] with finish
 
 prove_correct foldKey by
-  velvet_vcgen [foldKey] with finish
+  velvet_vcgen [foldKey] with (expose_names)
+  all_goals (subst_vars; exact (foldKey_text _ _).symm)
 
 prove_correct sameMovesBefore by
   velvet_vcgen [sameMovesBefore] with finish
@@ -258,7 +259,8 @@ prove_correct isQuickItem by
   velvet_vcgen [isQuickItem] with finish
 
 prove_correct isMoveKind by
-  velvet_vcgen [isMoveKind] with finish
+  velvet_vcgen [isMoveKind] with (expose_names)
+  all_goals (subst_vars; exact (isMoveKind_kinds _).symm)
 
 prove_correct stepsFrom by
   velvet_vcgen [stepsFrom] with finish
@@ -420,6 +422,7 @@ prove_correct sameMoves by
 set_option maxHeartbeats 1600000 in
 prove_correct moveItems by
   velvet_vcgen [moveItems] with (expose_names)
+  all_goals (try simp only [foldKey_text] at *)
   all_goals (try simp only [Array.size_push, Int.ofNat_eq_natCast] at *)
   all_goals (try simp only [natCast_int] at *)
   all_goals (try have hA := fold_at_start ms legal m a ensures_2 ensures_3)
@@ -621,7 +624,7 @@ prove_correct groupOf by
        simp only [Nat.cast_zero, zero_add]
        rw [itemAt_nat part n h_loop]
        subst_vars
-       simp_all)
+       simp_all [Pure.isMoveKind])
    
 
 prove_correct focusIndex by
@@ -646,6 +649,7 @@ prove_correct focusIndex by
 
 prove_correct planItems by
   velvet_vcgen [planItems] with (expose_names)
+  all_goals (try simp only [foldKey_text] at *)
   all_goals (try simp only [Array.size_append, natCast_int, Int.ofNat_eq_natCast] at *)
   all_goals (try (omega; done))
   all_goals (
@@ -1214,3 +1218,19 @@ prove_correct spotMoveFromSecurity by
          rw [ensures_1]; simp (config := { decide := true }) [Pure.jumpsBefore, Pure.isJump]
        rw [hj] at h
        rw [if_pos hn, ensures_1_1, h.2.1]; decide)
+
+prove_correct spotFoldNotCounted by
+  velvet_vcgen [spotFoldNotCounted] with (expose_names)
+  all_goals first
+    | (simp; done)
+    | (rw [ensures_7]; simp (config := { decide := true }) [Pure.stepsFrom, Pure.isMoveKind])
+
+set_option maxRecDepth 20000 in
+prove_correct spotSecurityFoldKey by
+  velvet_vcgen [spotSecurityFoldKey] with (expose_names)
+  all_goals first
+    | (simp; done)
+    | (have h2 := ensures_2 (by simp (config := { decide := true }) [Pure.foldedMoves, Pure.jumpsOutOf, Pure.isJump])
+       simp (config := { decide := true }) [Pure.isFoldItem, Pure.foldedMoves, Pure.jumpsOutOf, Pure.isJump] at h2
+       subst ensures_1_1
+       simp (config := { decide := true }) only [h2, Pure.foldKey])

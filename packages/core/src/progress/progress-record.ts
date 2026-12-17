@@ -91,7 +91,9 @@ export function parseRecord(text: string, path: string): ProgressRecord {
     || (value.quick !== undefined && !isQuickProgress(value.quick)) || (value.active !== undefined && !isActive(value.active))) {
     throw new RecordUnreadable(`${printedPath(path)} isn't a progress record this pdd-kit reads, so pdd-kit leaves it as it is: remove it to start the progress record again.`);
   }
-  return value as unknown as ProgressRecord;
+  // The writer keeps one setup entry per backend, replacing it in place; a record edited by hand to hold two keeps the last.
+  const setup = value.setup as SetupProgress[];
+  return { ...value, setup: setup.filter((entry, k) => !setup.slice(k + 1).some(later => later.backend === entry.backend)) } as unknown as ProgressRecord;
 }
 
 /** The project's progress record: empty when it has none. Throws {@link RecordUnreadable} for a file it can't trust. */

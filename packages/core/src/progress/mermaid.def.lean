@@ -137,6 +137,10 @@ method wayOut (stations : Array Station) returns (res : Nat)
   do
     return Pure.wayOut stations
 
+method ascending (stations : Array Station) (n : Nat) returns (res : Bool)
+  do
+    return Pure.ascending stations n
+
 method drawsMilestone (stations : Array Station) (m : Int) returns (res : Bool)
   ensures ensures_1: (res = Pure.hasMilestone stations m stations.size : Prop)
   do
@@ -157,6 +161,7 @@ method keptBefore (stations : Array Station) (moves : Array MoveBack) (n : Nat) 
     return Pure.keptBefore stations moves n
 
 method mermaidChart (stations : Array Station) (moves : Array MoveBack) returns (res : Array String)
+  requires require_1: (Pure.ascending stations stations.size : Prop)
   ensures ensures_1: (stations.size = 0 → res.size = 0 : Prop)
   ensures ensures_2: (stations.size > 0 → res.size = 5 + Pure.stepCount stations.size + Pure.wayOut stations + Pure.keptBefore stations moves moves.size : Prop)
   ensures ensures_3: (stations.size > 0 → res[0]! = "flowchart LR" : Prop)
@@ -168,6 +173,7 @@ method mermaidChart (stations : Array Station) (moves : Array MoveBack) returns 
   ensures ensures_9: (stations.size > 0 → res[2 + Pure.stepCount stations.size + Pure.wayOut stations + Pure.keptBefore stations moves moves.size]! = "  classDef now fill:#fff1e5,stroke:#bc4c00,color:#bc4c00,stroke-width:3px" : Prop)
   ensures ensures_10: (stations.size > 0 → res[3 + Pure.stepCount stations.size + Pure.wayOut stations + Pure.keptBefore stations moves moves.size]! = "  classDef stopped fill:#ffebe9,stroke:#cf222e,color:#cf222e" : Prop)
   ensures ensures_11: (stations.size > 0 → res[4 + Pure.stepCount stations.size + Pure.wayOut stations + Pure.keptBefore stations moves moves.size]! = "  classDef todo fill:#ffffff,stroke:#8c959f,color:#57606a,stroke-dasharray:4 3" : Prop)
+  ensures ensures_12: (∀ i : Nat, ∀ k : Nat, i < k → k < stations.size → (stations[i]!).milestone < (stations[k]!).milestone : Prop)
   do
     let mut lines : Array String := #[]
     if stations.size = 0 then
@@ -352,3 +358,19 @@ method spotKeptBetweenPhantoms  returns (res : Array String)
   do
     let _t40 ← mermaidChart #[{ milestone := 0, status := "done", tries := "", redone := 0 }, { milestone := 1, status := "now", tries := "", redone := 1 }] #[{ «from» := 6, «to» := 0, clock := "14:02" }, { «from» := 1, «to» := 0, clock := "14:05" }, { «from» := 2, «to» := 1, clock := "14:07" }]
     return _t40
+
+method spotNoPhantomTarget  returns (res : Array String)
+  ensures ensures_1: (res.size = 6 : Prop)
+  do
+    let _t41 ← mermaidChart #[{ milestone := 2, status := "now", tries := "", redone := 0 }] #[{ «from» := 2, «to» := 1, clock := "14:02" }]
+    return _t41
+
+method spotDuplicateMilestone  returns (res : Bool)
+  ensures ensures_1: (res = false : Prop)
+  do
+    return Pure.spotDuplicateMilestone
+
+method spotSparseInOrder  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotSparseInOrder

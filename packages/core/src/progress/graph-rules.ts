@@ -358,8 +358,8 @@ export function triesWords(index: number, status: MilestoneStatus, step: string,
 /** The fold key of milestone `m` of the plan `slug`, which opens and shuts its older moves back. */
 //@ pure
 export function foldKey(slug: string, m: number): string {
-  // Note: the call is the function itself, which the proofs of the functions that call it rely on.
-  //@ ensures \result === foldKey(slug, m)
+  // Note: the fold key names the plan and the milestone, so each milestone's fold opens alone.
+  //@ ensures \result === "fold:plan:" + slug + ":" + m
   return "fold:plan:" + slug + ":" + m;
 }
 
@@ -757,8 +757,8 @@ export function isQuickItem(item: GroupItem, label: string): boolean {
 /** Whether `item` is a move back or a fold, which a group doesn't count among its steps. */
 //@ pure
 export function isMoveKind(item: GroupItem): boolean {
-  // Note: the call is the function itself, which the proofs of the functions that call it rely on.
-  //@ ensures \result === isMoveKind(item)
+  // Note: a move back or a fold, and nothing else, is left out of a group's steps.
+  //@ ensures \result <==> (item.kind === "move" || item.kind === "fold")
   return item.kind === "move" || item.kind === "fold";
 }
 
@@ -1406,4 +1406,28 @@ export function spotMoveFromSecurity(): number {
   const made = allMoves([5, 6, 1, 4, 5, 6, 1], [true, true, true, true, true, true, false], [0, 2, 3, 4, 5, 6, 8]);
   const first = moveAt(made, 0);
   return made.length === 1 ? first.from : -1;
+}
+
+// pdd_spot: A stage holding a fold counts its steps alone: a step, a fold, a move back and a step make two steps.
+//@ ensures \result === 2
+export function spotFoldNotCounted(): number {
+  const made = groupOf("Prove", [
+    { kind: "milestone", status: "to-do", label: "", tries: "", key: "", entries: [], milestone: 5, redone: 0, repairs: 0, from: -1, to: -1, at: "", folded: 0, stop: "", entry: -1 },
+    { kind: "fold", status: "done", label: "", tries: "", key: "", entries: [], milestone: -1, redone: 0, repairs: 0, from: -1, to: -1, at: "", folded: 1, stop: "", entry: -1 },
+    { kind: "move", status: "done", label: "", tries: "", key: "", entries: [], milestone: -1, redone: 0, repairs: 0, from: 6, to: 1, at: "", folded: 0, stop: "", entry: 3 },
+    { kind: "milestone", status: "to-do", label: "", tries: "", key: "", entries: [], milestone: 6, redone: 0, repairs: 0, from: -1, to: -1, at: "", folded: 0, stop: "", entry: -1 },
+  ], 5, true);
+  return made.total;
+}
+
+// pdd_spot: Security testing's fold has a key of its own, apart from the reviewers'.
+//@ ensures \result === "fold:plan:refunds:6"
+export function spotSecurityFoldKey(): string {
+  const made = moveItems("refunds", 6, false, [5, 6, 1, 4, 5, 6, 1, 4, 5, 6, 1, 4, 5, 6, 1, 4, 5, 6, 1],
+    [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true],
+    ["prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec"],
+    ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s"],
+    [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
+  const item = itemAt(made, 0);
+  return item.key;
 }

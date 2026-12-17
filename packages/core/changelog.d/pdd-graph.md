@@ -11,3 +11,8 @@
   ([#684](https://github.com/githubnext/pdd-kit/pull/684))
 - The step under way is orange: 256-colour orange where the terminal has it, else yellow.
   ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+
+### Fixed
+
+- A progress record edited by hand to hold two setup entries for one backend shows the last one, as the record would after pdd-kit wrote it, so the panel selects that row and opens its chat.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))

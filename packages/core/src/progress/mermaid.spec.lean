@@ -194,6 +194,31 @@ theorem mark_now : statusMarkOf "now" false = "●" := (statusMarkOf_spec "now" 
 theorem mark_todo : statusMarkOf "to-do" false = "○" := (statusMarkOf_spec "to-do" false).2.2.1 rfl
 theorem mark_stopped : statusMarkOf "stopped" false = "✗" := (statusMarkOf_spec "stopped" false).2.2.2 rfl
 
+/-- Stations in milestone order hold each milestone once: any earlier one's milestone is below any later one's. -/
+theorem ascending_lt (s : Array Station) (n : Nat) (h : Pure.ascending s n = true) (hn : n ≤ s.size) :
+    ∀ i k, i < k → k < n → s[i]!.milestone < s[k]!.milestone := by
+  induction n with
+  | zero => intro i k _ hk; omega
+  | succ m ih =>
+    intro i k hik hk
+    by_cases hm : m = 0
+    · subst hm; omega
+    rw [Pure.ascending] at h
+    simp only [show ¬ (m + 1 ≤ 1 ∨ m + 1 > s.size) by omega, ↓reduceIte, Nat.add_sub_cancel] at h
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at h
+    obtain ⟨hp, hlast⟩ := h
+    have hlast' : s[m - 1]!.milestone < s[m]!.milestone := by
+      have e : m + 1 - 2 = m - 1 := by omega
+      rw [e] at hlast; exact hlast
+    by_cases hkm : k < m
+    · exact ih hp (by omega) i k hik hkm
+    · have hk' : k = m := by omega
+      subst hk'
+      by_cases him : i = k - 1
+      · subst him; exact hlast'
+      · have := ih hp (by omega) i (k - 1) (by omega) (by omega)
+        omega
+
 end Mermaid
 
 /-- Computes a cleaned label of a literal text, one character at a time. -/

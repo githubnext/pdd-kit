@@ -1,6 +1,7 @@
 import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -715,6 +716,42 @@ test("show --format mermaid prints each move back's own time, with an inline che
   ];
   const record: ProgressRecord = { version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 1, attack: 0 }, backends: [], history }] };
   assert.deepEqual((mermaidGraph(record) ?? "").split("\n").filter(line => line.includes("==>")), ["  m2 ==>|\"no · ↩ 09:30\"| m1"]);
+});
+
+test("an opened fold's key that isn't well-formed never reaches graph-rules.ts, and a well-formed one goes in as it is", () => {
+  // graph-rules.ts takes Lean strings, which hold no lone half of a surrogate pair; the keys it is handed show only here.
+  const rules = new URL("../src/progress/graph-rules.ts", import.meta.url).href;
+  const render = new URL("../src/progress/render.ts", import.meta.url).href;
+  const script = `
+    import { mock } from "node:test";
+    const real = await import(${JSON.stringify(rules)});
+    const seen = [];
+    mock.module(${JSON.stringify(rules)}, { exports: { ...real, progressGroupsOf: (...args) => { seen.push(args.at(-1)); return real.progressGroupsOf(...args); } } });
+    const { progressGroups } = await import(${JSON.stringify(render)});
+    const record = { version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-16T09:00:00.000Z" }] }] };
+    progressGroups(record, {}, { expanded: new Set(["fold:plan:refunds:2", "fold:plan:refunds:2\\uD800", "fold:plan:a\\\\ud800:1"]) });
+    process.stdout.write(JSON.stringify(seen));`;
+  const ran = spawnSync(process.execPath, ["--no-warnings", "--experimental-test-module-mocks", "--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.deepEqual(JSON.parse(ran.stdout), [["fold:plan:refunds:2", "fold:plan:a\\ud800:1"]]);
+});
+
+test("show --format mermaid lists moves back from several milestones in the order the history records them, each with its own time, and leaves a refused move out", () => {
+  const time = (hm: string) => `2026-12-16T${hm}:00.000Z`;
+  const steps = [
+    ["plan.intent", "13:00"], ["plan.spec", "13:01"], ["plan.ready", "13:02"], ["approved", "13:03"], ["prove.implement", "13:04"], ["prove.attack", "13:05"],
+    ["plan.spec", "14:00"], ["plan.review", "14:01"], ["plan.spec", "14:05"], ["plan.ready", "14:06"], ["approved", "14:07"], ["prove.implement", "14:08"],
+    ["prove.attack", "14:09"], ["approved", "14:10"], ["prove.implement", "14:11"], ["prove.attack", "14:12"], ["plan.spec", "14:15"],
+  ] as const;
+  const history: HistoryEntry[] = steps.map(([step, at]) => step === "plan.review" ? { step, at: time(at), try: 1 } : { step, at: time(at) });
+  const chart = (entries: HistoryEntry[]) => {
+    const drawn = mermaidGraph({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 1, attack: 0 }, backends: [], history: entries }] });
+    assert.ok(drawn?.startsWith("flowchart LR\n"), "the plan draws a chart");
+    return (drawn ?? "").split("\n").filter(line => line.includes("==>"));
+  };
+  assert.deepEqual(chart(history), ["  m6 ==>|\"edit · ↩ 14:00\"| m1", "  m2 ==>|\"no · ↩ 14:05\"| m1", "  m6 ==>|\"edit · ↩ 14:15\"| m1"],
+    "security testing, then the reviewers, then security testing again; the refused prove.attack to approved at 14:10 draws nothing");
+  assert.deepEqual(chart(history.slice(9, 15)), [], "a record whose only move back is refused draws no move back");
 });
 
 test("show --format mermaid draws all five moves back from security testing to the contracts", () => {

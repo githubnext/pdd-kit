@@ -205,6 +205,15 @@ export function wayOut(stations: Station[]): number {
   return hasMilestone(stations, 6, stations.length) ? 1 : 0;
 }
 
+/** Whether the first `n` stations come in milestone order, each milestone at most once. */
+//@ pure
+export function ascending(stations: Station[], n: number): boolean {
+  //@ type n nat
+  //@ decreases n
+  if (n <= 1 || n > stations.length) return true;
+  return ascending(stations, n - 1) && stations[n - 2]!.milestone < stations[n - 1]!.milestone;
+}
+
 /** Whether milestone `m` is one of the stations. */
 export function drawsMilestone(stations: Station[], m: number): boolean {
   //@ type i nat
@@ -237,9 +246,11 @@ export function keptBefore(stations: Station[], moves: MoveBack[], n: number): n
  * The plan as the lines of a Mermaid flow chart, read left to right: its heading, each station's arrow to the next, the
  * way out of security testing when it stops and it is among the stations, each move back between two of the stations
  * in order, and the four classes the nodes use. No stations draw no chart, and a move back to or from a milestone
- * that isn't a station draws no arrow, so every node the chart names is a station's.
+ * that isn't a station draws no arrow, so every node the chart names is a station's. The stations come in milestone
+ * order, each milestone at most once, so no node is drawn two ways; any of them may be missing.
  */
 export function mermaidChart(stations: Station[], moves: MoveBack[]): string[] {
+  //@ requires ascending(stations, stations.length)
   //@ type at nat
   //@ type j nat
   // Note: no stations draw no chart.
@@ -259,6 +270,8 @@ export function mermaidChart(stations: Station[], moves: MoveBack[]): string[] {
   //@ ensures stations.length > 0 ==> \result[2 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, moves.length)] === "  classDef now fill:#fff1e5,stroke:#bc4c00,color:#bc4c00,stroke-width:3px"
   //@ ensures stations.length > 0 ==> \result[3 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, moves.length)] === "  classDef stopped fill:#ffebe9,stroke:#cf222e,color:#cf222e"
   //@ ensures stations.length > 0 ==> \result[4 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, moves.length)] === "  classDef todo fill:#ffffff,stroke:#8c959f,color:#57606a,stroke-dasharray:4 3"
+  // Note: each milestone is one station at most, so the chart draws each node one way.
+  //@ ensures forall(i: nat, forall(k: nat, (i < k && k < stations.length) ==> stations[i].milestone < stations[k].milestone))
   const lines: string[] = [];
   if (stations.length === 0) return lines;
   lines.push("flowchart LR");
@@ -430,4 +443,22 @@ export function spotNoPhantomStation(): string[] {
 export function spotKeptBetweenPhantoms(): string[] {
   return mermaidChart([{ milestone: 0, status: "done", tries: "", redone: 0 }, { milestone: 1, status: "now", tries: "", redone: 1 }],
     [{ from: 6, to: 0, clock: "14:02" }, { from: 1, to: 0, clock: "14:05" }, { from: 2, to: 1, clock: "14:07" }]);
+}
+
+// pdd_spot: A move back from a station to a milestone that isn't one draws no arrow either.
+//@ ensures \result.length === 6
+export function spotNoPhantomTarget(): string[] {
+  return mermaidChart([{ milestone: 2, status: "now", tries: "", redone: 0 }], [{ from: 2, to: 1, clock: "14:02" }]);
+}
+
+// pdd_spot: Two stations of one milestone aren't in milestone order, so the chart never takes them.
+//@ ensures \result === false
+export function spotDuplicateMilestone(): boolean {
+  return ascending([{ milestone: 6, status: "done", tries: "", redone: 0 }, { milestone: 6, status: "now", tries: "", redone: 0 }], 2);
+}
+
+// pdd_spot: Sparse stations in milestone order are, so the chart takes any of them missing.
+//@ ensures \result === true
+export function spotSparseInOrder(): boolean {
+  return ascending([{ milestone: 0, status: "done", tries: "", redone: 0 }, { milestone: 2, status: "now", tries: "", redone: 0 }, { milestone: 6, status: "to-do", tries: "", redone: 0 }], 3);
 }

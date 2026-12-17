@@ -109,11 +109,24 @@ def wayOut (stations : Array Station) : Nat :=
   else
     0
 
+def ascending (stations : Array Station) (n : Nat) : Bool :=
+  if n ≤ 1 ∨ n > stations.size then
+    true
+  else
+    ascending stations (n - 1) ∧ (stations[n - 2]!).milestone < (stations[n - 1]!).milestone
+termination_by n
+
 def keptBefore (stations : Array Station) (moves : Array MoveBack) (n : Nat) : Nat :=
   if n ≤ 0 ∨ n > moves.size then
     0
   else
     keptBefore stations moves (n - 1) + (if hasMilestone stations (moves[n - 1]!).«from» stations.size ∧ hasMilestone stations (moves[n - 1]!).«to» stations.size then 1 else 0)
 termination_by n
+
+def spotDuplicateMilestone  : Bool :=
+  ascending #[{ milestone := 6, status := "done", tries := "", redone := 0 }, { milestone := 6, status := "now", tries := "", redone := 0 }] 2
+
+def spotSparseInOrder  : Bool :=
+  ascending #[{ milestone := 0, status := "done", tries := "", redone := 0 }, { milestone := 2, status := "now", tries := "", redone := 0 }, { milestone := 6, status := "to-do", tries := "", redone := 0 }] 3
 
 end Pure

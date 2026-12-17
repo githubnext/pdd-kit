@@ -524,4 +524,11 @@ theorem region0_entry (S P0 P1 P2 : Array GroupItem) (q : Int) (h0 : 0 ≤ q) (p
   have h := region_entry S P0 P1 q h0 place origin k he
   rw [itemAt_append_entry ((S ++ P0) ++ P1) P2 _ place origin k (by rw [h]; exact he), h]
 
+/-- foldKey's contract states its key; the proofs that read a fold item's key name it as foldKey's. -/
+theorem foldKey_text (slug : String) (m : Int) : "fold:plan:" ++ slug ++ ":" ++ toString m = Pure.foldKey slug m := rfl
+
+/-- isMoveKind's contract states which kinds it holds for; the proofs that count steps name it as isMoveKind's. -/
+theorem isMoveKind_kinds (item : GroupItem) : (item.kind = ItemKind.move ∨ item.kind = ItemKind.fold) ↔ Pure.isMoveKind item = true := by
+  simp [Pure.isMoveKind]
+
 end GraphRules
