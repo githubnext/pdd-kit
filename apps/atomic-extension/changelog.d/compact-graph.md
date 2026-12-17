@@ -9,3 +9,5 @@
   ([#684](https://github.com/githubnext/pdd-kit/pull/684))
 - On a narrow terminal, `/pdd-graph` names the selected step in full: a name too long for its line wraps under itself instead of being cut. A wrapped "Now:" line keeps "(try 2 of 5)" on one line.
   ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- In ASCII, `/pdd-graph` shows the compact line when the map would cut a word, as it already did in Unicode. A selected answered question, a selected setup row and a step's link to the chat are named in full on a narrow panel.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))
