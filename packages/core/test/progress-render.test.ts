@@ -736,6 +736,20 @@ test("an opened fold's key that isn't well-formed never reaches graph-rules.ts, 
   assert.deepEqual(JSON.parse(ran.stdout), [["fold:plan:refunds:2", "fold:plan:a\\ud800:1"]]);
 });
 
+test("the reviewers' and security testing's folds open alone, and neither counts among its stage's steps", () => {
+  const history: HistoryEntry[] = [{ step: "plan.intent", at: "2026-12-16T08:00:00.000Z" }, { step: "plan.spec", at: "2026-12-16T08:01:00.000Z" }];
+  let minute = 2;
+  const at = () => `2026-12-16T09:${String(minute++).padStart(2, "0")}:00.000Z`;
+  for (let n = 0; n < 4; n++) history.push({ step: "plan.review", at: at(), try: n + 1 }, { step: "plan.spec", at: at() });
+  for (let n = 0; n < 4; n++) for (const step of ["plan.ready", "approved", "prove.implement", "prove.attack", "plan.spec"] as const) history.push({ step, at: at() });
+  const record: ProgressRecord = { version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history }] };
+  const stages = (expanded?: ReadonlySet<string>) => progressGroups(record, {}, expanded === undefined ? {} : { expanded }).filter(group => group.label !== "Ship")
+    .map(group => `${group.label} ${group.status} ${group.done} of ${group.total}, folds ${group.items.filter(item => item.folded !== undefined).map(item => item.key).join(" ")}, ${group.items.filter(item => item.jump !== undefined).length} moves back`);
+  assert.deepEqual(stages(), ["Plan now 1 of 5, folds fold:plan:refunds:2, 3 moves back", "Prove to-do 0 of 2, folds fold:plan:refunds:6, 3 moves back"]);
+  assert.deepEqual(stages(new Set(["fold:plan:refunds:2"])), ["Plan now 1 of 5, folds fold:plan:refunds:2, 4 moves back", "Prove to-do 0 of 2, folds fold:plan:refunds:6, 3 moves back"]);
+  assert.deepEqual(stages(new Set(["fold:plan:refunds:6"])), ["Plan now 1 of 5, folds fold:plan:refunds:2, 3 moves back", "Prove to-do 0 of 2, folds fold:plan:refunds:6, 4 moves back"]);
+});
+
 test("show --format mermaid lists moves back from several milestones in the order the history records them, each with its own time, and leaves a refused move out", () => {
   const time = (hm: string) => `2026-12-16T${hm}:00.000Z`;
   const steps = [
