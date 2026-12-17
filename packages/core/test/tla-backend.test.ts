@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { pinnedToolHome, ToolInstallStop } from "../src/backends/install.ts";
+import { checkCommand, proveCommand } from "../src/backends/knowledge.ts";
 import { missingSkills, registryProblems } from "../src/backends/registry-rules.ts";
 import { registry } from "../src/backends/registry.ts";
 import { readTlcConfig, tlcConfig, tlcConfigGaps, tlcConfigGapsAwk, tlcModelProblems, type TlcModel } from "../src/backends/tla/config.ts";
@@ -17,7 +18,7 @@ import { describeTlcOutcome, parseTlcOutput, type TlcOutcome } from "../src/back
 import { apalacheBinary, apalachePin, apalacheTool, javaRelease, javaRuntimePin, tlaJar, tlaToolsPin, tlaToolsTool } from "../src/backends/tla/pins.ts";
 import { invocation, programAt } from "../src/program-launch.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { runTlc } from "../src/backends/tla/tlc.ts";
+import { runTlc, tlcOverConfigs } from "../src/backends/tla/tlc.ts";
 import { tlaTools } from "../src/backends/tla/tools.ts";
 import type { ProofBackend, Unit } from "../src/backends/types.ts";
 import { verifierRelease } from "../src/backends/verifier-pins.ts";
@@ -338,6 +339,46 @@ test("TLA+ readiness and proofs find the installed Temurin in a new shell ahead 
         assert.equal(ran.exit_code, 0, ran.stdout + ran.stderr);
         assert.match(ran.stdout, /Model checking completed/);
     }
+    const bare = await runProcess(tlcOverConfigs("*.cfg", true).argv, { cwd: folder, env, signal: signal() });
+    assert.equal(bare.exit_code, 0, bare.stdout + bare.stderr);
+    assert.match(bare.stdout, /^== TLC on Smoke\.tla with Smoke\.cfg$/m);
+});
+
+test("a POSIX backslash and a directory separator select different models for checks and replay", { skip: process.platform === "win32" }, async () => {
+    const root = temporary("pdd-kit-tla-paths-");
+    const tools = join(root, "tools");
+    await mkdir(dirname(tlaJar(tools)), { recursive: true });
+    await writeFile(tlaJar(tools), "");
+    await writeFile(join(root, "java"), `#!/bin/sh\ncat owner\ncat <<'TLC'\n${await output("pass")}\nTLC\n`, { mode: 0o755 });
+    const env = { ...process.env, PDD_KIT_TOOLS_HOME: tools, PATH: `${root}${delimiter}${process.env.PATH}` };
+    const owners = ["src/a\\b", "src/a/b"];
+    for (const owner of owners) {
+        const model = join(root, owner, "Lock.model");
+        await mkdir(join(model, "crosscheck"), { recursive: true });
+        await writeFile(join(model, "owner"), `${owner}\n`);
+        await writeFile(join(model, "Check.cfg"), "INIT Init NEXT Next\n");
+        await writeFile(join(model, "Check.tla"), "");
+        await writeFile(join(model, "crosscheck", "manifest.json"), JSON.stringify({ replay: ["cat", "../owner"] }));
+    }
+    for (const owner of owners) {
+        const source = `${owner}/lock.ts`;
+        const selected = unit({ name: "Lock", source, files: [source] });
+        const support = await backend.supports(selected, signal());
+        assert.ok(support.ok && support.relation.kind === "model");
+        const files = [`${owner}/Lock.model/Check.tla`];
+        for (const command of [tla.commands.check(selected), checkCommand(tla, files), proveCommand(tla, files), support.relation.differential]) {
+            const ran = await runProcess(command.argv, { cwd: root, env, signal: signal() });
+            assert.equal(ran.exit_code, 0, ran.stdout + ran.stderr);
+            assert.ok(ran.stdout.split("\n").includes(owner), ran.stdout);
+        }
+    }
+});
+
+test("Windows source and model paths select the same unit as repository paths", { skip: process.platform !== "win32" }, () => {
+    const file = "src/a/b/Lock.model/Check.tla";
+    assert.deepEqual(checkCommand(tla, ["src\\a\\b\\Lock.model\\Check.tla"]), checkCommand(tla, [file]));
+    const selected = (source: string) => tla.commands.prove(unit({ name: "Lock", source, files: [source] }));
+    assert.deepEqual(selected("src\\a\\b\\lock.ts"), selected("src/a/b/lock.ts"));
 });
 
 test("CI checks every direct configuration in source-local and older units, but not replay, negative or unrelated inputs", { skip: process.platform === "win32" }, async () => {

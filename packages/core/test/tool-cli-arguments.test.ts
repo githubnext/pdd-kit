@@ -305,10 +305,9 @@ test("the TLA+ check of a mutated spec module runs its own folder's configuratio
   assert.equal(ran.status, 0, `${ran.stdout}${ran.stderr}`);
   assert.match(ran.stdout, /^== TLC on src\/a;id b\/Lock\.model\/MC\.tla with src\/a;id b\/Lock\.model\/MC\.cfg$/m);
   assert.equal(existsSync(join(dir, "id-ran")), false, "nothing in the folder's name ran");
-  // The same spec module named Windows' way, with backslashes, has the same check.
-  const windows = await tool("tla", "knowledge", "src\\a;id b\\Lock.model\\Spec.tla");
-  assert.equal(windows.code, 0, windows.out);
-  assert.ok(windows.out.includes(`check \`${line}\`; prove`), windows.out);
+  const native = await tool("tla", "knowledge", join("src", "a;id b", "Lock.model", "Spec.tla"));
+  assert.equal(native.code, 0, native.out);
+  assert.ok(native.out.includes(`check \`${line}\`; prove`), native.out);
 });
 
 // TLC copies each standard module it reads into java.io.tmpdir and deletes it when it exits, so runs that share one can

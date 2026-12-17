@@ -1,4 +1,4 @@
-import { posix } from "node:path";
+import { posix, sep } from "node:path";
 
 import { fromRelative } from "../../path-rules.ts";
 import { legacyRoot, modelSuffix } from "../layout.ts";
@@ -22,7 +22,7 @@ function localFolder(file: string): string | undefined {
 }
 
 export function tlaUnitFolders(unit: ModelUnit): string[] {
-  const files = [unit.source.split("::")[0]!, ...unit.files].map(file => fromRelative(file, false, "\\") ?? file);
+  const files = [unit.source.split("::")[0]!, ...unit.files].map(file => fromRelative(file, false, sep) ?? file);
   const source = files[0]!;
   const local = files.map(localFolder).filter(folder => folder !== undefined);
   const earlier = configFolders(files, previousRoot, verifiedRoot, "", "").filter(Boolean);
