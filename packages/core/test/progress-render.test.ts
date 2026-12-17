@@ -707,6 +707,16 @@ test("only plan steps move a plan: an inline check recorded in a plan's history 
   assert.equal(focusPlan({ version: 1, setup: [], plans: [unmoved, beta] })?.slug, "beta", "a history with no plan step is no move");
 });
 
+test("show --format mermaid prints each move back's own time, with an inline check recorded before it in the plan's history", () => {
+  const time = (hm: string) => `2026-12-16T${hm}:00.000Z`;
+  const history: HistoryEntry[] = [
+    { step: "plan.intent", at: time("09:00") }, { step: "quick.checking", at: time("09:05") }, { step: "plan.spec", at: time("09:10") },
+    { step: "plan.review", at: time("09:20"), try: 1 }, { step: "plan.spec", at: time("09:30") },
+  ];
+  const record: ProgressRecord = { version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 1, attack: 0 }, backends: [], history }] };
+  assert.deepEqual((mermaidGraph(record) ?? "").split("\n").filter(line => line.includes("==>")), ["  m2 ==>|\"no · ↩ 09:30\"| m1"]);
+});
+
 test("show --format mermaid draws all five moves back from security testing to the contracts", () => {
   const history: HistoryEntry[] = [{ step: "plan.spec", at: "2026-12-15T13:00:00.000Z" }];
   for (let n = 0; n < 5; n++) {
