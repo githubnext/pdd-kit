@@ -1838,7 +1838,7 @@ export function metroCompose(commands: MapCommand[], height: number, width: numb
 /** The layout of a map with no stations: nothing to place. */
 //@ pure
 export function emptyLayout(): MetroLayout {
-  //@ ensures !\result.narrow
+  //@ ensures !\result.narrow && \result.perRow === 1 && \result.stationRow.length === 0 && \result.stationSlot.length === 0 && \result.stationX.length === 0
   return {
     narrow: false, perRow: 1, turn: 0, height: 0,
     stationRow: [], stationSlot: [], stationX: [],
@@ -1870,6 +1870,13 @@ export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[
   //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
   // No cell holds a control character
   //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
+  // Reading the map's rows in snake order visits the stations in milestone order, each at its column on a row that runs its way
+  //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
+  //@ ensures stations.length > 0 ==> (\result.layout.stationRow[0] === 0 && \result.layout.stationSlot[0] === 0)
+  //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> ((\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] && \result.layout.stationSlot[i + 1] === \result.layout.stationSlot[i] + 1) || (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 && \result.layout.stationSlot[i + 1] === 0)))
+  //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
+  //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
+  //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
   // A map narrower than 5 columns puts one station on each row
   //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
   if (stations.length === 0) return { cells: [], tones: [], owners: [], overlap: false, commands: [], selected: noStation, layout: emptyLayout() };
@@ -2123,4 +2130,111 @@ export function spotOneStation(): number {
 export function spotEmptyLayout(): number {
   const layout = metroLayout([], [], [], 40);
   return layout.perRow >= 1 && layout.stationRow.length === 0 ? 1 : 0;
+}
+
+// pdd_spot: A stopped station was reached, so the line into it is solid.
+//@ ensures \result === 1
+export function spotStoppedReached(): number {
+  const stations: MapStation[] = [{ milestone: 6, status: "stopped", selected: false, tries: "", cap: 0, redone: 0, repairs: 0 }];
+  return reached(stations, 0) ? 1 : 0;
+}
+
+// pdd_spot: Security testing that is running may stop the run, and says so last.
+//@ ensures \result === "may stop"
+export function spotMayStop(): string {
+  const station: MapStation = { milestone: 6, status: "now", selected: false, tries: "", cap: 0, redone: 0, repairs: 0 };
+  let notes: string[] = [];
+  notes = noteTexts(station, false);
+  return notes.length > 0 ? notes[notes.length - 1]! : "";
+}
+
+// pdd_spot: Security testing that stopped the run has no notes: it no longer may stop.
+//@ ensures \result === 0
+export function spotStoppedHasNoNotes(): number {
+  const station: MapStation = { milestone: 6, status: "stopped", selected: false, tries: "", cap: 0, redone: 0, repairs: 0 };
+  let notes: string[] = [];
+  notes = noteTexts(station, false);
+  return notes.length;
+}
+
+// pdd_spot: A finished loop's tries are dim, not in the tone of what runs now.
+//@ ensures \result === "m"
+export function spotFinishedTriesTone(): string {
+  const station: MapStation = { milestone: 2, status: "done", selected: false, tries: "2 tries", cap: 0, redone: 0, repairs: 0 };
+  let tones: string[] = [];
+  tones = noteTones(station);
+  return tones.length > 0 ? tones[0]! : "";
+}
+
+// pdd_spot: At 4 columns each station has its own row, even when no label would make it wider.
+//@ ensures \result === 1
+export function spotNarrowOneARow(): number {
+  const stations: MapStation[] = [
+    { milestone: 8, status: "done", selected: false, tries: "", cap: 0, redone: 0, repairs: 0 },
+    { milestone: 8, status: "now", selected: false, tries: "", cap: 0, redone: 0, repairs: 0 },
+  ];
+  const layout = metroLayout(stations, [], [], 4);
+  return layout.perRow;
+}
+
+// pdd_spot: A text's character stands in its cell: "ab" put at column 1 shows b at column 2, unless parts overlap.
+//@ ensures \result === 1
+export function spotOwnedCell(): number {
+  const drawing = metroCompose([{ kind: "put", x: 1, y: 0, text: "ab", tones: "mm", to: 0, track: false, selected: false }], 1, 10, false, noStation);
+  const row = 0 < drawing.cells.length ? drawing.cells[0]! : [];
+  return drawing.overlap || (2 < row.length && row[2]! === "b") ? 1 : 0;
+}
+
+// pdd_spot: Two texts on the same cell overlap, even when their characters are the same.
+//@ ensures \result === 1
+export function spotSameCellOverlaps(): number {
+  const drawing = metroCompose([
+    { kind: "put", x: 0, y: 0, text: "a", tones: "m", to: 0, track: false, selected: false },
+    { kind: "put", x: 0, y: 0, text: "a", tones: "m", to: 0, track: false, selected: false },
+  ], 1, 10, false, noStation);
+  return drawing.overlap ? 1 : 0;
+}
+
+// pdd_spot: Only the selected text is in the selected tone: a text beside it is not.
+//@ ensures \result === 1
+export function spotSelectedToneOnlyThere(): number {
+  const drawing = metroCompose([
+    { kind: "put", x: 0, y: 0, text: "a", tones: "m", to: 0, track: false, selected: true },
+    { kind: "put", x: 2, y: 0, text: "b", tones: "m", to: 0, track: false, selected: false },
+  ], 1, 10, false, 0);
+  const row = 0 < drawing.tones.length ? drawing.tones[0]! : [];
+  return 2 < row.length && row[2]! === "S" ? 0 : 1;
+}
+
+// pdd_spot: A control character in a text never reaches a cell: every cell shows as itself.
+//@ ensures \result === 1
+export function spotNoControlCell(): number {
+  const drawing = metroCompose([{ kind: "put", x: 0, y: 0, text: "\u001b", tones: "m", to: 0, track: false, selected: false }], 1, 10, false, noStation);
+  const row = 0 < drawing.cells.length ? drawing.cells[0]! : [];
+  return 0 < row.length && plainCell(row[0]!) !== row[0]! ? 0 : 1;
+}
+
+// pdd_spot: The map draws the second station's mark, now, as ● at its row and column, unless parts overlap.
+//@ ensures \result === 1
+export function spotMapMark(): number {
+  const stations: MapStation[] = [
+    { milestone: 0, status: "done", selected: false, tries: "", cap: 0, redone: 0, repairs: 0 },
+    { milestone: 1, status: "now", selected: false, tries: "", cap: 0, redone: 0, repairs: 0 },
+  ];
+  const drawing = metroMap(stations, [], [], 40, false);
+  const line = lineOf(drawing.layout, 1);
+  const x = numberOf(drawing.layout.stationX, 1, 0);
+  const row = rowOf(drawing.cells, line);
+  return drawing.overlap || line < 0 || line >= drawing.cells.length || x < 0 || x >= 40 || (x < row.length && row[x]! === "●") ? 1 : 0;
+}
+
+// pdd_spot: The map draws the selected station's label as its selected item, the line under its mark.
+//@ ensures \result === 1
+export function spotMapSelection(): number {
+  const stations: MapStation[] = [
+    { milestone: 0, status: "done", selected: false, tries: "", cap: 0, redone: 0, repairs: 0 },
+    { milestone: 1, status: "now", selected: true, tries: "", cap: 0, redone: 0, repairs: 0 },
+  ];
+  const drawing = metroMap(stations, [], [], 40, false);
+  return drawing.selected >= 0 && drawing.selected < drawing.commands.length && drawing.commands[drawing.selected]!.y === lineOf(drawing.layout, 1) + 1 ? 1 : 0;
 }

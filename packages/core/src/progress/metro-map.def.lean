@@ -1700,6 +1700,10 @@ method metroCompose (commands : Array MapCommand) (height : Int) (width : Int) (
 
 method emptyLayout  returns (res : MetroLayout)
   ensures ensures_1: (¬(res.narrow) : Prop)
+  ensures ensures_2: (res.perRow = 1 : Prop)
+  ensures ensures_3: ((res.stationRow).size = 0 : Prop)
+  ensures ensures_4: ((res.stationSlot).size = 0 : Prop)
+  ensures ensures_5: ((res.stationX).size = 0 : Prop)
   do
     return Pure.emptyLayout
 
@@ -1716,7 +1720,16 @@ method metroMap (stations : Array MapStation) (moves : Array MapMove) (tags : Ar
   ensures ensures_9: (Pure.selectedFrom stations 0 ≥ 0 → res.selected ≥ 0 ∧ res.selected < (res.commands).size ∧ (res.commands[(res.selected).toNat]!).kind = "put" ∧ (res.commands[(res.selected).toNat]!).x = Pure.numberAt (res.layout).stationX (Pure.selectedFrom stations 0) 0 ∧ (res.commands[(res.selected).toNat]!).y = Pure.stationLine res.layout (Pure.selectedFrom stations 0) + 1 ∧ (res.commands[(res.selected).toNat]!).text = Pure.cut (milestoneShortName (stations[(Pure.selectedFrom stations 0).toNat]!).milestone) (labelRoom width) ascii : Prop)
   ensures ensures_10: (Pure.selectedFrom stations 0 < 0 → res.selected ≥ 0 → Pure.selectedMoveFrom moves 0 ≥ 0 ∧ (res.commands[(res.selected).toNat]!).kind = "put" ∧ (res.commands[(res.selected).toNat]!).y = Pure.numberAt (res.layout).moveLine (Pure.selectedMoveFrom moves 0) 0 : Prop)
   ensures ensures_11: (∀ y : Nat, ∀ x : Nat, y < (res.cells).size → x < (res.cells[y]!).size → ¬(Pure.isControl res.cells[y]![x]!) : Prop)
-  ensures ensures_12: ((res.layout).narrow → (res.layout).perRow = 1 : Prop)
+  ensures ensures_12: ((res.layout).perRow ≥ 1 : Prop)
+  ensures ensures_13: (((res.layout).stationRow).size = stations.size : Prop)
+  ensures ensures_14: (((res.layout).stationSlot).size = stations.size : Prop)
+  ensures ensures_15: (((res.layout).stationX).size = stations.size : Prop)
+  ensures ensures_16: (stations.size > 0 → (res.layout).stationRow[0]! = 0 ∧ (res.layout).stationSlot[0]! = 0 : Prop)
+  ensures ensures_17: (∀ i : Nat, i + 1 < ((res.layout).stationRow).size → i + 1 < ((res.layout).stationSlot).size → (res.layout).stationRow[i + 1]! = (res.layout).stationRow[i]! ∧ (res.layout).stationSlot[i + 1]! = (res.layout).stationSlot[i]! + 1 ∨ (res.layout).stationRow[i + 1]! = (res.layout).stationRow[i]! + 1 ∧ (res.layout).stationSlot[i + 1]! = 0 : Prop)
+  ensures ensures_18: (∀ i : Nat, i < ((res.layout).stationSlot).size → (res.layout).stationSlot[i]! ≥ 0 ∧ (res.layout).stationSlot[i]! < (res.layout).perRow : Prop)
+  ensures ensures_19: (∀ i : Nat, i + 1 < ((res.layout).stationRow).size → i + 1 < ((res.layout).stationSlot).size → (res.layout).stationRow[i + 1]! = (res.layout).stationRow[i]! + 1 → (res.layout).stationSlot[i]! = (res.layout).perRow - 1 : Prop)
+  ensures ensures_20: (∀ i : Nat, i < ((res.layout).stationX).size → i < ((res.layout).stationRow).size → i < ((res.layout).stationSlot).size → (res.layout).stationX[i]! = (if (res.layout).narrow then 0 else if Int.tmod (res.layout).stationRow[i]! 2 = 1 then 2 + 12 * ((res.layout).perRow - 1 - (res.layout).stationSlot[i]!) else 2 + 12 * (res.layout).stationSlot[i]!) : Prop)
+  ensures ensures_21: ((res.layout).narrow → (res.layout).perRow = 1 : Prop)
   do
     if stations.size = 0 then
       let _t220 ← emptyLayout
@@ -1884,3 +1897,103 @@ method spotEmptyLayout  returns (res : Int)
     let _t243 ← metroLayout #[] #[] #[] 40
     let layout := _t243
     return if layout.perRow ≥ 1 && (layout.stationRow).size = 0 then 1 else 0
+
+method spotStoppedReached  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    let mut stations : Array MapStation := #[{ milestone := 6, status := "stopped", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }]
+    let _t244 ← reached stations 0
+    return if _t244 then 1 else 0
+
+method spotMayStop  returns (res : String)
+  ensures ensures_1: (res = "may stop" : Prop)
+  do
+    let station := { milestone := 6, status := "now", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }
+    let mut notes : Array String := #[]
+    notes ← noteTexts station false
+    return if notes.size > 0 then notes[notes.size - 1]! else ""
+
+method spotStoppedHasNoNotes  returns (res : Int)
+  ensures ensures_1: (res = 0 : Prop)
+  do
+    let station := { milestone := 6, status := "stopped", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }
+    let mut notes : Array String := #[]
+    notes ← noteTexts station false
+    return notes.size
+
+method spotFinishedTriesTone  returns (res : String)
+  ensures ensures_1: (res = "m" : Prop)
+  do
+    let station := { milestone := 2, status := "done", selected := false, tries := "2 tries", cap := 0, redone := 0, repairs := 0 }
+    let mut tones : Array String := #[]
+    tones ← noteTones station
+    return if tones.size > 0 then tones[0]! else ""
+
+method spotNarrowOneARow  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    let mut stations : Array MapStation := #[{ milestone := 8, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 8, status := "now", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }]
+    let _t245 ← metroLayout stations #[] #[] 4
+    let layout := _t245
+    return layout.perRow
+
+method spotOwnedCell  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    let _t246 ← metroCompose #[{ kind := "put", x := 1, y := 0, text := "ab", tones := "mm", «to» := 0, track := false, selected := false }] 1 10 false noStation
+    let drawing := _t246
+    let mut row : Array String := if 0 < (drawing.cells).size then drawing.cells[0]! else #[]
+    return if drawing.overlap || 2 < row.size && row[2]! = "b" then 1 else 0
+
+method spotSameCellOverlaps  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    let _t247 ← metroCompose #[{ kind := "put", x := 0, y := 0, text := "a", tones := "m", «to» := 0, track := false, selected := false }, { kind := "put", x := 0, y := 0, text := "a", tones := "m", «to» := 0, track := false, selected := false }] 1 10 false noStation
+    let drawing := _t247
+    return if drawing.overlap then 1 else 0
+
+method spotSelectedToneOnlyThere  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    let _t248 ← metroCompose #[{ kind := "put", x := 0, y := 0, text := "a", tones := "m", «to» := 0, track := false, selected := true }, { kind := "put", x := 2, y := 0, text := "b", tones := "m", «to» := 0, track := false, selected := false }] 1 10 false 0
+    let drawing := _t248
+    let mut row : Array String := if 0 < (drawing.tones).size then drawing.tones[0]! else #[]
+    return if 2 < row.size && row[2]! = "S" then 0 else 1
+
+method spotNoControlCell  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    let _t249 ← metroCompose #[{ kind := "put", x := 0, y := 0, text := "", tones := "m", «to» := 0, track := false, selected := false }] 1 10 false noStation
+    let drawing := _t249
+    let mut row : Array String := if 0 < (drawing.cells).size then drawing.cells[0]! else #[]
+    let mut _branch16 : Bool := 0 < row.size
+    if _branch16 then
+      let _t250 ← plainCell row[0]!
+      _branch16 := _t250 ≠ row[0]!
+    return if _branch16 then 0 else 1
+
+method spotMapMark  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    let mut stations : Array MapStation := #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 1, status := "now", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }]
+    let _t251 ← metroMap stations #[] #[] 40 false
+    let drawing := _t251
+    let _t252 ← lineOf drawing.layout 1
+    let line := _t252
+    let _t253 ← numberOf (drawing.layout).stationX 1 0
+    let x := _t253
+    let _t254 ← rowOf drawing.cells line
+    let mut row : Array String := _t254
+    return if drawing.overlap || line < 0 || line ≥ (drawing.cells).size || x < 0 || x ≥ 40 || x < row.size && row[x.toNat]! = "●" then 1 else 0
+
+method spotMapSelection  returns (res : Int)
+  ensures ensures_1: (res = 1 : Prop)
+  do
+    let mut stations : Array MapStation := #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 1, status := "now", selected := true, tries := "", cap := 0, redone := 0, repairs := 0 }]
+    let _t255 ← metroMap stations #[] #[] 40 false
+    let drawing := _t255
+    let mut _branch17 : Bool := drawing.selected ≥ 0 && drawing.selected < (drawing.commands).size
+    if _branch17 then
+      let _t256 ← lineOf drawing.layout 1
+      _branch17 := (drawing.commands[(drawing.selected).toNat]!).y = _t256 + 1
+    return if _branch17 then 1 else 0

@@ -502,6 +502,9 @@ prove_correct ownersFrom by
 prove_correct ownersAt by
   velvet_vcgen [ownersAt] with (expose_names; try finish)
 
+prove_correct blankAt by
+  velvet_vcgen [blankAt] with (expose_names; try finish)
+
 prove_correct cellAt by
   velvet_vcgen [cellAt] with (expose_names; try finish)
 
@@ -1021,6 +1024,8 @@ prove_correct metroMap by
   velvet_vcgen [metroMap] with (expose_names; try finish)
   all_goals (try simp only [natCast_def] at *)
   all_goals first
+    | assumption
+    | (simp_all; done)
     | (simp [noStation]; done)
     | (intro h
        rw [selectedFrom_end _ _ (by omega)] at h
@@ -1181,3 +1186,124 @@ prove_correct spotOneStation by
 
 prove_correct spotEmptyLayout by
   velvet_vcgen [spotEmptyLayout] with (expose_names; try finish)
+
+
+prove_correct spotStoppedReached by
+  velvet_vcgen [spotStoppedReached] with (expose_names; try finish)
+
+prove_correct spotMayStop by
+  velvet_vcgen [spotMayStop] with (expose_names; try finish)
+  all_goals
+    have hm : Pure.mayStop { milestone := 6, status := "now", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 } = true := by
+      simp [Pure.mayStop]
+    obtain ⟨h0, h1⟩ := ensures_4 hm
+    rw [if_pos h0]; exact h1
+
+prove_correct spotStoppedHasNoNotes by
+  velvet_vcgen [spotStoppedHasNoNotes] with (expose_names; try finish)
+  all_goals
+    rw [ensures_1]
+    simp [Pure.notesUnder, Pure.mayStop, Pure.hasLoopNote]
+
+prove_correct spotFinishedTriesTone by
+  velvet_vcgen [spotFinishedTriesTone] with (expose_names; try finish)
+
+prove_correct spotNarrowOneARow by
+  velvet_vcgen [spotNarrowOneARow] with (expose_names; try finish)
+
+prove_correct spotOwnedCell by
+  velvet_vcgen [spotOwnedCell] with (expose_names; try finish)
+  all_goals
+    try simp only [natCast_def] at *
+    have hc1 : a.cells.size = 1 := by omega
+    by_cases hov : a.overlap = true
+    · simp [hov]
+    · have h := (ensures_5 hov 0 (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) 1 (by decide) (by decide) (by simp)).1
+      simp only [List.getElem!_toArray, List.getElem!_cons_zero] at h
+      have hb : Pure.plainCell (JSString.slice "ab" ((1 : Nat) : Int) (((1 : Nat) : Int) + 1)) = "b" := by decide
+      rw [hb, cellAt_eq, if_pos (by omega)] at h
+      have h2 : Pure.blankAt a.cells[0]! ((2 : Nat) : Int) = "b" := by simpa using h
+      obtain ⟨hl, hv⟩ := blankAt_hit a.cells[0]! 2 (by rw [h2]; decide)
+      rw [h2] at hv
+      have hv' : a.cells[0]![2]! = "b" := hv.symm
+      have hc : 0 < a.cells.size := by omega
+      rw [if_pos]
+      simp only [Bool.or_eq_true, if_pos hc, Bool.and_eq_true, decide_eq_true_eq]
+      exact Or.inr ⟨hl, hv'⟩
+
+prove_correct spotSameCellOverlaps by
+  velvet_vcgen [spotSameCellOverlaps] with (expose_names; try finish)
+  all_goals
+    by_cases hov : a.overlap = true
+    · simp [hov]
+    · exfalso
+      have h0 := (ensures_5 hov 0 (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) 0 (by decide) (by decide) (by simp)).2.2
+      have h1 := (ensures_5 hov 1 (by simp) (by simp) (by simp) (by simp) (by simp) (by simp) 0 (by decide) (by decide) (by simp)).2.2
+      simp at h0 h1
+      rw [h0] at h1
+      exact absurd h1 (by decide)
+
+prove_correct spotSelectedToneOnlyThere by
+  velvet_vcgen [spotSelectedToneOnlyThere] with (expose_names; try finish)
+  all_goals
+    try simp only [natCast_def] at *
+    rw [if_neg]
+    intro h
+    have hc : 0 < a.tones.size := by omega
+    simp only [if_pos hc, Bool.and_eq_true, decide_eq_true_eq] at h
+    exact absurd (ensures_6 0 2 hc h.1 h.2) (by decide)
+
+prove_correct spotNoControlCell by
+  velvet_vcgen [spotNoControlCell] with (expose_names; try finish)
+  all_goals
+    try simp only [natCast_def] at *
+    first
+    | rfl
+    | (split_ifs with h
+       · exfalso
+         simp only [decide_eq_true_eq] at if_cond h
+         have hc : 0 < a.cells.size := by omega
+         rw [if_pos hc] at if_cond h ensures_1_1
+         rw [ensures_1_1, plainCell_def, if_neg (ensures_7 0 0 hc if_cond)] at h
+         exact h rfl
+       · rfl)
+
+prove_correct spotMapMark by
+  velvet_vcgen [spotMapMark] with (expose_names; try finish)
+  all_goals
+    try simp only [natCast_def] at *
+    have key : ¬a.overlap = true → 0 ≤ a_1 → a_1 < a.cells.size → 0 ≤ a_2 → a_2 < 40 → a_2 < a_3.size ∧ a_3[a_2.toNat]! = "●" := by
+      intro hov h1 h2 h3 h4
+      rw [ensures_1_1] at h1 h2
+      rw [ensures_1_2] at h3 h4
+      have h := (ensures_5 hov 1 (by decide) (by simpa using h1) (by simpa using h2) (by simpa using h3) (by simpa using h4)).1
+      simp only [Nat.cast_one] at h
+      rw [← ensures_1_1, ← ensures_1_2, cellAt_row, ← ensures_1_3] at h
+      have hm : Pure.blankAt a_3 a_2 = "●" := by rw [h]; decide
+      obtain ⟨n, hn⟩ : ∃ n : Nat, (n : Int) = a_2 := ⟨a_2.toNat, by omega⟩
+      rw [← hn] at hm
+      obtain ⟨hl, hv⟩ := blankAt_hit a_3 n (by rw [hm]; decide)
+      rw [hm] at hv
+      have hv' : a_3[n]! = "●" := hv.symm
+      rw [← hn]
+      exact ⟨by omega, by simpa using hv'⟩
+    split_ifs with hc
+    · rfl
+    · exfalso
+      simp only [Bool.or_eq_true, decide_eq_true_eq, Bool.and_eq_true, not_or, not_and, not_lt] at hc
+      obtain ⟨⟨⟨⟨⟨h0, h1⟩, h2⟩, h3⟩, h4⟩, h5⟩ := hc
+      obtain ⟨k1, k2⟩ := key h0 h1 (by omega) h3 (by omega)
+      exact h5 k1 k2
+
+prove_correct spotMapSelection by
+  velvet_vcgen [spotMapSelection] with (expose_names; try finish)
+  all_goals
+    try simp only [natCast_def] at *
+    have hs : Pure.selectedFrom #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 },
+        { milestone := 1, status := "now", selected := true, tries := "", cap := 0, redone := 0, repairs := 0 }] 0 = 1 := by
+      rw [selectedFrom_miss _ 0 (by decide) (by decide), selectedFrom_hit _ 1 (by decide) (by decide)]; rfl
+    obtain ⟨h1, h2, _, _, hy, _⟩ := ensures_9 (by rw [hs]; decide)
+    rw [hs] at hy
+    first
+    | (simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, not_lt] at if_cond; exfalso; omega)
+    | (rw [if_pos (by rw [hy, ensures_1_1]; simp)])

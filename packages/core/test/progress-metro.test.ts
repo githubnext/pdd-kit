@@ -2,7 +2,10 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { metroRows } from "../src/progress/metro.ts";
+import { metroInput, metroRows } from "../src/progress/metro.ts";
+import { metroCompose, metroLayout, metroMap, noStation, textCommand, type MapStation } from "../src/progress/metro-map.ts";
+import { columnsOf } from "../src/progress/columns.ts";
+import { parseRecord } from "../src/progress/progress-record.ts";
 import type { ProgressRecord } from "../src/progress/progress-record.ts";
 import { milestoneShortNames, progressGroups, type ProgressGroup, type RenderStyle, type Span } from "../src/progress/render.ts";
 
@@ -531,4 +534,72 @@ test("the longest real history draws, every fold open, at every width in both st
       for (const line of text(metroRows({ groups }, width, style))) assert.ok([...line].length <= width, `${[...line].length} > ${width}: ${line}`);
     }
   }
+});
+
+// Regressions for metro review round 1's reproducers.
+
+const twoStations = [
+  { milestone: 0, status: "done", mark: "✓", label: "intent", key: "k0" },
+  { milestone: 1, status: "now", mark: "●", label: "contracts", key: "k1" },
+] as const;
+const planOf = (items: readonly object[], label = "Plan") => ({ groups: [{ label, status: "now", mark: "●", done: 1, total: 2, items }] }) as unknown as Parameters<typeof metroRows>[0];
+const mapStation = (milestone: number, status: MapStation["status"]): MapStation => ({ milestone, status, selected: false, tries: "", cap: 0, redone: 0, repairs: 0 });
+
+test("a jump to a milestone below 0 is left out, not drawn as a fold", () => {
+  const jump = { status: "done", mark: "↩", label: "back", jump: { from: 1, to: -1, at: "2026-12-15T14:02:00Z" }, key: "j1" };
+  assert.deepEqual(text(metroRows(planOf([...twoStations, jump]), 40, {})), ["  ● Plan  1 of 2 done", "  ✓━━━━━━━━━━━●", "  intent      contracts"]);
+});
+
+test("a jump back to its own station draws as a stub above it", () => {
+  const jump = { status: "done", mark: "↩", label: "self", jump: { from: 1, to: 1, at: "2026-12-15T14:02:00Z" }, key: "j1" };
+  assert.deepEqual(text(metroRows(planOf([...twoStations, jump]), 40, {})), [
+    "  ● Plan  1 of 2 done", "              ↩ to contracts · 14:02", "              ┃", "  ✓━━━━━━━━━━━●", "  intent      contracts",
+  ]);
+});
+
+test("below 5 columns each station has its own row, even with no label", () => {
+  const stations = [mapStation(8, "done"), mapStation(8, "now")];
+  const layout = metroLayout(stations, [], [], 4);
+  assert.deepEqual([layout.narrow, layout.perRow, layout.stationRow], [true, 1, [0, 1]]);
+  assert.equal(metroMap(stations, [], [], 4, false).overlap, false);
+});
+
+test("the adapter hands the map its moves in their stations' order", () => {
+  const froms = metroInput({ groups: planGroups(mixedMoves) }).moves.map(move => move.from);
+  assert.ok(froms.length >= 4, `${froms.length} moves`);
+  assert.deepEqual(froms, [...froms].sort((a, b) => a - b));
+});
+
+test("a character outside the Basic Multilingual Plane, or a wide one, is drawn as U+FFFD, and no row is wider than its width", () => {
+  const rocket = { groups: [{ label: "🚀Plan", status: "done", mark: "✓", done: 1, total: 1, items: [twoStations[0]] }] } as unknown as Parameters<typeof metroRows>[0];
+  for (let width = 1; width <= 40; width++) {
+    for (const line of text(metroRows(rocket, width, {}))) assert.doesNotMatch(line, /[\ud800-\udfff]/u);
+  }
+  const wide = planOf([{ milestone: 2, status: "now", mark: "●", label: "rev", tries: "界界界界", key: "k2" }]);
+  const rows = text(metroRows(wide, 10, {}));
+  assert.equal(rows.at(-1), "  ⟲ \ufffd\ufffd\ufffd\ufffd");
+  for (const line of rows) assert.ok(columnsOf(line) <= 10, line);
+});
+
+test("no control character reaches a row: a stage name's and a loop's are drawn as spaces", () => {
+  const dirty = planOf([{ milestone: 2, status: "now", mark: "●", label: "rev", tries: "try 1\nof 5", key: "k2" }], "Plan\x1b[31m");
+  assert.deepEqual(text(metroRows(dirty, 40, {})), ["  ● Plan [31m", "  ●", "  reviewers", "  ⟲ 1 of 5"]);
+});
+
+test("when two items share the selected key, only the first is drawn selected", () => {
+  const both = { ...planOf([{ ...twoStations[0], key: "dup" }, { ...twoStations[1], key: "dup" }]), selected: "dup" };
+  assert.deepEqual(metroRows(both, 40, {}).flat().filter(span => span.tone === "selected"), [{ text: "intent", tone: "selected" }]);
+});
+
+test("two texts on the same cells overlap, even when their characters are the same", () => {
+  assert.equal(metroCompose([textCommand(0, 0, "label", "mmmmm"), textCommand(0, 0, "label", "mmmmm")], 1, 5, false, noStation).overlap, true);
+});
+
+test("a failed run's track is solid up to its stopped station, and its tags take no rows of their own at width 1", () => {
+  const steps = ["plan.intent", "plan.backend", "plan.spec", "plan.check", "plan.review", "plan.write", "plan.intent-review", "plan.ready", "approved", "prove.implement", "prove.attack", "failed"];
+  const history = steps.map((step, k) => ({ step, at: new Date(Date.UTC(2026, 11, 15, 10, k)).toISOString(), ...(step === "plan.review" || step === "prove.attack" ? { try: 1 } : {}) }));
+  const failed = parseRecord(JSON.stringify({ version: 1, setup: [], plans: [{ slug: "metro-test", tries: { review: 1, attack: 1 }, backends: [], step: "failed", history }], active: { kind: "plan", slug: "metro-test" } }), "failed.json");
+  const groups = progressGroups(failed);
+  assert.equal(text(metroRows({ groups }, 100, {}))[1], "  ✓━━━━━━━━━━━✓━━━━━━━━━━━✓━━━━━━━━━━━✓━━━━━━━━━━━✓━━━━━━━━━━━✓━━━━━━━━━━━✗┄┄┄┄┄┄┄┄┄┄┄○");
+  assert.equal(metroRows({ groups }, 1, {}).length, 26);
 });

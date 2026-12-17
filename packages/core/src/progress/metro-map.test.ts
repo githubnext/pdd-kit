@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { ts } from "ts-morph";
-import { spotEmptyLayout, spotEmptyMap, spotFifthStationSlot, spotFourthStationWraps, spotHeight, spotLabelTones, spotLeftwardRowStartsRight, spotMarkTones, spotMarksAscii, spotMarksUnicode, spotNarrowColumn, spotOneStation, spotPlainLabel, spotRowCut, spotSecondMark, spotSecondMarkAscii, spotSecondMarkColumn, spotSelectedLabel } from "./metro-map.ts";
+import { spotEmptyLayout, spotEmptyMap, spotFifthStationSlot, spotFourthStationWraps, spotHeight, spotLabelTones, spotLeftwardRowStartsRight, spotMarkTones, spotMarksAscii, spotMarksUnicode, spotNarrowColumn, spotOneStation, spotPlainLabel, spotRowCut, spotSecondMark, spotSecondMarkAscii, spotSecondMarkColumn, spotSelectedLabel, spotStoppedReached, spotMayStop, spotStoppedHasNoNotes, spotFinishedTriesTone, spotNarrowOneARow, spotOwnedCell, spotSameCellOverlaps, spotSelectedToneOnlyThere, spotNoControlCell, spotMapMark, spotMapSelection } from "./metro-map.ts";
 
 // The proof tests are in metro-map.ts, beside the helpers their contracts name; these run them and refute their wrong twins.
 test("spotFourthStationWraps", () => assert.equal(spotFourthStationWraps(), 1));
@@ -25,6 +25,17 @@ test("spotLabelTones", () => assert.equal(spotLabelTones(), " gm "));
 test("spotEmptyMap", () => assert.equal(spotEmptyMap(), 0));
 test("spotOneStation", () => assert.equal(spotOneStation(), 1));
 test("spotEmptyLayout", () => assert.equal(spotEmptyLayout(), 1));
+test("spotStoppedReached", () => assert.equal(spotStoppedReached(), 1));
+test("spotMayStop", () => assert.equal(spotMayStop(), "may stop"));
+test("spotStoppedHasNoNotes", () => assert.equal(spotStoppedHasNoNotes(), 0));
+test("spotFinishedTriesTone", () => assert.equal(spotFinishedTriesTone(), "m"));
+test("spotNarrowOneARow", () => assert.equal(spotNarrowOneARow(), 1));
+test("spotOwnedCell", () => assert.equal(spotOwnedCell(), 1));
+test("spotSameCellOverlaps", () => assert.equal(spotSameCellOverlaps(), 1));
+test("spotSelectedToneOnlyThere", () => assert.equal(spotSelectedToneOnlyThere(), 1));
+test("spotNoControlCell", () => assert.equal(spotNoControlCell(), 1));
+test("spotMapMark", () => assert.equal(spotMapMark(), 1));
+test("spotMapSelection", () => assert.equal(spotMapSelection(), 1));
 // pdd_refute: fourth_station_stays_on_the_first_row
 //@ skip
 //@ ensures \result === 0
@@ -153,6 +164,83 @@ export function refuteEmptyLayout(): number {
 
 // The recursive lookups are spec functions that contracts name: no code that runs calls them, only their own
 // definitions do, so no list or text is too long for the stack.
+// pdd_refute: stopped_station_unreached
+//@ skip
+//@ ensures \result === 0
+export function refuteStoppedReached(): number {
+  return spotStoppedReached();
+}
+
+// pdd_refute: running_security_never_may_stop
+//@ skip
+//@ ensures \result === ""
+export function refuteMayStop(): string {
+  return spotMayStop();
+}
+
+// pdd_refute: stopped_security_still_may_stop
+//@ skip
+//@ ensures \result === 1
+export function refuteStoppedHasNoNotes(): number {
+  return spotStoppedHasNoNotes();
+}
+
+// pdd_refute: finished_tries_in_the_now_tone
+//@ skip
+//@ ensures \result === "n"
+export function refuteFinishedTriesTone(): string {
+  return spotFinishedTriesTone();
+}
+
+// pdd_refute: narrow_map_fits_eight_a_row
+//@ skip
+//@ ensures \result === 8
+export function refuteNarrowOneARow(): number {
+  return spotNarrowOneARow();
+}
+
+// pdd_refute: text_misses_its_cell
+//@ skip
+//@ ensures \result === 0
+export function refuteOwnedCell(): number {
+  return spotOwnedCell();
+}
+
+// pdd_refute: same_glyphs_share_a_cell
+//@ skip
+//@ ensures \result === 0
+export function refuteSameCellOverlaps(): number {
+  return spotSameCellOverlaps();
+}
+
+// pdd_refute: selected_tone_spills_beside
+//@ skip
+//@ ensures \result === 0
+export function refuteSelectedToneOnlyThere(): number {
+  return spotSelectedToneOnlyThere();
+}
+
+// pdd_refute: control_character_reaches_a_cell
+//@ skip
+//@ ensures \result === 0
+export function refuteNoControlCell(): number {
+  return spotNoControlCell();
+}
+
+// pdd_refute: map_drops_a_mark
+//@ skip
+//@ ensures \result === 0
+export function refuteMapMark(): number {
+  return spotMapMark();
+}
+
+// pdd_refute: map_draws_no_selection
+//@ skip
+//@ ensures \result === 0
+export function refuteMapSelection(): number {
+  return spotMapSelection();
+}
+
 test("only clauses and the spec functions themselves call the recursive lookups", () => {
   const recursive = new Set(["numberFrom", "numberAt", "textFrom", "textAt", "flagFrom", "flagAt", "repeated", "stationLine", "tagFrom", "nextTagFrom", "rowFrom", "rowAt", "ownersFrom", "ownersAt", "blankAt", "cellAt", "ownerAt", "selectedFrom", "selectedMoveFrom", "commandFrom", "commandAt"]);
   const file = fileURLToPath(new URL("./metro-map.ts", import.meta.url));
