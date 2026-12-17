@@ -594,6 +594,30 @@ test("Tab moves on from the plan shown when the plan the last Tab chose has left
   assert.match(panel.render(80)[0]!, /gamma/);
 });
 
+test("a record edited to hold two plans with one slug keeps the last, and Tab goes through every plan left", native, async t => {
+  const root = await project(t);
+  const at = "2026-12-15T12:00:00.000Z";
+  const plan = (slug: string, step: string) => ({ slug, step, tries: { review: 0, attack: 0 }, backends: [], history: [{ step, at }] });
+  await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
+  await writeFile(join(root, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" },
+    plans: [plan("refunds", "plan.spec"), plan("refunds", "prove.implement"), plan("ledger", "plan.write")] }));
+  assert.deepEqual((await readProgress(root)).plans.map(kept => `${kept.slug} ${kept.step}`), ["refunds prove.implement", "ledger plan.write"]);
+  let wake: () => void = () => {};
+  const shownAs = (heading: string) => new Promise<void>(done => void (wake = () => { if (panel.render(80)[0]!.includes(heading)) done(); }));
+  let next = shownAs("refunds (1 of 2)");
+  const panel = progressPanel(root, { ...plainHost, requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b" });
+  t.after(() => panel.dispose());
+  await next;
+  const first = panel.render(80)[0]!;
+  next = shownAs("ledger (2 of 2)");
+  assert.equal(panel.handleInput("\t"), true);
+  await next;
+  next = shownAs("refunds (1 of 2)");
+  assert.equal(panel.handleInput("\t"), true);
+  await next;
+  assert.equal(panel.render(80)[0], first, "Tab comes back to the refunds plan kept");
+});
+
 test("the files' fingerprint follows their content: a touched file keeps it; an edit, a new file or a removed one changes it; .pdd-kit never does", native, async t => {
   const root = await project(t, true);
   execFileSync("git", ["-C", root, "add", "."]);

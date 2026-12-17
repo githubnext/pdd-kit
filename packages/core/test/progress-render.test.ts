@@ -625,6 +625,8 @@ test("an item opens the recorded steps it names at their places in the whole his
   const items = progressGroups(record)[0]!.items;
   const move = items.find(item => item.jump !== undefined)!;
   assert.deepEqual(move.entries, [history[4]], "the move back opens plan.spec, the step it moved to, with its chat");
+  assert.equal(move.jump?.at, history[4]!.at, "the move back shows the time of the step it moved to, read at its place in the whole history");
+  assert.notEqual(move.jump?.at, history[3]!.at, "not the time of the entry at its place among the plan steps alone");
   assert.deepEqual(items.find(item => item.milestone === 1)!.entries, [history[1], history[4], history[5]]);
   assert.deepEqual(items.find(item => item.milestone === 2)!.entries, [history[2]]);
 });
@@ -748,6 +750,18 @@ test("the reviewers' and security testing's folds open alone, and neither counts
   assert.deepEqual(stages(), ["Plan now 1 of 5, folds fold:plan:refunds:2, 3 moves back", "Prove to-do 0 of 2, folds fold:plan:refunds:6, 3 moves back"]);
   assert.deepEqual(stages(new Set(["fold:plan:refunds:2"])), ["Plan now 1 of 5, folds fold:plan:refunds:2, 4 moves back", "Prove to-do 0 of 2, folds fold:plan:refunds:6, 3 moves back"]);
   assert.deepEqual(stages(new Set(["fold:plan:refunds:6"])), ["Plan now 1 of 5, folds fold:plan:refunds:2, 3 moves back", "Prove to-do 0 of 2, folds fold:plan:refunds:6, 4 moves back"]);
+});
+
+test("show --format mermaid draws each finished loop's tries: two tries at the reviewers and two at security testing", () => {
+  const time = (hm: string) => `2026-12-17T${hm}:00.000Z`;
+  const steps: [string, string, number?][] = [
+    ["plan.spec", "14:00"], ["plan.review", "14:01", 1], ["plan.review", "14:02", 2], ["plan.write", "14:03"], ["plan.ready", "14:04"], ["approved", "14:05"],
+    ["prove.implement", "14:06"], ["prove.attack", "14:07", 1], ["prove.repair", "14:08"], ["prove.attack", "14:09", 2], ["proved", "14:10"],
+  ];
+  const history = steps.map(([step, at, tries]) => ({ step, at: time(at), ...tries === undefined ? {} : { try: tries } })) as HistoryEntry[];
+  const record: ProgressRecord = { version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "proved", tries: { review: 0, attack: 0 }, backends: [], history }] };
+  const nodes = (mermaidGraph(record) ?? "").split("\n").filter(line => /^ {2}m[0-7]\{/.test(line)).map(line => line.split(/ -(?:->|\.->)/)[0]!.trim());
+  assert.deepEqual(nodes, ["m2{\"✓ reviewers? · 2 tries\"}:::done", "m4{\"✓ approval?\"}:::done", "m6{\"✓ security? · 2 tries\"}:::done"]);
 });
 
 test("show --format mermaid lists moves back from several milestones in the order the history records them, each with its own time, and leaves a refused move out", () => {

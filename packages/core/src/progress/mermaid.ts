@@ -231,7 +231,7 @@ export function drawsMilestone(stations: Station[], m: number): boolean {
   return found;
 }
 
-/** How many of the first `n` moves back join two of the stations: the ones the chart draws. */
+/** How many of the first `n` moves go back from one station to an earlier one: the ones the chart draws. */
 //@ pure
 export function keptBefore(stations: Station[], moves: MoveBack[], n: number): number {
   //@ type n nat
@@ -239,14 +239,15 @@ export function keptBefore(stations: Station[], moves: MoveBack[], n: number): n
   //@ decreases n
   if (n <= 0 || n > moves.length) return 0;
   return keptBefore(stations, moves, n - 1)
-    + (hasMilestone(stations, moves[n - 1]!.from, stations.length) && hasMilestone(stations, moves[n - 1]!.to, stations.length) ? 1 : 0);
+    + (hasMilestone(stations, moves[n - 1]!.from, stations.length) && hasMilestone(stations, moves[n - 1]!.to, stations.length) && moves[n - 1]!.to < moves[n - 1]!.from ? 1 : 0);
 }
 
 /**
  * The plan as the lines of a Mermaid flow chart, read left to right: its heading, each station's arrow to the next, the
  * way out of security testing when it stops and it is among the stations, each move back between two of the stations
  * in order, and the four classes the nodes use. No stations draw no chart, and a move back to or from a milestone
- * that isn't a station draws no arrow, so every node the chart names is a station's. The stations come in milestone
+ * that isn't a station draws no arrow, so every node the chart names is a station's. A move that doesn't go back, to a
+ * later milestone or its own, is no move back and draws no arrow either. The stations come in milestone
  * order, each milestone at most once, so no node is drawn two ways; any of them may be missing.
  */
 export function mermaidChart(stations: Station[], moves: MoveBack[]): string[] {
@@ -264,7 +265,7 @@ export function mermaidChart(stations: Station[], moves: MoveBack[]): string[] {
   // Security testing can stop the plan when it is blocked or fails, and the chart draws that way out only when security testing is one of its stations
   //@ ensures stations.length > 0 && wayOut(stations) === 1 ==> \result[1 + stepCount(stations.length)] === "  m6 -.->|blocked or failed| x([\"stops\"]):::todo"
   // Each move back is an arrow from the milestone it left to the one it went back to, labelled no or edit and its time, and each move back between two stations is drawn, in order
-  //@ ensures stations.length > 0 ==> forall(k: nat, (k < moves.length && hasMilestone(stations, moves[k].from, stations.length) && hasMilestone(stations, moves[k].to, stations.length)) ==> lineAt(\result, 1 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, k)) === "  m" + moves[k].from + " ==>|\"" + labelFrom((moves[k].from === 2 || moves[k].from === 4 ? "no" : "edit") + " · ↩ " + moves[k].clock, 0, false, false) + "\"| m" + moves[k].to)
+  //@ ensures stations.length > 0 ==> forall(k: nat, (k < moves.length && hasMilestone(stations, moves[k].from, stations.length) && hasMilestone(stations, moves[k].to, stations.length) && moves[k].to < moves[k].from) ==> lineAt(\result, 1 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, k)) === "  m" + moves[k].from + " ==>|\"" + labelFrom((moves[k].from === 2 || moves[k].from === 4 ? "no" : "edit") + " · ↩ " + moves[k].clock, 0, false, false) + "\"| m" + moves[k].to)
   // Note: the four classes the nodes use.
   //@ ensures stations.length > 0 ==> \result[1 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, moves.length)] === "  classDef done fill:#dafbe1,stroke:#1a7f37,color:#1a7f37"
   //@ ensures stations.length > 0 ==> \result[2 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, moves.length)] === "  classDef now fill:#fff1e5,stroke:#bc4c00,color:#bc4c00,stroke-width:3px"
@@ -300,11 +301,11 @@ export function mermaidChart(stations: Station[], moves: MoveBack[]): string[] {
     //@ invariant forall(k: nat, k + 1 < stations.length ==> 1 + k < lines.length && lines[1 + k] === "  " + stationNode(stations[k], stationLabel(stations[k])) + " " + (stations[k + 1].status === "to-do" ? "-.->" : "-->") + (stations[k].milestone === 6 ? "|proven|" : stations[k].milestone === 2 || stations[k].milestone === 4 ? "|yes|" : "") + " " + stationNode(stations[k + 1], stationLabel(stations[k + 1])))
     //@ invariant stations.length === 1 ==> 1 < lines.length && lines[1] === "  " + stationNode(stations[0], stationLabel(stations[0]))
     //@ invariant wayOut(stations) === 1 ==> lines[1 + stepCount(stations.length)] === "  m6 -.->|blocked or failed| x([\"stops\"]):::todo"
-    //@ invariant forall(k: nat, (k < j && k < moves.length && hasMilestone(stations, moves[k].from, stations.length) && hasMilestone(stations, moves[k].to, stations.length)) ==> lineAt(lines, 1 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, k)) === "  m" + moves[k].from + " ==>|\"" + labelFrom((moves[k].from === 2 || moves[k].from === 4 ? "no" : "edit") + " · ↩ " + moves[k].clock, 0, false, false) + "\"| m" + moves[k].to)
+    //@ invariant forall(k: nat, (k < j && k < moves.length && hasMilestone(stations, moves[k].from, stations.length) && hasMilestone(stations, moves[k].to, stations.length) && moves[k].to < moves[k].from) ==> lineAt(lines, 1 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, k)) === "  m" + moves[k].from + " ==>|\"" + labelFrom((moves[k].from === 2 || moves[k].from === 4 ? "no" : "edit") + " · ↩ " + moves[k].clock, 0, false, false) + "\"| m" + moves[k].to)
     //@ decreases moves.length - j
     const fromShown = drawsMilestone(stations, moves[j]!.from);
     const toShown = drawsMilestone(stations, moves[j]!.to);
-    if (fromShown && toShown) {
+    if (fromShown && toShown && moves[j]!.to < moves[j]!.from) {
       const back = moveLine(moves[j]!);
       lines.push(back);
     }
@@ -461,4 +462,12 @@ export function spotDuplicateMilestone(): boolean {
 //@ ensures \result === true
 export function spotSparseInOrder(): boolean {
   return ascending([{ milestone: 0, status: "done", tries: "", redone: 0 }, { milestone: 2, status: "now", tries: "", redone: 0 }, { milestone: 6, status: "to-do", tries: "", redone: 0 }], 3);
+}
+
+// pdd_spot: Only a move back draws an arrow: of a move forward, a move back and a move to the same milestone, the chart draws the move back alone.
+//@ ensures \result.length === 7
+//@ ensures \result[2] === "  m1 ==>|\"edit · ↩ 14:03\"| m0"
+export function spotOnlyMovesBack(): string[] {
+  return mermaidChart([{ milestone: 0, status: "done", tries: "", redone: 1 }, { milestone: 1, status: "now", tries: "", redone: 0 }],
+    [{ from: 0, to: 1, clock: "14:02" }, { from: 1, to: 0, clock: "14:03" }, { from: 1, to: 1, clock: "14:04" }]);
 }

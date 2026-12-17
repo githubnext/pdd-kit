@@ -16,3 +16,5 @@
 
 - A progress record edited by hand to hold two setup entries for one backend shows the last one, as the record would after pdd-kit wrote it, so the panel selects that row and opens its chat.
   ([#684](https://github.com/githubnext/pdd-kit/pull/684))
+- A progress record edited by hand to hold two plans with one slug shows the last of them, so Tab in the panel goes through every plan instead of stopping at the repeated one.
+  ([#684](https://github.com/githubnext/pdd-kit/pull/684))

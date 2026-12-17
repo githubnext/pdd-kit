@@ -39,8 +39,16 @@ theorem keptBefore_zero (stations : Array Station) (moves : Array MoveBack) : Pu
 
 theorem keptBefore_succ (stations : Array Station) (moves : Array MoveBack) (k : Nat) (hk : k < moves.size) :
     Pure.keptBefore stations moves (k + 1) = Pure.keptBefore stations moves k
-      + (if Pure.hasMilestone stations moves[k]!.from stations.size = true ∧ Pure.hasMilestone stations moves[k]!.to stations.size = true then 1 else 0) := by
+      + (if Pure.hasMilestone stations moves[k]!.from stations.size = true ∧ Pure.hasMilestone stations moves[k]!.to stations.size = true ∧ moves[k]!.to < moves[k]!.from then 1 else 0) := by
   rw [Pure.keptBefore]; simp [show ¬ (k + 1 > moves.size) by omega]
+
+/-- A move the chart doesn't draw, one that isn't back between two stations, adds nothing to the count. -/
+theorem keptBefore_skip (stations : Array Station) (moves : Array MoveBack) (k : Nat) (hk : k < moves.size)
+    (hn : ¬(Pure.hasMilestone stations moves[k]!.from stations.size && Pure.hasMilestone stations moves[k]!.to stations.size && decide (moves[k]!.to < moves[k]!.from)) = true) :
+    Pure.keptBefore stations moves (k + 1) = Pure.keptBefore stations moves k := by
+  rw [keptBefore_succ stations moves k hk]
+  simp only [Bool.and_eq_true, decide_eq_true_eq, and_assoc] at hn
+  rw [if_neg hn]; rfl
 
 theorem keptBefore_mono (stations : Array Station) (moves : Array MoveBack) (k j : Nat) (hkj : k ≤ j) (hj : j ≤ moves.size) :
     Pure.keptBefore stations moves k ≤ Pure.keptBefore stations moves j := by
@@ -56,10 +64,11 @@ theorem keptBefore_mono (stations : Array Station) (moves : Array MoveBack) (k j
 
 /-- A kept move counts before every later place. -/
 theorem keptBefore_lt (stations : Array Station) (moves : Array MoveBack) (k j : Nat) (hkj : k < j) (hj : j ≤ moves.size)
-    (hf : Pure.hasMilestone stations moves[k]!.from stations.size = true) (ht : Pure.hasMilestone stations moves[k]!.to stations.size = true) :
+    (hf : Pure.hasMilestone stations moves[k]!.from stations.size = true) (ht : Pure.hasMilestone stations moves[k]!.to stations.size = true)
+    (hd : moves[k]!.to < moves[k]!.from) :
     Pure.keptBefore stations moves k < Pure.keptBefore stations moves j := by
   have h1 := keptBefore_succ stations moves k (by omega)
-  rw [if_pos ⟨hf, ht⟩] at h1
+  rw [if_pos ⟨hf, ht, hd⟩] at h1
   have h2 := keptBefore_mono stations moves (k + 1) j (by omega) hj
   omega
 
