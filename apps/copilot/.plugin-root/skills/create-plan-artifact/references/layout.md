@@ -5,6 +5,10 @@ A caller should be able to start at either root and find the same operation. `pl
 
 ## Map the operations before writing
 
+For a project or migration from scratch with no specified or established target language, plan for Lean.
+Use the destination's module names, not the source language's tree. For a documentation-only request,
+describe the proposed layout without creating the Lake package.
+
 1. Inventory the existing documents, decisions, diagrams and inbound links. Separately enumerate public functions,
    methods, routes, commands, message or event handlers and user actions in scope. Check declarations, exports,
    registrations, imports and callers. Record the implementing symbol, file and owner for each operation.
@@ -24,6 +28,7 @@ Examples of owners below **both** roots, not folders to copy:
 
 | Source | Owner |
 | --- | --- |
+| Lean `games/fair/Fair/Tickets.lean` (module `Fair.Tickets`) | `games/fair/Fair/Tickets/` |
 | Rust `games/fair/src/lib.rs` (package `moon-fair`) | `games/fair/` |
 | Rust `games/fair/src/rides/carousel.rs` or `games/fair/src/rides/carousel/mod.rs` | `games/fair/rides/carousel/` |
 | TypeScript `packages/Arcade/src/PrizeBooth/index.ts` | `packages/Arcade/PrizeBooth/` |

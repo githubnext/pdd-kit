@@ -19,7 +19,11 @@ backends prove the code where it lives, so what ships is the user's own code wit
 and its SPOTs are the project's own tests. Keep each TLA+ model beside its source. Exclude
 the model and its replay harness from the release artifact. Plans are context, never build targets.
 
-For each backend in scope, `pdd-kit tool <backend> knowledge <source file>` prints its check and prove
+For native Lean, build the actual Lake targets and include every proof module in CI. Follow
+[Native Lean projects](../lean4/SKILL.md#native-lean-projects) instead of the backend install,
+trust-gate and progress commands. Run the project's integration tests on the artifact you ship.
+
+For each registered backend in scope, `pdd-kit tool <backend> knowledge <source file>` prints its check and prove
 commands and, for CI, the install steps, the files the project commits for CI to run, and the checks to
 add, from the backend's own definition. If no verified implementation exists, say what is missing; if a
 toolchain is missing, set it up with `pdd-setup` without asking.

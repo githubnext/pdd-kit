@@ -4,6 +4,10 @@ These map typical prompts to the next action. They are not results.
 
 | User prompt | Interpretation and next action |
 | --- | --- |
+| "Build a verified refund calculator from scratch." | Start with `pdd-plan`. Use Lean for the implementation and proofs because no target language is specified. |
+| "Port the Python refund calculator into a new project and prove it preserves the refund limit." | Use Lean for the new target. Use Python as the behavior reference. Map the APIs and compare results on shared cases. |
+| "Migrate the calculator into our existing Rust service." | Keep the target service in Rust. Follow its modules and check the code with Verus. |
+| "Start a new verified TypeScript library." | Honor the explicit target. Use TypeScript and LemmaScript. |
 | "help verify this codebase" | Formal verification of the implementation. Read the source and its behavior, set up what it needs, plan with `pdd-plan`, then prove with `pdd-prove` once the plan is approved. Don't stop at tests or a plan. |
 | "verify src/queue.rs, keep its behavior" | Prove the queue against its intended contracts, keeping its behavior, errors and state changes as they are. Clarify a conflict instead of redesigning the code to ease the proof. |
 | "verify our Python billing service" | No backend proves Python in place. Plan a TLA+ model beside each state machine or protocol in the billing source, tied to the code by trace replay; the rest stays a trusted boundary with tests. Say plainly what is only tested. |

@@ -12,6 +12,11 @@ license: MIT
 A proof counts only when the spec it proves is the approved one, the checker really ran on it, and the
 code people run is the code that was proven. Each step below protects one of those.
 
+For native Lean, implement the approved declarations in their original modules. Follow
+[Native Lean projects](../lean4/SKILL.md#native-lean-projects) instead of backend-specific commands
+and receipts. Keep the approval, independent review and repair steps below. In a migration, compare
+the new code with the original on shared inputs. A Lean proof alone doesn't prove the port equivalent.
+
 Record each step per operation as you reach it, with `pdd-kit tool progress record <key> <step>`.
 Use the exact path under `plans/` without `.md` (`pdd-kit-manual`, Show the person where the run is).
 A passing `pdd-kit tool <backend> trust` (`tlc` for TLA+)

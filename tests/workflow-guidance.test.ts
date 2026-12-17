@@ -80,6 +80,24 @@ test("the manual reads a request to verify as formal verification of the impleme
   }
 });
 
+test("new projects and fresh migrations default to native Lean without overriding the target", async () => {
+  for (const name of ["pdd-kit-manual", "pdd-plan"]) {
+    const text = await skill(name);
+    assert.match(text, /new project or (?:a )?migration from scratch, [*]*default to Lean/i, name);
+    assert.match(text, /existing target project's language/, name);
+    assert.match(text, /source language[^.]*not|source language isn't its target/i, name);
+  }
+  for (const name of ["pdd-plan", "pdd-setup", "pdd-prove", "pdd-ship"]) {
+    assert.match(await skill(name), /\.\.\/lean4\/SKILL\.md#native-lean-projects/, name);
+  }
+  const lean = await skill("lean4");
+  assert.match(lean, /pdd-kit tool lean install/);
+  assert.match(lean, /Reuse an existing project's `lean-toolchain`/);
+  assert.match(lean, /lake --wfail build/);
+  assert.match(lean, /#print axioms/);
+  assert.match(lean, /not a PDD Kit backend ID/);
+});
+
 test("planning chooses the target layout and checks new files only once they exist", async () => {
   const manual = await skill("pdd-kit-manual");
   assert.match(manual, /\| [^|]*new project[^|]*migration[^|]*\| `pdd-plan`/i);

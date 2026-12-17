@@ -96,6 +96,8 @@ test("every pdd-kit tool command and every backend tool renders the uniform A6 h
 
   const topLevel: [string, string | undefined, readonly string[], string][] = [
     ["backend", "--help", [], "pdd-kit tool backend "],
+    ["lean", "--help", [], "pdd-kit tool lean install"],
+    ["lean", "install", ["--help"], "pdd-kit tool lean install"],
     ["backend", "-h", [], "pdd-kit tool backend "],
     ["plan", "--help", [], "pdd-kit tool plan check "],
     ["plan", "check", ["--help"], "pdd-kit tool plan check "],

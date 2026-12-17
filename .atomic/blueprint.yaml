@@ -33,6 +33,11 @@ knowledge:
     contents: |
       node --test tests/modular-plans.test.ts
       node bin/pdd-kit.mjs tool plan check plans/packages/core/progress/view/progress-panel.md
+  - name: lean
+    contents: |
+      node bin/pdd-kit.mjs tool lean install --help
+      node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit packages/core/test/lean-kit-elan.test.ts packages/core/test/backend-which-cli.test.ts
+      Native Lean and LemmaScript have independent pins. Keep the existing packages' lean-toolchain files paired with LemmaScript.
   - name: lemmascript
     contents: |
       pdd-kit tool lemmascript install

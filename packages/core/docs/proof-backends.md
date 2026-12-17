@@ -8,6 +8,7 @@ PDD Kit proves code in place when a backend's proof tool accepts it. A protocol 
 
 | Your code | Backend | How it proves |
 | --- | --- | --- |
+| Lean | **Lean** | Directly in the Lake package, without a separate PDD Kit backend. |
 | Rust | **Verus** | In place. |
 | TypeScript | **LemmaScript** | In place. LemmaScript translates the TypeScript and its `//@` contracts to Lean. |
 | C | **Pulse for C** | In place with PAL, the C annotations of Pulse. When PAL refuses a construct, PDD Kit writes that part again in Pulse and extracts it back to C. |
@@ -15,6 +16,8 @@ PDD Kit proves code in place when a backend's proof tool accepts it. A protocol 
 | A protocol between several actors, in any language | **TLA+** | A model that the TLC model checker explores, tied to your code by tests. |
 | A state machine that no in-place backend takes | **TLA+** | A model, as for a protocol. |
 | Anything else, such as Python or Go | None | The unit stays a trusted boundary. Its tests check it, and your agent's final report marks it trusted, not proven. |
+
+**Native Lean:** For a new project or migration from scratch, your agent defaults to Lean unless you specify a target language or the destination already has one. Run `pdd-kit tool lean install` to install the pinned native toolchain for a new project. The command checks release checksums, reuses Elan on your PATH if present, and leaves existing project pins alone. Put the printed toolchain name in the new project's `lean-toolchain` file. Run `lake --wfail build` on the targets that include your proofs. Installation doesn't check any proof. LemmaScript uses its own compatible Lean pin for TypeScript.
 
 **Verus on Linux:** Verus's Linux release ships a Z3 solver that needs glibc 2.38 or later, such as on Ubuntu 24.04 or later, or Debian 13 or later. Ubuntu 22.04 and Debian 12 have an older glibc.
 

@@ -1,6 +1,6 @@
 ---
 description: >
-  Lean 4 proofs and builds for LemmaScript: fix lake build errors (type mismatch, unsolved goals,
+  Native Lean 4 projects, migration targets, Lake builds and LemmaScript proofs: fix lake build errors (type mismatch, unsolved goals,
   failed to synthesize, unknown identifier, termination, sorry or axiom warnings), pick tactics (simp,
   omega, decide, grind), find Mathlib lemmas, and refute a false theorem with a checked counterexample.
   Use it for any Lean or lakefile task, even a one-line proof; the step-by-step proving method and
@@ -10,15 +10,43 @@ metadata:
     upstream-repo: https://github.com/cameronfreer/lean4-skills
     upstream-path: plugins/lean4/skills/lean4
     upstream-commit: 3f913c66251b8712bb58e6ce83a453fa96e3f94f
-    pdd-kit-changes: scoped to LemmaScript proofs; uses plain Lake and the configured Lean language server instead of plugin commands; checks support against the installed Lean and fixes reference examples and prerequisites
+    pdd-kit-changes: covers native Lean projects and LemmaScript proofs; uses plain Lake and the configured Lean language server instead of plugin commands; checks support against the installed Lean and fixes reference examples and prerequisites
 name: lean4
 ---
 
 # Lean 4
 
-How to write, debug and check the Lean 4 of a LemmaScript proof: errors, tactics, Mathlib search, instances and
-syntax. Load `lemmascript-typescript` for what its Velvet proof needs, `lean-proof` for the habit of proving one
-step at a time, and `lean-mwe` to turn an error into an upstream report.
+Use `lean-proof` for the step-by-step proof loop and `lean-mwe` to isolate an error. For TypeScript
+translated to Lean, follow `lemmascript-typescript` for its generated modules and Velvet proofs.
+
+## Native Lean projects
+
+Lean is both the implementation language and the proof tool. Use it for a new project or a migration
+from scratch when neither the user nor the target project specifies a language. Don't infer the
+destination from the upstream language. For a plan-only request, describe the target without setup
+or source edits.
+
+1. **Set up.** Reuse an existing project's `lean-toolchain` and Lake configuration. For a fresh target,
+   run `pdd-kit tool lean install`. If it fails, stop and report the error. Put the exact toolchain name
+   it prints after `Native Lean toolchain:` in the new package's `lean-toolchain`. Don't change the
+   global default. Make sure the Elan home's `bin` is on PATH. In the new directory, run
+   `lake init Refunds lib` for a library, replacing `Refunds` with the package name. For an application
+   use the executable template. Run `lake build`. A starter build checks setup, not application behavior.
+2. **Plan.** Put executable definitions and theorems about them in the actual modules, for example
+   `Refunds/Limit.lean`. State the result as a predicate on inputs and output. Check examples and
+   counterexamples against that predicate without relying on unfinished declarations. Use `sorry` only
+   for explicit planning holes. List every hole. Check the file with `lake env lean Refunds/Limit.lean`.
+3. **Prove after approval.** Fill the bodies and prove the original statements. Check `#print axioms`
+   on each public theorem. Reject unfinished proofs and report any extra assumptions. For a port,
+   compare the old and new entrypoints on the same cases. These comparisons are tests, not equivalence proofs.
+4. **Ship.** Import every proof module from a built target or name it explicitly, for example
+   `lake --wfail build Refunds.Limit`. Use a clean build in CI. A plain `lake build` can succeed with
+   warnings or omit a module nobody imports. Test the executable or library clients actually use.
+
+Use Lean and Lake directly, not a PDD Kit backend ID. The installer doesn't register a mutation
+runner or issue a proof receipt. Check deliberate changes to the contract and implementation in a
+scratch copy. Record commands, results and missing checks in the operation's research. Don't substitute
+LemmaScript receipts or claim a gate passed when it didn't run.
 
 ## Ground rules
 
@@ -51,7 +79,7 @@ Keep scratch files in `/tmp` (or use `lean_run_code`), never in the repository.
 ## Done means
 
 - `lake build` passes, with no `sorry` in the agreed scope. `declaration uses sorry` is only a warning to Lake;
-  pdd-kit's prove command turns it into a failure.
+  use `lake --wfail build` on the relevant targets to fail on warnings.
 - `#print axioms Name`, or `pdd-kit tool lemmascript report <file.ts> --axioms` for a file's modules, shows only `propext`,
   `Classical.choice` and `Quot.sound`. `sorryAx` means a `sorry` is still reached; any other axiom, `native_decide`
   or `implemented_by` is something trusted that someone must have agreed to.

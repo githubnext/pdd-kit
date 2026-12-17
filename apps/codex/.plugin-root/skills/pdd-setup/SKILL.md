@@ -1,7 +1,7 @@
 ---
 name: pdd-setup
 description: >
-  Set up each unit's proof backend (Verus, LemmaScript, Pulse for C or C#, TLA+) and connect
+  Set up Lean and Lake or each unit's proof backend (Verus, LemmaScript, Pulse for C or C#, TLA+) and connect
   verified code to the host application or library. Use when setting up verification in a repository,
   installing a backend toolchain, setting a crate or package up for in-place proofs, or before planning
   or proving in a project that isn't set up.
@@ -27,6 +27,12 @@ Leave signing in to the user. Don't build a substitute or change the pin. Preser
 existing behavior and unrelated changes. Don't commit, publish, launch, deploy or touch production
 unless asked. Setup is complete only when the backend's real check command exits 0 on real code;
 tests, `--version` and a successful binding build don't count.
+
+For a new project or migration from scratch with no target language, start with the
+[target choice](../pdd-plan/SKILL.md) before setup. For native Lean, follow
+[Native Lean projects](../lean4/SKILL.md#native-lean-projects) instead of the backend commands below.
+Reuse the target's Lake package. For a fresh native Lean target, run `pdd-kit tool lean install`
+and use the exact toolchain it prints. Don't install LemmaScript for a native Lean project.
 
 ## 1. Learn each backend from the tool
 
