@@ -7,7 +7,7 @@ The `pdd-kit` plugin provides skills and `pldb`. Setup adds a separate server fo
 ## What you get
 
 - **Skills** are instructions Codex follows to write a specification (spec), test it against examples, and prove that the code meets it.
-- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools such as Verus for Rust when Codex first needs them.
+- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools when Codex first needs them.
 - **`ast_grep`** searches local code by structure. For example, Codex can find calls to `insert` across line breaks without matching comments. The local `pdd-kit` server provides this tool through the Model Context Protocol (MCP). It searches the folder where you run Codex.
 - **`pldb`** is a remote MCP server that lets Codex look up published proof techniques in research papers.
 - **`$pdd-status`** shows the [verification checklist](#see-the-checklist).
@@ -93,12 +93,12 @@ Run `codex mcp list`. It shows `pdd-kit`, with the full path of the `pdd-kit` co
 In your project folder, start Codex with `codex`, and ask:
 
 ```text
-Prove that src/cache.rs::insert never lets the cache exceed its capacity.
+Prove that inserting an item never makes the cache exceed its capacity.
 ```
 
 Use your own function and rule, or describe the behavior in plain language.
 
-In this example, Verus can prove the capacity rule even for a cache that discards every new item. Codex can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Codex can then add that rule to the spec.
+A cache that discards every new item still satisfies that rule. A verifier can prove the capacity limit without checking whether the cache stores anything. Codex can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Codex can then add that rule to the spec.
 
 For a task that needs a plan, start at `plans/__plan__.md` and check the rules for each operation. When the plan says `Status: ready to prove` and you agree, say “Prove the plan.” For one small, pure function, Codex can work without a separate plan.
 

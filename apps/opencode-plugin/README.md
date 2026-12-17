@@ -7,7 +7,7 @@ The plugin supports OpenCode 1 (`opencode-ai`) and OpenCode 2 (`@opencode/cli`).
 ## What you get
 
 - **Skills** are instructions OpenCode follows to write a specification (spec), test it against examples, and prove that the code meets it.
-- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools such as Verus for Rust when OpenCode first needs them. The plugin makes the command and installed tools available in OpenCode's shell.
+- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools when OpenCode first needs them. The plugin makes the command and installed tools available in OpenCode's shell.
 - **`ast_grep`** searches local code by structure. For example, OpenCode can find calls to `insert` across line breaks without matching comments. The plugin adds it as a tool that OpenCode calls directly. It searches the folder where you run OpenCode.
 - **`pldb`** lets OpenCode look up published proof techniques in research papers. It's a remote server that uses the Model Context Protocol (MCP). The plugin adds it unless your settings already have a server named `pldb`.
 
@@ -120,12 +120,12 @@ In your project folder, run the check for your OpenCode:
 In your project folder, start OpenCode with `opencode`, and ask:
 
 ```text
-Prove that src/cache.rs::insert never lets the cache exceed its capacity.
+Prove that inserting an item never makes the cache exceed its capacity.
 ```
 
 Use your own function and rule, or describe the behavior in plain language.
 
-In this example, Verus can prove the capacity rule even for a cache that discards every new item. OpenCode can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” OpenCode can then add that rule to the spec.
+A cache that discards every new item still satisfies that rule. A verifier can prove the capacity limit without checking whether the cache stores anything. OpenCode can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” OpenCode can then add that rule to the spec.
 
 For a task that needs a plan, start at `plans/__plan__.md` and check the rules for each operation. When the plan says `Status: ready to prove` and you agree, say “Prove the plan.” For one small, pure function, OpenCode can work without a separate plan.
 

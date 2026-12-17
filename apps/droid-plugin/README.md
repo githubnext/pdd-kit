@@ -5,7 +5,7 @@ The `pdd-kit` plugin gives Factory's Droid CLI skills and tools for formal verif
 ## What you get
 
 - **Skills** are instructions Droid follows to write a specification (spec), test it against examples, and prove that the code meets it.
-- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools such as Verus for Rust when Droid first needs them.
+- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools when Droid first needs them.
 - **`ast_grep`** searches local code by structure. For example, Droid can find calls to `insert` across line breaks without matching comments. The local `pdd-kit` server provides this tool through the Model Context Protocol (MCP).
 - **`pldb`** is a remote MCP server that lets Droid look up published proof techniques in research papers.
 - **Verification progress in the status line**, if you agree: a line under the prompt, such as `⊢ PDD refunds ▓▓▓▓░░░░░░░░ 31% · Reviewers are checking the contracts (try 2 of 5) · Next: write the plan`. See [Show progress in the status line](#show-progress-in-the-status-line).
@@ -146,12 +146,12 @@ For the full panel, which follows the run while it goes on and opens each step's
 In your project folder, start Droid with `droid`, and ask:
 
 ```text
-Prove that src/cache.rs::insert never lets the cache exceed its capacity.
+Prove that inserting an item never makes the cache exceed its capacity.
 ```
 
 Use your own function and rule, or describe the behavior in plain language.
 
-In this example, Verus can prove the capacity rule even for a cache that discards every new item. Droid can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Droid can then add that rule to the spec.
+A cache that discards every new item still satisfies that rule. A verifier can prove the capacity limit without checking whether the cache stores anything. Droid can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Droid can then add that rule to the spec.
 
 For a task that needs a plan, start at `plans/__plan__.md` and check the rules for each operation. When the plan says `Status: ready to prove` and you agree, say “Prove the plan.” For one small, pure function, Droid can work without a separate plan.
 

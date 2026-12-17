@@ -2,7 +2,9 @@
 
 `ast_grep` finds code by its syntax tree, the structure that a compiler reads, instead of by its text. So it ignores whitespace, line breaks, and comments. It can match or capture whole strings. Use it to find every definition, call, or annotation of a kind, or a pattern that spans lines. Use text search for substrings in strings or comments, and for prose.
 
-For example, a proof about a shipping fee doesn't tell you whether checkout passes the total before or after discounts. In Rust, the pattern `shipping_fee($TOTAL)` finds calls such as `shipping_fee(subtotal)` and `shipping_fee(subtotal - discount)`. Your agent can compare the captured `TOTAL` expressions to see which callers to check. The search itself doesn't prove that either caller is correct.
+For example, a proof about a shipping fee doesn't tell you whether checkout passes the total before or after discounts. Your agent can compare the arguments in `shipping_fee(subtotal)` and `shipping_fee(subtotal - discount)` to see which callers to check.
+
+The search pattern depends on the language. In TypeScript or Rust, `shipping_fee($TOTAL)` captures the argument. In C, `return shipping_fee($TOTAL);` finds calls that return the fee directly. The search itself doesn't prove that either caller is correct.
 
 ## Get `ast_grep`
 

@@ -22,17 +22,17 @@ Suppose your store offers free shipping on orders of $50 or more. Tests at $49.9
 
 Tests check examples. With [formal verification](https://en.wikipedia.org/wiki/Formal_verification), you can prove mathematically that the fee is correct for **every valid order total**, including the ones you didn't test.
 
-## Why use PDD Kit with Verus?
+## What does PDD Kit add to a verifier?
 
-You can use [Verus](https://github.com/verus-lang/verus) directly to check Rust code against a precise set of rules called a *specification* (or *spec*). The hard part is deciding what those rules need to cover.
+A verifier checks your code against a precise set of rules called a *specification* (or *spec*). It can't tell you whether those rules capture what you meant.
 
-For example, Verus can prove that your shipping function calculates the right fee for any total it receives. **That proof can pass even if checkout sends the wrong total.**
+For example, you can prove that your shipping function calculates the right fee for any total it receives. **That proof can pass even if checkout sends the wrong total.**
 
 PDD Kit helps your agent trace the call back to checkout and ask you about the missing rule:
 
 > A $10 coupon brings a $50 order down to $40. Should shipping still be free?
 
-You decide which total counts. Your agent writes that rule into the spec for checkout and uses Verus to check it.
+You decide which total counts. Your agent adds that rule to the spec for checkout and runs the [verifier for your language](#supported-languages).
 
 ## What you install
 
@@ -41,13 +41,13 @@ The [installer](#install) puts PDD Kit in `~/.pdd-kit/app`. It adds a plugin or 
 - **Skills** are written instructions for turning your requirements into a spec, testing it against examples, and proving that the code meets it.
 - **Local code search** ([`ast_grep`](packages/core/docs/ast-grep.md)) matches code by structure. It finds calls to `shipping_fee` across line breaks without matching comments that mention it.
 - **Paper search** (`pldb`) lets your agent look up published proof techniques in a remote catalog of research papers.
-- **The `pdd-kit` command** checks plans and manages proof tools. It downloads the required version of a tool such as Verus when a project first needs it.
+- **The `pdd-kit` command** checks plans and manages proof tools. It downloads the required version of each tool when your project first needs it.
 
 See [what goes on your machine and what changes in your project](docs/getting-started/installation.md#what-you-install).
 
 ## Example: free shipping at $50
 
-Here's how you and your agent could add free shipping to a Rust checkout.
+Here's how you and your agent could verify the shipping rule from checkout to the final fee.
 
 ### Decide what to prove
 
@@ -62,7 +62,7 @@ You tell your agent, “Shipping costs $5. Make it free at $50.” Your agent re
 
 ### Prove the code
 
-Your agent writes the spec on the Rust function and checks examples against it. After you approve the plan, your agent runs Verus. The proof fails because the function uses `>` instead of `>=`. Your agent fixes the comparison and reruns the check.
+Your agent writes a spec for the shipping function and checks examples against it. After you approve the plan, your agent runs the verifier. The proof fails because the function uses `>` instead of `>=`. Your agent fixes the comparison and reruns the check.
 
 <p align="center">
   <picture>
@@ -199,8 +199,8 @@ Open your project in your coding agent and describe what you want to verify. For
 | Task | What to ask |
 | --- | --- |
 | Existing project | Verify my codebase. |
-| New project | Build a verified checkout service in Rust. Charge $5 for shipping if the total after discounts is under $50. Otherwise, shipping is free. |
-| Migration | Migrate checkout to idiomatic Rust. Preserve the shipping rules and show me which behaviors you can prove equivalent. |
+| New project | Build a verified checkout service. Charge $5 for shipping if the total after discounts is under $50. Otherwise, shipping is free. |
+| Migration | Migrate checkout into this service. Preserve the shipping rules and show me which behaviors you can prove equivalent. |
 
 Your agent follows the target project's language and conventions. For a new project or migration without a target language, it defaults to **Lean**.
 

@@ -1,6 +1,6 @@
 # Verify your install
 
-Check that the `pdd-kit` command works and your agent can use PDD Kit's skills and tools. You can check the integration without downloading Verus or running a proof. Your agent [sets up proof tools when needed](../getting-started/installation.md#what-happens-on-first-use).
+Check that the `pdd-kit` command works and your agent can use PDD Kit's skills and tools. You can check the integration without installing a verifier or running a proof. Your agent [sets up proof tools when needed](../getting-started/installation.md#what-happens-on-first-use).
 
 Check the [command](#check-the-pdd-kit-command), [local code search](#check-the-ast_grep-native-module), and [agent integration](#check-your-agents-integration). Then [try the tools in your agent](#check-the-tools-in-a-session). Check a release download only if you downloaded an archive yourself.
 

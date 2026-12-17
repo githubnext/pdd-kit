@@ -5,7 +5,7 @@ The PDD Kit extension gives Pi skills and tools for formal verification. You des
 ## What you get
 
 - **Skills** are instructions Pi follows to write a specification (spec), test it against examples, and prove that the code meets it. To run one by name, type `/skill:NAME`.
-- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools such as Verus for Rust when Pi first needs them. The extension puts the command and installed tools first on `PATH` in Pi's shell.
+- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools when Pi first needs them. The extension puts the command and installed tools first on `PATH` in Pi's shell.
 - **`ast_grep`** searches local code by structure. For example, Pi can find calls to `insert` across line breaks without matching comments. The package adds it as a tool that Pi calls directly. Its line in the chat shows the pattern and the number of matches.
 - **`pldb`** lets Pi look up published proof techniques in research papers. It's a remote server that uses the Model Context Protocol (MCP). The package adds it in every session.
 
@@ -101,12 +101,12 @@ To install from a Git clone of PDD Kit instead, see [Install from a checkout](..
 In your project folder, start Pi with `pi`, and ask:
 
 ```text
-Prove that src/cache.rs::insert never lets the cache exceed its capacity.
+Prove that inserting an item never makes the cache exceed its capacity.
 ```
 
 Use your own function and rule, or describe the behavior in plain language.
 
-In this example, Verus can prove the capacity rule even for a cache that discards every new item. Pi can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Pi can then add that rule to the spec.
+A cache that discards every new item still satisfies that rule. A verifier can prove the capacity limit without checking whether the cache stores anything. Pi can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Pi can then add that rule to the spec.
 
 For a task that needs a plan, start at `plans/__plan__.md` and check the rules for each operation. When the plan says `Status: ready to prove` and you agree, say “Prove the plan.” For one small, pure function, Pi can work without a separate plan.
 

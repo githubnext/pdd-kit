@@ -5,7 +5,7 @@ The `pdd-kit` plugin gives the Amp CLI skills and tools for formal verification.
 ## What you get
 
 - **Skills** are instructions Amp follows to write a specification (spec), test it against examples, and prove that the code meets it.
-- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools such as Verus for Rust when Amp first needs them.
+- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools when Amp first needs them.
 - **`ast_grep`** searches local code by structure. For example, Amp can find calls to `insert` across line breaks without matching comments. The plugin adds it as Amp's own tool. It searches the folder where you run Amp.
 - **`pldb`** lets Amp look up published proof techniques in research papers. It's a remote server that uses the Model Context Protocol (MCP).
 
@@ -104,12 +104,12 @@ Run `amp plugins list`. It shows `pdd-kit` with the tool `ast_grep`.
 In your project folder, start Amp with `amp`, and ask:
 
 ```text
-Prove that src/cache.rs::insert never lets the cache exceed its capacity.
+Prove that inserting an item never makes the cache exceed its capacity.
 ```
 
 Use your own function and rule, or describe the behavior in plain language.
 
-In this example, Verus can prove the capacity rule even for a cache that discards every new item. Amp can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Amp can then add that rule to the spec.
+A cache that discards every new item still satisfies that rule. A verifier can prove the capacity limit without checking whether the cache stores anything. Amp can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Amp can then add that rule to the spec.
 
 For a task that needs a plan, start at `plans/__plan__.md` and check the rules for each operation. When the plan says `Status: ready to prove` and you agree, say “Prove the plan.” For one small, pure function, Amp can work without a separate plan.
 

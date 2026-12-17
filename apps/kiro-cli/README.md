@@ -7,7 +7,7 @@ A power is Kiro's name for a plugin. Kiro activates it when you use a word such 
 ## What you get
 
 - **Skills** are instructions Kiro follows to write a specification (spec), test it against examples, and prove that the code meets it.
-- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools such as Verus for Rust when Kiro first needs them.
+- **The [`pdd-kit` command](../../docs/getting-started/installation.md#what-you-install)** checks plans and installs proof tools when Kiro first needs them.
 - **`ast_grep`** searches local code by structure. For example, Kiro can find calls to `insert` across line breaks without matching comments. The local `pdd-kit` server provides this tool through the Model Context Protocol (MCP). Give `ast_grep` full paths, such as `/home/you/project/src`, because Kiro does not tell it your project folder.
 - **`pldb`** is a remote MCP server that lets Kiro look up published proof techniques in research papers.
 - **Progress** appears in Kiro's replies and the [verification checklist](#see-the-checklist) you open with `/pdd-status`. Kiro CLI has no status line.
@@ -77,12 +77,12 @@ Start `kiro-cli chat`, and run `/powers`. The list shows `pdd-kit`.
 In your project folder, start Kiro CLI with `kiro-cli chat`, and ask:
 
 ```text
-Prove that /home/you/project/src/cache.rs::insert never lets the cache exceed its capacity.
+Prove that inserting an item never makes the cache exceed its capacity.
 ```
 
 Use your own function and rule, or describe the behavior in plain language.
 
-In this example, Verus can prove the capacity rule even for a cache that discards every new item. Kiro can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Kiro can then add that rule to the spec.
+A cache that discards every new item still satisfies that rule. A verifier can prove the capacity limit without checking whether the cache stores anything. Kiro can ask what should happen when the cache is full. You might say, “Remove the least recently used item and store the new one.” Kiro can then add that rule to the spec.
 
 For a task that needs a plan, start at `plans/__plan__.md` and check the rules for each operation. When the plan says `Status: ready to prove` and you agree, say “Prove the plan.” For one small, pure function, Kiro can work without a separate plan.
 

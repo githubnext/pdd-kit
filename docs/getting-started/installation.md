@@ -19,7 +19,7 @@ The integration gives your agent **skills** (written instructions for planning, 
 
 ### What happens on first use
 
-**On your machine**, proof tools install separately from PDD Kit. Your agent checks for the required version and downloads it if missing. Downloads need network access. Projects share tools such as Verus in `~/.pdd-kit/tools` by default. Native Lean uses Elan's toolchain folder. See [where proof tools install](../../packages/core/docs/proof-backends.md#where-the-proof-tools-install).
+**On your machine**, proof tools install separately from PDD Kit. Your agent checks for the required version and downloads it if missing. Downloads need network access. By default, projects share downloaded tools in `~/.pdd-kit/tools`. Native Lean uses Elan's toolchain folder. See [where proof tools install](../../packages/core/docs/proof-backends.md#where-the-proof-tools-install).
 
 **In your project**, a verification request can add `plans/` and `research/` pages, contracts on your code, tests, proofs, and build or continuous integration checks. Installing PDD Kit alone doesn't add those files.
 
