@@ -93,6 +93,6 @@ export const compactRows: GraphRows = (content: GraphContent, width: number, sty
   const chosen = selected >= 0 ? Array.from({ length: 8 }, () => false) : chosenTargets(items, content.selected);
   const drawWidth = width < narrowest ? narrowest : width;
   if (!Number.isSafeInteger(drawWidth)) return [];
-  const drawn = compactDrawing(statuses, redone, redone.map(count => digitsOf(count)), stations.map(item => wordsOf(item, ascii)), selected, chosen, drawWidth, ascii, style.paint !== undefined);
+  const drawn = compactDrawing(statuses, redone, redone.map(count => Number.isSafeInteger(count) ? digitsOf(count) : ""), stations.map(item => wordsOf(item, ascii)), selected, chosen, drawWidth, ascii, style.paint !== undefined);
   return rowsOf(drawn.rows, [...drawn.hooks, ...drawn.line, ...drawn.label, ...drawn.stages], width);
 };
