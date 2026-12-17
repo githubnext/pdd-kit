@@ -109,10 +109,9 @@ people run is the code that was proven:
 - The SPOTs and their refuted variants are the project's own tests, marked `pdd_spot`, which the verifier proves
   and the test runner runs.
 
-Don't add a parallel crate, package or folder for verification. Only a TLA+ model has a folder of its own:
-`models/tla/`, one folder per module, under the project root. Nothing new goes under `verified/`; a project
-that already has one keeps verifying. Never copy code into a folder of its own and have the host import a
-proven core from there.
+Don't add a parallel crate, package or folder for verification. Keep each TLA+ model in `<Module>.model/`
+beside the code that owns the behavior. Nothing new goes under `verified/`. Existing projects keep verifying.
+Never copy code into a folder of its own and have the host import a proven core from there.
 
 Use [the modular layout](../create-plan-artifact/references/layout.md) for readable plans and supporting
 research. Start at `plans/__plan__.md` and `research/__research__.md`. Mirror the target modules, with an

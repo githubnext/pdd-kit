@@ -51,7 +51,7 @@ In the Rust example, open `plans/refunds/__plan__.md` and follow the link to `is
 
 The plan stays a draft until its source links can point to a commit with those lines. Checking the spec doesn't prove an unfinished function. To get a readable plan without source changes, say `plan only`.
 
-There's no parallel `verified/` tree. Executable models live under the repository's top-level `models/`. Their plans and research stay with the operations they describe.
+There's no parallel `verified/` tree. Executable models live beside the code they describe. Their plans and research stay with the operations they describe.
 
 ## What you see
 
@@ -73,7 +73,7 @@ PDD Kit checks its own code in CI on every commit. Browse these folders to see r
 - **By entrypoint:** Browse PDD Kit's [plans](../../plans/__plan__.md) and [research](../../research/__research__.md) by module.
 - **Rust with Verus:** [`packages/natives/kernel`](../../packages/natives/kernel) holds the verified core behind `ast_grep`.
 - **TypeScript with LemmaScript:** [`packages/core/lakefile.lean`](../../packages/core/lakefile.lean) and [`packages/setup/lakefile.lean`](../../packages/setup/lakefile.lean) list the verified TypeScript units and their Lean proofs.
-- **Protocols and state machines with TLA+:** [`models/tla`](../../models/tla) holds the TLA+ models and TLC configurations.
+- **Protocols and state machines with TLA+:** The [MCP root permissions model](../../packages/core/src/mcp/McpRoots.model/) sits next to [the server](../../packages/core/src/mcp/server.ts).
 - **GitHub Actions proof gates:** [`.github/workflows/test.yml`](../../.github/workflows/test.yml) runs the `proofs (Verus)`, `proofs (LemmaScript)` and `proofs (TLA+)` jobs on every commit.
 
 ## Commands

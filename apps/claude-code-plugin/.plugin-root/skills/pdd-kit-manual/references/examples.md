@@ -6,7 +6,7 @@ These map typical prompts to the next action. They are not results.
 | --- | --- |
 | "help verify this codebase" | Formal verification of the implementation. Read the source and its behavior, set up what it needs, plan with `pdd-plan`, then prove with `pdd-prove` once the plan is approved. Don't stop at tests or a plan. |
 | "verify src/queue.rs, keep its behavior" | Prove the queue against its intended contracts, keeping its behavior, errors and state changes as they are. Clarify a conflict instead of redesigning the code to ease the proof. |
-| "verify our Python billing service" | No backend proves Python in place. Plan a TLA+ model in `models/tla/<Module>/` for each state machine and protocol, tied to the code by trace replay; the rest stays a trusted boundary with tests. Say plainly what is only tested. |
+| "verify our Python billing service" | No backend proves Python in place. Plan a TLA+ model beside each state machine or protocol in the billing source, tied to the code by trace replay; the rest stays a trusted boundary with tests. Say plainly what is only tested. |
 | "can our Go rate limiter be verified where it is, or do we need a model?" | A which-tool question: answer inline from `pdd-kit tool backend internal/limiter/limiter.go`, never from memory, and say what each route would prove and leave to tests. |
 | "prove src/queue.rs against the contracts I approved" | Set up if needed, then `pdd-prove` with those contracts. Don't plan an adequate, unchanged contract again. |
 | "does `clamp` ever return a value above `hi`?" | One pure function: answer inline with the backend's skill by checking the property or hunting for a counterexample. Say "proven" only if a check you ran passed. |

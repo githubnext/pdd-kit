@@ -82,9 +82,11 @@ Propose comparing the entire ownership map before and after a refusal. Don't rep
 without evidence.
 
 Organize model reasoning by the behavior's owner, never by checker. Give an independent protocol without a
-source owner its own logical module. Keep executable files outside both trees, under `models/` as the backend
-requires. If several operations share a model, document the abstraction, assumptions, state transitions,
-implementation mapping and limitations once at their nearest common owner. Each operation still has its own
+source owner its own logical module. Keep executable models beside the owning source, outside both
+documentation trees. For example, `games/fair/src/tickets/SeatOwnership.model/` holds the TLA+ files,
+while `research/games/fair/tickets/seat_ownership.md` explains them. For a shared model, keep one copy
+at the nearest common source owner. Document the abstraction, assumptions, state transitions,
+implementation mapping and limitations once in that owner's research. Each operation still has its own
 plan and proof strategy. For existing code replay real implementation traces against the model and report
 mismatches or missing traces. A model check alone doesn't establish correspondence.
 

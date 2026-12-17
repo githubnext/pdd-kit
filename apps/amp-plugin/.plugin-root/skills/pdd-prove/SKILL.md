@@ -56,7 +56,7 @@ and SPOTs exactly as approved. Never copy the code into a separate folder such a
 
 Run the backend's prove command on new and existing implementations against their approved contracts.
 Follow its skill until the command exits 0 and the output shows it covered the actual bodies. Never count
-an unfinished stub as proven. Check a model where the plan put it, under `models/`. For models of existing code,
+an unfinished stub as proven. Check the model the plan links, normally beside its source. For models of existing code,
 replay real implementation traces. A passing model check alone doesn't establish correspondence. Use `ast_grep` for
 structural code search before text search (see its tool description).
 

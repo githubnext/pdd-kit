@@ -2,7 +2,7 @@
 name: pdd-plan
 description: >
   Plan formal verification before anyone proves code: settle intent, write each unit's contracts and SPOTs on
-  the code itself (or a model under models/), check them, get reviewers on other model families, and write the
+  the code itself or in a model beside it, check them, get reviewers on other model families, and write the
   operation plans and research. Use for new projects and migrations as well as to define or revise contracts
   on existing code.
 license: MIT
@@ -105,8 +105,11 @@ goes into the user's code and its existing test layout, never into a parallel co
   Every trusted piece carries a `// TRUSTED: <why>` comment directly above it, where it is written.
   SPOTs are the project's own tests, marked `pdd_spot`, which the verifier proves and the test runner runs;
   a refuted SPOT is one marked to be rejected. Don't create a separate crate, package or folder for verification.
-- **Models.** Keep standalone models under the repository's top-level `models/` folder. For TLA+, put the
-  model, its spec and SPOTs in `models/tla/<Module>/`. If no model is needed, don't create a model folder.
+- **Models.** Put each TLA+ model beside the code that owns the behavior. For example, keep
+  `Lease.model/` next to `src/queue/lease.ts` in `src/queue/`. Keep the spec, SPOTs, configurations
+  and replay harness together [in that folder](../tla/SKILL.md#the-units-folder). For shared behavior,
+  use the nearest common source owner. Give a standalone protocol its own logical module.
+  If no model is needed, don't create a model folder.
 - **Never `verified/`.** Nothing new goes there. A project that already has one keeps verifying; put new
   work in place, and move the old work only when asked, as the backend's skill shows.
 

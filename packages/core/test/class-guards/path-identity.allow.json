@@ -477,13 +477,6 @@
   },
   {
     "rule": "PI-4",
-    "file": "packages/core/src/backends/tla/index.ts",
-    "symbol": "unitConfigs",
-    "count": 1,
-    "reason": "Not yet on the door: name the path with repositoryPath, pathFrom or shownPath."
-  },
-  {
-    "rule": "PI-4",
     "file": "packages/core/src/backends/trust-kit/file.ts",
     "symbol": "verusCrates",
     "count": 1,
