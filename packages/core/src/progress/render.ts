@@ -521,31 +521,55 @@ function wrap(text: string, room: number, style: RenderStyle): string[] {
 const keptTogether = (text: string, room: number): string =>
   text.replace(/\([^()]*\)/g, group => width(group) <= room ? group.replaceAll(" ", "\u00a0") : group);
 
+/** The spans before a row's name: the pointer, then a step's mark and the space after it. */
+const nameStart = (row: ChecklistRow): number => row.kind === "decision" ? 1 : 3;
+
 /**
- * A step row whose name doesn't fit beside its words, in `columns` and with nothing cut: the name wrapped under itself
- * after the pointer and mark, then the words, tries included, after its last line when they fit there, else on a line
- * of their own below the name, where the checklist puts a step's tries. Words too long for one line split before the
- * tries, which then go dim on their own line, as the checklist's do.
+ * A row's words as units that never break, each with the text that leads it: the status, each fact after it (its
+ * tries, how often it was redone, its repairs), and the link word after its dot.
+ */
+function wordUnits(words: readonly Span[]): { lead: string; spans: Span[] }[] {
+  const units: { lead: string; spans: Span[] }[] = [];
+  for (const span of words) {
+    const tone = span.tone === undefined ? {} : { tone: span.tone };
+    if (span.text.startsWith(", ")) for (const fact of span.text.slice(2).split(", ")) units.push({ lead: ", ", spans: [{ text: fact, ...tone }] });
+    else if (span.text.trim() === "·" || span.text.trim() === "-") units.push({ lead: span.text, spans: [] });
+    else if (units.length > 0 && units.at(-1)!.spans.length === 0) units.at(-1)!.spans.push(span);
+    else units.push({ lead: "", spans: [span] });
+  }
+  return units;
+}
+
+/**
+ * A selected row whose name and words don't fit on one line, in `columns` and with nothing cut: the name wrapped under
+ * itself after the pointer (and a step's mark), then its words after the name's last line while they fit there, and on
+ * lines of their own below the name, where the checklist puts a step's tries, never breaking a word or a fact. A fact
+ * that starts a line goes dim, as the checklist's tries line does.
  */
 function wrappedName(row: ChecklistRow, style: RenderStyle, columns: number): string[] {
-  const prefix = row.left.slice(0, 3);
-  const name = row.left.slice(3);
+  const at = nameStart(row);
+  const prefix = row.left.slice(0, at);
+  const name = row.left.slice(at);
   const indent = width(spanText(prefix));
   const tone = name[0]?.tone;
   const lines = wrap(spanText(name), Math.max(8, columns - indent), style);
-  const painted = lines.map((line, index) => `${index === 0 ? paintSpans(prefix, style) : " ".repeat(indent)}${paintSpans([{ text: line, ...tone === undefined ? {} : { tone } }], style)}`);
-  const words = row.right ?? [];
-  const after = (spans: readonly Span[]) => indent + width(lines.at(-1)!) + 2 + width(spanText(spans)) <= columns;
-  const below = (spans: readonly Span[]) => `${" ".repeat(indent + 2)}${paintSpans(spans, style, Math.max(1, columns - indent - 2))}`;
-  const joined = (spans: readonly Span[]) => [...painted.slice(0, -1), `${painted.at(-1)!}  ${paintSpans(spans, style)}`];
-  if (words.length === 0) return painted;
-  if (after(words)) return joined(words);
-  if (indent + 2 + width(spanText(words)) <= columns) return [...painted, below(words)];
-  const tries = words.find(span => span.text.startsWith(", "));
-  if (tries === undefined) return [...painted, below(words)];
-  const status = words.filter(span => span !== tries);
-  const triesLine = below([{ text: tries.text.slice(2), tone: "muted" }]);
-  return after(status) ? [...joined(status), triesLine] : [...painted, below(status), triesLine];
+  const out = lines.map((line, index) => `${index === 0 ? paintSpans(prefix, style) : " ".repeat(indent)}${paintSpans([{ text: line, ...tone === undefined ? {} : { tone } }], style)}`);
+  let used = indent + width(lines.at(-1)!);
+  let first = true;
+  for (const unit of wordUnits(row.right ?? [])) {
+    const lead = first ? "  " : unit.lead;
+    const text = spanText(unit.spans);
+    if (used + width(lead) + width(text) <= columns) {
+      out[out.length - 1] += `${lead}${paintSpans(unit.spans, style)}`;
+      used += width(lead) + width(text);
+    } else {
+      const spans = unit.lead === ", " ? unit.spans.map(span => ({ ...span, tone: "muted" as const })) : unit.spans;
+      out.push(`${" ".repeat(indent + 2)}${paintSpans(spans, style, Math.max(1, columns - indent - 2))}`);
+      used = indent + 2 + Math.min(width(text), Math.max(1, columns - indent - 2));
+    }
+    first = false;
+  }
+  return out;
 }
 
 /** A step's tries moved off its row onto a line of their own below its label, for a screen too narrow for both. */
@@ -587,10 +611,10 @@ export function layoutRows(given: readonly ChecklistRow[], style: RenderStyle = 
         return index === 0 ? `${paintSpans([label!], style)}${painted}` : `${" ".repeat(indent)}${painted}`;
       });
     }
-    if (row.right === undefined) return row.wrap === true && columns !== undefined && row.left.length > 3 && width(spanText(row.left)) > columns ? wrappedName(row, style, columns) : [paintSpans(row.left, style, columns)];
+    if (row.right === undefined) return row.wrap === true && columns !== undefined && row.left.length > nameStart(row) && width(spanText(row.left)) > columns ? wrappedName(row, style, columns) : [paintSpans(row.left, style, columns)];
     const plain = spanText(row.left);
     const room = Math.max(1, column - 2);
-    if (row.wrap === true && columns !== undefined && row.left.length > 3 && width(plain) > room) return wrappedName(row, style, columns);
+    if (row.wrap === true && columns !== undefined && row.left.length > nameStart(row) && (width(plain) > room || width(plain) + 2 + width(spanText(row.right)) > columns)) return wrappedName(row, style, columns);
     const left = paintSpans(row.left, style, room);
     const gap = " ".repeat(Math.max(2, column - width(width(plain) <= room ? plain : fitText(plain, room, style))));
     return [`${left}${gap}${paintSpans(row.right, style)}`];

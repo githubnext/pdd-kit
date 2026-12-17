@@ -5,13 +5,22 @@ import { flowRows } from "./flow.ts";
 import { metroRows } from "./metro.ts";
 import { allMoves } from "./graph-rules.ts";
 import { mermaidChart, type MoveBack, type Station } from "./mermaid.ts";
-import { checklistHeading, checklistRows, clockOf, drawnPlan, layoutRows, progressGroups, progressNowNext, recordFootnote, type BackendTitles, type RenderStyle, type Span } from "./render.ts";
+import { checklistHeading, checklistRows, clockOf, drawnPlan, layoutRows, progressGroups, progressNowNext, recordFootnote, type BackendTitles, type ProgressGroup, type RenderStyle, type Span } from "./render.ts";
 import type { ProgressRecord } from "./progress-record.ts";
 
 /** The width a graph is drawn for when nothing says how wide the screen is, as when an agent relays the output. */
 export const printedGraphWidth = 80;
 
 const paintSpans = (spans: readonly Span[], style: RenderStyle) => spans.map(span => span.tone === undefined || style.paint === undefined || span.text === "" ? span.text : style.paint(span.tone, span.text)).join("");
+
+/** A drawing's lines, or the plan's stages as the checklist lists them when the drawing faults, as the panel does. */
+function drawnOrChecklist(draw: () => string[], planGroups: readonly ProgressGroup[], style: RenderStyle, width: number): string[] {
+  try {
+    return draw();
+  } catch {
+    return layoutRows(checklistRows({ groups: planGroups }, style), style, width);
+  }
+}
 
 /**
  * The progress as a graph, printed: the checklist's heading, Now and Next and Set up, then the plan drawn as `drawing`,
@@ -25,7 +34,8 @@ export function progressGraph(record: ProgressRecord, titles: BackendTitles = {}
   const planGroups = groups.filter(group => group.label === "Plan" || group.label === "Prove" || group.label === "Ship");
   const { now, next, tone } = progressNowNext(record, titles);
   const top = checklistRows({ ...checklistHeading(record) === undefined ? {} : { heading: checklistHeading(record)! }, now, ...tone === undefined ? {} : { nowTone: tone }, ...next === undefined ? {} : { next }, groups: groups.filter(group => !planGroups.includes(group)) }, style);
-  const drawn = planGroups.length === 0 ? [] : (options.drawing === "flow" ? flowRows : options.drawing === "compact" ? compactRows : metroRows)({ groups: planGroups }, width, style).map(row => paintSpans(row, style));
+  const draw = options.drawing === "flow" ? flowRows : options.drawing === "compact" ? compactRows : metroRows;
+  const drawn = planGroups.length === 0 ? [] : drawnOrChecklist(() => draw({ groups: planGroups }, width, style).map(row => paintSpans(row, style)), planGroups, style, width);
   const note = groups.length === 0 ? [] : layoutRows([{ kind: "note", left: [{ text: recordFootnote, tone: "muted" }] }], style, width);
   const topLines = layoutRows(top, style, width);
   const lines = [...topLines, ...topLines.length > 0 && drawn.length > 0 ? [""] : [], ...drawn, ...note.length > 0 && (drawn.length > 0 || topLines.length > 0) ? [""] : [], ...note];

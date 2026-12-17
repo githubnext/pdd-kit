@@ -7,6 +7,27 @@ import LemmaScript.JSString
 
 set_option velvet.semantics.termination "total"
 
+method digitChar (d : Int) returns (res : String)
+  ensures ensures_1: (res = (if d = 0 then "0" else if d = 1 then "1" else if d = 2 then "2" else if d = 3 then "3" else if d = 4 then "4" else if d = 5 then "5" else if d = 6 then "6" else if d = 7 then "7" else if d = 8 then "8" else if d = 9 then "9" else "") : Prop)
+  do
+    return Pure.digitChar d
+
+method tensOf (n : Int) returns (res : Int)
+  ensures ensures_1: (n ≥ 0 → n ≤ 99 → 10 * res ≤ n ∧ n < 10 * res + 10 : Prop)
+  do
+    return Pure.tensOf n
+
+method digitsOf (n : Int) returns (res : String)
+  ensures ensures_1: (n ≥ 0 → n ≤ 9 → res = Pure.digitChar n : Prop)
+  ensures ensures_2: (n ≥ 10 → n ≤ 99 → res = Pure.digitChar (Pure.tensOf n) ++ Pure.digitChar (n - 10 * Pure.tensOf n) : Prop)
+  do
+    return Pure.digitsOf n
+
+method plainChar (c : String) returns (res : Bool)
+  ensures ensures_1: (res ↔ c ≥ " " ∧ c ≤ "~" ∨ c = "×" : Prop)
+  do
+    return Pure.plainChar c
+
 method cutMark (ascii : Bool) returns (res : String)
   ensures ensures_1: (res = (if ascii then "." else "…") : Prop)
   ensures ensures_2: (res.length = 1 : Prop)
@@ -31,6 +52,9 @@ method tailFor (name : String) (words : Array String) (room : Int) (kept : Nat) 
 
 method labelFor (name : String) (words : Array String) (room : Int) (ascii : Bool) returns (res : LabelText)
   requires require_1: (room ≥ 1 : Prop)
+  requires require_2: (∀ i : Nat, i < name.length → Pure.plainChar (JSString.slice name i (i + 1)) : Prop)
+  requires require_3: (words.size ≤ 4 : Prop)
+  requires require_4: (∀ j : Nat, j < words.size → ∀ i : Nat, i < (words[j]!).length → Pure.plainChar (JSString.slice words[j]! i (i + 1)) : Prop)
   ensures ensures_1: ((res.head).length + (res.tail).length ≤ room : Prop)
   ensures ensures_2: (name.length ≤ room → res.head = name : Prop)
   ensures ensures_3: (name.length > room → res.tail = "" ∧ res.head = JSString.slice name 0 (room - 1) ++ Pure.cutMark ascii : Prop)
@@ -116,6 +140,10 @@ method compactDrawing (statuses : Array String) (redone : Array Int) (redoneText
   requires require_5: (chosen.size = 8 : Prop)
   requires require_6: (width ≥ 20 : Prop)
   requires require_7: (∀ k : Nat, k < 8 → statuses[k]! = "done" ∨ statuses[k]! = "now" ∨ statuses[k]! = "to-do" ∨ statuses[k]! = "stopped" : Prop)
+  requires require_8: (∀ k : Nat, k < 8 → redone[k]! ≥ 0 ∧ redone[k]! ≤ 99 ∧ redoneTexts[k]! = Pure.digitsOf redone[k]! : Prop)
+  requires require_9: (redone[7]! = 0 : Prop)
+  requires require_10: (∀ k : Nat, k < 8 → (words[k]!).size ≤ 4 ∧ (∀ j : Nat, j < (words[k]!).size → ∀ i : Nat, i < (words[k]![j]!).length → Pure.plainChar (JSString.slice words[k]![j]! i (i + 1))) : Prop)
+  requires require_11: (selected ≥ 0 → ∀ k : Nat, k < 8 → ¬(chosen[k]!) : Prop)
   ensures ensures_1: (res.hookRows ≥ 0 : Prop)
   ensures ensures_2: (res.rows = res.hookRows + 3 : Prop)
   ensures ensures_3: ((res.line).size = 31 : Prop)
@@ -180,6 +208,9 @@ method compactDrawing (statuses : Array String) (redone : Array Int) (redoneText
   ensures ensures_62: ((Pure.pieceAt res.stages 1).col = 2 + pitchFor width * 5 : Prop)
   ensures ensures_63: ((Pure.pieceAt res.stages 2).text = (if (stagesShown (pitchFor width) width (stageOf (runStation statuses))).ship then "Ship" else "") : Prop)
   ensures ensures_64: ((Pure.pieceAt res.stages 2).col = 2 + pitchFor width * 7 : Prop)
-  ensures ensures_65: (∀ i : Nat, i < 3 → (Pure.pieceAt res.stages i).tone = (if isRunAt (Pure.statusAt statuses (runStation statuses)) ∧ stageOf (runStation statuses) = i then "strong" else "muted") : Prop)
+  ensures ensures_65: (∀ i : Nat, i < 3 → (Pure.pieceAt res.stages i).tone = (if stageOf (runStation statuses) = i then "strong" else "muted") : Prop)
+  ensures ensures_66: (∀ k : Nat, k < 8 → ((Pure.pieceAt res.hooks (3 * k + 1)).text ≠ "" ↔ Pure.countAt redone k > 0) : Prop)
+  ensures ensures_67: (selected ≥ 0 → ∀ k : Nat, k < 8 → (Pure.pieceAt res.hooks (3 * k + 1)).tone ≠ "selected" : Prop)
+  ensures ensures_68: (width ≥ 22 → (Pure.pieceAt res.label 0).text = milestoneShortName (runStation statuses) : Prop)
   do
     return Pure.compactDrawing statuses redone redoneTexts words selected chosen width ascii colour

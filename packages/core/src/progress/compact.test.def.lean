@@ -11,6 +11,21 @@ method spotReadPastEnd  returns (res : Bool)
   do
     return Pure.spotReadPastEnd
 
+method spotTens  returns (res : String)
+  ensures ensures_1: (res = "5" : Prop)
+  do
+    return Pure.spotTens
+
+method spotDigits  returns (res : String)
+  ensures ensures_1: (res = "42" : Prop)
+  do
+    return Pure.spotDigits
+
+method spotPlainText  returns (res : Bool)
+  ensures ensures_1: (res = true : Prop)
+  do
+    return Pure.spotPlainText
+
 method spotJoinWords  returns (res : String)
   ensures ensures_1: (res = "now, try 2 of 5" : Prop)
   do
@@ -165,6 +180,26 @@ method spotSelectedMarkTone  returns (res : String)
   ensures ensures_1: (res = "selected" : Prop)
   do
     return Pure.spotSelectedMarkTone
+
+method spotHook99  returns (res : String)
+  ensures ensures_1: (res = "↩×99" : Prop)
+  do
+    return Pure.spotHook99
+
+method spotFinishedStage  returns (res : String)
+  ensures ensures_1: (res = "strong" : Prop)
+  do
+    return Pure.spotFinishedStage
+
+method spotWholeNameAt22  returns (res : String)
+  ensures ensures_1: (res = "security" : Prop)
+  do
+    return Pure.spotWholeNameAt22
+
+method spotStationSelectedNoHook  returns (res : String)
+  ensures ensures_1: (res = "done" : Prop)
+  do
+    return Pure.spotStationSelectedNoHook
 
 method spotLabelTone  returns (res : String)
   ensures ensures_1: (res = "strong" : Prop)
