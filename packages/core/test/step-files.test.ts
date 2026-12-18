@@ -168,7 +168,7 @@ test("in a step's preview the arrows choose a file, Enter opens it inside the pa
     measure: text => [...text].length, fit: (text, width) => [...text].slice(0, width).join(""),
     requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b",
     keyOf: data => ({ "\r": "open", "\x1b[A": "up", "\x1b[B": "down", "\x1b[6~": "page-down" } as Record<string, PanelKey>)[data],
-    rows: () => 30, openInEditor: (path, line) => void opened.push([path, line]),
+    rows: () => 30, ascii: false, openInEditor: (path, line) => void opened.push([path, line]),
   });
   t.after(() => panel.dispose());
   await next;
@@ -249,7 +249,7 @@ test("in a long file, Up moves the view right after paging past its end", native
   const panel = progressPanel(root, {
     measure: text => [...text].length, fit: (text, width) => [...text].slice(0, width).join(""),
     requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b",
-    keyOf: data => ({ "\r": "open", "\x1b[A": "up", "\x1b[6~": "page-down" } as Record<string, PanelKey>)[data], rows: () => 12, openInEditor: () => {},
+    keyOf: data => ({ "\r": "open", "\x1b[A": "up", "\x1b[6~": "page-down" } as Record<string, PanelKey>)[data], rows: () => 12, ascii: false, openInEditor: () => {},
   });
   t.after(() => panel.dispose());
   await next;
