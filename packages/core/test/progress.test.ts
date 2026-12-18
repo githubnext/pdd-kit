@@ -2,6 +2,7 @@ import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
@@ -222,6 +223,30 @@ test("proved needs the plan's backend to have passed its trust account on the fi
   const proved = await progress(root, "record", "refunds", "proved");
   assert.equal(proved.code, 0, proved.err);
   assert.equal(proved.out, "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓▓░ 88% · Proven · Next: make the build and CI check the proof\n");
+});
+
+test("a failed run replaces a passing receipt without starting git again", native, async t => {
+  const root = await project(t, true);
+  await seed(root, atAttack("refunds"));
+  const before = await worktreeState(root);
+  assert.ok(before);
+  const targets = [{ path: "lib.rs", folder: false }];
+  const record = (code: number, signal?: AbortSignal) => issueReceipt(root, "verus", "trust", code, targets, signal, before);
+  let starts = 0;
+  const count = () => { starts++; };
+  subscribe("child_process", count);
+  t.after(() => { unsubscribe("child_process", count); });
+
+  assert.ok(await record(0));
+  assert.ok(starts > 0);
+  await assert.rejects(record(1, AbortSignal.abort()), { name: "AbortError", code: "ABORT_ERR" });
+  assert.equal((await readReceipt(root, "verus", "trust"))?.runs[0]?.worktree, before);
+
+  starts = 0;
+  assert.equal(await record(1), false);
+  assert.equal(starts, 0);
+  const runs = (await readReceipt(root, "verus", "trust"))?.runs;
+  assert.deepEqual(runs?.map(run => [run.exitCode, run.worktree, run.targets]), [[1, undefined, targets]]);
 });
 
 test("a failed run's receipt records no fingerprint of the files, so passing it off as a pass shows nothing proved", native, async t => {

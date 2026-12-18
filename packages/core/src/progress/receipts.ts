@@ -191,8 +191,10 @@ export async function inFingerprint(root: string, paths: readonly string[], sign
 export async function issueReceipt(root: string, backend: string, tool: string, exitCode: number, targets: readonly ReceiptTarget[] = [], signal?: AbortSignal, before?: string): Promise<boolean> {
   // An exit status is a whole number, as the proved rules below read it: anything else is no run to record.
   if (!Number.isSafeInteger(exitCode) || !await keepsProgress(root)) return false;
-  // Only a passing run records the files' fingerprint, so a failed run's receipt edited to read as a pass matches no files.
-  const now = await worktreeState(root, signal) ?? "";
+  // A failed run replaces any earlier pass on these targets without a fingerprint.
+  // Leave cancellation to worktreeState so it still rejects before writing a receipt.
+  const completedFailure = exitCode !== 0 && !signal?.aborted;
+  const now = completedFailure ? "" : await worktreeState(root, signal) ?? "";
   const stable = before === undefined || currentProof(exitCode, before, now);
   const worktree = recordedWorktree(exitCode, stable ? now : "") || undefined;
   const run: ReceiptRun = { exitCode, worktree, targets: [...targets], at: new Date().toISOString() };
