@@ -1719,7 +1719,7 @@ method metroDraw (stations : Array MapStation) (moves : Array MapMove) (tags : A
       if row.selected ≥ 0 then
         sel := out.size + row.selected
       lineStarts := Array.push lineStarts (out.size + row.lineStart)
-      rowEnds := Array.push rowEnds (out.size + (row.commands).size - 1)
+      rowEnds := Array.push rowEnds (if (row.commands).size ≥ 1 then out.size + (row.commands).size - 1 else out.size)
       out := out ++ row.commands
       r := r + 1
     let labelStart := out.size

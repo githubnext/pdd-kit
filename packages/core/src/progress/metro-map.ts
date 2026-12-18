@@ -1935,7 +1935,7 @@ export function metroDraw(stations: MapStation[], moves: MapMove[], tags: MapTag
     const row = rowCommands(stations, moves, tags, layout, texts, r, ascii, sel >= 0 ? noStation : selMove);
     if (row.selected >= 0) sel = out.length + row.selected;
     lineStarts.push(out.length + row.lineStart);
-    rowEnds.push(out.length + row.commands.length - 1);
+    rowEnds.push(row.commands.length >= 1 ? out.length + row.commands.length - 1 : out.length);
     out = [...out, ...row.commands];
     r = r + 1;
   }

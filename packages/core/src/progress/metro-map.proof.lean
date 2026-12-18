@@ -1291,6 +1291,7 @@ prove_correct metroDraw by
          subst hqr'
          rw [numberAt_push_at _ _ _ _ (by omega)]
          obtain ⟨s1, s2, s3⟩ := ensures_5_1 (by omega) h2
+         rw [if_pos (by omega)]
          rw [commandAt_append_right _ _ _ (by omega) (by omega)]
          rw [show (↑out.size + ↑a_1.commands.size - 1 - ↑out.size : Int).toNat = a_1.commands.size - 1 by omega]
          exact s3)
