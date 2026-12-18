@@ -2,7 +2,7 @@ import "./support/setup.ts";
 import { home, temporary } from "./support/hermetic.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 import assert from "node:assert/strict";
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -228,6 +228,16 @@ test("pdd-kit update stops before installing if setup's record is malformed or u
     assert.match(r.lines.join(""), contents === undefined ? /read .*setup\.json/ : /invalid .*setup\.json/i);
     assert.doesNotMatch(r.lines.join(""), /private value/);
   }
+});
+
+test("a linked setup record is neither a saved selection nor a minimal install", { skip: process.platform === "win32" }, async () => {
+  const r = release();
+  const other = join(temporary(), "selection.json");
+  writeFileSync(other, JSON.stringify({ agents: ["pi"] }));
+  symlinkSync(other, r.record);
+  assert.equal(await runUpdate(r.io, r.call("0.0.9")), 1);
+  assert.deepEqual(r.runs, []);
+  assert.match(r.lines.join(""), /read .*setup\.json/);
 });
 
 test("pdd-kit update refuses a prerelease, a checkout tag or a version it can't compare", async () => {

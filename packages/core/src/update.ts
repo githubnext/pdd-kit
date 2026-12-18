@@ -1,5 +1,5 @@
 /** `pdd-kit update` runs the installed copy's own installer for a newer stable release. */
-import { closeSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -51,14 +51,18 @@ function setupOptions(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Setup 
   const unreadable = { problem: `Couldn't read ${printedPath(path)}.` };
   const invalid = { problem: `Invalid setup record or agent selection in ${printedPath(path)}.` };
   let record: unknown;
+  let fd: number | undefined;
   try {
-    const file = lstatSync(path, { throwIfNoEntry: false });
-    if (!file) return { minimal: true };
-    if (!file.isFile()) return unreadable;
-    record = JSON.parse(readFileSync(path, "utf8"));
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const opened = fstatSync(fd, { bigint: true });
+    const named = lstatSync(path, { bigint: true });
+    if (!opened.isFile() || !named.isFile() || opened.dev !== named.dev || opened.ino !== named.ino) return unreadable;
+    record = JSON.parse(readFileSync(fd, "utf8"));
   } catch (error) {
-    // A JSON parse error can quote private settings from the record.
+    if (fd === undefined && (error as NodeJS.ErrnoException).code === "ENOENT") return { minimal: true };
     return error instanceof SyntaxError ? invalid : unreadable;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
   }
   if (typeof record !== "object" || record === null || Array.isArray(record)) return invalid;
   if (!("agents" in record)) return {};
