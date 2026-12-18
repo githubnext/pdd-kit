@@ -170,7 +170,8 @@ async function trace(agent, rows, script, view) {
         await turn();
         see("found", 2);
       } else if (action === "pi-result") {
-        await redraw.promise;
+        // The preview also redraws when its step's files load, so wait for the render that shows the chat.
+        while (observe()[2] === "loading") await redraw.promise;
         log.push([["import", 1], []], [["root", 1], []]);
         see("found", 1);
       } else if (action === "cancelled") {

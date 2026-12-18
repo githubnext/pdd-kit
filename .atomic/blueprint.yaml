@@ -56,3 +56,7 @@ knowledge:
       npm run changelog:check
       npm run changelog:remind -- --base origin/main
       After the native build, npm run changelog:collect moves validated fragments into Unreleased and deletes the collected fragments.
+  - name: pdd-status-trial
+    contents: |
+      node tests/support/pdd-status-trial.ts ~/dev/sandbox/pdd-status-trial [--force] [--skip-mutation]
+      Builds a TypeScript refunds project there and records every /pdd-status step with the real tools and a real LemmaScript proof, one git commit per step. About 5 minutes with --skip-mutation, much longer with mutation testing. Then: cd <dir> && pdd-kit tool progress watch.

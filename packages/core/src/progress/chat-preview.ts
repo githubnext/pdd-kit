@@ -1,9 +1,10 @@
-import { wrapText } from "./columns.ts";
+import { columnsOf, wrapText } from "./columns.ts";
 import { agentNames, placeTime, type ChatPlace } from "./chat-place.ts";
 import type { ChatFound, ChatMessage, ChatReaders, ChatUnreachable } from "./chat-readers/reader.ts";
 import type { Step } from "./progress-rules.ts";
-import { stepPlace, type Openable, type RenderStyle, type Span, type StepEntry, type Tone } from "./render.ts";
+import { statusMark, stepPlace, type Openable, type RenderStyle, type Span, type StepEntry, type Tone } from "./render.ts";
 import { printedText } from "../workflows/lib/printed-path.ts";
+import type { StepFile, StepFiles } from "./step-files.ts";
 
 /** Why a chat can't be shown, in a sentence for the person. */
 export function unreachableWords(why: ChatUnreachable): string {
@@ -40,20 +41,20 @@ export type PreviewChat =
   | { state: "found"; agent: string; session?: string; messages: ChatMessage[]; marked: number }
   | { state: "unreachable"; why: string; known: string[] };
 
-/** What a preview shows: its title, the card (the question and answer, or the steps), and the chat around the place. */
-export interface Preview { title: string; card: string[]; place?: ChatPlace; chat: PreviewChat }
+/** What a preview shows: its title, the step's files and evidence, the card (the question and answer, or the steps), and the chat around the place. */
+export interface Preview { title: string; files?: StepFiles; card: string[]; place?: ChatPlace; chat: PreviewChat }
 
 /** Markdown's bold marks taken out, as the card shows a decision's words plainly. */
 const withoutEmphasis = (text: string) => text.replaceAll("**", "").replaceAll("__", "");
 
-/** The preview of `open` before its chat is read: the card, and the chat loading when it has a place. */
-export function previewOf(open: Openable): Preview {
+/** The preview of `open` before its chat is read: the step's files when known, the card, and the chat loading when it has a place. */
+export function previewOf(open: Openable, files?: StepFiles): Preview {
   if (open.kind === "decision") {
     const { decision } = open;
     return { title: printedText(decision.title), card: [printedText(withoutEmphasis(decision.text))], ...decision.place === undefined ? {} : { place: decision.place }, chat: placeChat(decision.place) };
   }
   const place = stepPlace(open.entries);
-  return { title: open.label, card: open.entries.map(entryWords), ...place === undefined ? {} : { place }, chat: placeChat(place) };
+  return { title: open.label, ...files === undefined ? {} : { files }, card: open.entries.map(entryWords), ...place === undefined ? {} : { place }, chat: placeChat(place) };
 }
 
 const placeChat = (place: ChatPlace | undefined): PreviewChat => place === undefined
@@ -94,19 +95,23 @@ const hhmm = (at: string | undefined) => at === undefined || Number.isNaN(Date.p
  * when, its words indented below; the marked message also says "this step" in words, so it never rests on colour alone.
  * A dialog that draws its own title can omit it here, even when the title would take several lines.
  */
-export function previewSpans(preview: Preview, columns: number, style: RenderStyle = {}, options: { omitTitle?: boolean } = {}): PreviewLine[] {
+export function previewSpans(preview: Preview, columns: number, style: RenderStyle = {}, options: { omitTitle?: boolean; numberFiles?: boolean; selectedFile?: number; measure?: (text: string) => number } = {}): PreviewLine[] {
   const room = Math.max(1, columns);
   const lines: PreviewLine[] = [];
   function paragraph(text: string, tone?: Tone, indent = "") {
     for (const line of wrapText(text, room - indent.length, undefined, style.ascii ? "." : "…")) lines.push([{ text: indent + line, ...tone === undefined ? {} : { tone } }]);
   }
   if (!options.omitTitle) paragraph(preview.title, "strong");
+  const files = preview.files;
+  if (files !== undefined) lines.push(...fileSpans(files, room, style, options.numberFiles === true, options.selectedFile, options.measure), []);
+  if (files !== undefined && preview.card.length > 0) lines.push([{ text: "Recorded", tone: "muted" }]);
   for (const text of preview.card) paragraph(text);
   lines.push([]);
   const chat = preview.chat;
+  if (files !== undefined && chat.state !== "none") lines.push([{ text: "Chat", tone: "muted" }]);
   if (chat.state === "loading") paragraph(style.ascii ? "Reading the chat..." : "Reading the chat…", "muted");
   else if (chat.state === "unreachable") {
-    paragraph(chat.why, "attention");
+    paragraph(chat.why, files === undefined ? "attention" : "muted");
     for (const known of chat.known) paragraph(known, "muted");
   } else if (chat.state === "found") {
     paragraph(`In ${chat.agent}${chat.session === undefined ? "" : `, session ${chat.session}`}`, "muted");
@@ -123,6 +128,51 @@ export function previewSpans(preview: Preview, columns: number, style: RenderSty
       }
       paragraph(printedTextKeepingLines(message.text), tone, room > 2 ? "  " : "");
     });
+  }
+  return lines;
+}
+
+/** The files a preview can open, in the order the panel lists them: those that are there. The first nine have a number key. */
+export const openableFiles = (files: StepFiles | undefined): StepFile[] => (files?.files ?? []).filter(file => file.exists);
+
+/** The pointer on the file a preview has selected, so the choice never rests on colour alone. */
+export const filePointer = (style: RenderStyle = {}) => style.ascii ? "> " : "▸ ";
+
+/** The line of `preview`'s lines, `columns` wide, that holds its selected file, or undefined when it has none. */
+export function selectedFileLine(preview: Preview, columns: number, selectedFile: number, style: RenderStyle = {}, measure?: (text: string) => number): number | undefined {
+  const at = previewSpans(preview, columns, style, { numberFiles: true, selectedFile, ...measure === undefined ? {} : { measure } }).findIndex(spans => spans[0]?.text === filePointer(style));
+  return at < 0 ? undefined : at;
+}
+
+/** A step file's path as the preview names it: with the section it points into. */
+export const filePath = (file: StepFile) => `${file.path}${file.anchor === undefined ? "" : `#${file.anchor}`}`;
+
+/**
+ * A step's files and evidence as lines: each file with a mark saying whether it is there, its path, and below it what
+ * it holds, so the mark never stands alone; then whether the step's evidence holds now.
+ */
+export function fileSpans(files: StepFiles, room: number, style: RenderStyle = {}, numbered = false, selected?: number, measure: (text: string) => number = columnsOf): PreviewLine[] {
+  const lines: PreviewLine[] = [[{ text: "Files", tone: "muted" }]];
+  if (files.files.length === 0) lines.push([{ text: "  None yet", tone: "muted" }]);
+  const numbers = openableFiles(files);
+  const indented = (text: string, status: "done" | "to-do" | "stopped") => wrapText(text, room - 3 - measure(statusMark(status, style)), measure, style.ascii ? "." : "…");
+  for (const file of files.files) {
+    const status = file.exists ? "done" : "to-do";
+    const index = numbers.indexOf(file);
+    const number = numbered && index >= 0 && index < 9 ? index + 1 : 0;
+    const pointed = selected !== undefined && index === selected;
+    const [first = "", ...rest] = indented(`${number > 0 ? `${number}. ` : ""}${printedText(filePath(file))}`, status);
+    lines.push([{ text: pointed ? filePointer(style) : "  ", ...pointed ? { tone: "strong" as const } : {} }, { text: statusMark(status, style), tone: status }, { text: ` ${first}`, ...pointed ? { tone: "strong" as const } : file.exists ? {} : { tone: "muted" as const } }]);
+    for (const line of rest) lines.push([{ text: `    ${line}`, ...file.exists ? {} : { tone: "muted" as const } }]);
+    for (const line of wrapText(printedText(file.exists ? file.label : `Not written yet: ${file.label}`), room - 4, measure)) lines.push([{ text: `    ${line}`, tone: "muted" }]);
+  }
+  if (files.evidence !== undefined) {
+    const status = files.evidence.holds ? "done" : "stopped";
+    lines.push([]);
+    for (const text of wrapText("Evidence now", room, measure)) lines.push([{ text, tone: "muted" }]);
+    const [first = "", ...rest] = indented(printedText(files.evidence.text), status);
+    lines.push([{ text: "  " }, { text: statusMark(status, style), tone: status }, { text: ` ${first}`, ...files.evidence.holds ? {} : { tone: "attention" as const } }]);
+    for (const line of rest) lines.push([{ text: `    ${line}`, ...files.evidence.holds ? {} : { tone: "attention" as const } }]);
   }
   return lines;
 }

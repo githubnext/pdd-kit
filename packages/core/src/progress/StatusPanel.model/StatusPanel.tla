@@ -1,6 +1,6 @@
 ----------------------------- MODULE StatusPanel -----------------------------
 (***************************************************************************
- progressPanel in packages/core/src/progress/view.ts:478-609. One mounted
+ progressPanel in packages/core/src/progress/view.ts:533-766. One mounted
  Atomic or Pi overlay, opened by /pdd-status on the checklist or by
  /pdd-graph on the graph. Inputs are decoded keys, completed loads and async
  continuations. A load reads the record and the open folds before its last
@@ -78,7 +78,7 @@ Target(p) == p.rows[Index(p.rows, p.selected)]                              \* s
 Card(t, status, id) == [card |-> t, chat |-> status, ticket |-> id]         \* synth: card and place, chat state, object identity while loading
 Empty == Card("", "none", 0)                                               \* synth: no preview
 Initial == [rows |-> <<>>, selected |-> "", closed |-> FALSE,              \* src: let content: PanelContent = { groups: [] };
-            target |-> "", visible |-> Empty, pasted |-> "",                \* src: let open: { preview: Preview; scroll: number } | undefined;
+            target |-> "", visible |-> Empty, pasted |-> "",                \* src: let open: { target: Openable; preview: Preview; scroll: number; file: number; files: StepFiles | undefined; request?: AbortController } | undefined;
             cache |-> [t \in Linked |-> Empty], jobs |-> <<>>,           \* src: const previews = new Map<string, Preview>();
             view |-> "checklist", expanded |-> {},                         \* src: const expanded = new Set<string>();
             opened |-> {}]                                                 \* synth: fold, once Enter has opened it
@@ -103,7 +103,7 @@ Show(p, t) ==                                                              \* sr
         initial == IF fresh THEN Card(t, "loading", Len(p.jobs) + 1)      \* synth: allocate a new identity even on a repeated opening
                    ELSE IF t \in Linked THEN p.cache[t] ELSE Card(t, "unreachable", 0)  \* synth: previewOf on a step with no place
         job == [target |-> t, stage |-> "import"]                          \* src: const { findChatPlace, readerContext, withHostReaders } = await import("./chat-find.ts");
-    IN [p EXCEPT !.target = t, !.visible = initial,                         \* src: open = { preview: initial, scroll: 0 };
+    IN [p EXCEPT !.target = t, !.visible = initial,                         \* src: open = { target, preview: initial, scroll: 0, file: 0, files: undefined };
                  !.cache = IF fresh THEN [@ EXCEPT ![t] = initial] ELSE @,  \* src: if (initial.chat.state === "loading") previews.set(key, initial);
                  !.jobs = IF fresh THEN Append(@, job) ELSE @]            \* synth: asynchronous show calls can overlap
 
