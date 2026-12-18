@@ -12,7 +12,7 @@ import { isTypeScript } from "../backends/lemmascript/unit.ts";
 import { gateBackends } from "../backends/trust-kit/file.ts";
 import { leavesFolder } from "../leaves-folder.ts";
 import { planFormalLinks } from "../plans/plan-shape.ts";
-import { linkedFiles } from "../plans/plan-tests.ts";
+import { resolveFileLinks } from "../plans/plan-tests.ts";
 import { pathFrom } from "../workflows/lib/repository-paths.ts";
 import { evidenceRefusal } from "./evidence.ts";
 import { planFile, readProgress, readProjectFile, type ProgressRecord, type StepClaim } from "./progress-record.ts";
@@ -80,8 +80,8 @@ async function unitOf(root: string, plan: string | undefined, planPath: string, 
   if (plan === undefined) return { sources: [], beside: [], spotProofs };
   const planFolder = projectPath(root, dirname(planPath));
   const place = { repo: root, planDir: dirname(planPath), planPath };
-  const linked = await Promise.all([planFormalLinks(plan), ...codePermalinks(plan).map(link => [link])].map(links => linkedFiles(links, place, signal).catch(() => undefined)));
-  const sources = [...new Set([...sourceLinks(plan, planFolder), ...linked.flatMap(files => Array.isArray(files) ? files : [])])].filter(path => !/^(plans|research)\//.test(path));
+  const linked = await resolveFileLinks([...planFormalLinks(plan), ...codePermalinks(plan)], place, signal);
+  const sources = [...new Set([...sourceLinks(plan, planFolder), ...linked?.paths ?? []])].filter(path => !/^(plans|research)\//.test(path));
   const files = await containedFolder(root);
   try {
     const found: string[] = [];

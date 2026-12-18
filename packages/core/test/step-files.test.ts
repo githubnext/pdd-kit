@@ -1,6 +1,7 @@
 import { setVariables, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { registerHooks } from "node:module";
 import { dirname, join } from "node:path";
@@ -326,6 +327,29 @@ test("the contracts step finds the source from an entrypoint's permalink and Lem
   await writeFile(join(root, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], plans: [plan2], active: { kind: "plan", slug: plan2.slug } }));
   const proof = await openStep(root, "Code and its proof");
   assert.deepEqual(proof.files?.files.map(file => file.path), ["src/refunds.ts", "src/Refunds.proof.lean"]);
+});
+
+test("a preview lists the repository once and keeps valid links alongside missing files", native, async t => {
+  setVariables(t, noAgents);
+  const commit = "https://github.com/o/r/blob/0123456789abcdef0123456789abcdef01234567";
+  const root = await project(t, {
+    "plans/check.md": `[a](${commit}/src/a.ts) [missing](${commit}/src/gone.ts) [b](${commit}/src/b.ts)`,
+    "src/a.ts": "export const a = 1;",
+    "src/b.ts": "export const b = 2;",
+  });
+  const git = resolveProgram("git")!;
+  assert.equal(spawnProgramSync(git, ["init", "-q"], { cwd: root }).status, 0);
+  await record(root, "check", "plan.spec");
+  let starts = 0;
+  const count = () => { starts++; };
+  subscribe("child_process", count);
+  try {
+    const { files } = await openStep(root, "Contracts written and checked");
+    assert.deepEqual(files?.files.map(file => file.path), ["src/a.ts", "src/b.ts"]);
+    assert.equal(starts, 1);
+  } finally {
+    unsubscribe("child_process", count);
+  }
 });
 
 test("reopening a step discards the first preview's late file list and evidence", native, async t => {
