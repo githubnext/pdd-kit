@@ -1,6 +1,6 @@
 import type { GraphContent, GraphRows } from "./graph-view.ts";
-import { flowChart, type FlowBox, type FlowJump, type Part } from "./flow-chart.ts";
-import { clockOf, type ProgressGroup, type RenderStyle, type Span, type Tone } from "./render.ts";
+import { flowChart, type FlowBox, type FlowJump, type FlowPick, type Part } from "./flow-chart.ts";
+import { clockOf, type ProgressGroup, type ProgressItem, type RenderStyle, type Span, type Tone } from "./render.ts";
 
 /**
  * The flow chart of /pdd-graph: the plan's milestones as boxes on one vertical spine, read top to bottom. A step is a
@@ -9,38 +9,68 @@ import { clockOf, type ProgressGroup, type RenderStyle, type Span, type Tone } f
  * right and its two stops as dead ends. Below 57 columns there is no room for the return lines, and each jump is a
  * branch under its box that names where it went.
  *
- * flow-chart.ts draws it, proven with LemmaScript. This file only converts: it reads the groups into that file's plain
- * values, and turns its rows of parts into spans, a run of spaces before each part that stands past the end of the one
- * before, with neighbouring spans of one tone joined.
+ * flow-chart.ts draws it, for a plan it can draw: this file checks the groups are one, reads them into that file's
+ * plain values, and turns its rows of parts into spans, a run of spaces before each part that stands past the end of
+ * the one before, with neighbouring spans of one tone joined.
  */
 
-/** The selectable items' keys, in the order the groups list them. */
-function keysOf(groups: readonly ProgressGroup[]): string[] {
-  return groups.flatMap(group => group.items.flatMap(item => item.key === undefined ? [] : [item.key]));
-}
+/** A count the chart can draw: a whole number, 0 or more, or 0 when the item has none. */
+const countOf = (value: number | undefined): number | undefined =>
+  value === undefined ? 0 : Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
-/** The groups' boxes in milestone order, and their jumps back in the order the groups list them. */
-function valuesOf(groups: readonly ProgressGroup[], keys: readonly string[]): { boxes: FlowBox[]; jumps: FlowJump[] } {
+/** `text` with each character outside the Basic Multilingual Plane, and each lone surrogate, drawn as U+FFFD. */
+const planeText = (text: string): string => text.replace(/[\u{10000}-\u{10FFFF}]/gu, "\uFFFD").replace(/[\uD800-\uDFFF]/g, "\uFFFD");
+
+/**
+ * The groups' boxes in milestone order, their jumps back in the order of their boxes, and what is selected among them,
+ * or undefined when the groups aren't a plan the chart can draw. The rules:
+ * - the milestones are 0, 1, 2… in order, at most 8 of them, each a box, and there is at least one;
+ * - each count (redone, repairs) is a whole number, 0 or more;
+ * - each move back follows a box, leaves that box's milestone, and goes back to an earlier milestone;
+ * - each "+N earlier" fold follows a box, at most one for each box, and folds a whole number of moves, 1 or more.
+ * The selected key picks the first item that has it; a key the chart doesn't draw picks nothing.
+ */
+function valuesOf(groups: readonly ProgressGroup[], selected: string | undefined): { boxes: FlowBox[]; jumps: FlowJump[]; pick: FlowPick } | undefined {
   const boxes: FlowBox[] = [];
   const jumps: FlowJump[] = [];
-  const itemOf = (key: string | undefined) => key === undefined ? -1 : keys.indexOf(key);
+  const pick: FlowPick = { box: -1, fold: -1, jump: -1 };
+  let found = false;
+  const chosen = (item: ProgressItem): boolean => {
+    if (found || selected === undefined || item.key !== selected) return false;
+    found = true;
+    return true;
+  };
   for (const group of groups) {
     let first = true;
     for (const item of group.items) {
       if (item.milestone !== undefined) {
+        const redone = countOf(item.redone);
+        const repairs = countOf(item.repairs);
+        if (item.milestone !== boxes.length || boxes.length >= 8 || redone === undefined || repairs === undefined) return undefined;
+        if (chosen(item)) pick.box = boxes.length;
         boxes.push({
-          milestone: item.milestone, status: item.status, item: itemOf(item.key), tries: item.tries ?? "", redone: item.redone ?? 0,
-          repairs: item.repairs ?? 0, stop: item.stop ?? "", stage: first ? group.label : "", stageStatus: group.status, folded: 0, foldItem: -1,
+          milestone: item.milestone, status: item.status, tries: planeText(item.tries ?? ""), redone, repairs,
+          stop: item.stop ?? "", stage: first ? planeText(group.label) : "", stageStatus: group.status, folded: 0,
         });
         first = false;
-      } else if (item.folded !== undefined && boxes.length > 0) {
-        boxes[boxes.length - 1] = { ...boxes[boxes.length - 1]!, folded: item.folded, foldItem: itemOf(item.key) };
-      } else if (item.jump !== undefined && boxes.length > 0) {
-        jumps.push({ box: boxes.length - 1, from: item.jump.from, to: item.jump.to, clock: clockOf(item.jump.at), item: itemOf(item.key) });
+      } else if (item.folded !== undefined) {
+        const box = boxes.at(-1);
+        if (box === undefined || !Number.isSafeInteger(item.folded) || item.folded < 1 || box.folded > 0) return undefined;
+        if (chosen(item)) pick.fold = boxes.length - 1;
+        box.folded = item.folded;
+      } else if (item.jump !== undefined) {
+        const box = boxes.length - 1;
+        const { from, to } = item.jump;
+        if (box < 0 || from !== box || !Number.isSafeInteger(to) || to < 0 || to >= from) return undefined;
+        if (chosen(item)) pick.jump = jumps.length;
+        jumps.push({ box, from, to, clock: planeText(clockOf(item.jump.at)) });
+      } else {
+        chosen(item);
       }
     }
   }
-  return { boxes, jumps };
+  if (boxes.length === 0) return undefined;
+  return { boxes, jumps, pick };
 }
 
 /** A row of parts as spans: a run of spaces before each part past the end of the one before, neighbours of one tone joined, none empty. */
@@ -64,15 +94,14 @@ function spansOf(row: readonly Part[]): Span[] {
 
 /**
  * The flow chart's rows for a plan's groups, each within `width` columns: with a return line on the left for each box
- * jumped back to when the width has room, else with each jump as a named branch under its box. Every choice between
- * layouts weighs the rows in both styles, so ASCII changes only the symbols.
+ * jumped back to when the width has room, else with each jump as a named branch under its box. Both styles are drawn
+ * together, so ASCII changes only the symbols. A width below one, or that isn't a whole number, draws nothing, as do
+ * groups that aren't a plan the chart can draw (see valuesOf).
  */
 export const flowRows: GraphRows = (content: GraphContent, width: number, style: RenderStyle): Span[][] => {
-  // A width that isn't a whole number of columns, or is below one, draws nothing.
   if (!Number.isSafeInteger(width) || width < 1) return [];
-  const keys = keysOf(content.groups);
-  const { boxes, jumps } = valuesOf(content.groups, keys);
-  if (boxes.length === 0) return [];
-  const chart = flowChart(boxes, jumps, width, content.selected === undefined ? -1 : keys.indexOf(content.selected));
+  const values = valuesOf(content.groups, content.selected);
+  if (values === undefined) return [];
+  const chart = flowChart(values.boxes, values.jumps, width, values.pick);
   return (style.ascii === true ? chart.ascii : chart.unicode).map(spansOf);
 };
