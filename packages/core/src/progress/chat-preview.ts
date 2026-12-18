@@ -1,8 +1,9 @@
 import { agentNames, placeTime, type ChatPlace } from "./chat-place.ts";
 import type { ChatFound, ChatMessage, ChatReaders, ChatUnreachable } from "./chat-readers/reader.ts";
 import type { Step } from "./progress-rules.ts";
-import { stepPlace, type Openable, type RenderStyle, type Span, type StepEntry, type Tone } from "./render.ts";
+import { statusMark, stepPlace, type Openable, type RenderStyle, type Span, type StepEntry, type Tone } from "./render.ts";
 import { printedText } from "../workflows/lib/printed-path.ts";
+import type { StepFile, StepFiles } from "./step-files.ts";
 
 /** Why a chat can't be shown, in a sentence for the person. */
 export function unreachableWords(why: ChatUnreachable): string {
@@ -39,20 +40,20 @@ export type PreviewChat =
   | { state: "found"; agent: string; session?: string; messages: ChatMessage[]; marked: number }
   | { state: "unreachable"; why: string; known: string[] };
 
-/** What a preview shows: its title, the card (the question and answer, or the steps), and the chat around the place. */
-export interface Preview { title: string; card: string[]; place?: ChatPlace; chat: PreviewChat }
+/** What a preview shows: its title, the step's files and evidence, the card (the question and answer, or the steps), and the chat around the place. */
+export interface Preview { title: string; files?: StepFiles; card: string[]; place?: ChatPlace; chat: PreviewChat }
 
 /** Markdown's bold marks taken out, as the card shows a decision's words plainly. */
 const withoutEmphasis = (text: string) => text.replaceAll("**", "").replaceAll("__", "");
 
-/** The preview of `open` before its chat is read: the card, and the chat loading when it has a place. */
-export function previewOf(open: Openable): Preview {
+/** The preview of `open` before its chat is read: the step's files when known, the card, and the chat loading when it has a place. */
+export function previewOf(open: Openable, files?: StepFiles): Preview {
   if (open.kind === "decision") {
     const { decision } = open;
     return { title: printedText(decision.title), card: [printedText(withoutEmphasis(decision.text))], ...decision.place === undefined ? {} : { place: decision.place }, chat: placeChat(decision.place) };
   }
   const place = stepPlace(open.entries);
-  return { title: open.label, card: open.entries.map(entryWords), ...place === undefined ? {} : { place }, chat: placeChat(place) };
+  return { title: open.label, ...files === undefined ? {} : { files }, card: open.entries.map(entryWords), ...place === undefined ? {} : { place }, chat: placeChat(place) };
 }
 
 const placeChat = (place: ChatPlace | undefined): PreviewChat => place === undefined
@@ -115,16 +116,20 @@ const hhmm = (at: string | undefined) => at === undefined || Number.isNaN(Date.p
  * A preview as lines `columns` wide: the title, the card, then the chat. Each message is labelled with who said it and
  * when, its words indented below; the marked message also says "this step" in words, so it never rests on colour alone.
  */
-export function previewSpans(preview: Preview, columns: number, style: RenderStyle = {}): PreviewLine[] {
+export function previewSpans(preview: Preview, columns: number, style: RenderStyle = {}, options: { numberFiles?: boolean } = {}): PreviewLine[] {
   const room = Math.max(8, columns);
   const indent = "  ";
   const lines: PreviewLine[] = [[{ text: preview.title, tone: "strong" }]];
+  const files = preview.files;
+  if (files !== undefined) lines.push(...fileSpans(files, room, style, options.numberFiles === true), []);
+  if (files !== undefined && preview.card.length > 0) lines.push([{ text: "Recorded", tone: "muted" }]);
   for (const paragraph of preview.card) for (const line of wrapText(paragraph, room)) lines.push([{ text: line }]);
   lines.push([]);
   const chat = preview.chat;
+  if (files !== undefined && chat.state !== "none") lines.push([{ text: "Chat", tone: "muted" }]);
   if (chat.state === "loading") lines.push([{ text: "Reading the chat…", tone: "muted" }]);
   else if (chat.state === "unreachable") {
-    for (const line of wrapText(chat.why, room)) lines.push([{ text: line, tone: "attention" }]);
+    for (const line of wrapText(chat.why, room)) lines.push([{ text: line, tone: files === undefined ? "attention" : "muted" }]);
     for (const known of chat.known) for (const line of wrapText(known, room)) lines.push([{ text: line, tone: "muted" }]);
   } else if (chat.state === "found") {
     lines.push([{ text: `In ${chat.agent}${chat.session === undefined ? "" : `, session ${chat.session}`}`, tone: "muted" }]);
@@ -134,6 +139,38 @@ export function previewSpans(preview: Preview, columns: number, style: RenderSty
       lines.push([{ text: `${whoWords[message.who]}${hhmm(message.at)}`, tone: "strong" }, ...here ? [{ text: style.ascii ? " - this step" : " · this step", tone: "now" as const }] : []]);
       for (const line of wrapText(printedTextKeepingLines(message.text), room - indent.length)) lines.push([{ text: `${indent}${line}`, ...tone === undefined ? {} : { tone } }]);
     });
+  }
+  return lines;
+}
+
+/** The files a preview can open, in the order the panel numbers them: those that are there, at most nine. */
+export const openableFiles = (files: StepFiles | undefined): StepFile[] => (files?.files ?? []).filter(file => file.exists).slice(0, 9);
+
+/** A step file's path as the preview names it: with the section it points into. */
+export const filePath = (file: StepFile) => `${file.path}${file.anchor === undefined ? "" : `#${file.anchor}`}`;
+
+/**
+ * A step's files and evidence as lines: each file with a mark saying whether it is there, its path, and below it what
+ * it holds, so the mark never stands alone; then whether the step's evidence holds now.
+ */
+export function fileSpans(files: StepFiles, room: number, style: RenderStyle = {}, numbered = false): PreviewLine[] {
+  const lines: PreviewLine[] = [[{ text: "Files", tone: "muted" }]];
+  if (files.files.length === 0) lines.push([{ text: "  None yet", tone: "muted" }]);
+  const numbers = openableFiles(files);
+  for (const file of files.files) {
+    const status = file.exists ? "done" : "to-do";
+    const number = numbered ? numbers.indexOf(file) + 1 : 0;
+    const [first = "", ...rest] = wrapText(`${number > 0 ? `${number}. ` : ""}${printedText(filePath(file))}`, room - 4);
+    lines.push([{ text: "  " }, { text: statusMark(status, style), tone: status }, { text: ` ${first}`, ...file.exists ? {} : { tone: "muted" as const } }]);
+    for (const line of rest) lines.push([{ text: `    ${line}`, ...file.exists ? {} : { tone: "muted" as const } }]);
+    for (const line of wrapText(file.exists ? file.label : `Not written yet: ${file.label}`, room - 4)) lines.push([{ text: `    ${line}`, tone: "muted" }]);
+  }
+  if (files.evidence !== undefined) {
+    const status = files.evidence.holds ? "done" : "stopped";
+    lines.push([], [{ text: "Evidence now", tone: "muted" }]);
+    const [first = "", ...rest] = wrapText(printedText(files.evidence.text), room - 4);
+    lines.push([{ text: "  " }, { text: statusMark(status, style), tone: status }, { text: ` ${first}`, ...files.evidence.holds ? {} : { tone: "attention" as const } }]);
+    for (const line of rest) lines.push([{ text: `    ${line}`, ...files.evidence.holds ? {} : { tone: "attention" as const } }]);
   }
   return lines;
 }

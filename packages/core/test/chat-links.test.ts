@@ -155,7 +155,9 @@ test("open prints the card and the chat around its mark, or why it can't, and re
   assert.equal(opened.code, 0, opened.err);
   const lines = opened.out.split("\n");
   assert.equal(lines[0], "What it should do, and how to check it");
-  assert.match(lines[1]!, /^Worked out what it should do · \d+ [A-Z][a-z]{2} \d\d:\d\d UTC$/);
+  assert.equal(lines[1], "Files", opened.out);
+  assert.ok(lines.indexOf("Files") < lines.indexOf("Recorded"), opened.out);
+  assert.ok(lines.some(line => /^Worked out what it should do · \d+ [A-Z][a-z]{2} \d\d:\d\d UTC$/.test(line)), opened.out);
   assert.ok(lines.includes("In Pi, session p1"), opened.out);
   assert.ok(lines.includes("  Asked: Keep a cut line's colour? (Paint what survives /"), opened.out);
   assert.ok(lines.includes("You · 00:00"), opened.out);

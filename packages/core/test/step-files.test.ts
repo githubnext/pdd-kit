@@ -1,0 +1,182 @@
+import { setVariables, temporary } from "./support/hermetic.ts";
+import "./support/setup.ts";
+import assert from "node:assert/strict";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { test, type TestContext } from "node:test";
+
+import { registry } from "../src/backends/registry.ts";
+import { runTool } from "../src/backends/tool-cli.ts";
+import { fileSpans, previewOf, previewSpans } from "../src/progress/chat-preview.ts";
+import { readProgress } from "../src/progress/progress-record.ts";
+import { progressChecklistRows } from "../src/progress/render.ts";
+import { fileViewLines, headingAnchors, readFileView } from "../src/progress/file-view.ts";
+import { besideKind, namedFor, provesCode, sourceLinks, stepFiles } from "../src/progress/step-files.ts";
+import { fileCue, panelCues, progressPanel, type PanelKey } from "../src/progress/view.ts";
+import { eventually } from "./support/eventually.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
+
+const native = { skip: needsNativeAddon };
+const noAgents = Object.fromEntries(["ATOMIC_SESSION_ID", "PI_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "COPILOT_AGENT_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID", "FACTORY_SESSION_ID", "KIRO_SESSION_ID", "GEMINI_CLI", "AMP_THREAD_ID", "OPENCODE_SESSION_ID"].map(name => [name, undefined]));
+
+async function project(t: TestContext, files: Record<string, string>): Promise<string> {
+  const root = temporary("pdd-kit-step-files-");
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), text);
+  }
+  return root;
+}
+
+async function record(root: string, ...args: string[]): Promise<void> {
+  const err: string[] = [];
+  const code = await runTool("progress", "record", [...args, "--project", root], { out: () => undefined, err: text => void err.push(text) }, new AbortController().signal, registry);
+  assert.equal(code, 0, err.join(""));
+}
+
+async function openStep(root: string, label: string) {
+  const record = await readProgress(root);
+  const target = progressChecklistRows(record, {}, { decisions: [] }).flatMap(row => row.open === undefined ? [] : [row.open]).find(open => open.kind === "step" && open.label === label);
+  assert.ok(target, `no recorded step "${label}"`);
+  return { target, files: await stepFiles(root, target) };
+}
+
+const draftPlan = `Status: draft
+
+# \`refundAmount\` Specification
+
+# Summary
+
+- **What it does:** Refunds at most what was paid.
+
+[Module](__plan__.md) · [Research](../../research/refunds/refund_amount.md) · [Source](../../src/refunds.ts)
+
+## Decisions
+
+- **What does a request above the payment refund?** **Answer:** The payment.
+
+# Entrypoints
+
+Not written yet
+`;
+
+test("headingAnchors names each heading as GitHub links it, outside code fences", () => {
+  const anchors = headingAnchors("# Summary\n## Decisions\n```md\n## Not a heading\n```\n### Formal Spec\n## Proof strategy");
+  assert.deepEqual([...anchors], ["summary", "decisions", "formal-spec", "proof-strategy"]);
+});
+
+test("sourceLinks keeps a plan's relative links to the project's own files, not to plans, research or the web", () => {
+  assert.deepEqual(sourceLinks(draftPlan, "plans/refunds"), ["src/refunds.ts"]);
+  assert.deepEqual(sourceLinks("[a](https://example.com/a.ts) [b](../../../outside.ts) [c](../x.md)", "plans/refunds"), []);
+});
+
+test("files beside a source are the ones named for it, and only a non-test proof proves the code", () => {
+  assert.ok(namedFor("src/refunds.ts", "refunds.test.ts"));
+  assert.ok(namedFor("src/refunds.ts", "refunds.def.lean"));
+  assert.ok(!namedFor("src/refunds.ts", "refunds.ts"));
+  assert.ok(!namedFor("src/refunds.ts", "refundsx.ts"));
+  assert.ok(provesCode("src/refunds.proof.lean"));
+  assert.ok(!provesCode("src/refunds.test.proof.lean"));
+  assert.equal(besideKind("src/refunds.test.ts").label, "SPOTs: exact answers the contracts must imply");
+  assert.equal(besideKind("src/refunds.types.lean").label, "Generated from the source, never edited");
+});
+
+test("a step's files say in words whether each is there, so the mark never stands alone", () => {
+  const lines = fileSpans({ files: [{ path: "plans/a.md", anchor: "decisions", label: "Decisions", exists: true }, { path: "research/a.md", label: "Evidence", exists: false }], evidence: { holds: false, text: "No run of the proof is recorded" } }, 60, { ascii: true })
+    .map(spans => spans.map(span => span.text).join(""));
+  assert.deepEqual(lines, ["Files", "  [x] plans/a.md#decisions", "    Decisions", "  [ ] research/a.md", "    Not written yet: Evidence", "", "Evidence now", "  [!] No run of the proof is recorded"]);
+});
+
+test("the contracts step lists the source and its SPOTs as soon as they are written, before the plan quotes them", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, {
+    "plans/refunds/refund_amount.md": draftPlan,
+    "src/refunds.ts": "//@ ensures \\result <= paid\nexport function refundAmount(paid: number, requested: number): number { return Math.min(paid, requested); }\n",
+    "src/refunds.test.ts": "// pdd_spot: a partial refund\n",
+    "src/refunds.proof.lean": "-- proof\n",
+    "src/other.ts": "export const other = 1;\n",
+  });
+  await record(root, "refunds/refund_amount", "plan.intent");
+  await record(root, "refunds/refund_amount", "plan.spec");
+  const { target, files } = await openStep(root, "Contracts written and checked");
+  assert.deepEqual(files?.files.map(file => [file.path, file.label]), [
+    ["src/refunds.ts", "Source with its contracts"],
+    ["src/refunds.test.ts", "SPOTs: exact answers the contracts must imply"],
+  ]);
+  const shown = previewSpans(previewOf(target, files), 70).map(spans => spans.map(span => span.text).join(""));
+  assert.ok(shown.indexOf("Files") < shown.indexOf("Recorded"), shown.join("\n"));
+});
+
+test("the intent step points into the plan's decisions, and marks research not written yet", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, { "plans/refunds/refund_amount.md": draftPlan });
+  await record(root, "refunds/refund_amount", "plan.intent");
+  const { files } = await openStep(root, "What it should do, and how to check it");
+  assert.deepEqual(files?.files.map(file => [file.path, file.anchor, file.exists]), [
+    ["plans/refunds/refund_amount.md", "decisions", true],
+    ["research/refunds/refund_amount.md", undefined, false],
+  ]);
+});
+
+test("the proof step says when no proof run backs it", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, { "plans/refunds/refund_amount.md": draftPlan, "src/refunds.ts": "export const x = 1;\n", "src/refunds.proof.lean": "-- proof\n" });
+  for (const step of ["plan.intent", "plan.backend", "plan.spec"]) await record(root, "refunds/refund_amount", step, ...step === "plan.backend" ? ["--backend", "lemmascript"] : []);
+  const plan = (await readProgress(root)).plans[0]!;
+  plan.step = "prove.implement";
+  plan.history.push({ step: "prove.implement", at: "2026-12-18T00:00:00.000Z" });
+  await writeFile(join(root, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], plans: [plan], active: { kind: "plan", slug: plan.slug } }));
+  const { files } = await openStep(root, "Code and its proof");
+  assert.deepEqual(files?.files.map(file => file.path), ["src/refunds.ts", "src/refunds.proof.lean"]);
+  assert.equal(files?.evidence?.holds, false);
+});
+
+test("a file view starts at its anchor's heading and numbers the lines of a file it doesn't render", async t => {
+  const root = await project(t, { "plans/a.md": "# Title\n\n## Decisions\n\n- one\n", "src/a.ts": "const a = 1;\n\tconst b = 2;\n" });
+  const plan = await readFileView(root, { path: "plans/a.md", anchor: "decisions", label: "Decisions", exists: true });
+  assert.deepEqual(plan && { text: plan.text, firstLine: plan.firstLine }, { text: "## Decisions\n\n- one\n", firstLine: 3 });
+  assert.deepEqual(fileViewLines(plan!, 40), ["3  ## Decisions", "4  ", "5  - one"]);
+  assert.deepEqual(fileViewLines(plan!, 40, text => [`rendered ${text.length}`]), ["rendered 20"]);
+  const source = await readFileView(root, { path: "src/a.ts", label: "Source", exists: true });
+  assert.deepEqual(fileViewLines(source!, 40), ["1  const a = 1;", "2    const b = 2;"]);
+  assert.equal(await readFileView(root, { path: "src/gone.ts", label: "Source", exists: false }), undefined);
+});
+
+test("in a step's preview a number key opens that file inside the panel, o opens it in the editor, and Esc goes back", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, { "plans/refunds/refund_amount.md": draftPlan, "src/refunds.ts": "export const refund = 1;\n" });
+  await record(root, "refunds/refund_amount", "plan.intent");
+  await record(root, "refunds/refund_amount", "plan.spec");
+  const opened: [string, number][] = [];
+  let wake = () => {};
+  const rendered = () => new Promise<void>(done => void (wake = done));
+  let next = rendered();
+  const panel = progressPanel(root, {
+    measure: text => [...text].length, fit: (text, width) => [...text].slice(0, width).join(""),
+    requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b", keyOf: data => ({ "\r": "open" } as Record<string, PanelKey>)[data],
+    rows: () => 30, openInEditor: (path, line) => void opened.push([path, line]),
+  });
+  t.after(() => panel.dispose());
+  await next;
+  next = rendered();
+  panel.handleInput("\r");
+  await next;
+  const preview = await eventually(() => {
+    const lines = panel.render(90);
+    return lines.some(line => line.includes("1. src/refunds.ts")) ? lines : undefined;
+  }, { signal: t.signal });
+  assert.ok(preview.at(-1)!.includes(fileCue(1)), preview.at(-1));
+  next = rendered();
+  assert.equal(panel.handleInput("1"), true);
+  await next;
+  const file = panel.render(90);
+  assert.ok(file[0]!.includes("src/refunds.ts"), file[0]);
+  assert.ok(file.some(line => line.includes("1  export const refund = 1;")), file.join("\n"));
+  assert.ok(file.at(-1)!.includes(panelCues.file.join(" · ")), file.at(-1));
+  assert.equal(panel.handleInput("o"), true);
+  await eventually(() => opened.length > 0 || undefined, { signal: t.signal });
+  assert.deepEqual(opened, [[join(root, "src/refunds.ts"), 1]]);
+  assert.equal(panel.handleInput("\x1b"), true);
+  assert.ok(panel.render(90).some(line => line.includes("1. src/refunds.ts")), "Esc goes back to the preview");
+});
