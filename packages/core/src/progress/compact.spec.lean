@@ -1,5 +1,6 @@
 import «compact.types»
 import LemmaScript.JSString
+import Mathlib.Tactic.IntervalCases
 
 /-! Lemmas for compact.ts: how long a run of the line's glyph is, and the casts Velvet's goals use. -/
 
@@ -98,6 +99,32 @@ theorem pick_eq (st : Array String) (k : Int) (h : st.size = 8) (h0 : 0 ≤ k) (
     Pure.pickStatus st k = Pure.statusAt st k := by
   have : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by omega
   rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [Pure.pickStatus, Pure.statusAt, h]
+
+/-- The station's stage is Plan, Prove or Ship: 0, 1 or 2, the range stagesShown requires. -/
+theorem stage_bounds (s : Int) : stageOf s ≥ 0 ∧ stageOf s ≤ 2 := by
+  rw [stageOf_spec]; split_ifs <;> omega
+
+/-- A count from 0 to 9 reads as its one digit. -/
+theorem digitsOf_one (n : Int) (h0 : 0 ≤ n) (h1 : n ≤ 9) : Pure.digitsOf n = Pure.digitChar n := by
+  interval_cases n <;> decide
+
+/-- A count from 10 to 99 reads as its tens digit, then its units digit. -/
+theorem digitsOf_two (n : Int) (h0 : 10 ≤ n) (h1 : n ≤ 99) :
+    Pure.digitsOf n = Pure.digitChar (Pure.tensOf n) ++ Pure.digitChar (n - 10 * Pure.tensOf n) := by
+  interval_cases n <;> decide
+
+/-- A count from 0 to 99 has at most two digits. -/
+theorem digits_len (n : Int) (h0 : 0 ≤ n) (h1 : n ≤ 99) : ((Pure.digitsOf n).length : Int) ≤ 2 := by
+  interval_cases n <;> decide
+
+@[simp] theorem msn0 : ((milestoneShortName 0).length : Int) = 6 := by rw [milestoneShortName_spec]; decide
+@[simp] theorem msn1 : ((milestoneShortName 1).length : Int) = 9 := by rw [milestoneShortName_spec]; decide
+@[simp] theorem msn2 : ((milestoneShortName 2).length : Int) = 9 := by rw [milestoneShortName_spec]; decide
+@[simp] theorem msn3 : ((milestoneShortName 3).length : Int) = 4 := by rw [milestoneShortName_spec]; decide
+@[simp] theorem msn4 : ((milestoneShortName 4).length : Int) = 8 := by rw [milestoneShortName_spec]; decide
+@[simp] theorem msn5 : ((milestoneShortName 5).length : Int) = 10 := by rw [milestoneShortName_spec]; decide
+@[simp] theorem msn6 : ((milestoneShortName 6).length : Int) = 8 := by rw [milestoneShortName_spec]; decide
+@[simp] theorem msn7 : ((milestoneShortName 7).length : Int) = 4 := by rw [milestoneShortName_spec]; decide
 
 @[simp] theorem open_length : "[".length = 1 := by decide
 @[simp] theorem close_length : "]".length = 1 := by decide

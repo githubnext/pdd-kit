@@ -171,6 +171,28 @@ theorem flagsBetween_succ (flags : Array Bool) (f k : Nat) (hk : k < flags.size)
     simp [hf, h2, show ¬ k ≥ f by omega]
   · simp [hf, show ¬ (k + 1 > flags.size) by omega, show k ≥ f by omega]
 
+theorem jumpsBefore_zero (ms : Array Int) (legal : Array Bool) : Pure.jumpsBefore ms legal 0 = 0 := by
+  rw [Pure.jumpsBefore]; simp
+
+theorem jumpsBefore_succ (ms : Array Int) (legal : Array Bool) (k : Nat) (hk : k < ms.size) :
+    Pure.jumpsBefore ms legal (k + 1) = Pure.jumpsBefore ms legal k + (if Pure.isJump ms legal k = true then 1 else 0) := by
+  rw [Pure.jumpsBefore]; simp [show ¬ (k + 1 > ms.size) by omega]
+
+theorem moveAt_push_lt (moves : Array MoveOut) (x : MoveOut) (i : Nat) (h : i < moves.size) :
+    Pure.moveAt (moves.push x) i = Pure.moveAt moves i := by
+  unfold Pure.moveAt
+  have h' : i < (moves.push x).size := by simp; omega
+  simp only [h, h', ↓reduceIte]
+  rw [getElem!_pos (moves.push x) i h', Array.getElem_push_lt h, getElem!_pos moves i h]
+
+theorem moveAt_push_at (moves : Array MoveOut) (x : MoveOut) (i : Nat) (h : i = moves.size) :
+    Pure.moveAt (moves.push x) i = x := by
+  unfold Pure.moveAt
+  subst h
+  have h' : moves.size < (moves.push x).size := by simp
+  simp only [h', ↓reduceIte]
+  rw [getElem!_pos (moves.push x) moves.size h', Array.getElem_push_eq]
+
 theorem atMilestone_zero (ms : Array Int) (m : Int) : Pure.atMilestone ms m 0 = 0 := by
   rw [Pure.atMilestone]; simp
 
@@ -501,5 +523,12 @@ theorem region0_entry (S P0 P1 P2 : Array GroupItem) (q : Int) (h0 : 0 ≤ q) (p
     Pure.itemAt (((S ++ P0) ++ P1) ++ P2) (S.size + q) = Pure.itemAt P0 q := by
   have h := region_entry S P0 P1 q h0 place origin k he
   rw [itemAt_append_entry ((S ++ P0) ++ P1) P2 _ place origin k (by rw [h]; exact he), h]
+
+/-- foldKey's contract states its key; the proofs that read a fold item's key name it as foldKey's. -/
+theorem foldKey_text (slug : String) (m : Int) : "fold:plan:" ++ slug ++ ":" ++ toString m = Pure.foldKey slug m := rfl
+
+/-- isMoveKind's contract states which kinds it holds for; the proofs that count steps name it as isMoveKind's. -/
+theorem isMoveKind_kinds (item : GroupItem) : (item.kind = ItemKind.move ∨ item.kind = ItemKind.fold) ↔ Pure.isMoveKind item = true := by
+  simp [Pure.isMoveKind]
 
 end GraphRules

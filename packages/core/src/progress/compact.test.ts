@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compactDrawing, countAt, cutMark, flagAt, hookRowAt, joinAll, labelFor, lineRun, pickWords, pieceAt, statusAt, stringAt, wordsIn } from "./compact.ts";
+import { compactDrawing, countAt, cutMark, digitChar, digitsOf, flagAt, hookRowAt, joinAll, labelFor, lineRun, pickWords, pieceAt, plainChar, statusAt, stringAt, tensOf, wordsIn } from "./compact.ts";
 import { hookGlyph, hookRowCount, hookRows, isRunAt, lineGlyph, lineMarkOf, pitchFor, runStation, stageOf, stagesShown } from "./compact-rules.ts";
 import { milestoneShortName } from "./marks.ts";
 
@@ -13,6 +13,24 @@ import { milestoneShortName } from "./marks.ts";
 //@ ensures \result === true
 export function spotReadPastEnd(): boolean {
   return statusAt(["done"], 1) === "to-do" && countAt([2], 1) === 0 && stringAt(["2"], 1) === "" && !flagAt([true], 1) && hookRowAt([0], 1) === -1 && pieceAt([], 0).text === "" && pickWords([["a"], ["b"], ["c"], ["d"], ["e"], ["f"], ["g"], ["h"]], 2).length === 1;
+}
+
+// pdd_spot: The tens digit of 57 is 5.
+//@ ensures \result === "5"
+export function spotTens(): string {
+  return digitChar(tensOf(57));
+}
+
+// pdd_spot: A count reads as its decimal digits.
+//@ ensures \result === "42"
+export function spotDigits(): string {
+  return digitsOf(42);
+}
+
+// pdd_spot: Printable ASCII and "×" are plain; a wide character is not.
+//@ ensures \result === true
+export function spotPlainText(): boolean {
+  return plainChar("×") && plainChar("~") && plainChar(" ") && !plainChar("界");
 }
 
 // pdd_spot: The checklist's words join with a comma and a space.
@@ -222,6 +240,33 @@ export function spotSelectedMarkTone(): string {
   return pieceAt(compactDrawing(["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 1, 0, 0, 0, 0, 0, 0], ["0", "1", "0", "0", "0", "0", "0", "0"], [["done"], ["done", "redone ×1"], ["now", "try 2 of 5"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], 2, [false, false, false, false, false, false, false, false], 40, false, true).line, 9).tone;
 }
 
+// pdd_spot: At 20 columns a count of 99 at security keeps its hook, whole.
+//@ ensures \result === "↩×99"
+export function spotHook99(): string {
+  const none = -1;
+  return pieceAt(compactDrawing(["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 0, 0, 0, 0, 0, 99, 0], ["0", "0", "0", "0", "0", "0", "99", "0"], [["done"], ["done", "redone ×1"], ["now", "try 2 of 5"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], none, [false, false, false, false, false, false, false, false], 20, false, true).hooks, 19).text;
+}
+
+// pdd_spot: A finished run's stage, Ship, is the bold one.
+//@ ensures \result === "strong"
+export function spotFinishedStage(): string {
+  const none = -1;
+  return pieceAt(compactDrawing(["done", "done", "done", "done", "done", "done", "done", "done"], [0, 0, 0, 0, 0, 0, 0, 0], ["0", "0", "0", "0", "0", "0", "0", "0"], [["done"], ["done"], ["done"], ["done"], ["done"], ["done"], ["done"], ["done"]], none, [false, false, false, false, false, false, false, false], 40, false, true).stages, 2).tone;
+}
+
+// pdd_spot: From 22 columns a run stopped at security names it whole.
+//@ ensures \result === "security"
+export function spotWholeNameAt22(): string {
+  const none = -1;
+  return pieceAt(compactDrawing(["done", "done", "done", "done", "done", "done", "stopped", "to-do"], [0, 0, 0, 0, 0, 0, 0, 0], ["0", "0", "0", "0", "0", "0", "0", "0"], [["done"], ["done"], ["done"], ["done"], ["done"], ["done"], ["stopped"], ["to do"]], none, [false, false, false, false, false, false, false, false], 22, false, true).label, 0).text;
+}
+
+// pdd_spot: With a station selected, no hook is in the selected tone.
+//@ ensures \result === "done"
+export function spotStationSelectedNoHook(): string {
+  return pieceAt(compactDrawing(["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 1, 0, 0, 0, 0, 0, 0], ["0", "1", "0", "0", "0", "0", "0", "0"], [["done"], ["done", "redone ×1"], ["now", "try 2 of 5"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], 1, [false, false, false, false, false, false, false, false], 40, false, true).hooks, 4).tone;
+}
+
 // pdd_spot: The label of a milestone under way is in the strong tone.
 //@ ensures \result === "strong"
 export function spotLabelTone(): string {
@@ -230,6 +275,9 @@ export function spotLabelTone(): string {
 }
 
 test("spotReadPastEnd", () => assert.equal(spotReadPastEnd(), true));
+test("spotTens", () => assert.equal(spotTens(), "5"));
+test("spotDigits", () => assert.equal(spotDigits(), "42"));
+test("spotPlainText", () => assert.equal(spotPlainText(), true));
 test("spotJoinWords", () => assert.equal(spotJoinWords(), "now, try 2 of 5"));
 test("spotWordsInParentheses", () => assert.equal(spotWordsInParentheses(), " (now)"));
 test("spotCutMarkAscii", () => assert.equal(spotCutMarkAscii(), "."));
@@ -261,6 +309,10 @@ test("spotShipLeftOut", () => assert.equal(spotShipLeftOut(), ""));
 test("spotStrongStage", () => assert.equal(spotStrongStage(), "strong"));
 test("spotNothingSelected", () => assert.equal(spotNothingSelected(), "now"));
 test("spotSelectedMarkTone", () => assert.equal(spotSelectedMarkTone(), "selected"));
+test("spotHook99", () => assert.equal(spotHook99(), "↩×99"));
+test("spotFinishedStage", () => assert.equal(spotFinishedStage(), "strong"));
+test("spotWholeNameAt22", () => assert.equal(spotWholeNameAt22(), "security"));
+test("spotStationSelectedNoHook", () => assert.equal(spotStationSelectedNoHook(), "done"));
 test("spotLabelTone", () => assert.equal(spotLabelTone(), "strong"));
 
 // pdd_refute: read_past_end_repeats_the_last
@@ -268,6 +320,27 @@ test("spotLabelTone", () => assert.equal(spotLabelTone(), "strong"));
 //@ ensures \result === false
 export function refuteReadPastEnd(): boolean {
   return statusAt(["done"], 1) === "to-do" && countAt([2], 1) === 0 && stringAt(["2"], 1) === "" && !flagAt([true], 1) && hookRowAt([0], 1) === -1 && pieceAt([], 0).text === "" && pickWords([["a"], ["b"], ["c"], ["d"], ["e"], ["f"], ["g"], ["h"]], 2).length === 1;
+}
+
+// pdd_refute: tens_counted_up
+//@ skip
+//@ ensures \result === "6"
+export function refuteTens(): string {
+  return digitChar(tensOf(57));
+}
+
+// pdd_refute: digits_reversed
+//@ skip
+//@ ensures \result === "24"
+export function refuteDigits(): string {
+  return digitsOf(42);
+}
+
+// pdd_refute: wide_character_plain
+//@ skip
+//@ ensures \result === false
+export function refutePlainText(): boolean {
+  return plainChar("×") && plainChar("~") && plainChar(" ") && !plainChar("界");
 }
 
 // pdd_refute: words_joined_without_comma
@@ -506,6 +579,37 @@ export function refuteNothingSelected(): string {
 //@ ensures \result === "now"
 export function refuteSelectedMarkTone(): string {
   return pieceAt(compactDrawing(["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 1, 0, 0, 0, 0, 0, 0], ["0", "1", "0", "0", "0", "0", "0", "0"], [["done"], ["done", "redone ×1"], ["now", "try 2 of 5"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], 2, [false, false, false, false, false, false, false, false], 40, false, true).line, 9).tone;
+}
+
+// pdd_refute: big_count_dropped
+//@ skip
+//@ ensures \result === ""
+export function refuteHook99(): string {
+  const none = -1;
+  return pieceAt(compactDrawing(["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 0, 0, 0, 0, 0, 99, 0], ["0", "0", "0", "0", "0", "0", "99", "0"], [["done"], ["done", "redone ×1"], ["now", "try 2 of 5"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], none, [false, false, false, false, false, false, false, false], 20, false, true).hooks, 19).text;
+}
+
+// pdd_refute: finished_stage_muted
+//@ skip
+//@ ensures \result === "muted"
+export function refuteFinishedStage(): string {
+  const none = -1;
+  return pieceAt(compactDrawing(["done", "done", "done", "done", "done", "done", "done", "done"], [0, 0, 0, 0, 0, 0, 0, 0], ["0", "0", "0", "0", "0", "0", "0", "0"], [["done"], ["done"], ["done"], ["done"], ["done"], ["done"], ["done"], ["done"]], none, [false, false, false, false, false, false, false, false], 40, false, true).stages, 2).tone;
+}
+
+// pdd_refute: name_cut_at_22
+//@ skip
+//@ ensures \result === "secur…"
+export function refuteWholeNameAt22(): string {
+  const none = -1;
+  return pieceAt(compactDrawing(["done", "done", "done", "done", "done", "done", "stopped", "to-do"], [0, 0, 0, 0, 0, 0, 0, 0], ["0", "0", "0", "0", "0", "0", "0", "0"], [["done"], ["done"], ["done"], ["done"], ["done"], ["done"], ["stopped"], ["to do"]], none, [false, false, false, false, false, false, false, false], 22, false, true).label, 0).text;
+}
+
+// pdd_refute: hook_selected_with_station
+//@ skip
+//@ ensures \result === "selected"
+export function refuteStationSelectedNoHook(): string {
+  return pieceAt(compactDrawing(["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 1, 0, 0, 0, 0, 0, 0], ["0", "1", "0", "0", "0", "0", "0", "0"], [["done"], ["done", "redone ×1"], ["now", "try 2 of 5"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], 1, [false, false, false, false, false, false, false, false], 40, false, true).hooks, 4).tone;
 }
 
 // pdd_refute: now_label_plain

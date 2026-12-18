@@ -183,7 +183,7 @@ method triesWords (index : Int) (status : MilestoneStatus) (step : String) (revi
     return Pure.triesWords index status step reviewTries attackTries ms legal steps reviews attacks tries
 
 method foldKey (slug : String) (m : Int) returns (res : String)
-  ensures ensures_1: (res = Pure.foldKey slug m : Prop)
+  ensures ensures_1: (res = "fold:plan:" ++ slug ++ ":" ++ toString m : Prop)
   do
     return Pure.foldKey slug m
 
@@ -227,6 +227,34 @@ method isFoldItem (item : GroupItem) (slug : String) (m : Int) («open» : Bool)
 method isMoveItem (item : GroupItem) (slug : String) (m : Int) (k : Nat) (ms : Array Int) (legal : Array Bool) (steps : Array String) (ats : Array String) (origin : Array Int) returns (res : Bool)
   do
     return Pure.isMoveItem item slug m k ms legal steps ats origin
+
+method jumpsBefore (ms : Array Int) (legal : Array Bool) (n : Nat) returns (res : Nat)
+  do
+    return Pure.jumpsBefore ms legal n
+
+method moveAt (moves : Array MoveOut) (i : Nat) returns (res : MoveOut)
+  ensures ensures_1: (res = Pure.moveAt moves i : Prop)
+  do
+    return Pure.moveAt moves i
+
+method allMoves (ms : Array Int) (legal : Array Bool) (origin : Array Int) returns (res : Array MoveOut)
+  requires require_1: (legal.size = ms.size : Prop)
+  requires require_2: (origin.size = ms.size : Prop)
+  ensures ensures_1: (res.size = Pure.jumpsBefore ms legal ms.size : Prop)
+  ensures ensures_2: (∀ k : Nat, k ≥ 1 → k < ms.size → Pure.isJump ms legal k → Pure.jumpsBefore ms legal k < res.size ∧ (Pure.moveAt res (Pure.jumpsBefore ms legal k)).«from» = ms[k - 1]! ∧ (Pure.moveAt res (Pure.jumpsBefore ms legal k)).«to» = ms[k]! ∧ (Pure.moveAt res (Pure.jumpsBefore ms legal k)).entry = origin[k]! : Prop)
+  do
+    let mut out : Array MoveOut := #[]
+    let mut k : Nat := 0
+    while k < ms.size
+      invariant invariant_1: (k ≤ ms.size : Prop)
+      invariant invariant_2: (out.size = Pure.jumpsBefore ms legal k : Prop)
+      invariant invariant_3: (∀ j : Nat, j < k → j ≥ 1 → j < ms.size → Pure.isJump ms legal j → Pure.jumpsBefore ms legal j < out.size ∧ (Pure.moveAt out (Pure.jumpsBefore ms legal j)).«from» = ms[j - 1]! ∧ (Pure.moveAt out (Pure.jumpsBefore ms legal j)).«to» = ms[j]! ∧ (Pure.moveAt out (Pure.jumpsBefore ms legal j)).entry = origin[j]! : Prop)
+      decreasing ms.size - k
+    do
+      if k ≥ 1 && legal[k]! && ms[k]! < ms[k - 1]! then
+        out := Array.push out { «from» := ms[k - 1]!, «to» := ms[k]!, entry := origin[k]! }
+      k := k + 1
+    return out
 
 method milestoneEntries (ms : Array Int) (origin : Array Int) (index : Int) returns (res : Array Int)
   requires require_1: (origin.size = ms.size : Prop)
@@ -426,7 +454,7 @@ method isQuickItem (item : GroupItem) (label : String) returns (res : Bool)
     return Pure.isQuickItem item label
 
 method isMoveKind (item : GroupItem) returns (res : Bool)
-  ensures ensures_1: (res = Pure.isMoveKind item : Prop)
+  ensures ensures_1: (res ↔ item.kind = ItemKind.move ∨ item.kind = ItemKind.fold : Prop)
   do
     return Pure.isMoveKind item
 
@@ -972,3 +1000,44 @@ method spotRefusedReentryKeepsRepairs  returns (res : Int)
     let _t70 ← milestoneItem "refunds" 6 "proved" 6 true 0 0 #[1, 2, 2, 3, 4, 4, 5, 6, 6, 6, 4, 5, 6] #[true, true, true, true, true, true, true, true, true, true, false, true, true] #["plan.spec", "plan.review", "plan.review", "plan.write", "plan.ready", "approved", "prove.implement", "prove.attack", "prove.repair", "prove.attack", "approved", "prove.implement", "proved"] #[false, true, true, false, false, false, false, false, false, false, false, false, false] #[false, false, false, false, false, false, false, true, false, true, false, false, false] #[false, false, false, false, false, false, false, false, true, false, false, false, false] #[1, 1, 2, 1, 1, 1, 1, 1, 1, 2, 1, 1, 1] #[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     let made := _t70
     return made.repairs
+
+method spotAllFiveMoves  returns (res : Int)
+  ensures ensures_1: (res = 5 : Prop)
+  do
+    let _t71 ← allMoves #[1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1] #[true, true, true, true, true, true, true, true, true, true, true] #[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    let mut made : Array MoveOut := _t71
+    return made.size
+
+method spotOldestMoveFirst  returns (res : Int)
+  ensures ensures_1: (res = 2 : Prop)
+  do
+    let _t72 ← allMoves #[1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1] #[true, true, true, true, true, true, true, true, true, true, true] #[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    let mut made : Array MoveOut := _t72
+    let _t73 ← moveAt made 0
+    let first := _t73
+    return first.entry
+
+method spotMoveFromSecurity  returns (res : Int)
+  ensures ensures_1: (res = 6 : Prop)
+  do
+    let _t74 ← allMoves #[5, 6, 1, 4, 5, 6, 1] #[true, true, true, true, true, true, false] #[0, 2, 3, 4, 5, 6, 8]
+    let mut made : Array MoveOut := _t74
+    let _t75 ← moveAt made 0
+    let first := _t75
+    return if made.size = 1 then first.«from» else -1
+
+method spotFoldNotCounted  returns (res : Int)
+  ensures ensures_1: (res = 2 : Prop)
+  do
+    let _t76 ← groupOf "Prove" #[{ kind := ItemKind.milestone, status := MilestoneStatus.«to-do», label := "", tries := "", key := "", entries := #[], milestone := 5, redone := 0, repairs := 0, «from» := -1, «to» := -1, «at» := "", folded := 0, stop := "", entry := -1 }, { kind := ItemKind.fold, status := MilestoneStatus.done, label := "", tries := "", key := "", entries := #[], milestone := -1, redone := 0, repairs := 0, «from» := -1, «to» := -1, «at» := "", folded := 1, stop := "", entry := -1 }, { kind := ItemKind.move, status := MilestoneStatus.done, label := "", tries := "", key := "", entries := #[], milestone := -1, redone := 0, repairs := 0, «from» := 6, «to» := 1, «at» := "", folded := 0, stop := "", entry := 3 }, { kind := ItemKind.milestone, status := MilestoneStatus.«to-do», label := "", tries := "", key := "", entries := #[], milestone := 6, redone := 0, repairs := 0, «from» := -1, «to» := -1, «at» := "", folded := 0, stop := "", entry := -1 }] 5 true
+    let made := _t76
+    return made.total
+
+method spotSecurityFoldKey  returns (res : String)
+  ensures ensures_1: (res = "fold:plan:refunds:6" : Prop)
+  do
+    let _t77 ← moveItems "refunds" 6 false #[5, 6, 1, 4, 5, 6, 1, 4, 5, 6, 1, 4, 5, 6, 1, 4, 5, 6, 1] #[true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true] #["prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec", "approved", "prove.implement", "prove.attack", "plan.spec"] #["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s"] #[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+    let mut made : Array GroupItem := _t77
+    let _t78 ← itemAt made 0
+    let item := _t78
+    return item.key

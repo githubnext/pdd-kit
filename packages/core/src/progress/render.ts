@@ -112,14 +112,42 @@ export function timeRank(at: string): number {
 }
 
 /**
- * The plan the person is most likely looking at: the active one, else the one that moved last, else the first, as
- * graph-rules.ts's focusIndex proves it chooses from the record's plans and the times of their last steps.
+ * `text` as graph-rules.ts reads it: each backslash doubled, and each lone half of a surrogate pair written as `\u` and
+ * its four hex digits. Lean's strings hold no lone half, and two texts read alike exactly when they are alike, so the
+ * rules compare and join them as node does the originals; the shown text is read from the record, never from this.
+ */
+export function leanText(text: string): string {
+  return text.replace(/\\|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g,
+    unit => unit === "\\" ? "\\\\" : `\\u${unit.charCodeAt(0).toString(16)}`);
+}
+
+/**
+ * The plan the person is most likely looking at: the active one, else the one whose last plan step is latest, else the
+ * first, as graph-rules.ts's focusIndex proves it chooses from the record's plans. Only plan steps count, as everywhere
+ * the plan is drawn: an inline check or a setup step recorded in a plan's history moves no plan.
  */
 export function focusPlan(record: ProgressRecord): PlanProgress | undefined {
   const active = record.active;
-  const index = focusIndex(active?.kind ?? "", active?.kind === "plan" ? active.slug : "", record.plans.map(plan => plan.slug),
-    record.plans.map(plan => timeRank(plan.history.at(-1)?.at ?? "")), record.plans.map(plan => plan.history.length > 0));
+  const last = (plan: PlanProgress) => plan.history.findLast(recorded => isPlanStep(recorded.step));
+  const index = focusIndex(active?.kind ?? "", active?.kind === "plan" ? leanText(active.slug) : "", record.plans.map(plan => leanText(plan.slug)),
+    record.plans.map(plan => timeRank(last(plan)?.at ?? "")), record.plans.map(plan => last(plan) !== undefined));
   return index < 0 ? undefined : record.plans[index];
+}
+
+/**
+ * The plan the checklist and the graph draw, as graph-rules.ts reads its history: its plan steps, each one's place in
+ * the whole history, its milestone and whether the rules allow the move into it. None while the inline check is the
+ * active entry or there is no plan.
+ */
+export function drawnPlan(record: ProgressRecord): { plan: PlanProgress; origin: number[]; steps: HistoryEntry[]; ms: number[]; legal: boolean[] } | undefined {
+  const plan = record.active?.kind === "quick" && record.quick !== undefined ? undefined : focusPlan(record);
+  if (plan === undefined) return undefined;
+  const origin = plan.history.flatMap((recorded, k) => isPlanStep(recorded.step) ? [k] : []);
+  const steps = origin.map(k => plan.history[k]!);
+  return {
+    plan, origin, steps, ms: steps.map(recorded => milestoneOf(recorded.step as PlanStep)),
+    legal: steps.map((recorded, k) => k === 0 || transitionRefusal(steps[k - 1]!.step, recorded.step) === ""),
+  };
 }
 
 const ofPlans = (record: ProgressRecord, plan: PlanProgress) =>
@@ -317,32 +345,32 @@ export interface GroupOptions { expanded?: ReadonlySet<string> }
  */
 export function progressGroups(record: ProgressRecord, titles: BackendTitles = {}, options: GroupOptions = {}): ProgressGroup[] {
   const quick = record.active?.kind === "quick" ? record.quick : undefined;
-  const plan = quick === undefined ? focusPlan(record) : undefined;
+  const drawn = drawnPlan(record);
+  const plan = drawn?.plan;
   const history = plan?.history ?? [];
-  const origin = history.flatMap((recorded, k) => isPlanStep(recorded.step) ? [k] : []);
-  const steps = origin.map(k => history[k]!);
+  const steps = drawn?.steps ?? [];
   const step = plan?.step;
   const at = step === undefined ? -1 : milestoneOfStep(step);
   const review = plan?.tries.review ?? 0;
   const attack = plan?.tries.attack ?? 0;
+  // graph-rules.ts reads numbers as safe integers and text as Lean strings, which hold no lone half of a surrogate pair.
+  // Text the rules compare or join into keys (a slug, a backend, a recorded time) goes in as leanText, which keeps two
+  // texts apart exactly when they differ; the times the items show are read back from the record. Text only shown, a
+  // backend's title or the inline check's note, shows a lone half as U+FFFD. A plan whose tries count or a recorded try
+  // isn't a safe integer is drawn as no plan: the setup and the inline check stay, and no plan's groups. An opened fold's
+  // key that isn't well-formed is no key graph-rules.ts mints, so it opens nothing and stays out.
   const titled = record.setup.map(setup => titleOf(titles, setup.backend).toWellFormed());
   const setupSteps = record.setup.map(setup => setup.step);
-  const backends = record.setup.map(setup => setup.backend);
+  const backends = record.setup.map(setup => leanText(setup.backend));
   const note = quick === undefined ? "" : noteOf(quick.note, "Checking").toWellFormed();
-  // graph-rules.ts reads numbers as safe integers and text as Lean strings, which hold no lone half of a surrogate pair.
-  // A plan the record holds in another form (a tries count or a recorded try that isn't a safe integer, a slug or a
-  // recorded time that isn't well-formed text) is drawn as no plan: the setup and the inline check stay, and no plan's
-  // groups. A label only shown, a backend's title or the inline check's note, shows such a half as U+FFFD instead.
-  const readable = (plan === undefined || plan.slug.isWellFormed())
-    && steps.every(recorded => Number.isSafeInteger(recorded.try ?? 1) && recorded.at.isWellFormed());
-  const grouped = Number.isSafeInteger(review) && Number.isSafeInteger(attack) && readable
+  const counted = steps.every(recorded => Number.isSafeInteger(recorded.try ?? 1));
+  const grouped = Number.isSafeInteger(review) && Number.isSafeInteger(attack) && counted && drawn !== undefined
     ? progressGroupsOf(
-      titled, setupSteps, backends, quick !== undefined, note, plan === undefined ? -1 : 0,
-      plan?.slug ?? "", step ?? "", at, step !== undefined && finishesMilestone(step), review, attack,
-      steps.map(recorded => milestoneOf(recorded.step as PlanStep)), steps.map((recorded, k) => k === 0 || transitionRefusal(steps[k - 1]!.step, recorded.step) === ""),
-      steps.map(recorded => recorded.step === "plan.review"), steps.map(recorded => recorded.step === "prove.attack"), steps.map(recorded => recorded.step === "prove.repair"),
-      steps.map(recorded => recorded.try ?? 1), steps.map(recorded => recorded.step), steps.map(recorded => recorded.at), origin,
-      [...options.expanded ?? []].filter(key => key.isWellFormed()),
+      titled, setupSteps, backends, quick !== undefined, note, 0,
+      leanText(drawn.plan.slug), step ?? "", at, step !== undefined && finishesMilestone(step), review, attack,
+      drawn.ms, drawn.legal, steps.map(recorded => recorded.step === "plan.review"), steps.map(recorded => recorded.step === "prove.attack"),
+      steps.map(recorded => recorded.step === "prove.repair"), steps.map(recorded => recorded.try ?? 1), steps.map(recorded => recorded.step),
+      steps.map(recorded => leanText(recorded.at)), drawn.origin, [...options.expanded ?? []].filter(key => key.isWellFormed()),
     )
     : progressGroupsOf(titled, setupSteps, backends, quick !== undefined, note, -1, "", "", -1, false, 0, 0, [], [], [], [], [], [], [], [], [], []);
   const recorded = (item: GroupItem) => item.kind === "setup"
@@ -352,7 +380,7 @@ export function progressGroups(record: ProgressRecord, titles: BackendTitles = {
     const mark = markOf(item.status);
     const opens = entriesOf(recorded(item), item.key);
     if (item.kind === "fold") return { status: item.status, mark, folded: item.folded, label: item.label, ...opens };
-    if (item.kind === "move") return { status: item.status, mark, label: item.label, jump: { from: item.from, to: item.to, at: item.at }, ...opens };
+    if (item.kind === "move") return { status: item.status, mark, label: item.label, jump: { from: item.from, to: item.to, at: history[item.entries[0]!]!.at }, ...opens };
     if (item.kind !== "milestone") return { status: item.status, mark, label: item.label, ...opens };
     return {
       status: item.status, mark, label: item.label, ...item.tries === "" ? {} : { tries: item.tries }, ...opens, milestone: item.milestone,
@@ -493,31 +521,55 @@ function wrap(text: string, room: number, style: RenderStyle): string[] {
 const keptTogether = (text: string, room: number): string =>
   text.replace(/\([^()]*\)/g, group => width(group) <= room ? group.replaceAll(" ", "\u00a0") : group);
 
+/** The spans before a row's name: the pointer, then a step's mark and the space after it. */
+const nameStart = (row: ChecklistRow): number => row.kind === "decision" ? 1 : 3;
+
 /**
- * A step row whose name doesn't fit beside its words, in `columns` and with nothing cut: the name wrapped under itself
- * after the pointer and mark, then the words, tries included, after its last line when they fit there, else on a line
- * of their own below the name, where the checklist puts a step's tries. Words too long for one line split before the
- * tries, which then go dim on their own line, as the checklist's do.
+ * A row's words as units that never break, each with the text that leads it: the status, each fact after it (its
+ * tries, how often it was redone, its repairs), and the link word after its dot.
+ */
+function wordUnits(words: readonly Span[]): { lead: string; spans: Span[] }[] {
+  const units: { lead: string; spans: Span[] }[] = [];
+  for (const span of words) {
+    const tone = span.tone === undefined ? {} : { tone: span.tone };
+    if (span.text.startsWith(", ")) for (const fact of span.text.slice(2).split(", ")) units.push({ lead: ", ", spans: [{ text: fact, ...tone }] });
+    else if (span.text.trim() === "·" || span.text.trim() === "-") units.push({ lead: span.text, spans: [] });
+    else if (units.length > 0 && units.at(-1)!.spans.length === 0) units.at(-1)!.spans.push(span);
+    else units.push({ lead: "", spans: [span] });
+  }
+  return units;
+}
+
+/**
+ * A selected row whose name and words don't fit on one line, in `columns` and with nothing cut: the name wrapped under
+ * itself after the pointer (and a step's mark), then its words after the name's last line while they fit there, and on
+ * lines of their own below the name, where the checklist puts a step's tries, never breaking a word or a fact. A fact
+ * that starts a line goes dim, as the checklist's tries line does.
  */
 function wrappedName(row: ChecklistRow, style: RenderStyle, columns: number): string[] {
-  const prefix = row.left.slice(0, 3);
-  const name = row.left.slice(3);
+  const at = nameStart(row);
+  const prefix = row.left.slice(0, at);
+  const name = row.left.slice(at);
   const indent = width(spanText(prefix));
   const tone = name[0]?.tone;
   const lines = wrap(spanText(name), Math.max(8, columns - indent), style);
-  const painted = lines.map((line, index) => `${index === 0 ? paintSpans(prefix, style) : " ".repeat(indent)}${paintSpans([{ text: line, ...tone === undefined ? {} : { tone } }], style)}`);
-  const words = row.right ?? [];
-  const after = (spans: readonly Span[]) => indent + width(lines.at(-1)!) + 2 + width(spanText(spans)) <= columns;
-  const below = (spans: readonly Span[]) => `${" ".repeat(indent + 2)}${paintSpans(spans, style, Math.max(1, columns - indent - 2))}`;
-  const joined = (spans: readonly Span[]) => [...painted.slice(0, -1), `${painted.at(-1)!}  ${paintSpans(spans, style)}`];
-  if (words.length === 0) return painted;
-  if (after(words)) return joined(words);
-  if (indent + 2 + width(spanText(words)) <= columns) return [...painted, below(words)];
-  const tries = words.find(span => span.text.startsWith(", "));
-  if (tries === undefined) return [...painted, below(words)];
-  const status = words.filter(span => span !== tries);
-  const triesLine = below([{ text: tries.text.slice(2), tone: "muted" }]);
-  return after(status) ? [...joined(status), triesLine] : [...painted, below(status), triesLine];
+  const out = lines.map((line, index) => `${index === 0 ? paintSpans(prefix, style) : " ".repeat(indent)}${paintSpans([{ text: line, ...tone === undefined ? {} : { tone } }], style)}`);
+  let used = indent + width(lines.at(-1)!);
+  let first = true;
+  for (const unit of wordUnits(row.right ?? [])) {
+    const lead = first ? "  " : unit.lead;
+    const text = spanText(unit.spans);
+    if (used + width(lead) + width(text) <= columns) {
+      out[out.length - 1] += `${lead}${paintSpans(unit.spans, style)}`;
+      used += width(lead) + width(text);
+    } else {
+      const spans = unit.lead === ", " ? unit.spans.map(span => ({ ...span, tone: "muted" as const })) : unit.spans;
+      out.push(`${" ".repeat(indent + 2)}${paintSpans(spans, style, Math.max(1, columns - indent - 2))}`);
+      used = indent + 2 + Math.min(width(text), Math.max(1, columns - indent - 2));
+    }
+    first = false;
+  }
+  return out;
 }
 
 /** A step's tries moved off its row onto a line of their own below its label, for a screen too narrow for both. */
@@ -559,10 +611,10 @@ export function layoutRows(given: readonly ChecklistRow[], style: RenderStyle = 
         return index === 0 ? `${paintSpans([label!], style)}${painted}` : `${" ".repeat(indent)}${painted}`;
       });
     }
-    if (row.right === undefined) return row.wrap === true && columns !== undefined && row.left.length > 3 && width(spanText(row.left)) > columns ? wrappedName(row, style, columns) : [paintSpans(row.left, style, columns)];
+    if (row.right === undefined) return row.wrap === true && columns !== undefined && row.left.length > nameStart(row) && width(spanText(row.left)) > columns ? wrappedName(row, style, columns) : [paintSpans(row.left, style, columns)];
     const plain = spanText(row.left);
     const room = Math.max(1, column - 2);
-    if (row.wrap === true && columns !== undefined && row.left.length > 3 && width(plain) > room) return wrappedName(row, style, columns);
+    if (row.wrap === true && columns !== undefined && row.left.length > nameStart(row) && (width(plain) > room || width(plain) + 2 + width(spanText(row.right)) > columns)) return wrappedName(row, style, columns);
     const left = paintSpans(row.left, style, room);
     const gap = " ".repeat(Math.max(2, column - width(width(plain) <= room ? plain : fitText(plain, room, style))));
     return [`${left}${gap}${paintSpans(row.right, style)}`];

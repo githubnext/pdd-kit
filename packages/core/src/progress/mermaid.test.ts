@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mermaidChart, mermaidLabel, spotApprovalAnswersYes, spotApprovalDiamond, spotClockCleaned, spotDoneToDone, spotDoneToStopped, spotDottedAhead, spotEditBack, spotLabelCleaned, spotLabelKeeps, spotLabelSyntaxGone, spotMoveBack, spotNoStations, spotOneStation, spotRedoneBox, spotReviewersDiamond, spotSecurityWayOut, spotSolidProven, spotStoppedSecurity, spotTwoStations } from "./mermaid.ts";
+import { mermaidChart, mermaidLabel, spotApprovalAnswersYes, spotApprovalDiamond, spotClockCleaned, spotDoneToDone, spotDuplicateMilestone, spotDoneToStopped, spotDottedAhead, spotEditBack, spotLabelCleaned, spotLabelKeeps, spotLabelSyntaxGone, spotKeptBetweenPhantoms, spotMoveBack, spotNoPhantomStation, spotNoPhantomTarget, spotNoStations, spotOneStation, spotRedoneBox, spotReviewersDiamond, spotSecurityWayOut, spotSolidProven, spotSparseInOrder, spotStoppedSecurity, spotTwoStations } from "./mermaid.ts";
 
 // The proof tests are in mermaid.ts, beside the helpers their contracts name; these run them and refute their wrong twins.
 test("spotReviewersDiamond", () => assert.equal(spotReviewersDiamond(), "  m2{\"● reviewers? · try 2 of 5\"}:::now"));
@@ -36,6 +36,15 @@ test("spotOneStation", () => assert.deepEqual(spotOneStation(), [
   "  classDef todo fill:#ffffff,stroke:#8c959f,color:#57606a,stroke-dasharray:4 3",
 ]));
 test("spotNoStations", () => assert.deepEqual(spotNoStations(), []));
+test("spotNoPhantomStation", () => assert.deepEqual(spotNoPhantomStation().length, 6));
+test("spotDuplicateMilestone", () => assert.equal(spotDuplicateMilestone(), false));
+test("spotSparseInOrder", () => assert.equal(spotSparseInOrder(), true));
+test("spotNoPhantomTarget", () => assert.deepEqual(spotNoPhantomTarget().length, 6));
+test("spotKeptBetweenPhantoms", () => assert.deepEqual(spotKeptBetweenPhantoms().slice(0, 3), [
+  "flowchart LR",
+  "  m0([\"✓ intent\"]):::done --> m1([\"● contracts · redone ×1\"]):::now",
+  "  m1 ==>|\"edit · ↩ 14:05\"| m0",
+]));
 test("spotSecurityWayOut", () => assert.deepEqual(spotSecurityWayOut(), [
   "flowchart LR",
   "  m5([\"✓ code+proof\"]):::done --> m6{\"● security?\"}:::now",
@@ -208,4 +217,39 @@ export function refuteLabelSyntaxGone(): string {
 //@ ensures \result.length === 6
 export function refuteSecurityWayOut(): string[] {
   return spotSecurityWayOut();
+}
+
+// pdd_refute: phantom_station_drawn
+//@ skip
+//@ ensures \result.length === 7
+export function refuteNoPhantomStation(): string[] {
+  return spotNoPhantomStation();
+}
+
+// pdd_refute: phantom_move_drawn_first
+//@ skip
+//@ ensures \result[2] === "  m6 ==>|\"edit · ↩ 14:02\"| m0"
+export function refuteKeptBetweenPhantoms(): string[] {
+  return spotKeptBetweenPhantoms();
+}
+
+// pdd_refute: phantom_target_drawn
+//@ skip
+//@ ensures \result.length === 7
+export function refuteNoPhantomTarget(): string[] {
+  return spotNoPhantomTarget();
+}
+
+// pdd_refute: duplicate_milestone_in_order
+//@ skip
+//@ ensures \result === true
+export function refuteDuplicateMilestone(): boolean {
+  return spotDuplicateMilestone();
+}
+
+// pdd_refute: sparse_stations_refused
+//@ skip
+//@ ensures \result === false
+export function refuteSparseInOrder(): boolean {
+  return spotSparseInOrder();
 }

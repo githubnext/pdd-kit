@@ -1,13 +1,14 @@
 import { temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { applyClaim, emptyRecord, progressFile, type HistoryEntry, type ProgressRecord } from "../src/progress/progress-record.ts";
-import { focusPlan, progressBar, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, terminalStyle, timeRank, type Tone } from "../src/progress/render.ts";
+import { focusPlan, leanText, progressBar, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, terminalStyle, timeRank, type Tone } from "../src/progress/render.ts";
 import { graphDrawings, graphPanelRows, panelRows, progressDisplay, progressViewAt } from "../src/progress/view.ts";
 import { eventually } from "./support/eventually.ts";
 import { mermaidGraph, progressGraph } from "../src/progress/graph.ts";
@@ -628,24 +629,154 @@ test("an item opens the recorded steps it names at their places in the whole his
   assert.deepEqual(items.find(item => item.milestone === 2)!.entries, [history[2]]);
 });
 
-test("a plan graph-rules.ts can't read whole is drawn as no plan: an unsafe recorded try or a recorded time with a lone surrogate", () => {
+test("a plan whose tries graph-rules.ts can't count is drawn as no plan, the setup kept: an unsafe recorded try or tries count", () => {
   const time = (hm: string) => `2026-12-16T${hm}:00.000Z`;
   const setup = [{ backend: "verus", step: "setup.ready" as const, at: time("09:00") }];
-  const plan = (history: HistoryEntry[]) => ({ slug: "refunds", step: "plan.review" as const, tries: { review: 1, attack: 0 }, backends: [], history });
-  const record = (history: HistoryEntry[]): ProgressRecord => ({ version: 1, setup, active: { kind: "plan", slug: "refunds" }, plans: [plan(history)] });
+  const record = (history: HistoryEntry[], attack = 0): ProgressRecord => ({
+    version: 1, setup, active: { kind: "plan", slug: "refunds" },
+    plans: [{ slug: "refunds", step: "plan.review", tries: { review: 1, attack }, backends: [], history }],
+  });
   const good: HistoryEntry[] = [{ step: "plan.spec", at: time("10:00") }, { step: "plan.review", at: time("10:30"), try: 1 }];
   assert.deepEqual(progressGroups(record(good)).map(group => group.label), ["Set up", "Plan", "Prove", "Ship"]);
-  for (const bad of [
-    [{ step: "plan.spec" as const, at: time("10:00") }, { step: "plan.review" as const, at: time("10:30"), try: 1.5 }],
-    [{ step: "plan.spec" as const, at: time("10:00") }, { step: "plan.review" as const, at: time("10:30"), try: Number.NaN }],
-    [{ step: "plan.spec" as const, at: "2026-12-16T10:00:00.000Z\uD800" }, { step: "plan.review" as const, at: time("10:30"), try: 1 }],
-    [{ step: "plan.spec" as const, at: "\uDC00" }, { step: "plan.review" as const, at: time("10:30"), try: 1 }],
-  ]) {
-    assert.deepEqual(progressGroups(record(bad)).map(group => group.label), ["Set up"], JSON.stringify(bad));
-    assert.equal(mermaidGraph(record(bad)), undefined, JSON.stringify(bad));
+  for (const bad of [record([good[0]!, { ...good[1]!, try: 1.5 }]), record([good[0]!, { ...good[1]!, try: Number.NaN }]), record(good, Number.NaN), record(good, 2 ** 53)]) {
+    assert.deepEqual(progressGroups(bad).map(group => group.label), ["Set up"], JSON.stringify(bad.plans[0]));
+    assert.equal(mermaidGraph(bad), undefined);
   }
-  const titled = progressGroups(record(good), { verus: "Ver\uD800us" });
-  assert.equal(titled[0]!.items[0]!.label, "Ver\uFFFDus", "a backend's title shows a lone half as U+FFFD");
+});
+
+test("text with a lone half of a surrogate pair never hides a plan: times, slugs and backends reach graph-rules.ts whole, and the items show the record's own text", () => {
+  const time = (hm: string) => `2026-12-16T${hm}:00.000Z`;
+  const odd = `${time("10:20")}\uD800`;
+  const history: HistoryEntry[] = [{ step: "plan.spec", at: "\uDC00" }, { step: "plan.review", at: time("10:10"), try: 1 }, { step: "plan.spec", at: odd }];
+  const slug = "ref\uD800unds";
+  const record: ProgressRecord = {
+    version: 1, setup: [{ backend: "ver\uDC00us", step: "setup.ready", at: time("09:00") }], active: { kind: "plan", slug },
+    plans: [{ slug, step: "plan.spec", tries: { review: 1, attack: 0 }, backends: [], history }],
+  };
+  const groups = progressGroups(record);
+  assert.deepEqual(groups.map(group => group.label), ["Set up", "Plan", "Prove", "Ship"]);
+  const items = groups.flatMap(group => group.items);
+  assert.ok(items.every(item => item.key === undefined || item.key.isWellFormed()), "every key graph-rules.ts builds is well-formed text");
+  const move = items.find(item => item.jump !== undefined)!;
+  assert.equal(move.jump!.at, odd, "the move shows its own recorded time");
+  assert.deepEqual(move.entries, [history[2]]);
+  assert.ok(mermaidGraph(record)?.includes("m2 ==>"), "and the chart draws it");
+  const keys = new Set(progressGroups({ ...record, plans: [{ ...record.plans[0]!, history: [...history.slice(0, 2), { step: "plan.spec", at: `${time("10:20")}\uDBFF` }] }] })
+    .flatMap(group => group.items).flatMap(item => item.jump === undefined ? [] : [item.key]));
+  assert.ok(!keys.has(move.key), "two times that differ only in their lone half give the move different keys");
+  assert.equal(leanText("a\\u{d800}"), "a\\\\u{d800}");
+  assert.notEqual(leanText("a\uD800"), leanText("a\\ud800"), "the text graph-rules.ts reads keeps every two texts apart");
+});
+
+test("a label only shown takes a lone half as U+FFFD: a backend's title and the inline check's note", () => {
+  const time = (hm: string) => `2026-12-16T${hm}:00.000Z`;
+  const record: ProgressRecord = { version: 1, setup: [{ backend: "verus", step: "setup.ready", at: time("09:00") }], active: { kind: "quick" }, quick: { step: "quick.checking", at: time("10:00"), note: "check\uD800it" }, plans: [] };
+  const groups = progressGroups(record, { verus: "Ver\uD800us" });
+  assert.equal(groups[0]!.items[0]!.label, "Ver\uFFFDus");
+  assert.equal(groups[1]!.items[0]!.label, "check\uFFFDit");
+});
+
+test("each backend's setup row opens its own recorded step and chat", () => {
+  const time = (hm: string) => `2026-12-16T${hm}:00.000Z`;
+  const chat = (marker: string) => ({ marker, at: time("09:30"), sessions: [{ agent: "pi" as const, session: marker }] });
+  const setup = [
+    { backend: "verus", step: "setup.ready" as const, at: time("09:00"), chat: chat("pk-verus") },
+    { backend: "lemmascript", step: "setup.install" as const, at: time("09:10"), chat: chat("pk-lemma") },
+  ];
+  const record: ProgressRecord = { version: 1, setup, plans: [] };
+  const rows = progressGroups(record, { verus: "Verus", lemmascript: "LemmaScript" })[0]!.items;
+  assert.deepEqual(rows.map(row => row.entries?.map(recorded => recorded.chat?.marker)), [["pk-verus"], ["pk-lemma"]]);
+  assert.deepEqual(rows.map(row => row.key), ["setup:verus", "setup:lemmascript"]);
+});
+
+test("a review recorded without a try counts as try 1: two of them show 1 try", () => {
+  const time = (minute: number) => new Date(Date.UTC(2026, 11, 16, 9, minute)).toISOString();
+  const history: HistoryEntry[] = [{ step: "plan.spec", at: time(0) }, { step: "plan.review", at: time(1) }, { step: "plan.review", at: time(2) }, { step: "plan.write", at: time(3) }];
+  const record: ProgressRecord = { version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.write", tries: { review: 0, attack: 0 }, backends: [], history }] };
+  assert.equal(progressGroups(record).flatMap(group => group.items).find(item => item.milestone === 2)!.tries, "1 try");
+});
+
+test("only plan steps move a plan: an inline check recorded in a plan's history doesn't make it the one that moved last", () => {
+  const time = (hm: string) => `2026-12-16T${hm}:00.000Z`;
+  const plan = (slug: string, history: HistoryEntry[]) => ({ slug, step: "plan.spec" as const, tries: { review: 0, attack: 0 }, backends: [], history });
+  const alpha = plan("alpha", [{ step: "plan.spec", at: time("14:02") }]);
+  const beta = plan("beta", [{ step: "plan.spec", at: time("14:04") }]);
+  assert.equal(focusPlan({ version: 1, setup: [], plans: [alpha, beta] })?.slug, "beta");
+  const checked = plan("alpha", [...alpha.history, { step: "quick.done", at: time("14:05") }]);
+  assert.equal(focusPlan({ version: 1, setup: [], plans: [checked, beta] })?.slug, "beta");
+  const unmoved = plan("alpha", [{ step: "quick.done", at: time("14:09") }]);
+  assert.equal(focusPlan({ version: 1, setup: [], plans: [unmoved, beta] })?.slug, "beta", "a history with no plan step is no move");
+});
+
+test("show --format mermaid prints each move back's own time, with an inline check recorded before it in the plan's history", () => {
+  const time = (hm: string) => `2026-12-16T${hm}:00.000Z`;
+  const history: HistoryEntry[] = [
+    { step: "plan.intent", at: time("09:00") }, { step: "quick.checking", at: time("09:05") }, { step: "plan.spec", at: time("09:10") },
+    { step: "plan.review", at: time("09:20"), try: 1 }, { step: "plan.spec", at: time("09:30") },
+  ];
+  const record: ProgressRecord = { version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 1, attack: 0 }, backends: [], history }] };
+  assert.deepEqual((mermaidGraph(record) ?? "").split("\n").filter(line => line.includes("==>")), ["  m2 ==>|\"no · ↩ 09:30\"| m1"]);
+});
+
+test("an opened fold's key that isn't well-formed never reaches graph-rules.ts, and a well-formed one goes in as it is", () => {
+  // graph-rules.ts takes Lean strings, which hold no lone half of a surrogate pair; the keys it is handed show only here.
+  const rules = new URL("../src/progress/graph-rules.ts", import.meta.url).href;
+  const render = new URL("../src/progress/render.ts", import.meta.url).href;
+  const script = `
+    import { mock } from "node:test";
+    const real = await import(${JSON.stringify(rules)});
+    const seen = [];
+    mock.module(${JSON.stringify(rules)}, { exports: { ...real, progressGroupsOf: (...args) => { seen.push(args.at(-1)); return real.progressGroupsOf(...args); } } });
+    const { progressGroups } = await import(${JSON.stringify(render)});
+    const record = { version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-16T09:00:00.000Z" }] }] };
+    progressGroups(record, {}, { expanded: new Set(["fold:plan:refunds:2", "fold:plan:refunds:2\\uD800", "fold:plan:a\\\\ud800:1"]) });
+    process.stdout.write(JSON.stringify(seen));`;
+  const ran = spawnSync(process.execPath, ["--no-warnings", "--experimental-test-module-mocks", "--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 });
+  assert.equal(ran.status, 0, ran.stderr);
+  assert.deepEqual(JSON.parse(ran.stdout), [["fold:plan:refunds:2", "fold:plan:a\\ud800:1"]]);
+});
+
+test("the reviewers' and security testing's folds open alone, and neither counts among its stage's steps", () => {
+  const history: HistoryEntry[] = [{ step: "plan.intent", at: "2026-12-16T08:00:00.000Z" }, { step: "plan.spec", at: "2026-12-16T08:01:00.000Z" }];
+  let minute = 2;
+  const at = () => `2026-12-16T09:${String(minute++).padStart(2, "0")}:00.000Z`;
+  for (let n = 0; n < 4; n++) history.push({ step: "plan.review", at: at(), try: n + 1 }, { step: "plan.spec", at: at() });
+  for (let n = 0; n < 4; n++) for (const step of ["plan.ready", "approved", "prove.implement", "prove.attack", "plan.spec"] as const) history.push({ step, at: at() });
+  const record: ProgressRecord = { version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history }] };
+  const stages = (expanded?: ReadonlySet<string>) => progressGroups(record, {}, expanded === undefined ? {} : { expanded }).filter(group => group.label !== "Ship")
+    .map(group => `${group.label} ${group.status} ${group.done} of ${group.total}, folds ${group.items.filter(item => item.folded !== undefined).map(item => item.key).join(" ")}, ${group.items.filter(item => item.jump !== undefined).length} moves back`);
+  assert.deepEqual(stages(), ["Plan now 1 of 5, folds fold:plan:refunds:2, 3 moves back", "Prove to-do 0 of 2, folds fold:plan:refunds:6, 3 moves back"]);
+  assert.deepEqual(stages(new Set(["fold:plan:refunds:2"])), ["Plan now 1 of 5, folds fold:plan:refunds:2, 4 moves back", "Prove to-do 0 of 2, folds fold:plan:refunds:6, 3 moves back"]);
+  assert.deepEqual(stages(new Set(["fold:plan:refunds:6"])), ["Plan now 1 of 5, folds fold:plan:refunds:2, 3 moves back", "Prove to-do 0 of 2, folds fold:plan:refunds:6, 4 moves back"]);
+});
+
+test("show --format mermaid lists moves back from several milestones in the order the history records them, each with its own time, and leaves a refused move out", () => {
+  const time = (hm: string) => `2026-12-16T${hm}:00.000Z`;
+  const steps = [
+    ["plan.intent", "13:00"], ["plan.spec", "13:01"], ["plan.ready", "13:02"], ["approved", "13:03"], ["prove.implement", "13:04"], ["prove.attack", "13:05"],
+    ["plan.spec", "14:00"], ["plan.review", "14:01"], ["plan.spec", "14:05"], ["plan.ready", "14:06"], ["approved", "14:07"], ["prove.implement", "14:08"],
+    ["prove.attack", "14:09"], ["approved", "14:10"], ["prove.implement", "14:11"], ["prove.attack", "14:12"], ["plan.spec", "14:15"],
+  ] as const;
+  const history: HistoryEntry[] = steps.map(([step, at]) => step === "plan.review" ? { step, at: time(at), try: 1 } : { step, at: time(at) });
+  const chart = (entries: HistoryEntry[]) => {
+    const drawn = mermaidGraph({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 1, attack: 0 }, backends: [], history: entries }] });
+    assert.ok(drawn?.startsWith("flowchart LR\n"), "the plan draws a chart");
+    return (drawn ?? "").split("\n").filter(line => line.includes("==>"));
+  };
+  assert.deepEqual(chart(history), ["  m6 ==>|\"edit · ↩ 14:00\"| m1", "  m2 ==>|\"no · ↩ 14:05\"| m1", "  m6 ==>|\"edit · ↩ 14:15\"| m1"],
+    "security testing, then the reviewers, then security testing again; the refused prove.attack to approved at 14:10 draws nothing");
+  assert.deepEqual(chart(history.slice(9, 15)), [], "a record whose only move back is refused draws no move back");
+});
+
+test("show --format mermaid draws all five moves back from security testing to the contracts", () => {
+  const history: HistoryEntry[] = [{ step: "plan.spec", at: "2026-12-15T13:00:00.000Z" }];
+  for (let n = 0; n < 5; n++) {
+    for (const step of ["plan.ready", "approved", "prove.implement", "prove.attack"] as const) history.push({ step, at: `2026-12-15T13:${n}${history.length % 10}:00.000Z` });
+    history.push({ step: "plan.spec", at: `2026-12-15T14:0${n}:00.000Z` });
+  }
+  const record: ProgressRecord = { version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history }] };
+  const edges = (mermaidGraph(record) ?? "").split("\n").filter(line => line.includes("==>"));
+  assert.deepEqual(edges, [0, 1, 2, 3, 4].map(n => `  m6 ==>|"edit · ↩ 14:0${n}"| m1`));
 });
 
 test("the plan that moved last is chosen by the times of the plans' last steps, and a time that doesn't read ranks below every time that does", () => {

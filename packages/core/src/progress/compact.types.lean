@@ -59,15 +59,81 @@ opaque milestoneShortName (index : Int) : String
 @[grind] axiom milestoneShortName_spec (index : Int) : (milestoneShortName index = (if index = 0 then "intent" else if index = 1 then "contracts" else if index = 2 then "reviewers" else if index = 3 then "plan" else if index = 4 then "approval" else if index = 5 then "code+proof" else if index = 6 then "security" else if index = 7 then "ship" else ""))
 
 opaque stagesShown (pitch : Int) (width : Int) (runStage : Int) : StagesShown
-@[grind] axiom stagesShown_spec (pitch : Int) (width : Int) (runStage : Int) : (pitch ≥ 2) → ((stagesShown pitch width runStage).plan → 6 ≤ width) ∧ ((stagesShown pitch width runStage).prove → 5 * pitch + 7 ≤ width) ∧ ((stagesShown pitch width runStage).ship → 7 * pitch + 6 ≤ width) ∧ ((stagesShown pitch width runStage).prove → (stagesShown pitch width runStage).ship → 5 * pitch + 8 ≤ 7 * pitch + 2) ∧ (runStage = 0 → ((stagesShown pitch width runStage).plan ↔ 6 ≤ width)) ∧ (runStage = 1 → ((stagesShown pitch width runStage).prove ↔ 5 * pitch + 7 ≤ width)) ∧ (runStage = 2 → ((stagesShown pitch width runStage).ship ↔ 7 * pitch + 6 ≤ width)) ∧ (runStage ≠ 0 → ((stagesShown pitch width runStage).plan ↔ 6 ≤ width)) ∧ (runStage = 0 → ((stagesShown pitch width runStage).prove ↔ 5 * pitch + 7 ≤ width)) ∧ (runStage = 2 → ((stagesShown pitch width runStage).prove ↔ 5 * pitch + 7 ≤ width ∧ (¬((stagesShown pitch width runStage).ship) ∨ 5 * pitch + 8 ≤ 7 * pitch + 2))) ∧ (runStage ≠ 2 → ((stagesShown pitch width runStage).ship ↔ 7 * pitch + 6 ≤ width ∧ (¬((stagesShown pitch width runStage).prove) ∨ 5 * pitch + 8 ≤ 7 * pitch + 2)))
+@[grind] axiom stagesShown_spec (pitch : Int) (width : Int) (runStage : Int) : (pitch ≥ 2) → (runStage ≥ 0 ∧ runStage ≤ 2) → ((stagesShown pitch width runStage).plan → 6 ≤ width) ∧ ((stagesShown pitch width runStage).prove → 5 * pitch + 7 ≤ width) ∧ ((stagesShown pitch width runStage).ship → 7 * pitch + 6 ≤ width) ∧ ((stagesShown pitch width runStage).prove → (stagesShown pitch width runStage).ship → 5 * pitch + 8 ≤ 7 * pitch + 2) ∧ (runStage = 0 → ((stagesShown pitch width runStage).plan ↔ 6 ≤ width)) ∧ (runStage = 1 → ((stagesShown pitch width runStage).prove ↔ 5 * pitch + 7 ≤ width)) ∧ (runStage = 2 → ((stagesShown pitch width runStage).ship ↔ 7 * pitch + 6 ≤ width)) ∧ (runStage ≠ 0 → ((stagesShown pitch width runStage).plan ↔ 6 ≤ width)) ∧ (runStage = 0 → ((stagesShown pitch width runStage).prove ↔ 5 * pitch + 7 ≤ width)) ∧ (runStage = 2 → ((stagesShown pitch width runStage).prove ↔ 5 * pitch + 7 ≤ width ∧ (¬((stagesShown pitch width runStage).ship) ∨ 5 * pitch + 8 ≤ 7 * pitch + 2))) ∧ (runStage ≠ 2 → ((stagesShown pitch width runStage).ship ↔ 7 * pitch + 6 ≤ width ∧ (¬((stagesShown pitch width runStage).prove) ∨ 5 * pitch + 8 ≤ 7 * pitch + 2)))
 
 opaque stageOf (station : Int) : Int
 @[grind] axiom stageOf_spec (station : Int) : (stageOf station = (if station < 5 then 0 else if station < 7 then 1 else 2))
 
-opaque isRunAt (status : String) : Bool
-@[grind] axiom isRunAt_spec (status : String) : (isRunAt status ↔ status = "now" ∨ status = "stopped")
-
 namespace Pure
+
+def digitChar (d : Int) : String :=
+  if d = 0 then
+    "0"
+  else
+    if d = 1 then
+      "1"
+    else
+      if d = 2 then
+        "2"
+      else
+        if d = 3 then
+          "3"
+        else
+          if d = 4 then
+            "4"
+          else
+            if d = 5 then
+              "5"
+            else
+              if d = 6 then
+                "6"
+              else
+                if d = 7 then
+                  "7"
+                else
+                  if d = 8 then
+                    "8"
+                  else
+                    if d = 9 then
+                      "9"
+                    else
+                      ""
+
+def tensOf (n : Int) : Int :=
+  if n < 10 then
+    0
+  else
+    if n < 20 then
+      1
+    else
+      if n < 30 then
+        2
+      else
+        if n < 40 then
+          3
+        else
+          if n < 50 then
+            4
+          else
+            if n < 60 then
+              5
+            else
+              if n < 70 then
+                6
+              else
+                if n < 80 then
+                  7
+                else
+                  if n < 90 then
+                    8
+                  else
+                    9
+
+def digitsOf (n : Int) : String :=
+  "" ++ toString n
+
+def plainChar (c : String) : Bool :=
+  c ≥ " " ∧ c ≤ "~" ∨ c = "×"
 
 def cutMark (ascii : Bool) : String :=
   if ascii then
@@ -287,7 +353,7 @@ def compactDrawing (statuses : Array String) (redone : Array Int) (redoneTexts :
   let status := pickStatus statuses runAt
   let label := labelFor (milestoneShortName runAt) (pickWords words runAt) (width - x) ascii
   let shown := stagesShown pitch width (stageOf runAt)
-  let strongStage := if isRunAt status then stageOf runAt else 3
+  let strongStage := stageOf runAt
   let leadText := if ¬(colour) ∧ selected = 0 then "[" else ""
   let trailText := if ¬(colour) ∧ selected = 7 then "]" else ""
   let line := #[{ row := lineRow, col := 1, text := leadText, tone := "plain" }, markPiece statuses 0 lineRow pitch selected ascii, gapPiece statuses 0 1 lineRow pitch selected ascii colour, gapPiece statuses 0 2 lineRow pitch selected ascii colour, gapPiece statuses 0 3 lineRow pitch selected ascii colour, markPiece statuses 1 lineRow pitch selected ascii, gapPiece statuses 1 1 lineRow pitch selected ascii colour, gapPiece statuses 1 2 lineRow pitch selected ascii colour, gapPiece statuses 1 3 lineRow pitch selected ascii colour, markPiece statuses 2 lineRow pitch selected ascii, gapPiece statuses 2 1 lineRow pitch selected ascii colour, gapPiece statuses 2 2 lineRow pitch selected ascii colour, gapPiece statuses 2 3 lineRow pitch selected ascii colour, markPiece statuses 3 lineRow pitch selected ascii, gapPiece statuses 3 1 lineRow pitch selected ascii colour, gapPiece statuses 3 2 lineRow pitch selected ascii colour, gapPiece statuses 3 3 lineRow pitch selected ascii colour, markPiece statuses 4 lineRow pitch selected ascii, gapPiece statuses 4 1 lineRow pitch selected ascii colour, gapPiece statuses 4 2 lineRow pitch selected ascii colour, gapPiece statuses 4 3 lineRow pitch selected ascii colour, markPiece statuses 5 lineRow pitch selected ascii, gapPiece statuses 5 1 lineRow pitch selected ascii colour, gapPiece statuses 5 2 lineRow pitch selected ascii colour, gapPiece statuses 5 3 lineRow pitch selected ascii colour, markPiece statuses 6 lineRow pitch selected ascii, gapPiece statuses 6 1 lineRow pitch selected ascii colour, gapPiece statuses 6 2 lineRow pitch selected ascii colour, gapPiece statuses 6 3 lineRow pitch selected ascii colour, markPiece statuses 7 lineRow pitch selected ascii, { row := lineRow, col := compactColumn 7 pitch + 1, text := trailText, tone := "plain" }]

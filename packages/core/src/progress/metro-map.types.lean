@@ -17,6 +17,7 @@ deriving Repr, Inhabited, DecidableEq
 structure MapMove where
   «from» : Int
   «to» : Int
+  fold : Bool
   clock : String
   folded : Int
   selected : Bool
@@ -53,7 +54,6 @@ structure MetroLayout where
   rowSize : Array Int
   rowTagLine : Array Int
   rowLine : Array Int
-  rowBottom : Array Int
   moveLine : Array Int
   moveStart : Array Int
   moveCrosses : Array Bool
@@ -61,8 +61,6 @@ structure MetroLayout where
   legX : Array Int
   legFrom : Array Int
   legTo : Array Int
-  startX : Array Int
-  startY : Array Int
 deriving Repr, Inhabited, DecidableEq
 
 structure MapCommand where
@@ -72,12 +70,8 @@ structure MapCommand where
   text : String
   tones : String
   «to» : Int
-deriving Repr, Inhabited, DecidableEq
-
-structure MetroDrawing where
-  lines : Array String
-  tones : Array String
-  overlap : Bool
+  track : Bool
+  selected : Bool
 deriving Repr, Inhabited, DecidableEq
 
 structure SnakePlaces where
@@ -85,12 +79,49 @@ structure SnakePlaces where
   slots : Array Int
 deriving Repr, Inhabited, DecidableEq
 
-structure MapCanvas where
-  chars : Array String
-  tones : Array String
+structure RowDrawing where
+  commands : Array MapCommand
+  selected : Int
+deriving Repr, Inhabited, DecidableEq
+
+structure MapDrawing where
+  commands : Array MapCommand
+  labelStart : Int
+  markStart : Int
+  selected : Int
+deriving Repr, Inhabited, DecidableEq
+
+structure MetroDrawing where
+  cells : Array (Array String)
+  tones : Array (Array String)
+  owners : Array (Array Int)
+  overlap : Bool
+  commands : Array MapCommand
+  selected : Int
+  layout : MetroLayout
+deriving Repr, Inhabited, DecidableEq
+
+structure MapGrid where
+  cells : Array (Array String)
+  tones : Array (Array String)
+  owners : Array (Array Int)
   overlap : Bool
   startX : Array Int
   startY : Array Int
+deriving Repr, Inhabited, DecidableEq
+
+structure GridRow where
+  cells : Array String
+  tones : Array String
+  owners : Array Int
+  clash : Bool
+deriving Repr, Inhabited, DecidableEq
+
+structure MapCells where
+  cells : Array (Array String)
+  tones : Array (Array String)
+  owners : Array (Array Int)
+  overlap : Bool
 deriving Repr, Inhabited, DecidableEq
 
 opaque cutKeep (length : Int) (room : Int) : Int
@@ -439,16 +470,177 @@ def cut (text : String) (room : Int) (ascii : Bool) : String :=
     else
       JSString.slice text 0 keep ++ glyph "ellipsis" ascii
 
+def triesWord (tries : String) (ascii : Bool) : String :=
+  if ascii then
+    tries
+  else
+    if JSString.indexOf tries "try " = 0 then
+      JSString.slice tries 4 (tries.length : Int)
+    else
+      tries
+
+def capNote (cap : Int) (ascii : Bool) : String :=
+  "" ++ glyph "loop" ascii ++ "up to " ++ toString cap
+
+def hasLoopNote (station : MapStation) : Bool :=
+  station.tries ≠ "" ∨ station.cap > 0 ∧ station.status = "to-do"
+
+def mayStop (station : MapStation) : Bool :=
+  station.milestone = 6 ∧ (station.status = "to-do" ∨ station.status = "now")
+
+def notesUnder (station : MapStation) : Int :=
+  (if hasLoopNote station then 1 else 0) + (if station.redone > 0 then 1 else 0) + (if station.repairs > 0 then 1 else 0) + (if mayStop station then 1 else 0)
+
+def tagFrom (tags : Array MapTag) (first : Int) (next : Int) (t : Nat) : Bool :=
+  if t ≥ tags.size then
+    false
+  else
+    if (tags[t]!).station ≥ first ∧ (tags[t]!).station < next then
+      true
+    else
+      tagFrom tags first next (t + 1)
+termination_by tags.size - t
+
 def tagCountText (tag : MapTag) : String :=
   "  " ++ toString tag.done ++ " of " ++ toString tag.total ++ " done"
+
+def nextTagFrom (tags : Array MapTag) (rows : Array Int) (xs : Array Int) (row : Int) (x : Int) (u : Nat) (best : Int) : Int :=
+  if u ≥ tags.size then
+    best
+  else
+    if numberAt rows (tags[u]!).station otherStation = row ∧ numberAt xs (tags[u]!).station 0 > x then
+      nextTagFrom tags rows xs row x (u + 1) (smaller best (numberAt xs (tags[u]!).station 0))
+    else
+      nextTagFrom tags rows xs row x (u + 1) best
+termination_by tags.size - u
+
+def selectedFrom (stations : Array MapStation) (k : Nat) : Int :=
+  if k ≥ stations.size then
+    noStation
+  else
+    if (stations[k]!).selected then
+      k
+    else
+      selectedFrom stations (k + 1)
+termination_by stations.size - k
+
+def selectedMoveFrom (moves : Array MapMove) (k : Nat) : Int :=
+  if k ≥ moves.size then
+    noStation
+  else
+    if (moves[k]!).selected then
+      k
+    else
+      selectedMoveFrom moves (k + 1)
+termination_by moves.size - k
+
+def commandFrom (commands : Array MapCommand) (c : Int) (k : Nat) : MapCommand :=
+  if k ≥ commands.size then
+    { kind := "start", x := 0, y := 0, text := "", tones := "", «to» := 0, track := false, selected := false }
+  else
+    if k = c then
+      commands[k]!
+    else
+      commandFrom commands c (k + 1)
+termination_by commands.size - k
+
+def commandAt (commands : Array MapCommand) (c : Int) : MapCommand :=
+  commandFrom commands c 0
+
+def textCommand (x : Int) (y : Int) (text : String) (tones : String) : MapCommand :=
+  { kind := "put", x := x, y := y, text := text, tones := tones, «to» := 0, track := false, selected := false }
 
 def stationLine (layout : MetroLayout) (i : Int) : Int :=
   numberAt layout.rowLine (numberAt layout.stationRow i 0) 0
 
-def labelCode (station : MapStation) : String :=
-  if station.selected then
+def rowFrom (grid : Array (Array String)) (y : Int) (k : Nat) : Array String :=
+  if k ≥ grid.size then
+    #[]
+  else
+    if k = y then
+      grid[k]!
+    else
+      rowFrom grid y (k + 1)
+termination_by grid.size - k
+
+def rowAt (grid : Array (Array String)) (y : Int) : Array String :=
+  rowFrom grid y 0
+
+def ownersFrom (grid : Array (Array Int)) (y : Int) (k : Nat) : Array Int :=
+  if k ≥ grid.size then
+    #[]
+  else
+    if k = y then
+      grid[k]!
+    else
+      ownersFrom grid y (k + 1)
+termination_by grid.size - k
+
+def ownersAt (grid : Array (Array Int)) (y : Int) : Array Int :=
+  ownersFrom grid y 0
+
+def blankAt (row : Array String) (x : Int) : String :=
+  if textAt row x = "" then
+    " "
+  else
+    textAt row x
+
+def cellAt (grid : Array (Array String)) (y : Int) (x : Int) : String :=
+  blankAt (rowAt grid y) x
+
+def ownerAt (grid : Array (Array Int)) (y : Int) (x : Int) : Int :=
+  numberAt (ownersAt grid y) x noStation
+
+def isControl (ch : String) : Bool :=
+  ch < " " ∨ ch ≥ "" ∧ ch ≤ ""
+
+def plainCell (ch : String) : String :=
+  if ch < " " ∨ ch ≥ "" ∧ ch ≤ "" then
+    " "
+  else
+    ch
+
+def paintCode (command : MapCommand) (k : Int) : String :=
+  if command.selected then
     "S"
   else
-    labelTone station.status
+    let code := JSString.slice command.tones k (k + 1)
+    if code = "S" ∨ code = "" then
+      " "
+    else
+      code
+
+def downAction (ch : String) (free : Bool) (ascii : Bool) : Int :=
+  if ¬(free) then
+    2
+  else
+    if ch = glyph "up" ascii ∨ ch = glyph "down" ascii ∨ ch = glyph "cross" ascii ∨ ch = glyph "joinLeft" ascii ∨ ch = glyph "joinRight" ascii then
+      0
+    else
+      if ch = " " ∨ ch = glyph "solid" ascii ∨ ch = glyph "trackLeft" ascii ∨ ch = glyph "trackRight" ascii then
+        1
+      else
+        2
+
+def downGlyph (ch : String) (ascii : Bool) : String :=
+  if ascii then
+    if ch = " " then
+      "|"
+    else
+      "+"
+  else
+    if ch = "━" then
+      "╋"
+    else
+      if ch = "┏" then
+        "┣"
+      else
+        if ch = "┓" then
+          "┫"
+        else
+          "┃"
+
+def emptyLayout  : MetroLayout :=
+  { narrow := false, perRow := 1, turn := 0, height := 0, stationRow := #[], stationSlot := #[], stationX := #[], rowStart := #[], rowSize := #[], rowTagLine := #[], rowLine := #[], moveLine := #[], moveStart := #[], moveCrosses := #[], tagCount := #[], legX := #[], legFrom := #[], legTo := #[] }
 
 end Pure

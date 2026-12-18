@@ -1,5 +1,6 @@
 import type { GraphContent, GraphRows } from "./graph-view.ts";
 import { tryCaps } from "./progress-rules.ts";
+import { columnsOf } from "./columns.ts";
 import { clockOf, type Span, type Tone } from "./render.ts";
 import { metroMap, type MapMove, type MapStation, type MapTag } from "./metro-map.ts";
 
@@ -11,10 +12,23 @@ import { metroMap, type MapMove, type MapStation, type MapTag } from "./metro-ma
 
 const tones: Readonly<Record<string, Tone>> = { d: "done", n: "now", t: "to-do", s: "stopped", m: "muted", g: "strong", S: "selected" };
 
+/**
+ * `text` with each character a terminal can't show in one column, outside the Basic Multilingual Plane or wide, as
+ * U+FFFD. metro-map.ts counts a text's columns as its characters, which LemmaScript's strings hold only for these;
+ * it shows control characters as spaces itself.
+ */
+function oneColumn(text: string): string {
+  return [...text].map(char => {
+    const code = char.codePointAt(0) ?? 0;
+    const control = code < 0x20 || (code >= 0x7f && code <= 0x9f);
+    return code > 0xffff || (!control && columnsOf(char) !== 1) ? "\ufffd" : char;
+  }).join("");
+}
+
 /** The groups' milestones as stations, their moves back, and each counted stage's tag above its first station. */
 function mapInput(content: GraphContent) {
   const stations: MapStation[] = [];
-  const moves: { from: number; target: number; clock: string; folded: number; selected: boolean }[] = [];
+  const moves: { from: number; target: number; fold: boolean; clock: string; folded: number; selected: boolean }[] = [];
   const tags: MapTag[] = [];
   const selected = (key: string | undefined) => key !== undefined && key === content.selected;
   for (const group of content.groups) {
@@ -22,40 +36,41 @@ function mapInput(content: GraphContent) {
     for (const item of group.items) {
       if (item.milestone !== undefined) {
         if (!tagged && group.total !== undefined) {
-          tags.push({ station: stations.length, name: group.label, status: group.status, done: group.done ?? 0, total: group.total });
+          tags.push({ station: stations.length, name: oneColumn(group.label), status: group.status, done: group.done ?? 0, total: group.total });
           tagged = true;
         }
         const cap = item.milestone === 2 ? tryCaps.review : item.milestone === 6 ? tryCaps.attack : 0;
-        stations.push({ milestone: item.milestone, status: item.status, selected: selected(item.key), tries: item.tries ?? "", cap, redone: item.redone ?? 0, repairs: item.repairs ?? 0 });
+        stations.push({ milestone: item.milestone, status: item.status, selected: selected(item.key), tries: oneColumn(item.tries ?? ""), cap, redone: item.redone ?? 0, repairs: item.repairs ?? 0 });
       } else if (stations.length > 0 && (item.jump !== undefined || item.folded !== undefined)) {
         const from = stations.length - 1;
-        if (item.jump === undefined) moves.push({ from, target: -1, clock: "", folded: item.folded ?? 0, selected: selected(item.key) });
-        else moves.push({ from, target: item.jump.to, clock: clockOf(item.jump.at), folded: 0, selected: selected(item.key) });
+        if (item.jump === undefined) moves.push({ from, target: -1, fold: true, clock: "", folded: item.folded ?? 0, selected: selected(item.key) });
+        else moves.push({ from, target: item.jump.to, fold: false, clock: oneColumn(clockOf(item.jump.at)), folded: 0, selected: selected(item.key) });
       }
     }
   }
-  // A move back's target is the station of the milestone it went back to; one whose milestone has no station is left out.
-  const mapped: MapMove[] = moves.flatMap(move => {
-    if (move.target < 0) return [{ from: move.from, to: -1, clock: move.clock, folded: move.folded, selected: move.selected }];
+  // A move back's target is the station of the milestone it went back to; one whose milestone has no station is left
+  // out. A fold has no target. The moves keep their stations' order, which metroMap requires.
+  const mapped: MapMove[] = moves.flatMap((move): MapMove[] => {
+    if (move.fold) return [{ from: move.from, to: move.from, fold: true, clock: move.clock, folded: move.folded, selected: move.selected }];
     const to = stations.findIndex(station => station.milestone === move.target);
-    return to < 0 ? [] : [{ from: move.from, to, clock: move.clock, folded: move.folded, selected: move.selected }];
+    return to < 0 ? [] : [{ from: move.from, to, fold: false, clock: move.clock, folded: move.folded, selected: move.selected }];
   });
   return { stations, moves: mapped, tags };
 }
 
-/** A drawn line as spans, one for each run of characters that share a tone. */
-function spansOf(line: string, codes: string): Span[] {
+/** A drawn row as spans, one for each run of cells that share a tone. */
+function spansOf(cells: readonly string[], codes: readonly string[]): Span[] {
   const spans: Span[] = [];
   let run = "";
   let code = "";
-  for (let at = 0; at < line.length; at++) {
+  for (let at = 0; at < cells.length; at++) {
     const next = codes[at] ?? " ";
     if (run !== "" && next !== code) {
       spans.push(tones[code] === undefined ? { text: run } : { text: run, tone: tones[code]! });
       run = "";
     }
     code = next;
-    run += line[at];
+    run += cells[at];
   }
   if (run !== "") spans.push(tones[code] === undefined ? { text: run } : { text: run, tone: tones[code]! });
   return spans;
@@ -66,11 +81,13 @@ function spansOf(line: string, codes: string): Span[] {
  * row or a stub above the station it left, and each loop a note under its station. metro-map.ts lays it out and draws
  * it, and metro-rules.ts decides every position and room.
  */
+export { mapInput as metroInput };
+
 export const metroRows: GraphRows = (content: GraphContent, width: number, style) => {
   // A width that isn't a safe integer, such as NaN, Infinity or 2.5, draws nothing: the layout rules hold only for those.
   if (!Number.isSafeInteger(width)) return [];
   const { stations, moves, tags } = mapInput(content);
   const drawing = metroMap(stations, moves, tags, width, style.ascii === true);
   if (drawing.overlap) throw new Error("metro map: two parts overlap, or a line down runs into text");
-  return drawing.lines.map((line, y) => spansOf(line, drawing.tones[y] ?? ""));
+  return drawing.cells.map((cells, y) => spansOf(cells, drawing.tones[y] ?? []));
 };

@@ -166,6 +166,7 @@ export interface StagesShown { plan: boolean; prove: boolean; ship: boolean }
  */
 export function stagesShown(pitch: number, width: number, runStage: number): StagesShown {
   //@ requires pitch >= 2
+  //@ requires runStage >= 0 && runStage <= 2
   // Each stage name shown fits the width
   //@ ensures \result.plan ==> 6 <= width
   //@ ensures \result.prove ==> 5 * pitch + 7 <= width
