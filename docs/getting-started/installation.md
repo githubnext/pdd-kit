@@ -255,7 +255,15 @@ You can also [run the installer](#run-the-installer) from `main` without a versi
 
 The installer removes only the files that it installed earlier. A file that you added or changed stays in `~/.pdd-kit/app.old-…/app`. The installer prints the folder name.
 
-When a newer stable release is out, your agent shows a notice at most once a day: `PDD Kit 0.0.9 is available (installed: 0.0.8). Run pdd-kit update to update.` PDD Kit looks up the latest release in the background, at most once a day, and never installs anything because of the notice. To turn the lookup and the notice off, set `PDD_KIT_NO_UPDATE_CHECK=1` or `PDD_KIT_OFFLINE=1` in your environment. Kiro CLI shows no notice, because its hooks can't show text to you.
+### Update notices
+
+PDD Kit checks for a release in the background at most once every 24 hours. Your agents share the result. They show a notice for the same release at most once in that time. A notice never installs anything.
+
+> PDD Kit 0.0.9 is available (installed: 0.0.8). Run `pdd-kit update` to update.
+
+To turn off notices and background checks, set `PDD_KIT_NO_UPDATE_CHECK=1`. In Codex, review the session hook in `/hooks` after each update. Kiro CLI doesn't show notices because its hooks can't display text to you.
+
+### Source checkouts
 
 If you installed from a checkout, `pdd-kit update` doesn't replace it. Do these steps:
 

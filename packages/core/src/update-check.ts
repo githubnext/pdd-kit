@@ -24,8 +24,10 @@ export function compareVersions(a: string, b: string): number | undefined {
   if (!x || !y) return undefined;
   const order = compareRelease(x, y);
   if (order !== 0 || !x.suffix || !y.suffix) return order;
-  const left = x.suffix.split(".");
-  const right = y.suffix.split(".");
+  return comparePrereleases(x.suffix.split("."), y.suffix.split("."));
+}
+
+function comparePrereleases(left: string[], right: string[]): number {
   for (let index = 0; index < Math.max(left.length, right.length); index++) {
     const l = left[index];
     const r = right[index];
@@ -36,7 +38,8 @@ export function compareVersions(a: string, b: string): number | undefined {
     const rn = /^\d+$/.test(r);
     if (ln !== rn) return ln ? -1 : 1;
     if (!ln) return l < r ? -1 : 1;
-    if (BigInt(l) !== BigInt(r)) return BigInt(l) < BigInt(r) ? -1 : 1;
+    const difference = BigInt(l) - BigInt(r);
+    if (difference !== 0n) return difference < 0n ? -1 : 1;
   }
   return 0;
 }
@@ -148,7 +151,7 @@ export function updateNotice(options: UpdateNoticeOptions = {}): string | undefi
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now();
   const disabled = updateChecksOff(env) || !releaseTag.test(installed);
-  if (disabled || installed === "0.0.0" || timestamp(now) < 0) return undefined;
+  if (timestamp(now) < 0) return undefined;
   const decide = ({ latest, shown, checkedAt, shownAt }: UpdateState) => {
     const stable = isStableRelease(latest);
     const order = stable ? compareVersions(latest, installed) : undefined;
@@ -156,7 +159,7 @@ export function updateNotice(options: UpdateNoticeOptions = {}): string | undefi
   };
   try {
     const path = statePath(env);
-    const initial = decide(readState(path));
+    const initial = decide(disabled || installed === "0.0.0" ? {} : readState(path));
     if (!initial.lookup && !initial.show) return undefined;
     return withUpdateLock(path, state => {
       const { lookup, show } = decide(state);

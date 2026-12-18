@@ -1,6 +1,6 @@
 ### Added
 
-- `pdd-kit update` installs the latest stable PDD Kit release with the installer's checks, keeps your agents, settings and projects, and changes nothing when you're up to date. A source checkout gets `git pull` instructions instead.
+- `pdd-kit update` installs a newer stable release with the existing installer. It preserves your last agent selection and skips setup on a fresh minimal install. A source checkout gets `git pull` instructions instead.
   ([#699](https://github.com/githubnext/pdd-kit/issues/699))
-- Agents show "PDD Kit <new> is available (installed: <old>). Run `pdd-kit update` to update." at most once a day when a newer stable release is out. PDD Kit looks the release up in the background at most once a day. Set `PDD_KIT_NO_UPDATE_CHECK=1` or `PDD_KIT_OFFLINE=1` to turn it off.
+- Agents share one background check per day. A notice never installs anything. Set `PDD_KIT_NO_UPDATE_CHECK=1` to turn off notices and checks. `PDD_KIT_OFFLINE=1` also blocks manual updates.
   ([#699](https://github.com/githubnext/pdd-kit/issues/699))

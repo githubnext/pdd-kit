@@ -12,11 +12,9 @@ import { runUpdate, type UpdateCall } from "../src/update.ts";
 import { compareVersions, latestStableRelease, refreshLatestRelease, updateNotice } from "../src/update-check.ts";
 
 const day = 24 * 60 * 60 * 1000;
-/** A fixed moment, so no assertion depends on the wall clock. */
 const now = 1_800_000_000_000;
 const notice = "PDD Kit 0.0.9 is available (installed: 0.0.8). Run `pdd-kit update` to update.";
 
-/** A HOME whose update-check.json holds `state`. */
 function homeWith(state?: object): NodeJS.ProcessEnv {
   const HOME = home();
   if (state) {
@@ -121,7 +119,6 @@ test("the hook shows the notice: alone at session start, above the progress line
   assert.equal(await progressHook("copilot", call(undefined)), "");
 });
 
-/** An installer's copy of PDD Kit, and what runUpdate ran in it. */
 function release(setup?: object) {
   const app = temporary();
   writeFileSync(join(app, ".pdd-kit-installer"), "");
