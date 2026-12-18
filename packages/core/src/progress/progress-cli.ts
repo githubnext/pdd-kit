@@ -319,7 +319,7 @@ async function show(args: readonly string[], io: Io, titles: BackendTitles): Pro
       graph: () => progressGraph(progress, titles, { width: columns ?? printedGraphWidth, style, drawing: drawing as Drawing }).join("\n"),
       mermaid: () => mermaidGraph(progress, titles) ?? "",
       json: () => JSON.stringify({
-        line: progressLine(progress, titles, width), checklist: progressChecklist(progress, titles), percent: focusPlan(progress) === undefined ? null : progressPercent(focusPlan(progress)!.step), waitingOn: progressWaitingOn(progress), record: progress,
+        line: progressLine(progress, titles, width), checklist: progressChecklist(progress, titles), percent: plan === undefined ? null : progressPercent(plan.step), waitingOn: progressWaitingOn(progress), record: progress,
         ...decisions === undefined ? {} : { opens: openRows(progressChecklistRows(progress, titles, { decisions })) },
       }, null, 2),
     };

@@ -1,4 +1,4 @@
-import { brokenColumns, columnsOf, fitColumns } from "./columns.ts";
+import { splitColumns, columnsOf, fitColumns, wrapText } from "./columns.ts";
 import { milestoneShortName, statusMarkOf } from "./marks.ts";
 import { printedText } from "../workflows/lib/printed-path.ts";
 import { finishesMilestone, milestoneOf, milestones, tryCaps, waitingOn, type PlanStep, type WaitingOn } from "./progress-rules.ts";
@@ -122,12 +122,14 @@ export function leanText(text: string): string {
 }
 
 /**
- * The plan the person is most likely looking at: the active one, else the one whose last plan step is latest, else the
- * first, as graph-rules.ts's focusIndex proves it chooses from the record's plans. Only plan steps count, as everywhere
- * the plan is drawn: an inline check or a setup step recorded in a plan's history moves no plan.
+ * The plan the person is most likely looking at: none during an inline check; otherwise the active one, else the one
+ * whose last plan step is latest, else the first, as graph-rules.ts's focusIndex proves it chooses from the record's
+ * plans. Only plan steps count, as everywhere the plan is drawn: an inline check or a setup step recorded in a plan's
+ * history moves no plan.
  */
 export function focusPlan(record: ProgressRecord): PlanProgress | undefined {
   const active = record.active;
+  if (active?.kind === "quick" && record.quick !== undefined) return undefined;
   const last = (plan: PlanProgress) => plan.history.findLast(recorded => isPlanStep(recorded.step));
   const index = focusIndex(active?.kind ?? "", active?.kind === "plan" ? leanText(active.slug) : "", record.plans.map(plan => leanText(plan.slug)),
     record.plans.map(plan => timeRank(last(plan)?.at ?? "")), record.plans.map(plan => last(plan) !== undefined));
@@ -140,7 +142,7 @@ export function focusPlan(record: ProgressRecord): PlanProgress | undefined {
  * active entry or there is no plan.
  */
 export function drawnPlan(record: ProgressRecord): { plan: PlanProgress; origin: number[]; steps: HistoryEntry[]; ms: number[]; legal: boolean[] } | undefined {
-  const plan = record.active?.kind === "quick" && record.quick !== undefined ? undefined : focusPlan(record);
+  const plan = focusPlan(record);
   if (plan === undefined) return undefined;
   const origin = plan.history.flatMap((recorded, k) => isPlanStep(recorded.step) ? [k] : []);
   const steps = origin.map(k => plan.history[k]!);
@@ -153,11 +155,8 @@ export function drawnPlan(record: ProgressRecord): { plan: PlanProgress; origin:
 const ofPlans = (record: ProgressRecord, plan: PlanProgress) =>
   record.plans.length > 1 ? ` (${record.plans.indexOf(plan) + 1} of ${record.plans.length})` : "";
 
-/** `text` cut to `width` characters, ending in an ellipsis when cut: three dots in ASCII. */
 function fitText(text: string, width: number | undefined, style: RenderStyle = {}): string {
-  const ellipsis = style.ascii ? "..." : "…";
-  if (width === undefined || width <= columnsOf(ellipsis) || columnsOf(text) <= width) return text;
-  return fitColumns(text, width, ellipsis);
+  return width === undefined ? text : fitColumns(text, width, style.ascii ? "..." : "…");
 }
 
 /** `text` with its separating middle dots as hyphens for an ASCII terminal, and as it is otherwise. */
@@ -495,16 +494,16 @@ function checklistRowsUnnumbered(content: ChecklistContent, style: RenderStyle):
 const spanText = (spans: readonly Span[] = []) => spans.map(span => span.text).join("");
 const width = columnsOf;
 
-/** Spans painted, the last cut to fit `room` characters with an ellipsis. */
 function paintSpans(spans: readonly Span[], style: RenderStyle, room = Number.POSITIVE_INFINITY): string {
   const paint = paintWith(style);
   let left = room;
   let out = "";
   for (const span of spans) {
     if (left <= 0) break;
-    const text = width(span.text) <= left ? span.text : fitText(span.text, left, style);
-    out += paint(span.tone, text);
-    left -= width(text);
+    const size = columnsOf(span.text);
+    if (size > left) return out + paint(span.tone, fitText(span.text, left, style));
+    out += paint(span.tone, span.text);
+    left -= size;
   }
   return out;
 }
@@ -515,7 +514,7 @@ function wrap(text: string, room: number, style: RenderStyle): string[] {
   let line = "";
   for (const word of text.split(" ")) {
     const joined = line === "" ? word : `${line} ${word}`;
-    if (width(joined) <= room) line = joined;
+    if (columnsOf(joined) <= room) line = joined;
     else { if (line !== "") lines.push(line); line = fitText(word, room, style); }
   }
   return [...lines, line];
@@ -541,11 +540,11 @@ function wrapWhole(text: string, room: number): string[] {
     } else {
       // Too long for any line: its first piece goes after what the line holds when there is room for one character.
       const start = line === "" ? "" : `${line} `;
-      const pieces = brokenColumns(word, room);
-      const first = brokenColumns(pieces[0]!, Math.max(1, room - width(start)));
+      const pieces = splitColumns(word, room);
+      const first = splitColumns(pieces[0]!, Math.max(1, room - width(start)));
       if (width(start) < room && width(start) + width(first[0]!) <= room) {
         lines.push(start + first[0]!);
-        const rest = brokenColumns(word.slice(first[0]!.length), room);
+        const rest = splitColumns(word.slice(first[0]!.length), room);
         lines.push(...rest.slice(0, -1));
         line = rest.at(-1)!;
       } else {
@@ -633,19 +632,22 @@ function linksAtRight(rows: readonly ChecklistRow[], style: RenderStyle): Checkl
  */
 export function layoutRows(given: readonly ChecklistRow[], style: RenderStyle = {}, columns?: number): string[] {
   const rows = linksAtRight(given, style);
-  const rightOf = (shown: readonly ChecklistRow[]) => Math.max(0, ...shown.map(row => width(spanText(row.right))));
-  const natural = Math.max(0, ...rows.filter(row => row.right !== undefined).map(row => width(spanText(row.left)))) + 3;
-  const shown = columns !== undefined && natural + rightOf(rows) > columns ? triesBelow(rows) : rows;
-  const column = columns === undefined ? natural : Math.max(1, Math.min(natural, columns - rightOf(shown)));
+  const rightOf = (row: ChecklistRow) => columnsOf(spanText(row.right));
+  const natural = Math.max(0, ...rows.filter(row => row.right !== undefined).map(row => columnsOf(spanText(row.left)))) + 3;
+  const shown = columns !== undefined && rows.some(row => natural + rightOf(row) > columns) ? triesBelow(rows) : rows;
+  const stacked = (row: ChecklistRow) => columns !== undefined && rightOf(row) + 3 > columns;
+  const widest = Math.max(0, ...shown.filter(row => !stacked(row)).map(rightOf));
+  const column = columns === undefined ? natural : Math.min(natural, columns - widest);
   return shown.flatMap(row => {
     if (row.kind === "note" && columns !== undefined) {
-      return wrap(spanText(row.left), Math.max(8, columns), style).map(line => paintSpans([{ text: line, tone: row.left[0]?.tone }], style));
+      return wrap(spanText(row.left), columns, style).map(line => paintSpans([{ text: line, tone: row.left[0]?.tone }], style));
     }
     if ((row.kind === "now" || row.kind === "next") && columns !== undefined) {
       const [label, ...rest] = row.left;
-      const indent = width(label!.text);
+      const indent = columnsOf(label!.text);
       const tone = rest[0]?.tone;
-      const room = Math.max(8, columns - indent);
+      if (columns <= indent) return wrapText(spanText(row.left), columns, columnsOf, style.ascii ? "." : "…");
+      const room = columns - indent;
       return wrap(keptTogether(spanText(rest), room), room, style).map(kept => kept.replaceAll("\u00a0", " ")).map((line, index) => {
         const painted = paintSpans([{ text: line, ...tone === undefined ? {} : { tone } }], style);
         return index === 0 ? `${paintSpans([label!], style)}${painted}` : `${" ".repeat(indent)}${painted}`;
@@ -653,10 +655,14 @@ export function layoutRows(given: readonly ChecklistRow[], style: RenderStyle = 
     }
     if (row.right === undefined) return row.wrap === true && columns !== undefined && row.left.length > nameStart(row) && width(spanText(row.left)) > columns ? wrappedName(row, style, columns) : [paintSpans(row.left, style, columns)];
     const plain = spanText(row.left);
-    const room = Math.max(1, column - 2);
+    const room = column - 2;
     if (row.wrap === true && columns !== undefined && row.left.length > nameStart(row) && (width(plain) > room || width(plain) + 2 + width(spanText(row.right)) > columns)) return wrappedName(row, style, columns);
+    if (columns !== undefined && stacked(row)) {
+      const status = wrapText(spanText(row.right), columns, columnsOf, style.ascii ? "." : "…");
+      return [paintSpans(row.left, style, columns), ...status.map(line => paintWith(style)(row.right?.[0]?.tone, line))];
+    }
     const left = paintSpans(row.left, style, room);
-    const gap = " ".repeat(Math.max(2, column - width(width(plain) <= room ? plain : fitText(plain, room, style))));
+    const gap = " ".repeat(column - columnsOf(fitText(spanText(row.left), room, style)));
     return [`${left}${gap}${paintSpans(row.right, style)}`];
   });
 }

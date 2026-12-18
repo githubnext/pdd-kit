@@ -8,6 +8,8 @@ import { terminalStyle } from "./render.ts";
 import { progressPanel, type PanelKey, type ProgressPanelHost } from "./view.ts";
 import { missingTerminal, screenWindow, watchAction } from "./watch-rules.ts";
 
+export { columnsOf, fitColumns, withoutAnsi };
+
 /** How long a lone Esc waits for the rest of an escape sequence before it counts as the Esc key, as terminal libraries wait. */
 export const escapeWaitMs = 50;
 
@@ -67,8 +69,6 @@ export const closesPanel = (key: string): boolean => watchAction(key) === "close
 
 /** Ctrl-C, which raw mode hands over as a key instead of a signal: it closes the panel from anywhere. */
 export { interruptKey } from "./watch-rules.ts";
-
-export { columnsOf, fitColumns, withoutAnsi } from "./columns.ts";
 
 /**
  * The lines that fit `rows`: all of them when they fit; else the box's top and bottom edges, the keys in the bottom
