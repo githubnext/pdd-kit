@@ -1,30 +1,83 @@
-# Compact line Specification
+Status: draft
+
+# `graphPanelRows` Specification
 
 | Author(s) | Tags |
 | --- | --- |
-| Disa Mhembere | `progress`, `LemmaScript`, `compact`, `graph`, `panel` |
+| Disa Mhembere | `progress`, `compact`, `graph`, `panel`, `LemmaScript` |
 
 # Summary
 
-- **What it does:** Draws the plan as one line of marks for a small terminal, with hooks for the moves back, the run's label and the stage names, and chooses between the person's drawing, the compact line and the checklist by the room the panel has. LemmaScript checked each rule and the drawing's pieces for every input; the adapter that reads the items and writes the rows is tested. Both reviewers' rounds are closed.
+- **What it does:** Draws the graph view of the panel. The compact line and the rule that picks between the person's drawing, the compact line and the checklist are proven with LemmaScript; the adapter and the row assembly are tested.
 - **Entrypoints:**
-  - `/pdd-graph`, `watch --view graph` → `panelDrawing`: Chooses what the graph view shows for the room the panel has: the person's drawing, the compact line or the checklist.
-  - `/pdd-graph`, `show --format graph`, `watch` → `pitchFor`: Gives the gap between the compact line's marks for a width: the widest from 12 down to 3 at which every name fits from its station, else 2.
-  - `/pdd-graph`, `show --format graph`, `watch` → `lineFits`: Says whether the compact line fits a width: from 20 columns.
-  - `/pdd-graph`, `show --format graph`, `watch` → `lineMarkOf`: Gives a status's one-column mark on the compact line, in Unicode or in ASCII.
-  - `/pdd-graph`, `show --format graph`, `watch` → `runStation`: Gives the station the run is at: the one now or stopped, else the last one done, else the first.
-  - `/pdd-graph`, `show --format graph`, `watch` → `stagesShown`: Says which stage names show under the compact line: Plan, Prove and Ship, each only where it fits and touches no other.
-  - `/pdd-graph`, `show --format graph`, `watch` → `hookRows`: Gives the row each hook stands on above the compact line, or -1 for a station with no hook.
-  - `/pdd-graph`, `show --format graph`, `watch` → `hookRowCount`: Gives how many hook rows the compact line needs.
-  - `/pdd-graph`, `show --format graph`, `watch` → `digitsOf`: Writes a move-back count from 0 to 99 as its decimal digits.
-  - `/pdd-graph`, `show --format graph`, `watch` → `labelFor`: Writes the run's label under the compact line: its station's short name, then the checklist's words that fit, in parentheses.
-  - `/pdd-graph`, `show --format graph`, `watch` → `compactDrawing`: Draws the compact line's pieces, each with its text, tone, row and column: the hooks, the line of eight marks, the label and the stage names.
+  - `/pdd-graph`, `watch --view graph` → `graphPanelRows`, `panelDrawing`, `pitchFor`, `lineFits`, `lineMarkOf`, `runStation`, `stagesShown`, `hookRows`, `hookRowCount`, `digitsOf`, `labelFor`, `compactDrawing`: Draws the panel's graph view in the checklist's box: the top rows, the drawing the panel picked, the selected item and the record note.
+
+[Module](__plan__.md) · [Research](../../../../../research/packages/core/progress/view/graph-panel-rows.md) · [Proof strategy](../../../../../research/packages/core/progress/view/graph-panel-rows.md#proof-strategy) · [Source](../../../../../packages/core/src/progress/view.ts)
+
+[The seven /pdd-graph entrypoints](../../../../../research/packages/core/progress/graph/pdd-graph-entrypoints.md) · [`progressPanel`](progress-panel.md) · [`progressGraph`](../graph/progress-graph.md)
+
+```mermaid
+flowchart LR
+  panel["progressPanel"] --> rule["panelDrawing: proven"]
+  rule --> gpr["graphPanelRows: tested"]
+  gpr --> comp["compactDrawing and compact rules: proven"]
+```
+
+**Caption:** Where `graphPanelRows` sits: the panel picks a drawing by panelDrawing's rule, and graphPanelRows draws it in the checklist's box.
+
+## Decisions
+
+### Compact line, from the former compact-layout plan
+
+#### Intent review: the question for you
+
+- **Does this plan match what you meant?** Not answered yet.
+
+It covers the compact line and the switch rule, proven with LemmaScript for every input. Both review rounds are closed.
+
+- **Behavior:** the eight stations once each, in milestone order, at column 2 + pitch × i, the pitch the widest from 12 down to 3 at which every name fits, else 2; a hook ↩×N above station m exactly when it was redone, N up to 99; exactly one label, on the run's station; stage names that fit and touch nothing, the run's own kept; the selection moves nothing; brackets only without colour.
+- **The switch rule:** the person's drawing when its whole box fits and cuts nothing, else the compact line from 24 columns, else the checklist; `--drawing compact` forces the line.
+- **Conditions:** a count over 99 sends the panel to the checklist, which shows the count; from 22 columns no text is cut; each station's words start with its own status, so a station under way can't be labelled stopped.
+- **Scope:** compact-rules.ts and compact.ts. compact-drawing.ts, the adapter, and view.ts's sizes for the switch rule are tested.
+- **What is tested, not proven:** the adapter, compact-drawing.ts, which reads the items, finds the selected item once and writes the pieces into rows (row assembly has no contract of its own; it throws on an overlap and the panel shows the checklist); and view.ts's sizes for the switch rule.
+- **Trust limits:** no clause says the line draws the checklist's items.
+
+Answer with one of:
+
+- **Matches my intent**
+- **Change the intent**: name the promise to change.
+- **Explain or simplify**: another example or a diagram, with the same promises.
+- **Review the formal spec**
+
+You chose to give one intent review, on these restructured plans. Start with the [`Atomic /pdd-graph`](../../../../apps/atomic-extension/pdd-graph.md) plan, entrypoint 1.
+
+#### Your decisions
+
+- **The shape:** a bare metro line: marks only, the current station labelled with its state, moves back as hooks ↩×N above their station, stage names below.
+- **Chosen by room:** the panel picks it by its rows and columns; `--drawing compact` forces it; `show` never switches on its own.
+- **The compact box drops the record note;** nothing more is drawn for a move's origin; the label stays on the run's station.
+
+#### Assumed decisions
+
+These calls were made while nobody could answer. Each one is an assumption you can override.
+
+- **Counts up to 99:** the core requires each count to be at most 99, so a hook fits at every width from 20 and shows exactly when its count is positive. A record with a count over 99 shows the checklist. Shifting a hook left to fit any count was rejected as about a day of Lean for counts far outside real use.
+- **The switch rule measures in the drawn style:** whether a drawing cuts a text is checked in the style it is drawn in, so an ASCII metro map that cuts a time gives way to the line.
+- **A narrow box keeps what matters:** at 24 columns the title keeps the percentage and the bottom edge keeps g, then Esc.
+- **A selected label wraps:** the selected item's name wraps under itself instead of being cut, in every drawing.
+- **Plain text only:** the adapter leaves out control characters and writes any other character outside printable ASCII and × as "?", so a column, a character and a code unit are one thing.
+
+#### Open
+
+- **Row assembly:** the adapter writes the pieces into rows with no contract of its own. It throws on an overlap, the panel then shows the checklist, and tests check the drawn rows.
+- **The fold's targets and `wordsOf`** stay adapter code, covered by tests rather than the proof.
+- **The switch rule's inputs:** view.ts measures the tallest box and whether a drawing cuts a text; tests check them.
 
 # Entrypoints
 
-## 1. `/pdd-graph`, `watch --view graph` → [`panelDrawing`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L305-L307)
+## 1. `/pdd-graph`, `watch --view graph` → [`graphPanelRows`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/view.ts#L433-L458), [`panelDrawing`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L305-L307), [`pitchFor`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L55-L60), [`lineFits`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L72-L74), [`lineMarkOf`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L80-L87), [`runStation`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L121-L128), [`stagesShown`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L167-L184), [`hookRows`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L233-L244), [`hookRowCount`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L280-L285), [`digitsOf`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L45-L48), [`labelFor`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L114-L125), [`compactDrawing`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
-- **Description:** Chooses what the graph view shows for the room the panel has: the person's drawing, the compact line or the checklist.
+- **Description:** Draws the panel's graph view in the checklist's box: the top rows, the drawing the panel picked, the selected item and the record note.
 
 ### Formal Spec
 
@@ -37,6 +90,214 @@
 export function panelDrawing(chosen: "metro" | "flow", tallest: number, rows: number, cuts: boolean, columns: number, forced: boolean): string {
   // The panel shows the person's drawing when it fits, else the compact line from 24 columns, else the checklist
   //@ ensures \result === (forced ? "compact" : tallest <= rows && !cuts ? chosen : columns >= 24 ? "compact" : "checklist")
+```
+
+[`compact-rules.ts:55-60`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L55-L60)
+
+```typescript
+export function pitchFor(width: number): number {
+  //@ ensures \result >= 2 && \result <= 12
+  // The line holds the eight stations, and from 22 columns every name fits from its station's column
+  //@ ensures \result === 2 || (5 * \result + 12 <= width && 6 * \result + 10 <= width && 7 * \result + 6 <= width)
+  //@ ensures \result === 12 || 5 * (\result + 1) + 12 > width || 6 * (\result + 1) + 10 > width || 7 * (\result + 1) + 6 > width
+  //@ type pitch nat
+```
+
+[`compact-rules.ts:72-74`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L72-L74)
+
+```typescript
+export function lineFits(width: number): boolean {
+  // Below 20 columns the line itself doesn't fit
+  //@ ensures \result <==> width >= 20
+```
+
+[`compact-rules.ts:80-87`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L80-L87)
+
+```typescript
+export function lineMarkOf(status: "done" | "now" | "to-do" | "stopped", ascii: boolean): string {
+  // Each status has a mark of its own, one column wide, in Unicode and in ASCII
+  //@ ensures status === "done" ==> \result === (ascii ? "x" : "✓")
+  //@ ensures status === "now" ==> \result === (ascii ? "*" : "●")
+  //@ ensures status === "to-do" ==> \result === (ascii ? "o" : "○")
+  //@ ensures status === "stopped" ==> \result === (ascii ? "!" : "✗")
+  // Note: every mark is one column, whatever the status.
+  //@ ensures \result.length === 1
+```
+
+[`compact-rules.ts:121-128`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L121-L128)
+
+```typescript
+export function runStation(statuses: ("done" | "now" | "to-do" | "stopped")[]): number {
+  //@ type i nat
+  //@ type j nat
+  // The station the run is at is the one now or stopped, else the last one done, else the first
+  //@ ensures \result >= 0 && (statuses.length === 0 || \result < statuses.length)
+  //@ ensures exists(k: nat, k < statuses.length && (statuses[k] === "now" || statuses[k] === "stopped")) ==> (\result < statuses.length && (statuses[\result] === "now" || statuses[\result] === "stopped") && forall(k: nat, k < \result ==> statuses[k] !== "now" && statuses[k] !== "stopped"))
+  //@ ensures !exists(k: nat, k < statuses.length && (statuses[k] === "now" || statuses[k] === "stopped")) && exists(k: nat, k < statuses.length && statuses[k] === "done") ==> (\result < statuses.length && statuses[\result] === "done" && forall(k: nat, \result < k && k < statuses.length ==> statuses[k] !== "done"))
+  //@ ensures !exists(k: nat, k < statuses.length && (statuses[k] === "now" || statuses[k] === "stopped")) && !exists(k: nat, k < statuses.length && statuses[k] === "done") ==> \result === 0
+```
+
+[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L167-L184)
+
+```typescript
+export function stagesShown(pitch: number, width: number, runStage: number): StagesShown {
+  //@ requires pitch >= 2
+  //@ requires runStage >= 0 && runStage <= 2
+  // Each stage name shown fits the width
+  //@ ensures \result.plan ==> 6 <= width
+  //@ ensures \result.prove ==> 5 * pitch + 7 <= width
+  //@ ensures \result.ship ==> 7 * pitch + 6 <= width
+  // No two stage names touch
+  //@ ensures \result.prove && \result.ship ==> 5 * pitch + 8 <= 7 * pitch + 2
+  // The stage the run is in keeps its name whenever it fits
+  //@ ensures runStage === 0 ==> (\result.plan <==> 6 <= width)
+  //@ ensures runStage === 1 ==> (\result.prove <==> 5 * pitch + 7 <= width)
+  //@ ensures runStage === 2 ==> (\result.ship <==> 7 * pitch + 6 <= width)
+  // Every other stage's name shows when it fits and touches no name placed before it
+  //@ ensures runStage !== 0 ==> (\result.plan <==> 6 <= width)
+  //@ ensures runStage === 0 ==> (\result.prove <==> 5 * pitch + 7 <= width)
+  //@ ensures runStage === 2 ==> (\result.prove <==> (5 * pitch + 7 <= width && (!\result.ship || 5 * pitch + 8 <= 7 * pitch + 2)))
+  //@ ensures runStage !== 2 ==> (\result.ship <==> (7 * pitch + 6 <= width && (!\result.prove || 5 * pitch + 8 <= 7 * pitch + 2)))
+```
+
+[`compact-rules.ts:233-244`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L233-L244)
+
+```typescript
+export function hookRows(counts: number[], texts: string[], pitch: number, width: number): number[] {
+  //@ type k nat
+  //@ type r nat
+  //@ requires counts.length === texts.length
+  //@ ensures \result.length === counts.length
+  // A hook stands above each station a move went back to, when it fits before the edge
+  //@ ensures forall(i: nat, i < counts.length ==> (\result[i] >= 0 <==> (counts[i] > 0 && 2 + pitch * i + 3 + texts[i].length < width)))
+  //@ ensures forall(i: nat, i < counts.length ==> \result[i] >= -1 && \result[i] <= i)
+  // No two hooks on one row overlap, their brackets included
+  //@ ensures forall(a: nat, forall(b: nat, a < b && b < counts.length && \result[a] >= 0 && \result[a] === \result[b] ==> 2 + pitch * a + 3 + texts[a].length < 2 + pitch * b - 1))
+  // Each hook stands on the lowest row it overlaps no hook on
+  //@ ensures forall(b: nat, forall(r: nat, b < counts.length && r < \result[b] ==> exists(a: nat, a < b && \result[a] === r && 2 + pitch * a + 3 + texts[a].length >= 2 + pitch * b - 1)))
+```
+
+[`compact-rules.ts:280-285`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L280-L285)
+
+```typescript
+export function hookRowCount(rows: number[]): number {
+  //@ type k nat
+  //@ ensures \result >= 0
+  // Every hook stands on one of the hook rows
+  //@ ensures forall(i: nat, i < rows.length ==> rows[i] < \result)
+  //@ ensures \result === 0 || exists(i: nat, i < rows.length && rows[i] === \result - 1)
+```
+
+[`compact.ts:45-48`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L45-L48)
+
+```typescript
+export function digitsOf(n: number): string {
+  // A count from 0 to 99 reads as its decimal digits
+  //@ ensures n >= 0 && n <= 9 ==> \result === digitChar(n)
+  //@ ensures n >= 10 && n <= 99 ==> \result === digitChar(tensOf(n)) + digitChar(n - 10 * tensOf(n))
+```
+
+[`compact.ts:114-125`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L114-L125)
+
+```typescript
+export function labelFor(name: string, words: string[], room: number, ascii: boolean): LabelText {
+  //@ requires room >= 1
+  // Note: plain text, so a column, a character and a code unit are one thing, and at most four words.
+  //@ requires forall(i: nat, i < name.length ==> plainChar(name.slice(i, i + 1)))
+  //@ requires words.length <= 4 && forall(j: nat, j < words.length ==> forall(i: nat, i < words[j].length ==> plainChar(words[j].slice(i, i + 1))))
+  // The label fits from its station's column to the edge
+  //@ ensures \result.head.length + \result.tail.length <= room
+  // The label starts with the station's whole short name when it fits, and words follow only then
+  //@ ensures name.length <= room ==> \result.head === name
+  //@ ensures name.length > room ==> \result.tail === "" && \result.head === name.slice(0, room - 1) + cutMark(ascii)
+  // The words after the name are the checklist's first words for the station, as many as fit, in parentheses
+  //@ ensures name.length <= room ==> exists(m: nat, m <= words.length && \result.tail === wordsIn(words.slice(0, m)) && (m === words.length || name.length + wordsIn(words.slice(0, m + 1)).length > room))
+```
+
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
+
+```typescript
+export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
+  //@ requires statuses.length === 8 && redone.length === 8 && redoneTexts.length === 8 && words.length === 8 && chosen.length === 8
+  //@ requires width >= 20
+  //@ requires forall(k: nat, k < 8 ==> statuses[k] === "done" || statuses[k] === "now" || statuses[k] === "to-do" || statuses[k] === "stopped")
+  // Note: each count is at most 99 and its text is its decimal digits; nothing moves back to ship.
+  //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
+  // Note: the words are plain text, at most four for each station.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
+  // Note: one item is selected, a station or the hooks of a move back.
+  //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
+  // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
+  //@ ensures \result.hookRows >= 0 && \result.rows === \result.hookRows + 3
+  //@ ensures \result.line.length === 31 && \result.label.length === 2 && \result.stages.length === 3 && \result.hooks.length === 24
+  // The line holds the eight stations once each, in milestone order, at column 2 + pitch × i
+  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.line, 1 + 4 * k).col === 2 + pitchFor(width) * k && pieceAt(\result.line, 1 + 4 * k).text === lineMarkOf(statusAt(statuses, k), ascii))
+  // No row is wider than the width
+  //@ ensures forall(i: nat, i < 31 ==> pieceAt(\result.line, i).col >= 0 && pieceAt(\result.line, i).col + pieceAt(\result.line, i).text.length <= width)
+  //@ ensures forall(i: nat, i < 2 ==> pieceAt(\result.label, i).col >= 0 && pieceAt(\result.label, i).col + pieceAt(\result.label, i).text.length <= width)
+  //@ ensures forall(i: nat, i < 3 ==> pieceAt(\result.stages, i).col >= 0 && pieceAt(\result.stages, i).col + pieceAt(\result.stages, i).text.length <= width)
+  //@ ensures forall(i: nat, i < 24 ==> pieceAt(\result.hooks, i).col >= 0 && pieceAt(\result.hooks, i).col + pieceAt(\result.hooks, i).text.length <= width)
+  // Nothing is drawn over another part
+  //@ ensures forall(i: nat, i < 31 ==> pieceAt(\result.line, i).row === \result.hookRows)
+  //@ ensures forall(i: nat, i < 30 ==> pieceAt(\result.line, i).col + pieceAt(\result.line, i).text.length <= pieceAt(\result.line, i + 1).col)
+  //@ ensures forall(i: nat, i < 2 ==> pieceAt(\result.label, i).row === \result.hookRows + 1)
+  //@ ensures pieceAt(\result.label, 1).col === pieceAt(\result.label, 0).col + pieceAt(\result.label, 0).text.length
+  //@ ensures forall(i: nat, i < 3 ==> pieceAt(\result.stages, i).row === \result.hookRows + 2)
+  //@ ensures forall(i: nat, forall(j: nat, i < j && j < 3 && pieceAt(\result.stages, i).text !== "" && pieceAt(\result.stages, j).text !== "" ==> pieceAt(\result.stages, i).col + pieceAt(\result.stages, i).text.length < pieceAt(\result.stages, j).col))
+  //@ ensures forall(i: nat, i < 24 && pieceAt(\result.hooks, i).text !== "" ==> pieceAt(\result.hooks, i).row >= 0 && pieceAt(\result.hooks, i).row < \result.hookRows)
+  //@ ensures forall(a: nat, forall(b: nat, a < b && b < 8 && pieceAt(\result.hooks, 3 * a + 1).text !== "" && pieceAt(\result.hooks, 3 * b + 1).text !== "" && pieceAt(\result.hooks, 3 * a + 1).row === pieceAt(\result.hooks, 3 * b + 1).row ==> pieceAt(\result.hooks, 3 * a + 2).col + 1 <= pieceAt(\result.hooks, 3 * b).col))
+  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k).row === pieceAt(\result.hooks, 3 * k + 1).row && pieceAt(\result.hooks, 3 * k + 2).row === pieceAt(\result.hooks, 3 * k + 1).row && pieceAt(\result.hooks, 3 * k).col + pieceAt(\result.hooks, 3 * k).text.length <= pieceAt(\result.hooks, 3 * k + 1).col && pieceAt(\result.hooks, 3 * k + 1).col + pieceAt(\result.hooks, 3 * k + 1).text.length <= pieceAt(\result.hooks, 3 * k + 2).col)
+  // A hook stands above station k exactly when a move went back to it and it fits, and it reads ↩× and the count
+  //@ ensures forall(k: nat, k < 8 ==> (pieceAt(\result.hooks, 3 * k + 1).text !== "" <==> (countAt(redone, k) > 0 && 2 + pitchFor(width) * k + 3 + stringAt(redoneTexts, k).length < width)))
+  //@ ensures forall(k: nat, k < 8 && pieceAt(\result.hooks, 3 * k + 1).text !== "" ==> pieceAt(\result.hooks, 3 * k + 1).text === hookGlyph(ascii) + stringAt(redoneTexts, k) && pieceAt(\result.hooks, 3 * k + 1).col === 2 + pitchFor(width) * k)
+  // Exactly one station is labelled: the run's station, from its column, with its whole short name when that fits
+  //@ ensures pieceAt(\result.label, 0).col === 2 + pitchFor(width) * runStation(statuses)
+  //@ ensures milestoneShortName(runStation(statuses)).length <= width - (2 + pitchFor(width) * runStation(statuses)) ==> pieceAt(\result.label, 0).text === milestoneShortName(runStation(statuses))
+  // The selection moves nothing: every slot's column and row are the same whatever is selected, and only its tone and brackets change
+  //@ ensures pieceAt(\result.line, 0).col === 1 && pieceAt(\result.line, 30).col === 2 + pitchFor(width) * 7 + 1
+  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 2 + 4 * k).col === 2 + pitchFor(width) * k + 1 && pieceAt(\result.line, 3 + 4 * k).col === 2 + pitchFor(width) * k + 2 && pieceAt(\result.line, 4 + 4 * k).col === (pitchFor(width) >= 3 ? 2 + pitchFor(width) * k + pitchFor(width) - 1 : 2 + pitchFor(width) * k + 2))
+  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k).col === 2 + pitchFor(width) * k - 1 && pieceAt(\result.hooks, 3 * k + 1).col === 2 + pitchFor(width) * k)
+  //@ ensures forall(k: nat, k < 8 ==> (pieceAt(\result.line, 1 + 4 * k).tone === "selected" <==> selected === k))
+  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 2 + 4 * k).tone !== "selected" && pieceAt(\result.line, 3 + 4 * k).tone !== "selected" && pieceAt(\result.line, 4 + 4 * k).tone !== "selected")
+  //@ ensures pieceAt(\result.line, 0).tone !== "selected" && pieceAt(\result.line, 30).tone !== "selected"
+  //@ ensures forall(k: nat, k < 8 ==> (pieceAt(\result.hooks, 3 * k + 1).tone === "selected" <==> flagAt(chosen, k)) && pieceAt(\result.hooks, 3 * k).tone !== "selected" && pieceAt(\result.hooks, 3 * k + 2).tone !== "selected")
+  //@ ensures forall(i: nat, i < 2 ==> pieceAt(\result.label, i).tone !== "selected")
+  //@ ensures forall(i: nat, i < 3 ==> pieceAt(\result.stages, i).tone !== "selected")
+  // Brackets show only without colour
+  //@ ensures colour ==> pieceAt(\result.line, 0).text === "" && pieceAt(\result.line, 30).text === ""
+  //@ ensures colour ==> forall(k: nat, k < 7 ==> pieceAt(\result.line, 2 + 4 * k).text === lineGlyph(statusAt(statuses, k + 1) !== "to-do", ascii) && pieceAt(\result.line, 4 + 4 * k).text === (pitchFor(width) >= 3 ? lineGlyph(statusAt(statuses, k + 1) !== "to-do", ascii) : ""))
+  //@ ensures colour ==> forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k).text === "" && pieceAt(\result.hooks, 3 * k + 2).text === "")
+  // Note: what follows pins every slot's text, tone, row and column, from the rules' contracts alone.
+  //@ ensures \result.hookRows === hookRowCount(hookRows(redone, redoneTexts, pitchFor(width), width))
+  //@ ensures pieceAt(\result.line, 0).text === (!colour && selected === 0 ? "[" : "") && pieceAt(\result.line, 0).tone === "plain"
+  //@ ensures pieceAt(\result.line, 30).text === (!colour && selected === 7 ? "]" : "") && pieceAt(\result.line, 30).tone === "plain"
+  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.line, 1 + 4 * k).tone === (selected === k ? "selected" : statusAt(statuses, k)))
+  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 2 + 4 * k).text === (!colour && selected === k ? "]" : !colour && pitchFor(width) < 3 && selected === k + 1 ? "[" : lineGlyph(statusAt(statuses, k + 1) !== "to-do", ascii)))
+  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 3 + 4 * k).text === (pitchFor(width) >= 3 ? lineRun(statusAt(statuses, k + 1) !== "to-do", ascii).slice(0, pitchFor(width) - 3) : ""))
+  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 4 + 4 * k).text === (pitchFor(width) < 3 ? "" : !colour && selected === k + 1 ? "[" : lineGlyph(statusAt(statuses, k + 1) !== "to-do", ascii)))
+  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 2 + 4 * k).tone === (pieceAt(\result.line, 2 + 4 * k).text === "[" || pieceAt(\result.line, 2 + 4 * k).text === "]" ? "plain" : statusAt(statuses, k + 1) !== "to-do" ? "done" : "muted"))
+  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 3 + 4 * k).tone === (statusAt(statuses, k + 1) !== "to-do" ? "done" : "muted"))
+  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 4 + 4 * k).tone === (pieceAt(\result.line, 4 + 4 * k).text === "[" ? "plain" : statusAt(statuses, k + 1) !== "to-do" ? "done" : "muted"))
+  //@ ensures forall(k: nat, k < 8 && pieceAt(\result.hooks, 3 * k + 1).text !== "" ==> pieceAt(\result.hooks, 3 * k + 1).row === \result.hookRows - 1 - hookRowAt(hookRows(redone, redoneTexts, pitchFor(width), width), k))
+  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k + 2).col === 2 + pitchFor(width) * k + pieceAt(\result.hooks, 3 * k + 1).text.length)
+  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k).text === (!colour && flagAt(chosen, k) && pieceAt(\result.hooks, 3 * k + 1).text !== "" ? "[" : "") && pieceAt(\result.hooks, 3 * k + 2).text === (!colour && flagAt(chosen, k) && pieceAt(\result.hooks, 3 * k + 1).text !== "" ? "]" : ""))
+  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k).tone === "plain" && pieceAt(\result.hooks, 3 * k + 2).tone === "plain" && pieceAt(\result.hooks, 3 * k + 1).tone === (flagAt(chosen, k) ? "selected" : "done"))
+  //@ ensures pieceAt(\result.label, 0).text === labelFor(milestoneShortName(runStation(statuses)), pickWords(words, runStation(statuses)), width - (2 + pitchFor(width) * runStation(statuses)), ascii).head
+  //@ ensures pieceAt(\result.label, 1).text === labelFor(milestoneShortName(runStation(statuses)), pickWords(words, runStation(statuses)), width - (2 + pitchFor(width) * runStation(statuses)), ascii).tail
+  //@ ensures pieceAt(\result.label, 0).tone === (statusAt(statuses, runStation(statuses)) === "now" ? "strong" : statusAt(statuses, runStation(statuses)) === "to-do" ? "muted" : "plain")
+  //@ ensures pieceAt(\result.label, 1).tone === (statusAt(statuses, runStation(statuses)) === "to-do" ? "muted" : statusAt(statuses, runStation(statuses)))
+  //@ ensures pieceAt(\result.stages, 0).text === (stagesShown(pitchFor(width), width, stageOf(runStation(statuses))).plan ? "Plan" : "") && pieceAt(\result.stages, 0).col === 2
+  //@ ensures pieceAt(\result.stages, 1).text === (stagesShown(pitchFor(width), width, stageOf(runStation(statuses))).prove ? "Prove" : "") && pieceAt(\result.stages, 1).col === 2 + pitchFor(width) * 5
+  //@ ensures pieceAt(\result.stages, 2).text === (stagesShown(pitchFor(width), width, stageOf(runStation(statuses))).ship ? "Ship" : "") && pieceAt(\result.stages, 2).col === 2 + pitchFor(width) * 7
+  //@ ensures forall(i: nat, i < 3 ==> pieceAt(\result.stages, i).tone === (stageOf(runStation(statuses)) === i ? "strong" : "muted"))
+  // A hook stands above station m exactly when redone[m] is more than 0
+  //@ ensures forall(k: nat, k < 8 ==> (pieceAt(\result.hooks, 3 * k + 1).text !== "" <==> countAt(redone, k) > 0))
+  // The selection shows once: a selected station's mark, and then no hook
+  //@ ensures selected >= 0 ==> forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k + 1).tone !== "selected")
+  // From 22 columns no text is cut: the label starts with the station's whole short name
+  //@ ensures width >= 22 ==> pieceAt(\result.label, 0).text === milestoneShortName(runStation(statuses))
 ```
 
 </details>
@@ -217,30 +478,6 @@ Still open: view.ts measures the tallest box and whether the drawing cut a text,
 
 </details>
 
-## 2. `/pdd-graph`, `show --format graph`, `watch` → [`pitchFor`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L55-L60)
-
-- **Description:** Gives the gap between the compact line's marks for a width: the widest from 12 down to 3 at which every name fits from its station, else 2.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`compact-rules.ts:55-60`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L55-L60)
-
-```typescript
-export function pitchFor(width: number): number {
-  //@ ensures \result >= 2 && \result <= 12
-  // The line holds the eight stations, and from 22 columns every name fits from its station's column
-  //@ ensures \result === 2 || (5 * \result + 12 <= width && 6 * \result + 10 <= width && 7 * \result + 6 <= width)
-  //@ ensures \result === 12 || 5 * (\result + 1) + 12 > width || 6 * (\result + 1) + 10 > width || 7 * (\result + 1) + 6 > width
-  //@ type pitch nat
-```
-
-</details>
-
-### Invariants
-
 <details>
 <summary>The line holds the eight stations, and from 22 columns every name fits from its station's column</summary>
 
@@ -348,27 +585,6 @@ Scenario: the gap never passes the metro map's
 
 </details>
 
-## 3. `/pdd-graph`, `show --format graph`, `watch` → [`lineFits`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L72-L74)
-
-- **Description:** Says whether the compact line fits a width: from 20 columns.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`compact-rules.ts:72-74`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L72-L74)
-
-```typescript
-export function lineFits(width: number): boolean {
-  // Below 20 columns the line itself doesn't fit
-  //@ ensures \result <==> width >= 20
-```
-
-</details>
-
-### Invariants
-
 <details>
 <summary>Below 20 columns the line itself doesn't fit</summary>
 
@@ -406,32 +622,6 @@ Scenario: below 20 columns the line doesn't fit
 </details>
 
 </details>
-
-## 4. `/pdd-graph`, `show --format graph`, `watch` → [`lineMarkOf`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L80-L87)
-
-- **Description:** Gives a status's one-column mark on the compact line, in Unicode or in ASCII.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`compact-rules.ts:80-87`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L80-L87)
-
-```typescript
-export function lineMarkOf(status: "done" | "now" | "to-do" | "stopped", ascii: boolean): string {
-  // Each status has a mark of its own, one column wide, in Unicode and in ASCII
-  //@ ensures status === "done" ==> \result === (ascii ? "x" : "✓")
-  //@ ensures status === "now" ==> \result === (ascii ? "*" : "●")
-  //@ ensures status === "to-do" ==> \result === (ascii ? "o" : "○")
-  //@ ensures status === "stopped" ==> \result === (ascii ? "!" : "✗")
-  // Note: every mark is one column, whatever the status.
-  //@ ensures \result.length === 1
-```
-
-</details>
-
-### Invariants
 
 <details>
 <summary>Each status has a mark of its own, one column wide, in Unicode and in ASCII</summary>
@@ -490,32 +680,6 @@ Scenario: the glyphs are never swapped
 </details>
 
 </details>
-
-## 5. `/pdd-graph`, `show --format graph`, `watch` → [`runStation`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L121-L128)
-
-- **Description:** Gives the station the run is at: the one now or stopped, else the last one done, else the first.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`compact-rules.ts:121-128`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L121-L128)
-
-```typescript
-export function runStation(statuses: ("done" | "now" | "to-do" | "stopped")[]): number {
-  //@ type i nat
-  //@ type j nat
-  // The station the run is at is the one now or stopped, else the last one done, else the first
-  //@ ensures \result >= 0 && (statuses.length === 0 || \result < statuses.length)
-  //@ ensures exists(k: nat, k < statuses.length && (statuses[k] === "now" || statuses[k] === "stopped")) ==> (\result < statuses.length && (statuses[\result] === "now" || statuses[\result] === "stopped") && forall(k: nat, k < \result ==> statuses[k] !== "now" && statuses[k] !== "stopped"))
-  //@ ensures !exists(k: nat, k < statuses.length && (statuses[k] === "now" || statuses[k] === "stopped")) && exists(k: nat, k < statuses.length && statuses[k] === "done") ==> (\result < statuses.length && statuses[\result] === "done" && forall(k: nat, \result < k && k < statuses.length ==> statuses[k] !== "done"))
-  //@ ensures !exists(k: nat, k < statuses.length && (statuses[k] === "now" || statuses[k] === "stopped")) && !exists(k: nat, k < statuses.length && statuses[k] === "done") ==> \result === 0
-```
-
-</details>
-
-### Invariants
 
 <details>
 <summary>The station the run is at is the one now or stopped, else the last one done, else the first</summary>
@@ -599,42 +763,6 @@ Scenario: a run not started is at its first station
 </details>
 
 </details>
-
-## 6. `/pdd-graph`, `show --format graph`, `watch` → [`stagesShown`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L167-L184)
-
-- **Description:** Says which stage names show under the compact line: Plan, Prove and Ship, each only where it fits and touches no other.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L167-L184)
-
-```typescript
-export function stagesShown(pitch: number, width: number, runStage: number): StagesShown {
-  //@ requires pitch >= 2
-  //@ requires runStage >= 0 && runStage <= 2
-  // Each stage name shown fits the width
-  //@ ensures \result.plan ==> 6 <= width
-  //@ ensures \result.prove ==> 5 * pitch + 7 <= width
-  //@ ensures \result.ship ==> 7 * pitch + 6 <= width
-  // No two stage names touch
-  //@ ensures \result.prove && \result.ship ==> 5 * pitch + 8 <= 7 * pitch + 2
-  // The stage the run is in keeps its name whenever it fits
-  //@ ensures runStage === 0 ==> (\result.plan <==> 6 <= width)
-  //@ ensures runStage === 1 ==> (\result.prove <==> 5 * pitch + 7 <= width)
-  //@ ensures runStage === 2 ==> (\result.ship <==> 7 * pitch + 6 <= width)
-  // Every other stage's name shows when it fits and touches no name placed before it
-  //@ ensures runStage !== 0 ==> (\result.plan <==> 6 <= width)
-  //@ ensures runStage === 0 ==> (\result.prove <==> 5 * pitch + 7 <= width)
-  //@ ensures runStage === 2 ==> (\result.prove <==> (5 * pitch + 7 <= width && (!\result.ship || 5 * pitch + 8 <= 7 * pitch + 2)))
-  //@ ensures runStage !== 2 ==> (\result.ship <==> (7 * pitch + 6 <= width && (!\result.prove || 5 * pitch + 8 <= 7 * pitch + 2)))
-```
-
-</details>
-
-### Invariants
 
 <details>
 <summary>Each stage name shown fits the width</summary>
@@ -872,36 +1000,6 @@ Scenario: a stage name that doesn't fit is left out whole
 
 </details>
 
-## 7. `/pdd-graph`, `show --format graph`, `watch` → [`hookRows`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L233-L244)
-
-- **Description:** Gives the row each hook stands on above the compact line, or -1 for a station with no hook.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`compact-rules.ts:233-244`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L233-L244)
-
-```typescript
-export function hookRows(counts: number[], texts: string[], pitch: number, width: number): number[] {
-  //@ type k nat
-  //@ type r nat
-  //@ requires counts.length === texts.length
-  //@ ensures \result.length === counts.length
-  // A hook stands above each station a move went back to, when it fits before the edge
-  //@ ensures forall(i: nat, i < counts.length ==> (\result[i] >= 0 <==> (counts[i] > 0 && 2 + pitch * i + 3 + texts[i].length < width)))
-  //@ ensures forall(i: nat, i < counts.length ==> \result[i] >= -1 && \result[i] <= i)
-  // No two hooks on one row overlap, their brackets included
-  //@ ensures forall(a: nat, forall(b: nat, a < b && b < counts.length && \result[a] >= 0 && \result[a] === \result[b] ==> 2 + pitch * a + 3 + texts[a].length < 2 + pitch * b - 1))
-  // Each hook stands on the lowest row it overlaps no hook on
-  //@ ensures forall(b: nat, forall(r: nat, b < counts.length && r < \result[b] ==> exists(a: nat, a < b && \result[a] === r && 2 + pitch * a + 3 + texts[a].length >= 2 + pitch * b - 1)))
-```
-
-</details>
-
-### Invariants
-
 <details>
 <summary>A hook stands above each station a move went back to, when it fits before the edge</summary>
 
@@ -1061,30 +1159,6 @@ Scenario: the second of two touching hooks takes row 1, the lowest free
 
 </details>
 
-## 8. `/pdd-graph`, `show --format graph`, `watch` → [`hookRowCount`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L280-L285)
-
-- **Description:** Gives how many hook rows the compact line needs.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`compact-rules.ts:280-285`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L280-L285)
-
-```typescript
-export function hookRowCount(rows: number[]): number {
-  //@ type k nat
-  //@ ensures \result >= 0
-  // Every hook stands on one of the hook rows
-  //@ ensures forall(i: nat, i < rows.length ==> rows[i] < \result)
-  //@ ensures \result === 0 || exists(i: nat, i < rows.length && rows[i] === \result - 1)
-```
-
-</details>
-
-### Invariants
-
 <details>
 <summary>Every hook stands on one of the hook rows</summary>
 
@@ -1137,28 +1211,6 @@ Scenario: state A is never laid out otherwise
 </details>
 
 </details>
-
-## 9. `/pdd-graph`, `show --format graph`, `watch` → [`digitsOf`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L45-L48)
-
-- **Description:** Writes a move-back count from 0 to 99 as its decimal digits.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`compact.ts:45-48`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L45-L48)
-
-```typescript
-export function digitsOf(n: number): string {
-  // A count from 0 to 99 reads as its decimal digits
-  //@ ensures n >= 0 && n <= 9 ==> \result === digitChar(n)
-  //@ ensures n >= 10 && n <= 99 ==> \result === digitChar(tensOf(n)) + digitChar(n - 10 * tensOf(n))
-```
-
-</details>
-
-### Invariants
 
 <details>
 <summary>A count from 0 to 99 reads as its decimal digits</summary>
@@ -1244,36 +1296,6 @@ Scenario: the tens digit is never counted up
 </details>
 
 </details>
-
-## 10. `/pdd-graph`, `show --format graph`, `watch` → [`labelFor`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L114-L125)
-
-- **Description:** Writes the run's label under the compact line: its station's short name, then the checklist's words that fit, in parentheses.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`compact.ts:114-125`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L114-L125)
-
-```typescript
-export function labelFor(name: string, words: string[], room: number, ascii: boolean): LabelText {
-  //@ requires room >= 1
-  // Note: plain text, so a column, a character and a code unit are one thing, and at most four words.
-  //@ requires forall(i: nat, i < name.length ==> plainChar(name.slice(i, i + 1)))
-  //@ requires words.length <= 4 && forall(j: nat, j < words.length ==> forall(i: nat, i < words[j].length ==> plainChar(words[j].slice(i, i + 1))))
-  // The label fits from its station's column to the edge
-  //@ ensures \result.head.length + \result.tail.length <= room
-  // The label starts with the station's whole short name when it fits, and words follow only then
-  //@ ensures name.length <= room ==> \result.head === name
-  //@ ensures name.length > room ==> \result.tail === "" && \result.head === name.slice(0, room - 1) + cutMark(ascii)
-  // The words after the name are the checklist's first words for the station, as many as fit, in parentheses
-  //@ ensures name.length <= room ==> exists(m: nat, m <= words.length && \result.tail === wordsIn(words.slice(0, m)) && (m === words.length || name.length + wordsIn(words.slice(0, m + 1)).length > room))
-```
-
-</details>
-
-### Invariants
 
 <details>
 <summary>The label fits from its station's column to the edge</summary>
@@ -1612,105 +1634,6 @@ Scenario: an exact fit is never dropped
 </details>
 
 </details>
-
-## 11. `/pdd-graph`, `show --format graph`, `watch` → [`compactDrawing`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
-
-- **Description:** Draws the compact line's pieces, each with its text, tone, row and column: the hooks, the line of eight marks, the label and the stage names.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
-
-```typescript
-export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
-  //@ requires statuses.length === 8 && redone.length === 8 && redoneTexts.length === 8 && words.length === 8 && chosen.length === 8
-  //@ requires width >= 20
-  //@ requires forall(k: nat, k < 8 ==> statuses[k] === "done" || statuses[k] === "now" || statuses[k] === "to-do" || statuses[k] === "stopped")
-  // Note: each count is at most 99 and its text is its decimal digits; nothing moves back to ship.
-  //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
-  // Note: the words are plain text, at most four for each station.
-  //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
-  // Note: each station's words start with its status, in the checklist's words.
-  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
-  // Note: one item is selected, a station or the hooks of a move back.
-  //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
-  // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
-  //@ ensures \result.hookRows >= 0 && \result.rows === \result.hookRows + 3
-  //@ ensures \result.line.length === 31 && \result.label.length === 2 && \result.stages.length === 3 && \result.hooks.length === 24
-  // The line holds the eight stations once each, in milestone order, at column 2 + pitch × i
-  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.line, 1 + 4 * k).col === 2 + pitchFor(width) * k && pieceAt(\result.line, 1 + 4 * k).text === lineMarkOf(statusAt(statuses, k), ascii))
-  // No row is wider than the width
-  //@ ensures forall(i: nat, i < 31 ==> pieceAt(\result.line, i).col >= 0 && pieceAt(\result.line, i).col + pieceAt(\result.line, i).text.length <= width)
-  //@ ensures forall(i: nat, i < 2 ==> pieceAt(\result.label, i).col >= 0 && pieceAt(\result.label, i).col + pieceAt(\result.label, i).text.length <= width)
-  //@ ensures forall(i: nat, i < 3 ==> pieceAt(\result.stages, i).col >= 0 && pieceAt(\result.stages, i).col + pieceAt(\result.stages, i).text.length <= width)
-  //@ ensures forall(i: nat, i < 24 ==> pieceAt(\result.hooks, i).col >= 0 && pieceAt(\result.hooks, i).col + pieceAt(\result.hooks, i).text.length <= width)
-  // Nothing is drawn over another part
-  //@ ensures forall(i: nat, i < 31 ==> pieceAt(\result.line, i).row === \result.hookRows)
-  //@ ensures forall(i: nat, i < 30 ==> pieceAt(\result.line, i).col + pieceAt(\result.line, i).text.length <= pieceAt(\result.line, i + 1).col)
-  //@ ensures forall(i: nat, i < 2 ==> pieceAt(\result.label, i).row === \result.hookRows + 1)
-  //@ ensures pieceAt(\result.label, 1).col === pieceAt(\result.label, 0).col + pieceAt(\result.label, 0).text.length
-  //@ ensures forall(i: nat, i < 3 ==> pieceAt(\result.stages, i).row === \result.hookRows + 2)
-  //@ ensures forall(i: nat, forall(j: nat, i < j && j < 3 && pieceAt(\result.stages, i).text !== "" && pieceAt(\result.stages, j).text !== "" ==> pieceAt(\result.stages, i).col + pieceAt(\result.stages, i).text.length < pieceAt(\result.stages, j).col))
-  //@ ensures forall(i: nat, i < 24 && pieceAt(\result.hooks, i).text !== "" ==> pieceAt(\result.hooks, i).row >= 0 && pieceAt(\result.hooks, i).row < \result.hookRows)
-  //@ ensures forall(a: nat, forall(b: nat, a < b && b < 8 && pieceAt(\result.hooks, 3 * a + 1).text !== "" && pieceAt(\result.hooks, 3 * b + 1).text !== "" && pieceAt(\result.hooks, 3 * a + 1).row === pieceAt(\result.hooks, 3 * b + 1).row ==> pieceAt(\result.hooks, 3 * a + 2).col + 1 <= pieceAt(\result.hooks, 3 * b).col))
-  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k).row === pieceAt(\result.hooks, 3 * k + 1).row && pieceAt(\result.hooks, 3 * k + 2).row === pieceAt(\result.hooks, 3 * k + 1).row && pieceAt(\result.hooks, 3 * k).col + pieceAt(\result.hooks, 3 * k).text.length <= pieceAt(\result.hooks, 3 * k + 1).col && pieceAt(\result.hooks, 3 * k + 1).col + pieceAt(\result.hooks, 3 * k + 1).text.length <= pieceAt(\result.hooks, 3 * k + 2).col)
-  // A hook stands above station k exactly when a move went back to it and it fits, and it reads ↩× and the count
-  //@ ensures forall(k: nat, k < 8 ==> (pieceAt(\result.hooks, 3 * k + 1).text !== "" <==> (countAt(redone, k) > 0 && 2 + pitchFor(width) * k + 3 + stringAt(redoneTexts, k).length < width)))
-  //@ ensures forall(k: nat, k < 8 && pieceAt(\result.hooks, 3 * k + 1).text !== "" ==> pieceAt(\result.hooks, 3 * k + 1).text === hookGlyph(ascii) + stringAt(redoneTexts, k) && pieceAt(\result.hooks, 3 * k + 1).col === 2 + pitchFor(width) * k)
-  // Exactly one station is labelled: the run's station, from its column, with its whole short name when that fits
-  //@ ensures pieceAt(\result.label, 0).col === 2 + pitchFor(width) * runStation(statuses)
-  //@ ensures milestoneShortName(runStation(statuses)).length <= width - (2 + pitchFor(width) * runStation(statuses)) ==> pieceAt(\result.label, 0).text === milestoneShortName(runStation(statuses))
-  // The selection moves nothing: every slot's column and row are the same whatever is selected, and only its tone and brackets change
-  //@ ensures pieceAt(\result.line, 0).col === 1 && pieceAt(\result.line, 30).col === 2 + pitchFor(width) * 7 + 1
-  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 2 + 4 * k).col === 2 + pitchFor(width) * k + 1 && pieceAt(\result.line, 3 + 4 * k).col === 2 + pitchFor(width) * k + 2 && pieceAt(\result.line, 4 + 4 * k).col === (pitchFor(width) >= 3 ? 2 + pitchFor(width) * k + pitchFor(width) - 1 : 2 + pitchFor(width) * k + 2))
-  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k).col === 2 + pitchFor(width) * k - 1 && pieceAt(\result.hooks, 3 * k + 1).col === 2 + pitchFor(width) * k)
-  //@ ensures forall(k: nat, k < 8 ==> (pieceAt(\result.line, 1 + 4 * k).tone === "selected" <==> selected === k))
-  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 2 + 4 * k).tone !== "selected" && pieceAt(\result.line, 3 + 4 * k).tone !== "selected" && pieceAt(\result.line, 4 + 4 * k).tone !== "selected")
-  //@ ensures pieceAt(\result.line, 0).tone !== "selected" && pieceAt(\result.line, 30).tone !== "selected"
-  //@ ensures forall(k: nat, k < 8 ==> (pieceAt(\result.hooks, 3 * k + 1).tone === "selected" <==> flagAt(chosen, k)) && pieceAt(\result.hooks, 3 * k).tone !== "selected" && pieceAt(\result.hooks, 3 * k + 2).tone !== "selected")
-  //@ ensures forall(i: nat, i < 2 ==> pieceAt(\result.label, i).tone !== "selected")
-  //@ ensures forall(i: nat, i < 3 ==> pieceAt(\result.stages, i).tone !== "selected")
-  // Brackets show only without colour
-  //@ ensures colour ==> pieceAt(\result.line, 0).text === "" && pieceAt(\result.line, 30).text === ""
-  //@ ensures colour ==> forall(k: nat, k < 7 ==> pieceAt(\result.line, 2 + 4 * k).text === lineGlyph(statusAt(statuses, k + 1) !== "to-do", ascii) && pieceAt(\result.line, 4 + 4 * k).text === (pitchFor(width) >= 3 ? lineGlyph(statusAt(statuses, k + 1) !== "to-do", ascii) : ""))
-  //@ ensures colour ==> forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k).text === "" && pieceAt(\result.hooks, 3 * k + 2).text === "")
-  // Note: what follows pins every slot's text, tone, row and column, from the rules' contracts alone.
-  //@ ensures \result.hookRows === hookRowCount(hookRows(redone, redoneTexts, pitchFor(width), width))
-  //@ ensures pieceAt(\result.line, 0).text === (!colour && selected === 0 ? "[" : "") && pieceAt(\result.line, 0).tone === "plain"
-  //@ ensures pieceAt(\result.line, 30).text === (!colour && selected === 7 ? "]" : "") && pieceAt(\result.line, 30).tone === "plain"
-  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.line, 1 + 4 * k).tone === (selected === k ? "selected" : statusAt(statuses, k)))
-  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 2 + 4 * k).text === (!colour && selected === k ? "]" : !colour && pitchFor(width) < 3 && selected === k + 1 ? "[" : lineGlyph(statusAt(statuses, k + 1) !== "to-do", ascii)))
-  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 3 + 4 * k).text === (pitchFor(width) >= 3 ? lineRun(statusAt(statuses, k + 1) !== "to-do", ascii).slice(0, pitchFor(width) - 3) : ""))
-  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 4 + 4 * k).text === (pitchFor(width) < 3 ? "" : !colour && selected === k + 1 ? "[" : lineGlyph(statusAt(statuses, k + 1) !== "to-do", ascii)))
-  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 2 + 4 * k).tone === (pieceAt(\result.line, 2 + 4 * k).text === "[" || pieceAt(\result.line, 2 + 4 * k).text === "]" ? "plain" : statusAt(statuses, k + 1) !== "to-do" ? "done" : "muted"))
-  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 3 + 4 * k).tone === (statusAt(statuses, k + 1) !== "to-do" ? "done" : "muted"))
-  //@ ensures forall(k: nat, k < 7 ==> pieceAt(\result.line, 4 + 4 * k).tone === (pieceAt(\result.line, 4 + 4 * k).text === "[" ? "plain" : statusAt(statuses, k + 1) !== "to-do" ? "done" : "muted"))
-  //@ ensures forall(k: nat, k < 8 && pieceAt(\result.hooks, 3 * k + 1).text !== "" ==> pieceAt(\result.hooks, 3 * k + 1).row === \result.hookRows - 1 - hookRowAt(hookRows(redone, redoneTexts, pitchFor(width), width), k))
-  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k + 2).col === 2 + pitchFor(width) * k + pieceAt(\result.hooks, 3 * k + 1).text.length)
-  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k).text === (!colour && flagAt(chosen, k) && pieceAt(\result.hooks, 3 * k + 1).text !== "" ? "[" : "") && pieceAt(\result.hooks, 3 * k + 2).text === (!colour && flagAt(chosen, k) && pieceAt(\result.hooks, 3 * k + 1).text !== "" ? "]" : ""))
-  //@ ensures forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k).tone === "plain" && pieceAt(\result.hooks, 3 * k + 2).tone === "plain" && pieceAt(\result.hooks, 3 * k + 1).tone === (flagAt(chosen, k) ? "selected" : "done"))
-  //@ ensures pieceAt(\result.label, 0).text === labelFor(milestoneShortName(runStation(statuses)), pickWords(words, runStation(statuses)), width - (2 + pitchFor(width) * runStation(statuses)), ascii).head
-  //@ ensures pieceAt(\result.label, 1).text === labelFor(milestoneShortName(runStation(statuses)), pickWords(words, runStation(statuses)), width - (2 + pitchFor(width) * runStation(statuses)), ascii).tail
-  //@ ensures pieceAt(\result.label, 0).tone === (statusAt(statuses, runStation(statuses)) === "now" ? "strong" : statusAt(statuses, runStation(statuses)) === "to-do" ? "muted" : "plain")
-  //@ ensures pieceAt(\result.label, 1).tone === (statusAt(statuses, runStation(statuses)) === "to-do" ? "muted" : statusAt(statuses, runStation(statuses)))
-  //@ ensures pieceAt(\result.stages, 0).text === (stagesShown(pitchFor(width), width, stageOf(runStation(statuses))).plan ? "Plan" : "") && pieceAt(\result.stages, 0).col === 2
-  //@ ensures pieceAt(\result.stages, 1).text === (stagesShown(pitchFor(width), width, stageOf(runStation(statuses))).prove ? "Prove" : "") && pieceAt(\result.stages, 1).col === 2 + pitchFor(width) * 5
-  //@ ensures pieceAt(\result.stages, 2).text === (stagesShown(pitchFor(width), width, stageOf(runStation(statuses))).ship ? "Ship" : "") && pieceAt(\result.stages, 2).col === 2 + pitchFor(width) * 7
-  //@ ensures forall(i: nat, i < 3 ==> pieceAt(\result.stages, i).tone === (stageOf(runStation(statuses)) === i ? "strong" : "muted"))
-  // A hook stands above station m exactly when redone[m] is more than 0
-  //@ ensures forall(k: nat, k < 8 ==> (pieceAt(\result.hooks, 3 * k + 1).text !== "" <==> countAt(redone, k) > 0))
-  // The selection shows once: a selected station's mark, and then no hook
-  //@ ensures selected >= 0 ==> forall(k: nat, k < 8 ==> pieceAt(\result.hooks, 3 * k + 1).tone !== "selected")
-  // From 22 columns no text is cut: the label starts with the station's whole short name
-  //@ ensures width >= 22 ==> pieceAt(\result.label, 0).text === milestoneShortName(runStation(statuses))
-```
-
-</details>
-
-### Invariants
 
 <details>
 <summary>The line holds the eight stations once each, in milestone order, at column 2 + pitch × i</summary>
@@ -3586,241 +3509,4 @@ Scenario: the name is never cut at 22
 
 # Glossary
 
-<details>
-<summary>Glossary</summary>
-
-Shared vocabulary for humans and agents.
-
-## The compact line
-
-**Compact line**:
-The drawing for a small terminal: the eight stations as one line of marks, hooks above the stations moved back to, the run's label under its station, and the stage names under that.
-_Avoid_: mini map, sparkline
-
-**Pitch**:
-The gap between two marks, in columns, from 2 to 12. Station `i` stands at column 2 + pitch × i.
-_Avoid_: spacing, step
-
-**Hook**:
-↩× and a count above a station that moves went back to, such as ↩×2. In ASCII it starts with <.
-_Avoid_: badge, flag
-
-**Hook row**:
-One of the rows above the line that hold hooks, counted from the line up.
-_Avoid_: lane
-
-**Run station**:
-The station the run is at: the one now or stopped, else the last one done, else the first.
-_Avoid_: current station
-
-**Stage name**:
-Plan, Prove or Ship, under the first station of its stage: column 2, 2 + 5 × pitch and 2 + 7 × pitch.
-_Avoid_: group label
-
-**CompactPiece**:
-One piece of the drawing: its row, column, text and tone. An empty text draws nothing.
-_Avoid_: span, cell
-
-**CompactDrawing**:
-What **compactDrawing** returns: its rows, its hook rows, and its pieces: 31 on the line, 2 in the label, 3 stage names and 24 hook pieces.
-_Avoid_: output
-
-**Slot**:
-A piece's fixed place in its list. On the line, slot 0 and 30 are the outer brackets, slot 1 + 4 × k is station k's mark, and slots 2 + 4 × k to 4 + 4 × k are the gap after it. Among the hooks, slot 3 × k + 1 is station k's hook, with a bracket slot on each side.
-_Avoid_: index
-
-**LabelText**:
-A label's two parts: its head, the short name or its cut, and its tail, the words in parentheses.
-_Avoid_: label pair
-
-**StagesShown**:
-Whether each of Plan, Prove and Ship shows its name.
-_Avoid_: stage flags
-
-
-**pitchFor**:
-The **pitch** for a width: the widest from 12 down to 3 at which every name fits from its station's column, else 2.
-_Avoid_: gap rule
-
-**runStation**:
-The **run station** of a list of statuses.
-_Avoid_: current index
-
-**hookRows**:
-The **hook row** each station's hook stands on, or -1 for a station with no hook.
-_Avoid_: stacking
-
-**hookRowCount**:
-How many **hook rows** the hooks need: one more than the highest, or 0.
-_Avoid_: height
-
-**stagesShown**:
-Which **stage names** show for a pitch, a width and the run's stage.
-_Avoid_: stage filter
-
-**lineMarkOf**:
-A status's one-column mark on the line: ✓ ● ○ ✗, or x * o ! in ASCII.
-_Avoid_: icon
-
-**lineGlyph**:
-A gap's end symbol: ━ into a station reached and ┄ into one to do, = and - in ASCII.
-_Avoid_: line char
-
-**lineRun**:
-Ten of a gap's symbols in a row, cut to a gap's middle.
-_Avoid_: line string
-
-**hookGlyph**:
-A hook's start: ↩× in Unicode and <-x in ASCII.
-_Avoid_: arrow
-
-**stageOf**:
-A station's stage: 0 for Plan (stations 0 to 4), 1 for Prove (5 and 6), 2 for Ship (7).
-_Avoid_: group of
-
-**digitsOf**:
-A count from 0 to 99 as its decimal digits, such as "42".
-_Avoid_: toString
-
-**digitChar**:
-One digit's character, "0" to "9".
-_Avoid_: char code
-
-**tensOf**:
-A count's tens digit, such as 5 for 57.
-_Avoid_: divide
-
-**statusWord**:
-A status in the checklist's words: done, now, to do or stopped. Each station's words start with it, so a station under way can't be labelled stopped.
-_Avoid_: status label
-
-**plainChar**:
-Whether a character is printable ASCII or ×: one column and one code unit, so JavaScript and Lean count it alike.
-_Avoid_: safe character
-
-**cutMark**:
-The end of a cut name: … in Unicode, . in ASCII, one column each.
-_Avoid_: ellipsis
-
-**joinAll**:
-The checklist's words joined with a comma and a space, such as "now, try 2 of 5".
-_Avoid_: join
-
-**wordsIn**:
-The joined words after a space, in parentheses, such as " (now)", or "" for no words.
-_Avoid_: format
-
-**pieceAt**:
-Piece `k` of a list, or an empty piece past its end.
-_Avoid_: get
-
-**statusAt**:
-Status `k` of a list, or to do past its end.
-_Avoid_: get
-
-**countAt**:
-Count `k` of a list, or 0 past its end.
-_Avoid_: get
-
-**stringAt**:
-Text `k` of a list, or "" past its end.
-_Avoid_: get
-
-**flagAt**:
-Flag `k` of a list, or false past its end.
-_Avoid_: get
-
-**hookRowAt**:
-Hook row `k` of a list, or -1 past its end.
-_Avoid_: get
-
-**pickWords**:
-Station `k`'s words, for each of the eight.
-_Avoid_: get
-
-**labelFor**:
-The run's label in a room: its station's short name, or its cut, then as many of the checklist's words as fit, in parentheses.
-_Avoid_: label writer
-
-**State A**:
-The run the tests draw most: intent and the contracts done, the reviewers now at try 2 of 5, the rest to do, and the contracts redone once.
-_Avoid_: fixture
-
-## Checking
-
-**Invariant**:
-A rule about what the code does that must hold in every case, checked by its **tests** and, where the tools allow, by a **formal spec** or **formal model**.
-_Avoid_: property, guarantee, promise
-
-**Test**:
-One concrete example of an **invariant**, with real values, checked against a **formal spec**, a **formal model**, or the running app.
-_Avoid_: SPOT
-
-**Formal spec**:
-The contract written on the code itself and proven against it.
-
-**Formal model**:
-A description of the code's behaviour in a modelling language, checked in place of the code.
-
-**LemmaScript**:
-The tool that checks TypeScript against its `//@` contracts for every input. It translates the code into Lean, and Lean checks the proofs.
-_Avoid_: lsc alone
-
-**Refuted test**:
-A test that states a wrong result, which the proof must show can't happen. LemmaScript checks that no proof of it is found.
-_Avoid_: negative test
-
-**Unit test**:
-A Node test that runs the code on fixed inputs. It checks only the inputs it runs.
-_Avoid_: example test
-
-**//@ ensures**:
-What the function promises about `\result`, the value it returns, for every input that meets its `//@ requires`.
-_Avoid_: postcondition
-
-**//@ requires**:
-What every caller must make true.
-_Avoid_: precondition
-
-**nat**:
-A whole number from 0 up.
-_Avoid_: unsigned
-
-**<==>**:
-"exactly when": `a <==> b` holds when both are true or both are false.
-_Avoid_: iff
-
-**==>**:
-"if": `a ==> b` means that when `a` holds, `b` holds too.
-_Avoid_: implies arrow
-
-**forall**:
-A condition for every value of a counter, such as `forall(k: nat, k < n ==> …)`.
-_Avoid_: for each
-
-## Relationships
-
-- A **compact line** has eight marks, one **label**, at most three **stage names**, and one **hook** per station moved back to, at most seven.
-- A **hook** stands on one **hook row**, and two hooks on one row never touch, brackets included.
-- The **run station** has the only label.
-
-## Flagged ambiguities
-
-- "Selected" means one station's mark or the hooks of one move back. Settled: the panel finds the selected item once by its key, and the line and the row below show that same item; a station's key that a move back shares selects the station alone, and a key a move back shares with a later station selects the move.
-- "Cut": below 22 columns the run's name may be cut; from 22 columns no text is cut.
-
-## Trusted Computing Base
-
-**The adapter compactRows in compact-drawing.ts** *(assumed)*:
-It reads the Plan, Prove and Ship groups into the core's eight statuses, counts, words and selection, writes each piece into rows of spans, and fits each row to the width. It leaves out control characters and writes any other character outside **plainChar** as "?". A count above 99 isn't drawn: the panel shows the checklist. It finds the selected item once by its key, and starts each station's words with its status in the checklist's words, as **compactDrawing** requires. Row assembly has no contract of its own: it throws on an overlap, and the panel then shows the checklist. It is tested, not proven: no clause says the line draws the checklist's items. → [`compact-drawing.ts:78-99`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-drawing.ts#L78-L99)
-
-**The switch rule's inputs in view.ts** *(assumed)*:
-`graphViewRows` measures the tallest box any selection gives and whether the chosen drawing cuts a text in the style it is drawn in, and hands both to **panelDrawing**. A height or width that isn't a whole number skips the rule and draws what was asked for: the chosen drawing, or the compact line when it is forced, at the width rounded down, or at 80 columns when the width isn't finite or is below 1. Tests check these numbers against the §5.7 fixtures. → [`view.ts:442-459`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/view.ts#L442-L459)
-
-**lsc-translation** *(assumed)*:
-LemmaScript's translator writes Lean that means what the TypeScript means. Nothing checks this translation. The Node tests run the same proof tests on the TypeScript. → [`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
-
-**How a terminal draws a row** *(assumed)*:
-Every text the core places is one column a character. The terminal's own drawing of those characters isn't checked. → [`compact-drawing.ts:78-99`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-drawing.ts#L78-L99)
-
-</details>
+[Glossary](../compact-glossary.md)

@@ -1,27 +1,72 @@
-# Graph renderers Specification
+Status: draft
+
+# `mermaidGraph` Specification
 
 | Author(s) | Tags |
 | --- | --- |
-| Disa Mhembere | `progress`, `LemmaScript`, `mermaid`, `marks`, `graph` |
+| Disa Mhembere | `progress`, `mermaid`, `graph`, `LemmaScript` |
 
 # Summary
 
-- **What it does:** Draws the focused plan as a Mermaid flow chart for show --format mermaid, and gives every view its status marks, short names and labels. LemmaScript checked each function for every input; the adapter that reads the record is tested.
+- **What it does:** Prints the focused plan as a Mermaid flow chart. mermaidChart and allMoves are proven with LemmaScript; the adapter that reads the record is tested.
 - **Entrypoints:**
-  - `show --format mermaid` → `mermaidChart`: Draws the focused plan as the lines of a left-to-right Mermaid flow chart: a node per station, an arrow per step, the way out of security testing, and an arrow per move back.
-  - `show --format mermaid` → `stationNode`: Writes a station as a Mermaid node: a diamond for a decision, a rounded box for every other milestone, with its status's class.
-  - `show --format mermaid` → `stepLine`: Writes the arrow from a station to the next, with the answer a decision gives.
-  - `show --format mermaid` → `moveLine`: Writes a move back as a thick arrow, labelled with its answer and its time.
-  - `show --format mermaid` → `mermaidLabel`: Cleans a text for a quoted Mermaid label: no character that could close the node, and its spaces closed up.
-  - `/pdd-status`, `/pdd-graph`, `show`, `watch` → `statusMarkOf`: Gives the mark the checklist and every drawing show for a status, in Unicode or in ASCII.
-  - `/pdd-graph`, `show`, `watch` → `milestoneShortName`: Gives the short name a drawing's station and a checklist move-back row use for a milestone.
-  - `/pdd-status`, `/pdd-graph`, `show`, `watch` → `milestoneLabel`: Gives the label the checklist's row shows for a milestone.
+  - `pdd-kit tool progress show --format mermaid` → `mermaidGraph`, `mermaidChart`, `stationNode`, `stepLine`, `moveLine`, `mermaidLabel`, `allMoves`: Prints the focused plan as a Mermaid flow chart, for a pull request or a plan, with every move back the history records.
+
+[Module](__plan__.md) · [Research](../../../../../research/packages/core/progress/graph/mermaid-graph.md) · [Proof strategy](../../../../../research/packages/core/progress/graph/mermaid-graph.md#proof-strategy) · [Source](../../../../../packages/core/src/progress/graph.ts)
+
+[The seven /pdd-graph entrypoints](../../../../../research/packages/core/progress/graph/pdd-graph-entrypoints.md) · [`progressGraph`](progress-graph.md) · [`pdd-kit tool progress show`](../progress-cli/show.md)
+
+```mermaid
+flowchart LR
+  show["show --format mermaid"] --> mg["mermaidGraph: tested"]
+  mg --> groups["progressGroups, then progressGroupsOf: proven"]
+  mg --> am["allMoves: proven"]
+  mg --> mc["mermaidChart: proven"]
+```
+
+**Caption:** Where `mermaidGraph` sits: the stations come from progressGroups, every move back from allMoves, and mermaidChart draws the lines.
+
+## Decisions
+
+### Mermaid chart and marks, from the former graph-renderers plan
+
+#### Intent review: the question for you
+
+- **Does this plan match what you meant?** Not answered yet.
+
+It covers the marks every view shares and the Mermaid chart, proven with LemmaScript for every input:
+
+- **Behavior:** each status's mark in Unicode and ASCII, each milestone's short name and label; the Mermaid chart: a node per station (a diamond for the reviewers, the approval and security testing), an arrow per step, dotted ahead and solid once under way, the way out of security testing, and exactly the moves back between two stations, in history order, each labelled no or edit and its time.
+- **Conditions:** the stations come in milestone order, each milestone at most once; a move back to or from a milestone that isn't a station draws nothing.
+- **Scope:** marks.ts and mermaid.ts, both closed after five review rounds. graph.ts's `mermaidGraph`, the adapter, is tested.
+- **Trust limits:** `isLabelSpace` and `isLabelSyntax` state only that each call is itself; a test checks them on every character of the Basic Multilingual Plane. How GitHub draws Mermaid isn't checked.
+
+Answer with one of:
+
+- **Matches my intent**
+- **Change the intent**: name the promise to change.
+- **Explain or simplify**: another example or a diagram, with the same promises.
+- **Review the formal spec**
+
+You chose to give one intent review, on these restructured plans. Start with the [`Atomic /pdd-graph`](../../../../apps/atomic-extension/pdd-graph.md) plan, entrypoint 5.
+
+#### Assumed decisions
+
+These calls were made while nobody could answer. Each one is an assumption you can override.
+
+- **The chart follows the spec's sample:** `flowchart LR`, the stop node `x(["stops"])`, and moves back labelled "no · ↩ HH:MM" out of the reviewers or the approval and "edit · ↩ HH:MM" otherwise.
+- **The way out only with security testing:** the stop edge is drawn only when security testing is among the stations.
+- **Exactly the moves back:** a move forward, a move to its own milestone, and a move with an end that isn't a station draw nothing; the others draw in input order.
+- **Each milestone once:** `mermaidChart` requires the stations in milestone order, each milestone at most once, so no node is drawn two ways.
+- **Labels cleaned in one loop:** `mermaidLabel` is a loop proven equal to its one-character-at-a-time definition, so a 20,000-character label doesn't overflow the stack.
+- **The marks' unions are spelled out:** lsc 0.6.19 writes an imported union after the records that use it, so the status is spelled out as a string union.
+- **The plan's slug:** [`mermaidGraph`](mermaid-graph.md), the slug the progress record already uses for this work.
 
 # Entrypoints
 
-## 1. `show --format mermaid` → [`mermaidChart`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L253-L275)
+## 1. `pdd-kit tool progress show --format mermaid` → [`mermaidGraph`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/graph.ts#L53-L61), [`mermaidChart`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L253-L275), [`stationNode`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L118-L121), [`stepLine`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L147-L149), [`moveLine`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L167-L169), [`mermaidLabel`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L55-L60), [`allMoves`](https://github.com/githubnext/pdd-kit/blob/11be7da57c1316e890deb8184ed942e78885917a/packages/core/src/progress/graph-rules.ts#L498-L503)
 
-- **Description:** Draws the focused plan as the lines of a left-to-right Mermaid flow chart: a node per station, an arrow per step, the way out of security testing, and an arrow per move back.
+- **Description:** Prints the focused plan as a Mermaid flow chart, for a pull request or a plan, with every move back the history records.
 
 ### Formal Spec
 
@@ -54,6 +99,53 @@ export function mermaidChart(stations: Station[], moves: MoveBack[]): string[] {
   //@ ensures stations.length > 0 ==> \result[4 + stepCount(stations.length) + wayOut(stations) + keptBefore(stations, moves, moves.length)] === "  classDef todo fill:#ffffff,stroke:#8c959f,color:#57606a,stroke-dasharray:4 3"
   // Note: each milestone is one station at most, so the chart draws each node one way.
   //@ ensures forall(i: nat, forall(k: nat, (i < k && k < stations.length) ==> stations[i].milestone < stations[k].milestone))
+```
+
+[`mermaid.ts:118-121`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L118-L121)
+
+```typescript
+export function stationNode(station: Station, label: string): string {
+  // The three milestones that decide something are diamonds, every other milestone a rounded box, each in its status's class
+  //@ ensures (station.milestone === 2 || station.milestone === 4 || station.milestone === 6) ==> \result === "m" + station.milestone + "{\"" + label + "\"}:::" + mermaidClass(station.status)
+  //@ ensures !(station.milestone === 2 || station.milestone === 4 || station.milestone === 6) ==> \result === "m" + station.milestone + "([\"" + label + "\"]):::" + mermaidClass(station.status)
+```
+
+[`mermaid.ts:147-149`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L147-L149)
+
+```typescript
+export function stepLine(station: Station, next: Station): string {
+  // Each step leads to the next: dotted while the next is to do, solid once it is under way, answering yes out of the reviewers and the approval and proven out of security testing
+  //@ ensures \result === "  " + stationNode(station, stationLabel(station)) + " " + (next.status === "to-do" ? "-.->" : "-->") + (station.milestone === 6 ? "|proven|" : station.milestone === 2 || station.milestone === 4 ? "|yes|" : "") + " " + stationNode(next, stationLabel(next))
+```
+
+[`mermaid.ts:167-169`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L167-L169)
+
+```typescript
+export function moveLine(move: MoveBack): string {
+  // Each move back is an arrow from the milestone it left to the one it went back to, labelled no or edit and its time
+  //@ ensures \result === "  m" + move.from + " ==>|\"" + labelFrom((move.from === 2 || move.from === 4 ? "no" : "edit") + " · ↩ " + move.clock, 0, false, false) + "\"| m" + move.to
+```
+
+[`mermaid.ts:55-60`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L55-L60)
+
+```typescript
+export function mermaidLabel(text: string): string {
+  //@ type i nat
+  // Labels are quoted, so a slug can't break the flowchart
+  //@ ensures forall(k: nat, k < \result.length ==> !isLabelSyntax(\result.slice(k, k + 1)))
+  // Note: white space and every character that could end the node close up into single spaces, none starts or ends the label, and every other character is kept in order.
+  //@ ensures \result === labelFrom(text, 0, false, false)
+```
+
+[`graph-rules.ts:498-503`](https://github.com/githubnext/pdd-kit/blob/11be7da57c1316e890deb8184ed942e78885917a/packages/core/src/progress/graph-rules.ts#L498-L503)
+
+```typescript
+export function allMoves(ms: number[], legal: boolean[], origin: number[]): MoveOut[] {
+  //@ requires legal.length === ms.length && origin.length === ms.length
+  //@ type k nat
+  // Every move back the history records is listed once, in history order, from the milestone it left to the one it went back to
+  //@ ensures \result.length === jumpsBefore(ms, legal, ms.length)
+  //@ ensures forall(k: nat, (k >= 1 && k < ms.length && isJump(ms, legal, k)) ==> jumpsBefore(ms, legal, k) < \result.length && moveAt(\result, jumpsBefore(ms, legal, k)).from === ms[k - 1] && moveAt(\result, jumpsBefore(ms, legal, k)).to === ms[k] && moveAt(\result, jumpsBefore(ms, legal, k)).entry === origin[k])
 ```
 
 </details>
@@ -495,28 +587,6 @@ Scenario: a move to the same milestone is never drawn
 
 </details>
 
-## 2. `show --format mermaid` → [`stationNode`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L118-L121)
-
-- **Description:** Writes a station as a Mermaid node: a diamond for a decision, a rounded box for every other milestone, with its status's class.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`mermaid.ts:118-121`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L118-L121)
-
-```typescript
-export function stationNode(station: Station, label: string): string {
-  // The three milestones that decide something are diamonds, every other milestone a rounded box, each in its status's class
-  //@ ensures (station.milestone === 2 || station.milestone === 4 || station.milestone === 6) ==> \result === "m" + station.milestone + "{\"" + label + "\"}:::" + mermaidClass(station.status)
-  //@ ensures !(station.milestone === 2 || station.milestone === 4 || station.milestone === 6) ==> \result === "m" + station.milestone + "([\"" + label + "\"]):::" + mermaidClass(station.status)
-```
-
-</details>
-
-### Invariants
-
 <details>
 <summary>The three milestones that decide something are diamonds, every other milestone a rounded box, each in its status's class</summary>
 
@@ -676,27 +746,6 @@ Scenario: stopped is never drawn as now
 
 </details>
 
-## 3. `show --format mermaid` → [`stepLine`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L147-L149)
-
-- **Description:** Writes the arrow from a station to the next, with the answer a decision gives.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`mermaid.ts:147-149`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L147-L149)
-
-```typescript
-export function stepLine(station: Station, next: Station): string {
-  // Each step leads to the next: dotted while the next is to do, solid once it is under way, answering yes out of the reviewers and the approval and proven out of security testing
-  //@ ensures \result === "  " + stationNode(station, stationLabel(station)) + " " + (next.status === "to-do" ? "-.->" : "-->") + (station.milestone === 6 ? "|proven|" : station.milestone === 2 || station.milestone === 4 ? "|yes|" : "") + " " + stationNode(next, stationLabel(next))
-```
-
-</details>
-
-### Invariants
-
 <details>
 <summary>Each step leads to the next: dotted while the next is to do, solid once it is under way, answering yes out of the reviewers and the approval and proven out of security testing</summary>
 
@@ -852,27 +901,6 @@ Scenario: a step into a stopped milestone is never dotted
 
 </details>
 
-## 4. `show --format mermaid` → [`moveLine`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L167-L169)
-
-- **Description:** Writes a move back as a thick arrow, labelled with its answer and its time.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`mermaid.ts:167-169`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L167-L169)
-
-```typescript
-export function moveLine(move: MoveBack): string {
-  // Each move back is an arrow from the milestone it left to the one it went back to, labelled no or edit and its time
-  //@ ensures \result === "  m" + move.from + " ==>|\"" + labelFrom((move.from === 2 || move.from === 4 ? "no" : "edit") + " · ↩ " + move.clock, 0, false, false) + "\"| m" + move.to
-```
-
-</details>
-
-### Invariants
-
 <details>
 <summary>Each move back is an arrow from the milestone it left to the one it went back to, labelled no or edit and its time</summary>
 
@@ -975,30 +1003,6 @@ Scenario: a time is never left raw
 </details>
 
 </details>
-
-## 5. `show --format mermaid` → [`mermaidLabel`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L55-L60)
-
-- **Description:** Cleans a text for a quoted Mermaid label: no character that could close the node, and its spaces closed up.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`mermaid.ts:55-60`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L55-L60)
-
-```typescript
-export function mermaidLabel(text: string): string {
-  //@ type i nat
-  // Labels are quoted, so a slug can't break the flowchart
-  //@ ensures forall(k: nat, k < \result.length ==> !isLabelSyntax(\result.slice(k, k + 1)))
-  // Note: white space and every character that could end the node close up into single spaces, none starts or ends the label, and every other character is kept in order.
-  //@ ensures \result === labelFrom(text, 0, false, false)
-```
-
-</details>
-
-### Invariants
 
 <details>
 <summary>Labels are quoted, so a slug can't break the flowchart</summary>
@@ -1133,144 +1137,106 @@ Scenario: mermaidLabel cleans as the regular expressions did
 
 </details>
 
-## 6. `/pdd-status`, `/pdd-graph`, `show`, `watch` → [`statusMarkOf`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/marks.ts#L13-L18)
-
-- **Description:** Gives the mark the checklist and every drawing show for a status, in Unicode or in ASCII.
-
-### Formal Spec
-
 <details>
-<summary>Formal spec</summary>
-
-[`marks.ts:13-18`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/marks.ts#L13-L18)
-
-```typescript
-export function statusMarkOf(status: "done" | "now" | "to-do" | "stopped", ascii: boolean): string {
-  // Each status has a mark of its own, in Unicode and in ASCII
-  //@ ensures status === "done" ==> \result === (ascii ? "[x]" : "✓")
-  //@ ensures status === "now" ==> \result === (ascii ? "[>]" : "●")
-  //@ ensures status === "to-do" ==> \result === (ascii ? "[ ]" : "○")
-  //@ ensures status === "stopped" ==> \result === (ascii ? "[!]" : "✗")
-```
-
-</details>
-
-### Invariants
-
-<details>
-<summary>Each status has a mark of its own, in Unicode and in ASCII</summary>
+<summary>Every move back the history records is listed once, in history order, from the milestone it left to the one it went back to</summary>
 
 ```mermaid
 flowchart LR
-  d["done"] --> d1["✓ or [x]"]
-  n["now"] --> n1["● or [>]"]
-  t["to do"] --> t1["○ or [ ]"]
-  s["stopped"] --> s1["✗ or [!]"]
+  h["history 5, 6, 1, 4, 5, 6, 1"] --> k{"allowed and lower than the entry before?"}
+  k -- yes --> m["a move: from, to, entry"]
+  k -- no --> s["skipped"]
 ```
 
-**Caption:** Each status, left, gets its Unicode mark or its ASCII mark, right. The metro map and the compact line draw their own one-column ASCII marks; the checklist, the flow chart and Mermaid use these.
+**Caption:** Each allowed move to an earlier milestone becomes one move, in history order, with the entry's place in the whole history. The checklist's folds don't apply here.
 
 **Formal spec**
 
-[`marks.ts:13-18`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/marks.ts#L13-L18)
+[`graph-rules.ts:498-503`](https://github.com/githubnext/pdd-kit/blob/11be7da57c1316e890deb8184ed942e78885917a/packages/core/src/progress/graph-rules.ts#L498-L503)
 
 ```typescript
-export function statusMarkOf(status: "done" | "now" | "to-do" | "stopped", ascii: boolean): string {
-  // Each status has a mark of its own, in Unicode and in ASCII
-  //@ ensures status === "done" ==> \result === (ascii ? "[x]" : "✓")
-  //@ ensures status === "now" ==> \result === (ascii ? "[>]" : "●")
-  //@ ensures status === "to-do" ==> \result === (ascii ? "[ ]" : "○")
-  //@ ensures status === "stopped" ==> \result === (ascii ? "[!]" : "✗")
+export function allMoves(ms: number[], legal: boolean[], origin: number[]): MoveOut[] {
+  //@ requires legal.length === ms.length && origin.length === ms.length
+  //@ type k nat
+  // Every move back the history records is listed once, in history order, from the milestone it left to the one it went back to
+  //@ ensures \result.length === jumpsBefore(ms, legal, ms.length)
+  //@ ensures forall(k: nat, (k >= 1 && k < ms.length && isJump(ms, legal, k)) ==> jumpsBefore(ms, legal, k) < \result.length && moveAt(\result, jumpsBefore(ms, legal, k)).from === ms[k - 1] && moveAt(\result, jumpsBefore(ms, legal, k)).to === ms[k] && moveAt(\result, jumpsBefore(ms, legal, k)).entry === origin[k])
 ```
 
 **Tests**
 
 <details>
-<summary>Scenario: in ASCII the current step is marked [>]</summary>
+<summary>Scenario: five moves back from the reviewers are five moves for the chart</summary>
 
 ```gherkin
-@test @proved @spotAsciiNow
-Scenario: in ASCII the current step is marked [>]
-  Given the status now, in ASCII
-  When  statusMarkOf gives its mark
-  Then  it returns "[>]"
+@test @proved @spotAllFiveMoves
+Scenario: five moves back from the reviewers are five moves for the chart
+  Given the reviewers' five moves back to the contracts, at times b, d, f, h and j, eleven entries in all
+  When  allMoves lists the moves
+  Then  it returns 5 moves
 ```
 
 </details>
 
 <details>
-<summary>Scenario: ASCII never keeps the Unicode marks</summary>
+<summary>Scenario: the chart never folds moves as the checklist does</summary>
 
 ```gherkin
-@test @refuted @refuteAsciiNow
-Scenario: ASCII never keeps the Unicode marks
-  Given the status now, in ASCII
-  When  a test claims it returns "●"
+@test @refuted @refuteAllFiveMoves
+Scenario: the chart never folds moves as the checklist does
+  Given the reviewers' five moves back to the contracts, at times b, d, f, h and j, eleven entries in all
+  When  a test claims it returns 3 moves
   Then  LemmaScript refuses that claim
 ```
 
 </details>
 
 <details>
-<summary>Scenario: in Unicode a stopped step is marked ✗</summary>
+<summary>Scenario: the oldest move, the one the checklist folds first, comes first</summary>
 
 ```gherkin
-@test @proved @spotUnicodeStopped
-Scenario: in Unicode a stopped step is marked ✗
-  Given the status stopped, in Unicode
-  When  statusMarkOf gives its mark
-  Then  it returns "✗"
+@test @proved @spotOldestMoveFirst
+Scenario: the oldest move, the one the checklist folds first, comes first
+  Given the reviewers' five moves back to the contracts, at times b, d, f, h and j, eleven entries in all
+  When  allMoves lists the moves
+  Then  the first move's entry is 2
 ```
 
 </details>
 
 <details>
-<summary>Scenario: in Unicode a done step is marked ✓</summary>
+<summary>Scenario: the chart never starts after the fold</summary>
 
 ```gherkin
-@test @proved @spotUnicodeDone
-Scenario: in Unicode a done step is marked ✓
-  Given the status done, in Unicode
-  When  statusMarkOf gives its mark
-  Then  it returns "✓"
-```
-
-</details>
-
-<details>
-<summary>Scenario: done is never marked as now</summary>
-
-```gherkin
-@test @refuted @refuteUnicodeDone
-Scenario: done is never marked as now
-  Given the status done, in Unicode
-  When  a test claims it returns "●"
+@test @refuted @refuteOldestMoveFirst
+Scenario: the chart never starts after the fold
+  Given the reviewers' five moves back to the contracts, at times b, d, f, h and j, eleven entries in all
+  When  a test claims the first move's entry is 6
   Then  LemmaScript refuses that claim
 ```
 
 </details>
 
 <details>
-<summary>Scenario: in ASCII a step to do is marked [ ]</summary>
+<summary>Scenario: a move back from security testing leaves 6 for 1, and a refused one is no move</summary>
 
 ```gherkin
-@test @proved @spotAsciiToDo
-Scenario: in ASCII a step to do is marked [ ]
-  Given the status to do, in ASCII
-  When  statusMarkOf gives its mark
-  Then  it returns "[ ]"
+@test @proved @spotMoveFromSecurity
+Scenario: a move back from security testing leaves 6 for 1, and a refused one is no move
+  Given the history 5, 6, 1, 4, 5, 6, 1, with the last move refused
+  When  allMoves lists the moves
+  Then  it returns one move, from 6
 ```
 
 </details>
 
 <details>
-<summary>Scenario: in ASCII a step to do is never crossed</summary>
+<summary>Scenario: a refused move is never drawn</summary>
 
 ```gherkin
-@test @refuted @refuteAsciiToDo
-Scenario: in ASCII a step to do is never crossed
-  Given the status to do, in ASCII
-  When  a test claims it returns "[x]"
+@test @refuted @refuteMoveFromSecurity
+Scenario: a refused move is never drawn
+  Given the history 5, 6, 1, 4, 5, 6, 1, with the last move refused
+  When  a test claims the result is -1, so not exactly one move from 6
   Then  LemmaScript refuses that claim
 ```
 
@@ -1278,403 +1244,79 @@ Scenario: in ASCII a step to do is never crossed
 
 </details>
 
-## 7. `/pdd-graph`, `show`, `watch` → [`milestoneShortName`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/marks.ts#L27-L29)
-
-- **Description:** Gives the short name a drawing's station and a checklist move-back row use for a milestone.
-
-### Formal Spec
-
 <details>
-<summary>Formal spec</summary>
-
-[`marks.ts:27-29`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/marks.ts#L27-L29)
-
-```typescript
-export function milestoneShortName(index: number): string {
-  // Each of the eight milestones has its short name, in the order a plan goes through them
-  //@ ensures \result === (index === 0 ? "intent" : index === 1 ? "contracts" : index === 2 ? "reviewers" : index === 3 ? "plan" : index === 4 ? "approval" : index === 5 ? "code+proof" : index === 6 ? "security" : index === 7 ? "ship" : "")
-```
-
-</details>
-
-### Invariants
-
-<details>
-<summary>Each of the eight milestones has its short name, in the order a plan goes through them</summary>
-
-```mermaid
-flowchart LR
-  0["0 intent"] --> 1["1 contracts"] --> 2["2 reviewers"] --> 3["3 plan"] --> 4["4 approval"] --> 5["5 code+proof"] --> 6["6 security"] --> 7["7 ship"]
-```
-
-**Caption:** The eight short names in milestone order. Any other number has no name: "".
-
-**Formal spec**
-
-[`marks.ts:27-29`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/marks.ts#L27-L29)
-
-```typescript
-export function milestoneShortName(index: number): string {
-  // Each of the eight milestones has its short name, in the order a plan goes through them
-  //@ ensures \result === (index === 0 ? "intent" : index === 1 ? "contracts" : index === 2 ? "reviewers" : index === 3 ? "plan" : index === 4 ? "approval" : index === 5 ? "code+proof" : index === 6 ? "security" : index === 7 ? "ship" : "")
-```
-
-**Tests**
-
-<details>
-<summary>Scenario: the sixth milestone is the code and its proof</summary>
-
-```gherkin
-@test @proved @spotSixthMilestone
-Scenario: the sixth milestone is the code and its proof
-  Given milestone 5
-  When  milestoneShortName names it
-  Then  it returns "code+proof"
-```
-
-</details>
-
-<details>
-<summary>Scenario: milestones are never counted from one</summary>
-
-```gherkin
-@test @refuted @refuteSixthMilestone
-Scenario: milestones are never counted from one
-  Given milestone 5
-  When  a test claims it returns "security"
-  Then  LemmaScript refuses that claim
-```
-
-</details>
-
-<details>
-<summary>Scenario: past the eighth milestone there is no name</summary>
-
-```gherkin
-@test @proved @spotPastTheLast
-Scenario: past the eighth milestone there is no name
-  Given milestone 8
-  When  milestoneShortName names it
-  Then  it returns ""
-```
-
-</details>
-
-</details>
-
-## 8. `/pdd-status`, `/pdd-graph`, `show`, `watch` → [`milestoneLabel`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/marks.ts#L43-L45)
-
-- **Description:** Gives the label the checklist's row shows for a milestone.
-
-### Formal Spec
-
-<details>
-<summary>Formal spec</summary>
-
-[`marks.ts:43-45`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/marks.ts#L43-L45)
-
-```typescript
-export function milestoneLabel(index: number): string {
-  // Each of the eight milestones has its label, in the order a plan goes through them
-  //@ ensures \result === (index === 0 ? "What it should do, and how to check it" : index === 1 ? "Contracts written and checked" : index === 2 ? "Reviewers agree with the contracts" : index === 3 ? "Plan written for you to read" : index === 4 ? "You approve the plan" : index === 5 ? "Code and its proof" : index === 6 ? "Proof passes security testing" : index === 7 ? "Build and CI check the proof" : "")
-```
-
-</details>
-
-### Invariants
-
-<details>
-<summary>Each of the eight milestones has its label, in the order a plan goes through them</summary>
+<summary>The Mermaid chart draws the checklist's stations and every move back the history records, in history order, each with its own time</summary>
 
 ```mermaid
 flowchart TB
-  0["0 What it should do, and how to check it"] --> 1["1 Contracts written and checked"] --> 2["2 Reviewers agree with the contracts"] --> 3["3 Plan written for you to read"]
-  3 --> 4["4 You approve the plan"] --> 5["5 Code and its proof"] --> 6["6 Proof passes security testing"] --> 7["7 Build and CI check the proof"]
+  cli["show --format mermaid: tested"] --> mg["mermaidGraph in graph.ts: tested adapter"]
+  mg --> groups["progressGroups: tested"] --> pgo["progressGroupsOf: proven"]
+  mg --> am["allMoves: proven"]
+  mg --> mc["mermaidChart: proven"]
 ```
 
-**Caption:** The eight labels in milestone order. Any other number, below 0 or past 7, has no label: "".
-
-**Formal spec**
-
-[`marks.ts:43-45`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/marks.ts#L43-L45)
-
-```typescript
-export function milestoneLabel(index: number): string {
-  // Each of the eight milestones has its label, in the order a plan goes through them
-  //@ ensures \result === (index === 0 ? "What it should do, and how to check it" : index === 1 ? "Contracts written and checked" : index === 2 ? "Reviewers agree with the contracts" : index === 3 ? "Plan written for you to read" : index === 4 ? "You approve the plan" : index === 5 ? "Code and its proof" : index === 6 ? "Proof passes security testing" : index === 7 ? "Build and CI check the proof" : "")
-```
+**Caption:** Every link below the adapter is proven and closed: the stations come from progressGroups, every move back from allMoves, folded ones included, and mermaidChart draws exactly the moves back between two stations, in order.
 
 **Tests**
 
 <details>
-<summary>Scenario: the first milestone's label asks what it should do</summary>
+<summary>Scenario: show --format mermaid draws every move back, the folded ones too: five moves back from the reviewers make five edges</summary>
 
 ```gherkin
-@test @proved @spotFirstLabel
-Scenario: the first milestone's label asks what it should do
-  Given milestone 0
-  When  milestoneLabel names it
-  Then  it returns "What it should do, and how to check it"
+@unit @passed
+Scenario: show --format mermaid draws every move back, the folded ones too: five moves back from the reviewers make five edges
+  Given five moves back from the reviewers
+  When  show --format mermaid prints the chart
+  Then  five move-back edges show
 ```
 
 </details>
 
 <details>
-<summary>Scenario: labels are never counted from one</summary>
+<summary>Scenario: show --format mermaid lists moves back from several milestones in the order the history records them, each with its own time, and leaves a refused move out</summary>
 
 ```gherkin
-@test @refuted @refuteFirstLabel
-Scenario: labels are never counted from one
-  Given milestone 0
-  When  a test claims it returns "Contracts written and checked"
-  Then  LemmaScript refuses that claim
+@unit @passed
+Scenario: show --format mermaid lists moves back from several milestones in the order the history records them, each with its own time, and leaves a refused move out
+  Given moves back from several milestones, one refused
+  When  the chart is printed
+  Then  the edges follow the history, each with its time, and the refused move is absent
 ```
 
 </details>
 
 <details>
-<summary>Scenario: the seventh milestone's label is security testing</summary>
+<summary>Scenario: the chart and the checklist draw the same plan: a quick entry with no inline check draws the plan in both, and a plan the record can't count in neither</summary>
 
 ```gherkin
-@test @proved @spotSeventhLabel
-Scenario: the seventh milestone's label is security testing
-  Given milestone 6
-  When  milestoneLabel names it
-  Then  it returns "Proof passes security testing"
+@unit @passed
+Scenario: the chart and the checklist draw the same plan: a quick entry with no inline check draws the plan in both, and a plan the record can't count in neither
+  Given those records
+  When  the chart and the checklist are drawn
+  Then  both draw the same plan, or neither
 ```
 
 </details>
 
 <details>
-<summary>Scenario: the seventh label is never the code</summary>
+<summary>Scenario: show --format mermaid draws each finished loop's tries: two tries at the reviewers and two at security testing</summary>
 
 ```gherkin
-@test @refuted @refuteSeventhLabel
-Scenario: the seventh label is never the code
-  Given milestone 6
-  When  a test claims it returns "Code and its proof"
-  Then  LemmaScript refuses that claim
+@unit @passed
+Scenario: show --format mermaid draws each finished loop's tries: two tries at the reviewers and two at security testing
+  Given two finished loops of two tries
+  When  the chart is printed
+  Then  each loop's node says 2 tries
 ```
 
 </details>
 
-<details>
-<summary>Scenario: past the eighth milestone there is no label</summary>
-
-```gherkin
-@test @proved @spotLabelPastTheLast
-Scenario: past the eighth milestone there is no label
-  Given milestone 8
-  When  milestoneLabel names it
-  Then  it returns ""
-```
-
-</details>
-
-<details>
-<summary>Scenario: labels never wrap past the last</summary>
-
-```gherkin
-@test @refuted @refuteLabelPastTheLast
-Scenario: labels never wrap past the last
-  Given milestone 8
-  When  a test claims it returns "What it should do, and how to check it"
-  Then  LemmaScript refuses that claim
-```
-
-</details>
-
-<details>
-<summary>Scenario: before the first milestone there is no label</summary>
-
-```gherkin
-@test @proved @spotLabelBeforeTheFirst
-Scenario: before the first milestone there is no label
-  Given milestone -1
-  When  milestoneLabel names it
-  Then  it returns ""
-```
-
-</details>
+Still open: GitHub's and other viewers' drawing of Mermaid isn't checked. Is a text check enough? Until someone answers, the plan assumes it is
 
 </details>
 
 # Glossary
 
-<details>
-<summary>Glossary</summary>
-
-Shared vocabulary for humans and agents.
-
-## The chart and its parts
-
-**Station**:
-A milestone as the chart draws it: which milestone (0 to 7), its status, its tries in words ("" for none) and how often it was redone, such as reviewers, now, "try 2 of 5", 0.
-_Avoid_: node data, box
-
-**MoveBack**:
-A move back as the chart draws it: the milestone it left, the one it went back to, and its time as the chart prints it, such as 2, 1, "14:02".
-_Avoid_: edge, jump
-
-**Decision**:
-One of the three milestones that decide something: the reviewers (2), the person's approval (4) and security testing (6). Each is drawn as a diamond, its label ending in a question mark.
-_Avoid_: question node
-
-**Class**:
-The Mermaid style a node draws with: done, now, stopped, or todo for to do. Each sets the node's fill, outline and text colour.
-_Avoid_: colour, theme
-
-**stationNode**:
-A station as a Mermaid node with a given label: `m<milestone>{"<label>"}:::<class>` for a **decision**, `m<milestone>(["<label>"]):::<class>` for any other.
-_Avoid_: node writer
-
-**stationText**:
-A station's label before cleaning: its Unicode mark, its short name, "?" on a **decision**, then " · " and its tries when it has some, then " · redone ×N" when it was redone.
-_Avoid_: raw label
-
-**stationLabel**:
-**stationText** cleaned as **mermaidLabel** cleans it.
-_Avoid_: clean label
-
-**mermaidClass**:
-The **class** a status draws with: its own name, and todo for to do.
-_Avoid_: status style
-
-**mermaidLabel**:
-A text cleaned for a quoted Mermaid label: each character **isLabelSyntax** names counts as a space, each run of spaces becomes one, none starts or ends it, and every other character stays in order. It computes **labelFrom** with a loop.
-_Avoid_: escape
-
-**labelFrom**:
-What a label keeps of a text from a given character on, defined one character at a time. The proofs read it; the code calls **mermaidLabel**, its loop.
-_Avoid_: label helper
-
-**isLabelSyntax**:
-Whether a character could end a quoted label or its node: a quote, a carriage return, a line feed, a backslash, a bracket of any kind, <, >, |, # or ;.
-_Avoid_: unsafe character
-
-**isLabelSpace**:
-Whether a character is white space as JavaScript's `\s` reads it.
-_Avoid_: whitespace test
-
-**stepCount**:
-How many lines the stations take: one per arrow between two stations, or one for a station alone.
-_Avoid_: line count
-
-**wayOut**:
-1 when security testing is among the stations, so the chart draws its way out, else 0.
-_Avoid_: stop flag
-
-**hasMilestone**:
-Whether one of the first `n` stations is a given milestone.
-_Avoid_: contains
-
-**keptBefore**:
-How many of the first `n` moves go back from one station to an earlier station: the ones the chart draws.
-_Avoid_: edge count
-
-**lineAt**:
-Line `i` of a list of lines, or "" past its end.
-_Avoid_: get
-
-**ascending**:
-Whether the stations come in milestone order, each milestone at most once. A gap, such as intent, reviewers, security testing, is in order.
-_Avoid_: sorted
-
-## Marks and names
-
-**Mark**:
-The symbol a status shows: ✓ ● ○ ✗ in Unicode, [x] [>] [ ] [!] in ASCII.
-_Avoid_: icon, glyph
-
-**Short name**:
-A milestone's name on a drawing's station: intent, contracts, reviewers, plan, approval, code+proof, security, ship.
-_Avoid_: abbreviation
-
-**Label**:
-A milestone's name on a checklist row, such as "Reviewers agree with the contracts".
-_Avoid_: title
-
-## Checking
-
-**Invariant**:
-A rule about what the code does that must hold in every case, checked by its **tests** and, where the tools allow, by a **formal spec** or **formal model**.
-_Avoid_: property, guarantee, promise
-
-**Test**:
-One concrete example of an **invariant**, with real values, checked against a **formal spec**, a **formal model**, or the running app.
-_Avoid_: SPOT
-
-**Formal spec**:
-The contract written on the code itself and proven against it.
-
-**Formal model**:
-A description of the code's behaviour in a modelling language, checked in place of the code.
-
-**LemmaScript**:
-The tool that checks TypeScript against its `//@` contracts for every input. It translates the code into Lean, and Lean checks the proofs.
-_Avoid_: lsc alone
-
-**Refuted test**:
-A test that states a wrong result, which the proof must show can't happen. LemmaScript checks that no proof of it is found.
-_Avoid_: negative test
-
-**Unit test**:
-A Node test that runs the code on fixed inputs. It checks only the inputs it runs.
-_Avoid_: example test
-
-**//@ ensures**:
-What the function promises about `\result`, the value it returns, for every input that meets its `//@ requires`.
-_Avoid_: postcondition
-
-**//@ requires**:
-What every caller must make true.
-_Avoid_: precondition
-
-**nat**:
-A whole number from 0 up.
-_Avoid_: unsigned
-
-**<==>**:
-"exactly when": `a <==> b` holds when both are true or both are false.
-_Avoid_: iff
-
-**==>**:
-"if": `a ==> b` means that when `a` holds, `b` holds too.
-_Avoid_: implies arrow
-
-**forall**:
-A condition for every value of a counter, such as `forall(k: nat, k < n ==> …)`.
-_Avoid_: for each
-
-## Relationships
-
-- A chart has one node per **station** and one thick arrow per **MoveBack** between two stations, in the order the moves were made.
-- A **station** has one **mark**, one **short name** and one **class**, all from its status and milestone.
-- The checklist uses the **label**, and the drawings use the **short name**, of the same milestone.
-
-## Flagged ambiguities
-
-- "Label" means a checklist row's text in marks.ts and a node's or arrow's quoted text in mermaid.ts. Settled: **Label** is the checklist's text, and a node's text is its **stationLabel**.
-- "Move back" and "jump" name the same thing. Settled: this plan says move back.
-
-## Trusted Computing Base
-
-**The adapter mermaidGraph in graph.ts** *(assumed)*:
-It reads the record, takes the **stations** from render.ts's `progressGroups` (one per milestone item, in order), the moves from `allMoves` over the drawn plan, and each move's time from its recorded entry through `clockOf`. It returns nothing when the chart has no line. Unit tests cover it: every move back drawn, folded ones included, each with its own time, in history order, a refused move left out, and finished tries. It is tested, not proven. → [`graph.ts:53-61`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/graph.ts#L53-L61)
-
-**progressGroupsOf and allMoves** *(assumed)*:
-The items and the moves back the chart reads are proven in the graph-rules plan: the groups and items of the focused plan, and every move back the history records, once each, in history order. → [`graph-rules.ts:498-503`](https://github.com/githubnext/pdd-kit/blob/11be7da57c1316e890deb8184ed942e78885917a/packages/core/src/progress/graph-rules.ts#L498-L503)
-
-**isLabelSpace and isLabelSyntax** *(assumed)*:
-Their contracts say only that each call is the function itself, because LemmaScript's clauses read no `\r` and no `\u` escape. A unit test checks both against the regular expressions they replaced on every character of the Basic Multilingual Plane. → [`mermaid.ts:22-36`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L22-L36)
-
-**Characters as Lean reads them** *(assumed)*:
-Lean reads a string as its characters, and JavaScript as UTF-16 code units. They agree on text without lone surrogates; render.ts writes a lone surrogate as U+FFFD before the chart sees it. → [`render.ts:119-128`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/render.ts#L119-L128)
-
-**lsc-translation** *(assumed)*:
-LemmaScript's translator writes Lean that means what the TypeScript means. Nothing checks this translation. The Node tests run the same proof tests on the TypeScript. → [`mermaid.ts:253-275`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L253-L275)
-
-**How GitHub draws Mermaid** *(assumed)*:
-The chart is text. Nothing checks how GitHub or another viewer lays it out or colours it. → [`mermaid.ts:253-275`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L253-L275)
-
-</details>
+[Glossary](../graph-renderers-glossary.md)
+[Glossary](../graph-rules-glossary.md)
+[Glossary](../../../../graph-glossary.md)
