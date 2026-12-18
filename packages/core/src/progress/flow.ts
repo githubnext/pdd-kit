@@ -9,9 +9,9 @@ import { clockOf, type ProgressGroup, type ProgressItem, type RenderStyle, type 
  * right and its two stops as dead ends. Below 57 columns there is no room for the return lines, and each jump is a
  * branch under its box that names where it went.
  *
- * flow-chart.ts draws it, proven with LemmaScript, for a plan it can draw: this file checks the groups are one, reads
- * them into that file's plain values, and turns its rows of parts into spans, a run of spaces before each part that
- * stands past the end of the one before, with neighbouring spans of one tone joined.
+ * flow-chart.ts draws it, for a plan it can draw: this file checks the groups are one, reads them into that file's
+ * plain values, and turns its rows of parts into spans, a run of spaces before each part that stands past the end of
+ * the one before, with neighbouring spans of one tone joined.
  */
 
 /** A count the chart can draw: a whole number, 0 or more, or 0 when the item has none. */
@@ -24,7 +24,7 @@ const planeText = (text: string): string => text.replace(/[\u{10000}-\u{10FFFF}]
 /**
  * The groups' boxes in milestone order, their jumps back in the order of their boxes, and what is selected among them,
  * or undefined when the groups aren't a plan the chart can draw. The rules:
- * - the milestones are 0, 1, 2… in order, each a box, and there is at least one;
+ * - the milestones are 0, 1, 2… in order, at most 8 of them, each a box, and there is at least one;
  * - each count (redone, repairs) is a whole number, 0 or more;
  * - each move back follows a box, leaves that box's milestone, and goes back to an earlier milestone;
  * - each "+N earlier" fold follows a box, at most one for each box, and folds a whole number of moves, 1 or more.
@@ -46,7 +46,7 @@ function valuesOf(groups: readonly ProgressGroup[], selected: string | undefined
       if (item.milestone !== undefined) {
         const redone = countOf(item.redone);
         const repairs = countOf(item.repairs);
-        if (item.milestone !== boxes.length || redone === undefined || repairs === undefined) return undefined;
+        if (item.milestone !== boxes.length || boxes.length >= 8 || redone === undefined || repairs === undefined) return undefined;
         if (chosen(item)) pick.box = boxes.length;
         boxes.push({
           milestone: item.milestone, status: item.status, tries: planeText(item.tries ?? ""), redone, repairs,

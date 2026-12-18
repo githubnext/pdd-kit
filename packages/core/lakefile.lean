@@ -159,11 +159,6 @@ lean_lib FStarScanRules where
   srcDir := "src/backends/fstar-kit"
   roots := #[`«fstar-scan-rules.types», `«fstar-scan-rules.def», `«fstar-scan-rules.proof», `«fstar-scan-rules.test.def»]
 
--- src/progress/flow-chart.ts and its tests
-lean_lib FlowChart where
-  srcDir := "src/progress"
-  roots := #[`«flow-chart.types», `«flow-chart.def», `«flow-chart.spec», `«flow-chart.proof», `«flow-chart.test.def»]
-
 -- src/progress/flow-rules.ts and its tests
 lean_lib FlowRules where
   srcDir := "src/progress"
