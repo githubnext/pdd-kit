@@ -2,8 +2,10 @@ import { setVariables, temporary } from "./support/hermetic.ts";
 import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { setImmediate as settle } from "node:timers/promises";
 
 import { registry } from "../src/backends/registry.ts";
 import { resolveProgram, spawnProgramSync } from "../src/program-launch.ts";
@@ -13,7 +15,7 @@ import { fileSpans, previewOf, previewSpans, selectedFileLine } from "../src/pro
 import { readProgress } from "../src/progress/progress-record.ts";
 import { progressChecklistRows } from "../src/progress/render.ts";
 import { cut, fileViewLines, headingAnchors, readFileView, vsCodeOpener } from "../src/progress/file-view.ts";
-import { besideKind, namedFor, provesCode, sourceLinks, stepFiles } from "../src/progress/step-files.ts";
+import { besideKind, namedFor, provesCode, sourceLinks, stepFiles, type StepFiles } from "../src/progress/step-files.ts";
 import { panelCues, previewRows, progressPanel, type PanelKey } from "../src/progress/view.ts";
 import { eventually } from "./support/eventually.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
@@ -23,7 +25,7 @@ const noAgents = Object.fromEntries(["ATOMIC_SESSION_ID", "PI_SESSION_ID", "CLAU
 
 async function project(t: TestContext, files: Record<string, string>): Promise<string> {
   const root = temporary("pdd-kit-step-files-");
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   for (const [path, text] of Object.entries(files)) {
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), text);
@@ -230,6 +232,8 @@ test("a file view cuts lines to the columns the host counts, so wide characters 
   const lines = fileViewLines({ path: "src/a.ts", text: "界".repeat(37), firstLine: 1 }, 40, { measure: wide });
   assert.ok(lines.every(line => wide(line) <= 40), lines.join("\n"));
   assert.deepEqual(cut("  x", 8, text => [...text].length), ["  x"]);
+  assert.deepEqual(fileViewLines({ path: "a.ts", firstLine: 1, text: "abcdefgh" }, 10), ["1  abcdefg", "   h"]);
+  assert.deepEqual(cut("abcde\u0301f", 5, wide), ["abcd", "e\u0301f"]);
 });
 
 test("on Windows VS Code opens through the code.cmd launcher in PATH's absolute folders", () => {
@@ -322,6 +326,61 @@ test("the contracts step finds the source from an entrypoint's permalink and Lem
   await writeFile(join(root, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], plans: [plan2], active: { kind: "plan", slug: plan2.slug } }));
   const proof = await openStep(root, "Code and its proof");
   assert.deepEqual(proof.files?.files.map(file => file.path), ["src/refunds.ts", "src/Refunds.proof.lean"]);
+});
+
+test("reopening a step discards the first preview's late file list and evidence", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, {});
+  await record(root, "refunds", "plan.intent");
+  const view = new URL("../src/progress/view.ts?delayed", import.meta.url).href;
+  const url = `data:text/javascript,${encodeURIComponent(`
+    export const requests = [];
+    export function stepFiles() {
+      const request = Promise.withResolvers();
+      requests.push(request);
+      return request.promise;
+    }
+  `)}`;
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      return context.parentURL === view && name === "./step-files.ts" ? { shortCircuit: true, url } : next(name, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { requests }: { requests: PromiseWithResolvers<StepFiles>[] } = await import(url);
+  const { progressPanel: create } = await import(view) as typeof import("../src/progress/view.ts");
+  const ready = Promise.withResolvers<void>();
+  const panel = create(root, {
+    measure: text => [...text].length, fit: (text, width) => [...text].slice(0, width).join(""),
+    requestRender: ready.resolve, close: () => {}, isClose: data => data === "q",
+    keyOf: data => data === "\r" ? "open" : undefined, ascii: false, openInEditor() {},
+  });
+  t.after(() => panel.dispose());
+  await ready.promise;
+  assert.equal(panel.handleInput("\r"), true);
+  await eventually(() => requests[0], t);
+  panel.handleInput("q");
+  panel.handleInput("\r");
+  const second = await eventually(() => requests[1], t);
+  second.resolve({ files: [{ path: "new.ts", label: "Source", exists: true }], evidence: { holds: false, text: "Files changed" } });
+  await settle();
+  requests[0]!.resolve({ files: [], evidence: { holds: true, text: "Old proof" } });
+  await settle();
+  const preview = panel.render(90).join("\n");
+  assert.match(preview, /1\. new\.ts/);
+  assert.match(preview, /Files changed/);
+  assert.doesNotMatch(preview, /Old proof/);
+});
+
+test("a TLA-only plan lists CI workflows without claiming a trust gate is current", native, async t => {
+  const plan = { slug: "refunds", step: "ship.done", tries: { review: 0, attack: 0 }, backends: ["tla"], history: [{ step: "ship.done", at: "2026-12-18T00:00:00.000Z" }] };
+  const root = await project(t, {
+    ".github/workflows/check.yml": "run: pdd-kit tool tla tlc Example.tla",
+    ".pdd-kit/state/progress.json": JSON.stringify({ version: 1, setup: [], plans: [plan], active: { kind: "plan", slug: plan.slug } }),
+  });
+  const { files } = await openStep(root, "Build and CI check the proof");
+  assert.deepEqual(files?.files.map(file => file.path), [".github/workflows/check.yml"]);
+  assert.equal(files?.evidence, undefined);
 });
 
 test("the open preview's files follow the record, o opens the file it was pressed on, and an editor that throws leaves the panel working", native, async t => {

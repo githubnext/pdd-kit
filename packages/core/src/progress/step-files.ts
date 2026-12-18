@@ -9,6 +9,7 @@ import { dirname, join, posix } from "node:path";
 import { containedFolder } from "../backends/contained-writes.ts";
 import { leanBase } from "../backends/lemmascript/lean-modules.ts";
 import { isTypeScript } from "../backends/lemmascript/unit.ts";
+import { gateBackends } from "../backends/trust-kit/file.ts";
 import { leavesFolder } from "../leaves-folder.ts";
 import { planFormalLinks } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
@@ -174,10 +175,12 @@ export async function stepFiles(root: string, open: Openable, signal?: AbortSign
     case 6:
       return { files: [...contractFiles.filter(entry => unit.sources.includes(entry.path)), ...proofFiles], evidence: await proved() };
     case 7: {
+      const workflows = (await filesIn(root, ".github/workflows", text => text.includes("pdd-kit"))).map(path => file(path, "CI workflow"));
+      const backends = record.plans.find(entry => entry.slug === slug)?.backends ?? [];
+      if (!gateBackends.some(backend => backends.includes(backend))) return { files: workflows };
       const gate = await filesIn(root, ".github/pdd-kit");
-      const workflows = await filesIn(root, ".github/workflows", text => text.includes("pdd-kit"));
       return {
-        files: [...gate.map(path => file(path, "Trust gate")), ...workflows.map(path => file(path, "CI workflow"))],
+        files: [...gate.map(path => file(path, "Trust gate")), ...workflows],
         evidence: await evidenceOf(root, record, { target, step: "ship.done" }, "CI's trust gate is current", signal),
       };
     }

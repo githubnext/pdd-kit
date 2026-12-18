@@ -356,17 +356,13 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   let unwatch: (() => void) | undefined;
   let closed = false;
   let selected: string | undefined;
-  let open: { key: string; target: Openable; preview: Preview; scroll: number; file: number } | undefined;
+  let open: { target: Openable; preview: Preview; scroll: number; file: number; files: StepFiles | undefined; request?: AbortController } | undefined;
   let lastWidth = 80;
   let readRequest = 0;
   let reading: { view: FileView; scroll: number; layout: (width: number) => readonly string[]; lines?: { width: number; lines: readonly string[] } } | undefined;
   const aborter = new AbortController();
   const previews = new Map<string, Preview>();
-  const stepFileCache = new Map<string, StepFiles>();
-  const shown = (current: { key: string; preview: Preview }): Preview => {
-    const files = stepFileCache.get(current.key);
-    return files === undefined ? current.preview : { ...current.preview, files };
-  };
+  const shown = ({ preview, files }: NonNullable<typeof open>): Preview => files === undefined ? preview : { ...preview, files };
   const root = progressRoot(cwd).catch(() => cwd);
   const openables = () => panelChecklist(content).flatMap(row => row.open === undefined ? [] : [row.open]);
   const load = async () => {
@@ -377,16 +373,24 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     content = { groups: view?.groups ?? [], ...view?.title === undefined ? {} : { heading: view.title }, ...view?.now === undefined ? {} : { now: view.now }, ...view?.nowTone === undefined ? {} : { nowTone: view.nowTone }, ...view?.next === undefined ? {} : { next: view.next }, ...decisions.length === 0 ? {} : { decisions } };
     const keys = openables().map(entry => entry.key);
     if (selected === undefined || !keys.includes(selected)) selected = keys.findLast((key, index) => openables()[index]!.kind === "step") ?? keys[0];
-    if (open !== undefined) void loadFiles(open.key, open.target);
+    if (open !== undefined) void loadFiles(open);
     host.requestRender();
   };
-  const loadFiles = async (key: string, target: Openable) => {
-    const { stepFiles } = await import("./step-files.ts");
-    const files = await stepFiles(await root, target, aborter.signal).catch(() => undefined);
-    if (closed || files === undefined) return;
-    stepFileCache.set(key, files);
-    if (open?.key !== key) return;
-    open.file = Math.max(0, Math.min(open.file, openableFiles(files).length - 1));
+  const loadFiles = async (current: NonNullable<typeof open>) => {
+    const { target } = current;
+    if (target.kind !== "step" || target.key === "quick") return;
+    current.request?.abort();
+    current.request = new AbortController();
+    const { signal } = current.request;
+    const [at, { stepFiles }] = await Promise.all([root, import("./step-files.ts")]);
+    if (closed || current !== open || signal.aborted) return;
+    const files = await stepFiles(at, target, signal).catch(() => undefined);
+    if (closed || current !== open || signal.aborted) return;
+    const chosen = openableFiles(current.files)[current.file];
+    const next = openableFiles(files);
+    const index = chosen === undefined ? -1 : next.findIndex(file => file.path === chosen.path && file.anchor === chosen.anchor);
+    current.files = files;
+    current.file = index >= 0 ? index : Math.max(0, Math.min(current.file, next.length - 1));
     host.requestRender();
   };
   const show = async (target: Openable) => {
@@ -395,9 +399,9 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     const initial = cached === undefined || cached.chat.state === "loading" ? previewOf(target) : cached;
     if (initial.chat.state === "loading") previews.set(key, initial);
     readRequest++;
-    open = { key, target, preview: initial, scroll: 0, file: 0 };
+    open = { target, preview: initial, scroll: 0, file: 0, files: undefined };
     host.requestRender();
-    void loadFiles(key, target);
+    void loadFiles(open);
     if (initial.chat.state !== "loading") return;
     const { findChatPlace, readerContext, withHostReaders } = await import("./chat-find.ts");
     if (closed || open?.preview !== initial) return;
@@ -407,7 +411,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     const preview = previewFound(initial, result, readers);
     previews.set(key, preview);
     if (open?.preview !== initial) return;
-    open = { ...open, preview };
+    open.preview = preview;
     host.requestRender();
   };
   void root.then(at => {
@@ -416,6 +420,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   void load();
   const dispose = () => {
     closed = true;
+    open?.request?.abort();
     aborter.abort();
     unwatch?.();
   };
@@ -443,7 +448,9 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   };
   const read = async (file: StepFile) => {
     const request = ++readRequest;
-    const view = await readFileView(await root, file);
+    const at = await root;
+    if (closed || open === undefined || request !== readRequest) return;
+    const view = await readFileView(at, file);
     if (closed || view === undefined || open === undefined || request !== readRequest) return;
     reading = { view, scroll: 0, layout: width => fileViewLines(view, width, { ...host.renderMarkdown === undefined ? {} : { renderMarkdown: host.renderMarkdown }, measure: host.measure }) };
     host.requestRender();
@@ -458,6 +465,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
       if (reading !== undefined) reading.lines = undefined;
     },
     handleInput(data) {
+      if (closed) return false;
       const key = host.keyOf?.(data) ?? (data === "j" ? "down" : data === "k" ? "up" : undefined);
       if (reading !== undefined) {
         if (host.isClose(data)) {
@@ -488,11 +496,12 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
       if (open !== undefined) {
         if (host.isClose(data)) {
           readRequest++;
+          open.request?.abort();
           open = undefined;
           host.requestRender();
           return true;
         }
-        const files = openableFiles(shown(open).files);
+        const files = openableFiles(open.files);
         if (files.length > 0 && (key === "up" || key === "down")) {
           open.file = Math.max(0, Math.min(files.length - 1, open.file + (key === "down" ? 1 : -1)));
           keepFileInView(open);

@@ -24,7 +24,7 @@ const noAgents = Object.fromEntries(["ATOMIC_SESSION_ID", "PI_SESSION_ID", "CLAU
 
 async function project(t: TestContext): Promise<string> {
   const root = temporary("pdd-kit-chat-links-");
-  t.after(() => rm(root, { recursive: true, force: true }));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 5 }));
   return root;
 }
 

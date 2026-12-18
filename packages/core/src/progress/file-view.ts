@@ -7,6 +7,7 @@ import { join, win32 } from "node:path";
 
 import { programAt, resolveProgram, spawnProgram, type ResolvedProgram } from "../program-launch.ts";
 import { printedText } from "../workflows/lib/printed-path.ts";
+import { columnsOf, splitColumns } from "./columns.ts";
 import { readProjectFile } from "./progress-record.ts";
 import type { StepFile } from "./step-files.ts";
 
@@ -63,31 +64,15 @@ export function fileViewLines(view: FileView, width: number, layout: FileLayout 
   const lines = view.text.replace(/\n$/, "").split(/\r?\n/).map(line => printedText(line.replaceAll("\t", "  ")));
   if (layout.renderMarkdown !== undefined && isMarkdown(view.path)) return layout.renderMarkdown(lines.join("\n"), width);
   const gutter = String(view.firstLine + lines.length - 1).length;
-  const measure = layout.measure ?? ((text: string) => [...text].length);
+  const measure = layout.measure ?? columnsOf;
   return lines.flatMap((line, index) => {
-    const [first = "", ...rest] = cut(line, Math.max(8, width - gutter - 2), measure);
+    if (width < gutter + 4) return splitColumns(line, width, measure);
+    const [first = "", ...rest] = splitColumns(line, width - gutter - 2, measure);
     return [[String(view.firstLine + index).padStart(gutter), first].join("  "), ...rest.map(more => [" ".repeat(gutter), more].join("  "))];
   });
 }
 
-/** `line` cut into pieces of at most `room` columns as `measure` counts them, keeping its spaces, as code is read. */
-export function cut(line: string, room: number, measure: (text: string) => number): string[] {
-  const pieces: string[] = [];
-  let piece = "";
-  let used = 0;
-  for (const character of line) {
-    const columns = measure(character);
-    if (used + columns > room && piece !== "") {
-      pieces.push(piece);
-      piece = "";
-      used = 0;
-    }
-    piece += character;
-    used += columns;
-  }
-  pieces.push(piece);
-  return pieces;
-}
+export { splitColumns as cut };
 
 /** VS Code's command on `platform`: on Windows, the `code.cmd` launcher its installer puts on PATH, by its absolute path. */
 function codeCommand(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, exists: (path: string) => boolean): ResolvedProgram | undefined {

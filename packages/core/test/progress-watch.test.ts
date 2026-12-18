@@ -44,6 +44,7 @@ test("columns count as a terminal draws them: the panel's marks, box lines and b
   assert.equal(columnsOf("\x1b[1mPDD Kit\x1b[22m \x1b[32m✓\x1b[39m"), 9);
   assert.equal(columnsOf("退款"), 4);
   assert.equal(columnsOf("ok 👍"), 5);
+  assert.equal(columnsOf("1️⃣"), 2);
   assert.equal(columnsOf("e\u0301"), 1);
 });
 
