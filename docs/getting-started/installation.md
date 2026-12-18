@@ -239,7 +239,17 @@ To update to the latest stable release, run:
 pdd-kit update
 ```
 
-`pdd-kit update` asks GitHub for the latest stable release and compares its version with yours. If yours is as new, it says so and changes nothing. It never installs a prerelease or an older release. Otherwise it runs the installer that came with your release for the new version. The installer checks the release's SHA-256 sums and provenance, replaces your copy only after the new one loads, and runs setup again. Setup sets up the agents that you named in your last `pdd-kit setup --agents`, or every agent that it finds, and says which agents to restart. Your settings, projects, and their progress records stay as they are. If the update fails, your installed version stays and works as before.
+`pdd-kit update` asks GitHub for the latest stable release. If your version is as new or newer, it says so and changes nothing. It never installs a prerelease or downgrades your copy. If GitHub requires a sign-in, run `gh auth login` first. `PDD_KIT_OFFLINE=1` stops the command before it contacts GitHub. `PDD_KIT_NO_UPDATE_CHECK=1` doesn't block a manual update.
+
+For a newer release, the installer that came with your copy checks the download's SHA-256 and, when possible, its [build provenance](../reference/verifying-your-install.md#check-a-release-download). If it can't check provenance, it warns you. A failed check stops the update.
+
+The update leaves your projects and their progress records alone. After replacing your copy, the installer repeats your last setup and tells you which agents to restart or reload:
+
+- If you last ran `pdd-kit setup --agents claude,codex`, for example, it sets up only Claude Code and Codex.
+- If you ran setup without `--agents`, it sets up every supported agent it finds.
+- If there's no `~/.pdd-kit/setup.json`, as after a fresh `--minimal` install, it skips setup. If the record is unreadable or invalid, the update stops before installation.
+
+If the installer stops, run `pdd-kit --version` to see which version is installed. The new version may already be in place. If setup failed, fix the error and run `pdd-kit setup` again with the same agent selection. Running `pdd-kit update` again won't repeat setup if you're already up to date.
 
 You can also [run the installer](#run-the-installer) from `main` without a version or prerelease option. Don't reuse a command from an older release's notes: it requests that exact version.
 

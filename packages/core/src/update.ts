@@ -1,34 +1,33 @@
-/**
- * `pdd-kit update`: installs the latest stable release over the installer's copy of PDD Kit, with that copy's own
- * installer, so the update checks the release's SHA-256 sums and provenance, and replaces the copy only once the new one
- * loads, as a fresh install does. The installer then runs pdd-kit setup again, for the agents setup last set up.
- */
-import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+/** `pdd-kit update` runs the installed copy's own installer for a newer stable release. */
+import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { ToolHelp } from "./backends/tool-help.ts";
 import { resolveProgram, spawnProgram } from "./program-launch.ts";
-import { compareVersions, latestStableRelease, pddKitVersion } from "./update-check.ts";
+import { isAgent } from "./progress/chat-place.ts";
+import { compareVersions, isStableRelease, latestStableRelease, pddKitVersion } from "./update-check.ts";
+import { isSourceCheckout, updateAction } from "./update-rules.ts";
+import { printedPath } from "./workflows/lib/printed-path.ts";
 
 export const updateHelp: ToolHelp = {
-  summary: "Updates PDD Kit to its latest stable release, then sets up your coding agents again.",
+  summary: "Updates PDD Kit to the latest stable release, keeping your choice of agents.",
   usage: "pdd-kit update",
   details: [
-    "It asks GitHub for PDD Kit's latest stable release, never a prerelease, and compares its version with this one by number. When this one is as new, it says so and changes nothing; it never installs an older release.",
-    "Otherwise it runs the installer that came with this PDD Kit (scripts/install.sh, or install.ps1 on Windows) for that release. The installer checks the release's SHA-256 sums and build provenance, unpacks it beside this copy, and replaces this copy only once the new one's native module loads, so a failed update leaves PDD Kit as it was. It then runs pdd-kit setup, for the agents named in the last pdd-kit setup --agents, else for every agent it finds, and says which agents to restart or reload. Your settings, projects and their progress records stay as they are.",
-    "A PDD Kit run from a source checkout isn't the installer's copy, so it isn't replaced: update the checkout with git instead.",
-    "Agents show a notice when a newer stable release is out; PDD_KIT_NO_UPDATE_CHECK=1 or PDD_KIT_OFFLINE=1 turns that off.",
+    "It asks GitHub for the latest stable release. If your version is as new or newer, it changes nothing. Otherwise your installer checks the download's SHA-256 and verifies build provenance when possible. It warns if it can't check provenance. A failed check stops the update.",
+    "The installer repeats your last pdd-kit setup: only the agents you named with --agents, or all supported agents it finds if you named none. With no setup record, as after a fresh --minimal install, it skips setup. An invalid or unreadable record stops the update.",
+    "Setup runs after replacement. If the installer stops, run pdd-kit --version. If setup failed, fix the error and run pdd-kit setup with your original agent selection.",
+    "Update a source checkout with git instead. PDD_KIT_OFFLINE=1 blocks updates and notices. PDD_KIT_NO_UPDATE_CHECK=1 turns off only the background check and notice.",
   ],
   options: [],
   exitCodes: [
-    { term: "0", description: "PDD Kit is up to date, or it was updated and set up again." },
-    { term: "1", description: "The latest release couldn't be looked up, this PDD Kit runs from a source checkout, or the installer or setup failed." },
+    { term: "0", description: "PDD Kit is up to date, or the update succeeded." },
+    { term: "1", description: "The update couldn't run, or the lookup, installer or setup failed." },
     { term: "2", description: "An argument or option wasn't recognized." },
   ],
   example: "pdd-kit update",
-  expectedOutput: "Updating PDD Kit from 0.0.8 to 0.0.9.\n…\nPDD Kit 0.0.9 is set up for Claude Code. Restart Claude Code.",
+  expectedOutput: "Updating PDD Kit from 0.0.8 to 0.0.9.\nPDD Kit 0.0.9 installed for Claude Code.\n…\nUpdated PDD Kit from 0.0.8 to 0.0.9.",
 };
 
 type Io = { out(text: string): void; err(text: string): void };
@@ -50,15 +49,29 @@ const pddKitFolder = resolve(fileURLToPath(new URL("../../..", import.meta.url))
 /** The installer's mark in its copy of PDD Kit, which a source checkout lacks. */
 const releaseMark = ".pdd-kit-installer";
 
-/** The agents the last pdd-kit setup --agents named, from setup's record, or undefined when it named none. */
-function setUpAgents(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] | undefined {
+type Setup = { minimal?: true; agents?: string };
+
+/** A fresh --minimal install has no record. Setup without --agents writes one, even if it's just {}. */
+function setupOptions(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): Setup | { problem: string } {
   const home = (platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
+  const path = join(home, ".pdd-kit", "setup.json");
+  const unreadable = { problem: `Couldn't read ${printedPath(path)}.` };
+  const invalid = { problem: `Invalid setup record or agent selection in ${printedPath(path)}.` };
+  let record: unknown;
   try {
-    const { agents } = JSON.parse(readFileSync(join(home, ".pdd-kit", "setup.json"), "utf8")) as { agents?: unknown };
-    return Array.isArray(agents) && agents.length > 0 && agents.every(id => typeof id === "string" && /^[a-z-]+$/.test(id)) ? agents : undefined;
-  } catch {
-    return undefined;
+    const file = lstatSync(path, { throwIfNoEntry: false });
+    if (!file) return { minimal: true };
+    if (!file.isFile()) return unreadable;
+    record = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    // A JSON parse error can quote private settings from the record.
+    return error instanceof SyntaxError ? invalid : unreadable;
   }
+  if (typeof record !== "object" || record === null || Array.isArray(record)) return invalid;
+  if (!("agents" in record)) return {};
+  const { agents } = record;
+  if (!Array.isArray(agents) || agents.length === 0 || !agents.every(id => typeof id === "string" && isAgent(id))) return invalid;
+  return { agents: agents.join(",") };
 }
 
 function spawnInstaller(program: string, args: string[], options: { stdin?: string; env: NodeJS.ProcessEnv }): Promise<number> {
@@ -79,50 +92,65 @@ export async function runUpdate(io: Io, call: UpdateCall = {}): Promise<number> 
   const platform = call.platform ?? process.platform;
   const installed = call.installed ?? pddKitVersion;
   const app = call.app ?? pddKitFolder;
-  if (installed === "0.0.0" || !existsSync(join(app, releaseMark))) {
-    io.err(`This PDD Kit runs from a source checkout in ${app}, which pdd-kit update doesn't replace. To update it, run git pull in that folder, then npm ci and pdd-kit setup.\n`);
+  if (isSourceCheckout(installed, existsSync(join(app, releaseMark)))) {
+    io.err(`This PDD Kit runs from a source checkout in ${printedPath(app)}, which pdd-kit update doesn't replace. To update it, run git pull in that folder, then run the installer there again.\n`);
+    return 1;
+  }
+  if (env.PDD_KIT_OFFLINE && env.PDD_KIT_OFFLINE !== "0") {
+    io.err("PDD_KIT_OFFLINE is set. Unset it to let pdd-kit update look up and download a release.\n");
     return 1;
   }
   let latest: string;
   try {
-    latest = await (call.latest ?? latestStableRelease)();
+    latest = call.latest ? await call.latest() : await latestStableRelease(undefined, env);
   } catch (error) {
     io.err(`Couldn't look up PDD Kit's latest release, so nothing changed: ${(error as Error).message}\n`);
     return 1;
   }
-  const order = compareVersions(latest, installed);
-  if (order === undefined) {
-    io.err(`Couldn't compare PDD Kit ${installed} with the latest release, ${latest}, so nothing changed.\n`);
-    return 1;
-  }
-  if (order === 0) {
+  const decision = updateAction(isStableRelease(latest), compareVersions(latest, installed) ?? 2);
+  if (decision === "current") {
     io.out(`PDD Kit ${installed} is the latest stable release. Nothing to update.\n`);
     return 0;
   }
-  if (order < 0) {
+  if (decision === "newer") {
     io.out(`PDD Kit ${installed} is newer than the latest stable release, ${latest}, so nothing changed.\n`);
     return 0;
   }
+  if (decision !== "install") {
+    io.err(`Couldn't compare PDD Kit ${installed} with a valid stable release, so nothing changed.\n`);
+    return 1;
+  }
+  const setup = setupOptions(env, platform);
+  if ("problem" in setup) {
+    io.err(`${setup.problem} Fix the record and run pdd-kit update again. Nothing was installed.\n`);
+    return 1;
+  }
+  const { minimal, agents } = setup;
   io.out(`Updating PDD Kit from ${installed} to ${latest}.\n`);
-  const agents = setUpAgents(env, platform);
   const run = call.run ?? spawnInstaller;
-  let status: number;
+  let failure: string | undefined;
   try {
+    let status: number;
     if (platform === "win32") {
-      // The installer's path reaches PowerShell as data, in the environment, never as command text.
-      const script = `& ([scriptblock]::Create((Get-Content -Raw -LiteralPath $env:PDD_KIT_INSTALLER))) -Version '${latest}'${agents ? ` -Agents ${agents.join(",")}` : ""}`;
-      status = await run("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], { env: { ...env, PDD_KIT_INSTALLER: join(app, "scripts", "install.ps1") } });
+      // Like the downloaded installer, a script block has no checkout root. Keep all values out of command text.
+      const script = "& ([scriptblock]::Create([IO.File]::ReadAllText($env:PDD_KIT_INSTALLER))) -Version $env:PDD_KIT_UPDATE_TAG";
+      const options = minimal ? " -Minimal" : agents ? " -Agents $env:PDD_KIT_UPDATE_AGENTS" : "";
+      status = await run("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script + options], {
+        env: { ...env, PDD_KIT_INSTALLER: join(app, "scripts", "install.ps1"), PDD_KIT_UPDATE_TAG: latest, PDD_KIT_UPDATE_AGENTS: agents },
+      });
     } else {
       // On stdin, as `curl … | bash` runs it: run as a file from the app's folder, install.sh would take that folder for a
       // checkout and install it in place.
-      status = await run("bash", ["--norc", "--noprofile", "-s", "--", "--version", latest, ...agents ? ["--agents", agents.join(",")] : []], { stdin: join(app, "scripts", "install.sh"), env });
+      const options = minimal ? ["--minimal"] : agents ? ["--agents", agents] : [];
+      status = await run("bash", ["--norc", "--noprofile", "-s", "--", "--version", latest, ...options], { stdin: join(app, "scripts", "install.sh"), env });
     }
+    if (status !== 0) failure = `PDD Kit's installer stopped (exit code ${status}). See the output above.`;
   } catch (error) {
-    io.err(`Couldn't start PDD Kit's installer, so nothing changed: ${(error as Error).message}\n`);
-    return 1;
+    failure = `Couldn't run PDD Kit's installer: ${(error as Error).message}`;
   }
-  if (status !== 0) {
-    io.err(`PDD Kit's installer stopped (exit code ${status}); the output above says why. Unless it says that it replaced PDD Kit, ${installed} is still installed and works as before.\n`);
+  if (failure) {
+    const retry = minimal ? "" : ` If setup failed, fix the error and run pdd-kit setup${agents ? ` --agents ${agents}` : ""}.`;
+    io.err(`${failure}\nRun pdd-kit --version to check which version is installed.${retry}\n`);
     return 1;
   }
   io.out(`Updated PDD Kit from ${installed} to ${latest}.\n`);

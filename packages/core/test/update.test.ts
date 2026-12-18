@@ -126,41 +126,112 @@ function release(setup?: object) {
   const app = temporary();
   writeFileSync(join(app, ".pdd-kit-installer"), "");
   const env = homeWith();
-  if (setup) {
-    mkdirSync(join(env.HOME!, ".pdd-kit"), { recursive: true });
-    writeFileSync(join(env.HOME!, ".pdd-kit", "setup.json"), JSON.stringify(setup));
-  }
-  const runs: { program: string; args: string[]; stdin?: string }[] = [];
+  const record = join(env.HOME!, ".pdd-kit", "setup.json");
+  mkdirSync(join(env.HOME!, ".pdd-kit"), { recursive: true });
+  if (setup) writeFileSync(record, JSON.stringify(setup));
+  const runs: { program: string; args: string[]; stdin?: string; env: NodeJS.ProcessEnv }[] = [];
   const lines: string[] = [];
   const io = { out: (text: string) => void lines.push(text), err: (text: string) => void lines.push(text) };
   const call = (latest: string | Error, status = 0): UpdateCall => ({
     env, app, installed: "0.0.8", platform: "linux",
     latest: async () => { if (latest instanceof Error) throw latest; return latest; },
-    run: async (program, args, options) => { runs.push({ program, args, stdin: options.stdin }); return status; },
+    run: async (program, args, options) => { runs.push({ program, args, ...options }); return status; },
   });
-  return { app, io, runs, lines, call };
+  return { app, env, record, io, runs, lines, call };
 }
 
 test("pdd-kit update runs the installed installer for a newer release, for the agents setup last named", async () => {
   const r = release({ agents: ["claude", "codex"] });
   assert.equal(await runUpdate(r.io, r.call("0.0.10")), 0);
-  assert.deepEqual(r.runs, [{ program: "bash", args: ["--norc", "--noprofile", "-s", "--", "--version", "0.0.10", "--agents", "claude,codex"], stdin: join(r.app, "scripts", "install.sh") }]);
+  assert.deepEqual(r.runs, [{ program: "bash", args: ["--norc", "--noprofile", "-s", "--", "--version", "0.0.10", "--agents", "claude,codex"], stdin: join(r.app, "scripts", "install.sh"), env: r.env }]);
   assert.match(r.lines.join(""), /Updated PDD Kit from 0\.0\.8 to 0\.0\.10\./);
 });
 
-test("pdd-kit update changes nothing when up to date, newer, offline, or a source checkout, and says why a failed update failed", async () => {
+test("pdd-kit update keeps a fresh --minimal install minimal, but repeats normal setup for an empty record", async () => {
+  for (const [setup, options] of [[undefined, ["--minimal"]], [{}, []]] as const) {
+    const r = release(setup);
+    assert.equal(await runUpdate(r.io, r.call("v0.0.9")), 0);
+    assert.deepEqual(r.runs[0]?.args, ["--norc", "--noprofile", "-s", "--", "--version", "v0.0.9", ...options]);
+  }
+});
+
+test("pdd-kit update passes the Windows installer path, tag and agents as data, not PowerShell code", async () => {
+  for (const [setup, options] of [[undefined, " -Minimal"], [{}, ""], [{ agents: ["pi", "amp"] }, " -Agents $env:PDD_KIT_UPDATE_AGENTS"]] as const) {
+    const r = release(setup);
+    r.env.HOME = home(); // Windows setup uses USERPROFILE, not HOME.
+    assert.equal(await runUpdate(r.io, { ...r.call("v0.0.9"), platform: "win32" }), 0);
+    const { program, args, env } = r.runs[0]!;
+    assert.equal(program, "powershell");
+    assert.deepEqual(args.slice(0, -1), ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]);
+    const script = args.at(-1)!;
+    assert.ok(!script.includes(r.app));
+    assert.doesNotMatch(script, /v0\.0\.9|pi,amp/);
+    assert.match(script, /\$env:PDD_KIT_INSTALLER/);
+    assert.ok(script.endsWith(` -Version $env:PDD_KIT_UPDATE_TAG${options}`));
+    assert.equal(env.PDD_KIT_INSTALLER, join(r.app, "scripts", "install.ps1"));
+    assert.equal(env.PDD_KIT_UPDATE_TAG, "v0.0.9");
+    assert.equal(env.PDD_KIT_UPDATE_AGENTS, setup && "agents" in setup ? "pi,amp" : undefined);
+  }
+});
+
+test("pdd-kit update stops before installing if setup's record is malformed or unreadable", async () => {
+  for (const contents of ['{"private value"', "null", "[]", '{"agents":[]}', '{"agents":"claude"}', '{"agents":["claude","unknown"]}', undefined]) {
+    const r = release();
+    if (contents === undefined) mkdirSync(r.record);
+    else writeFileSync(r.record, contents);
+    assert.equal(await runUpdate(r.io, r.call("0.0.9")), 1, contents);
+    assert.deepEqual(r.runs, []);
+    assert.match(r.lines.join(""), contents === undefined ? /read .*setup\.json/ : /invalid .*setup\.json/i);
+    assert.doesNotMatch(r.lines.join(""), /private value/);
+  }
+});
+
+test("pdd-kit update refuses a prerelease, a checkout tag or a version it can't compare", async () => {
+  for (const [installed, latest] of [["0.0.8", "0.0.9-rc.1"], ["0.0.8", "0.0.0"], ["0.0.8", "latest"], ["unknown", "0.0.9"]] as const) {
+    const r = release({});
+    assert.equal(await runUpdate(r.io, { ...r.call(latest), installed }), 1, latest);
+    assert.deepEqual(r.runs, []);
+    assert.match(r.lines.join(""), /nothing changed/);
+  }
+});
+
+test("pdd-kit update skips even the lookup offline or in a checkout, but not when only notices are off", async t => {
+  const r = release({});
+  const latest = t.mock.fn(async () => "0.0.9");
+  const call = { ...r.call("0.0.9"), latest };
+  assert.equal(await runUpdate(r.io, { ...call, installed: "0.0.0" }), 1);
+  assert.equal(await runUpdate(r.io, { ...call, app: temporary() }), 1);
+  assert.match(r.lines.join(""), /source checkout.*git pull/);
+  r.env.PDD_KIT_OFFLINE = "1";
+  assert.equal(await runUpdate(r.io, call), 1);
+  assert.match(r.lines.join(""), /PDD_KIT_OFFLINE/);
+  assert.equal(latest.mock.callCount(), 0);
+  assert.deepEqual(r.runs, []);
+  r.env.PDD_KIT_OFFLINE = "0";
+  r.env.PDD_KIT_NO_UPDATE_CHECK = "1";
+  assert.equal(await runUpdate(r.io, call), 0);
+  assert.equal(r.runs.length, 1);
+});
+
+test("pdd-kit update changes nothing when current, newer or unable to look up a release", async () => {
   for (const [latest, code, said] of [["0.0.8", 0, /is the latest stable release/], ["0.0.7", 0, /newer than the latest stable release, 0\.0\.7/], [new Error("offline"), 1, /Couldn't look up .*offline/]] as const) {
     const r = release();
     assert.equal(await runUpdate(r.io, r.call(latest)), code);
     assert.deepEqual(r.runs, []);
     assert.match(r.lines.join(""), said);
   }
-  const checkout = release();
-  assert.equal(await runUpdate(checkout.io, { ...checkout.call("0.0.9"), installed: "0.0.0" }), 1);
-  assert.deepEqual(checkout.runs, []);
-  assert.match(checkout.lines.join(""), /source checkout.*git pull/);
-  const failing = release();
-  assert.equal(await runUpdate(failing.io, failing.call("0.0.9", 1)), 1);
-  assert.equal(failing.runs.length, 1);
-  assert.match(failing.lines.join(""), /0\.0\.8 is still installed/);
+});
+
+test("a failed installer may already have replaced PDD Kit: check the version and retry only the original setup", async () => {
+  for (const [setup, retry] of [[undefined, undefined], [{}, "pdd-kit setup"], [{ agents: ["claude", "codex"] }, "pdd-kit setup --agents claude,codex"]] as const) {
+    const r = release(setup);
+    assert.equal(await runUpdate(r.io, r.call("0.0.9", 1)), 1);
+    assert.equal(r.runs.length, 1);
+    const text = r.lines.join("");
+    assert.match(text, /exit code 1/);
+    assert.match(text, /pdd-kit --version/);
+    assert.doesNotMatch(text, /still installed|nothing changed|works as before/);
+    if (retry) assert.ok(text.includes(`${retry}.`), text);
+    else assert.doesNotMatch(text, /pdd-kit setup/);
+  }
 });
