@@ -575,10 +575,90 @@ prove_correct chooseLayout by
 
 set_option maxHeartbeats 1600000 in
 prove_correct metroLayout by
-  velvet_vcgen [metroLayout] with (expose_names; try finish)
+  velvet_vcgen [metroLayout] with (expose_names)
+  all_goals (try simp only [natCast_def] at *)
   all_goals first
     | omega
+    | (simp; done)
+    | (intro q hq; simp at hq; done)
     | (have h := h_loop_1; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega)
+    | (have h := h_loop_1; omega)
+    | (have h := h_loop_1; rw [Int.toNat_lt_toNat (by omega)]; omega)
+    | (have h : s < (stations.size : Int) := h_loop_1; omega)
+    | (have := narrowMap_spec width; simpa using this)
+    | (intro h; exact (ensures_9 (by omega)).1)
+    | (intro i hi
+       rcases ensures_10 i hi (by omega) with h | h
+       · exact Or.inl h.1
+       · exact Or.inr h.1)
+    | (intro i hi
+       obtain ⟨h1, h2⟩ := ensures_15 i hi
+       rw [ensures_2 i hi] at h1
+       rw [ensures_2_1 i hi] at h2
+       exact ⟨h1, h2⟩)
+    | (intro t ht
+       obtain ⟨h1, h2⟩ := ensures_16 t ht
+       rw [ensures_4 t ht] at h1
+       rw [ensures_4_1 t ht] at h2
+       exact ⟨h1, h2⟩)
+    | (intro hw i hi
+       have hx := ensures_14 i (by omega) (by omega)
+       have hs := ensures_11 i (by omega)
+       by_cases hn : narrowMap width = true
+       · rw [if_pos hn] at hx; omega
+       · rw [if_neg hn] at hx
+         have hnw : 5 ≤ width := by
+           have := narrowMap_spec width; simp only [hn, false_iff, not_lt, Bool.false_eq_true] at this; omega
+         by_cases hp : 1 < a_2.perRow
+         · have ht := ensures_5 hn hp
+           have hl := (ensures_15 i (by omega)).1
+           have h1 : 1 ≤ Pure.larger 1 ↑(Pure.textAt a.labels ↑i).length := by unfold Pure.larger; split_ifs <;> omega
+           constructor
+           · split_ifs at hx <;> omega
+           · omega
+         · have hp1 : a_2.perRow = 1 := by omega
+           rw [hp1] at hx hs
+           split_ifs at hx <;> omega)
+    | (intro i hi
+       obtain ⟨m0, m1, m2, m3⟩ := ensures_4_3 i (by omega)
+       have hr : r = a_3.size := by omega
+       rw [numberAt_in _ _ _ (by omega)]
+       refine ⟨m0, m1, ?_, ?_⟩
+       · rw [numberAt_eq, if_pos ⟨m0, m1⟩]; exact m2
+       · rw [numberAt_eq, if_pos ⟨m0, m1⟩, numberAt_eq, if_pos ⟨m0, by omega⟩, invariant_7 _ (by omega)]
+         split_ifs with hc
+         · have h3 := m3 (by omega)
+           rw [show (a_2.chosen.rows[i]! + 1).toNat = (a_2.chosen.rows[i]!).toNat + 1 by omega] at h3
+           omega
+         · omega)
+    | (simp only [Array.size_push]; omega)
+    | (intro q hq
+       first
+       | (have := invariant_6 q (by omega); omega)
+       | (have := invariant_12 q (by omega); omega)
+       | (have := invariant_17 q (by omega); omega))
+    | (intro q hq
+       simp only [Array.size_push] at hq
+       by_cases hql : q < rowLine.size
+       · rw [push_get_lt hql]
+         first
+         | (have := invariant_17 q hql; omega)
+         | (have := invariant_12 q hql; omega)
+         | (have := invariant_23 q hql; have := invariant_19; omega)
+         | (have := invariant_6 q hql; omega)
+       · rw [push_get_at (by omega)]
+         first | omega | (have := invariant_19; omega))
+    | (intro q hq
+       simp only [Array.size_push] at hq
+       by_cases hql : q < rowSize.size
+       · rw [push_get_lt hql]; exact invariant_7 q hql
+       · rw [push_get_at (by omega)]
+         have hq' : q = r := by omega
+         subst hq'
+         rw [ensures_1_4, numberAt_in _ _ _ (by omega)]
+         first
+         | (rw [ensures_1_5, if_pos if_cond, show (↑q : Int) + 1 = ↑(q + 1) by push_cast; rfl, numberAt_in _ _ _ (by omega)])
+         | (rw [if_neg (by omega)]))
     | (trace_state; sorry)
 
 prove_correct selectedFrom by
