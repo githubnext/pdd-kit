@@ -10,7 +10,7 @@ import { runTool } from "../src/backends/tool-cli.ts";
 import { fileSpans, previewOf, previewSpans, selectedFileLine } from "../src/progress/chat-preview.ts";
 import { readProgress } from "../src/progress/progress-record.ts";
 import { progressChecklistRows } from "../src/progress/render.ts";
-import { fileViewLines, headingAnchors, readFileView } from "../src/progress/file-view.ts";
+import { cut, fileViewLines, headingAnchors, readFileView, vsCodeOpener } from "../src/progress/file-view.ts";
 import { besideKind, namedFor, provesCode, sourceLinks, stepFiles } from "../src/progress/step-files.ts";
 import { panelCues, previewRows, progressPanel, type PanelKey } from "../src/progress/view.ts";
 import { eventually } from "./support/eventually.ts";
@@ -144,7 +144,7 @@ test("a file view starts at its anchor's heading and numbers the lines of a file
   const plan = await readFileView(root, { path: "plans/a.md", anchor: "decisions", label: "Decisions", exists: true });
   assert.deepEqual(plan && { text: plan.text, firstLine: plan.firstLine }, { text: "## Decisions\n\n- one\n", firstLine: 3 });
   assert.deepEqual(fileViewLines(plan!, 40), ["3  ## Decisions", "4  ", "5  - one"]);
-  assert.deepEqual(fileViewLines(plan!, 40, text => [`rendered ${text.length}`]), ["rendered 20"]);
+  assert.deepEqual(fileViewLines(plan!, 40, { renderMarkdown: text => [`rendered ${text.length}`] }), ["rendered 19"]);
   const source = await readFileView(root, { path: "src/a.ts", label: "Source", exists: true });
   assert.deepEqual(fileViewLines(source!, 40), ["1  const a = 1;", "2    const b = 2;"]);
   assert.equal(await readFileView(root, { path: "src/gone.ts", label: "Source", exists: false }), undefined);
@@ -210,4 +210,56 @@ test("moving the pointer down a long list of files scrolls the preview to keep i
   assert.ok(!shown.some(line => line.includes("f11.ts")), "a fixed scroll leaves the last file below the box");
   const line = selectedFileLine(preview, 56, 11)!;
   assert.ok(previewRows(preview, 60, 10, line - 1, host, 11).some(line => line.includes("▸ ✓ src/f11.ts")), "scrolled to it, the pointer shows, unnumbered past nine");
+});
+
+test("a file view and a file's label show a project's control characters as text, Markdown included", () => {
+  const view = { path: "plans/a.md", text: "# Title\x1b]0;pwned\x07\nnext\n", firstLine: 1 };
+  const rendered: string[] = [];
+  fileViewLines(view, 40, { renderMarkdown: text => (rendered.push(text), []) });
+  assert.equal(rendered[0], "# Title\\u{1b}]0;pwned\\u{7}\nnext");
+  const lines = fileSpans({ files: [{ path: "plans/a.md", label: "The plan, \x1b[2Jready", exists: true }] }, 60).map(spans => spans.map(span => span.text).join(""));
+  assert.ok(lines.includes("    The plan, \\u{1b}[2Jready"), lines.join("\n"));
+});
+
+test("a file view cuts lines to the columns the host counts, so wide characters stay inside the box", () => {
+  const wide = (text: string) => [...text].reduce((columns, character) => columns + (/\p{Script=Han}/u.test(character) ? 2 : 1), 0);
+  assert.deepEqual(cut("界界界ab", 4, wide), ["界界", "界ab"]);
+  assert.deepEqual(cut("界界界abc", 4, wide), ["界界", "界ab", "c"]);
+  const lines = fileViewLines({ path: "src/a.ts", text: "界".repeat(37), firstLine: 1 }, 40, { measure: wide });
+  assert.ok(lines.every(line => wide(line) <= 40), lines.join("\n"));
+  assert.deepEqual(cut("  x", 8, text => [...text].length), ["  x"]);
+});
+
+test("on Windows VS Code opens through the code.cmd launcher in PATH's absolute folders", () => {
+  const launcher = "C:\\Tools\\VS Code\\bin\\code.cmd";
+  const exists = (path: string) => path === launcher;
+  assert.equal(typeof vsCodeOpener({ Path: "C:\\nowhere;C:\\Tools\\VS Code\\bin" }, "win32", exists), "function");
+  assert.equal(vsCodeOpener({ Path: "Tools\\VS Code\\bin" }, "win32", exists), undefined, "a relative folder is never searched");
+});
+
+test("in a long file, Up moves the view right after paging past its end", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, { "plans/refunds/refund_amount.md": draftPlan, "src/refunds.ts": Array.from({ length: 60 }, (_, index) => `const line${index + 1} = ${index + 1};`).join("\n") });
+  await record(root, "refunds/refund_amount", "plan.intent");
+  await record(root, "refunds/refund_amount", "plan.spec");
+  let wake = () => {};
+  const rendered = () => new Promise<void>(done => void (wake = done));
+  let next = rendered();
+  const panel = progressPanel(root, {
+    measure: text => [...text].length, fit: (text, width) => [...text].slice(0, width).join(""),
+    requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b",
+    keyOf: data => ({ "\r": "open", "\x1b[A": "up", "\x1b[6~": "page-down" } as Record<string, PanelKey>)[data], rows: () => 12, openInEditor: () => {},
+  });
+  t.after(() => panel.dispose());
+  await next;
+  panel.handleInput("\r");
+  await eventually(() => panel.render(90).some(line => line.includes("1. src/refunds.ts")) || undefined, { signal: t.signal });
+  next = rendered();
+  panel.handleInput("\r");
+  await next;
+  for (let page = 0; page < 20; page++) panel.handleInput("\x1b[6~");
+  const bottom = panel.render(90);
+  assert.ok(bottom.some(line => line.includes("const line60")), bottom.join("\n"));
+  panel.handleInput("\x1b[A");
+  assert.notDeepEqual(panel.render(90), bottom, "one Up moves the view");
 });

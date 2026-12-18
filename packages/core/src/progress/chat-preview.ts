@@ -174,7 +174,7 @@ export function fileSpans(files: StepFiles, room: number, style: RenderStyle = {
     const [first = "", ...rest] = wrapText(`${number > 0 ? `${number}. ` : ""}${printedText(filePath(file))}`, room - 4);
     lines.push([{ text: pointed ? filePointer(style) : "  ", ...pointed ? { tone: "strong" as const } : {} }, { text: statusMark(status, style), tone: status }, { text: ` ${first}`, ...pointed ? { tone: "strong" as const } : file.exists ? {} : { tone: "muted" as const } }]);
     for (const line of rest) lines.push([{ text: `    ${line}`, ...file.exists ? {} : { tone: "muted" as const } }]);
-    for (const line of wrapText(file.exists ? file.label : `Not written yet: ${file.label}`, room - 4)) lines.push([{ text: `    ${line}`, tone: "muted" }]);
+    for (const line of wrapText(printedText(file.exists ? file.label : `Not written yet: ${file.label}`), room - 4)) lines.push([{ text: `    ${line}`, tone: "muted" }]);
   }
   if (files.evidence !== undefined) {
     const status = files.evidence.holds ? "done" : "stopped";

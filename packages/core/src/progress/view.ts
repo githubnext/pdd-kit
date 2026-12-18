@@ -358,6 +358,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   let selected: string | undefined;
   let open: { key: string; preview: Preview; scroll: number; file: number } | undefined;
   let lastWidth = 80;
+  let readRequest = 0;
   let reading: { view: FileView; scroll: number; layout: (width: number) => readonly string[]; lines?: { width: number; lines: readonly string[] } } | undefined;
   const aborter = new AbortController();
   const previews = new Map<string, Preview>();
@@ -383,13 +384,16 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     const files = await stepFiles(await root, target, aborter.signal).catch(() => undefined);
     if (closed || files === undefined) return;
     stepFileCache.set(key, files);
-    if (open?.key === key && open.preview.chat.state !== "loading") host.requestRender();
+    if (open?.key !== key) return;
+    open.file = Math.max(0, Math.min(open.file, openableFiles(files).length - 1));
+    host.requestRender();
   };
   const show = async (target: Openable) => {
     const key = JSON.stringify(target);
     const cached = previews.get(key);
     const initial = cached === undefined || cached.chat.state === "loading" ? previewOf(target) : cached;
     if (initial.chat.state === "loading") previews.set(key, initial);
+    readRequest++;
     open = { key, preview: initial, scroll: 0, file: 0 };
     host.requestRender();
     void loadFiles(key, target);
@@ -437,9 +441,10 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     else if (line + 1 >= current.scroll + room) current.scroll = line + 2 - room;
   };
   const read = async (file: StepFile) => {
+    const request = ++readRequest;
     const view = await readFileView(await root, file);
-    if (closed || view === undefined || open === undefined) return;
-    reading = { view, scroll: 0, layout: width => fileViewLines(view, width, host.renderMarkdown) };
+    if (closed || view === undefined || open === undefined || request !== readRequest) return;
+    reading = { view, scroll: 0, layout: width => fileViewLines(view, width, { ...host.renderMarkdown === undefined ? {} : { renderMarkdown: host.renderMarkdown }, measure: host.measure }) };
     host.requestRender();
   };
   return {
@@ -461,7 +466,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
         }
         const by = key === "down" ? 1 : key === "up" ? -1 : key === "page-down" ? page() : key === "page-up" ? -page() : 0;
         if (by !== 0) {
-          reading.scroll = Math.max(0, Math.min(reading.scroll + by, Math.max(0, (reading.lines?.lines.length ?? 0) - 1)));
+          reading.scroll = Math.max(0, Math.min(reading.scroll + by, Math.max(0, readLines(lastWidth).length - (height() - 2))));
           host.requestRender();
           return true;
         }
@@ -473,6 +478,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
       }
       if (open !== undefined) {
         if (host.isClose(data)) {
+          readRequest++;
           open = undefined;
           host.requestRender();
           return true;
@@ -484,8 +490,9 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
           host.requestRender();
           return true;
         }
-        if (files.length > 0 && key === "open") {
-          void read(files[open.file]!);
+        const chosen = files[Math.min(open.file, files.length - 1)];
+        if (chosen !== undefined && key === "open") {
+          void read(chosen);
           return true;
         }
         const by = key === "down" ? 1 : key === "up" ? -1 : key === "page-down" ? page() : key === "page-up" ? -page() : 0;

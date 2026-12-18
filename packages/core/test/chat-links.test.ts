@@ -14,6 +14,7 @@ import { previewFound, previewSpans, previewOf, unreachableWords, wrapText } fro
 import { decisionsIn, planDecisions } from "../src/progress/decisions.ts";
 import { progressFile, readProgress } from "../src/progress/progress-record.ts";
 import { panelCues, progressPanel, previewRows, type PanelKey } from "../src/progress/view.ts";
+import { eventually } from "./support/eventually.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const native = { skip: needsNativeAddon };
@@ -226,9 +227,10 @@ test("the panel's pointer moves over the steps that open, Enter opens a step's c
   next = rendered();
   assert.equal(panel.handleInput("\r"), true);
   await next;
-  next = rendered();
-  if (panel.render(90).some(line => line.includes("Reading the chat…"))) await next;
-  const preview = panel.render(90);
+  const preview = await eventually(() => {
+    const lines = panel.render(90);
+    return lines.some(line => line.includes("Tool · 00:00 · this step")) ? lines : undefined;
+  }, { signal: t.signal });
   assert.ok(preview.some(line => line.includes("Contracts written and checked")), preview.join("\n"));
   assert.ok(preview.some(line => line.includes("Tool · 00:00 · this step")), preview.join("\n"));
   assert.ok(preview.at(-1)!.includes(panelCues.preview.join(" · ")), preview.at(-1));

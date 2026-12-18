@@ -2,9 +2,10 @@
  * A step's file opened inside the /pdd-status panel: its text from the section the step points into, as Markdown the
  * host renders or as numbered lines, and the way out to the person's editor at that line.
  */
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { join, win32 } from "node:path";
 
-import { resolveProgram, spawnProgram } from "../program-launch.ts";
+import { programAt, resolveProgram, spawnProgram, type ResolvedProgram } from "../program-launch.ts";
 import { printedText } from "../workflows/lib/printed-path.ts";
 import { readProjectFile } from "./progress-record.ts";
 import type { StepFile } from "./step-files.ts";
@@ -50,32 +51,55 @@ export async function readFileView(root: string, file: StepFile): Promise<FileVi
   return { path: file.path, ...file.anchor === undefined ? {} : { anchor: file.anchor }, text: shown, firstLine: (at ?? 0) + 1 };
 }
 
+/** How a file view is laid out: the host's Markdown renderer, and how many columns a piece of text takes on its screen. */
+export interface FileLayout { renderMarkdown?: (text: string, width: number) => readonly string[]; measure?: (text: string) => number }
+
 /**
- * A file view as lines `width` wide: Markdown through the host's renderer when it has one, any other text with its
- * line numbers, each line wrapped, and every control character shown as text so a file can't drive the terminal.
+ * A file view as lines `width` columns wide: Markdown through the host's renderer when it has one, any other text with
+ * its line numbers, each line cut to the columns left beside them. Every control character but the line break is shown
+ * as text first, Markdown included, so a file can't drive the terminal.
  */
-export function fileViewLines(view: FileView, width: number, renderMarkdown?: (text: string, width: number) => readonly string[]): readonly string[] {
-  if (renderMarkdown !== undefined && isMarkdown(view.path)) return renderMarkdown(view.text, width);
-  const lines = view.text.replace(/\n$/, "").split(/\r?\n/);
+export function fileViewLines(view: FileView, width: number, layout: FileLayout = {}): readonly string[] {
+  const lines = view.text.replace(/\n$/, "").split(/\r?\n/).map(line => printedText(line.replaceAll("\t", "  ")));
+  if (layout.renderMarkdown !== undefined && isMarkdown(view.path)) return layout.renderMarkdown(lines.join("\n"), width);
   const gutter = String(view.firstLine + lines.length - 1).length;
+  const measure = layout.measure ?? ((text: string) => [...text].length);
   return lines.flatMap((line, index) => {
-    const [first = "", ...rest] = cut(printedText(line.replaceAll("\t", "  ")), Math.max(8, width - gutter - 2));
+    const [first = "", ...rest] = cut(line, Math.max(8, width - gutter - 2), measure);
     return [[String(view.firstLine + index).padStart(gutter), first].join("  "), ...rest.map(more => [" ".repeat(gutter), more].join("  "))];
   });
 }
 
-/** `line` cut into pieces of at most `room` characters, keeping its spaces, as code is read. */
-function cut(line: string, room: number): string[] {
-  const characters = [...line];
-  if (characters.length === 0) return [""];
+/** `line` cut into pieces of at most `room` columns as `measure` counts them, keeping its spaces, as code is read. */
+export function cut(line: string, room: number, measure: (text: string) => number): string[] {
   const pieces: string[] = [];
-  for (let at = 0; at < characters.length; at += room) pieces.push(characters.slice(at, at + room).join(""));
+  let piece = "";
+  let used = 0;
+  for (const character of line) {
+    const columns = measure(character);
+    if (used + columns > room && piece !== "") {
+      pieces.push(piece);
+      piece = "";
+      used = 0;
+    }
+    piece += character;
+    used += columns;
+  }
+  pieces.push(piece);
   return pieces;
 }
 
+/** VS Code's command on `platform`: on Windows, the `code.cmd` launcher its installer puts on PATH, by its absolute path. */
+function codeCommand(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, exists: (path: string) => boolean): ResolvedProgram | undefined {
+  if (platform !== "win32") return resolveProgram("code", env, platform);
+  const path = Object.entries(env).find(([name]) => name.toUpperCase() === "PATH")?.[1] ?? "";
+  const launcher = path.split(";").filter(folder => /^[A-Za-z]:[\\/]/.test(folder)).map(folder => win32.join(folder, "code.cmd")).find(exists);
+  return launcher === undefined ? resolveProgram("code", env, platform) : programAt(launcher, platform);
+}
+
 /** Opens `path` at `line` in VS Code when its `code` command is on PATH, or undefined when it isn't. */
-export function vsCodeOpener(env: NodeJS.ProcessEnv = process.env): ((path: string, line: number) => void) | undefined {
-  const code = resolveProgram("code", env);
+export function vsCodeOpener(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, exists: (path: string) => boolean = existsSync): ((path: string, line: number) => void) | undefined {
+  const code = codeCommand(env, platform, exists);
   if (code === undefined) return undefined;
   return (path, line) => {
     const child = spawnProgram(code, ["--goto", `${path}:${line}`], { detached: true, stdio: "ignore" });

@@ -483,11 +483,11 @@ function mutate(kind: "spec" | "code", inputs: readonly string[]): string | unde
 }
 
 function main() {
-  if (existsSync(root) && readdirSync(root).length > 0) {
-    if (!force) throw new Error(`${root} already holds files: pass --force to start it again`);
-    rmSync(root, { recursive: true, force: true });
+  for (const folder of [root, scratch]) {
+    if (!existsSync(folder) || readdirSync(folder).length === 0) continue;
+    if (!force) throw new Error(`${folder} already holds files: pass --force to start it again`);
+    rmSync(folder, { recursive: true, force: true });
   }
-  rmSync(scratch, { recursive: true, force: true });
   mkdirSync(root, { recursive: true });
   mkdirSync(scratch, { recursive: true });
 
