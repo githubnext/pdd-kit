@@ -439,13 +439,12 @@ function drawingCuts(content: PanelContent, width: number, drawing: "metro" | "f
  * else the compact line from 24 columns; else the checklist. `compact` forces the compact line. Nothing is stored, so
  * the panel decides again at every render, and a resize brings the chosen drawing back.
  */
-export function graphViewRows(content: PanelContent, given: number, host: BoxHost, selected: string | undefined, drawing: Drawing, rows: number): string[] {
+export function graphViewRows(content: PanelContent, width: number, host: BoxHost, selected: string | undefined, drawing: Drawing, rows: number): string[] {
   const chosen = drawing === "flow" ? "flow" : "metro";
   // A width that isn't a whole number is made one once, here: a fraction is rounded down, and a width that isn't
-  // finite is the printed graph's. Like a height that isn't one, it gives no room to measure, so the panel draws what
+  // finite, or is below 1, is the printed graph's. Like a height that isn't one, it gives no room to measure, so the panel draws what
   // was asked for at that width: the person's drawing, or the compact line when it is forced.
-  const width = Number.isSafeInteger(given) ? given : Number.isFinite(given) && given >= 1 ? Math.floor(given) : printedGraphWidth;
-  if (!Number.isSafeInteger(given)) return graphPanelRows(content, width, host, selected, drawing === "compact" ? "compact" : chosen);
+  if (!Number.isSafeInteger(width)) return graphPanelRows(content, Number.isFinite(width) && width >= 1 ? Math.min(Math.floor(width), Number.MAX_SAFE_INTEGER) : printedGraphWidth, host, selected, drawing === "compact" ? "compact" : chosen);
   const full = drawing === "compact" ? [] : graphPanelRows(content, width, host, selected, chosen);
   const keys = drawing === "compact" ? [] : panelChecklist(content).flatMap(row => row.open === undefined ? [] : [row.open.key]);
   const tallest = Math.max(full.length, ...keys.map(key => graphPanelRows(content, width, host, key, chosen).length));

@@ -10,9 +10,10 @@ import { progressGroups, progressNowNext, progressTitle, statusWords, type Progr
 import { graphPanelRows, graphViewRows, panelChecklist, panelCues, panelRows, progressPanel, type PanelContent } from "../src/progress/view.ts";
 import { columnsOf, fitColumns } from "../src/progress/columns.ts";
 import { labelFor } from "../src/progress/compact.ts";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { eventually } from "./support/eventually.ts";
+import { temporary } from "./support/hermetic.ts";
 
 type History = ProgressRecord["plans"][number]["history"];
 const entry = (step: string, at: string, extra: { try?: number } = {}) => ({ step, at: `2026-12-15T${at}:00Z`, ...extra }) as History[number];
@@ -387,7 +388,7 @@ test("show --drawing compact prints the plan's stages as the checklist lists the
 
 /** A real panel on a project holding `progress` and its plan's answered questions, at the given rows, once it has loaded. */
 async function realPanel(progress: ProgressRecord, options: { decisions?: string; drawing?: "metro" | "flow" | "compact"; ascii?: boolean; rows?: () => number }) {
-  const project = mkdtempSync(join(tmpdir(), "pdd-compact-"));
+  const project = temporary("pdd-compact-");
   mkdirSync(join(project, ".pdd-kit", "state"), { recursive: true });
   writeFileSync(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify(progress));
   if (options.decisions !== undefined) {
@@ -398,15 +399,18 @@ async function realPanel(progress: ProgressRecord, options: { decisions?: string
   const ready = new Promise<void>(done => void (loaded = done));
   const panel = progressPanel(project, { measure: columnsOf, fit: fitColumns, close() {}, isClose: () => false, requestRender: () => loaded(), rows: options.rows ?? (() => 24), view: "graph", drawing: options.drawing ?? "metro", ascii: options.ascii === true });
   await ready;
-  await new Promise(done => setTimeout(done, 50));
   return panel;
 }
 
-test("a selected question with a long unbroken word is named in full at 24×24, in both styles (§5.4)", async () => {
+test("a selected question with a long unbroken word is named in full at 24×24, in both styles (§5.4)", async t => {
   for (const ascii of [false, true]) {
     const panel = await realPanel(stateA, { decisions: "- **Can verifyThisVeryLongUnbrokenIdentifier pass?** **Answer:** Yes.\n", ascii });
     try {
-      for (let n = 0; n < 40 && !panel.render(24).some(line => /^[│|] [▸>] Can/.test(line)); n++) panel.handleInput("j");
+      // The answered questions load after the record, and come last, so j reaches the question once they have loaded.
+      await eventually(() => {
+        panel.handleInput("j");
+        return panel.render(24).some(line => /^[│|] [▸>] Can/.test(line));
+      }, t);
       const lines = panel.render(24);
       const at = lines.findIndex(line => /^[│|] [▸>] Can/.test(line));
       const named = lines.slice(at, -1).map(line => line.slice(2, -2).trim()).join("");
@@ -448,10 +452,25 @@ test("a key a move back shares with a later station selects the move, on the lin
   assert.ok(lines.some(line => line.includes("▸ ↩ back to the contracts")), lines.join("\n"));
 });
 
-test("review round 2's three checks: an ASCII hook selection keeps its brackets, intent keeps its own, and words that fit exactly stay", () => {
-  const move = keysOf(stateA).find(key => key.includes("T14:02"))!;
-  assert.ok(graphViewRows(contentOf(stateA), 40, asciiHost, move, "metro", 24).some(line => line.includes("[<-x1]")));
-  assert.ok(graphViewRows(contentOf(stateA), 24, asciiHost, "plan:refunds:0", "metro", 24).some(line => line.includes("[x]x=*")));
-  assert.ok(graphViewRows(contentOf(stateA), 24, plainHost, "plan:refunds:0", "metro", 24).some(line => line.includes("[✓]✓━●")));
+test("review round 2's three checks: an ASCII hook selection keeps its brackets, intent keeps its own, and words that fit exactly stay", async () => {
+  // Through the real panel without colour: select the item the row below names, then read the line.
+  const selecting = async (ascii: boolean, width: number, named: RegExp) => {
+    const panel = await realPanel(stateA, { ascii });
+    try {
+      for (let n = 0; n < 40; n++) panel.handleInput("k");
+      for (let n = 0; n < 40 && !panel.render(width).some(line => named.test(line)); n++) panel.handleInput("j");
+      const lines = panel.render(width);
+      assert.ok(lines.some(line => named.test(line)), lines.join("\n"));
+      return lines;
+    } finally {
+      panel.dispose();
+    }
+  };
+  const hook = await selecting(true, 40, /^\| > <- back to the contracts +14:02/);
+  assert.ok(hook.some(line => line.includes("[<-x1]")), hook.join("\n"));
+  const intent = await selecting(true, 24, /^\| > \[x\] What it should/);
+  assert.ok(intent.some(line => line.includes("[x]x=*")), intent.join("\n"));
+  const unicode = await selecting(false, 24, /^│ ▸ ✓ What it should/);
+  assert.ok(unicode.some(line => line.includes("[✓]✓━●")), unicode.join("\n"));
   assert.equal(labelFor("intent", ["now"], 12, false).tail, " (now)");
 });
