@@ -39,20 +39,44 @@ test("compareVersions orders releases by number, a prerelease before its release
 });
 
 const native = { skip: needsNativeAddon };
+const markedApp = temporary();
+writeFileSync(join(markedApp, ".pdd-kit-installer"), "");
+
+test("a release extracted without the installer's marker never suggests an in-place update", async () => {
+  const env = homeWith({ latest: "0.0.9" });
+  let lookups = 0;
+  assert.equal(updateNotice({ env, installed: "0.0.8", app: temporary(), now, refresh: () => lookups++ }), undefined);
+  await new Promise(done => setImmediate(done));
+  assert.equal(lookups, 0);
+  assert.deepEqual(stateOf(env), { latest: "0.0.9" });
+});
+
+test("invalid cache times recover and a clock correction postpones checks by at most one day", native, async () => {
+  let lookups = 0;
+  const opts = { app: markedApp, installed: "0.0.8", now, refresh: () => lookups++ };
+  const corrupt = homeWith({ checkedAt: "bad", shownAt: null, latest: "0.0.9", shown: "0.0.9" });
+  assert.equal(updateNotice({ ...opts, env: corrupt }), notice);
+  const env = homeWith({ ...stateOf(corrupt), checkedAt: now + day * 365, shownAt: now + day * 365 });
+  assert.equal(updateNotice({ ...opts, env }), undefined);
+  assert.equal(updateNotice({ ...opts, env, now: now + day - 1 }), undefined);
+  assert.equal(updateNotice({ ...opts, env, now: now + day }), notice);
+  await new Promise(done => setImmediate(done));
+  assert.equal(lookups, 2);
+});
 
 test("updateNotice shows a newer release once a day, and never for a source checkout or with checks off", native, () => {
   const refreshed: string[] = [];
   const refresh = () => void refreshed.push("looked up");
   const env = homeWith({ checkedAt: now - 1000, latest: "0.0.9" });
-  assert.equal(updateNotice({ env, installed: "0.0.8", now, refresh }), notice);
-  assert.equal(updateNotice({ env, installed: "0.0.8", now: now + 1000, refresh }), undefined, "again the same day");
+  assert.equal(updateNotice({ app: markedApp, env, installed: "0.0.8", now, refresh }), notice);
+  assert.equal(updateNotice({ app: markedApp, env, installed: "0.0.8", now: now + 1000, refresh }), undefined, "again the same day");
   assert.deepEqual(refreshed, [], "the last lookup is under a day old");
-  assert.equal(updateNotice({ env: homeWith({ checkedAt: now, latest: "0.0.9", shown: "0.0.9", shownAt: now - day }), installed: "0.0.8", now, refresh }), notice, "a day later");
-  assert.equal(updateNotice({ env: homeWith({ checkedAt: now, latest: "0.0.8" }), installed: "0.0.8", now, refresh }), undefined, "up to date");
-  assert.equal(updateNotice({ env: homeWith({ checkedAt: now, latest: "0.0.7" }), installed: "0.0.8", now, refresh }), undefined, "never older");
-  assert.equal(updateNotice({ env: homeWith({ checkedAt: now, latest: "0.0.9" }), installed: "0.0.0", now, refresh }), undefined, "a source checkout");
+  assert.equal(updateNotice({ app: markedApp, env: homeWith({ checkedAt: now, latest: "0.0.9", shown: "0.0.9", shownAt: now - day }), installed: "0.0.8", now, refresh }), notice, "a day later");
+  assert.equal(updateNotice({ app: markedApp, env: homeWith({ checkedAt: now, latest: "0.0.8" }), installed: "0.0.8", now, refresh }), undefined, "up to date");
+  assert.equal(updateNotice({ app: markedApp, env: homeWith({ checkedAt: now, latest: "0.0.7" }), installed: "0.0.8", now, refresh }), undefined, "never older");
+  assert.equal(updateNotice({ app: markedApp, env: homeWith({ checkedAt: now, latest: "0.0.9" }), installed: "0.0.0", now, refresh }), undefined, "a source checkout");
   for (const off of [{ PDD_KIT_NO_UPDATE_CHECK: "1" }, { PDD_KIT_OFFLINE: "1" }]) {
-    assert.equal(updateNotice({ env: { ...homeWith({ checkedAt: now, latest: "0.0.9" }), ...off }, installed: "0.0.8", now, refresh }), undefined, JSON.stringify(off));
+    assert.equal(updateNotice({ app: markedApp, env: { ...homeWith({ checkedAt: now, latest: "0.0.9" }), ...off }, installed: "0.0.8", now, refresh }), undefined, JSON.stringify(off));
   }
   assert.deepEqual(refreshed, []);
 });
@@ -61,8 +85,8 @@ test("updateNotice starts one lookup when the last is a day old, and doesn't wai
   const env = homeWith({ checkedAt: now - day - 1 });
   let lookups = 0;
   const refresh = () => new Promise<void>(() => void lookups++);
-  assert.equal(updateNotice({ env, installed: "0.0.8", now, refresh }), undefined, "nothing known yet");
-  assert.equal(updateNotice({ env, installed: "0.0.8", now: now + 1, refresh }), undefined);
+  assert.equal(updateNotice({ app: markedApp, env, installed: "0.0.8", now, refresh }), undefined, "nothing known yet");
+  assert.equal(updateNotice({ app: markedApp, env, installed: "0.0.8", now: now + 1, refresh }), undefined);
   await new Promise(done => setImmediate(done));
   assert.equal(lookups, 1, "the first claims the day's lookup");
   assert.equal(stateOf(env).checkedAt, now);
@@ -72,7 +96,7 @@ test("timestamps outside the proof's integer domain cannot start a lookup or sho
   let lookups = 0;
   for (const time of [NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
     const env = homeWith({ latest: "0.0.9" });
-    assert.equal(updateNotice({ env, installed: "0.0.8", now: time, refresh: () => lookups++ }), undefined);
+    assert.equal(updateNotice({ app: markedApp, env, installed: "0.0.8", now: time, refresh: () => lookups++ }), undefined);
     assert.deepEqual(stateOf(env), { latest: "0.0.9" });
   }
   await new Promise(done => setImmediate(done));
@@ -84,7 +108,7 @@ test("overlapping agents cannot both claim the notice or the lookup", native, as
   const binding = await loadNativeBinding();
   const lock = openSync(join(env.HOME!, ".pdd-kit", "state", "update-check.json.lock"), "w");
   let lookups = 0;
-  const options = { env, installed: "0.0.8", now, refresh: () => lookups++ };
+  const options = { app: markedApp, env, installed: "0.0.8", now, refresh: () => lookups++ };
   try {
     assert.ok(binding.installLockTry(lock));
     assert.equal(updateNotice(options), undefined);
@@ -96,7 +120,19 @@ test("overlapping agents cannot both claim the notice or the lookup", native, as
   assert.equal(updateNotice({ ...options, now: now - 1 }), undefined, "a clock rollback doesn't renew either claim");
   await new Promise(done => setImmediate(done));
   assert.equal(lookups, 1);
-  assert.deepEqual(stateOf(env), { latest: "0.0.9", shown: "0.0.9", checkedAt: now, shownAt: now });
+  assert.deepEqual(stateOf(env), { latest: "0.0.9", shown: "0.0.9", checkedAt: now - 1, shownAt: now - 1 });
+});
+
+test("a background lookup keeps its result if a notice briefly holds the lock", native, async () => {
+  const env = homeWith({ checkedAt: now });
+  const binding = await loadNativeBinding();
+  const lock = openSync(join(env.HOME!, ".pdd-kit", "state", "update-check.json.lock"), "w");
+  assert.ok(binding.installLockTry(lock));
+  const refresh = refreshLatestRelease(env, async () => Response.json({ tag_name: "0.0.9" }));
+  await new Promise(done => setImmediate(done));
+  closeSync(lock);
+  await refresh;
+  assert.deepEqual(stateOf(env), { checkedAt: now, latest: "0.0.9" });
 });
 
 test("GitHub CLI looks up the release without prompting and preserves a legacy tag", { skip: process.platform === "win32" }, async () => {

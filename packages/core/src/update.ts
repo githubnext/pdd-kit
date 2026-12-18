@@ -1,14 +1,13 @@
 /** `pdd-kit update` runs the installed copy's own installer for a newer stable release. */
-import { closeSync, existsSync, lstatSync, openSync, readFileSync } from "node:fs";
+import { closeSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 
 import type { ToolHelp } from "./backends/tool-help.ts";
 import { resolveProgram, spawnProgram } from "./program-launch.ts";
 import { isAgent } from "./progress/chat-place.ts";
-import { compareVersions, isStableRelease, latestStableRelease, pddKitVersion } from "./update-check.ts";
-import { isSourceCheckout, updateAction } from "./update-rules.ts";
+import { compareVersions, isStableRelease, latestStableRelease, pddKitFolder, pddKitVersion, runsFromCheckout } from "./update-check.ts";
+import { updateAction } from "./update-rules.ts";
 import { printedPath } from "./workflows/lib/printed-path.ts";
 
 export const updateHelp: ToolHelp = {
@@ -42,12 +41,6 @@ export interface UpdateCall {
   /** Runs the installer and resolves with its exit code; spawns it, with stdin from `stdin`, unless a test names another. */
   run?: (program: string, args: string[], options: { stdin?: string; env: NodeJS.ProcessEnv }) => Promise<number>;
 }
-
-/** PDD Kit's folder: this file sits at packages/core/src in it. */
-const pddKitFolder = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
-
-/** The installer's mark in its copy of PDD Kit, which a source checkout lacks. */
-const releaseMark = ".pdd-kit-installer";
 
 type Setup = { minimal?: true; agents?: string };
 
@@ -92,7 +85,7 @@ export async function runUpdate(io: Io, call: UpdateCall = {}): Promise<number> 
   const platform = call.platform ?? process.platform;
   const installed = call.installed ?? pddKitVersion;
   const app = call.app ?? pddKitFolder;
-  if (isSourceCheckout(installed, existsSync(join(app, releaseMark)))) {
+  if (runsFromCheckout(installed, app)) {
     io.err(`This PDD Kit runs from a source checkout in ${printedPath(app)}, which pdd-kit update doesn't replace. To update it, run git pull in that folder, then run the installer there again.\n`);
     return 1;
   }

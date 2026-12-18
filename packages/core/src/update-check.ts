@@ -1,11 +1,12 @@
-import { closeSync, constants, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { execProgram, resolveProgram, spawnProgram, thisNode } from "./program-launch.ts";
-import { compareRelease, noticeDecision, type Release } from "./update-rules.ts";
+import { compareRelease, isSourceCheckout, noticeDecision, type Release } from "./update-rules.ts";
 
 const endpoint = "repos/githubnext/pdd-kit/releases/latest";
 export const latestReleaseUrl = `https://api.github.com/${endpoint}`;
@@ -92,7 +93,14 @@ function statePath(env: NodeJS.ProcessEnv): string {
 function readState(path: string): UpdateState {
   try {
     const state = JSON.parse(readFileSync(path, "utf8")) as unknown;
-    return typeof state === "object" && state !== null && !Array.isArray(state) ? state as UpdateState : {};
+    if (typeof state !== "object" || state === null || Array.isArray(state)) return {};
+    const { latest, shown, checkedAt, shownAt } = state as UpdateState;
+    return {
+      latest: isStableRelease(latest) ? latest : undefined,
+      shown: isStableRelease(shown) ? shown : undefined,
+      checkedAt: Number.isSafeInteger(checkedAt) ? checkedAt : undefined,
+      shownAt: Number.isSafeInteger(shownAt) ? shownAt : undefined,
+    };
   } catch (error) {
     if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") return {};
     throw error;
@@ -124,7 +132,15 @@ function writeState(path: string, state: UpdateState): void {
 export async function refreshLatestRelease(env: NodeJS.ProcessEnv = process.env, fetchRelease?: typeof fetch): Promise<void> {
   const latest = await latestStableRelease(fetchRelease, env);
   const path = statePath(env);
-  withUpdateLock(path, state => writeState(path, { ...state, latest }));
+  for (const wait of [0, 25, 100, 250]) {
+    if (wait) await delay(wait);
+    const saved = withUpdateLock(path, state => {
+      writeState(path, { ...state, latest });
+      return true;
+    });
+    if (saved) return;
+  }
+  throw new Error("PDD Kit's update cache is busy");
 }
 
 export function refreshInBackground(env: NodeJS.ProcessEnv): void {
@@ -136,7 +152,14 @@ export function refreshInBackground(env: NodeJS.ProcessEnv): void {
 
 export const pddKitVersion = (JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }).version;
 
+export const pddKitFolder = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
+
+export function runsFromCheckout(installed: string, app = pddKitFolder): boolean {
+  return isSourceCheckout(installed.replace(/^v/, ""), existsSync(join(app, ".pdd-kit-installer")));
+}
+
 export interface UpdateNoticeOptions {
+  app?: string;
   env?: NodeJS.ProcessEnv;
   installed?: string;
   now?: number;
@@ -144,36 +167,38 @@ export interface UpdateNoticeOptions {
   refresh?: (env: NodeJS.ProcessEnv) => unknown;
 }
 
+function nextNotice(state: UpdateState, installed: string, disabled: boolean, now: number) {
+  const { latest, shown, checkedAt = -1, shownAt = -1 } = state;
+  const stable = isStableRelease(latest);
+  const order = stable ? compareVersions(latest, installed) : 0;
+  if (order === undefined || !Number.isSafeInteger(order) || !Number.isSafeInteger(now) || now < 0) return undefined;
+  if (!Number.isSafeInteger(checkedAt) || !Number.isSafeInteger(shownAt)) return undefined;
+  const { lookup, show } = noticeDecision(installed, disabled, stable, order, shown === latest, checkedAt, shownAt, now);
+  if (!lookup && !show && checkedAt <= now && shownAt <= now) return undefined;
+  const next = { ...state };
+  if (lookup || checkedAt > now) next.checkedAt = now;
+  if (show || shownAt > now) next.shownAt = now;
+  if (show) next.shown = latest;
+  return { next, lookup, notice: show ? `PDD Kit ${latest} is available (installed: ${installed}). Run \`pdd-kit update\` to update.` : undefined };
+}
+
 export function updateNotice(options: UpdateNoticeOptions = {}): string | undefined {
   const installed = options.installed ?? pddKitVersion;
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now();
-  const disabled = updateChecksOff(env) || !releaseTag.test(installed);
-  const decide = ({ latest, shown, checkedAt = -1, shownAt = -1 }: UpdateState) => {
-    const stable = isStableRelease(latest);
-    const order = stable ? compareVersions(latest, installed) : 0;
-    if (order === undefined || !Number.isSafeInteger(order) || !Number.isSafeInteger(now) || now < 0) return { lookup: false, show: false };
-    if (!Number.isSafeInteger(checkedAt) || !Number.isSafeInteger(shownAt)) return { lookup: false, show: false };
-    return noticeDecision(installed, disabled, stable, order, shown === latest, checkedAt, shownAt, now);
-  };
+  const disabled = updateChecksOff(env) || !releaseTag.test(installed) || runsFromCheckout(installed, options.app);
   try {
     const path = statePath(env);
-    const initial = decide(disabled || installed === "0.0.0" ? {} : readState(path));
-    if (!initial.lookup && !initial.show) return undefined;
+    if (!nextNotice(disabled ? {} : readState(path), installed, disabled, now)) return undefined;
     return withUpdateLock(path, state => {
-      const { lookup, show } = decide(state);
-      if (!lookup && !show) return undefined;
-      if (lookup) state.checkedAt = now;
-      if (show) {
-        state.shown = state.latest;
-        state.shownAt = now;
-      }
-      writeState(path, state);
-      if (lookup) {
+      const change = nextNotice(state, installed, disabled, now);
+      if (!change) return undefined;
+      writeState(path, change.next);
+      if (change.lookup) {
         const refresh = options.refresh ?? (options.inProcess ? refreshLatestRelease : refreshInBackground);
         Promise.resolve().then(() => refresh(env)).catch(() => {});
       }
-      return show ? `PDD Kit ${state.latest} is available (installed: ${installed}). Run \`pdd-kit update\` to update.` : undefined;
+      return change.notice;
     });
   } catch {
     return undefined;

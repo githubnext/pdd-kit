@@ -25,7 +25,7 @@ The trust check passed for the four decision functions and eleven examples. It r
 
 The [mutation results for the shared rules](../update/update.md#proof-strategy) include this decision.
 
-**Trust boundary:** The proof assumes the caller supplies the correct flags and times. The application rereads the cache under a nonblocking file lock before saving a claim. It releases the lock before the network request. A busy lock skips the notice. Losing or replacing the cache can reset the limits.
+**Trust boundary:** The proof assumes the caller supplies the correct flags and times. The application rereads the cache under a nonblocking file lock before saving a claim. It releases the lock before the network request. A busy lock skips the notice. A completed lookup retries the write briefly. If the lock stays busy, the result can be lost until the next lookup. The caller treats invalid times as absent. It moves a future timestamp back to the corrected clock without repeating the action immediately. Losing or replacing the cache can reset the limits.
 
 [PDD Kit terms](../../../../plans/glossary.md)
 

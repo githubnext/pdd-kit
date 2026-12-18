@@ -33,7 +33,7 @@ Related operations: [`pdd-kit update`](../update/update.md).
 
 ## Decisions
 
-Count 24 hours from each lookup and from each notice for the same release. A clock rollback does not renew either claim.
+Count 24 hours from each lookup and from each notice for the same release. If the clock moves back, count from the corrected time. Neither action repeats immediately.
 
 # Entrypoints
 
