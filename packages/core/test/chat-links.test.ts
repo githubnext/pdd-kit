@@ -223,6 +223,7 @@ test("a preview wraps long words and lines to its width, and shows a chat's cont
   assert.deepEqual(wrapText("a bb ccc", 4), ["a bb", "ccc"]);
   assert.deepEqual(wrapText("abcdefghij", 4), ["abcd", "efgh", "ij"]);
   assert.deepEqual(wrapText("a𐐀b", 1), ["a", "𐐀", "b"]);
+  assert.deepEqual(wrapText("ab", -3), ["a", "b"]);
   assert.deepEqual(wrapText("one\ntwo", 10), ["one", "two"]);
   const shown = previewSpans({ title: "t", card: [], chat: { state: "found", agent: "Pi", messages: [{ who: "agent", text: "\x1b[31mred" }], marked: 0 } }, 40);
   assert.ok(shown.some(spans => spans.some(span => span.text === "  \\u{1b}[31mred")), JSON.stringify(shown));
