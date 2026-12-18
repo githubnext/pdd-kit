@@ -1,7 +1,9 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { resolveProgram, spawnProgramSync, thisNode, type ResolvedProgram } from "../../packages/core/src/program-launch.ts";
+import { sessionEnvironment } from "../../packages/core/src/session.ts";
 
 const usage = `Builds a small TypeScript project and walks it through every step /pdd-status shows, with the real
 pdd-kit tools and a real LemmaScript proof. Each recorded step is one git commit, so
@@ -51,10 +53,17 @@ const environment: NodeJS.ProcessEnv = {
 
 interface Ran { status: number; out: string }
 
-function run(command: string, commandArgs: readonly string[], options: { allowFailure?: boolean; cwd?: string } = {}): Ran {
-  const shown = [command === process.execPath ? "node" : command, ...commandArgs].join(" ");
+function stop(problem: string): never {
+  console.error(problem);
+  process.exit(1);
+}
+
+const git: ResolvedProgram = resolveProgram("git") ?? stop("git isn't in any absolute folder of PATH");
+
+function run(program: ResolvedProgram, commandArgs: readonly string[], options: { allowFailure?: boolean } = {}): Ran {
+  const shown = [program === thisNode ? "node" : program === git ? "git" : program, ...commandArgs].join(" ");
   console.log(`  $ ${shown}`);
-  const result = spawnSync(command, commandArgs, { cwd: options.cwd ?? root, env: environment, encoding: "utf8", maxBuffer: 1 << 28 });
+  const result = spawnProgramSync(program, commandArgs, { cwd: root, env: environment, encoding: "utf8", maxBuffer: 1 << 28 });
   const out = `${result.stdout ?? ""}${result.stderr ?? ""}`;
   const status = result.status ?? 1;
   if (status !== 0 && !options.allowFailure) {
@@ -64,10 +73,14 @@ function run(command: string, commandArgs: readonly string[], options: { allowFa
   return { status, out };
 }
 
-const pddKit = (...toolArgs: string[]) => run(process.execPath, [pddKitEntry, "tool", ...toolArgs]);
+const pddKit = (...toolArgs: string[]) => run(thisNode, [pddKitEntry, "tool", ...toolArgs]);
 const record = (step: string, ...flags: string[]) => pddKit("progress", "record", key, step, ...flags);
 const recordSetup = (step: string) => pddKit("progress", "record", "--setup", "lemmascript", step);
-const lscGen = (file: string) => run("sh", ["-c", `eval "$("$0" "$1" tool env)" && lsc gen --backend=lean "$2"`, process.execPath, pddKitEntry, file]);
+const pinnedLsc = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "packages", "core", "bin", "pinned-lsc", "lsc.mjs");
+const lscGen = async (file: string) => {
+  Object.assign(environment, (await sessionEnvironment({ cwd: root })).env);
+  run(thisNode, [pinnedLsc, "gen", "--backend=lean", file]);
+};
 
 function write(path: string, text: string) {
   const full = join(root, path);
@@ -76,11 +89,11 @@ function write(path: string, text: string) {
 }
 
 function commit(message: string) {
-  run("git", ["add", "-A"]);
-  run("git", ["commit", "-q", "--allow-empty", "-m", message]);
+  run(git, ["add", "-A"]);
+  run(git, ["commit", "-q", "--allow-empty", "-m", message]);
 }
 
-const head = () => run("git", ["rev-parse", "HEAD"]).out.trim();
+const head = () => run(git, ["rev-parse", "HEAD"]).out.trim();
 const permalink = (commit: string, path: string, from: number, to: number) => `https://github.com/example/pdd-status-trial/blob/${commit}/${path}#L${from}-L${to}`;
 
 function step(title: string) {
@@ -482,7 +495,7 @@ function mutate(kind: "spec" | "code", inputs: readonly string[]): string | unde
   return out;
 }
 
-function main() {
+async function main() {
   for (const folder of [root, scratch]) {
     if (!existsSync(folder) || readdirSync(folder).length === 0) continue;
     if (!force) throw new Error(`${folder} already holds files: pass --force to start it again`);
@@ -492,7 +505,7 @@ function main() {
   mkdirSync(scratch, { recursive: true });
 
   step("The project before planning");
-  run("git", ["init", "-q", "-b", "main"]);
+  run(git, ["init", "-q", "-b", "main"]);
   write("package.json", `${JSON.stringify({ name: "pdd-status-trial", version: "0.0.0", private: true, type: "module", scripts: { test: "node --test src/" } }, null, 2)}\n`);
   write("tsconfig.json", `${JSON.stringify({ compilerOptions: { target: "ES2022", module: "NodeNext", strict: true, noEmit: true, allowImportingTsExtensions: true }, include: ["src"] }, null, 2)}\n`);
   write(".gitignore", ".lake/\n.pdd-kit/vendor/\nnode_modules/\nlake-manifest.json\n");
@@ -526,14 +539,14 @@ function main() {
   write("src/refunds.test.ts", spotTests);
   write("src/refunds.test.proof.lean", testProof);
   write("lakefile.lean", lakefile(specRoots));
-  for (const file of unit) lscGen(file);
+  for (const file of unit) await lscGen(file);
   commit("plan.spec: contracts on refundAmount, SPOTs and the generated Lean");
 
   step("plan.check: the contracts type-check, the SPOTs follow, mutants die");
   record("plan.check");
   pddKit("lemmascript", "report", ...unit);
   const specReport = mutate("spec", ["src/refunds.test.ts", "src/refunds.test.proof.lean"]);
-  const verdict = specReport === undefined ? "mutation skipped" : run(process.execPath, [pddKitEntry, "tool", "lemmascript", "spec-quality", "--unit", "refunds", "--report", specReport, "--spec", "src/refunds.ts", "--spot", "src/refunds.test.ts", "--scratch", scratch, "--out", join(scratch, "spec-quality.json")], { allowFailure: true }).status === 0 ? "spec-quality PASS" : "spec-quality FAIL";
+  const verdict = specReport === undefined ? "mutation skipped" : run(thisNode, [pddKitEntry, "tool", "lemmascript", "spec-quality", "--unit", "refunds", "--report", specReport, "--spec", "src/refunds.ts", "--spot", "src/refunds.test.ts", "--scratch", scratch, "--out", join(scratch, "spec-quality.json")], { allowFailure: true }).status === 0 ? "spec-quality PASS" : "spec-quality FAIL";
   commit(`plan.check: the SPOTs follow from the contracts, ${verdict} (reports in the scratch folder)`);
 
   step("plan.review: reviewers agree with the contracts");
@@ -598,12 +611,12 @@ function main() {
   commit("ship.done: recorded by trust-gate --check");
 
   console.log("\n== The files each step wrote\n");
-  console.log(run("git", ["log", "--reverse", "--format=%n%s", "--name-status"]).out.trim().replace(/^ {2}\$.*\n/gm, ""));
+  console.log(run(git, ["log", "--reverse", "--format=%n%s", "--name-status"]).out.trim().replace(/^ {2}\$.*\n/gm, ""));
   console.log(`\nProject: ${root}\nScratch (mutation reports): ${scratch}\nOpen the panel: cd ${root} && pdd-kit tool progress watch`);
 }
 
 try {
-  main();
+  await main();
 } catch (error) {
   console.error(`\npdd-status-trial stopped: ${(error as Error).message}`);
   process.exit(1);

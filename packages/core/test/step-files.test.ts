@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
+import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { fileSpans, previewOf, previewSpans, selectedFileLine } from "../src/progress/chat-preview.ts";
 import { readProgress } from "../src/progress/progress-record.ts";
@@ -262,4 +263,26 @@ test("in a long file, Up moves the view right after paging past its end", native
   assert.ok(bottom.some(line => line.includes("const line60")), bottom.join("\n"));
   panel.handleInput("\x1b[A");
   assert.notDeepEqual(panel.render(90), bottom, "one Up moves the view");
+});
+
+test("the CI step lists the trust gate and the workflow, and its evidence holds once the gate is the one pdd-kit writes", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, {
+    "plans/refunds/refund_amount.md": draftPlan,
+    ".github/workflows/verify.yml": "jobs:\n  proof:\n    steps:\n      - run: node .github/pdd-kit/trust-gate.mjs lemmascript src/refunds.ts\n",
+    ".github/workflows/lint.yml": "jobs:\n  lint:\n    steps:\n      - run: npm run lint\n",
+  });
+  await record(root, "refunds/refund_amount", "plan.intent");
+  const plan = (await readProgress(root)).plans[0]!;
+  plan.step = "ship.ci";
+  plan.backends = ["lemmascript"];
+  plan.history.push({ step: "ship.ci", at: "2026-12-18T00:00:00.000Z" });
+  await writeFile(join(root, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], plans: [plan], active: { kind: "plan", slug: plan.slug } }));
+  const before = await openStep(root, "Build and CI check the proof");
+  assert.deepEqual(before.files?.files.map(file => file.path), [".github/workflows/verify.yml"]);
+  assert.equal(before.files?.evidence?.holds, false, "no gate yet");
+  await writeTrustGate(join(root, ".github", "pdd-kit"), "lemmascript");
+  const after = await openStep(root, "Build and CI check the proof");
+  assert.ok(after.files?.files.some(file => file.path === ".github/pdd-kit/trust-gate.mjs"), after.files?.files.map(file => file.path).join(", "));
+  assert.deepEqual(after.files?.evidence, { holds: true, text: "CI's trust gate is current" });
 });
