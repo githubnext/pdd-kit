@@ -112,7 +112,8 @@ const ofPlans = (record: ProgressRecord, plan: PlanProgress) =>
 /** `text` cut to `width` characters, ending in an ellipsis when cut: three dots in ASCII. */
 function fitText(text: string, width: number | undefined, style: RenderStyle = {}): string {
   const ellipsis = style.ascii ? "..." : "…";
-  if (width === undefined || width <= ellipsis.length || [...text].length <= width) return text;
+  if (width === undefined || [...text].length <= width) return text;
+  if (width <= ellipsis.length) return ellipsis.slice(0, width);
   return `${[...text].slice(0, width - ellipsis.length).join("")}${ellipsis}`;
 }
 
