@@ -62,14 +62,14 @@ Scenario: the heading reads 'Tool · this step' and the indented body lines show
 </details>
 
 <details>
-<summary>Every line is at most columns characters wide, and at least one: a long title, session ID, speaker label or word wraps instead of running past the edge.</summary>
+<summary>Titles, session IDs, speaker labels and messages wrap to the available terminal columns, with a minimum width of one column.</summary>
 
 ```mermaid
 flowchart LR
     before["the title &#x27;What it should do, and how to check it&#x27;"] --> call["previewSpans lays it out 16 columns wide"] --> result["three title lines &#x27;What it should&#x27;, &#x27;do, and how to&#x27;, &#x27;check it&#x27;; no line over 16 characters"]
 ```
 
-**Caption:** Words wrap at spaces. A word longer than the width, such as a session ID, is split between lines.
+**Caption:** Words wrap at spaces. Longer words split between displayed characters, so an accent stays with its letter. If one character needs two columns but only one is available, the preview shows an ellipsis or an ASCII dot.
 
 **Tests**
 

@@ -8,7 +8,7 @@
 
 printedTextKeepingLines splits on line feeds before calling printedText. The marked message also has a written cue so the location remains readable without colour.
 
-Every paragraph goes through one wrapper, so the title, the chat heading with its session ID, and each speaker label wrap like message text. The width has a floor of one column, both in previewSpans and in wrapText, so a caller that subtracts an indent can't ask for zero or fewer columns. Before #713, the minimum was eight columns and the title and headings weren't wrapped, so `progress open --width 40` printed a 51-character line.
+`wrapText` measures paragraphs in terminal columns using the same rules as `progress watch`. It splits long words at grapheme boundaries, keeping combining marks and joined emoji together. The width has a floor of one column, both in previewSpans and in wrapText, so a caller that subtracts an indent can't ask for zero or fewer columns. Before #713, the minimum was eight columns and the title and headings weren't wrapped, so `progress open --width 40` printed a 51-character line.
 
 ## Proof strategy
 

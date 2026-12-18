@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 
 import { applyClaim, emptyRecord, progressFile, type ProgressRecord } from "../src/progress/progress-record.ts";
 import { progressBar, progressChecklist, progressGroups, progressLine, progressNowNext, progressPercent, progressTitle, terminalStyle, type Tone } from "../src/progress/render.ts";
+import { columnsOf } from "../src/progress/watch.ts";
 import { panelRows, progressDisplay, progressViewAt } from "../src/progress/view.ts";
 import { eventually } from "./support/eventually.ts";
 
@@ -103,6 +104,20 @@ test("in a narrow terminal the checklist keeps every status word whole, moves a 
     "  ○ Build and CI check the…  to do",
   ]);
   assert.ok(progressChecklist(reviewing(), {}, { width: 80 }).every(line => [...line].length <= 80));
+});
+
+test("a wide quick note and a stopped step with a chat link fit narrow checklists", () => {
+  const quick = applyClaim(emptyRecord(), { target: { kind: "quick" }, step: "quick.checking", note: "核对退款金额与汇率" }, at);
+  const stopped = blocked();
+  stopped.plans[0]!.history.at(-1)!.chat = { at, marker: "pk1234abcd", sessions: [{ agent: "pi", session: "abc" }] };
+  for (const record of [quick, stopped]) {
+    const lines = progressChecklist(record, {}, { width: 18, decisions: [], footnote: true });
+    assert.ok(lines.every(line => columnsOf(line) <= 18), lines.join("\n"));
+    if (record === stopped) {
+      assert.match(lines.join("\n"), /stopped/);
+      assert.match(lines.join("\n"), /chat #\d+/);
+    }
+  }
 });
 
 test("a label with only room for an ellipsis keeps the status in its column", () => {

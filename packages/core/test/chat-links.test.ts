@@ -219,6 +219,16 @@ test("each reader names how to reopen its session, and Amp's chat is out of reac
   for (const reader of Object.values(coreReaders)) assert.ok(reader.resume("s1")?.includes("s1"), reader.agent);
 });
 
+test("preview headings wrap at terminal columns without detaching accents or splitting emoji", () => {
+  const title = "responsabilite\u0301";
+  const headings = (title: string, width: number) => previewSpans({ title, card: [], chat: { state: "none" } }, width)
+    .slice(0, -1).map(line => line.map(span => span.text).join(""));
+  assert.deepEqual(headings(title, 14), [title]);
+  assert.deepEqual(headings("核对退款金额与汇率", 16), ["核对退款金额与汇", "率"]);
+  assert.deepEqual(headings("a👩‍💻b", 3), ["a👩‍💻", "b"]);
+  assert.deepEqual(headings("a界b", 1), ["a", "…", "b"]);
+});
+
 test("a preview wraps long words and lines to its width, and shows a chat's control characters as text", () => {
   assert.deepEqual(wrapText("a bb ccc", 4), ["a bb", "ccc"]);
   assert.deepEqual(wrapText("abcdefghij", 4), ["abcd", "efgh", "ij"]);

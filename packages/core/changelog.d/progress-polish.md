@@ -7,6 +7,8 @@
 
 ### Fixed
 
+- When two checks finish together, each result replaces the previous result for its own targets. One failure no longer restores another target’s earlier pass.
+- Narrow checklists and chat previews count terminal columns and keep combining marks and emoji together.
 - `pdd-kit tool progress show` keeps long labels from pushing status words off the edge of a narrow checklist.
   ([#709](https://github.com/githubnext/pdd-kit/pull/709) by [@vincentkoc](https://github.com/vincentkoc))
 - During a quick check, `pdd-kit tool progress show` hides the previous plan’s percentage and decisions. They return when the check ends.

@@ -1,3 +1,4 @@
+import { wrapText } from "./columns.ts";
 import { agentNames, placeTime, type ChatPlace } from "./chat-place.ts";
 import type { ChatFound, ChatMessage, ChatReaders, ChatUnreachable } from "./chat-readers/reader.ts";
 import type { Step } from "./progress-rules.ts";
@@ -81,34 +82,7 @@ export function previewFound(preview: Preview, found: ChatFound, readers: ChatRe
 
 const whoWords: Record<ChatMessage["who"], string> = { you: "You", agent: "Agent", tool: "Tool" };
 
-/** `text` broken at spaces and line breaks into lines of at most `columns` characters, and at least one; a word longer than that is broken too. */
-export function wrapText(text: string, columns: number): string[] {
-  const room = Math.max(1, columns);
-  const lines: string[] = [];
-  for (const paragraph of text.split("\n")) {
-    let line = "";
-    for (const word of paragraph.split(" ")) {
-      // A narrow preview can split an ID many times. Walk its characters once instead of copying the remaining text each time.
-      const chars = [...word];
-      let start = 0;
-      while (start + room < chars.length) {
-        if (line !== "") lines.push(line);
-        lines.push(chars.slice(start, start + room).join(""));
-        start += room;
-        line = "";
-      }
-      const rest = start === 0 ? word : chars.slice(start).join("");
-      const joined = line === "" ? rest : `${line} ${rest}`;
-      if ([...joined].length <= room) line = joined;
-      else {
-        lines.push(line);
-        line = rest;
-      }
-    }
-    lines.push(line);
-  }
-  return lines;
-}
+export { wrapText };
 
 /** A line of a preview: its spans, painted by the panel. */
 export type PreviewLine = Span[];
@@ -124,7 +98,7 @@ export function previewSpans(preview: Preview, columns: number, style: RenderSty
   const room = Math.max(1, columns);
   const lines: PreviewLine[] = [];
   function paragraph(text: string, tone?: Tone, indent = "") {
-    for (const line of wrapText(text, room - indent.length)) lines.push([{ text: indent + line, ...tone === undefined ? {} : { tone } }]);
+    for (const line of wrapText(text, room - indent.length, undefined, style.ascii ? "." : "…")) lines.push([{ text: indent + line, ...tone === undefined ? {} : { tone } }]);
   }
   if (!options.omitTitle) paragraph(preview.title, "strong");
   for (const text of preview.card) paragraph(text);
