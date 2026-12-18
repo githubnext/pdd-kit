@@ -30,6 +30,27 @@ export function columnsOf(text: string): number {
 }
 
 /**
+ * `text`, which holds no escape sequences, broken into pieces of at most `width` columns each, at grapheme boundaries,
+ * so nothing is cut or dropped. A grapheme wider than `width` gets a piece of its own.
+ */
+export function brokenColumns(text: string, width: number): string[] {
+  const pieces: string[] = [];
+  let piece = "";
+  let used = 0;
+  for (const { segment } of graphemes.segment(text)) {
+    const columns = graphemeColumns(segment);
+    if (piece !== "" && used + columns > width) {
+      pieces.push(piece);
+      piece = "";
+      used = 0;
+    }
+    piece += segment;
+    used += columns;
+  }
+  return [...pieces, piece];
+}
+
+/**
  * `text` cut to `width` columns, ending in `ellipsis` when cut. Its escape sequences are kept up to the cut, and a cut
  * text that had any ends by resetting them, so its colour never runs on past it.
  */

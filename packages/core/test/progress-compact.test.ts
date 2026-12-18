@@ -6,8 +6,13 @@ import { compactRows } from "../src/progress/compact-drawing.ts";
 import { compactDrawing } from "../src/progress/compact.ts";
 import { progressGraph } from "../src/progress/graph.ts";
 import type { ProgressRecord } from "../src/progress/progress-record.ts";
-import { progressGroups, progressNowNext, progressTitle, type ProgressGroup, type RenderStyle, type Span } from "../src/progress/render.ts";
-import { graphPanelRows, graphViewRows, panelChecklist, panelCues, panelRows, type PanelContent } from "../src/progress/view.ts";
+import { progressGroups, progressNowNext, progressTitle, statusWords, type ProgressGroup, type RenderStyle, type Span } from "../src/progress/render.ts";
+import { graphPanelRows, graphViewRows, panelChecklist, panelCues, panelRows, progressPanel, type PanelContent } from "../src/progress/view.ts";
+import { columnsOf, fitColumns } from "../src/progress/columns.ts";
+import { labelFor } from "../src/progress/compact.ts";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 type History = ProgressRecord["plans"][number]["history"];
 const entry = (step: string, at: string, extra: { try?: number } = {}) => ({ step, at: `2026-12-15T${at}:00Z`, ...extra }) as History[number];
@@ -181,7 +186,8 @@ test("no two of the core's pieces on one row overlap, whatever the width, style,
     const statuses = stations.map(item => item.status);
     const redone = stations.map(item => item.redone ?? 0);
     for (let width = 20; width <= 120; width++) for (const ascii of [false, true]) for (const painted of [false, true]) for (let selected = -1; selected < 8; selected++) {
-      const drawn = compactDrawing(statuses, redone, redone.map(String), stations.map(() => ["now"]), selected, stations.map((_, k) => k === 1), width, ascii, painted);
+      // The core's requirements: each station's words start with its status, and a selected station chooses no hook.
+      const drawn = compactDrawing(statuses, redone, redone.map(String), stations.map(item => [statusWords[item.status]]), selected, stations.map((_, k) => selected < 0 && k === 1), width, ascii, painted);
       const pieces = [...drawn.hooks, ...drawn.line, ...drawn.label, ...drawn.stages].filter(piece => piece.text !== "");
       for (const one of pieces) for (const other of pieces) {
         if (one === other || one.row !== other.row) continue;
@@ -375,4 +381,77 @@ test("show --drawing compact prints the plan's stages as the checklist lists the
   const loops: History = [entry("plan.intent", "09:00"), ...Array.from({ length: 101 }, (_, index) => round(1, `1${Math.floor(index / 60) % 10}:${String(index % 60).padStart(2, "0")}`)).flat()];
   const lines = progressGraph(record(plan("plan.review", loops, { review: 1, attack: 0 })), titles, { width: 60, drawing: "compact" });
   assert.ok(lines.some(line => line.includes("redone ×100")) && !lines.some(line => line.includes("↩×")), lines.join("\n"));
+});
+
+// Review round 2's findings, through the real panel where they show.
+
+/** A real panel on a project holding `progress` and its plan's answered questions, at the given rows, once it has loaded. */
+async function realPanel(progress: ProgressRecord, options: { decisions?: string; drawing?: "metro" | "flow" | "compact"; ascii?: boolean; rows?: () => number }) {
+  const project = mkdtempSync(join(tmpdir(), "pdd-compact-"));
+  mkdirSync(join(project, ".pdd-kit", "state"), { recursive: true });
+  writeFileSync(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify(progress));
+  if (options.decisions !== undefined) {
+    mkdirSync(join(project, ".pdd-kit", "plans", "refunds"), { recursive: true });
+    writeFileSync(join(project, ".pdd-kit", "plans", "refunds", "decisions.md"), options.decisions);
+  }
+  let loaded: () => void = () => {};
+  const ready = new Promise<void>(done => void (loaded = done));
+  const panel = progressPanel(project, { measure: columnsOf, fit: fitColumns, close() {}, isClose: () => false, requestRender: () => loaded(), rows: options.rows ?? (() => 24), view: "graph", drawing: options.drawing ?? "metro", ascii: options.ascii === true });
+  await ready;
+  await new Promise(done => setTimeout(done, 50));
+  return panel;
+}
+
+test("a selected question with a long unbroken word is named in full at 24×24, in both styles (§5.4)", async () => {
+  for (const ascii of [false, true]) {
+    const panel = await realPanel(stateA, { decisions: "- **Can verifyThisVeryLongUnbrokenIdentifier pass?** **Answer:** Yes.\n", ascii });
+    try {
+      for (let n = 0; n < 40 && !panel.render(24).some(line => /^[│|] [▸>] Can/.test(line)); n++) panel.handleInput("j");
+      const lines = panel.render(24);
+      const at = lines.findIndex(line => /^[│|] [▸>] Can/.test(line));
+      const named = lines.slice(at, -1).map(line => line.slice(2, -2).trim()).join("");
+      assert.ok(at >= 0 && named.includes("verifyThisVeryLongUnbrokenIdentifier") && named.endsWith("pass?"), lines.join("\n"));
+      assert.ok(lines.every(line => columnsOf(line) <= 24) && !lines.slice(at).some(line => line.includes("…") || line.includes("...")), lines.join("\n"));
+    } finally {
+      panel.dispose();
+    }
+  }
+  const groups = planGroups(stateA).map(group => ({ ...group, items: group.items.map(item => item.milestone === 2 ? { ...item, tries: "try 9007199254740991 of 5" } : item) }));
+  const lines = graphPanelRows({ ...contentOf(stateA), groups: [...contentOf(stateA).groups.filter(group => group.total === undefined), ...groups] }, 24, plainHost, "plan:refunds:2", "compact");
+  assert.ok(lines.map(line => line.slice(2, -2).trim()).join("").includes("try 9007199254740991 of 5"), lines.join("\n"));
+});
+
+test("a width or height that isn't a whole number draws the requested drawing in the real panel: metro, flow, or the forced compact line", async () => {
+  const shows = (lines: readonly string[], drawing: string) => drawing === "compact"
+    ? lines.some(line => line.includes("↩×1")) && !lines.some(line => line.includes("Recorded by pdd-kit"))
+    : lines.some(line => line.includes("14:02")) && lines.some(line => line.includes("Recorded by pdd-kit")) && !lines.some(line => line.includes("↩×1"));
+  for (const drawing of ["metro", "flow", "compact"] as const) {
+    let rows = 60;
+    const panel = await realPanel(stateA, { drawing, rows: () => rows });
+    try {
+      for (const width of [40.5, Number.NaN, Number.POSITIVE_INFINITY]) assert.ok(shows(panel.render(width), drawing), `${drawing} ${width}\n${panel.render(width).join("\n")}`);
+      for (const height of [Number.NaN, 2.5, Number.POSITIVE_INFINITY]) {
+        rows = height;
+        assert.ok(shows(panel.render(60), drawing), `${drawing} rows ${height}\n${panel.render(60).join("\n")}`);
+      }
+    } finally {
+      panel.dispose();
+    }
+  }
+});
+
+test("a key a move back shares with a later station selects the move, on the line and in the row below alike", () => {
+  const groups = planGroups(stateA).map(group => ({ ...group, items: group.items.map(item => item.jump !== undefined ? { ...item, key: "plan:refunds:6" } : item) }));
+  const content = { ...contentOf(stateA), groups: [...contentOf(stateA).groups.filter(group => group.total === undefined), ...groups] };
+  const lines = graphPanelRows(content, 40, plainHost, "plan:refunds:6", "compact");
+  assert.ok(lines.some(line => line.includes("[↩×1]")) && !lines.some(line => line.includes("[○]")), lines.join("\n"));
+  assert.ok(lines.some(line => line.includes("▸ ↩ back to the contracts")), lines.join("\n"));
+});
+
+test("review round 2's three checks: an ASCII hook selection keeps its brackets, intent keeps its own, and words that fit exactly stay", () => {
+  const move = keysOf(stateA).find(key => key.includes("T14:02"))!;
+  assert.ok(graphViewRows(contentOf(stateA), 40, asciiHost, move, "metro", 24).some(line => line.includes("[<-x1]")));
+  assert.ok(graphViewRows(contentOf(stateA), 24, asciiHost, "plan:refunds:0", "metro", 24).some(line => line.includes("[x]x=*")));
+  assert.ok(graphViewRows(contentOf(stateA), 24, plainHost, "plan:refunds:0", "metro", 24).some(line => line.includes("[✓]✓━●")));
+  assert.equal(labelFor("intent", ["now"], 12, false).tail, " (now)");
 });

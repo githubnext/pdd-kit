@@ -24,6 +24,10 @@ prove_correct plainChar by
   velvet_vcgen [plainChar] with (expose_names; try finish)
   all_goals (unfold Pure.plainChar; simp)
 
+prove_correct statusWord by
+  velvet_vcgen [statusWord] with (expose_names; try finish)
+  all_goals (unfold Pure.statusWord; rfl)
+
 prove_correct cutMark by
   velvet_vcgen [cutMark] with (expose_names; try finish)
   all_goals (unfold Pure.cutMark; split_ifs <;> first | rfl | decide | simp_all)
@@ -42,7 +46,7 @@ prove_correct tailFor by
 prove_correct labelFor by
   velvet_vcgen [labelFor] with (expose_names; try finish)
   all_goals (
-    have hp := labelFor_post name words room ascii (by omega)
+    have hp := labelFor_post name words room ascii (by omega) require_2 ⟨require_3, require_4⟩
     first | exact hp.1 | exact hp.2.1 | exact hp.2.2.1 | exact hp.2.2.2 | (simp only [natCast_eq] at *; first | exact hp.1 | exact hp.2.1 | exact hp.2.2.1 | exact hp.2.2.2))
 
 prove_correct pieceAt by
@@ -140,7 +144,10 @@ macro "cd_facts" : tactic => `(tactic| (
   have hpr : pitchFor width * runStation statuses ≤ pitchFor width * 7 := Int.mul_le_mul_of_nonneg_left (by omega) (by omega)
   have hpr0 : 0 ≤ pitchFor width * runStation statuses := Int.mul_nonneg (by omega) (by omega)
   have hst := stagesShown_spec (pitchFor width) width (stageOf (runStation statuses)) (by omega) (stage_bounds _)
+  -- labelFor's whole precondition, shown at the call: the room, the plain name, and the station's at most four plain words.
   have hl := labelFor_post (milestoneShortName (runStation statuses)) (Pure.pickWords words (runStation statuses)) (width - compactColumn (runStation statuses) (pitchFor width)) ascii (by rw [compactColumn_eq]; omega)
+    (msn_plain _ hrs.1 hrs.2)
+    (by rw [pick_words_eq words require_4 _ hrs.1 hrs.2]; exact require_10 _ (by omega))
   simp only [compactColumn_eq] at hl))
 
 set_option hygiene false in
@@ -298,7 +305,7 @@ prove_correct compactDrawing by
       constructor <;> (try exact And.left) <;> intro h <;> (try simp only [natCast_eq] at *) <;> first | exact ⟨h, by omega⟩ | (exfalso; have := hp7 rfl; omega)
   case ensures_67 =>
     intro hsel k hk
-    have r := require_11 hsel k hk
+    have r := require_12 hsel k hk
     have ef : Pure.flagAt chosen k = false := by
       unfold Pure.flagAt
       rw [if_pos ⟨by omega, by rw [require_5]; omega⟩, Int.toNat_natCast]

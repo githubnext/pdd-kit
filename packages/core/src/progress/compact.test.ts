@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compactDrawing, countAt, cutMark, digitChar, digitsOf, flagAt, hookRowAt, joinAll, labelFor, lineRun, pickWords, pieceAt, plainChar, statusAt, stringAt, tensOf, wordsIn } from "./compact.ts";
+import { compactDrawing, statusWord, countAt, cutMark, digitChar, digitsOf, flagAt, hookRowAt, joinAll, labelFor, lineRun, pickWords, pieceAt, plainChar, statusAt, stringAt, tensOf, wordsIn } from "./compact.ts";
 import { hookGlyph, hookRowCount, hookRows, isRunAt, lineGlyph, lineMarkOf, pitchFor, runStation, stageOf, stagesShown } from "./compact-rules.ts";
 import { milestoneShortName } from "./marks.ts";
 
@@ -31,6 +31,12 @@ export function spotDigits(): string {
 //@ ensures \result === true
 export function spotPlainText(): boolean {
   return plainChar("×") && plainChar("~") && plainChar(" ") && !plainChar("界");
+}
+
+// pdd_spot: A station's words start with its status in the checklist's words: to do.
+//@ ensures \result === "to do"
+export function spotStatusWord(): string {
+  return statusWord("to-do");
 }
 
 // pdd_spot: The checklist's words join with a comma and a space.
@@ -67,6 +73,12 @@ export function spotLabelDropsWords(): string {
 //@ ensures \result === "secur…"
 export function spotLabelCut(): string {
   return labelFor("security", ["stopped"], 6, false).head;
+}
+
+// pdd_spot: Words that fit the room exactly stay.
+//@ ensures \result === " (now)"
+export function spotLabelExactFit(): string {
+  return labelFor("intent", ["now"], 12, false).tail;
 }
 
 // pdd_spot: The line's glyphs: stopped in ASCII, a reached and an unreached column, the ASCII hook and a dotted run.
@@ -267,6 +279,13 @@ export function spotStationSelectedNoHook(): string {
   return pieceAt(compactDrawing(["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 1, 0, 0, 0, 0, 0, 0], ["0", "1", "0", "0", "0", "0", "0", "0"], [["done"], ["done", "redone ×1"], ["now", "try 2 of 5"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], 1, [false, false, false, false, false, false, false, false], 40, false, true).hooks, 4).tone;
 }
 
+// pdd_spot: A run under way at intent names it with its own status's words.
+//@ ensures \result === " (now)"
+export function spotRunAtIntent(): string {
+  const none = -1;
+  return pieceAt(compactDrawing(["now", "to-do", "to-do", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 0, 0, 0, 0, 0, 0, 0], ["0", "0", "0", "0", "0", "0", "0", "0"], [["now"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], none, [false, false, false, false, false, false, false, false], 40, false, true).label, 1).text;
+}
+
 // pdd_spot: The label of a milestone under way is in the strong tone.
 //@ ensures \result === "strong"
 export function spotLabelTone(): string {
@@ -278,12 +297,14 @@ test("spotReadPastEnd", () => assert.equal(spotReadPastEnd(), true));
 test("spotTens", () => assert.equal(spotTens(), "5"));
 test("spotDigits", () => assert.equal(spotDigits(), "42"));
 test("spotPlainText", () => assert.equal(spotPlainText(), true));
+test("spotStatusWord", () => assert.equal(spotStatusWord(), "to do"));
 test("spotJoinWords", () => assert.equal(spotJoinWords(), "now, try 2 of 5"));
 test("spotWordsInParentheses", () => assert.equal(spotWordsInParentheses(), " (now)"));
 test("spotCutMarkAscii", () => assert.equal(spotCutMarkAscii(), "."));
 test("spotLabelKeepsWords", () => assert.equal(spotLabelKeepsWords(), " (now, try 2 of 5)"));
 test("spotLabelDropsWords", () => assert.equal(spotLabelDropsWords(), " (now)"));
 test("spotLabelCut", () => assert.equal(spotLabelCut(), "secur…"));
+test("spotLabelExactFit", () => assert.equal(spotLabelExactFit(), " (now)"));
 test("spotGlyphs", () => assert.equal(spotGlyphs(), "!━-<-x┄┄"));
 test("spotStateALayout", () => assert.equal(spotStateALayout(), true));
 test("spotDoneMark", () => assert.equal(spotDoneMark(), "✓"));
@@ -313,6 +334,7 @@ test("spotHook99", () => assert.equal(spotHook99(), "↩×99"));
 test("spotFinishedStage", () => assert.equal(spotFinishedStage(), "strong"));
 test("spotWholeNameAt22", () => assert.equal(spotWholeNameAt22(), "security"));
 test("spotStationSelectedNoHook", () => assert.equal(spotStationSelectedNoHook(), "done"));
+test("spotRunAtIntent", () => assert.equal(spotRunAtIntent(), " (now)"));
 test("spotLabelTone", () => assert.equal(spotLabelTone(), "strong"));
 
 // pdd_refute: read_past_end_repeats_the_last
@@ -341,6 +363,13 @@ export function refuteDigits(): string {
 //@ ensures \result === false
 export function refutePlainText(): boolean {
   return plainChar("×") && plainChar("~") && plainChar(" ") && !plainChar("界");
+}
+
+// pdd_refute: status_word_hyphenated
+//@ skip
+//@ ensures \result === "to-do"
+export function refuteStatusWord(): string {
+  return statusWord("to-do");
 }
 
 // pdd_refute: words_joined_without_comma
@@ -383,6 +412,13 @@ export function refuteLabelDropsWords(): string {
 //@ ensures \result === "securi…"
 export function refuteLabelCut(): string {
   return labelFor("security", ["stopped"], 6, false).head;
+}
+
+// pdd_refute: exact_fit_dropped
+//@ skip
+//@ ensures \result === ""
+export function refuteLabelExactFit(): string {
+  return labelFor("intent", ["now"], 12, false).tail;
 }
 
 // pdd_refute: glyphs_swapped
@@ -612,10 +648,26 @@ export function refuteStationSelectedNoHook(): string {
   return pieceAt(compactDrawing(["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 1, 0, 0, 0, 0, 0, 0], ["0", "1", "0", "0", "0", "0", "0", "0"], [["done"], ["done", "redone ×1"], ["now", "try 2 of 5"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], 1, [false, false, false, false, false, false, false, false], 40, false, true).hooks, 4).tone;
 }
 
+// pdd_refute: run_words_stopped
+//@ skip
+//@ ensures \result === " (stopped)"
+export function refuteRunAtIntent(): string {
+  const none = -1;
+  return pieceAt(compactDrawing(["now", "to-do", "to-do", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 0, 0, 0, 0, 0, 0, 0], ["0", "0", "0", "0", "0", "0", "0", "0"], [["now"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], none, [false, false, false, false, false, false, false, false], 40, false, true).label, 1).text;
+}
+
 // pdd_refute: now_label_plain
 //@ skip
 //@ ensures \result === "plain"
 export function refuteLabelTone(): string {
   const none = -1;
   return pieceAt(compactDrawing(["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 1, 0, 0, 0, 0, 0, 0], ["0", "1", "0", "0", "0", "0", "0", "0"], [["done"], ["done", "redone ×1"], ["now", "try 2 of 5"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], none, [false, false, false, false, false, false, false, false], 40, false, true).label, 0).tone;
+}
+
+// pdd_refute: words_of_another_status
+//@ skip
+//@ ensures \result === " (stopped)"
+export function refuteWordsOfAnotherStatus(): string {
+  const none = -1;
+  return pieceAt(compactDrawing(["now", "to-do", "to-do", "to-do", "to-do", "to-do", "to-do", "to-do"], [0, 0, 0, 0, 0, 0, 0, 0], ["0", "0", "0", "0", "0", "0", "0", "0"], [["stopped"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"], ["to do"]], none, [false, false, false, false, false, false, false, false], 40, false, true).label, 1).text;
 }

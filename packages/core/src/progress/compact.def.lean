@@ -28,6 +28,11 @@ method plainChar (c : String) returns (res : Bool)
   do
     return Pure.plainChar c
 
+method statusWord (status : String) returns (res : String)
+  ensures ensures_1: (res = (if status = "done" then "done" else if status = "now" then "now" else if status = "to-do" then "to do" else "stopped") : Prop)
+  do
+    return Pure.statusWord status
+
 method cutMark (ascii : Bool) returns (res : String)
   ensures ensures_1: (res = (if ascii then "." else "…") : Prop)
   ensures ensures_2: (res.length = 1 : Prop)
@@ -143,7 +148,8 @@ method compactDrawing (statuses : Array String) (redone : Array Int) (redoneText
   requires require_8: (∀ k : Nat, k < 8 → redone[k]! ≥ 0 ∧ redone[k]! ≤ 99 ∧ redoneTexts[k]! = Pure.digitsOf redone[k]! : Prop)
   requires require_9: (redone[7]! = 0 : Prop)
   requires require_10: (∀ k : Nat, k < 8 → (words[k]!).size ≤ 4 ∧ (∀ j : Nat, j < (words[k]!).size → ∀ i : Nat, i < (words[k]![j]!).length → Pure.plainChar (JSString.slice words[k]![j]! i (i + 1))) : Prop)
-  requires require_11: (selected ≥ 0 → ∀ k : Nat, k < 8 → ¬(chosen[k]!) : Prop)
+  requires require_11: (∀ k : Nat, k < 8 → (words[k]!).size ≥ 1 ∧ words[k]![0]! = Pure.statusWord statuses[k]! : Prop)
+  requires require_12: (selected ≥ 0 → ∀ k : Nat, k < 8 → ¬(chosen[k]!) : Prop)
   ensures ensures_1: (res.hookRows ≥ 0 : Prop)
   ensures ensures_2: (res.rows = res.hookRows + 3 : Prop)
   ensures ensures_3: ((res.line).size = 31 : Prop)

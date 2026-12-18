@@ -13,6 +13,7 @@ import { metroRows } from "./metro.ts";
 import { flowRows } from "./flow.ts";
 import { compactRows } from "./compact-drawing.ts";
 import { panelDrawing } from "./compact-rules.ts";
+import { printedGraphWidth } from "./graph.ts";
 
 /** The short name people know each backend by: its title up to the first comma, such as Verus. */
 export const backendTitles = (backends: readonly ProofBackend[]): BackendTitles =>
@@ -438,15 +439,20 @@ function drawingCuts(content: PanelContent, width: number, drawing: "metro" | "f
  * else the compact line from 24 columns; else the checklist. `compact` forces the compact line. Nothing is stored, so
  * the panel decides again at every render, and a resize brings the chosen drawing back.
  */
-export function graphViewRows(content: PanelContent, width: number, host: BoxHost, selected: string | undefined, drawing: Drawing, rows: number): string[] {
+export function graphViewRows(content: PanelContent, given: number, host: BoxHost, selected: string | undefined, drawing: Drawing, rows: number): string[] {
   const chosen = drawing === "flow" ? "flow" : "metro";
+  // A width that isn't a whole number is made one once, here: a fraction is rounded down, and a width that isn't
+  // finite is the printed graph's. Like a height that isn't one, it gives no room to measure, so the panel draws what
+  // was asked for at that width: the person's drawing, or the compact line when it is forced.
+  const width = Number.isSafeInteger(given) ? given : Number.isFinite(given) && given >= 1 ? Math.floor(given) : printedGraphWidth;
+  if (!Number.isSafeInteger(given)) return graphPanelRows(content, width, host, selected, drawing === "compact" ? "compact" : chosen);
   const full = drawing === "compact" ? [] : graphPanelRows(content, width, host, selected, chosen);
   const keys = drawing === "compact" ? [] : panelChecklist(content).flatMap(row => row.open === undefined ? [] : [row.open.key]);
   const tallest = Math.max(full.length, ...keys.map(key => graphPanelRows(content, width, host, key, chosen).length));
   const cuts = drawing !== "compact" && drawingCuts(content, width, chosen, host, [selected, ...keys]);
-  // A height or width that isn't a whole number gives no room to measure, so the panel draws what was asked for, as
-  // `show` does: the person's drawing, or the compact line when it is forced.
-  if (!Number.isSafeInteger(tallest) || !Number.isSafeInteger(rows) || !Number.isSafeInteger(width)) return drawing === "compact" ? graphPanelRows(content, width, host, selected, "compact") : full;
+  // A height that isn't a whole number gives no room to measure, so the panel draws what was asked for, as `show` does:
+  // the person's drawing, or the compact line when it is forced.
+  if (!Number.isSafeInteger(tallest) || !Number.isSafeInteger(rows)) return drawing === "compact" ? graphPanelRows(content, width, host, selected, "compact") : full;
   const shown = panelDrawing(chosen, tallest, rows, cuts, width, drawing === "compact");
   if (shown === "compact") return graphPanelRows(content, width, host, selected, "compact");
   if (shown === "checklist") return panelRows(content, width, host, selected, panelCues.graph, idleGraphCues);
@@ -530,10 +536,13 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     selected = keys[Math.max(0, Math.min(keys.length - 1, at + by))];
     host.requestRender();
   };
-  const height = () => Math.max(3, host.rows?.() ?? 24);
+  // The terminal's rows as the host reports them: the graph view checks them as given, so a height that isn't a whole
+  // number draws what was asked for, and a preview takes at least 3 rows, or 24 when the height isn't a number.
+  const rows = () => host.rows?.() ?? 24;
+  const height = () => Number.isFinite(rows()) ? Math.max(3, Math.floor(rows())) : 24;
   return {
     render: width => open !== undefined ? previewRows(open.preview, width, height(), open.scroll, host)
-      : view === "graph" ? graphViewRows(content, width, host, selected, host.drawing ?? "metro", height())
+      : view === "graph" ? graphViewRows(content, width, host, selected, host.drawing ?? "metro", rows() < 3 && Number.isSafeInteger(rows()) ? 3 : rows())
       : panelRows(content, width, host, selected, panelCues.checklist, idleChecklistCues),
     invalidate() {},
     handleInput(data) {
