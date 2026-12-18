@@ -16,7 +16,7 @@ import { fileSpans, previewOf, previewSpans, selectedFileLine } from "../src/pro
 import { readProgress } from "../src/progress/progress-record.ts";
 import { progressChecklistRows } from "../src/progress/render.ts";
 import { cut, fileViewLines, headingAnchors, readFileView, vsCodeOpener } from "../src/progress/file-view.ts";
-import { besideKind, namedFor, provesCode, sourceLinks, stepFiles, type StepFiles } from "../src/progress/step-files.ts";
+import { besideKind, codePermalinks, namedFor, provesCode, sourceLinks, stepFiles, type StepFiles } from "../src/progress/step-files.ts";
 import { panelCues, previewRows, progressPanel, type PanelKey } from "../src/progress/view.ts";
 import { eventually } from "./support/eventually.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
@@ -74,6 +74,12 @@ test("headingAnchors names each heading as GitHub links it, outside code fences"
 test("sourceLinks keeps a plan's relative links to the project's own files, not to plans, research or the web", () => {
   assert.deepEqual(sourceLinks(draftPlan, "plans/refunds"), ["src/refunds.ts"]);
   assert.deepEqual(sourceLinks("[a](https://example.com/a.ts) [b](../../../outside.ts) [c](../x.md)", "plans/refunds"), []);
+  assert.deepEqual(sourceLinks("[Report](../../reports/100%.pdf) [Source](../../src/refunds.ts)", "plans/refunds"), ["src/refunds.ts"], "a link that can't be decoded drops only itself");
+  assert.deepEqual(codePermalinks([
+    "[a](https://github.com/o/r/blob/0123456/src/a.ts#L1-L3)",
+    "[b](https://dev.azure.com/o/p/_git/r?path=/lib/b.ts&version=GC0123456)",
+    "[issue](https://github.com/o/r/issues/1)",
+  ].join(" ")), ["https://github.com/o/r/blob/0123456/src/a.ts", "https://dev.azure.com/o/p/_git/r?path=/lib/b.ts&version=GC0123456"]);
 });
 
 test("files beside a source are the ones named for it, and only a non-test proof proves the code", () => {
@@ -442,4 +448,16 @@ test("the open preview's files follow the record, o opens the file it was presse
   await new Promise<void>(done => setImmediate(done));
   assert.deepEqual(rejected, []);
   assert.ok(panel.render(90).some(line => line.includes("▸ ✓ 1. src/refunds.ts")), "the panel is back on the preview");
+});
+
+test("the contracts step finds the source from an entrypoint's Azure DevOps permalink", native, async t => {
+  setVariables(t, noAgents);
+  const plan = draftPlan.replace(" · [Source](../../src/refunds.ts)", "").replace("Not written yet", "## 1. [`refundAmount`](https://dev.azure.com/o/p/_git/r?path=/src/refunds.ts&version=GC0123456789abcdef0123456789abcdef01234567)\n\nNot written yet");
+  const root = await project(t, { "plans/refunds/refund_amount.md": plan, "src/refunds.ts": "export const refund = 1;\n", "src/refunds.test.ts": "// pdd_spot: one\n" });
+  const git = resolveProgram("git")!;
+  for (const args of [["init", "-q"], ["add", "-A"]]) assert.equal(spawnProgramSync(git, args, { cwd: root }).status, 0);
+  await record(root, "refunds/refund_amount", "plan.intent");
+  await record(root, "refunds/refund_amount", "plan.spec");
+  const { files } = await openStep(root, "Contracts written and checked");
+  assert.deepEqual(files?.files.map(file => file.path), ["src/refunds.ts", "src/refunds.test.ts"]);
 });

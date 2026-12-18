@@ -33,7 +33,13 @@ const projectPath = (root: string, path: string): string => pathFrom(root, path)
 /** The relative links of a Markdown file that lead to project files other than plans and research, from its own folder. */
 export function sourceLinks(markdown: string, fromFolder: string): string[] {
   const links = [...markdown.matchAll(/\]\(([^)\s]+)\)/g)].map(match => match[1]!.split("#")[0]!).filter(target => target !== "" && !/^[a-z][a-z0-9+.-]*:/i.test(target) && !target.startsWith("/") && !target.endsWith(".md"));
-  const resolved = links.map(target => posix.normalize(posix.join(fromFolder, decodeURIComponent(target))));
+  const resolved = links.flatMap(target => {
+    try {
+      return [posix.normalize(posix.join(fromFolder, decodeURIComponent(target)))];
+    } catch {
+      return [];
+    }
+  });
   return [...new Set(resolved.filter(path => !leavesFolder(path) && !/^(plans|research)\//.test(path)))];
 }
 
@@ -65,8 +71,11 @@ const byKind = (paths: readonly string[]) => [...paths].sort((a, b) => besideKin
 interface Unit { sources: string[]; beside: string[]; spotProofs: Set<string> }
 
 /** The code permalinks a plan holds, such as an entrypoint's heading link, without their line anchors. */
-export const codePermalinks = (markdown: string): string[] =>
-  [...new Set([...markdown.matchAll(/\]\((https?:\/\/[^)\s]+\/(?:blob|src|tree|raw)\/[^)\s#]+)(?:#[^)\s]*)?\)/gi)].map(match => match[1]!))];
+export const codePermalinks = (markdown: string): string[] => [...new Set([...markdown.matchAll(/\]\((https?:\/\/[^)\s]+)\)/gi)].flatMap(match => {
+  const link = match[1]!;
+  if (/\/_git\/[^?#]*\?(?:[^#]*&)?path=/i.test(link)) return [link];
+  return /\/(?:blob|src|tree|raw)\//i.test(link) ? [link.replace(/#.*$/, "")] : [];
+}))];
 
 const spotSource = (path: string) => /\.test\.[^./]+$/.test(path);
 
