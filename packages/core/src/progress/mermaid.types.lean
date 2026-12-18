@@ -120,7 +120,7 @@ def keptBefore (stations : Array Station) (moves : Array MoveBack) (n : Nat) : N
   if n ≤ 0 ∨ n > moves.size then
     0
   else
-    keptBefore stations moves (n - 1) + (if hasMilestone stations (moves[n - 1]!).«from» stations.size ∧ hasMilestone stations (moves[n - 1]!).«to» stations.size then 1 else 0)
+    keptBefore stations moves (n - 1) + (if hasMilestone stations (moves[n - 1]!).«from» stations.size ∧ hasMilestone stations (moves[n - 1]!).«to» stations.size ∧ (moves[n - 1]!).«to» < (moves[n - 1]!).«from» then 1 else 0)
 termination_by n
 
 def spotDuplicateMilestone  : Bool :=
