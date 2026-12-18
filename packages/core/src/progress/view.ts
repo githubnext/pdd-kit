@@ -326,7 +326,7 @@ export function previewRows(preview: Preview, width: number, height: number, scr
   const style = styleOf(host);
   const inner = Math.max(10, width - 4);
   const files = openableFiles(preview.files).length;
-  const lines = previewSpans(preview, inner, style, { numberFiles: true, ...files > 0 ? { selectedFile: selectedFile ?? 0 } : {} }).map(spans => spans.map(span => span.tone === undefined || host.paint === undefined ? span.text : host.paint(span.tone, span.text)).join(""));
+  const lines = previewSpans(preview, inner, style, { numberFiles: true, measure: host.measure, ...files > 0 ? { selectedFile: selectedFile ?? 0 } : {} }).map(spans => spans.map(span => span.tone === undefined || host.paint === undefined ? span.text : host.paint(span.tone, span.text)).join(""));
   const room = Math.max(1, height - 2);
   const top = Math.max(0, Math.min(scroll, lines.length - room));
   const cues = (files > 0 ? panelCues.files : panelCues.preview).filter(cue => cue !== "p put in prompt" || (host.putInPrompt !== undefined && preview.place !== undefined)).map(cue => host.ascii ? cue.replace("↑↓", "Up/Down") : cue);
@@ -356,7 +356,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   let unwatch: (() => void) | undefined;
   let closed = false;
   let selected: string | undefined;
-  let open: { key: string; preview: Preview; scroll: number; file: number } | undefined;
+  let open: { key: string; target: Openable; preview: Preview; scroll: number; file: number } | undefined;
   let lastWidth = 80;
   let readRequest = 0;
   let reading: { view: FileView; scroll: number; layout: (width: number) => readonly string[]; lines?: { width: number; lines: readonly string[] } } | undefined;
@@ -377,6 +377,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     content = { groups: view?.groups ?? [], ...view?.title === undefined ? {} : { heading: view.title }, ...view?.now === undefined ? {} : { now: view.now }, ...view?.nowTone === undefined ? {} : { nowTone: view.nowTone }, ...view?.next === undefined ? {} : { next: view.next }, ...decisions.length === 0 ? {} : { decisions } };
     const keys = openables().map(entry => entry.key);
     if (selected === undefined || !keys.includes(selected)) selected = keys.findLast((key, index) => openables()[index]!.kind === "step") ?? keys[0];
+    if (open !== undefined) void loadFiles(open.key, open.target);
     host.requestRender();
   };
   const loadFiles = async (key: string, target: Openable) => {
@@ -394,7 +395,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     const initial = cached === undefined || cached.chat.state === "loading" ? previewOf(target) : cached;
     if (initial.chat.state === "loading") previews.set(key, initial);
     readRequest++;
-    open = { key, preview: initial, scroll: 0, file: 0 };
+    open = { key, target, preview: initial, scroll: 0, file: 0 };
     host.requestRender();
     void loadFiles(key, target);
     if (initial.chat.state !== "loading") return;
@@ -434,7 +435,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     return reading.lines.lines;
   };
   const keepFileInView = (current: NonNullable<typeof open>) => {
-    const line = selectedFileLine(shown(current), Math.max(10, lastWidth - 4), current.file, styleOf(host));
+    const line = selectedFileLine(shown(current), Math.max(10, lastWidth - 4), current.file, styleOf(host), host.measure);
     if (line === undefined) return;
     const room = Math.max(1, height() - 2);
     if (current.file === 0 || line - 1 < current.scroll) current.scroll = current.file === 0 ? 0 : Math.max(0, line - 1);
@@ -471,7 +472,15 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
           return true;
         }
         if (data === "o" && host.openInEditor !== undefined) {
-          void root.then(at => host.openInEditor?.(join(at, reading?.view.path ?? ""), reading?.view.firstLine ?? 1));
+          const { path, firstLine } = reading.view;
+          const openInEditor = host.openInEditor;
+          void root.then(at => {
+            try {
+              openInEditor(join(at, path), firstLine);
+            } catch {
+              return;
+            }
+          });
           return true;
         }
         return false;

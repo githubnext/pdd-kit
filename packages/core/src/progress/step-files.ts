@@ -7,6 +7,8 @@
 import { dirname, join, posix } from "node:path";
 
 import { containedFolder } from "../backends/contained-writes.ts";
+import { leanBase } from "../backends/lemmascript/lean-modules.ts";
+import { isTypeScript } from "../backends/lemmascript/unit.ts";
 import { leavesFolder } from "../leaves-folder.ts";
 import { planFormalLinks } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
@@ -59,28 +61,48 @@ export function besideKind(path: string): { label: string; order: number } {
 
 const byKind = (paths: readonly string[]) => [...paths].sort((a, b) => besideKind(a).order - besideKind(b).order || (a < b ? -1 : a > b ? 1 : 0));
 
-interface Unit { sources: string[]; beside: string[] }
+interface Unit { sources: string[]; beside: string[]; spotProofs: Set<string> }
 
-/** The unit the plan specifies: the source files its plan links, and the files named for them beside them. */
+/** The code permalinks a plan holds, such as an entrypoint's heading link, without their line anchors. */
+export const codePermalinks = (markdown: string): string[] =>
+  [...new Set([...markdown.matchAll(/\]\((https?:\/\/[^)\s]+\/(?:blob|src|tree|raw)\/[^)\s#]+)(?:#[^)\s]*)?\)/gi)].map(match => match[1]!))];
+
+const spotSource = (path: string) => /\.test\.[^./]+$/.test(path);
+
+/**
+ * The unit the plan specifies: the source files its plan links (relative links, the entrypoints' and formal specs'
+ * permalinks), the files named for them beside them, and the Lean files LemmaScript names for a TypeScript file, by its
+ * `//@ lean-module` when it has one. A proof of a SPOT file is a SPOT proof, whatever its module is named.
+ */
 async function unitOf(root: string, plan: string | undefined, planPath: string, signal?: AbortSignal): Promise<Unit> {
-  if (plan === undefined) return { sources: [], beside: [] };
+  const spotProofs = new Set<string>();
+  if (plan === undefined) return { sources: [], beside: [], spotProofs };
   const planFolder = projectPath(root, dirname(planPath));
-  const formal = await linkedFiles(planFormalLinks(plan), { repo: root, planDir: dirname(planPath), planPath }, signal).catch(() => undefined);
-  const sources = [...new Set([...sourceLinks(plan, planFolder), ...Array.isArray(formal) ? formal : []])];
+  const place = { repo: root, planDir: dirname(planPath), planPath };
+  const linked = await Promise.all([planFormalLinks(plan), ...codePermalinks(plan).map(link => [link])].map(links => linkedFiles(links, place, signal).catch(() => undefined)));
+  const sources = [...new Set([...sourceLinks(plan, planFolder), ...linked.flatMap(files => Array.isArray(files) ? files : [])])].filter(path => !/^(plans|research)\//.test(path));
   const files = await containedFolder(root);
   try {
     const found: string[] = [];
     for (const source of sources) if (await files.kind(join(root, source)) === "file") found.push(source);
     const beside: string[] = [];
-    for (const source of found) {
-      const folder = posix.dirname(source);
-      const entries = await files.list(join(root, folder)) ?? [];
-      for (const entry of entries) {
-        const path = folder === "." ? entry.name : `${folder}/${entry.name}`;
-        if (entry.kind === "file" && namedFor(source, entry.name) && !found.includes(path) && !beside.includes(path)) beside.push(path);
+    const add = (path: string) => {
+      if (!found.includes(path) && !beside.includes(path)) beside.push(path);
+    };
+    const listed = async (folder: string) => (await files.list(join(root, folder)) ?? []).filter(entry => entry.kind === "file").map(entry => folder === "." ? entry.name : `${folder}/${entry.name}`);
+    for (const source of found) for (const path of await listed(posix.dirname(source))) if (namedFor(source, posix.basename(path))) add(path);
+    for (const script of [...found, ...beside].filter(isTypeScript)) {
+      const text = (await files.read(join(root, script)).catch(() => undefined))?.text;
+      if (text === undefined) continue;
+      const base = leanBase(script, text);
+      for (const path of await listed(base.dir)) {
+        const name = posix.basename(path);
+        if (!name.startsWith(`${base.name}.`) || !name.endsWith(".lean")) continue;
+        add(path);
+        if (spotSource(script) && /\.proof\.lean$/.test(name)) spotProofs.add(path);
       }
     }
-    return { sources: found, beside };
+    return { sources: found, beside, spotProofs };
   } finally {
     files.close();
   }
@@ -127,9 +149,11 @@ export async function stepFiles(root: string, open: Openable, signal?: AbortSign
   const planAt = (label: string, anchor?: string): StepFile => ({ path: planShown, ...anchor !== undefined && planAnchors.has(anchor) ? { anchor } : {}, label, exists: plan !== undefined });
   const file = (path: string, label: string): StepFile => ({ path, label, exists: true });
   const target = { kind: "plan" as const, slug };
-  const unit = milestone === 1 || milestone === 5 || milestone === 6 ? await unitOf(root, plan, planPath, signal) : { sources: [], beside: [] };
-  const contractFiles = [...unit.sources.map(path => file(path, "Source with its contracts")), ...byKind(unit.beside.filter(path => !provesCode(path))).map(path => file(path, besideKind(path).label))];
-  const proofFiles = unit.beside.filter(provesCode).map(path => file(path, besideKind(path).label));
+  const unit = milestone === 1 || milestone === 5 || milestone === 6 ? await unitOf(root, plan, planPath, signal) : { sources: [], beside: [], spotProofs: new Set<string>() } satisfies Unit;
+  const provesUnit = (path: string) => provesCode(path) && !unit.spotProofs.has(path);
+  const labelOf = (path: string) => unit.spotProofs.has(path) ? besideKind("x.test.proof.lean").label : besideKind(path).label;
+  const contractFiles = [...unit.sources.map(path => file(path, "Source with its contracts")), ...byKind(unit.beside.filter(path => !provesUnit(path))).map(path => file(path, labelOf(path)))];
+  const proofFiles = unit.beside.filter(provesUnit).map(path => file(path, labelOf(path)));
   const proved = () => evidenceOf(root, record, { target, step: "proved" }, "The proof passed on the files as they are now", signal);
   switch (milestone) {
     case 0:

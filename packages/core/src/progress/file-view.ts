@@ -102,8 +102,12 @@ export function vsCodeOpener(env: NodeJS.ProcessEnv = process.env, platform: Nod
   const code = codeCommand(env, platform, exists);
   if (code === undefined) return undefined;
   return (path, line) => {
-    const child = spawnProgram(code, ["--goto", `${path}:${line}`], { detached: true, stdio: "ignore" });
-    child.on("error", () => undefined);
-    child.unref();
+    try {
+      const child = spawnProgram(code, ["--goto", `${path}:${line}`], { detached: true, stdio: "ignore" });
+      child.on("error", () => undefined);
+      child.unref();
+    } catch {
+      return;
+    }
   };
 }

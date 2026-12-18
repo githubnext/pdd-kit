@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
+import { resolveProgram, spawnProgramSync } from "../src/program-launch.ts";
 import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
 import { fileSpans, previewOf, previewSpans, selectedFileLine } from "../src/progress/chat-preview.ts";
@@ -285,4 +286,77 @@ test("the CI step lists the trust gate and the workflow, and its evidence holds 
   const after = await openStep(root, "Build and CI check the proof");
   assert.ok(after.files?.files.some(file => file.path === ".github/pdd-kit/trust-gate.mjs"), after.files?.files.map(file => file.path).join(", "));
   assert.deepEqual(after.files?.evidence, { holds: true, text: "CI's trust gate is current" });
+});
+
+test("file rows wrap to the columns the host counts, so a wide path stays inside the box", () => {
+  const wide = (text: string) => [...text].reduce((columns, character) => columns + (/\p{Script=Han}/u.test(character) ? 2 : 1), 0);
+  const lines = fileSpans({ files: [{ path: `src/${"界".repeat(37)}.ts`, label: "Source", exists: true }] }, 40, {}, true, 0, wide).map(spans => spans.map(span => span.text).join(""));
+  assert.ok(lines.every(line => wide(line) <= 40), lines.join("\n"));
+  assert.ok(lines.length > 3, "the path wraps onto more lines");
+});
+
+test("the contracts step finds the source from an entrypoint's permalink and LemmaScript's Lean files by their lean-module names", native, async t => {
+  setVariables(t, noAgents);
+  const plan = draftPlan.replace(" · [Source](../../src/refunds.ts)", "").replace("Not written yet", "## 1. [`refundAmount`](https://github.com/o/r/blob/0123456789abcdef0123456789abcdef01234567/src/refunds.ts#L1-L3)\n\nNot written yet");
+  const root = await project(t, {
+    "plans/refunds/refund_amount.md": plan,
+    "src/refunds.ts": "//@ lean-module Refunds\nexport const refund = 1;\n",
+    "src/refunds.test.ts": "//@ lean-module RefundSpots\n// pdd_spot: one\n",
+    "src/Refunds.def.lean": "", "src/Refunds.proof.lean": "", "src/RefundSpots.def.lean": "", "src/RefundSpots.proof.lean": "",
+  });
+  const git = resolveProgram("git")!;
+  for (const args of [["init", "-q"], ["add", "-A"]]) assert.equal(spawnProgramSync(git, args, { cwd: root }).status, 0);
+  await record(root, "refunds/refund_amount", "plan.intent");
+  await record(root, "refunds/refund_amount", "plan.spec");
+  const { files } = await openStep(root, "Contracts written and checked");
+  assert.deepEqual(files?.files.map(file => [file.path, file.label]), [
+    ["src/refunds.ts", "Source with its contracts"],
+    ["src/refunds.test.ts", "SPOTs: exact answers the contracts must imply"],
+    ["src/RefundSpots.proof.lean", "Proofs that the SPOTs follow from the contracts"],
+    ["src/RefundSpots.def.lean", "Generated from the source, never edited"],
+    ["src/Refunds.def.lean", "Generated from the source, never edited"],
+  ]);
+  const plan2 = (await readProgress(root)).plans[0]!;
+  plan2.step = "prove.implement";
+  plan2.history.push({ step: "prove.implement", at: "2026-12-18T00:00:00.000Z" });
+  await writeFile(join(root, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], plans: [plan2], active: { kind: "plan", slug: plan2.slug } }));
+  const proof = await openStep(root, "Code and its proof");
+  assert.deepEqual(proof.files?.files.map(file => file.path), ["src/refunds.ts", "src/Refunds.proof.lean"]);
+});
+
+test("the open preview's files follow the record, o opens the file it was pressed on, and an editor that throws leaves the panel working", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, { "plans/refunds/refund_amount.md": draftPlan, "src/refunds.ts": "export const refund = 1;\n" });
+  await record(root, "refunds/refund_amount", "plan.intent");
+  await record(root, "refunds/refund_amount", "plan.spec");
+  const rejected: unknown[] = [];
+  const onRejection = (reason: unknown) => void rejected.push(reason);
+  process.on("unhandledRejection", onRejection);
+  t.after(() => void process.off("unhandledRejection", onRejection));
+  const opened: string[] = [];
+  const panel = progressPanel(root, {
+    measure: text => [...text].length, fit: (text, width) => [...text].slice(0, width).join(""),
+    requestRender: () => {}, close: () => {}, isClose: data => data === "\x1b", keyOf: data => ({ "\r": "open" } as Record<string, PanelKey>)[data],
+    rows: () => 30, ascii: false,
+    openInEditor: path => {
+      opened.push(path);
+      throw new Error("the editor refused the path");
+    },
+  });
+  t.after(() => panel.dispose());
+  await eventually(() => panel.render(90).some(line => line.includes("Contracts written and checked")) || undefined, { signal: t.signal });
+  panel.handleInput("\r");
+  await eventually(() => panel.render(90).some(line => line.includes("1. src/refunds.ts")) || undefined, { signal: t.signal });
+  await writeFile(join(root, "src", "refunds.test.ts"), "// pdd_spot: one\n");
+  await record(root, "refunds/refund_amount", "plan.check");
+  await eventually(() => panel.render(90).some(line => line.includes("2. src/refunds.test.ts")) || undefined, { signal: t.signal });
+  panel.handleInput("\r");
+  await eventually(() => panel.render(90)[0]!.includes("src/refunds.ts") || undefined, { signal: t.signal });
+  panel.handleInput("o");
+  panel.handleInput("\x1b");
+  await eventually(() => opened.length > 0 || undefined, { signal: t.signal });
+  assert.deepEqual(opened, [join(root, "src/refunds.ts")]);
+  await new Promise<void>(done => setImmediate(done));
+  assert.deepEqual(rejected, []);
+  assert.ok(panel.render(90).some(line => line.includes("▸ ✓ 1. src/refunds.ts")), "the panel is back on the preview");
 });
