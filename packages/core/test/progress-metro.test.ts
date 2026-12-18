@@ -1,9 +1,13 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { ts } from "ts-morph";
 
 import { metroInput, metroRows } from "../src/progress/metro.ts";
-import { metroCompose, metroLayout, metroMap, noStation, textCommand, type MapStation } from "../src/progress/metro-map.ts";
+import { layoutCandidate, mapTexts, metroCompose, metroLayout, metroMap, noStation, textCommand, type MapStation } from "../src/progress/metro-map.ts";
 import { columnsOf } from "../src/progress/columns.ts";
 import { parseRecord } from "../src/progress/progress-record.ts";
 import type { ProgressRecord } from "../src/progress/progress-record.ts";
@@ -322,11 +326,13 @@ test("at the narrowest widths every station keeps its mark in a column the width
   const marks = new Set(["✓", "●", "○", "✗"]);
   for (const progress of [stateA, stateB, manyReviews]) {
     for (let width = 1; width <= 5; width++) {
-      const stationLines = draw(progress, undefined, width).filter(line => !/[A-Za-z…]/.test(line));
+      // A station's line is the one above its label; a stage tag's line, above a station's, has no label under it.
+      const lines = draw(progress, undefined, width);
+      const stationLines = lines.filter((line, k) => !/[A-Za-z…]/.test(line) && /[A-Za-z…]/.test(lines[k + 1] ?? ""));
       assert.equal(stationLines.flatMap(line => [...line]).filter(char => marks.has(char)).length, 8, `at ${width}`);
     }
   }
-  assert.deepEqual(draw(stateA, "plan:refunds:2", 2).slice(0, 6), ["●…", "✓", "i…", "", "✓", "c…"]);
+  assert.deepEqual(draw(stateA, "plan:refunds:2", 2).slice(0, 6), ["●", "✓", "i…", "", "✓", "c…"]);
 });
 
 test("stacked side tracks on one row each run down to the stations they join", () => {
@@ -583,7 +589,7 @@ test("a character outside the Basic Multilingual Plane, or a wide one, is drawn 
 
 test("no control character reaches a row: a stage name's and a loop's are drawn as spaces", () => {
   const dirty = planOf([{ milestone: 2, status: "now", mark: "●", label: "rev", tries: "try 1\nof 5", key: "k2" }], "Plan\x1b[31m");
-  assert.deepEqual(text(metroRows(dirty, 40, {})), ["  ● Plan [31m", "  ●", "  reviewers", "  ⟲ 1 of 5"]);
+  assert.deepEqual(text(metroRows(dirty, 40, {})), ["  ● Plan […", "  ●", "  reviewers", "  ⟲ 1 of 5"]);
 });
 
 test("when two items share the selected key, only the first is drawn selected", () => {
@@ -602,4 +608,95 @@ test("a failed run's track is solid up to its stopped station, and its tags take
   const groups = progressGroups(failed);
   assert.equal(text(metroRows({ groups }, 100, {}))[1], "  ✓━━━━━━━━━━━✓━━━━━━━━━━━✓━━━━━━━━━━━✓━━━━━━━━━━━✓━━━━━━━━━━━✓━━━━━━━━━━━✗┄┄┄┄┄┄┄┄┄┄┄○");
   assert.equal(metroRows({ groups }, 1, {}).length, 26);
+});
+
+// Regressions for metro review round 2's reproducers.
+
+const mapItem = (milestone: number, more: object = {}) => ({ milestone, mark: "✓", label: "unused", status: "done", key: `k${milestone}`, ...more });
+const mapContent = (items: readonly object[], selected?: string, group: object = {}) =>
+  ({ groups: [{ label: "Plan", mark: "✓", status: "done", items, ...group }], ...selected === undefined ? {} : { selected } }) as unknown as Parameters<typeof metroRows>[0];
+const finishedRun = (() => {
+  const names = ["plan.intent", "plan.backend", "plan.spec", "plan.check", "plan.review", "plan.write", "plan.intent-review", "plan.ready", "approved", "prove.implement", "prove.attack", "proved", "ship.build", "ship.ci", "ship.done"];
+  const history = names.map((step, k) => ({ step, at: new Date(Date.UTC(2026, 11, 15, 10, k)).toISOString(), ...(step === "plan.review" || step === "prove.attack" ? { try: 1 } : {}) }));
+  return { groups: progressGroups(parseRecord(JSON.stringify({ version: 1, setup: [], plans: [{ slug: "metro-test", tries: { review: 1, attack: 1 }, backends: [], step: "ship.done", history }], active: { kind: "plan", slug: "metro-test" } }), "finished.json")) };
+})();
+
+test("one repair is drawn in the singular, and more in the plural", () => {
+  assert.deepEqual(text(metroRows(mapContent([mapItem(6, { repairs: 1 })]), 40, {})), ["  ✓", "  security", "  ⇄ 1 repair"]);
+  assert.deepEqual(text(metroRows(mapContent([mapItem(6, { repairs: 2 })]), 40, {})), ["  ✓", "  security", "  ⇄ 2 repairs"]);
+});
+
+test("the turn into a row the run reached is done down to its last connector", () => {
+  const legs = metroRows(finishedRun, 60, {}).flat().filter(span => span.text === "┃");
+  assert.equal(legs.length, 3);
+  assert.ok(legs.every(span => span.tone === "done"), JSON.stringify(legs));
+});
+
+test("a stage tag keeps the same words in ASCII as in Unicode, at every width", () => {
+  assert.deepEqual([text(metroRows(finishedRun, 8, {}))[0], text(metroRows(finishedRun, 8, { ascii: true }))[0]], ["  ✓", "  [x]"]);
+  assert.deepEqual([text(metroRows(finishedRun, 10, {}))[0], text(metroRows(finishedRun, 10, { ascii: true }))[0]], ["  ✓ P…", "  [x] P."]);
+  for (let width = 1; width <= 120; width++) {
+    // The words after each tag's mark, with a cut shown as "~": a mark too wide for its room has no words after it.
+    const words = (line: string) => [...line.matchAll(/(?:\[.\]|[✓●○✗]) (\S+(?: \S+)*)/gu)].map(match => match[1]!.replace(/[….]$/u, "~"));
+    assert.deepEqual(words(text(metroRows(finishedRun, width, { ascii: true }))[0]!), words(text(metroRows(finishedRun, width, {}))[0]!), `width ${width}`);
+  }
+});
+
+test("a jump leaves the station its source names, and one whose source has no station is left out with its selection", () => {
+  const jump = { key: "jump", mark: "✓", label: "unused", status: "done", jump: { from: 1, to: 0, at: "2026-12-15T14:02:00Z" } };
+  const content = mapContent([mapItem(0), mapItem(1), mapItem(2), jump], "jump");
+  assert.deepEqual(metroInput(content).moves.map(move => [move.from, move.to]), [[1, 0]]);
+  assert.deepEqual(text(metroRows(content, 40, {})), ["  ┏━ ↩ 14:02 ━┓", "  ▼           ┃", "  ✓━━━━━━━━━━━✓━━━━━━━━━━━✓", "  intent      contracts   reviewers"]);
+  const stray = mapContent([mapItem(0), mapItem(1), { ...jump, jump: { from: 5, to: 0, at: "2026-12-15T14:02:00Z" } }], "jump");
+  assert.deepEqual(metroInput(stray).moves, []);
+  assert.deepEqual(metroRows(stray, 40, {}).flat().filter(span => span.tone === "selected"), []);
+});
+
+test("a lone UTF-16 half in a stage name or a loop's tries is drawn as U+FFFD", () => {
+  const rows = text(metroRows(mapContent([mapItem(2, { tries: "\uD800" })], undefined, { total: 1, done: 1, label: "\uDFFF" }), 40, {}));
+  assert.deepEqual(rows, ["  ✓ \ufffd", "  ✓", "  reviewers", "  ⟲ \ufffd"]);
+});
+
+// The proof shows the layout's flags pick its stations a row and that the choice it takes fits; this checks it takes
+// the largest choice that fits: no larger choice whose texts end before the width was skipped.
+test("the layout takes the most stations a row whose texts fit, at every width from 1 to 200", () => {
+  const records = [stateA, stateB, folding, manyReviews, shipReturn, mixedMoves];
+  for (const progress of records) {
+    const { stations, moves, tags } = metroInput({ groups: planGroups(progress) });
+    for (let width = 1; width <= 200; width++) {
+      const layout = metroLayout(stations, moves, tags, width);
+      if (layout.narrow) continue;
+      const uni = mapTexts(stations, moves, tags, width, false);
+      const asc = mapTexts(stations, moves, tags, width, true);
+      for (const larger of [8, 6, 5, 4, 3, 2].filter(choice => choice > layout.perRow)) {
+        const candidate = layoutCandidate(stations, moves, tags, uni, asc, width, larger, false);
+        assert.ok(candidate.turn + 1 > width, `width ${width}: ${larger} a row fits, but the layout took ${layout.perRow}`);
+      }
+    }
+  }
+});
+
+test("a line down that meets a text where no text may end reports an overlap", () => {
+  const down = { kind: "down" as const, x: 2, y: 0, text: "", tones: "", to: 1, track: false, selected: false };
+  const drawing = metroCompose([textCommand(2, 0, "X", "m"), down], 1, 6, false, noStation);
+  assert.equal(drawing.cells[0]![2], "X");
+  assert.equal(drawing.overlap, true);
+});
+
+// The recursive lookups are spec functions that contracts name: no code that runs calls them, only their own
+// definitions do, so no list or text is too long for the stack.
+test("only clauses and the spec functions themselves call the recursive lookups", () => {
+  const recursive = new Set(["numberFrom", "numberAt", "textFrom", "textAt", "flagFrom", "flagAt", "repeated", "stationLine", "tagFrom", "nextTagFrom", "rowFrom", "rowAt", "ownersFrom", "ownersAt", "blankAt", "cellAt", "ownerAt", "selectedFrom", "selectedMoveFrom", "commandFrom", "commandAt", "reachedFrom", "reachedAt"]);
+  const file = fileURLToPath(new URL("../src/progress/metro-map.ts", import.meta.url));
+  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const callers: string[] = [];
+  const visit = (node: ts.Node, inside: string | undefined) => {
+    const name = ts.isFunctionDeclaration(node) && node.name !== undefined ? node.name.text : inside;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && recursive.has(node.expression.text) && !recursive.has(name ?? "")) {
+      callers.push(`${name ?? "the module"} calls ${node.expression.text}`);
+    }
+    ts.forEachChild(node, child => visit(child, name));
+  };
+  visit(source, undefined);
+  assert.deepEqual(callers, []);
 });

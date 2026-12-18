@@ -44,6 +44,7 @@ deriving Repr, Inhabited, DecidableEq
 
 structure MetroLayout where
   narrow : Bool
+  fits : Array Bool
   perRow : Int
   turn : Int
   height : Int
@@ -77,6 +78,20 @@ deriving Repr, Inhabited, DecidableEq
 structure SnakePlaces where
   rows : Array Int
   slots : Array Int
+deriving Repr, Inhabited, DecidableEq
+
+structure MapCandidate where
+  rows : Array Int
+  slots : Array Int
+  xs : Array Int
+  starts : Array Int
+  turn : Int
+deriving Repr, Inhabited, DecidableEq
+
+structure LayoutChoice where
+  fits : Array Bool
+  perRow : Int
+  chosen : MapCandidate
 deriving Repr, Inhabited, DecidableEq
 
 structure RowDrawing where
@@ -130,14 +145,14 @@ opaque cutKeep (length : Int) (room : Int) : Int
 opaque milestoneShortName (index : Int) : String
 @[grind] axiom milestoneShortName_spec (index : Int) : (milestoneShortName index = (if index = 0 then "intent" else if index = 1 then "contracts" else if index = 2 then "reviewers" else if index = 3 then "plan" else if index = 4 then "approval" else if index = 5 then "code+proof" else if index = 6 then "security" else if index = 7 then "ship" else ""))
 
+opaque statusMarkOf (status : String) (ascii : Bool) : String
+@[grind] axiom statusMarkOf_spec (status : String) (ascii : Bool) : (status = "done" → statusMarkOf status ascii = (if ascii then "[x]" else "✓")) ∧ (status = "now" → statusMarkOf status ascii = (if ascii then "[>]" else "●")) ∧ (status = "to-do" → statusMarkOf status ascii = (if ascii then "[ ]" else "○")) ∧ (status = "stopped" → statusMarkOf status ascii = (if ascii then "[!]" else "✗"))
+
 opaque labelRoom (width : Int) : Int
 @[grind] axiom labelRoom_spec (width : Int) : (labelRoom width = (if width ≥ 15 then 11 else if width ≥ 5 then width - 4 else if width > 0 then width else 0))
 
 opaque stubRoom (width : Int) : Int
 @[grind] axiom stubRoom_spec (width : Int) : (stubRoom width = (if width ≥ 5 then width - 4 else if width > 0 then width else 0))
-
-opaque statusMarkOf (status : String) (ascii : Bool) : String
-@[grind] axiom statusMarkOf_spec (status : String) (ascii : Bool) : (status = "done" → statusMarkOf status ascii = (if ascii then "[x]" else "✓")) ∧ (status = "now" → statusMarkOf status ascii = (if ascii then "[>]" else "●")) ∧ (status = "to-do" → statusMarkOf status ascii = (if ascii then "[ ]" else "○")) ∧ (status = "stopped" → statusMarkOf status ascii = (if ascii then "[!]" else "✗"))
 
 opaque rowLength (start : Int) (count : Int) (perRow : Int) : Int
 @[grind] axiom rowLength_spec (start : Int) (count : Int) (perRow : Int) : (rowLength start count perRow ≤ perRow) ∧ (start + rowLength start count perRow ≤ count) ∧ (rowLength start count perRow = perRow ∨ start + rowLength start count perRow = count)
@@ -154,23 +169,26 @@ opaque clearOfLeg (start : Int) (width : Int) (leg : Int) : Int
 opaque sharedEnd (x : Int) (unicode : Int) (ascii : Int) : Int
 @[grind] axiom sharedEnd_spec (x : Int) (unicode : Int) (ascii : Int) : (sharedEnd x unicode ascii = x + (if unicode > ascii then unicode else ascii))
 
-opaque fitsWidth (turn : Int) (width : Int) : Bool
-@[grind] axiom fitsWidth_spec (turn : Int) (width : Int) : (fitsWidth turn width ↔ turn + 1 ≤ width)
-
 opaque turnColumn (ends : Array Int) : Int
 @[grind] axiom turnColumn_spec (ends : Array Int) : (∀ i : Nat, i < ends.size → ends[i]! < turnColumn ends) ∧ (turnColumn ends ≥ 3) ∧ (turnColumn ends = 3 ∨ (∃ i : Nat, i < ends.size ∧ turnColumn ends = ends[i]! + 1))
 
 opaque tagShowsCount (x : Int) (bare : Int) (count : Int) (nextTag : Int) (turn : Int) : Bool
 @[grind] axiom tagShowsCount_spec (x : Int) (bare : Int) (count : Int) (nextTag : Int) (turn : Int) : (tagShowsCount x bare count nextTag turn ↔ x + bare + count < nextTag ∧ x + bare + count < turn)
 
-opaque narrowMap (width : Int) : Bool
-@[grind] axiom narrowMap_spec (width : Int) : (narrowMap width ↔ width < 5)
-
 opaque perRowChoice (j : Int) : Int
 @[grind] axiom perRowChoice_spec (j : Int) : (perRowChoice j = (if j = 0 then 8 else if j = 1 then 6 else if j = 2 then 5 else if j = 3 then 4 else if j = 4 then 3 else if j = 5 then 2 else if j = 6 then 1 else 0))
 
+opaque fitsWidth (turn : Int) (width : Int) : Bool
+@[grind] axiom fitsWidth_spec (turn : Int) (width : Int) : (fitsWidth turn width ↔ turn + 1 ≤ width)
+
 opaque stationsPerRow (fits : Array Bool) : Int
 @[grind] axiom stationsPerRow_spec (fits : Array Bool) : (stationsPerRow fits ≥ 1) ∧ (∀ i : Nat, i < fits.size → perRowChoice i > stationsPerRow fits → ¬(fits[i]!)) ∧ (stationsPerRow fits = 1 ∨ (∃ i : Nat, i < fits.size ∧ fits[i]! ∧ perRowChoice i = stationsPerRow fits))
+
+opaque narrowMap (width : Int) : Bool
+@[grind] axiom narrowMap_spec (width : Int) : (narrowMap width ↔ width < 5)
+
+opaque turnAt (row : Int) (turn : Int) : Int
+@[grind] axiom turnAt_spec (row : Int) (turn : Int) : (Int.tmod row 2 = 0 → turnAt row turn = turn) ∧ (Int.tmod row 2 = 1 → turnAt row turn = 0)
 
 opaque trackLabelGap (span : Int) : Int
 @[grind] axiom trackLabelGap_spec (span : Int) : (span ≥ 1) → (trackLabelGap span ≤ span - 1 - trackLabelGap span ∧ span - 1 - trackLabelGap span ≤ trackLabelGap span + 1)
@@ -180,9 +198,6 @@ opaque trackLabelWidth (a : Int) (b : Int) (label : Int) : Int
 
 opaque trackLabelStart (a : Int) (spare : Int) : Int
 @[grind] axiom trackLabelStart_spec (a : Int) (spare : Int) : (spare ≥ 0) → (trackLabelStart a spare - a - 1 ≤ spare - (trackLabelStart a spare - a - 1) ∧ spare - (trackLabelStart a spare - a - 1) ≤ trackLabelStart a spare - a - 1 + 1)
-
-opaque turnAt (row : Int) (turn : Int) : Int
-@[grind] axiom turnAt_spec (row : Int) (turn : Int) : (Int.tmod row 2 = 0 → turnAt row turn = turn) ∧ (Int.tmod row 2 = 1 → turnAt row turn = 0)
 
 opaque shownWidth (natural : Int) (width : Int) : Int
 @[grind] axiom shownWidth_spec (natural : Int) (width : Int) : (natural ≤ width → shownWidth natural width = natural) ∧ (natural > width → shownWidth natural width = (if width > 0 then width else 0))
@@ -247,6 +262,19 @@ termination_by xs.size - k
 
 def flagAt (xs : Array Bool) (i : Int) : Bool :=
   flagFrom xs i 0
+
+def reachedFrom (stations : Array MapStation) (i : Int) (k : Nat) : Bool :=
+  if k ≥ stations.size then
+    false
+  else
+    if k = i then
+      (stations[k]!).status ≠ "to-do"
+    else
+      reachedFrom stations i (k + 1)
+termination_by stations.size - k
+
+def reachedAt (stations : Array MapStation) (i : Int) : Bool :=
+  reachedFrom stations i 0
 
 def repeated (text : String) (count : Int) : String :=
   if count ≤ 0 then
@@ -491,6 +519,23 @@ def mayStop (station : MapStation) : Bool :=
 def notesUnder (station : MapStation) : Int :=
   (if hasLoopNote station then 1 else 0) + (if station.redone > 0 then 1 else 0) + (if station.repairs > 0 then 1 else 0) + (if mayStop station then 1 else 0)
 
+def redoneNote (redone : Int) (ascii : Bool) : String :=
+  "redone " ++ glyph "times" ascii ++ "" ++ toString redone
+
+def repairsNote (repairs : Int) (ascii : Bool) : String :=
+  if repairs = 1 then
+    glyph "repair" ascii ++ "1 repair"
+  else
+    glyph "repair" ascii ++ "" ++ toString repairs ++ " repairs"
+
+def tagText (tag : MapTag) (room : Int) (ascii : Bool) : String :=
+  let markRoom := larger (statusMarkOf tag.status false).length (statusMarkOf tag.status true).length + 1
+  let name := cut tag.name (room - markRoom) ascii
+  if name = "" then
+    cut (statusMarkOf tag.status ascii) room ascii
+  else
+    statusMarkOf tag.status ascii ++ " " ++ name
+
 def tagFrom (tags : Array MapTag) (first : Int) (next : Int) (t : Nat) : Bool :=
   if t ≥ tags.size then
     false
@@ -639,8 +684,5 @@ def downGlyph (ch : String) (ascii : Bool) : String :=
           "┫"
         else
           "┃"
-
-def emptyLayout  : MetroLayout :=
-  { narrow := false, perRow := 1, turn := 0, height := 0, stationRow := #[], stationSlot := #[], stationX := #[], rowStart := #[], rowSize := #[], rowTagLine := #[], rowLine := #[], moveLine := #[], moveStart := #[], moveCrosses := #[], tagCount := #[], legX := #[], legFrom := #[], legTo := #[] }
 
 end Pure
