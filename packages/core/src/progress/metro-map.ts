@@ -1076,6 +1076,8 @@ export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapT
   //@ ensures \result.rowLine.length === \result.rowStart.length && \result.rowSize.length === \result.rowStart.length
   //@ ensures forall(q: nat, q < \result.rowLine.length ==> (\result.rowLine[q] >= 0 && \result.rowLine[q] + 2 <= \result.height))
   //@ ensures forall(i: nat, i < stations.length ==> (numberAt(\result.stationRow, i, 0) >= 0 && numberAt(\result.stationRow, i, 0) < \result.rowStart.length && numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) <= i && i < numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) + numberAt(\result.rowSize, numberAt(\result.stationRow, i, 0), 0)))
+  // A plan with no stations has no lines
+  //@ ensures stations.length === 0 ==> \result.height === 0
   //@ type r nat
   //@ type moveAt nat
   //@ type leg nat
@@ -1107,6 +1109,7 @@ export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapT
     //@ invariant rowSize.length === r && rowLine.length === r && rowTagLine.length === r
     //@ invariant forall(q: nat, q < rowLine.length ==> (rowLine[q] >= 0 && rowLine[q] + 2 <= y))
     //@ invariant forall(q: nat, q < rowSize.length ==> rowSize[q] === (q + 1 < firsts.length ? firsts[q + 1] : stations.length) - firsts[q])
+    //@ invariant r === 0 ==> y === 0
     //@ decreases firsts.length - r
     const first = numberOf(firsts, r, 0);
     const next = r + 1 < firsts.length ? numberOf(firsts, r + 1, 0) : stations.length;

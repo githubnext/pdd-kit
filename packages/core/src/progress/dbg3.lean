@@ -227,83 +227,7 @@ prove_correct markCommands by
 
 set_option maxHeartbeats 4000000 in
 prove_correct metroDraw by
-  velvet_vcgen [metroDraw] with (expose_names; try finish)
-  all_goals first
-    | (try simp only [natCast_def] at *
-       intro hs h0 h1 h2 h3
-       have hold := invariant_3 hs h0 h1 h2 h3
-       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
-       rw [Int.toNat_of_nonneg h2] at hm
-       obtain ⟨m0, m1, m2, m3⟩ := hm
-       have hsel : ¬(0 ≤ sel) := by omega
-       simp only [hsel, if_false] at ensures_3_1
-       by_contra hcon
-       have hR : Pure.numberAt layout.stationRow moves[selMove.toNat]!.from 0 = ↑r := by push_cast at hcon ⊢; omega
-       rw [hR] at m2 m3
-       exact if_cond (ensures_3_1 h0 h1 m2 m3))
-    | (try simp only [natCast_def] at *
-       intro _ h0 h1 h2 h3
-       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
-       rw [Int.toNat_of_nonneg h2] at hm
-       try simp only [Nat.cast_zero]
-       omega)
-    | (try simp only [natCast_def] at *
-       intro h0 h1 h2 h3
-       by_contra hneg
-       have hs : sel < 0 := by omega
-       have hr := invariant_3 hs h0 h1 h2 h3
-       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
-       rw [Int.toNat_of_nonneg h2] at hm
-       omega)
-    | (try simp only [natCast_def] at *
-       rw [ensures_1_4]; simp; omega)
-    | (intro h; exfalso; simp [noStation] at h; done)
-    | (try simp only [natCast_def] at *
-       intro i hi
-       have hs : (out ++ a_1 ++ a_2 ++ a_3).size = out.size + a_1.size + a_2.size + a_3.size := by simp; omega
-       have hidx : ((out.size : Int) + (a_1.size : Int) + (a_2.size : Int) + (i : Int)) = ((out.size + a_1.size + a_2.size + i : Nat) : Int) := by push_cast; rfl
-       rw [hidx, commandAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
-       obtain ⟨k1, k2, k3, k4, k5, _, k7, _⟩ := ensures_2_3 (out.size + a_1.size + a_2.size + i) (by omega) (by omega)
-       have hget : (out ++ a_1 ++ a_2 ++ a_3)[out.size + a_1.size + a_2.size + i]! = a_3[i]! := by
-         rw [append_get_ge (by simp; omega) (by simp; omega)]
-         congr 1; simp; omega
-       rw [k1, k2, k3, k4, k5, k7, hget]
-       obtain ⟨m1, m2, _, m4, m5, m6, m7⟩ := ensures_2_2 i (by omega) hi
-       exact ⟨m1, m2, m4, m5, m6, m7⟩)
-    | (try simp only [natCast_def] at *
-       intro i hi
-       have hs : (out ++ a_1 ++ a_2 ++ a_3).size = out.size + a_1.size + a_2.size + a_3.size := by simp; omega
-       have hidx : ((out.size : Int) + (i : Int)) = ((out.size + i : Nat) : Int) := by push_cast; rfl
-       rw [hidx, commandAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
-       obtain ⟨k1, k2, k3, k4, k5, _, k7, _⟩ := ensures_2_3 (out.size + i) (by omega) (by omega)
-       have hget : (out ++ a_1 ++ a_2 ++ a_3)[out.size + i]! = a_1[i]! := by
-         rw [append_get_lt (by simp; omega), append_get_lt (by simp; omega), append_get_ge (by omega) (by omega)]
-         congr 1; omega
-       rw [k1, k2, k3, k4, k7, hget]
-       obtain ⟨m1, m2, _, m4, m5, m6, _⟩ := ensures_2_1 i (by omega) hi
-       exact ⟨m1, m2, m4, m5, by rw [m6, ensures_2 i hi]⟩)
-    | (try simp only [natCast_def] at *
-       intro _
-       obtain ⟨h1, h2, h3, h4, h5⟩ := ensures_1_1 if_cond
-       have hsel : ¬ 0 ≤ sel := by
-         intro hs; rw [if_pos hs] at h2; simp [noStation] at h2
-       rw [if_neg hsel] at h2 h5
-       have hidx : ((out.size : Int) + a_1.selected).toNat = out.size + a_1.selected.toNat := by omega
-       rw [hidx, append_get_ge (by omega) (by omega), show out.size + a_1.selected.toNat - out.size = a_1.selected.toNat by omega]
-       exact ⟨by simp; omega, h2, h3, h4, h5⟩)
-    | (try simp only [natCast_def] at *
-       intro _ hs
-       obtain ⟨h1, h2, h3, h4, h5⟩ := invariant_1 hs
-       have hs4 : a_4.size = out.size + a_1.size + a_2.size + a_3.size := by rw [ensures_1_4]; simp; omega
-       obtain ⟨k1, _, k3, _, _, _, k7, _⟩ := ensures_2_3 sel.toNat (by omega) (by simp; omega)
-       have hget : (out ++ a_1 ++ a_2 ++ a_3)[sel.toNat]! = out[sel.toNat]! := by
-         rw [append_get_lt (by simp; omega), append_get_lt (by simp; omega), append_get_lt (by omega)]
-       exact ⟨h2, by rw [k1, hget]; exact h3, by rw [k7, hget]; exact h4, by rw [k3, hget]; exact h5⟩)
-    | (simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond; omega)
-    | (by_cases hs : 0 ≤ sel
-       · have := (invariant_1 hs).1; omega
-       · have := invariant_2 (by omega); simp only [noStation] at this; omega)
-    | (trace_state; sorry)
+  sorry
 
 prove_correct rowFrom by
   sorry
@@ -382,7 +306,120 @@ prove_correct metroCompose by
 
 set_option maxHeartbeats 4000000 in
 prove_correct metroMap by
-  sorry
+  velvet_vcgen [metroMap] with (expose_names; try finish)
+  all_goals (try simp only [natCast_def] at *)
+  all_goals first
+    | assumption
+    | (simp_all; done)
+    | (simp [noStation]; done)
+    | (intro h
+       rw [selectedFrom_end _ _ (by omega)] at h
+       simp [noStation] at h)
+    | (intro _ h
+       simp [noStation] at h)
+    | (intro hov c hc hk ht hy0 hy1
+       exact ensures_5_2 hov c hc hk ht hy0 (by omega))
+    | (intro hs
+       have ha : a < stations.size := by rw [ensures_1]; exact selectedFrom_lt stations _ 0 rfl hs
+       have hsel := ensures_11_1 if_cond ha
+       obtain ⟨l1, l2, l3, l4, l5⟩ := ensures_6_1 a.toNat (by omega)
+       rw [commandAt_eq, if_pos ⟨by omega, by omega⟩] at l1 l2 l3 l4 l5
+       rw [← ensures_1]
+       have he : a_2.labelStart + ↑a.toNat = a_2.selected := by omega
+       rw [he] at l1 l2 l3 l4 l5
+       have ha' : ((a.toNat : Nat) : Int) = a := Int.toNat_of_nonneg if_cond
+       rw [ha'] at l3 l4
+       exact ⟨by omega, by omega, l1, l3, l4, l5⟩)
+    | (intro h; have := ensures_23 h; omega)
+    | (intro i hi
+       obtain ⟨m0, m1, _, _⟩ := ensures_22 i hi
+       have hrl := ensures_21 (Pure.numberAt a_1.stationRow ↑i 0).toNat (by omega)
+       unfold Pure.stationLine
+       rw [numberAt_eq a_1.rowLine, if_pos ⟨m0, by omega⟩]
+       constructor <;> omega)
+    | (intro hw i hi
+       rw [numberAt_in _ _ _ (by omega)]
+       exact ensures_18 hw i (by omega))
+    | (intro hov i hi hw
+       have hl : 0 ≤ Pure.stationLine a_1 ↑i ∧ Pure.stationLine a_1 ↑i + 1 < ↑a_3.cells.size := by
+         obtain ⟨m0, m1, _, _⟩ := ensures_22 i hi
+         have hrl := ensures_21 (Pure.numberAt a_1.stationRow ↑i 0).toNat (by omega)
+         unfold Pure.stationLine
+         rw [numberAt_eq a_1.rowLine, if_pos ⟨m0, by omega⟩]
+         constructor <;> omega
+       have hx : 0 ≤ Pure.numberAt a_1.stationX ↑i 0 ∧ Pure.numberAt a_1.stationX ↑i 0 < width := by
+         rw [numberAt_in _ _ _ (by omega)]; exact ensures_18 hw i (by omega)
+       obtain ⟨k1, k2, k3, k4, k5, k6⟩ := ensures_3_1 i hi
+       have hM0 : 0 ≤ a_2.markStart + ↑i := by omega
+       have hMl : a_2.markStart + ↑i < ↑a_2.commands.size := by omega
+       rw [commandAt_eq, if_pos ⟨hM0, hMl⟩] at k1 k2 k3 k4 k5 k6
+       have hsel : ¬a_2.commands[(a_2.markStart + ↑i).toNat]!.selected = true := by
+         rw [ensures_7_1 _ (by omega)]; omega
+       obtain ⟨mk1, mk2, mk3⟩ := mark_cell stations[i]!.status ascii
+       have hpc : ¬Pure.plainCell (JSString.slice a_2.commands[(a_2.markStart + ↑i).toNat]!.text ↑(0:Nat) (↑(0:Nat) + 1)) = " " := by
+         rw [k5]; simp only [Nat.cast_zero, zero_add]; rw [mk2]; exact mk3
+       have h := ensures_5_2 hov _ (by omega) k1 k2 (by rw [k4]; exact hl.1) (by rw [k4]; omega) (by rw [k3]; exact hx.1) 0 (by rw [k5]; omega) hpc (by rw [k3]; simpa using hx.2)
+       rw [k4, k3, k5] at h
+       simp only [Nat.cast_zero, add_zero, zero_add] at h
+       rw [mk2, tone_code _ _ hsel k6] at h
+       refine ⟨h.1, h.2.1, ?_⟩
+       rw [h.2.2]
+       omega)
+    | (intro h; have := ensures_23 h; omega)
+    | (intro i hi
+       obtain ⟨m0, m1, _, _⟩ := ensures_22 i hi
+       have hrl := ensures_21 (Pure.numberAt a_2.stationRow ↑i 0).toNat (by omega)
+       unfold Pure.stationLine
+       rw [numberAt_eq a_2.rowLine, if_pos ⟨m0, by omega⟩]
+       constructor <;> omega)
+    | (intro hw i hi
+       rw [numberAt_in _ _ _ (by omega)]
+       exact ensures_18 hw i (by omega))
+    | (intro hov i hi hw
+       have hl : 0 ≤ Pure.stationLine a_2 ↑i ∧ Pure.stationLine a_2 ↑i + 1 < ↑a_4.cells.size := by
+         obtain ⟨m0, m1, _, _⟩ := ensures_22 i hi
+         have hrl := ensures_21 (Pure.numberAt a_2.stationRow ↑i 0).toNat (by omega)
+         unfold Pure.stationLine
+         rw [numberAt_eq a_2.rowLine, if_pos ⟨m0, by omega⟩]
+         constructor <;> omega
+       have hx : 0 ≤ Pure.numberAt a_2.stationX ↑i 0 ∧ Pure.numberAt a_2.stationX ↑i 0 < width := by
+         rw [numberAt_in _ _ _ (by omega)]; exact ensures_18 hw i (by omega)
+       obtain ⟨k1, k2, k3, k4, k5, k6⟩ := ensures_3_1 i hi
+       have hM0 : 0 ≤ a_3.markStart + ↑i := by omega
+       have hMl : a_3.markStart + ↑i < ↑a_3.commands.size := by omega
+       rw [commandAt_eq, if_pos ⟨hM0, hMl⟩] at k1 k2 k3 k4 k5 k6
+       have hsel : ¬a_3.commands[(a_3.markStart + ↑i).toNat]!.selected = true := by
+         rw [ensures_7_1 _ (by omega)]; omega
+       obtain ⟨mk1, mk2, mk3⟩ := mark_cell stations[i]!.status ascii
+       have hpc : ¬Pure.plainCell (JSString.slice a_3.commands[(a_3.markStart + ↑i).toNat]!.text ↑(0:Nat) (↑(0:Nat) + 1)) = " " := by
+         rw [k5]; simp only [Nat.cast_zero, zero_add]; rw [mk2]; exact mk3
+       have h := ensures_5_2 hov _ (by omega) k1 k2 (by rw [k4]; exact hl.1) (by rw [k4]; omega) (by rw [k3]; exact hx.1) 0 (by rw [k5]; omega) hpc (by rw [k3]; simpa using hx.2)
+       rw [k4, k3, k5] at h
+       simp only [Nat.cast_zero, add_zero, zero_add] at h
+       rw [mk2, tone_code _ _ hsel k6] at h
+       refine ⟨h.1, h.2.1, ?_⟩
+       rw [h.2.2]
+       omega)
+    | (constructor
+       · intro _; left; rw [← ensures_1]; exact if_cond
+       · intro _
+         have ha : a < stations.size := by rw [ensures_1]; exact selectedFrom_lt stations _ 0 rfl (by rw [← ensures_1]; exact if_cond)
+         have := ensures_11_1 if_cond ha
+         omega)
+    | (constructor
+       · intro hs
+         right
+         have h := ensures_12_1 (by omega) hs
+         rw [← ensures_1_1]; exact h.1
+       · intro h
+         rcases h with h | h
+         · exfalso; rw [← ensures_1] at h; exact if_cond h
+         · have hm : a_1 < moves.size := by rw [ensures_1_1]; exact selectedMoveFrom_lt moves _ 0 rfl h
+           have h0 : 0 ≤ a_1 := by rw [ensures_1_1]; exact h
+           have hr := require_2 a_1.toNat (by omega)
+           try rw [Int.toNat_of_nonneg h0] at hr
+           exact ensures_13_1 h0 hm hr.1 hr.2)
+    | (trace_state; sorry)
 
 prove_correct spotFourthStationWraps by
   sorry

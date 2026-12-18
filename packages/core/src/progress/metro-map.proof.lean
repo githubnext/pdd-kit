@@ -635,19 +635,19 @@ prove_correct metroLayout by
     | (intro q hq
        first
        | (have := invariant_6 q (by omega); omega)
-       | (have := invariant_12 q (by omega); omega)
-       | (have := invariant_17 q (by omega); omega))
+       | (have := invariant_13 q (by omega); omega)
+       | (have := invariant_18 q (by omega); omega))
     | (intro q hq
        simp only [Array.size_push] at hq
        by_cases hql : q < rowLine.size
        · rw [push_get_lt hql]
          first
-         | (have := invariant_17 q hql; omega)
-         | (have := invariant_12 q hql; omega)
-         | (have := invariant_23 q hql; have := invariant_19; omega)
+         | (have := invariant_18 q hql; omega)
+         | (have := invariant_13 q hql; omega)
+         | (have := invariant_24 q hql; have := invariant_20; omega)
          | (have := invariant_6 q hql; omega)
        · rw [push_get_at (by omega)]
-         first | omega | (have := invariant_19; omega))
+         first | omega | (have := invariant_20; omega))
     | (intro q hq
        simp only [Array.size_push] at hq
        by_cases hql : q < rowSize.size
@@ -659,6 +659,9 @@ prove_correct metroLayout by
          first
          | (rw [ensures_1_5, if_pos if_cond, show (↑q : Int) + 1 = ↑(q + 1) by push_cast; rfl, numberAt_in _ _ _ (by omega)])
          | (rw [if_neg (by omega)]))
+    | (intro h
+       have h0 : a_3.size = 0 := ensures_2_3 (by omega)
+       exact invariant_8 (by omega))
     | (trace_state; sorry)
 
 prove_correct selectedFrom by
@@ -1415,7 +1418,36 @@ prove_correct metroMap by
        simp [noStation] at h)
     | (intro hov c hc hk ht hy0 hy1
        exact ensures_5_2 hov c hc hk ht hy0 (by omega))
-    | (intro hov i hi hl0 hl1 hx0 hx1
+    | (intro hs
+       have ha : a < stations.size := by rw [ensures_1]; exact selectedFrom_lt stations _ 0 rfl hs
+       have hsel := ensures_11_1 if_cond ha
+       obtain ⟨l1, l2, l3, l4, l5⟩ := ensures_6_1 a.toNat (by omega)
+       rw [commandAt_eq, if_pos ⟨by omega, by omega⟩] at l1 l2 l3 l4 l5
+       rw [← ensures_1]
+       have he : a_2.labelStart + ↑a.toNat = a_2.selected := by omega
+       rw [he] at l1 l2 l3 l4 l5
+       have ha' : ((a.toNat : Nat) : Int) = a := Int.toNat_of_nonneg if_cond
+       rw [ha'] at l3 l4
+       exact ⟨by omega, by omega, l1, l3, l4, l5⟩)
+    | (intro h; have := ensures_23 h; omega)
+    | (intro i hi
+       obtain ⟨m0, m1, _, _⟩ := ensures_22 i hi
+       have hrl := ensures_21 (Pure.numberAt a_1.stationRow ↑i 0).toNat (by omega)
+       unfold Pure.stationLine
+       rw [numberAt_eq a_1.rowLine, if_pos ⟨m0, by omega⟩]
+       constructor <;> omega)
+    | (intro hw i hi
+       rw [numberAt_in _ _ _ (by omega)]
+       exact ensures_18 hw i (by omega))
+    | (intro hov i hi hw
+       have hl : 0 ≤ Pure.stationLine a_1 ↑i ∧ Pure.stationLine a_1 ↑i + 1 < ↑a_3.cells.size := by
+         obtain ⟨m0, m1, _, _⟩ := ensures_22 i hi
+         have hrl := ensures_21 (Pure.numberAt a_1.stationRow ↑i 0).toNat (by omega)
+         unfold Pure.stationLine
+         rw [numberAt_eq a_1.rowLine, if_pos ⟨m0, by omega⟩]
+         constructor <;> omega
+       have hx : 0 ≤ Pure.numberAt a_1.stationX ↑i 0 ∧ Pure.numberAt a_1.stationX ↑i 0 < width := by
+         rw [numberAt_in _ _ _ (by omega)]; exact ensures_18 hw i (by omega)
        obtain ⟨k1, k2, k3, k4, k5, k6⟩ := ensures_3_1 i hi
        have hM0 : 0 ≤ a_2.markStart + ↑i := by omega
        have hMl : a_2.markStart + ↑i < ↑a_2.commands.size := by omega
@@ -1425,12 +1457,32 @@ prove_correct metroMap by
        obtain ⟨mk1, mk2, mk3⟩ := mark_cell stations[i]!.status ascii
        have hpc : ¬Pure.plainCell (JSString.slice a_2.commands[(a_2.markStart + ↑i).toNat]!.text ↑(0:Nat) (↑(0:Nat) + 1)) = " " := by
          rw [k5]; simp only [Nat.cast_zero, zero_add]; rw [mk2]; exact mk3
-       have h := ensures_5_2 hov _ (by omega) k1 k2 (by rw [k4]; exact hl0) (by rw [k4]; omega) (by rw [k3]; exact hx0) 0 (by rw [k5]; omega) hpc (by rw [k3]; simpa using hx1)
+       have h := ensures_5_2 hov _ (by omega) k1 k2 (by rw [k4]; exact hl.1) (by rw [k4]; omega) (by rw [k3]; exact hx.1) 0 (by rw [k5]; omega) hpc (by rw [k3]; simpa using hx.2)
        rw [k4, k3, k5] at h
        simp only [Nat.cast_zero, add_zero, zero_add] at h
        rw [mk2, tone_code _ _ hsel k6] at h
-       exact ⟨h.1, h.2.1⟩)
-    | (intro hov i hi hl0 hl1 hx0 hx1
+       refine ⟨h.1, h.2.1, ?_⟩
+       rw [h.2.2]
+       omega)
+    | (intro h; have := ensures_23 h; omega)
+    | (intro i hi
+       obtain ⟨m0, m1, _, _⟩ := ensures_22 i hi
+       have hrl := ensures_21 (Pure.numberAt a_2.stationRow ↑i 0).toNat (by omega)
+       unfold Pure.stationLine
+       rw [numberAt_eq a_2.rowLine, if_pos ⟨m0, by omega⟩]
+       constructor <;> omega)
+    | (intro hw i hi
+       rw [numberAt_in _ _ _ (by omega)]
+       exact ensures_18 hw i (by omega))
+    | (intro hov i hi hw
+       have hl : 0 ≤ Pure.stationLine a_2 ↑i ∧ Pure.stationLine a_2 ↑i + 1 < ↑a_4.cells.size := by
+         obtain ⟨m0, m1, _, _⟩ := ensures_22 i hi
+         have hrl := ensures_21 (Pure.numberAt a_2.stationRow ↑i 0).toNat (by omega)
+         unfold Pure.stationLine
+         rw [numberAt_eq a_2.rowLine, if_pos ⟨m0, by omega⟩]
+         constructor <;> omega
+       have hx : 0 ≤ Pure.numberAt a_2.stationX ↑i 0 ∧ Pure.numberAt a_2.stationX ↑i 0 < width := by
+         rw [numberAt_in _ _ _ (by omega)]; exact ensures_18 hw i (by omega)
        obtain ⟨k1, k2, k3, k4, k5, k6⟩ := ensures_3_1 i hi
        have hM0 : 0 ≤ a_3.markStart + ↑i := by omega
        have hMl : a_3.markStart + ↑i < ↑a_3.commands.size := by omega
@@ -1440,22 +1492,32 @@ prove_correct metroMap by
        obtain ⟨mk1, mk2, mk3⟩ := mark_cell stations[i]!.status ascii
        have hpc : ¬Pure.plainCell (JSString.slice a_3.commands[(a_3.markStart + ↑i).toNat]!.text ↑(0:Nat) (↑(0:Nat) + 1)) = " " := by
          rw [k5]; simp only [Nat.cast_zero, zero_add]; rw [mk2]; exact mk3
-       have h := ensures_5_2 hov _ (by omega) k1 k2 (by rw [k4]; exact hl0) (by rw [k4]; omega) (by rw [k3]; exact hx0) 0 (by rw [k5]; omega) hpc (by rw [k3]; simpa using hx1)
+       have h := ensures_5_2 hov _ (by omega) k1 k2 (by rw [k4]; exact hl.1) (by rw [k4]; omega) (by rw [k3]; exact hx.1) 0 (by rw [k5]; omega) hpc (by rw [k3]; simpa using hx.2)
        rw [k4, k3, k5] at h
        simp only [Nat.cast_zero, add_zero, zero_add] at h
        rw [mk2, tone_code _ _ hsel k6] at h
-       exact ⟨h.1, h.2.1⟩)
-    | (intro hs
-       have ha : a < stations.size := by rw [ensures_1]; exact selectedFrom_lt stations _ 0 rfl hs
-       have hsel := ensures_11_1 if_cond_1 ha
-       obtain ⟨l1, l2, l3, l4, l5⟩ := ensures_6_1 a.toNat (by omega)
-       rw [commandAt_eq, if_pos ⟨by omega, by omega⟩] at l1 l2 l3 l4 l5
-       rw [← ensures_1]
-       have he : a_2.labelStart + ↑a.toNat = a_2.selected := by omega
-       rw [he] at l1 l2 l3 l4 l5
-       have ha' : ((a.toNat : Nat) : Int) = a := Int.toNat_of_nonneg if_cond_1
-       rw [ha'] at l3 l4
-       exact ⟨by omega, by omega, l1, l3, l4, l5⟩)
+       refine ⟨h.1, h.2.1, ?_⟩
+       rw [h.2.2]
+       omega)
+    | (constructor
+       · intro _; left; rw [← ensures_1]; exact if_cond
+       · intro _
+         have ha : a < stations.size := by rw [ensures_1]; exact selectedFrom_lt stations _ 0 rfl (by rw [← ensures_1]; exact if_cond)
+         have := ensures_11_1 if_cond ha
+         omega)
+    | (constructor
+       · intro hs
+         right
+         have h := ensures_12_1 (by omega) hs
+         rw [← ensures_1_1]; exact h.1
+       · intro h
+         rcases h with h | h
+         · exfalso; rw [← ensures_1] at h; exact if_cond h
+         · have hm : a_1 < moves.size := by rw [ensures_1_1]; exact selectedMoveFrom_lt moves _ 0 rfl h
+           have h0 : 0 ≤ a_1 := by rw [ensures_1_1]; exact h
+           have hr := require_2 a_1.toNat (by omega)
+           try rw [Int.toNat_of_nonneg h0] at hr
+           exact ensures_13_1 h0 hm hr.1 hr.2)
     | (trace_state; sorry)
 
 prove_correct spotFourthStationWraps by

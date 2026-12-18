@@ -838,6 +838,7 @@ method metroLayout (stations : Array MapStation) (moves : Array MapMove) (tags :
   ensures ensures_20: ((res.rowSize).size = (res.rowStart).size : Prop)
   ensures ensures_21: (∀ q : Nat, q < (res.rowLine).size → res.rowLine[q]! ≥ 0 ∧ res.rowLine[q]! + 2 ≤ res.height : Prop)
   ensures ensures_22: (∀ i : Nat, i < stations.size → Pure.numberAt res.stationRow i 0 ≥ 0 ∧ Pure.numberAt res.stationRow i 0 < (res.rowStart).size ∧ Pure.numberAt res.rowStart (Pure.numberAt res.stationRow i 0) 0 ≤ i ∧ i < Pure.numberAt res.rowStart (Pure.numberAt res.stationRow i 0) 0 + Pure.numberAt res.rowSize (Pure.numberAt res.stationRow i 0) 0 : Prop)
+  ensures ensures_23: (stations.size = 0 → res.height = 0 : Prop)
   do
     let _t63 ← mapTexts stations moves tags width false
     let uni := _t63
@@ -874,6 +875,7 @@ method metroLayout (stations : Array MapStation) (moves : Array MapMove) (tags :
       invariant invariant_5: (rowTagLine.size = r : Prop)
       invariant invariant_6: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y : Prop)
       invariant invariant_7: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
+      invariant invariant_8: (r = 0 → y = 0 : Prop)
       decreasing firsts.size - r
     do
       let _t67 ← numberOf firsts r 0
@@ -895,12 +897,12 @@ method metroLayout (stations : Array MapStation) (moves : Array MapMove) (tags :
         y := y + 1
       let legsFromHere := legX.size
       while moveAt < moves.size && (moves[moveAt]!).«from» < next
-        invariant invariant_8: (y ≥ 0 : Prop)
-        invariant invariant_9: (rowSize.size = r + 1 : Prop)
-        invariant invariant_10: (rowLine.size = r : Prop)
-        invariant invariant_11: (rowTagLine.size = r + 1 : Prop)
-        invariant invariant_12: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y : Prop)
-        invariant invariant_13: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
+        invariant invariant_9: (y ≥ 0 : Prop)
+        invariant invariant_10: (rowSize.size = r + 1 : Prop)
+        invariant invariant_11: (rowLine.size = r : Prop)
+        invariant invariant_12: (rowTagLine.size = r + 1 : Prop)
+        invariant invariant_13: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y : Prop)
+        invariant invariant_14: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
         decreasing moves.size - moveAt
       do
         let move := moves[moveAt]!
@@ -928,11 +930,11 @@ method metroLayout (stations : Array MapStation) (moves : Array MapMove) (tags :
         moveAt := moveAt + 1
       let mut leg : Nat := legsFromHere
       while leg < legX.size
-        invariant invariant_14: (rowSize.size = r + 1 : Prop)
-        invariant invariant_15: (rowLine.size = r : Prop)
-        invariant invariant_16: (rowTagLine.size = r + 1 : Prop)
-        invariant invariant_17: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y : Prop)
-        invariant invariant_18: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
+        invariant invariant_15: (rowSize.size = r + 1 : Prop)
+        invariant invariant_16: (rowLine.size = r : Prop)
+        invariant invariant_17: (rowTagLine.size = r + 1 : Prop)
+        invariant invariant_18: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y : Prop)
+        invariant invariant_19: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
         decreasing legX.size - leg
       do
         legTo := Array.push legTo y
@@ -941,12 +943,12 @@ method metroLayout (stations : Array MapStation) (moves : Array MapMove) (tags :
       let mut most : Int := 0
       let mut s : Int := first
       while s < next
-        invariant invariant_19: (most ≥ 0 : Prop)
-        invariant invariant_20: (rowSize.size = r + 1 : Prop)
-        invariant invariant_21: (rowLine.size = r + 1 : Prop)
-        invariant invariant_22: (rowTagLine.size = r + 1 : Prop)
-        invariant invariant_23: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y + 2 : Prop)
-        invariant invariant_24: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
+        invariant invariant_20: (most ≥ 0 : Prop)
+        invariant invariant_21: (rowSize.size = r + 1 : Prop)
+        invariant invariant_22: (rowLine.size = r + 1 : Prop)
+        invariant invariant_23: (rowTagLine.size = r + 1 : Prop)
+        invariant invariant_24: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y + 2 : Prop)
+        invariant invariant_25: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
         decreasing (next - s).toNat
       do
         let _t75 ← noteCount uni s

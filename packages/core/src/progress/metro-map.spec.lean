@@ -813,4 +813,20 @@ theorem perRowChoice_inj (k j : Nat) (hk : k < 7) (hj : j < 7) (h : perRowChoice
     rcases (show j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 by omega) with f | f | f | f | f | f | f <;>
     subst e <;> subst f <;> simp at h ⊢
 
+/-- The first selected move, when there is one, is a move. -/
+theorem selectedMoveFrom_lt (xs : Array MapMove) :
+    ∀ (n k : Nat), xs.size - k = n → 0 ≤ Pure.selectedMoveFrom xs k → Pure.selectedMoveFrom xs k < xs.size := by
+  intro n
+  induction n with
+  | zero =>
+    intro k hk h
+    rw [selectedMoveFrom_end xs k (by omega)] at h
+    simp [noStation] at h
+  | succ n ih =>
+    intro k hk h
+    by_cases hs : xs[k]!.selected = true
+    · rw [selectedMoveFrom_hit xs k (by omega) hs]; omega
+    · rw [selectedMoveFrom_miss xs k (by omega) hs] at h ⊢
+      exact ih (k + 1) (by omega) h
+
 end MetroMap
