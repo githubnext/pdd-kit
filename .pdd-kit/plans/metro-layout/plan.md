@@ -2122,8 +2122,6 @@ Scenario: every line of the map fits its width, at every width from 1 to 120, in
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -2226,8 +2224,6 @@ Scenario: at the narrowest widths every station keeps its mark in a column the w
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -2305,8 +2301,6 @@ Scenario: the second station's line and column are in the map, so its mark shows
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -2382,8 +2376,6 @@ Scenario: each selectable item is drawn exactly once, and only the selected one 
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -2477,8 +2469,6 @@ Scenario: two texts on the same cells overlap, even when their characters are th
 
 Still open: should a proof also rule out overlaps, an estimated 20 to 30 hours, or do the run-time check in metro.ts and the tests suffice? Until someone answers, the plan assumes the run-time check and the tests stand in for that proof
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -2569,8 +2559,6 @@ Scenario: when two items share the selected key, only the first is drawn selecte
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -2664,8 +2652,6 @@ Scenario: the map never draws no selection when a station is selected
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -2743,8 +2729,6 @@ Scenario: a jump leaves the station its source names, and one whose source has n
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -2820,8 +2804,6 @@ Scenario: no control character reaches a row: a stage name's and a loop's are dr
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -2912,8 +2894,6 @@ Scenario: at 44 columns each row holds three stations, and the third row turns a
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -2989,8 +2969,6 @@ Scenario: below 5 columns each station has its own row, even with no label
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -3069,8 +3047,6 @@ Scenario: a selected jump whose time doesn't parse still draws its side track's 
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -3146,8 +3122,6 @@ Scenario: whatever is selected shows at least one character in the selected tone
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -3225,8 +3199,6 @@ Scenario: the tenth security try keeps the same words in ASCII as in Unicode, cu
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -3302,8 +3274,6 @@ Scenario: one repair is drawn in the singular, and more in the plural
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -3381,8 +3351,6 @@ Scenario: the turn into a row the run reached is done down to its last connector
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -3519,8 +3487,6 @@ Scenario: a narrow map never fits eight a row
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -3755,8 +3721,6 @@ Scenario: a narrow map never keeps the columns
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -3824,8 +3788,6 @@ Scenario: the layout takes the most stations a row whose texts fit, at every wid
 
 Still open: the proof covers one direction only: the choice taken fits. Should it also prove that the largest fitting choice is taken? Until someone answers, the plan assumes the test stands in for that direction, as you chose
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -3891,8 +3853,6 @@ Scenario: at 84 columns the line turns down at the right edge and the next row r
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -3957,8 +3917,6 @@ Scenario: at the narrowest widths every station keeps its mark in a column the w
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -4026,8 +3984,6 @@ Scenario: one station stands in the first slot of the first row
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -4093,8 +4049,6 @@ Scenario: a plan with no stations lays out no station row
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -4159,8 +4113,6 @@ Scenario: the tenth security try keeps the same words in ASCII as in Unicode, cu
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -4242,8 +4194,6 @@ Scenario: a stub below a side track starts past the track's lines down, so every
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -4519,8 +4469,6 @@ Scenario: the marks are never in one tone
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -4636,8 +4584,6 @@ Scenario: labels are never all plain
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -4719,8 +4665,6 @@ Scenario: the selected label is never left unselected
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -4786,8 +4730,6 @@ Scenario: a jump leaves the station its source names, and one whose source has n
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -4868,8 +4810,6 @@ Scenario: the turn into a row the run reached is done down to its last connector
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -4948,8 +4888,6 @@ Scenario: may stop is never left out after two notes
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -5056,8 +4994,6 @@ Scenario: a selected stub never leaves out where it went
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -5175,8 +5111,6 @@ Scenario: blank lines are never dropped
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -5263,8 +5197,6 @@ Scenario: the same glyphs never share a cell unreported
 
 Still open: should a proof also rule out overlaps, or do the run-time check in metro.ts and the tests suffice? Until someone answers, the plan assumes the run-time check and the tests stand in for that proof
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -5323,8 +5255,6 @@ Scenario: the selected tone never spills beside
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -5382,8 +5312,6 @@ Scenario: a control character never reaches a cell
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -5459,8 +5387,6 @@ Scenario: a stopped station is never unreached
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -5715,8 +5641,6 @@ Scenario: one repair is drawn in the singular, and more in the plural
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -5812,8 +5736,6 @@ Scenario: the tenth security try keeps the same words in ASCII as in Unicode, cu
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -5869,8 +5791,6 @@ Scenario: running security testing after a repair draws its third note, may stop
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -5925,8 +5845,6 @@ Scenario: two repairs are 2 repairs, in the plural
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -6007,8 +5925,6 @@ Scenario: finished tries are never in the now tone
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -6098,8 +6014,6 @@ Scenario: the turn into a row the run reached is done down to its last connector
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 ## 28. `/pdd-graph`, `show --format graph`, `watch` → [`mapTexts`](https://github.com/githubnext/pdd-kit/blob/f2c6f4c3c6108fd137136c2a93e606ae44171930/packages/core/src/progress/metro-map.ts#L648-L664)
@@ -6183,8 +6097,6 @@ Scenario: ASCII changes only the symbols: at every width both styles draw the sa
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -6286,8 +6198,6 @@ Scenario: a stage tag keeps the same words in ASCII as in Unicode, at every widt
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -6336,8 +6246,6 @@ Scenario: the tenth security try keeps the same words in ASCII as in Unicode, cu
 
 </details>
 
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -6385,8 +6293,6 @@ Scenario: a station that isn't one of the eight milestones is left out, with its
 ```
 
 </details>
-
-Still open: does this contract survive the fourth review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
