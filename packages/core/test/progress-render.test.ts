@@ -105,6 +105,19 @@ test("in a narrow terminal the checklist keeps every status word whole, moves a 
   assert.ok(progressChecklist(reviewing(), {}, { width: 80 }).every(line => [...line].length <= 80));
 });
 
+test("a label with only room for an ellipsis keeps the status in its column", () => {
+  const record = planAt("refunds", "plan.intent");
+  const ascii = { ascii: true };
+  assert.ok(progressChecklist(record, {}, { width: 18 }).includes("  ● …  now"));
+  for (const [width, dots] of [[20, "."], [21, ".."], [22, "..."]] as const) {
+    const lines = progressChecklist(record, {}, { width, style: ascii });
+    assert.ok(lines.includes(`  [>] ${dots}  now`), lines.join("\n"));
+    assert.ok(lines.every(line => line.length <= width));
+  }
+  assert.equal(progressLine(record, {}, 1), "…");
+  assert.equal(progressLine(record, {}, 2, ascii), "..");
+});
+
 test("a terminal that can't show the marks gets ASCII ones, in the checklist, the bar and the line's prefix", () => {
   const ascii = { ascii: true };
   const lines = progressChecklist(blocked(), {}, { style: ascii });
