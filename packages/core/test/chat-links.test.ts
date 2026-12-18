@@ -212,7 +212,7 @@ test("the panel's pointer moves over the steps that open, Enter opens a step's c
   let closed = false;
   const prompt: string[] = [];
   let next = rendered();
-  const panel = progressPanel(root, { ...plainHost, requestRender: () => wake(), close: () => void (closed = true), isClose: data => data === "\x1b", keyOf: data => keys[data], rows: () => 30, putInPrompt: text => void prompt.push(text) });
+  const panel = progressPanel(root, { ...plainHost, ascii: false, requestRender: () => wake(), close: () => void (closed = true), isClose: data => data === "\x1b", keyOf: data => keys[data], rows: () => 30, putInPrompt: text => void prompt.push(text) });
   t.after(() => panel.dispose());
   await next;
   const list = panel.render(90);
