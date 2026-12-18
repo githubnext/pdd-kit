@@ -671,3 +671,10 @@ test("the layout takes the most stations a row whose texts fit, at every width f
     }
   }
 });
+
+test("a line down that meets a text where no text may end reports an overlap", () => {
+  const down = { kind: "down" as const, x: 2, y: 0, text: "", tones: "", to: 1, track: false, selected: false };
+  const drawing = metroCompose([textCommand(2, 0, "X", "m"), down], 1, 6, false, noStation);
+  assert.equal(drawing.cells[0]![2], "X");
+  assert.equal(drawing.overlap, true);
+});
