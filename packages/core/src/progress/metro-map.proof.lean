@@ -343,8 +343,8 @@ prove_correct moveStarts by
 prove_correct textEnds by
   velvet_vcgen [textEnds] with (expose_names; try finish)
 
-prove_correct layoutFits by
-  velvet_vcgen [layoutFits] with (expose_names; try finish)
+prove_correct layoutCandidate by
+  velvet_vcgen [layoutCandidate] with (expose_names; try finish)
 
 prove_correct rowStarts by
   velvet_vcgen [rowStarts] with (expose_names; try finish)
@@ -1101,10 +1101,6 @@ prove_correct metroCompose by
          · have := h5.2.2.2.2 h4; omega
          · have : a_5.size = a_1.size := by split_ifs at ensures_1_5 <;> omega
            omega)
-
-prove_correct emptyLayout by
-  velvet_vcgen [emptyLayout] with (expose_names; try finish)
-  all_goals first | rfl | simp [Pure.emptyLayout]
 
 set_option maxHeartbeats 4000000 in
 prove_correct metroMap by

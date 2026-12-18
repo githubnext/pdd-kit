@@ -44,6 +44,7 @@ deriving Repr, Inhabited, DecidableEq
 
 structure MetroLayout where
   narrow : Bool
+  fits : Array Bool
   perRow : Int
   turn : Int
   height : Int
@@ -77,6 +78,14 @@ deriving Repr, Inhabited, DecidableEq
 structure SnakePlaces where
   rows : Array Int
   slots : Array Int
+deriving Repr, Inhabited, DecidableEq
+
+structure MapCandidate where
+  rows : Array Int
+  slots : Array Int
+  xs : Array Int
+  starts : Array Int
+  turn : Int
 deriving Repr, Inhabited, DecidableEq
 
 structure RowDrawing where
@@ -154,9 +163,6 @@ opaque clearOfLeg (start : Int) (width : Int) (leg : Int) : Int
 opaque sharedEnd (x : Int) (unicode : Int) (ascii : Int) : Int
 @[grind] axiom sharedEnd_spec (x : Int) (unicode : Int) (ascii : Int) : (sharedEnd x unicode ascii = x + (if unicode > ascii then unicode else ascii))
 
-opaque fitsWidth (turn : Int) (width : Int) : Bool
-@[grind] axiom fitsWidth_spec (turn : Int) (width : Int) : (fitsWidth turn width ↔ turn + 1 ≤ width)
-
 opaque turnColumn (ends : Array Int) : Int
 @[grind] axiom turnColumn_spec (ends : Array Int) : (∀ i : Nat, i < ends.size → ends[i]! < turnColumn ends) ∧ (turnColumn ends ≥ 3) ∧ (turnColumn ends = 3 ∨ (∃ i : Nat, i < ends.size ∧ turnColumn ends = ends[i]! + 1))
 
@@ -168,6 +174,9 @@ opaque narrowMap (width : Int) : Bool
 
 opaque perRowChoice (j : Int) : Int
 @[grind] axiom perRowChoice_spec (j : Int) : (perRowChoice j = (if j = 0 then 8 else if j = 1 then 6 else if j = 2 then 5 else if j = 3 then 4 else if j = 4 then 3 else if j = 5 then 2 else if j = 6 then 1 else 0))
+
+opaque fitsWidth (turn : Int) (width : Int) : Bool
+@[grind] axiom fitsWidth_spec (turn : Int) (width : Int) : (fitsWidth turn width ↔ turn + 1 ≤ width)
 
 opaque stationsPerRow (fits : Array Bool) : Int
 @[grind] axiom stationsPerRow_spec (fits : Array Bool) : (stationsPerRow fits ≥ 1) ∧ (∀ i : Nat, i < fits.size → perRowChoice i > stationsPerRow fits → ¬(fits[i]!)) ∧ (stationsPerRow fits = 1 ∨ (∃ i : Nat, i < fits.size ∧ fits[i]! ∧ perRowChoice i = stationsPerRow fits))
@@ -669,8 +678,5 @@ def downGlyph (ch : String) (ascii : Bool) : String :=
           "┫"
         else
           "┃"
-
-def emptyLayout  : MetroLayout :=
-  { narrow := false, perRow := 1, turn := 0, height := 0, stationRow := #[], stationSlot := #[], stationX := #[], rowStart := #[], rowSize := #[], rowTagLine := #[], rowLine := #[], moveLine := #[], moveStart := #[], moveCrosses := #[], tagCount := #[], legX := #[], legFrom := #[], legTo := #[] }
 
 end Pure
