@@ -108,15 +108,22 @@ test("the contracts step lists the source and its SPOTs as soon as they are writ
   assert.ok(shown.indexOf("Files") < shown.indexOf("Recorded"), shown.join("\n"));
 });
 
-test("the intent step points into the plan's decisions, and marks research not written yet", native, async t => {
+test("the intent step points into the plan's decisions, and no step lists research pages or folder indexes", native, async t => {
   setVariables(t, noAgents);
-  const root = await project(t, { "plans/refunds/refund_amount.md": draftPlan });
+  const root = await project(t, {
+    "plans/refunds/refund_amount.md": draftPlan,
+    "plans/refunds/__plan__.md": "# refunds\n",
+    "research/refunds/refund_amount.md": "# `refundAmount`: evidence\n\n## Proof strategy\n",
+    "research/refunds/__research__.md": "# refunds\n",
+  });
   await record(root, "refunds/refund_amount", "plan.intent");
   const { files } = await openStep(root, "What it should do, and how to check it");
-  assert.deepEqual(files?.files.map(file => [file.path, file.anchor, file.exists]), [
-    ["plans/refunds/refund_amount.md", "decisions", true],
-    ["research/refunds/refund_amount.md", undefined, false],
-  ]);
+  assert.deepEqual(files?.files.map(file => [file.path, file.anchor, file.exists]), [["plans/refunds/refund_amount.md", "decisions", true]]);
+  for (const step of ["plan.backend", "plan.spec", "plan.check", "plan.review", "plan.write"]) await record(root, "refunds/refund_amount", step, ...step === "plan.backend" ? ["--backend", "lemmascript"] : step === "plan.review" ? ["--try", "1"] : []);
+  for (const label of ["Reviewers agree with the contracts", "Plan written for you to read"]) {
+    const paths = (await openStep(root, label)).files?.files.map(file => file.path) ?? [];
+    assert.ok(paths.every(path => !path.startsWith("research/") && !/__\w+__\.md$/.test(path)), `${label}: ${paths.join(", ")}`);
+  }
 });
 
 test("the proof step says when no proof run backs it", native, async t => {

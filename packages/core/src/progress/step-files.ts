@@ -1,7 +1,8 @@
 /**
  * The files a checklist step produced, and whether its evidence holds now, so a step's preview shows the work itself
  * rather than only when it was recorded. Each step's files follow where pdd-plan, pdd-prove and pdd-ship write them:
- * the plan and research pair, the unit's source with its contracts and the files beside it, and the trust gate in CI.
+ * the plan, the unit's source with its contracts and the files beside it, and the trust gate in CI. The research pages and
+ * the folder indexes are left out: they hold evidence and navigation, not the step's work.
  */
 import { dirname, join, posix } from "node:path";
 
@@ -24,7 +25,6 @@ export interface StepEvidence { holds: boolean; text: string }
 /** What a step's preview shows of the project: its files, and its evidence when the step has some to check. */
 export interface StepFiles { files: StepFile[]; evidence?: StepEvidence }
 
-const researchFile = (root: string, key: string) => join(root, "research", `${key}.md`);
 const projectPath = (root: string, path: string): string => pathFrom(root, path);
 
 /** The relative links of a Markdown file that lead to project files other than plans and research, from its own folder. */
@@ -86,17 +86,6 @@ async function unitOf(root: string, plan: string | undefined, planPath: string, 
   }
 }
 
-async function present(root: string, paths: readonly string[]): Promise<string[]> {
-  const files = await containedFolder(root);
-  try {
-    const found: string[] = [];
-    for (const path of paths) if (await files.kind(join(root, path)) === "file") found.push(path);
-    return found;
-  } finally {
-    files.close();
-  }
-}
-
 /** The files of `folder` (from the project's top) whose text `keep` accepts, sorted by name. */
 async function filesIn(root: string, folder: string, keep: (text: string) => boolean = () => true): Promise<string[]> {
   const files = await containedFolder(root);
@@ -132,15 +121,10 @@ export async function stepFiles(root: string, open: Openable, signal?: AbortSign
   const [, slug, at] = planKey as unknown as [string, string, string];
   const milestone = Number(at);
   const planPath = planFile(root, slug);
-  const researchPath = researchFile(root, slug);
   const plan = await readProjectFile(root, planPath).catch(() => undefined);
-  const research = await readProjectFile(root, researchPath).catch(() => undefined);
   const planAnchors = plan === undefined ? new Set<string>() : headingAnchors(plan);
-  const researchAnchors = research === undefined ? new Set<string>() : headingAnchors(research);
   const planShown = projectPath(root, planPath);
-  const researchShown = projectPath(root, researchPath);
   const planAt = (label: string, anchor?: string): StepFile => ({ path: planShown, ...anchor !== undefined && planAnchors.has(anchor) ? { anchor } : {}, label, exists: plan !== undefined });
-  const researchAt = (label: string, anchor?: string): StepFile => ({ path: researchShown, ...anchor !== undefined && researchAnchors.has(anchor) ? { anchor } : {}, label, exists: research !== undefined });
   const file = (path: string, label: string): StepFile => ({ path, label, exists: true });
   const target = { kind: "plan" as const, slug };
   const unit = milestone === 1 || milestone === 5 || milestone === 6 ? await unitOf(root, plan, planPath, signal) : { sources: [], beside: [] };
@@ -149,15 +133,13 @@ export async function stepFiles(root: string, open: Openable, signal?: AbortSign
   const proved = () => evidenceOf(root, record, { target, step: "proved" }, "The proof passed on the files as they are now", signal);
   switch (milestone) {
     case 0:
-      return { files: [planAt("Decisions and assumptions", "decisions"), researchAt("Observations and the backend chosen", researchAnchors.has("proof-strategy") ? "proof-strategy" : "observations")] };
+      return { files: [planAt("Decisions and assumptions", "decisions")] };
     case 1:
       return { files: contractFiles.length > 0 ? [...contractFiles, ...planAnchors.has("formal-spec") ? [planAt("The contracts as the plan quotes them", "formal-spec")] : []] : [planAt("Links the source once its contracts are written")] };
     case 2:
-      return { files: [researchAt("Reviewers' verdicts", researchAnchors.has("review") ? "review" : "proof-strategy"), planAt("Decisions", "decisions")] };
-    case 3: {
-      const indexes = await present(root, [posix.join(posix.dirname(planShown), "__plan__.md"), posix.join(posix.dirname(researchShown), "__research__.md")]);
-      return { files: [planAt("The plan for you to read"), researchAt("Evidence and proof strategy", "proof-strategy"), ...indexes.map(path => file(path, "Module index"))] };
-    }
+      return { files: [planAt("Review answers and decisions", "decisions")] };
+    case 3:
+      return { files: [planAt("The plan for you to read")] };
     case 4:
       return {
         files: [planAt(plan === undefined ? "The plan" : `The plan, ${/^Status:[ \t]*(.+)$/m.exec(plan)?.[1]?.trim() ?? "with no status line"}`)],
@@ -166,7 +148,7 @@ export async function stepFiles(root: string, open: Openable, signal?: AbortSign
     case 5:
       return { files: [...contractFiles.filter(entry => unit.sources.includes(entry.path)), ...proofFiles], evidence: await proved() };
     case 6:
-      return { files: [researchAt("Attacks and what they found", researchAnchors.has("attacks") ? "attacks" : "proof-strategy"), ...proofFiles], evidence: await proved() };
+      return { files: [...contractFiles.filter(entry => unit.sources.includes(entry.path)), ...proofFiles], evidence: await proved() };
     case 7: {
       const gate = await filesIn(root, ".github/pdd-kit");
       const workflows = await filesIn(root, ".github/workflows", text => text.includes("pdd-kit"));
