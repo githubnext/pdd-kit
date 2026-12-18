@@ -2067,6 +2067,20 @@ Scenario: an unmoved plan never ranks as latest
 
 </details>
 
+<details>
+<summary>Scenario: a record edited to hold two plans with one slug keeps the last, and Tab goes through every plan left</summary>
+
+```gherkin
+@integration @passed
+Scenario: a record edited to hold two plans with one slug keeps the last, and Tab goes through every plan left
+  Given a record holding refunds at plan.spec, refunds at prove.implement and ledger
+  When  readProgress reads it and the panel opens
+  Then  it keeps refunds at prove.implement and ledger, and the panel shows refunds (1 of 2)
+  And   Tab shows ledger (2 of 2), and Tab again comes back to refunds
+```
+
+</details>
+
 </details>
 
 ## 10. `show --format mermaid` → [`allMoves`](https://github.com/githubnext/pdd-kit/blob/11be7da57c1316e890deb8184ed942e78885917a/packages/core/src/progress/graph-rules.ts#L498-L503)
@@ -2522,7 +2536,7 @@ The proofs read each `number` as a whole number of any size. The code adds 1 to 
 The arrays the rules read from their callers are plain data of their declared types, with no getters, setters or proxies. The JavaScript standard library is unchanged. The checker checks this only inside graph-rules.ts. → [`graph-rules.ts:20-228`](https://github.com/githubnext/pdd-kit/blob/8c58974a1f6ee5e755383d09bcb7b2e5f66190c9/packages/core/src/progress/graph-rules.ts#L20-L228)
 
 **The caller in render.ts** *(assumed)*:
-`progressGroups` reads the record and calls **progressGroupsOf**. It keeps only plan steps (`isPlanStep`), keeps the last plan of each slug and the last setup of each backend, and hands the rules only safe whole numbers as indices. It passes slugs, backends and times through `leanText`, so two different texts stay different and no lone surrogate reaches the rules. A plan whose tries aren't safe whole numbers is drawn as no plan, and the setup stays. `focusPlan` ranks each plan's last plan step by `timeRank` and calls **focusIndex**. Widths count in terminal columns. This adapter is tested, not proven. → [`render.ts:109-151`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/render.ts#L109-L151), [`render.ts:346-394`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/render.ts#L346-L394)
+`progressGroups` reads the record and calls **progressGroupsOf**. The record reader, `parseRecord` in progress-record.ts, keeps only the last plan of each slug and the last setup of each backend, as the record's writer does, so no two plans share a slug and no two setup rows share a key. `progressGroups` keeps only plan steps (`isPlanStep`), and hands the rules only safe whole numbers as indices. It passes slugs, backends and times through `leanText`, so two different texts stay different and no lone surrogate reaches the rules. A plan whose tries aren't safe whole numbers is drawn as no plan, and the setup stays. `focusPlan` ranks each plan's last plan step by `timeRank` and calls **focusIndex**. Widths count in terminal columns. This adapter is tested, not proven. → [`render.ts:109-151`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/render.ts#L109-L151), [`render.ts:346-394`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/render.ts#L346-L394)
 
 **The record's rules in step-rules.ts** *(assumed)*:
 `milestoneOf` gives each plan step its milestone from 0 to 7, `transitionRefusal` returns "" for an allowed move, and `isPlanStep` names the plan's steps. Their own LemmaScript unit proves them. → [`step-rules.ts:77-79`](https://github.com/githubnext/pdd-kit/blob/8c58974a1f6ee5e755383d09bcb7b2e5f66190c9/packages/core/src/progress/step-rules.ts#L77-L79), [`step-rules.ts:147-150`](https://github.com/githubnext/pdd-kit/blob/8c58974a1f6ee5e755383d09bcb7b2e5f66190c9/packages/core/src/progress/step-rules.ts#L147-L150)

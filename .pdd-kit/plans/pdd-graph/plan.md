@@ -18,7 +18,7 @@
 
 | Entrypoint | Proven for every input | Modelled in TLA+ | Tested only | Trusted |
 | --- | --- | --- | --- | --- |
-| 1, Atomic and Pi /pdd-graph | progressGroupsOf, focusIndex, marks; metroMap with metro-rules; flow-rules; compactDrawing with compact-rules and panelDrawing (metro-map and compact in review) | the panel's selection, view switch, folds and reloads | progressPanel's drawing, render.ts's progressGroups, metro.ts, flow.ts and flowChart, compact-drawing.ts, the switch rule's sizes, key decoding | the agent's TUI and the terminal |
+| 1, Atomic and Pi /pdd-graph | progressGroupsOf, focusIndex, marks; metroMap with metro-rules (metro-map in review); flow-rules; compactDrawing with compact-rules and panelDrawing | the panel's selection, view switch, folds and reloads | progressPanel's drawing, render.ts's progressGroups, metro.ts, the metro layout's largest fitting choice, flow.ts and flowChart, compact-drawing.ts and its row assembly, the switch rule's sizes, key decoding | the agent's TUI and the terminal |
 | 2, Atomic and Pi /pdd-status | progressGroupsOf, focusIndex, marks | the same model | checklistRows and the adapter | the agent's TUI |
 | 3, OpenCode /pdd-status | progressGroupsOf, focusIndex | the dialog's cards | the dialog and panelChecklist | OpenCode's dialogs |
 | 4, show --format graph | as entrypoint 1, without panelDrawing | none | progressGraph and the adapters | the terminal or the reader |
@@ -32,7 +32,7 @@ Still open: does the layout itself match your intent: seven entrypoints, each a 
 
 # Entrypoints
 
-## 1. `Atomic /pdd-graph`, `Pi /pdd-graph` → [`pddKit`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/apps/atomic-extension/index.ts#L101-L104), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/apps/pi-extension/index.ts#L102-L105), [`progressPanel`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/view.ts#L473-L601)
+## 1. `Atomic /pdd-graph`, `Pi /pdd-graph` → [`pddKit`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/apps/atomic-extension/index.ts#L101-L104), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/apps/pi-extension/index.ts#L102-L105), [`progressPanel`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/view.ts#L478-L609)
 
 - **Description:** Both commands open the progress panel over the chat on the graph view, drawn as the metro map, the flow chart or the compact line by the room the panel has.
 
@@ -45,10 +45,10 @@ Still open: does the layout itself match your intent: seven entrypoints, each a 
 flowchart TB
   host["Atomic or Pi command: tested"] --> panel["progressPanel in view.ts: selection modelled in TLA+, drawing tested"]
   panel --> groups["progressGroups in render.ts: tested adapter"] --> pgo["progressGroupsOf, focusIndex, marks: proven"]
-  panel --> pick["graphViewRows: sizes tested"] --> pd["panelDrawing: proven, in review"]
-  panel --> metro["metro.ts: tested adapter"] --> mm["metroMap: proven, in review; overlap checked at run time"] --> mr["metro rules: proven"]
-  panel --> flow["flow.ts: tested adapter"] --> fc["flowChart: tested only"] --> fr["flow rules: proven"]
-  panel --> comp["compact-drawing.ts: tested adapter"] --> cd["compactDrawing and compact rules: proven, in review"]
+  panel --> pick["graphViewRows: sizes tested"] --> pd["panelDrawing: proven"]
+  panel --> metro["metro.ts: tested adapter"] --> mm["metroMap: proven, in review; overlap checked at run time; largest fitting choice tested"] --> mr["metro rules: proven"]
+  panel --> flow["flow.ts: tested adapter"] --> fc["flowChart: tested only; checks each number it hands a rule"] --> fr["flow rules: proven"]
+  panel --> comp["compact-drawing.ts: tested adapter, rows assembled there"] --> cd["compactDrawing and compact rules: proven"]
 ```
 
 **Caption:** From the command down to the proven rules. Each box names its evidence in words: proven by LemmaScript for every input, modelled in TLA+, or tested on fixed inputs. Proven boxes rest on the tested boxes above them for their inputs.
@@ -110,7 +110,7 @@ Scenario: /pdd-graph opens the same panel on the graph, g switches it to the che
 
 Still open: should a proof tie each drawing to the checklist's items, the spec's first promise? Today no clause says a drawing shows progressGroups' items: the adapters metro.ts, flow.ts, compact-drawing.ts and graph.ts build each drawing's input, and tests alone check them. Until someone answers, the plan assumes the tests stand in for that proof
 
-Still open: metro-map.ts, compact-rules.ts and compact.ts are still in review, so their contracts may change. Until the reviews end, the plan assumes their contracts at this commit
+Still open: metro-map.ts is in its third review, so its contracts may change. Until that review ends, the plan assumes its contracts at this commit
 
 </details>
 
@@ -119,7 +119,7 @@ Still open: metro-map.ts, compact-rules.ts and compact.ts are still in review, s
 
 ```mermaid
 flowchart LR
-  v["graphViewRows measures: tested"] --> r["panelDrawing: proven, in review"]
+  v["graphViewRows measures: tested"] --> r["panelDrawing: proven"]
   r --> d["metro or flow"]
   r --> c["compact"]
   r --> l["checklist"]
@@ -169,8 +169,6 @@ Scenario: the switch rule measures the drawing in the style it is drawn in: a fu
 </details>
 
 Still open: should a proof cover the numbers view.ts measures for the switch rule? Until someone answers, the plan assumes the tests stand in for one
-
-Still open: metro-map.ts, compact-rules.ts and compact.ts are still in review, so their contracts may change. Until the reviews end, the plan assumes their contracts at this commit
 
 </details>
 
@@ -227,7 +225,7 @@ Scenario: the compact line paints each part in its tone: done, now, to do, stopp
 
 </details>
 
-Still open: when does the flow chart's proof land? flow-chart.ts is tested, not proven; its proof continues on feat/pdd-graph-flow-proof-wip, with about 28 functions left. Until someone answers, the plan assumes the flow chart ships tested only
+Still open: when does the flow chart's proof land? flow-chart.ts is tested, not proven; its proof continues on feat/pdd-graph-flow-proof-wip, with about 28 functions left. It checks that each number it hands a proven flow rule is a safe integer, as the class guard LF-3 asks. Until someone answers, the plan assumes the flow chart ships tested only
 
 </details>
 
@@ -313,11 +311,11 @@ Scenario: a drawing whose layout faults leaves the graph view showing the checkl
 
 Still open: should a proof rule out overlaps on the metro map, an estimated 20 to 30 hours? Today metroMap reports an overlap, metro.ts throws, and the panel shows the checklist. Until someone answers, the plan assumes the run-time check and the tests stand in for that proof
 
-Still open: when does the flow chart's proof land? flow-chart.ts is tested, not proven; its proof continues on feat/pdd-graph-flow-proof-wip, with about 28 functions left. Until someone answers, the plan assumes the flow chart ships tested only
+Still open: when does the flow chart's proof land? flow-chart.ts is tested, not proven; its proof continues on feat/pdd-graph-flow-proof-wip, with about 28 functions left. It checks that each number it hands a proven flow rule is a safe integer, as the class guard LF-3 asks. Until someone answers, the plan assumes the flow chart ships tested only
 
 </details>
 
-## 2. `Atomic /pdd-status`, `Pi /pdd-status` → [`pddKit`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/apps/atomic-extension/index.ts#L96-L99), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/apps/pi-extension/index.ts#L97-L100), [`progressPanel`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/view.ts#L473-L601)
+## 2. `Atomic /pdd-status`, `Pi /pdd-status` → [`pddKit`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/apps/atomic-extension/index.ts#L96-L99), [`pddKit`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/apps/pi-extension/index.ts#L97-L100), [`progressPanel`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/view.ts#L478-L609)
 
 - **Description:** Both commands open the same panel on the checklist, where g switches to the graph with the same item selected.
 
@@ -421,7 +419,7 @@ Still open: the TLA+ model is bounded: five moves back, two folds in a smaller c
 
 </details>
 
-## 3. `OpenCode 1 /pdd-status` → [`registerStatusDialog`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/apps/opencode-plugin/tui-plugin.ts#L72-L127)
+## 3. `OpenCode 1 /pdd-status` → [`registerStatusDialog`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/apps/opencode-plugin/tui-plugin.ts#L72-L127)
 
 - **Description:** The command lists the recorded steps and answered questions in OpenCode's dialog, from the same groups the checklist reads, and opens one's card.
 
@@ -470,7 +468,7 @@ Still open: should OpenCode, Amp and Copilot's experimental extension get /pdd-g
 
 </details>
 
-## 4. `pdd-kit tool progress show --format graph` → [`progressGraph`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/graph.ts#L30-L43)
+## 4. `pdd-kit tool progress show --format graph` → [`progressGraph`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/graph.ts#L30-L43)
 
 - **Description:** Prints the checklist's top, then the plan drawn as the metro map, the flow chart or the compact line, then the record note, for 80 columns unless a width is given.
 
@@ -485,7 +483,7 @@ flowchart TB
   pg --> groups["progressGroups: tested"] --> pgo["progressGroupsOf: proven"]
   pg --> metro["metro.ts: tested"] --> mm["metroMap: proven, in review"]
   pg --> flow["flow.ts: tested"] --> fc["flowChart: tested only"]
-  pg --> comp["compact-drawing.ts: tested"] --> cd["compactDrawing: proven, in review"]
+  pg --> comp["compact-drawing.ts: tested"] --> cd["compactDrawing: proven"]
 ```
 
 **Caption:** show draws the drawing --drawing names, metro by default, at 80 columns off a terminal. panelDrawing isn't used: show never switches on its own. Every line is fitted to the width.
@@ -533,9 +531,9 @@ Scenario: every line of the map fits its width, at every width from 1 to 120, in
 
 Still open: should a proof tie each drawing to the checklist's items, the spec's first promise? Today no clause says a drawing shows progressGroups' items: the adapters metro.ts, flow.ts, compact-drawing.ts and graph.ts build each drawing's input, and tests alone check them. Until someone answers, the plan assumes the tests stand in for that proof
 
-Still open: when does the flow chart's proof land? flow-chart.ts is tested, not proven; its proof continues on feat/pdd-graph-flow-proof-wip, with about 28 functions left. Until someone answers, the plan assumes the flow chart ships tested only
+Still open: when does the flow chart's proof land? flow-chart.ts is tested, not proven; its proof continues on feat/pdd-graph-flow-proof-wip, with about 28 functions left. It checks that each number it hands a proven flow rule is a safe integer, as the class guard LF-3 asks. Until someone answers, the plan assumes the flow chart ships tested only
 
-Still open: metro-map.ts, compact-rules.ts and compact.ts are still in review, so their contracts may change. Until the reviews end, the plan assumes their contracts at this commit
+Still open: metro-map.ts is in its third review, so its contracts may change. Until that review ends, the plan assumes its contracts at this commit
 
 </details>
 
@@ -568,7 +566,7 @@ Still open: should a proof rule out overlaps on the metro map, an estimated 20 t
 
 </details>
 
-## 5. `pdd-kit tool progress show --format mermaid` → [`mermaidGraph`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/graph.ts#L53-L61)
+## 5. `pdd-kit tool progress show --format mermaid` → [`mermaidGraph`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/graph.ts#L53-L61)
 
 - **Description:** Prints the focused plan as a Mermaid flow chart, for a pull request or a plan, with every move back the history records.
 
@@ -645,7 +643,7 @@ Still open: GitHub's and other viewers' drawing of Mermaid isn't checked. Is a t
 
 </details>
 
-## 6. `pdd-kit tool progress watch`, `Claude Code /pdd-graph` → [`watchPanel`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/watch.ts#L116-L257), [`pdd-status.mjs`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/apps/claude-code-plugin/.plugin-root/scripts/pdd-status.mjs#L1-L25)
+## 6. `pdd-kit tool progress watch`, `Claude Code /pdd-graph` → [`watchPanel`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/watch.ts#L116-L257), [`pdd-status.mjs`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/apps/claude-code-plugin/.plugin-root/scripts/pdd-status.mjs#L1-L25)
 
 - **Description:** watch opens the same panel full-screen in a terminal beside any agent, and Claude Code's /pdd-graph shows the printed graph in a pane titled PDD graph.
 
@@ -763,7 +761,7 @@ Still open: the pane runs show --format graph, not watch, though this plan files
 
 </details>
 
-## 7. `Codex, Copilot and Kiro pdd-graph skill`, `Droid and Gemini /pdd-graph` → [`SKILL.md`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/apps/skills/.agent-only/pdd-graph/SKILL.md#L1-L17), [`pdd-graph.md`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/apps/droid-plugin/.plugin-root/commands/pdd-graph.md#L1-L11), [`pdd-graph.toml`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/apps/gemini/.plugin-root/commands/pdd-graph.toml#L1-L12)
+## 7. `Codex, Copilot and Kiro pdd-graph skill`, `Droid and Gemini /pdd-graph` → [`SKILL.md`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/apps/skills/.agent-only/pdd-graph/SKILL.md#L1-L17), [`pdd-graph.md`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/apps/droid-plugin/.plugin-root/commands/pdd-graph.md#L1-L11), [`pdd-graph.toml`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/apps/gemini/.plugin-root/commands/pdd-graph.toml#L1-L12)
 
 - **Description:** The agent runs show --format graph, its flow chart or its Mermaid chart and replies with pdd-kit's output exactly, in one fenced block.
 
@@ -933,36 +931,36 @@ _Avoid_: spec
 progressGroupsOf, focusIndex and allMoves are proven in the `graph-rules` plan. The trust gate on graph-rules.ts, marks.ts and mermaid.ts was justified with 184 proven and 76 refuted. → [`graph-rules.ts:498-503`](https://github.com/githubnext/pdd-kit/blob/11be7da57c1316e890deb8184ed942e78885917a/packages/core/src/progress/graph-rules.ts#L498-L503)
 
 **graph-renderers: the marks and the Mermaid chart** *(assumed)*:
-statusMarkOf, milestoneShortName, milestoneLabel and mermaidChart are proven in the `graph-renderers` plan, under the same gate. → [`mermaid.ts:253-275`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/mermaid.ts#L253-L275)
+statusMarkOf, milestoneShortName, milestoneLabel and mermaidChart are proven in the `graph-renderers` plan, under the same gate. → [`mermaid.ts:253-275`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/mermaid.ts#L253-L275)
 
 **metro-layout: the metro map** *(assumed)*:
-metroMap and metro-map.ts are proven in the `metro-layout` plan, gate justified with 234 proven and 57 refuted; metro-rules.ts with 81 proven and 21 refuted. metro-map.ts is still in review. It doesn't prove that parts never overlap. → [`metro-map.ts:1854-1881`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1854-L1881)
+metroMap and metro-map.ts are proven in the `metro-layout` plan: the gate on metro-map.ts, metro-rules.ts, marks.ts and their tests was justified with 251 proven and 65 refuted. metro-map.ts is in its third review. It doesn't prove that parts never overlap, nor that the layout takes the largest fitting choice; tests check both. → [`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
 
 **flow-layout: the flow chart's rules** *(assumed)*:
-flow-rules.ts is proven in the `flow-layout` plan, gate justified with 61 proven and 19 refuted. flow-chart.ts, which puts the parts in rows, is tested, not proven. → [`flow-rules.ts:11-16`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/flow-rules.ts#L11-L16)
+flow-rules.ts is proven in the `flow-layout` plan, gate justified with 61 proven and 19 refuted. flow-chart.ts, which puts the parts in rows, is tested, not proven. → [`flow-rules.ts:11-16`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/flow-rules.ts#L11-L16)
 
 **compact-layout: the compact line and the switch rule** *(assumed)*:
-compactDrawing, the compact rules and panelDrawing are proven in the `compact-layout` plan; the gate was justified with 136 proven and 41 refuted before the first review's fixes, and justified again after them. Both files are still in review. → [`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+compactDrawing, the compact rules and panelDrawing are proven in the `compact-layout` plan, whose reviews are closed: the gate was justified with 155 proven and 52 refuted. Row assembly in compact-drawing.ts is tested, not proven. → [`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 **watch-keys: the keys watch reads** *(assumed)*:
-watchAction and missingTerminal are proven in the `watch-keys` plan, whose trust gate passed. → [`watch-rules.ts:7-17`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/watch-rules.ts#L7-L17)
+watchAction and missingTerminal are proven in the `watch-keys` plan, whose trust gate passed. → [`watch-rules.ts:7-17`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/watch-rules.ts#L7-L17)
 
 **status-panel: the model's fidelity to the panel** *(assumed)*:
-The `status-panel` plan's TLA+ model stands for progressPanel's selection, view switch, folds and reloads. A replay of the real Atomic and Pi handlers agreed with it on 124 traces. → [`view.ts:473-601`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/view.ts#L473-L601)
+The `status-panel` plan's TLA+ model stands for progressPanel's selection, view switch, folds and reloads. A replay of the real Atomic and Pi handlers agreed with it on 124 traces. → [`view.ts:478-609`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/view.ts#L478-L609)
 
 **The adapters** *(assumed)*:
-render.ts's progressGroups, metro.ts, flow.ts, compact-drawing.ts and graph.ts read the record into the cores' values and write rows. They are tested, not proven: 373 Node tests of the progress drawings and rules passed on this commit. → [`graph.ts:30-61`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/graph.ts#L30-L61)
+render.ts's progressGroups, metro.ts, flow.ts, compact-drawing.ts and graph.ts read the record into the cores' values and write rows. They are tested, not proven: 477 Node tests of the progress drawings, panel and rules passed after the merge of 4aac2b35. → [`graph.ts:30-61`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/graph.ts#L30-L61)
 
 **The flow chart** *(assumed)*:
-flow-chart.ts puts the flow chart's parts in rows by the proven rules. Its contracts are kept as `// @` comments that LemmaScript doesn't read, and its proof continues on another branch. Tests check it at every width from 1 to 120 in both styles. → [`flow.ts:101`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/flow.ts#L101)
+flow-chart.ts puts the flow chart's parts in rows by the proven rules. Its contracts are kept as `// @` comments that LemmaScript doesn't read, and its proof continues on another branch. It checks that each number it hands a proven flow rule or marks.ts is a safe integer, as the class guard LF-3 asks. Tests check it at every width from 1 to 120 in both styles. → [`flow.ts:101`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/flow.ts#L101)
 
 **The hosts** *(assumed)*:
-Atomic's and Pi's TUI draws the panel's lines, measures their width and reports the terminal's rows; OpenCode and Claude Code show their dialogs and panes; a terminal draws each character in the columns the panel counts. → [`index.ts:79-94`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/apps/atomic-extension/index.ts#L79-L94)
+Atomic's and Pi's TUI draws the panel's lines, measures their width and reports the terminal's rows; OpenCode and Claude Code show their dialogs and panes; a terminal draws each character in the columns the panel counts. → [`index.ts:79-94`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/apps/atomic-extension/index.ts#L79-L94)
 
 **The agent's model** *(assumed)*:
-An agent that relays show's output copies it unchanged, as its skill or command asks. → [`SKILL.md:9-17`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/apps/skills/.agent-only/pdd-graph/SKILL.md#L9-L17)
+An agent that relays show's output copies it unchanged, as its skill or command asks. → [`SKILL.md:9-17`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/apps/skills/.agent-only/pdd-graph/SKILL.md#L9-L17)
 
 **How a viewer draws Mermaid** *(assumed)*:
-GitHub or another viewer lays the chart out from its text. → [`graph.ts:53-61`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/graph.ts#L53-L61)
+GitHub or another viewer lays the chart out from its text. → [`graph.ts:53-61`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/graph.ts#L53-L61)
 
 </details>

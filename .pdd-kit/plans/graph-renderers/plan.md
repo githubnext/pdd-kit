@@ -209,6 +209,19 @@ Scenario: sparse stations are never refused
 </details>
 
 <details>
+<summary>Scenario: show --format mermaid draws each finished loop's tries: two tries at the reviewers and two at security testing</summary>
+
+```gherkin
+@unit @passed
+Scenario: show --format mermaid draws each finished loop's tries: two tries at the reviewers and two at security testing
+  Given a finished run: two reviews, a plan, approval, two attacks with a repair between them, then proved
+  When  show --format mermaid prints the chart through mermaidGraph
+  Then  it holds exactly three diamonds: m2{"✓ reviewers? · 2 tries"}:::done, m4{"✓ approval?"}:::done and m6{"✓ security? · 2 tries"}:::done
+```
+
+</details>
+
+<details>
 <summary>Scenario: a label of 30,000 characters draws whole</summary>
 
 ```gherkin
@@ -329,7 +342,7 @@ flowchart LR
   back -- no --> left["no arrow"]
 ```
 
-**Caption:** Only a move back between two stations of the chart becomes an arrow. A move forward, a move to the same milestone and a move with an end that isn't a station draw nothing, so the chart names no node it lacks.
+**Caption:** Only a move back between two stations of the chart becomes an arrow, and only when it goes strictly down: its target milestone is below its source. A move forward, a move to the same milestone and a move with an end that isn't a station draw nothing, so the chart names no node it lacks.
 
 **Formal spec**
 

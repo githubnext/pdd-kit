@@ -6,7 +6,7 @@
 
 # Summary
 
-- **What it does:** Decides, on plain numbers, how the metro map of /pdd-graph lays out its stations. It says how many a row holds, which way each row runs and each station's column. It also places the turns, the room each text has, each side track's label and each stub clear of the lines down. Each text reserves the wider of its Unicode and ASCII forms, so ASCII changes only the symbols. metro-map.ts then lays the map out and draws its cells and tones from these rules; it is still in review, so its contracts may change. LemmaScript checked each rule and each drawing function for every input; metro.ts, which reads the items into the map's values, is tested.
+- **What it does:** Decides, on plain numbers, how the metro map of /pdd-graph lays out its stations. It says how many a row holds, which way each row runs and each station's column. It also places the turns, the room each text has, each side track's label and each stub clear of the lines down. Each text reserves the wider of its Unicode and ASCII forms, so ASCII changes only the symbols. metro-map.ts then lays the map out and draws its cells and tones from these rules; it is in its third review, so its contracts may change. LemmaScript checked each rule and each drawing function for every input; metro.ts, which reads the items into the map's values, is tested.
 - **Entrypoints:**
   - `perRowChoice`: Gives choice j of how many stations a row holds: 8 down to 1 with 7 skipped, then 0.
   - `stationsPerRow`: Picks how many stations each row of the map holds: the first choice, most first, whose rows fit the width.
@@ -34,6 +34,8 @@
   - `/pdd-graph`, `show --format graph`, `watch` → `reached`: Says whether the line has reached a station, so the line into it is solid.
   - `/pdd-graph`, `show --format graph`, `watch` → `noteTexts`: Gives the notes under a station, in order: the loop's tries, the redone count, the repairs, then may stop.
   - `/pdd-graph`, `show --format graph`, `watch` → `noteTones`: Gives each note's tone: the now tone for a running loop's tries, muted for every other note.
+  - `/pdd-graph`, `show --format graph`, `watch` → `turnInto`: Draws the turn from one row's end down into the next row, in its tone.
+  - `/pdd-graph`, `show --format graph`, `watch` → `mapTexts`: Gives every text of the map for a width and a style: the labels, the notes, the stage tags and the moves' texts.
 
 # Entrypoints
 
@@ -1944,7 +1946,7 @@ Scenario: a cut row can't show nothing
 
 </details>
 
-## 20. `/pdd-graph`, `show --format graph`, `watch` → [`metroMap`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1854-L1881)
+## 20. `/pdd-graph`, `show --format graph`, `watch` → [`metroMap`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
 
 - **Description:** Draws the metro map's cells and tones for the plan's stations, moves back and stage tags, at a width, in Unicode or ASCII.
 
@@ -1953,18 +1955,24 @@ Scenario: a cut row can't show nothing
 <details>
 <summary>Formal spec</summary>
 
-[`metro-map.ts:1854-1881`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1854-L1881)
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
 
 ```typescript
 export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
   // Note: the moves come in their stations' order, as progressGroups lists them.
   //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
   // No row is wider than the width, and a plan with no stations draws nothing
   //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
   //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
   //@ ensures stations.length === 0 ==> \result.cells.length === 0
   // Each station's mark stands at its column on its row's line, in its status's tone, wherever the map shows that cell and nothing overlaps
-  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) < \result.cells.length && numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status)))
+  // Each station's line is inside the map, and its column inside the width
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  // Unless parts overlap, every station is drawn once: its mark stands at its row's line and its column, in its status's tone, owned by its own mark command
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
   // Unless parts overlap, every character a text writes stands in its cell, in its tone, owned by that text alone
   //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
   // One command at most draws the selected item, and only its cells are in the selected tone
@@ -1973,6 +1981,8 @@ export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[
   // The selected item is the first selected station's label, else the first selected move's text on its line
   //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
   //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  // Something is drawn selected exactly when a station or a move is selected
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
   // No cell holds a control character
   //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
   // Reading the map's rows in snake order visits the stations in milestone order, each at its column on a row that runs its way
@@ -1982,8 +1992,11 @@ export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[
   //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
   //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
-  // A map narrower than 5 columns puts one station on each row
+  // A map narrower than 5 columns puts one station on each row; a wider one takes the choice its layout's flags pick
+  //@ ensures \result.layout.narrow <==> width < 5
   //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
 ```
 
 </details>
@@ -2003,22 +2016,27 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1854-1881`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1854-L1881)
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
 
 ```typescript
 export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
   // Note: the moves come in their stations' order, as progressGroups lists them.
   //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
   // No row is wider than the width, and a plan with no stations draws nothing
   //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
   //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
   //@ ensures stations.length === 0 ==> \result.cells.length === 0
-  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) < \result.cells.length && numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status)))
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
   //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
   //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
   //@ ensures forall(y: nat, forall(x: nat, y < \result.tones.length && x < \result.tones[y].length && \result.tones[y][x] === "S" ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].y === y && \result.commands[\result.selected].x <= x && x < \result.commands[\result.selected].x + \result.commands[\result.selected].text.length)))
   //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
   //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
   //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
   //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
   //@ ensures stations.length > 0 ==> (\result.layout.stationRow[0] === 0 && \result.layout.stationSlot[0] === 0)
@@ -2026,7 +2044,10 @@ export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[
   //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
   //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
+  //@ ensures \result.layout.narrow <==> width < 5
   //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
 ```
 
 **Tests**
@@ -2070,7 +2091,7 @@ Scenario: every line of the map fits its width, at every width from 1 to 120, in
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -2086,22 +2107,27 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1854-1881`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1854-L1881)
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
 
 ```typescript
 export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
   // Note: the moves come in their stations' order, as progressGroups lists them.
   //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
   //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
   //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
   //@ ensures stations.length === 0 ==> \result.cells.length === 0
   // Each station's mark stands at its column on its row's line, in its status's tone, wherever the map shows that cell and nothing overlaps
-  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) < \result.cells.length && numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status)))
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
   //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
   //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
   //@ ensures forall(y: nat, forall(x: nat, y < \result.tones.length && x < \result.tones[y].length && \result.tones[y][x] === "S" ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].y === y && \result.commands[\result.selected].x <= x && x < \result.commands[\result.selected].x + \result.commands[\result.selected].text.length)))
   //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
   //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
   //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
   //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
   //@ ensures stations.length > 0 ==> (\result.layout.stationRow[0] === 0 && \result.layout.stationSlot[0] === 0)
@@ -2109,7 +2135,10 @@ export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[
   //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
   //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
+  //@ ensures \result.layout.narrow <==> width < 5
   //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
 ```
 
 **Tests**
@@ -2153,7 +2182,138 @@ Scenario: at the narrowest widths every station keeps its mark in a column the w
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+<details>
+<summary>Each station's line is inside the map, and its column inside the width</summary>
+
+```mermaid
+flowchart LR
+  s["station i"] --> l["its line: 0 up to the map's height"]
+  s --> c["its column: 0 up to the width"]
+```
+
+**Caption:** Every station's mark has a cell the map shows, so the mark clause needs no condition on the row or the column.
+
+**Formal spec**
+
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
+
+```typescript
+export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
+  // Note: the moves come in their stations' order, as progressGroups lists them.
+  //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
+  //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
+  //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
+  //@ ensures stations.length === 0 ==> \result.cells.length === 0
+  // Each station's line is inside the map, and its column inside the width
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
+  //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
+  //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
+  //@ ensures forall(y: nat, forall(x: nat, y < \result.tones.length && x < \result.tones[y].length && \result.tones[y][x] === "S" ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].y === y && \result.commands[\result.selected].x <= x && x < \result.commands[\result.selected].x + \result.commands[\result.selected].text.length)))
+  //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
+  //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
+  //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
+  //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
+  //@ ensures stations.length > 0 ==> (\result.layout.stationRow[0] === 0 && \result.layout.stationSlot[0] === 0)
+  //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> ((\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] && \result.layout.stationSlot[i + 1] === \result.layout.stationSlot[i] + 1) || (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 && \result.layout.stationSlot[i + 1] === 0)))
+  //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
+  //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
+  //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
+  //@ ensures \result.layout.narrow <==> width < 5
+  //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: the second station's line and column are in the map, so its mark shows</summary>
+
+```gherkin
+@test @proved @spotMapMark
+Scenario: the second station's line and column are in the map, so its mark shows
+  Given intent done and the contracts now, at 40 columns
+  When  metroMap draws the map
+  Then  the contracts' cell holds ●, unless parts overlap
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+<details>
+<summary>Unless parts overlap, every station is drawn once: its mark stands at its row's line and its column, in its status's tone, owned by its own mark command</summary>
+
+```mermaid
+flowchart LR
+  m["mark command i"] --> c["the cell at station i's line and column, owned by it"]
+```
+
+**Caption:** Each station's mark is drawn by its own command, once, unless two parts overlap.
+
+**Formal spec**
+
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
+
+```typescript
+export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
+  // Note: the moves come in their stations' order, as progressGroups lists them.
+  //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
+  //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
+  //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
+  //@ ensures stations.length === 0 ==> \result.cells.length === 0
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  // Unless parts overlap, every station is drawn once: its mark stands at its row's line and its column, in its status's tone, owned by its own mark command
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
+  //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
+  //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
+  //@ ensures forall(y: nat, forall(x: nat, y < \result.tones.length && x < \result.tones[y].length && \result.tones[y][x] === "S" ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].y === y && \result.commands[\result.selected].x <= x && x < \result.commands[\result.selected].x + \result.commands[\result.selected].text.length)))
+  //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
+  //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
+  //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
+  //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
+  //@ ensures stations.length > 0 ==> (\result.layout.stationRow[0] === 0 && \result.layout.stationSlot[0] === 0)
+  //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> ((\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] && \result.layout.stationSlot[i + 1] === \result.layout.stationSlot[i] + 1) || (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 && \result.layout.stationSlot[i + 1] === 0)))
+  //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
+  //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
+  //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
+  //@ ensures \result.layout.narrow <==> width < 5
+  //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: each selectable item is drawn exactly once, and only the selected one has the selected tone</summary>
+
+```gherkin
+@unit @passed
+Scenario: each selectable item is drawn exactly once, and only the selected one has the selected tone
+  Given the metro fixture runs, each item selected in turn
+  When  metroRows draws them
+  Then  each item's key shows once
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -2170,22 +2330,27 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1854-1881`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1854-L1881)
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
 
 ```typescript
 export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
   // Note: the moves come in their stations' order, as progressGroups lists them.
   //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
   //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
   //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
   //@ ensures stations.length === 0 ==> \result.cells.length === 0
-  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) < \result.cells.length && numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status)))
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
   // Unless parts overlap, every character a text writes stands in its cell, in its tone, owned by that text alone
   //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
   //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
   //@ ensures forall(y: nat, forall(x: nat, y < \result.tones.length && x < \result.tones[y].length && \result.tones[y][x] === "S" ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].y === y && \result.commands[\result.selected].x <= x && x < \result.commands[\result.selected].x + \result.commands[\result.selected].text.length)))
   //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
   //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
   //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
   //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
   //@ ensures stations.length > 0 ==> (\result.layout.stationRow[0] === 0 && \result.layout.stationSlot[0] === 0)
@@ -2193,7 +2358,10 @@ export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[
   //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
   //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
+  //@ ensures \result.layout.narrow <==> width < 5
   //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
 ```
 
 **Tests**
@@ -2226,7 +2394,7 @@ Scenario: two texts on the same cells overlap, even when their characters are th
 
 Still open: should a proof also rule out overlaps, an estimated 20 to 30 hours, or do the run-time check in metro.ts and the tests suffice? Until someone answers, the plan assumes the run-time check and the tests stand in for that proof
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -2244,22 +2412,27 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1854-1881`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1854-L1881)
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
 
 ```typescript
 export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
   // Note: the moves come in their stations' order, as progressGroups lists them.
   //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
   //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
   //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
   //@ ensures stations.length === 0 ==> \result.cells.length === 0
-  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) < \result.cells.length && numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status)))
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
   //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
   // One command at most draws the selected item, and only its cells are in the selected tone
   //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
   //@ ensures forall(y: nat, forall(x: nat, y < \result.tones.length && x < \result.tones[y].length && \result.tones[y][x] === "S" ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].y === y && \result.commands[\result.selected].x <= x && x < \result.commands[\result.selected].x + \result.commands[\result.selected].text.length)))
   //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
   //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
   //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
   //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
   //@ ensures stations.length > 0 ==> (\result.layout.stationRow[0] === 0 && \result.layout.stationSlot[0] === 0)
@@ -2267,7 +2440,10 @@ export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[
   //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
   //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
+  //@ ensures \result.layout.narrow <==> width < 5
   //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
 ```
 
 **Tests**
@@ -2298,7 +2474,7 @@ Scenario: when two items share the selected key, only the first is drawn selecte
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -2317,22 +2493,27 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1854-1881`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1854-L1881)
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
 
 ```typescript
 export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
   // Note: the moves come in their stations' order, as progressGroups lists them.
   //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
   //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
   //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
   //@ ensures stations.length === 0 ==> \result.cells.length === 0
-  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) < \result.cells.length && numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status)))
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
   //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
   //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
   //@ ensures forall(y: nat, forall(x: nat, y < \result.tones.length && x < \result.tones[y].length && \result.tones[y][x] === "S" ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].y === y && \result.commands[\result.selected].x <= x && x < \result.commands[\result.selected].x + \result.commands[\result.selected].text.length)))
   // The selected item is the first selected station's label, else the first selected move's text on its line
   //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
   //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
   //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
   //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
   //@ ensures stations.length > 0 ==> (\result.layout.stationRow[0] === 0 && \result.layout.stationSlot[0] === 0)
@@ -2340,7 +2521,10 @@ export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[
   //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
   //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
+  //@ ensures \result.layout.narrow <==> width < 5
   //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
 ```
 
 **Tests**
@@ -2371,7 +2555,73 @@ Scenario: the map never draws no selection when a station is selected
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+<details>
+<summary>Something is drawn selected exactly when a station or a move is selected</summary>
+
+```mermaid
+flowchart LR
+  p{"a station or a move selected?"} -- yes --> s["one command selected"]
+  p -- no --> n["nothing selected"]
+```
+
+**Caption:** metroMap requires every move to leave a station of the map, so a selected move always has a command that draws it.
+
+**Formal spec**
+
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
+
+```typescript
+export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
+  // Note: the moves come in their stations' order, as progressGroups lists them.
+  //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
+  //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
+  //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
+  //@ ensures stations.length === 0 ==> \result.cells.length === 0
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
+  //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
+  //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
+  //@ ensures forall(y: nat, forall(x: nat, y < \result.tones.length && x < \result.tones[y].length && \result.tones[y][x] === "S" ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].y === y && \result.commands[\result.selected].x <= x && x < \result.commands[\result.selected].x + \result.commands[\result.selected].text.length)))
+  //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
+  //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  // Something is drawn selected exactly when a station or a move is selected
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
+  //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
+  //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
+  //@ ensures stations.length > 0 ==> (\result.layout.stationRow[0] === 0 && \result.layout.stationSlot[0] === 0)
+  //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> ((\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] && \result.layout.stationSlot[i + 1] === \result.layout.stationSlot[i] + 1) || (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 && \result.layout.stationSlot[i + 1] === 0)))
+  //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
+  //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
+  //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
+  //@ ensures \result.layout.narrow <==> width < 5
+  //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a jump leaves the station its source names, and one whose source has no station is left out with its selection</summary>
+
+```gherkin
+@unit @passed
+Scenario: a jump leaves the station its source names, and one whose source has no station is left out with its selection
+  Given a two-station map with a selected jump from milestone 5
+  When  metroRows draws it
+  Then  the jump is left out, and nothing is drawn selected
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -2387,21 +2637,26 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1854-1881`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1854-L1881)
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
 
 ```typescript
 export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
   // Note: the moves come in their stations' order, as progressGroups lists them.
   //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
   //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
   //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
   //@ ensures stations.length === 0 ==> \result.cells.length === 0
-  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) < \result.cells.length && numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status)))
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
   //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
   //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
   //@ ensures forall(y: nat, forall(x: nat, y < \result.tones.length && x < \result.tones[y].length && \result.tones[y][x] === "S" ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].y === y && \result.commands[\result.selected].x <= x && x < \result.commands[\result.selected].x + \result.commands[\result.selected].text.length)))
   //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
   //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
   // No cell holds a control character
   //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
   //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
@@ -2410,7 +2665,10 @@ export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[
   //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
   //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
+  //@ ensures \result.layout.narrow <==> width < 5
   //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
 ```
 
 **Tests**
@@ -2428,7 +2686,7 @@ Scenario: no control character reaches a row: a stage name's and a loop's are dr
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -2444,21 +2702,26 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1854-1881`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1854-L1881)
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
 
 ```typescript
 export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
   // Note: the moves come in their stations' order, as progressGroups lists them.
   //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
   //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
   //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
   //@ ensures stations.length === 0 ==> \result.cells.length === 0
-  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) < \result.cells.length && numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status)))
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
   //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
   //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
   //@ ensures forall(y: nat, forall(x: nat, y < \result.tones.length && x < \result.tones[y].length && \result.tones[y][x] === "S" ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].y === y && \result.commands[\result.selected].x <= x && x < \result.commands[\result.selected].x + \result.commands[\result.selected].text.length)))
   //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
   //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
   //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
   // Reading the map's rows in snake order visits the stations in milestone order, each at its column on a row that runs its way
   //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
@@ -2467,7 +2730,10 @@ export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[
   //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
   //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
+  //@ ensures \result.layout.narrow <==> width < 5
   //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
 ```
 
 **Tests**
@@ -2498,12 +2764,12 @@ Scenario: at 44 columns each row holds three stations, and the third row turns a
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
 <details>
-<summary>A map narrower than 5 columns puts one station on each row</summary>
+<summary>A map narrower than 5 columns puts one station on each row; a wider one takes the choice its layout's flags pick</summary>
 
 ```mermaid
 flowchart TB
@@ -2514,21 +2780,26 @@ flowchart TB
 
 **Formal spec**
 
-[`metro-map.ts:1854-1881`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1854-L1881)
+[`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
 
 ```typescript
 export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MetroDrawing {
   // Note: the moves come in their stations' order, as progressGroups lists them.
   //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  // Every move leaves a station of the map
+  //@ requires forall(k: nat, k < moves.length ==> (moves[k].from >= 0 && moves[k].from < stations.length))
   //@ ensures \result.cells.length === \result.tones.length && \result.cells.length === \result.owners.length
   //@ ensures forall(y: nat, y < \result.cells.length ==> (\result.cells[y].length <= (width > 0 ? width : 0) && \result.tones[y].length === \result.cells[y].length && \result.owners[y].length === \result.cells[y].length))
   //@ ensures stations.length === 0 ==> \result.cells.length === 0
-  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) < \result.cells.length && numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status)))
+  //@ ensures forall(i: nat, i < stations.length ==> (stationLine(\result.layout, i) >= 0 && stationLine(\result.layout, i) + 1 < \result.cells.length))
+  //@ ensures width >= 1 ==> forall(i: nat, i < stations.length ==> (numberAt(\result.layout.stationX, i, 0) >= 0 && numberAt(\result.layout.stationX, i, 0) < width))
+  //@ ensures !\result.overlap ==> forall(i: nat, i < stations.length && width >= 1 ==> (cellAt(\result.cells, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === stationMark(stations[i].status, ascii) && cellAt(\result.tones, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === statusTone(stations[i].status) && ownerAt(\result.owners, stationLine(\result.layout, i), numberAt(\result.layout.stationX, i, 0)) === \result.commands.length - stations.length + i))
   //@ ensures !\result.overlap ==> forall(c: nat, c < \result.commands.length && \result.commands[c].kind === "put" && !\result.commands[c].track && \result.commands[c].y >= 0 && \result.commands[c].y < \result.cells.length && \result.commands[c].x >= 0 ==> forall(k: nat, k < \result.commands[c].text.length && plainCell(\result.commands[c].text.slice(k, k + 1)) !== " " && \result.commands[c].x + k < width ==> (cellAt(\result.cells, \result.commands[c].y, \result.commands[c].x + k) === plainCell(\result.commands[c].text.slice(k, k + 1)) && cellAt(\result.tones, \result.commands[c].y, \result.commands[c].x + k) === paintCode(\result.commands[c], k) && ownerAt(\result.owners, \result.commands[c].y, \result.commands[c].x + k) === c)))
   //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
   //@ ensures forall(y: nat, forall(x: nat, y < \result.tones.length && x < \result.tones[y].length && \result.tones[y][x] === "S" ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].y === y && \result.commands[\result.selected].x <= x && x < \result.commands[\result.selected].x + \result.commands[\result.selected].text.length)))
   //@ ensures selectedFrom(stations, 0) >= 0 ==> (\result.selected >= 0 && \result.selected < \result.commands.length && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].x === numberAt(\result.layout.stationX, selectedFrom(stations, 0), 0) && \result.commands[\result.selected].y === stationLine(\result.layout, selectedFrom(stations, 0)) + 1 && \result.commands[\result.selected].text === cut(milestoneShortName(stations[selectedFrom(stations, 0)].milestone), labelRoom(width), ascii))
   //@ ensures (selectedFrom(stations, 0) < 0 && \result.selected >= 0) ==> (selectedMoveFrom(moves, 0) >= 0 && \result.commands[\result.selected].kind === "put" && \result.commands[\result.selected].y === numberAt(\result.layout.moveLine, selectedMoveFrom(moves, 0), 0))
+  //@ ensures \result.selected >= 0 <==> (selectedFrom(stations, 0) >= 0 || selectedMoveFrom(moves, 0) >= 0)
   //@ ensures forall(y: nat, forall(x: nat, y < \result.cells.length && x < \result.cells[y].length ==> !isControl(\result.cells[y][x])))
   //@ ensures \result.layout.perRow >= 1 && \result.layout.stationRow.length === stations.length && \result.layout.stationSlot.length === stations.length && \result.layout.stationX.length === stations.length
   //@ ensures stations.length > 0 ==> (\result.layout.stationRow[0] === 0 && \result.layout.stationSlot[0] === 0)
@@ -2536,8 +2807,11 @@ export function metroMap(stations: MapStation[], moves: MapMove[], tags: MapTag[
   //@ ensures forall(i: nat, i < \result.layout.stationSlot.length ==> (\result.layout.stationSlot[i] >= 0 && \result.layout.stationSlot[i] < \result.layout.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.layout.stationRow.length && i + 1 < \result.layout.stationSlot.length ==> (\result.layout.stationRow[i + 1] === \result.layout.stationRow[i] + 1 ==> \result.layout.stationSlot[i] === \result.layout.perRow - 1))
   //@ ensures forall(i: nat, i < \result.layout.stationX.length && i < \result.layout.stationRow.length && i < \result.layout.stationSlot.length ==> \result.layout.stationX[i] === (\result.layout.narrow ? 0 : (\result.layout.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.layout.perRow - 1 - \result.layout.stationSlot[i]) : 2 + 12 * \result.layout.stationSlot[i])))
-  // A map narrower than 5 columns puts one station on each row
+  // A map narrower than 5 columns puts one station on each row; a wider one takes the choice its layout's flags pick
+  //@ ensures \result.layout.narrow <==> width < 5
   //@ ensures \result.layout.narrow ==> \result.layout.perRow === 1
+  //@ ensures \result.layout.fits.length === 7 && \result.layout.perRow === (\result.layout.narrow ? 1 : stationsPerRow(\result.layout.fits))
+  //@ ensures (!\result.layout.narrow && \result.layout.perRow > 1) ==> \result.layout.turn + 1 <= width
 ```
 
 **Tests**
@@ -2555,11 +2829,11 @@ Scenario: below 5 columns each station has its own row, even with no label
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
-## 21. `/pdd-graph`, `show --format graph`, `watch` → [`metroLayout`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L883-L900)
+## 21. `/pdd-graph`, `show --format graph`, `watch` → [`metroLayout`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1052-L1083)
 
 - **Description:** Lays the map out: how many stations a row holds, each station's row, slot and column, and where every move, tag and line goes.
 
@@ -2568,7 +2842,7 @@ Still open: does this contract survive the second review of metro-map.ts, which 
 <details>
 <summary>Formal spec</summary>
 
-[`metro-map.ts:883-900`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L883-L900)
+[`metro-map.ts:1052-1083`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1052-L1083)
 
 ```typescript
 export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number): MetroLayout {
@@ -2585,7 +2859,21 @@ export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapT
   //@ ensures forall(i: nat, i < \result.stationSlot.length ==> (\result.stationSlot[i] >= 0 && \result.stationSlot[i] < \result.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> (\result.stationRow[i + 1] === \result.stationRow[i] + 1 ==> \result.stationSlot[i] === \result.perRow - 1))
   //@ ensures forall(i: nat, i < \result.stationX.length && i < \result.stationRow.length && i < \result.stationSlot.length ==> \result.stationX[i] === (\result.narrow ? 0 : (\result.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.perRow - 1 - \result.stationSlot[i]) : 2 + 12 * \result.stationSlot[i])))
-  //@ type j nat
+  // The largest choice that fits is tried first, 8, 6, 5, 4, 3, 2, never 7: the layout takes the choice its flags pick
+  //@ ensures \result.fits.length === 7
+  //@ ensures \result.perRow === (\result.narrow ? 1 : stationsPerRow(\result.fits))
+  // With more than one station a row, the line turns before the width, past every station's label and every stage tag in both styles
+  //@ ensures (!\result.narrow && \result.perRow > 1) ==> \result.turn + 1 <= width
+  //@ ensures forall(i: nat, i < stations.length ==> (\result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), false).length) < \result.turn && \result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), true).length) < \result.turn))
+  //@ ensures forall(t: nat, t < tags.length ==> (numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), false).length < \result.turn && numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), true).length < \result.turn))
+  // Every station's column is inside the width
+  //@ ensures width >= 1 ==> forall(i: nat, i < \result.stationX.length ==> (\result.stationX[i] >= 0 && \result.stationX[i] < width))
+  // Each row has its line inside the map's height, and each station stands in its row's run of stations
+  //@ ensures \result.rowLine.length === \result.rowStart.length && \result.rowSize.length === \result.rowStart.length
+  //@ ensures forall(q: nat, q < \result.rowLine.length ==> (\result.rowLine[q] >= 0 && \result.rowLine[q] + 2 <= \result.height))
+  //@ ensures forall(i: nat, i < stations.length ==> (numberAt(\result.stationRow, i, 0) >= 0 && numberAt(\result.stationRow, i, 0) < \result.rowStart.length && numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) <= i && i < numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) + numberAt(\result.rowSize, numberAt(\result.stationRow, i, 0), 0)))
+  // A plan with no stations has no lines
+  //@ ensures stations.length === 0 ==> \result.height === 0
   //@ type r nat
   //@ type moveAt nat
   //@ type leg nat
@@ -2608,7 +2896,7 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:883-900`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L883-L900)
+[`metro-map.ts:1052-1083`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1052-L1083)
 
 ```typescript
 export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number): MetroLayout {
@@ -2624,7 +2912,16 @@ export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapT
   //@ ensures forall(i: nat, i < \result.stationSlot.length ==> (\result.stationSlot[i] >= 0 && \result.stationSlot[i] < \result.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> (\result.stationRow[i + 1] === \result.stationRow[i] + 1 ==> \result.stationSlot[i] === \result.perRow - 1))
   //@ ensures forall(i: nat, i < \result.stationX.length && i < \result.stationRow.length && i < \result.stationSlot.length ==> \result.stationX[i] === (\result.narrow ? 0 : (\result.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.perRow - 1 - \result.stationSlot[i]) : 2 + 12 * \result.stationSlot[i])))
-  //@ type j nat
+  //@ ensures \result.fits.length === 7
+  //@ ensures \result.perRow === (\result.narrow ? 1 : stationsPerRow(\result.fits))
+  //@ ensures (!\result.narrow && \result.perRow > 1) ==> \result.turn + 1 <= width
+  //@ ensures forall(i: nat, i < stations.length ==> (\result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), false).length) < \result.turn && \result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), true).length) < \result.turn))
+  //@ ensures forall(t: nat, t < tags.length ==> (numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), false).length < \result.turn && numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), true).length < \result.turn))
+  //@ ensures width >= 1 ==> forall(i: nat, i < \result.stationX.length ==> (\result.stationX[i] >= 0 && \result.stationX[i] < width))
+  //@ ensures \result.rowLine.length === \result.rowStart.length && \result.rowSize.length === \result.rowStart.length
+  //@ ensures forall(q: nat, q < \result.rowLine.length ==> (\result.rowLine[q] >= 0 && \result.rowLine[q] + 2 <= \result.height))
+  //@ ensures forall(i: nat, i < stations.length ==> (numberAt(\result.stationRow, i, 0) >= 0 && numberAt(\result.stationRow, i, 0) < \result.rowStart.length && numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) <= i && i < numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) + numberAt(\result.rowSize, numberAt(\result.stationRow, i, 0), 0)))
+  //@ ensures stations.length === 0 ==> \result.height === 0
   //@ type r nat
   //@ type moveAt nat
   //@ type leg nat
@@ -2658,7 +2955,7 @@ Scenario: a narrow map never fits eight a row
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -2674,7 +2971,7 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:883-900`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L883-L900)
+[`metro-map.ts:1052-1083`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1052-L1083)
 
 ```typescript
 export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number): MetroLayout {
@@ -2690,13 +2987,22 @@ export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapT
   //@ ensures forall(i: nat, i < \result.stationSlot.length ==> (\result.stationSlot[i] >= 0 && \result.stationSlot[i] < \result.perRow))
   //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> (\result.stationRow[i + 1] === \result.stationRow[i] + 1 ==> \result.stationSlot[i] === \result.perRow - 1))
   //@ ensures forall(i: nat, i < \result.stationX.length && i < \result.stationRow.length && i < \result.stationSlot.length ==> \result.stationX[i] === (\result.narrow ? 0 : (\result.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.perRow - 1 - \result.stationSlot[i]) : 2 + 12 * \result.stationSlot[i])))
-  //@ type j nat
+  //@ ensures \result.fits.length === 7
+  //@ ensures \result.perRow === (\result.narrow ? 1 : stationsPerRow(\result.fits))
+  //@ ensures (!\result.narrow && \result.perRow > 1) ==> \result.turn + 1 <= width
+  //@ ensures forall(i: nat, i < stations.length ==> (\result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), false).length) < \result.turn && \result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), true).length) < \result.turn))
+  //@ ensures forall(t: nat, t < tags.length ==> (numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), false).length < \result.turn && numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), true).length < \result.turn))
+  //@ ensures width >= 1 ==> forall(i: nat, i < \result.stationX.length ==> (\result.stationX[i] >= 0 && \result.stationX[i] < width))
+  //@ ensures \result.rowLine.length === \result.rowStart.length && \result.rowSize.length === \result.rowStart.length
+  //@ ensures forall(q: nat, q < \result.rowLine.length ==> (\result.rowLine[q] >= 0 && \result.rowLine[q] + 2 <= \result.height))
+  //@ ensures forall(i: nat, i < stations.length ==> (numberAt(\result.stationRow, i, 0) >= 0 && numberAt(\result.stationRow, i, 0) < \result.rowStart.length && numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) <= i && i < numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) + numberAt(\result.rowSize, numberAt(\result.stationRow, i, 0), 0)))
+  //@ ensures stations.length === 0 ==> \result.height === 0
   //@ type r nat
   //@ type moveAt nat
   //@ type leg nat
 ```
 
-[`metro-map.ts:586-595`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L586-L595)
+[`metro-map.ts:639-648`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L639-L648)
 
 ```typescript
 export function placeSnake(count: number, perRow: number): SnakePlaces {
@@ -2710,7 +3016,7 @@ export function placeSnake(count: number, perRow: number): SnakePlaces {
   //@ ensures forall(i: nat, i + 1 < \result.rows.length && i + 1 < \result.slots.length ==> (\result.rows[i + 1] === \result.rows[i] + 1 ==> \result.slots[i] === perRow - 1))
 ```
 
-[`metro-map.ts:637-643`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L637-L643)
+[`metro-map.ts:690-696`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L690-L696)
 
 ```typescript
 export function stationColumns(rows: number[], slots: number[], perRow: number, narrow: boolean): number[] {
@@ -2727,7 +3033,7 @@ export function stationColumns(rows: number[], slots: number[], perRow: number, 
 <summary>Scenario: a plan with one station lays it out alone, first slot, first row</summary>
 
 ```gherkin
-@test @proved @spotOneStation
+@test @proved @spotLoneStationLayout
 Scenario: a plan with one station lays it out alone, first slot, first row
   Given intent alone, now and selected, at 40 columns
   When  metroLayout lays it out
@@ -2740,7 +3046,7 @@ Scenario: a plan with one station lays it out alone, first slot, first row
 <summary>Scenario: one station is never misplaced</summary>
 
 ```gherkin
-@test @refuted @refuteOneStation
+@test @refuted @refuteLoneStationLayout
 Scenario: one station is never misplaced
   Given intent alone at 40 columns
   When  a test claims the check returns 0
@@ -2879,11 +3185,324 @@ Scenario: a narrow map never keeps the columns
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
-## 22. `/pdd-graph`, `show --format graph`, `watch` → [`metroDraw`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1323-L1337)
+<details>
+<summary>The largest choice that fits is tried first, 8, 6, 5, 4, 3, 2, never 7: the layout takes the choice its flags pick</summary>
+
+```mermaid
+flowchart LR
+  f["7 fit flags, one per choice"] --> p["stations a row: the choice the flags pick"]
+```
+
+**Caption:** The layout keeps the seven fit flags and takes the choice they pick. The proof shows that a set flag means its choice fits. That the largest fitting choice is the one taken is tested, not proven.
+
+**Formal spec**
+
+[`metro-map.ts:1052-1083`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1052-L1083)
+
+```typescript
+export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number): MetroLayout {
+  // Note: the moves come in their stations' order, as progressGroups lists them; each row takes the next of them.
+  //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  //@ ensures \result.height >= 0
+  //@ ensures \result.narrow <==> width < 5
+  //@ ensures \result.narrow ==> \result.perRow === 1
+  //@ ensures \result.perRow >= 1 && \result.stationRow.length === stations.length && \result.stationSlot.length === stations.length && \result.stationX.length === stations.length
+  //@ ensures stations.length > 0 ==> (\result.stationRow[0] === 0 && \result.stationSlot[0] === 0)
+  //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> ((\result.stationRow[i + 1] === \result.stationRow[i] && \result.stationSlot[i + 1] === \result.stationSlot[i] + 1) || (\result.stationRow[i + 1] === \result.stationRow[i] + 1 && \result.stationSlot[i + 1] === 0)))
+  //@ ensures forall(i: nat, i < \result.stationSlot.length ==> (\result.stationSlot[i] >= 0 && \result.stationSlot[i] < \result.perRow))
+  //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> (\result.stationRow[i + 1] === \result.stationRow[i] + 1 ==> \result.stationSlot[i] === \result.perRow - 1))
+  //@ ensures forall(i: nat, i < \result.stationX.length && i < \result.stationRow.length && i < \result.stationSlot.length ==> \result.stationX[i] === (\result.narrow ? 0 : (\result.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.perRow - 1 - \result.stationSlot[i]) : 2 + 12 * \result.stationSlot[i])))
+  // The largest choice that fits is tried first, 8, 6, 5, 4, 3, 2, never 7: the layout takes the choice its flags pick
+  //@ ensures \result.fits.length === 7
+  //@ ensures \result.perRow === (\result.narrow ? 1 : stationsPerRow(\result.fits))
+  //@ ensures (!\result.narrow && \result.perRow > 1) ==> \result.turn + 1 <= width
+  //@ ensures forall(i: nat, i < stations.length ==> (\result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), false).length) < \result.turn && \result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), true).length) < \result.turn))
+  //@ ensures forall(t: nat, t < tags.length ==> (numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), false).length < \result.turn && numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), true).length < \result.turn))
+  //@ ensures width >= 1 ==> forall(i: nat, i < \result.stationX.length ==> (\result.stationX[i] >= 0 && \result.stationX[i] < width))
+  //@ ensures \result.rowLine.length === \result.rowStart.length && \result.rowSize.length === \result.rowStart.length
+  //@ ensures forall(q: nat, q < \result.rowLine.length ==> (\result.rowLine[q] >= 0 && \result.rowLine[q] + 2 <= \result.height))
+  //@ ensures forall(i: nat, i < stations.length ==> (numberAt(\result.stationRow, i, 0) >= 0 && numberAt(\result.stationRow, i, 0) < \result.rowStart.length && numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) <= i && i < numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) + numberAt(\result.rowSize, numberAt(\result.stationRow, i, 0), 0)))
+  //@ ensures stations.length === 0 ==> \result.height === 0
+  //@ type r nat
+  //@ type moveAt nat
+  //@ type leg nat
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: the layout takes the most stations a row whose texts fit, at every width from 1 to 200</summary>
+
+```gherkin
+@unit @passed
+Scenario: the layout takes the most stations a row whose texts fit, at every width from 1 to 200
+  Given six fixture records: states A and B, a fold, many reviews, the Ship return and mixed moves
+  When  metroLayout lays each out at every width from 1 to 200
+  Then  every larger choice's turn would pass the width
+```
+
+</details>
+
+Still open: the proof covers one direction only: the choice taken fits. Should it also prove that the largest fitting choice is taken? Until someone answers, the plan assumes the test stands in for that direction, as you chose
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+<details>
+<summary>With more than one station a row, the line turns before the width, past every station's label and every stage tag in both styles</summary>
+
+```mermaid
+flowchart LR
+  t["every label and tag, both styles"] --> turn["the turn"] --> w["one column inside the width"]
+```
+
+**Caption:** The turn stands past every text of the map, in Unicode and in ASCII, and inside the width.
+
+**Formal spec**
+
+[`metro-map.ts:1052-1083`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1052-L1083)
+
+```typescript
+export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number): MetroLayout {
+  // Note: the moves come in their stations' order, as progressGroups lists them; each row takes the next of them.
+  //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  //@ ensures \result.height >= 0
+  //@ ensures \result.narrow <==> width < 5
+  //@ ensures \result.narrow ==> \result.perRow === 1
+  //@ ensures \result.perRow >= 1 && \result.stationRow.length === stations.length && \result.stationSlot.length === stations.length && \result.stationX.length === stations.length
+  //@ ensures stations.length > 0 ==> (\result.stationRow[0] === 0 && \result.stationSlot[0] === 0)
+  //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> ((\result.stationRow[i + 1] === \result.stationRow[i] && \result.stationSlot[i + 1] === \result.stationSlot[i] + 1) || (\result.stationRow[i + 1] === \result.stationRow[i] + 1 && \result.stationSlot[i + 1] === 0)))
+  //@ ensures forall(i: nat, i < \result.stationSlot.length ==> (\result.stationSlot[i] >= 0 && \result.stationSlot[i] < \result.perRow))
+  //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> (\result.stationRow[i + 1] === \result.stationRow[i] + 1 ==> \result.stationSlot[i] === \result.perRow - 1))
+  //@ ensures forall(i: nat, i < \result.stationX.length && i < \result.stationRow.length && i < \result.stationSlot.length ==> \result.stationX[i] === (\result.narrow ? 0 : (\result.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.perRow - 1 - \result.stationSlot[i]) : 2 + 12 * \result.stationSlot[i])))
+  //@ ensures \result.fits.length === 7
+  //@ ensures \result.perRow === (\result.narrow ? 1 : stationsPerRow(\result.fits))
+  // With more than one station a row, the line turns before the width, past every station's label and every stage tag in both styles
+  //@ ensures (!\result.narrow && \result.perRow > 1) ==> \result.turn + 1 <= width
+  //@ ensures forall(i: nat, i < stations.length ==> (\result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), false).length) < \result.turn && \result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), true).length) < \result.turn))
+  //@ ensures forall(t: nat, t < tags.length ==> (numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), false).length < \result.turn && numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), true).length < \result.turn))
+  //@ ensures width >= 1 ==> forall(i: nat, i < \result.stationX.length ==> (\result.stationX[i] >= 0 && \result.stationX[i] < width))
+  //@ ensures \result.rowLine.length === \result.rowStart.length && \result.rowSize.length === \result.rowStart.length
+  //@ ensures forall(q: nat, q < \result.rowLine.length ==> (\result.rowLine[q] >= 0 && \result.rowLine[q] + 2 <= \result.height))
+  //@ ensures forall(i: nat, i < stations.length ==> (numberAt(\result.stationRow, i, 0) >= 0 && numberAt(\result.stationRow, i, 0) < \result.rowStart.length && numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) <= i && i < numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) + numberAt(\result.rowSize, numberAt(\result.stationRow, i, 0), 0)))
+  //@ ensures stations.length === 0 ==> \result.height === 0
+  //@ type r nat
+  //@ type moveAt nat
+  //@ type leg nat
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: at 84 columns the line turns down at the right edge and the next row runs right to left</summary>
+
+```gherkin
+@unit @passed
+Scenario: at 84 columns the line turns down at the right edge and the next row runs right to left
+  Given a full run
+  When  metroRows draws it at 84 columns
+  Then  the line turns at the right edge
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+<details>
+<summary>Every station's column is inside the width</summary>
+
+```mermaid
+flowchart LR
+  x["each station's column"] --> r["0 up to the width"]
+```
+
+**Caption:** From a width of 1, every station stands in a column the map shows.
+
+**Formal spec**
+
+[`metro-map.ts:1052-1083`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1052-L1083)
+
+```typescript
+export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number): MetroLayout {
+  // Note: the moves come in their stations' order, as progressGroups lists them; each row takes the next of them.
+  //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  //@ ensures \result.height >= 0
+  //@ ensures \result.narrow <==> width < 5
+  //@ ensures \result.narrow ==> \result.perRow === 1
+  //@ ensures \result.perRow >= 1 && \result.stationRow.length === stations.length && \result.stationSlot.length === stations.length && \result.stationX.length === stations.length
+  //@ ensures stations.length > 0 ==> (\result.stationRow[0] === 0 && \result.stationSlot[0] === 0)
+  //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> ((\result.stationRow[i + 1] === \result.stationRow[i] && \result.stationSlot[i + 1] === \result.stationSlot[i] + 1) || (\result.stationRow[i + 1] === \result.stationRow[i] + 1 && \result.stationSlot[i + 1] === 0)))
+  //@ ensures forall(i: nat, i < \result.stationSlot.length ==> (\result.stationSlot[i] >= 0 && \result.stationSlot[i] < \result.perRow))
+  //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> (\result.stationRow[i + 1] === \result.stationRow[i] + 1 ==> \result.stationSlot[i] === \result.perRow - 1))
+  //@ ensures forall(i: nat, i < \result.stationX.length && i < \result.stationRow.length && i < \result.stationSlot.length ==> \result.stationX[i] === (\result.narrow ? 0 : (\result.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.perRow - 1 - \result.stationSlot[i]) : 2 + 12 * \result.stationSlot[i])))
+  //@ ensures \result.fits.length === 7
+  //@ ensures \result.perRow === (\result.narrow ? 1 : stationsPerRow(\result.fits))
+  //@ ensures (!\result.narrow && \result.perRow > 1) ==> \result.turn + 1 <= width
+  //@ ensures forall(i: nat, i < stations.length ==> (\result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), false).length) < \result.turn && \result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), true).length) < \result.turn))
+  //@ ensures forall(t: nat, t < tags.length ==> (numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), false).length < \result.turn && numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), true).length < \result.turn))
+  // Every station's column is inside the width
+  //@ ensures width >= 1 ==> forall(i: nat, i < \result.stationX.length ==> (\result.stationX[i] >= 0 && \result.stationX[i] < width))
+  //@ ensures \result.rowLine.length === \result.rowStart.length && \result.rowSize.length === \result.rowStart.length
+  //@ ensures forall(q: nat, q < \result.rowLine.length ==> (\result.rowLine[q] >= 0 && \result.rowLine[q] + 2 <= \result.height))
+  //@ ensures forall(i: nat, i < stations.length ==> (numberAt(\result.stationRow, i, 0) >= 0 && numberAt(\result.stationRow, i, 0) < \result.rowStart.length && numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) <= i && i < numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) + numberAt(\result.rowSize, numberAt(\result.stationRow, i, 0), 0)))
+  //@ ensures stations.length === 0 ==> \result.height === 0
+  //@ type r nat
+  //@ type moveAt nat
+  //@ type leg nat
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: at the narrowest widths every station keeps its mark in a column the width shows</summary>
+
+```gherkin
+@unit @passed
+Scenario: at the narrowest widths every station keeps its mark in a column the width shows
+  Given the fixture runs at widths 1 to 4
+  When  metroRows draws them
+  Then  every station's mark shows
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+<details>
+<summary>Each row has its line inside the map's height, and each station stands in its row's run of stations</summary>
+
+```mermaid
+flowchart LR
+  r["row q"] --> l["its line, with two rows under it inside the height"]
+  r --> s["its stations, from rowStart for rowSize"]
+```
+
+**Caption:** Each row's line and the rows under it fit the map, and each station belongs to its own row's run.
+
+**Formal spec**
+
+[`metro-map.ts:1052-1083`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1052-L1083)
+
+```typescript
+export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number): MetroLayout {
+  // Note: the moves come in their stations' order, as progressGroups lists them; each row takes the next of them.
+  //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  //@ ensures \result.height >= 0
+  //@ ensures \result.narrow <==> width < 5
+  //@ ensures \result.narrow ==> \result.perRow === 1
+  //@ ensures \result.perRow >= 1 && \result.stationRow.length === stations.length && \result.stationSlot.length === stations.length && \result.stationX.length === stations.length
+  //@ ensures stations.length > 0 ==> (\result.stationRow[0] === 0 && \result.stationSlot[0] === 0)
+  //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> ((\result.stationRow[i + 1] === \result.stationRow[i] && \result.stationSlot[i + 1] === \result.stationSlot[i] + 1) || (\result.stationRow[i + 1] === \result.stationRow[i] + 1 && \result.stationSlot[i + 1] === 0)))
+  //@ ensures forall(i: nat, i < \result.stationSlot.length ==> (\result.stationSlot[i] >= 0 && \result.stationSlot[i] < \result.perRow))
+  //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> (\result.stationRow[i + 1] === \result.stationRow[i] + 1 ==> \result.stationSlot[i] === \result.perRow - 1))
+  //@ ensures forall(i: nat, i < \result.stationX.length && i < \result.stationRow.length && i < \result.stationSlot.length ==> \result.stationX[i] === (\result.narrow ? 0 : (\result.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.perRow - 1 - \result.stationSlot[i]) : 2 + 12 * \result.stationSlot[i])))
+  //@ ensures \result.fits.length === 7
+  //@ ensures \result.perRow === (\result.narrow ? 1 : stationsPerRow(\result.fits))
+  //@ ensures (!\result.narrow && \result.perRow > 1) ==> \result.turn + 1 <= width
+  //@ ensures forall(i: nat, i < stations.length ==> (\result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), false).length) < \result.turn && \result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), true).length) < \result.turn))
+  //@ ensures forall(t: nat, t < tags.length ==> (numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), false).length < \result.turn && numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), true).length < \result.turn))
+  //@ ensures width >= 1 ==> forall(i: nat, i < \result.stationX.length ==> (\result.stationX[i] >= 0 && \result.stationX[i] < width))
+  // Each row has its line inside the map's height, and each station stands in its row's run of stations
+  //@ ensures \result.rowLine.length === \result.rowStart.length && \result.rowSize.length === \result.rowStart.length
+  //@ ensures forall(q: nat, q < \result.rowLine.length ==> (\result.rowLine[q] >= 0 && \result.rowLine[q] + 2 <= \result.height))
+  //@ ensures forall(i: nat, i < stations.length ==> (numberAt(\result.stationRow, i, 0) >= 0 && numberAt(\result.stationRow, i, 0) < \result.rowStart.length && numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) <= i && i < numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) + numberAt(\result.rowSize, numberAt(\result.stationRow, i, 0), 0)))
+  //@ ensures stations.length === 0 ==> \result.height === 0
+  //@ type r nat
+  //@ type moveAt nat
+  //@ type leg nat
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: one station stands in the first slot of the first row</summary>
+
+```gherkin
+@test @proved @spotLoneStationLayout
+Scenario: one station stands in the first slot of the first row
+  Given intent alone at 40 columns
+  When  metroLayout lays it out
+  Then  its row and slot are 0
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+<details>
+<summary>A plan with no stations has no lines</summary>
+
+```mermaid
+flowchart LR
+  e["no station"] --> h["height 0"]
+```
+
+**Caption:** An empty plan lays out no line.
+
+**Formal spec**
+
+[`metro-map.ts:1052-1083`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1052-L1083)
+
+```typescript
+export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number): MetroLayout {
+  // Note: the moves come in their stations' order, as progressGroups lists them; each row takes the next of them.
+  //@ requires forall(k: nat, k + 1 < moves.length ==> moves[k].from <= moves[k + 1].from)
+  //@ ensures \result.height >= 0
+  //@ ensures \result.narrow <==> width < 5
+  //@ ensures \result.narrow ==> \result.perRow === 1
+  //@ ensures \result.perRow >= 1 && \result.stationRow.length === stations.length && \result.stationSlot.length === stations.length && \result.stationX.length === stations.length
+  //@ ensures stations.length > 0 ==> (\result.stationRow[0] === 0 && \result.stationSlot[0] === 0)
+  //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> ((\result.stationRow[i + 1] === \result.stationRow[i] && \result.stationSlot[i + 1] === \result.stationSlot[i] + 1) || (\result.stationRow[i + 1] === \result.stationRow[i] + 1 && \result.stationSlot[i + 1] === 0)))
+  //@ ensures forall(i: nat, i < \result.stationSlot.length ==> (\result.stationSlot[i] >= 0 && \result.stationSlot[i] < \result.perRow))
+  //@ ensures forall(i: nat, i + 1 < \result.stationRow.length && i + 1 < \result.stationSlot.length ==> (\result.stationRow[i + 1] === \result.stationRow[i] + 1 ==> \result.stationSlot[i] === \result.perRow - 1))
+  //@ ensures forall(i: nat, i < \result.stationX.length && i < \result.stationRow.length && i < \result.stationSlot.length ==> \result.stationX[i] === (\result.narrow ? 0 : (\result.stationRow[i] % 2 === 1 ? 2 + 12 * (\result.perRow - 1 - \result.stationSlot[i]) : 2 + 12 * \result.stationSlot[i])))
+  //@ ensures \result.fits.length === 7
+  //@ ensures \result.perRow === (\result.narrow ? 1 : stationsPerRow(\result.fits))
+  //@ ensures (!\result.narrow && \result.perRow > 1) ==> \result.turn + 1 <= width
+  //@ ensures forall(i: nat, i < stations.length ==> (\result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), false).length) < \result.turn && \result.stationX[i] + larger(1, cut(milestoneShortName(stations[i].milestone), labelRoom(width), true).length) < \result.turn))
+  //@ ensures forall(t: nat, t < tags.length ==> (numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), false).length < \result.turn && numberAt(\result.stationX, tags[t].station, 0) + tagText(tags[t], labelRoom(width), true).length < \result.turn))
+  //@ ensures width >= 1 ==> forall(i: nat, i < \result.stationX.length ==> (\result.stationX[i] >= 0 && \result.stationX[i] < width))
+  //@ ensures \result.rowLine.length === \result.rowStart.length && \result.rowSize.length === \result.rowStart.length
+  //@ ensures forall(q: nat, q < \result.rowLine.length ==> (\result.rowLine[q] >= 0 && \result.rowLine[q] + 2 <= \result.height))
+  //@ ensures forall(i: nat, i < stations.length ==> (numberAt(\result.stationRow, i, 0) >= 0 && numberAt(\result.stationRow, i, 0) < \result.rowStart.length && numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) <= i && i < numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) + numberAt(\result.rowSize, numberAt(\result.stationRow, i, 0), 0)))
+  // A plan with no stations has no lines
+  //@ ensures stations.length === 0 ==> \result.height === 0
+  //@ type r nat
+  //@ type moveAt nat
+  //@ type leg nat
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a plan with no stations lays out no station row</summary>
+
+```gherkin
+@test @proved @spotEmptyLayout
+Scenario: a plan with no stations lays out no station row
+  Given no station, at 40 columns
+  When  metroLayout lays it out
+  Then  it has at least 1 station a row and no station row
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+## 22. `/pdd-graph`, `show --format graph`, `watch` → [`metroDraw`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1577-L1595)
 
 - **Description:** Turns a laid-out map into the commands that draw it: lines, tracks, stubs, tags, notes, labels and, last, the marks.
 
@@ -2892,10 +3511,12 @@ Still open: does this contract survive the second review of metro-map.ts, which 
 <details>
 <summary>Formal spec</summary>
 
-[`metro-map.ts:1323-1337`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1323-L1337)
+[`metro-map.ts:1577-1595`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1577-L1595)
 
 ```typescript
 export function metroDraw(stations: MapStation[], moves: MapMove[], tags: MapTag[], layout: MetroLayout, width: number, ascii: boolean, selStation: number, selMove: number): MapDrawing {
+  // Each station stands in its row's run of stations
+  //@ requires forall(i: nat, i < stations.length ==> (numberAt(layout.stationRow, i, 0) >= 0 && numberAt(layout.stationRow, i, 0) < layout.rowStart.length && numberAt(layout.rowStart, numberAt(layout.stationRow, i, 0), 0) <= i && i < numberAt(layout.rowStart, numberAt(layout.stationRow, i, 0), 0) + numberAt(layout.rowSize, numberAt(layout.stationRow, i, 0), 0)))
   //@ type r nat
   // The marks come last, one for each station in milestone order, each at its column on its row's line in its status's tone
   //@ ensures \result.markStart >= 0 && \result.markStart + stations.length === \result.commands.length
@@ -2910,6 +3531,8 @@ export function metroDraw(stations: MapStation[], moves: MapMove[], tags: MapTag
   //@ ensures \result.selected < \result.labelStart + stations.length
   //@ ensures (selStation >= 0 && selStation < stations.length) ==> \result.selected === \result.labelStart + selStation
   //@ ensures (!(selStation >= 0 && selStation < stations.length) && \result.selected >= 0) ==> (selMove >= 0 && \result.commands[\result.selected].kind === "put" && !\result.commands[\result.selected].track && \result.commands[\result.selected].y === numberAt(layout.moveLine, selMove, 0))
+  // A move picked from a station of the map is drawn selected, unless a station is
+  //@ ensures (selMove >= 0 && selMove < moves.length && moves[selMove].from >= 0 && moves[selMove].from < stations.length) ==> \result.selected >= 0
 ```
 
 </details>
@@ -2928,10 +3551,12 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1323-1337`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1323-L1337)
+[`metro-map.ts:1577-1595`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1577-L1595)
 
 ```typescript
 export function metroDraw(stations: MapStation[], moves: MapMove[], tags: MapTag[], layout: MetroLayout, width: number, ascii: boolean, selStation: number, selMove: number): MapDrawing {
+  // Each station stands in its row's run of stations
+  //@ requires forall(i: nat, i < stations.length ==> (numberAt(layout.stationRow, i, 0) >= 0 && numberAt(layout.stationRow, i, 0) < layout.rowStart.length && numberAt(layout.rowStart, numberAt(layout.stationRow, i, 0), 0) <= i && i < numberAt(layout.rowStart, numberAt(layout.stationRow, i, 0), 0) + numberAt(layout.rowSize, numberAt(layout.stationRow, i, 0), 0)))
   //@ type r nat
   // The marks come last, one for each station in milestone order, each at its column on its row's line in its status's tone
   //@ ensures \result.markStart >= 0 && \result.markStart + stations.length === \result.commands.length
@@ -2944,9 +3569,10 @@ export function metroDraw(stations: MapStation[], moves: MapMove[], tags: MapTag
   //@ ensures \result.selected < \result.labelStart + stations.length
   //@ ensures (selStation >= 0 && selStation < stations.length) ==> \result.selected === \result.labelStart + selStation
   //@ ensures (!(selStation >= 0 && selStation < stations.length) && \result.selected >= 0) ==> (selMove >= 0 && \result.commands[\result.selected].kind === "put" && !\result.commands[\result.selected].track && \result.commands[\result.selected].y === numberAt(layout.moveLine, selMove, 0))
+  //@ ensures (selMove >= 0 && selMove < moves.length && moves[selMove].from >= 0 && moves[selMove].from < stations.length) ==> \result.selected >= 0
 ```
 
-[`metro-map.ts:1300-1304`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1300-L1304)
+[`metro-map.ts:1554-1558`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1554-L1558)
 
 ```typescript
 export function markCommands(stations: MapStation[], layout: MetroLayout, ascii: boolean): MapCommand[] {
@@ -3113,7 +3739,7 @@ Scenario: the marks are never in one tone
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -3130,10 +3756,12 @@ flowchart TB
 
 **Formal spec**
 
-[`metro-map.ts:1323-1337`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1323-L1337)
+[`metro-map.ts:1577-1595`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1577-L1595)
 
 ```typescript
 export function metroDraw(stations: MapStation[], moves: MapMove[], tags: MapTag[], layout: MetroLayout, width: number, ascii: boolean, selStation: number, selMove: number): MapDrawing {
+  // Each station stands in its row's run of stations
+  //@ requires forall(i: nat, i < stations.length ==> (numberAt(layout.stationRow, i, 0) >= 0 && numberAt(layout.stationRow, i, 0) < layout.rowStart.length && numberAt(layout.rowStart, numberAt(layout.stationRow, i, 0), 0) <= i && i < numberAt(layout.rowStart, numberAt(layout.stationRow, i, 0), 0) + numberAt(layout.rowSize, numberAt(layout.stationRow, i, 0), 0)))
   //@ type r nat
   //@ ensures \result.markStart >= 0 && \result.markStart + stations.length === \result.commands.length
   //@ ensures forall(i: nat, i < stations.length ==> (commandAt(\result.commands, \result.markStart + i).kind === "put" && !commandAt(\result.commands, \result.markStart + i).track && commandAt(\result.commands, \result.markStart + i).x === numberAt(layout.stationX, i, 0) && commandAt(\result.commands, \result.markStart + i).y === stationLine(layout, i) && commandAt(\result.commands, \result.markStart + i).text === stationMark(stations[i].status, ascii) && commandAt(\result.commands, \result.markStart + i).tones === statusTone(stations[i].status)))
@@ -3146,9 +3774,10 @@ export function metroDraw(stations: MapStation[], moves: MapMove[], tags: MapTag
   //@ ensures \result.selected < \result.labelStart + stations.length
   //@ ensures (selStation >= 0 && selStation < stations.length) ==> \result.selected === \result.labelStart + selStation
   //@ ensures (!(selStation >= 0 && selStation < stations.length) && \result.selected >= 0) ==> (selMove >= 0 && \result.commands[\result.selected].kind === "put" && !\result.commands[\result.selected].track && \result.commands[\result.selected].y === numberAt(layout.moveLine, selMove, 0))
+  //@ ensures (selMove >= 0 && selMove < moves.length && moves[selMove].from >= 0 && moves[selMove].from < stations.length) ==> \result.selected >= 0
 ```
 
-[`metro-map.ts:1251-1255`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1251-L1255)
+[`metro-map.ts:1505-1509`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1505-L1509)
 
 ```typescript
 export function labelCommands(stations: MapStation[], layout: MetroLayout, texts: MapTexts): MapCommand[] {
@@ -3211,7 +3840,7 @@ Scenario: labels are never all plain
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -3229,10 +3858,12 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1323-1337`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1323-L1337)
+[`metro-map.ts:1577-1595`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1577-L1595)
 
 ```typescript
 export function metroDraw(stations: MapStation[], moves: MapMove[], tags: MapTag[], layout: MetroLayout, width: number, ascii: boolean, selStation: number, selMove: number): MapDrawing {
+  // Each station stands in its row's run of stations
+  //@ requires forall(i: nat, i < stations.length ==> (numberAt(layout.stationRow, i, 0) >= 0 && numberAt(layout.stationRow, i, 0) < layout.rowStart.length && numberAt(layout.rowStart, numberAt(layout.stationRow, i, 0), 0) <= i && i < numberAt(layout.rowStart, numberAt(layout.stationRow, i, 0), 0) + numberAt(layout.rowSize, numberAt(layout.stationRow, i, 0), 0)))
   //@ type r nat
   //@ ensures \result.markStart >= 0 && \result.markStart + stations.length === \result.commands.length
   //@ ensures forall(i: nat, i < stations.length ==> (commandAt(\result.commands, \result.markStart + i).kind === "put" && !commandAt(\result.commands, \result.markStart + i).track && commandAt(\result.commands, \result.markStart + i).x === numberAt(layout.stationX, i, 0) && commandAt(\result.commands, \result.markStart + i).y === stationLine(layout, i) && commandAt(\result.commands, \result.markStart + i).text === stationMark(stations[i].status, ascii) && commandAt(\result.commands, \result.markStart + i).tones === statusTone(stations[i].status)))
@@ -3245,6 +3876,7 @@ export function metroDraw(stations: MapStation[], moves: MapMove[], tags: MapTag
   //@ ensures \result.selected < \result.labelStart + stations.length
   //@ ensures (selStation >= 0 && selStation < stations.length) ==> \result.selected === \result.labelStart + selStation
   //@ ensures (!(selStation >= 0 && selStation < stations.length) && \result.selected >= 0) ==> (selMove >= 0 && \result.commands[\result.selected].kind === "put" && !\result.commands[\result.selected].track && \result.commands[\result.selected].y === numberAt(layout.moveLine, selMove, 0))
+  //@ ensures (selMove >= 0 && selMove < moves.length && moves[selMove].from >= 0 && moves[selMove].from < stations.length) ==> \result.selected >= 0
 ```
 
 **Tests**
@@ -3275,11 +3907,63 @@ Scenario: the selected label is never left unselected
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
-## 23. `/pdd-graph`, `show --format graph`, `watch` → [`metroCompose`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1766-L1779)
+<details>
+<summary>A move picked from a station of the map is drawn selected, unless a station is</summary>
+
+```mermaid
+flowchart LR
+  m["a picked move whose source is a station"] --> s["its text drawn selected"]
+```
+
+**Caption:** A selected station wins; otherwise a picked move's text is the selected command.
+
+**Formal spec**
+
+[`metro-map.ts:1577-1595`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1577-L1595)
+
+```typescript
+export function metroDraw(stations: MapStation[], moves: MapMove[], tags: MapTag[], layout: MetroLayout, width: number, ascii: boolean, selStation: number, selMove: number): MapDrawing {
+  // Each station stands in its row's run of stations
+  //@ requires forall(i: nat, i < stations.length ==> (numberAt(layout.stationRow, i, 0) >= 0 && numberAt(layout.stationRow, i, 0) < layout.rowStart.length && numberAt(layout.rowStart, numberAt(layout.stationRow, i, 0), 0) <= i && i < numberAt(layout.rowStart, numberAt(layout.stationRow, i, 0), 0) + numberAt(layout.rowSize, numberAt(layout.stationRow, i, 0), 0)))
+  //@ type r nat
+  //@ ensures \result.markStart >= 0 && \result.markStart + stations.length === \result.commands.length
+  //@ ensures forall(i: nat, i < stations.length ==> (commandAt(\result.commands, \result.markStart + i).kind === "put" && !commandAt(\result.commands, \result.markStart + i).track && commandAt(\result.commands, \result.markStart + i).x === numberAt(layout.stationX, i, 0) && commandAt(\result.commands, \result.markStart + i).y === stationLine(layout, i) && commandAt(\result.commands, \result.markStart + i).text === stationMark(stations[i].status, ascii) && commandAt(\result.commands, \result.markStart + i).tones === statusTone(stations[i].status)))
+  //@ ensures \result.labelStart >= 0 && \result.labelStart + stations.length <= \result.markStart
+  //@ ensures forall(i: nat, i < stations.length ==> (commandAt(\result.commands, \result.labelStart + i).kind === "put" && !commandAt(\result.commands, \result.labelStart + i).track && commandAt(\result.commands, \result.labelStart + i).x === numberAt(layout.stationX, i, 0) && commandAt(\result.commands, \result.labelStart + i).y === stationLine(layout, i) + 1 && commandAt(\result.commands, \result.labelStart + i).text === cut(milestoneShortName(stations[i].milestone), labelRoom(width), ascii)))
+  //@ ensures forall(c: nat, c < \result.commands.length ==> (\result.commands[c].selected <==> c === \result.selected))
+  //@ ensures \result.selected < 0 ==> \result.selected === noStation
+  //@ ensures \result.selected >= 0 ==> \result.selected < \result.commands.length
+  //@ ensures \result.selected < \result.labelStart + stations.length
+  //@ ensures (selStation >= 0 && selStation < stations.length) ==> \result.selected === \result.labelStart + selStation
+  //@ ensures (!(selStation >= 0 && selStation < stations.length) && \result.selected >= 0) ==> (selMove >= 0 && \result.commands[\result.selected].kind === "put" && !\result.commands[\result.selected].track && \result.commands[\result.selected].y === numberAt(layout.moveLine, selMove, 0))
+  // A move picked from a station of the map is drawn selected, unless a station is
+  //@ ensures (selMove >= 0 && selMove < moves.length && moves[selMove].from >= 0 && moves[selMove].from < stations.length) ==> \result.selected >= 0
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: a jump leaves the station its source names, and one whose source has no station is left out with its selection</summary>
+
+```gherkin
+@unit @passed
+Scenario: a jump leaves the station its source names, and one whose source has no station is left out with its selection
+  Given a selected jump from milestone 1 to 0 on a map of milestones 0, 1 and 2
+  When  metroRows draws it
+  Then  the jump's text is drawn selected, at the station its source names
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+## 23. `/pdd-graph`, `show --format graph`, `watch` → [`metroCompose`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2025-L2038)
 
 - **Description:** Writes the map's commands into rows of cells, each with its tone and owner, at a width and height.
 
@@ -3288,7 +3972,7 @@ Still open: does this contract survive the second review of metro-map.ts, which 
 <details>
 <summary>Formal spec</summary>
 
-[`metro-map.ts:1766-1779`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1766-L1779)
+[`metro-map.ts:2025-2038`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2025-L2038)
 
 ```typescript
 export function metroCompose(commands: MapCommand[], height: number, width: number, ascii: boolean, selected: number): MapCells {
@@ -3323,7 +4007,7 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1766-1779`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1766-L1779)
+[`metro-map.ts:2025-2038`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2025-L2038)
 
 ```typescript
 export function metroCompose(commands: MapCommand[], height: number, width: number, ascii: boolean, selected: number): MapCells {
@@ -3393,7 +4077,7 @@ Scenario: blank lines are never dropped
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -3409,7 +4093,7 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1766-1779`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1766-L1779)
+[`metro-map.ts:2025-2038`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2025-L2038)
 
 ```typescript
 export function metroCompose(commands: MapCommand[], height: number, width: number, ascii: boolean, selected: number): MapCells {
@@ -3481,7 +4165,7 @@ Scenario: the same glyphs never share a cell unreported
 
 Still open: should a proof also rule out overlaps, or do the run-time check in metro.ts and the tests suffice? Until someone answers, the plan assumes the run-time check and the tests stand in for that proof
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -3497,7 +4181,7 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1766-1779`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1766-L1779)
+[`metro-map.ts:2025-2038`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2025-L2038)
 
 ```typescript
 export function metroCompose(commands: MapCommand[], height: number, width: number, ascii: boolean, selected: number): MapCells {
@@ -3541,7 +4225,7 @@ Scenario: the selected tone never spills beside
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -3557,7 +4241,7 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:1766-1779`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L1766-L1779)
+[`metro-map.ts:2025-2038`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2025-L2038)
 
 ```typescript
 export function metroCompose(commands: MapCommand[], height: number, width: number, ascii: boolean, selected: number): MapCells {
@@ -3601,11 +4285,11 @@ Scenario: a control character never reaches a cell
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
-## 24. `/pdd-graph`, `show --format graph`, `watch` → [`reached`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L269-L272)
+## 24. `/pdd-graph`, `show --format graph`, `watch` → [`reached`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L286-L290)
 
 - **Description:** Says whether the line has reached a station, so the line into it is solid.
 
@@ -3614,13 +4298,14 @@ Still open: does this contract survive the second review of metro-map.ts, which 
 <details>
 <summary>Formal spec</summary>
 
-[`metro-map.ts:269-272`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L269-L272)
+[`metro-map.ts:286-290`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L286-L290)
 
 ```typescript
 export function reached(stations: MapStation[], i: number): boolean {
   //@ type k nat
   // The line has reached a station that is done, now or stopped, and no station that is to do
   //@ ensures \result === (i >= 0 && i < stations.length && stations[i].status !== "to-do")
+  //@ ensures \result === reachedAt(stations, i)
 ```
 
 </details>
@@ -3639,13 +4324,14 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:269-272`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L269-L272)
+[`metro-map.ts:286-290`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L286-L290)
 
 ```typescript
 export function reached(stations: MapStation[], i: number): boolean {
   //@ type k nat
   // The line has reached a station that is done, now or stopped, and no station that is to do
   //@ ensures \result === (i >= 0 && i < stations.length && stations[i].status !== "to-do")
+  //@ ensures \result === reachedAt(stations, i)
 ```
 
 **Tests**
@@ -3676,11 +4362,11 @@ Scenario: a stopped station is never unreached
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
-## 25. `/pdd-graph`, `show --format graph`, `watch` → [`noteTexts`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L454-L459)
+## 25. `/pdd-graph`, `show --format graph`, `watch` → [`noteTexts`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L484-L491)
 
 - **Description:** Gives the notes under a station, in order: the loop's tries, the redone count, the repairs, then may stop.
 
@@ -3689,7 +4375,7 @@ Still open: does this contract survive the second review of metro-map.ts, which 
 <details>
 <summary>Formal spec</summary>
 
-[`metro-map.ts:454-459`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L454-L459)
+[`metro-map.ts:484-491`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L484-L491)
 
 ```typescript
 export function noteTexts(station: MapStation, ascii: boolean): string[] {
@@ -3698,6 +4384,8 @@ export function noteTexts(station: MapStation, ascii: boolean): string[] {
   //@ ensures station.tries !== "" ==> (\result.length > 0 && \result[0] === glyph("loop", ascii) + triesWord(station.tries, ascii))
   //@ ensures (station.tries === "" && station.cap > 0 && station.status === "to-do") ==> (\result.length > 0 && \result[0] === capNote(station.cap, ascii))
   //@ ensures mayStop(station) ==> (\result.length > 0 && \result[\result.length - 1] === "may stop")
+  //@ ensures station.redone > 0 ==> \result[hasLoopNote(station) ? 1 : 0] === redoneNote(station.redone, ascii)
+  //@ ensures station.repairs > 0 ==> \result[(hasLoopNote(station) ? 1 : 0) + (station.redone > 0 ? 1 : 0)] === repairsNote(station.repairs, ascii)
 ```
 
 </details>
@@ -3716,7 +4404,7 @@ flowchart TB
 
 **Formal spec**
 
-[`metro-map.ts:454-459`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L454-L459)
+[`metro-map.ts:484-491`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L484-L491)
 
 ```typescript
 export function noteTexts(station: MapStation, ascii: boolean): string[] {
@@ -3725,6 +4413,8 @@ export function noteTexts(station: MapStation, ascii: boolean): string[] {
   //@ ensures station.tries !== "" ==> (\result.length > 0 && \result[0] === glyph("loop", ascii) + triesWord(station.tries, ascii))
   //@ ensures (station.tries === "" && station.cap > 0 && station.status === "to-do") ==> (\result.length > 0 && \result[0] === capNote(station.cap, ascii))
   //@ ensures mayStop(station) ==> (\result.length > 0 && \result[\result.length - 1] === "may stop")
+  //@ ensures station.redone > 0 ==> \result[hasLoopNote(station) ? 1 : 0] === redoneNote(station.redone, ascii)
+  //@ ensures station.repairs > 0 ==> \result[(hasLoopNote(station) ? 1 : 0) + (station.redone > 0 ? 1 : 0)] === repairsNote(station.repairs, ascii)
 ```
 
 **Tests**
@@ -3781,11 +4471,154 @@ Scenario: stopped security testing never still may stop
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+<details>
+<summary>Scenario: one repair is 1 repair, in the singular</summary>
+
+```gherkin
+@test @proved @spotOneRepair
+Scenario: one repair is 1 repair, in the singular
+  Given security testing, done, with one repair
+  When  noteTexts gives its notes
+  Then  the first note is "⇄ 1 repair"
+```
 
 </details>
 
-## 26. `/pdd-graph`, `show --format graph`, `watch` → [`noteTones`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L471-L475)
+<details>
+<summary>Scenario: one repair is never in the plural</summary>
+
+```gherkin
+@test @refuted @refuteOneRepair
+Scenario: one repair is never in the plural
+  Given the same station
+  When  a test claims the note is "⇄ 1 repairs"
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: two repairs are 2 repairs, in the plural</summary>
+
+```gherkin
+@test @proved @spotTwoRepairs
+Scenario: two repairs are 2 repairs, in the plural
+  Given security testing, done, with two repairs
+  When  noteTexts gives its notes
+  Then  the first note is "⇄ 2 repairs"
+```
+
+</details>
+
+<details>
+<summary>Scenario: two repairs are never in the singular</summary>
+
+```gherkin
+@test @refuted @refuteTwoRepairs
+Scenario: two repairs are never in the singular
+  Given the same station
+  When  a test claims the note is "⇄ 2 repair"
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: a step done again six times says redone ×6</summary>
+
+```gherkin
+@test @proved @spotRedoneSix
+Scenario: a step done again six times says redone ×6
+  Given the contracts, done, redone six times
+  When  noteTexts gives its notes
+  Then  the first note is "redone ×6"
+```
+
+</details>
+
+<details>
+<summary>Scenario: the redone count is never off by one</summary>
+
+```gherkin
+@test @refuted @refuteRedoneSix
+Scenario: the redone count is never off by one
+  Given the same station
+  When  a test claims the note is "redone ×7"
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: a running loop's try reads ⟲ 2 of 5 in Unicode, without the word try</summary>
+
+```gherkin
+@test @proved @spotTriesUnicode
+Scenario: a running loop's try reads ⟲ 2 of 5 in Unicode, without the word try
+  Given the reviewers, now, at try 2 of 5
+  When  noteTexts gives its notes in Unicode
+  Then  the first note is "⟲ 2 of 5"
+```
+
+</details>
+
+<details>
+<summary>Scenario: Unicode never keeps the word try</summary>
+
+```gherkin
+@test @refuted @refuteTriesUnicode
+Scenario: Unicode never keeps the word try
+  Given the same station
+  When  a test claims the note is "⟲ try 2 of 5"
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: a running loop's try reads try 2 of 5 in ASCII</summary>
+
+```gherkin
+@test @proved @spotTriesAscii
+Scenario: a running loop's try reads try 2 of 5 in ASCII
+  Given the reviewers, now, at try 2 of 5
+  When  noteTexts gives its notes in ASCII
+  Then  the first note is "try 2 of 5"
+```
+
+</details>
+
+<details>
+<summary>Scenario: ASCII never drops the word try</summary>
+
+```gherkin
+@test @refuted @refuteTriesAscii
+Scenario: ASCII never drops the word try
+  Given the same station
+  When  a test claims the note is "2 of 5"
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: one repair is drawn in the singular, and more in the plural</summary>
+
+```gherkin
+@unit @passed
+Scenario: one repair is drawn in the singular, and more in the plural
+  Given runs with one and with two repairs
+  When  metroRows draws them
+  Then  the notes read 1 repair and 2 repairs
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+## 26. `/pdd-graph`, `show --format graph`, `watch` → [`noteTones`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L503-L507)
 
 - **Description:** Gives each note's tone: the now tone for a running loop's tries, muted for every other note.
 
@@ -3794,7 +4627,7 @@ Still open: does this contract survive the second review of metro-map.ts, which 
 <details>
 <summary>Formal spec</summary>
 
-[`metro-map.ts:471-475`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L471-L475)
+[`metro-map.ts:503-507`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L503-L507)
 
 ```typescript
 export function noteTones(station: MapStation): string[] {
@@ -3821,7 +4654,7 @@ flowchart LR
 
 **Formal spec**
 
-[`metro-map.ts:471-475`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro-map.ts#L471-L475)
+[`metro-map.ts:503-507`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L503-L507)
 
 ```typescript
 export function noteTones(station: MapStation): string[] {
@@ -3859,7 +4692,271 @@ Scenario: finished tries are never in the now tone
 
 </details>
 
-Still open: does this contract survive the second review of metro-map.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+## 27. `/pdd-graph`, `show --format graph`, `watch` → [`turnInto`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1328-L1332)
+
+- **Description:** Draws the turn from one row's end down into the next row, in its tone.
+
+### Formal Spec
+
+<details>
+<summary>Formal spec</summary>
+
+[`metro-map.ts:1328-1332`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1328-L1332)
+
+```typescript
+export function turnInto(stations: MapStation[], layout: MetroLayout, r: number, ascii: boolean): MapCommand[] {
+  //@ requires r >= 0
+  //@ ensures (r >= 1 && !layout.narrow) ==> \result.length >= 1
+  // The turn is in the done tone exactly when the run reached the row's first station
+  //@ ensures forall(c: nat, c < \result.length ==> (\result[c].kind === "put" && \result[c].track && !\result[c].selected && \result[c].tones === repeated(reachedAt(stations, numberAt(layout.rowStart, r, 0)) ? "d" : "m", \result[c].text.length)))
+```
+
+</details>
+
+### Invariants
+
+<details>
+<summary>The turn is in the done tone exactly when the run reached the row's first station</summary>
+
+```mermaid
+flowchart TB
+  a["row 0 ends"] -- "done tone when the next row's first station is reached" --> b["row 1 starts"]
+```
+
+**Caption:** A turn the run travelled is solid in the done tone down to its last connector; one ahead is muted.
+
+**Formal spec**
+
+[`metro-map.ts:1328-1332`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L1328-L1332)
+
+```typescript
+export function turnInto(stations: MapStation[], layout: MetroLayout, r: number, ascii: boolean): MapCommand[] {
+  //@ requires r >= 0
+  //@ ensures (r >= 1 && !layout.narrow) ==> \result.length >= 1
+  // The turn is in the done tone exactly when the run reached the row's first station
+  //@ ensures forall(c: nat, c < \result.length ==> (\result[c].kind === "put" && \result[c].track && !\result[c].selected && \result[c].tones === repeated(reachedAt(stations, numberAt(layout.rowStart, r, 0)) ? "d" : "m", \result[c].text.length)))
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: the turn into a row whose first station the run reached is done down to its last connector</summary>
+
+```gherkin
+@test @proved @spotTravelledTurnTone
+Scenario: the turn into a row whose first station the run reached is done down to its last connector
+  Given intent and the contracts done on row 0, the reviewers now on row 1
+  When  turnInto draws the turn into row 1
+  Then  its last connector is all in the done tone
+```
+
+</details>
+
+<details>
+<summary>Scenario: a travelled turn is never muted</summary>
+
+```gherkin
+@test @refuted @refuteTravelledTurnTone
+Scenario: a travelled turn is never muted
+  Given the same map
+  When  a test claims the check returns 0
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: the turn into a row the run reached is done down to its last connector</summary>
+
+```gherkin
+@unit @passed
+Scenario: the turn into a row the run reached is done down to its last connector
+  Given a run past the first turn
+  When  metroRows draws it
+  Then  the turn is in the done tone
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+## 28. `/pdd-graph`, `show --format graph`, `watch` → [`mapTexts`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L536-L546)
+
+- **Description:** Gives every text of the map for a width and a style: the labels, the notes, the stage tags and the moves' texts.
+
+### Formal Spec
+
+<details>
+<summary>Formal spec</summary>
+
+[`metro-map.ts:536-546`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L536-L546)
+
+```typescript
+export function mapTexts(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MapTexts {
+  //@ type i nat
+  // Each station's label is its milestone's short name, cut to its room
+  //@ ensures \result.labels.length === stations.length
+  //@ ensures forall(i: nat, i < stations.length ==> textAt(\result.labels, i) === cut(milestoneShortName(stations[i].milestone), labelRoom(width), ascii))
+  // Each stage tag keeps the same words in both styles: its name is cut beside the wider of the two marks
+  //@ ensures \result.tags.length === tags.length
+  //@ ensures forall(t: nat, t < tags.length ==> textAt(\result.tags, t) === tagText(tags[t], labelRoom(width), ascii))
+  //@ type n nat
+  //@ type t nat
+  //@ type k nat
+```
+
+</details>
+
+### Invariants
+
+<details>
+<summary>Each station's label is its milestone's short name, cut to its room</summary>
+
+```mermaid
+flowchart LR
+  n["contracts"] --> r{"fits its room?"} -- yes --> k["contracts"]
+  r -- no --> c["contr…"]
+```
+
+**Caption:** A label is its station's short name, cut with an ellipsis when its room is short.
+
+**Formal spec**
+
+[`metro-map.ts:536-546`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L536-L546)
+
+```typescript
+export function mapTexts(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MapTexts {
+  //@ type i nat
+  // Each station's label is its milestone's short name, cut to its room
+  //@ ensures \result.labels.length === stations.length
+  //@ ensures forall(i: nat, i < stations.length ==> textAt(\result.labels, i) === cut(milestoneShortName(stations[i].milestone), labelRoom(width), ascii))
+  //@ ensures \result.tags.length === tags.length
+  //@ ensures forall(t: nat, t < tags.length ==> textAt(\result.tags, t) === tagText(tags[t], labelRoom(width), ascii))
+  //@ type n nat
+  //@ type t nat
+  //@ type k nat
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: ASCII changes only the symbols: at every width both styles draw the same lines, with each item in the same place</summary>
+
+```gherkin
+@unit @passed
+Scenario: ASCII changes only the symbols: at every width both styles draw the same lines, with each item in the same place
+  Given the metro fixture runs
+  When  metroRows draws both styles at every width
+  Then  the labels stand in the same places in both styles
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+
+</details>
+
+<details>
+<summary>Each stage tag keeps the same words in both styles: its name is cut beside the wider of the two marks</summary>
+
+```mermaid
+flowchart LR
+  u["✓ P…"] --- a["[x] P."]
+```
+
+**Caption:** A tag's name is cut beside the wider of its Unicode and ASCII marks, so both styles keep the same words, or no name when none fits.
+
+**Formal spec**
+
+[`metro-map.ts:536-546`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L536-L546)
+
+```typescript
+export function mapTexts(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MapTexts {
+  //@ type i nat
+  //@ ensures \result.labels.length === stations.length
+  //@ ensures forall(i: nat, i < stations.length ==> textAt(\result.labels, i) === cut(milestoneShortName(stations[i].milestone), labelRoom(width), ascii))
+  // Each stage tag keeps the same words in both styles: its name is cut beside the wider of the two marks
+  //@ ensures \result.tags.length === tags.length
+  //@ ensures forall(t: nat, t < tags.length ==> textAt(\result.tags, t) === tagText(tags[t], labelRoom(width), ascii))
+  //@ type n nat
+  //@ type t nat
+  //@ type k nat
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: at 10 columns a done stage named Plan keeps the same words in Unicode as in ASCII</summary>
+
+```gherkin
+@test @proved @spotTagWordsUnicode
+Scenario: at 10 columns a done stage named Plan keeps the same words in Unicode as in ASCII
+  Given a done Plan tag at 10 columns
+  When  mapTexts writes it in Unicode
+  Then  it reads "✓ P…"
+```
+
+</details>
+
+<details>
+<summary>Scenario: Unicode never keeps more words than ASCII</summary>
+
+```gherkin
+@test @refuted @refuteTagWordsUnicode
+Scenario: Unicode never keeps more words than ASCII
+  Given the same tag
+  When  a test claims it reads "✓ Plan"
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: at 10 columns the same stage keeps its first letter in ASCII too</summary>
+
+```gherkin
+@test @proved @spotTagWordsAscii
+Scenario: at 10 columns the same stage keeps its first letter in ASCII too
+  Given a done Plan tag at 10 columns
+  When  mapTexts writes it in ASCII
+  Then  it reads "[x] P."
+```
+
+</details>
+
+<details>
+<summary>Scenario: ASCII never drops the name</summary>
+
+```gherkin
+@test @refuted @refuteTagWordsAscii
+Scenario: ASCII never drops the name
+  Given the same tag
+  When  a test claims it reads "[x]"
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: a stage tag keeps the same words in ASCII as in Unicode, at every width</summary>
+
+```gherkin
+@unit @passed
+Scenario: a stage tag keeps the same words in ASCII as in Unicode, at every width
+  Given a finished plan
+  When  metroRows draws its first row at every width
+  Then  both styles keep the same stage words
+```
+
+</details>
+
+Still open: does this contract survive the third review of metro-map.ts, which is in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -4019,6 +5116,22 @@ The columns the map may use: the panel's inside, which is the terminal's columns
 _Avoid_: size, columns
 
 ## The map's drawing
+
+**fits**:
+The seven flags the layout keeps, one for each choice of stations a row, 8, 6, 5, 4, 3, 2 and 1: whether that choice's texts fit the width.
+_Avoid_: fit mask
+
+**tagText**:
+A stage tag's text for a room and a style: its mark, then its name cut beside the wider of the two styles' marks, so both styles keep the same words.
+_Avoid_: tag label
+
+**redoneNote**:
+The redone note under a station, such as "redone ×6".
+_Avoid_: redo text
+
+**repairsNote**:
+The repairs note under security testing: "1 repair" for one, "N repairs" for more.
+_Avoid_: repair text
 
 **MapStation**:
 A station as metro-map.ts reads it: its milestone, status, whether it is selected, its tries in words, its loop's cap, and how often it was redone and repaired.
@@ -4239,7 +5352,7 @@ The proofs read each `number` as a whole number of any size. metro.ts passes who
 The arrays the rules read, **fits** and **ends**, are plain arrays of their declared types, with no getters, setters or proxies. The JavaScript standard library is unchanged. The checker checks this only inside metro-rules.ts. → [`metro-rules.ts:40-172`](https://github.com/githubnext/pdd-kit/blob/8c58974a1f6ee5e755383d09bcb7b2e5f66190c9/packages/core/src/progress/metro-rules.ts#L40-L172)
 
 **The caller in metro.ts** *(assumed)*:
-`metroRows` reads the Plan, Prove and Ship groups into **MapStation**, **MapMove** and **MapTag** values, calls **metroMap**, and turns its cells and tones into spans. A width that isn't a safe integer draws nothing. It writes each character outside the Basic Multilingual Plane, or wider than one column, as U+FFFD. It leaves out a move back whose target has no station. It throws when the map reports an **overlap**, and the panel then shows the checklist in place of the graph. This adapter is tested, not proven: no clause says the map draws the checklist's items. Tests draw the fixture runs at every width from 1 to 120 in both styles, and check each item is drawn once. A differential run, not kept as a test, matched 705,000 renders byte for byte with the map before the rewrite. → [`metro.ts:29-59`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro.ts#L29-L59), [`metro.ts:86-93`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/metro.ts#L86-L93)
+`metroRows` reads the Plan, Prove and Ship groups into **MapStation**, **MapMove** and **MapTag** values, calls **metroMap**, and turns its cells and tones into spans. A width that isn't a safe integer draws nothing. It places each move at the station of the milestone its `jump.from` names, sorts the moves by that station in history order, and leaves out a move whose source or target milestone has no station, with its selection, so every move leaves a station of the map as **metroMap** requires. It writes each lone UTF-16 half, each character outside the Basic Multilingual Plane and each character wider than one column as U+FFFD. It throws when the map reports an **overlap**, and the panel then shows the checklist in place of the graph. This adapter is tested, not proven: no clause says the map draws the checklist's items. Tests draw the fixture runs at every width from 1 to 120 in both styles, check that each item is drawn once, and pin the move's source, the dropped move and the U+FFFD mapping. A differential run, not kept as a test, matched 705,000 renders with the map before the rewrite, apart from the stage tags the second review changed on purpose. → [`metro.ts:30-63`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro.ts#L30-L63), [`metro.ts:90-97`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro.ts#L90-L97)
 
 **The callers in render.ts** *(assumed)*:
 `progressGroups` builds the items both drawings read. It measures and cuts text in terminal columns through columns.ts's `columnsOf` and `fitColumns`, where a wide character or an emoji takes two. A move back's key is `jump:plan:<slug>:<milestone>:<from step>><to step>@<at>#<n>`, where `n` counts identical moves before it. A fold's key is `fold:plan:<slug>:<milestone>`. Tests check that a title in wide characters keeps its chat cue in both views, and that a different move at the same time never takes over a move's key. → [`render.ts:324-341`](https://github.com/githubnext/pdd-kit/blob/8c58974a1f6ee5e755383d09bcb7b2e5f66190c9/packages/core/src/progress/render.ts#L324-L341), [`render.ts:122-126`](https://github.com/githubnext/pdd-kit/blob/8c58974a1f6ee5e755383d09bcb7b2e5f66190c9/packages/core/src/progress/render.ts#L122-L126), [`columns.ts:26-67`](https://github.com/githubnext/pdd-kit/blob/8c58974a1f6ee5e755383d09bcb7b2e5f66190c9/packages/core/src/progress/columns.ts#L26-L67), [`progress-render.test.ts:498-509`](https://github.com/githubnext/pdd-kit/blob/8c58974a1f6ee5e755383d09bcb7b2e5f66190c9/packages/core/test/progress-render.test.ts#L498-L509), [`progress-render.test.ts:511-521`](https://github.com/githubnext/pdd-kit/blob/8c58974a1f6ee5e755383d09bcb7b2e5f66190c9/packages/core/test/progress-render.test.ts#L511-L521)

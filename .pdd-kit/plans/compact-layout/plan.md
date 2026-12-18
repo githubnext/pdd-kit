@@ -6,7 +6,7 @@
 
 # Summary
 
-- **What it does:** Draws the plan as one line of marks for a small terminal, with hooks for the moves back, the run's label and the stage names, and chooses between the person's drawing, the compact line and the checklist by the room the panel has. LemmaScript checked each rule and the drawing's pieces for every input; the adapter that reads the items and writes the rows is tested. Both files are still in review, so their contracts may change.
+- **What it does:** Draws the plan as one line of marks for a small terminal, with hooks for the moves back, the run's label and the stage names, and chooses between the person's drawing, the compact line and the checklist by the room the panel has. LemmaScript checked each rule and the drawing's pieces for every input; the adapter that reads the items and writes the rows is tested. Both reviewers' rounds are closed.
 - **Entrypoints:**
   - `/pdd-graph`, `watch --view graph` → `panelDrawing`: Chooses what the graph view shows for the room the panel has: the person's drawing, the compact line or the checklist.
   - `/pdd-graph`, `show --format graph`, `watch` → `pitchFor`: Gives the gap between the compact line's marks for a width: the widest from 12 down to 3 at which every name fits from its station, else 2.
@@ -22,7 +22,7 @@
 
 # Entrypoints
 
-## 1. `/pdd-graph`, `watch --view graph` → [`panelDrawing`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L305-L307)
+## 1. `/pdd-graph`, `watch --view graph` → [`panelDrawing`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L305-L307)
 
 - **Description:** Chooses what the graph view shows for the room the panel has: the person's drawing, the compact line or the checklist.
 
@@ -31,7 +31,7 @@
 <details>
 <summary>Formal spec</summary>
 
-[`compact-rules.ts:305-307`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L305-L307)
+[`compact-rules.ts:305-307`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L305-L307)
 
 ```typescript
 export function panelDrawing(chosen: "metro" | "flow", tallest: number, rows: number, cuts: boolean, columns: number, forced: boolean): string {
@@ -60,7 +60,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:305-307`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L305-L307)
+[`compact-rules.ts:305-307`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L305-L307)
 
 ```typescript
 export function panelDrawing(chosen: "metro" | "flow", tallest: number, rows: number, cuts: boolean, columns: number, forced: boolean): string {
@@ -200,13 +200,24 @@ Scenario: the switch rule measures the drawing in the style it is drawn in
 
 </details>
 
-Still open: view.ts measures the tallest box and whether the drawing cut a text, and only tests check those numbers. Should a proof cover them? Until someone answers, the plan assumes the tests stand in for one
+<details>
+<summary>Scenario: a width or height that isn't a whole number draws the requested drawing in the real panel: metro, flow, or the forced compact line</summary>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+```gherkin
+@unit @passed
+Scenario: a width or height that isn't a whole number draws the requested drawing in the real panel: metro, flow, or the forced compact line
+  Given widths 40.5, NaN and Infinity at 60 rows, and heights NaN, 2.5 and Infinity at 60 columns
+  When  the panel draws metro, flow and forced compact
+  Then  each draws the requested drawing
+```
 
 </details>
 
-## 2. `/pdd-graph`, `show --format graph`, `watch` → [`pitchFor`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L55-L60)
+Still open: view.ts measures the tallest box and whether the drawing cut a text, and only tests check those numbers. Should a proof cover them? Until someone answers, the plan assumes the tests stand in for one
+
+</details>
+
+## 2. `/pdd-graph`, `show --format graph`, `watch` → [`pitchFor`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L55-L60)
 
 - **Description:** Gives the gap between the compact line's marks for a width: the widest from 12 down to 3 at which every name fits from its station, else 2.
 
@@ -215,7 +226,7 @@ Still open: does this contract survive the second review of compact-rules.ts and
 <details>
 <summary>Formal spec</summary>
 
-[`compact-rules.ts:55-60`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L55-L60)
+[`compact-rules.ts:55-60`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L55-L60)
 
 ```typescript
 export function pitchFor(width: number): number {
@@ -244,7 +255,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:55-60`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L55-L60)
+[`compact-rules.ts:55-60`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L55-L60)
 
 ```typescript
 export function pitchFor(width: number): number {
@@ -335,11 +346,9 @@ Scenario: the gap never passes the metro map's
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
-## 3. `/pdd-graph`, `show --format graph`, `watch` → [`lineFits`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L72-L74)
+## 3. `/pdd-graph`, `show --format graph`, `watch` → [`lineFits`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L72-L74)
 
 - **Description:** Says whether the compact line fits a width: from 20 columns.
 
@@ -348,7 +357,7 @@ Still open: does this contract survive the second review of compact-rules.ts and
 <details>
 <summary>Formal spec</summary>
 
-[`compact-rules.ts:72-74`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L72-L74)
+[`compact-rules.ts:72-74`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L72-L74)
 
 ```typescript
 export function lineFits(width: number): boolean {
@@ -373,7 +382,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:72-74`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L72-L74)
+[`compact-rules.ts:72-74`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L72-L74)
 
 ```typescript
 export function lineFits(width: number): boolean {
@@ -396,11 +405,9 @@ Scenario: below 20 columns the line doesn't fit
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
-## 4. `/pdd-graph`, `show --format graph`, `watch` → [`lineMarkOf`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L80-L87)
+## 4. `/pdd-graph`, `show --format graph`, `watch` → [`lineMarkOf`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L80-L87)
 
 - **Description:** Gives a status's one-column mark on the compact line, in Unicode or in ASCII.
 
@@ -409,7 +416,7 @@ Still open: does this contract survive the second review of compact-rules.ts and
 <details>
 <summary>Formal spec</summary>
 
-[`compact-rules.ts:80-87`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L80-L87)
+[`compact-rules.ts:80-87`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L80-L87)
 
 ```typescript
 export function lineMarkOf(status: "done" | "now" | "to-do" | "stopped", ascii: boolean): string {
@@ -441,7 +448,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:80-87`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L80-L87)
+[`compact-rules.ts:80-87`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L80-L87)
 
 ```typescript
 export function lineMarkOf(status: "done" | "now" | "to-do" | "stopped", ascii: boolean): string {
@@ -482,11 +489,9 @@ Scenario: the glyphs are never swapped
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
-## 5. `/pdd-graph`, `show --format graph`, `watch` → [`runStation`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L121-L128)
+## 5. `/pdd-graph`, `show --format graph`, `watch` → [`runStation`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L121-L128)
 
 - **Description:** Gives the station the run is at: the one now or stopped, else the last one done, else the first.
 
@@ -495,7 +500,7 @@ Still open: does this contract survive the second review of compact-rules.ts and
 <details>
 <summary>Formal spec</summary>
 
-[`compact-rules.ts:121-128`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L121-L128)
+[`compact-rules.ts:121-128`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L121-L128)
 
 ```typescript
 export function runStation(statuses: ("done" | "now" | "to-do" | "stopped")[]): number {
@@ -526,7 +531,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:121-128`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L121-L128)
+[`compact-rules.ts:121-128`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L121-L128)
 
 ```typescript
 export function runStation(statuses: ("done" | "now" | "to-do" | "stopped")[]): number {
@@ -593,11 +598,9 @@ Scenario: a run not started is at its first station
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
-## 6. `/pdd-graph`, `show --format graph`, `watch` → [`stagesShown`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L167-L184)
+## 6. `/pdd-graph`, `show --format graph`, `watch` → [`stagesShown`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L167-L184)
 
 - **Description:** Says which stage names show under the compact line: Plan, Prove and Ship, each only where it fits and touches no other.
 
@@ -606,7 +609,7 @@ Still open: does this contract survive the second review of compact-rules.ts and
 <details>
 <summary>Formal spec</summary>
 
-[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L167-L184)
+[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L167-L184)
 
 ```typescript
 export function stagesShown(pitch: number, width: number, runStage: number): StagesShown {
@@ -645,7 +648,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L167-L184)
+[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L167-L184)
 
 ```typescript
 export function stagesShown(pitch: number, width: number, runStage: number): StagesShown {
@@ -680,8 +683,6 @@ Scenario: at the narrowest gap, a run in Ship keeps Ship's name, and Prove's is 
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -696,7 +697,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L167-L184)
+[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L167-L184)
 
 ```typescript
 export function stagesShown(pitch: number, width: number, runStage: number): StagesShown {
@@ -744,8 +745,6 @@ Scenario: Ship's name never touches Prove's
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -760,7 +759,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L167-L184)
+[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L167-L184)
 
 ```typescript
 export function stagesShown(pitch: number, width: number, runStage: number): StagesShown {
@@ -808,8 +807,6 @@ Scenario: a run in Ship keeps Ship's name at the narrowest gap
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -825,7 +822,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L167-L184)
+[`compact-rules.ts:167-184`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L167-L184)
 
 ```typescript
 export function stagesShown(pitch: number, width: number, runStage: number): StagesShown {
@@ -873,11 +870,9 @@ Scenario: a stage name that doesn't fit is left out whole
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
-## 7. `/pdd-graph`, `show --format graph`, `watch` → [`hookRows`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L233-L244)
+## 7. `/pdd-graph`, `show --format graph`, `watch` → [`hookRows`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L233-L244)
 
 - **Description:** Gives the row each hook stands on above the compact line, or -1 for a station with no hook.
 
@@ -886,7 +881,7 @@ Still open: does this contract survive the second review of compact-rules.ts and
 <details>
 <summary>Formal spec</summary>
 
-[`compact-rules.ts:233-244`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L233-L244)
+[`compact-rules.ts:233-244`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L233-L244)
 
 ```typescript
 export function hookRows(counts: number[], texts: string[], pitch: number, width: number): number[] {
@@ -920,7 +915,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:233-244`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L233-L244)
+[`compact-rules.ts:233-244`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L233-L244)
 
 ```typescript
 export function hookRows(counts: number[], texts: string[], pitch: number, width: number): number[] {
@@ -963,8 +958,6 @@ Scenario: there is never a hook without a move back
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -979,7 +972,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:233-244`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L233-L244)
+[`compact-rules.ts:233-244`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L233-L244)
 
 ```typescript
 export function hookRows(counts: number[], texts: string[], pitch: number, width: number): number[] {
@@ -1022,8 +1015,6 @@ Scenario: touching hooks never share a row
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -1038,7 +1029,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:233-244`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L233-L244)
+[`compact-rules.ts:233-244`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L233-L244)
 
 ```typescript
 export function hookRows(counts: number[], texts: string[], pitch: number, width: number): number[] {
@@ -1068,11 +1059,9 @@ Scenario: the second of two touching hooks takes row 1, the lowest free
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
-## 8. `/pdd-graph`, `show --format graph`, `watch` → [`hookRowCount`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L280-L285)
+## 8. `/pdd-graph`, `show --format graph`, `watch` → [`hookRowCount`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L280-L285)
 
 - **Description:** Gives how many hook rows the compact line needs.
 
@@ -1081,7 +1070,7 @@ Still open: does this contract survive the second review of compact-rules.ts and
 <details>
 <summary>Formal spec</summary>
 
-[`compact-rules.ts:280-285`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L280-L285)
+[`compact-rules.ts:280-285`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L280-L285)
 
 ```typescript
 export function hookRowCount(rows: number[]): number {
@@ -1108,7 +1097,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact-rules.ts:280-285`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-rules.ts#L280-L285)
+[`compact-rules.ts:280-285`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-rules.ts#L280-L285)
 
 ```typescript
 export function hookRowCount(rows: number[]): number {
@@ -1147,11 +1136,9 @@ Scenario: state A is never laid out otherwise
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
-## 9. `/pdd-graph`, `show --format graph`, `watch` → [`digitsOf`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L45-L48)
+## 9. `/pdd-graph`, `show --format graph`, `watch` → [`digitsOf`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L45-L48)
 
 - **Description:** Writes a move-back count from 0 to 99 as its decimal digits.
 
@@ -1160,7 +1147,7 @@ Still open: does this contract survive the second review of compact-rules.ts and
 <details>
 <summary>Formal spec</summary>
 
-[`compact.ts:45-48`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L45-L48)
+[`compact.ts:45-48`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L45-L48)
 
 ```typescript
 export function digitsOf(n: number): string {
@@ -1185,7 +1172,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact.ts:45-48`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L45-L48)
+[`compact.ts:45-48`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L45-L48)
 
 ```typescript
 export function digitsOf(n: number): string {
@@ -1194,7 +1181,7 @@ export function digitsOf(n: number): string {
   //@ ensures n >= 10 && n <= 99 ==> \result === digitChar(tensOf(n)) + digitChar(n - 10 * tensOf(n))
 ```
 
-[`compact.ts:37-39`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L37-L39)
+[`compact.ts:37-39`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L37-L39)
 
 ```typescript
 export function tensOf(n: number): number {
@@ -1256,11 +1243,9 @@ Scenario: the tens digit is never counted up
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
-## 10. `/pdd-graph`, `show --format graph`, `watch` → [`labelFor`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L106-L117)
+## 10. `/pdd-graph`, `show --format graph`, `watch` → [`labelFor`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L114-L125)
 
 - **Description:** Writes the run's label under the compact line: its station's short name, then the checklist's words that fit, in parentheses.
 
@@ -1269,7 +1254,7 @@ Still open: does this contract survive the second review of compact-rules.ts and
 <details>
 <summary>Formal spec</summary>
 
-[`compact.ts:106-117`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L106-L117)
+[`compact.ts:114-125`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L114-L125)
 
 ```typescript
 export function labelFor(name: string, words: string[], room: number, ascii: boolean): LabelText {
@@ -1302,7 +1287,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact.ts:106-117`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L106-L117)
+[`compact.ts:114-125`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L114-L125)
 
 ```typescript
 export function labelFor(name: string, words: string[], room: number, ascii: boolean): LabelText {
@@ -1345,8 +1330,6 @@ Scenario: a cut label never passes its room
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -1362,7 +1345,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact.ts:106-117`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L106-L117)
+[`compact.ts:114-125`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L114-L125)
 
 ```typescript
 export function labelFor(name: string, words: string[], room: number, ascii: boolean): LabelText {
@@ -1377,7 +1360,7 @@ export function labelFor(name: string, words: string[], room: number, ascii: boo
   //@ ensures name.length <= room ==> exists(m: nat, m <= words.length && \result.tail === wordsIn(words.slice(0, m)) && (m === words.length || name.length + wordsIn(words.slice(0, m + 1)).length > room))
 ```
 
-[`compact.ts:62-65`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L62-L65)
+[`compact.ts:70-73`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L70-L73)
 
 ```typescript
 export function cutMark(ascii: boolean): string {
@@ -1414,8 +1397,6 @@ Scenario: ASCII never keeps the ellipsis
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -1430,7 +1411,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact.ts:106-117`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L106-L117)
+[`compact.ts:114-125`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L114-L125)
 
 ```typescript
 export function labelFor(name: string, words: string[], room: number, ascii: boolean): LabelText {
@@ -1445,7 +1426,7 @@ export function labelFor(name: string, words: string[], room: number, ascii: boo
   //@ ensures name.length <= room ==> exists(m: nat, m <= words.length && \result.tail === wordsIn(words.slice(0, m)) && (m === words.length || name.length + wordsIn(words.slice(0, m + 1)).length > room))
 ```
 
-[`compact.ts:83-85`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L83-L85)
+[`compact.ts:91-93`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L91-L93)
 
 ```typescript
 export function wordsIn(words: string[]): string {
@@ -1453,7 +1434,7 @@ export function wordsIn(words: string[]): string {
   //@ ensures \result === (words.length === 0 ? "" : " (" + joinAll(words) + ")")
 ```
 
-[`compact.ts:71-76`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L71-L76)
+[`compact.ts:79-84`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L79-L84)
 
 ```typescript
 export function joinAll(words: string[]): string {
@@ -1464,7 +1445,7 @@ export function joinAll(words: string[]): string {
   //@ decreases words.length
 ```
 
-[`compact.ts:54-56`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L54-L56)
+[`compact.ts:54-56`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L54-L56)
 
 ```typescript
 export function plainChar(c: string): boolean {
@@ -1604,11 +1585,35 @@ Scenario: a wide character is never plain
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+<details>
+<summary>Scenario: words that fit the room exactly stay</summary>
+
+```gherkin
+@test @proved @spotLabelExactFit
+Scenario: words that fit the room exactly stay
+  Given intent with the word now, in 12 columns
+  When  labelFor writes the label
+  Then  its tail is " (now)"
+```
 
 </details>
 
-## 11. `/pdd-graph`, `show --format graph`, `watch` → [`compactDrawing`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+<details>
+<summary>Scenario: an exact fit is never dropped</summary>
+
+```gherkin
+@test @refuted @refuteLabelExactFit
+Scenario: an exact fit is never dropped
+  Given the same label in 12 columns
+  When  a test claims the tail is ""
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+</details>
+
+## 11. `/pdd-graph`, `show --format graph`, `watch` → [`compactDrawing`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 - **Description:** Draws the compact line's pieces, each with its text, tone, row and column: the hooks, the line of eight marks, the label and the stage names.
 
@@ -1617,7 +1622,7 @@ Still open: does this contract survive the second review of compact-rules.ts and
 <details>
 <summary>Formal spec</summary>
 
-[`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 ```typescript
 export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
@@ -1628,6 +1633,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
@@ -1717,7 +1724,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 ```typescript
 export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
@@ -1728,6 +1735,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
@@ -2015,7 +2024,7 @@ Scenario: each state's compact line fits every width from 1 to 120, in both styl
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+Still open: the adapter writes the pieces into rows with no contract of its own: it throws on an overlap, the panel then shows the checklist, and tests check the drawn rows. Should row assembly get a contract that every visible piece stands once in its exact cells and tone, and every other cell is blank? Until someone answers, the plan assumes the tests stand in for one
 
 </details>
 
@@ -2031,7 +2040,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 ```typescript
 export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
@@ -2042,6 +2051,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
@@ -2134,8 +2145,6 @@ Scenario: the label never passes the edge
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -2150,7 +2159,7 @@ flowchart TB
 
 **Formal spec**
 
-[`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 ```typescript
 export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
@@ -2161,6 +2170,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
@@ -2292,8 +2303,6 @@ Scenario: no two of the core's pieces on one row overlap, whatever the width, st
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -2308,7 +2317,7 @@ flowchart TB
 
 **Formal spec**
 
-[`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 ```typescript
 export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
@@ -2319,6 +2328,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
@@ -2489,8 +2500,6 @@ Scenario: a big count is never dropped
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -2505,7 +2514,7 @@ flowchart TB
 
 **Formal spec**
 
-[`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 ```typescript
 export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
@@ -2516,6 +2525,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
@@ -2751,7 +2762,84 @@ Scenario: the label names the run's station with its redos and repairs, in the c
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+<details>
+<summary>Scenario: a station's words start with its status in the checklist's words</summary>
+
+```gherkin
+@test @proved @spotStatusWord
+Scenario: a station's words start with its status in the checklist's words
+  Given the status to do
+  When  statusWord names it
+  Then  it returns "to do"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a status word is never hyphenated</summary>
+
+```gherkin
+@test @refuted @refuteStatusWord
+Scenario: a status word is never hyphenated
+  Given the status to do
+  When  a test claims it returns "to-do"
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: a run under way at intent names it with its own status's words</summary>
+
+```gherkin
+@test @proved @spotRunAtIntent
+Scenario: a run under way at intent names it with its own status's words
+  Given intent now with the word now, the rest to do, at 40 columns
+  When  compactDrawing draws it
+  Then  the label's tail is " (now)"
+```
+
+</details>
+
+<details>
+<summary>Scenario: a run under way is never labelled stopped</summary>
+
+```gherkin
+@test @refuted @refuteRunAtIntent
+Scenario: a run under way is never labelled stopped
+  Given the same run
+  When  a test claims the tail is " (stopped)"
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: a station's words never come from another status</summary>
+
+```gherkin
+@test @refuted @refuteWordsOfAnotherStatus
+Scenario: a station's words never come from another status
+  Given intent now but given the word stopped, which compactDrawing's requirement rules out
+  When  a test claims the tail is " (stopped)"
+  Then  LemmaScript refuses that claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: review round 2's three checks: an ASCII hook selection keeps its brackets, intent keeps its own, and words that fit exactly stay</summary>
+
+```gherkin
+@unit @passed
+Scenario: review round 2's three checks: an ASCII hook selection keeps its brackets, intent keeps its own, and words that fit exactly stay
+  Given the real panel without colour at 40×24 and 24×24
+  When  the move back to the contracts, then intent, is selected
+  Then  the line shows [<-x1] in ASCII, and [x]x=* or [✓]✓━● for intent
+  And   the label for intent in 12 columns ends in " (now)"
+```
+
+</details>
 
 </details>
 
@@ -2767,7 +2855,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 ```typescript
 export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
@@ -2778,6 +2866,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
@@ -2935,8 +3025,6 @@ Scenario: without colour, square brackets go round the selected mark or hook, an
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -2952,7 +3040,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 ```typescript
 export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
@@ -2963,6 +3051,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
@@ -3094,8 +3184,6 @@ Scenario: a selected '+N earlier' fold whose moves went back to two steps bracke
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -3111,7 +3199,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 ```typescript
 export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
@@ -3122,6 +3210,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
@@ -3227,8 +3317,6 @@ Scenario: hooks count every move back into a station, and two that would touch s
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
-
 </details>
 
 <details>
@@ -3244,7 +3332,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 ```typescript
 export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
@@ -3255,6 +3343,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
@@ -3360,7 +3450,18 @@ Scenario: one item shows the selection: a station's key that a move back shares 
 
 </details>
 
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
+<details>
+<summary>Scenario: a key a move back shares with a later station selects the move, on the line and in the row below alike</summary>
+
+```gherkin
+@unit @passed
+Scenario: a key a move back shares with a later station selects the move, on the line and in the row below alike
+  Given a move back to the contracts sharing its key with a later station
+  When  the panel draws it with that key selected
+  Then  the line shows [↩×1] and no [○], and the row below names the move back
+```
+
+</details>
 
 </details>
 
@@ -3376,7 +3477,7 @@ flowchart LR
 
 **Formal spec**
 
-[`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+[`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 ```typescript
 export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[], redone: number[], redoneTexts: string[], words: string[][], selected: number, chosen: boolean[], width: number, ascii: boolean, colour: boolean): CompactDrawing {
@@ -3387,6 +3488,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.
@@ -3478,8 +3581,6 @@ Scenario: the name is never cut at 22
 ```
 
 </details>
-
-Still open: does this contract survive the second review of compact-rules.ts and compact.ts, which is still in review and may change its contracts? Until someone answers, the plan assumes it stays as written here
 
 </details>
 
@@ -3588,6 +3689,10 @@ _Avoid_: char code
 **tensOf**:
 A count's tens digit, such as 5 for 57.
 _Avoid_: divide
+
+**statusWord**:
+A status in the checklist's words: done, now, to do or stopped. Each station's words start with it, so a station under way can't be labelled stopped.
+_Avoid_: status label
 
 **plainChar**:
 Whether a character is printable ASCII or ×: one column and one code unit, so JavaScript and Lean count it alike.
@@ -3701,21 +3806,21 @@ _Avoid_: for each
 
 ## Flagged ambiguities
 
-- "Selected" means one station's mark or the hooks of one move back. Settled: a station's key that a move back shares selects the station alone.
+- "Selected" means one station's mark or the hooks of one move back. Settled: the panel finds the selected item once by its key, and the line and the row below show that same item; a station's key that a move back shares selects the station alone, and a key a move back shares with a later station selects the move.
 - "Cut": below 22 columns the run's name may be cut; from 22 columns no text is cut.
 
 ## Trusted Computing Base
 
 **The adapter compactRows in compact-drawing.ts** *(assumed)*:
-It reads the Plan, Prove and Ship groups into the core's eight statuses, counts, words and selection, writes each piece into rows of spans, and fits each row to the width. It leaves out control characters and writes any other character outside **plainChar** as "?". A count above 99 isn't drawn: the panel shows the checklist. It is tested, not proven: no clause says the line draws the checklist's items. → [`compact-drawing.ts:79-98`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-drawing.ts#L79-L98)
+It reads the Plan, Prove and Ship groups into the core's eight statuses, counts, words and selection, writes each piece into rows of spans, and fits each row to the width. It leaves out control characters and writes any other character outside **plainChar** as "?". A count above 99 isn't drawn: the panel shows the checklist. It finds the selected item once by its key, and starts each station's words with its status in the checklist's words, as **compactDrawing** requires. Row assembly has no contract of its own: it throws on an overlap, and the panel then shows the checklist. It is tested, not proven: no clause says the line draws the checklist's items. → [`compact-drawing.ts:78-99`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-drawing.ts#L78-L99)
 
 **The switch rule's inputs in view.ts** *(assumed)*:
-`graphViewRows` measures the tallest box any selection gives and whether the chosen drawing cuts a text in the style it is drawn in, and hands both to **panelDrawing**. A height or width that isn't a whole number draws what was asked for. Tests check these numbers against the §5.7 fixtures. → [`view.ts:438-455`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/view.ts#L438-L455)
+`graphViewRows` measures the tallest box any selection gives and whether the chosen drawing cuts a text in the style it is drawn in, and hands both to **panelDrawing**. A height or width that isn't a whole number skips the rule and draws what was asked for: the chosen drawing, or the compact line when it is forced, at the width rounded down, or at 80 columns when the width isn't finite or is below 1. Tests check these numbers against the §5.7 fixtures. → [`view.ts:442-459`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/view.ts#L442-L459)
 
 **lsc-translation** *(assumed)*:
-LemmaScript's translator writes Lean that means what the TypeScript means. Nothing checks this translation. The Node tests run the same proof tests on the TypeScript. → [`compact.ts:269-347`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact.ts#L269-L347)
+LemmaScript's translator writes Lean that means what the TypeScript means. Nothing checks this translation. The Node tests run the same proof tests on the TypeScript. → [`compact.ts:277-357`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact.ts#L277-L357)
 
 **How a terminal draws a row** *(assumed)*:
-Every text the core places is one column a character. The terminal's own drawing of those characters isn't checked. → [`compact-drawing.ts:79-98`](https://github.com/githubnext/pdd-kit/blob/34953601a615c10a1c3400c93c5631fc0905529b/packages/core/src/progress/compact-drawing.ts#L79-L98)
+Every text the core places is one column a character. The terminal's own drawing of those characters isn't checked. → [`compact-drawing.ts:78-99`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/compact-drawing.ts#L78-L99)
 
 </details>
