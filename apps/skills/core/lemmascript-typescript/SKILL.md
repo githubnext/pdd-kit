@@ -167,6 +167,8 @@ what can change, functions that use module-level state, names declared again or 
 can't read, accessors, proxies and property definitions, union field reads the Lean gets wrong for some variant, generated files that differ from the committed ones, the trust
 annotations, the hand-written Lean's markers, and `NO PROOF` for each function without a `prove_correct`.
 
+### Trust gate
+
 The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trust` in prove, and in CI the committed
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
 fails on every construct the backend's soundness checks refuse, with an `UNSOUND` line for each, since a unit can change after
