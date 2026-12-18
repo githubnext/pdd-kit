@@ -1565,7 +1565,11 @@ prove_correct spotSecondMarkAscii by
 
 prove_correct spotSelectedLabel by
   velvet_vcgen [spotSelectedLabel] with (expose_names; try finish)
-  all_goals (trace_state; sorry)
+  all_goals first
+    | (intro i hi
+       simp only [List.size_toArray, List.length_cons, List.length_nil] at hi
+       rcases (show i = 0 ∨ i = 1 by omega) with rfl | rfl <;> simp [numberAt_eq] <;> decide)
+    | (trace_state; sorry)
 
 prove_correct spotPlainLabel by
   velvet_vcgen [spotPlainLabel] with (expose_names; try finish)
@@ -1743,11 +1747,9 @@ prove_correct spotMapMark by
   velvet_vcgen [spotMapMark] with (expose_names; try finish)
   all_goals
     try simp only [natCast_def] at *
-    have key : ¬a.overlap = true → 0 ≤ a_1 → a_1 < a.cells.size → 0 ≤ a_2 → a_2 < 40 → Pure.textAt a_3 a_2 = "●" := by
-      intro hov h1 h2 h3 h4
-      rw [ensures_1_1] at h1 h2
-      rw [ensures_1_2] at h3 h4
-      have h := (ensures_5 hov 1 (by decide) (by simpa using h1) (by simpa using h2) (by simpa using h3) (by simpa using h4)).1
+    have key : ¬a.overlap = true → Pure.textAt a_3 a_2 = "●" := by
+      intro hov
+      have h := (ensures_7 hov 1 (by decide) (by decide)).1
       simp only [Nat.cast_one] at h
       rw [← ensures_1_1, ← ensures_1_2, cellAt_row, ← ensures_1_3] at h
       have hm : Pure.blankAt a_3 a_2 = "●" := by rw [h]; decide
@@ -1766,7 +1768,7 @@ prove_correct spotMapMark by
          have h3 : 0 ≤ a_2 := by by_contra h; simp [show a_2 < 0 by omega] at if_cond
          have h4 : a_2 < 40 := by by_contra h; simp [show 40 ≤ a_2 by omega] at if_cond
          simp only [decide_eq_true_eq] at hc
-         exact hc (by rw [ensures_1_4]; exact key h0 h1 h2 h3 h4))
+         exact hc (by rw [ensures_1_4]; exact key h0))
   all_goals (trace_state; sorry)
 
 set_option maxHeartbeats 4000000 in
@@ -1777,7 +1779,7 @@ prove_correct spotMapSelection by
     have hs : Pure.selectedFrom #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 },
         { milestone := 1, status := "now", selected := true, tries := "", cap := 0, redone := 0, repairs := 0 }] 0 = 1 := by
       rw [selectedFrom_miss _ 0 (by decide) (by decide), selectedFrom_hit _ 1 (by decide) (by decide)]; rfl
-    obtain ⟨h1, h2, _⟩ := ensures_9 (by rw [hs]; decide)
+    obtain ⟨h1, h2, _⟩ := ensures_11 (by rw [hs]; decide)
     rw [if_pos (by simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨h1, h2⟩)]
   all_goals (trace_state; sorry)
 
