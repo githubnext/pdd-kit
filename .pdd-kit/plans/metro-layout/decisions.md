@@ -1,10 +1,28 @@
 Status: draft
 
-# Intent review
+# Intent review: the question for you
 
-Nobody has reviewed this plan's intent yet. The question "Does this plan match what you meant?" is still open, so the plan isn't ready to prove until someone answers it.
+**Does this plan match what you meant?** Not answered yet.
 
-Both independent reviewers approved this unit in the same round, the fifth. The plan is reviewed, and it now waits on your intent review.
+It covers the metro map, proven with LemmaScript for every input:
+
+- **Behavior:** how many stations a row holds, the snake order, each column, the turns and every text's room (metro-rules.ts); and the drawn cells: each mark at its cell in its tone, the labels, the selection once, no control character, no row past the width (metro-map.ts).
+- **Conditions:** the cells hold each text only when no two parts overlap; the map reports an overlap, metro.ts throws and the panel shows the checklist.
+- **Scope:** metro-rules.ts (closed) and metro-map.ts, **still in review: its contracts may change**. metro.ts, the adapter, is tested.
+- **Trust limits:** no proof rules out overlaps; no clause says the map draws the checklist's items.
+
+Answer with one of:
+
+- **Matches my intent**
+- **Change the intent**: name the promise to change.
+- **Explain or simplify**: another example or a diagram, with the same promises.
+- **Review the formal spec**
+
+You chose to give one intent review, on these restructured plans. Start with the `pdd-graph` plan: it lists the seven entrypoints, says for each what is proven, modelled, tested only and trusted, and names the unit plans below it. Your answer goes in this file; the plan stays a draft until then.
+
+## Review status
+
+metro-rules.ts: both independent reviewers approved it in the same round, the fifth, so that part is reviewed and waits on your intent review. metro-map.ts: the first review found faults, their fixes were merged, and the second round's fixes are running, so its part of the plan may change.
 
 # Assumed decisions
 
@@ -152,3 +170,22 @@ The key format in its final form came after those reviews. It fixes the round-7 
 - The spec's fifth promise says no two labels, notes, tags or stubs overlap. The rules state each room and column, and metro.ts puts them together. No proof covers the whole map. The canvas throws when a character would cover another, and a test draws eleven runs at every width from 1 to 120 without a throw.
 - The spec says ASCII changes only the symbols. To share one layout, Unicode reserves ASCII's wider texts. A Unicode map can then turn a column further right, or drop a tag's count, where the spec's drawings don't.
 - The titles of this plan state the spec's promises for the whole map. Each contract states the one number its rule decides. The Glossary's flagged ambiguities say so.
+
+# metro-map.ts, added in the restructure (in review)
+
+The metro map's drawing was rewritten into LemmaScript's faithful subset and proven, after the rules above. These calls were made while nobody could answer; each is an assumption you can override.
+
+## Assumed decisions
+
+- **You chose to prove the renderers:** after a probe showed LemmaScript refusing the old renderers, you chose to rewrite them in the faithful subset and prove them. The rewrite keeps the old output byte for byte: a differential run matched 705,000 renders with the map before the rewrite.
+- **Recursion only in clauses:** the recursive lookups (`numberFrom`, `textFrom`, `flagFrom`, `repeated`) appear only in contracts. The code calls loops proven equal to them, and a test draws the largest real record.
+- **Overlap is checked at run time:** the cells hold each text only when no two parts overlap. `metroMap` reports an overlap, metro.ts throws, and the panel shows the checklist. A proof that rules overlaps out is estimated at 20 to 30 hours and isn't written.
+- **One character, one column:** metro.ts writes each character outside the Basic Multilingual Plane, or wider than one column, as U+FFFD, because the map counts a text's columns as its characters. Only tests check this mapping.
+- **An empty cell trims to a blank** (`shownCells`), a change that never shows today.
+
+## Review so far
+
+- **Gate:** the trust gate on metro-map.ts was justified with 234 proven and 57 refuted, after the first round's fixes and after merging the base.
+- **First review:** both reviewers found that the top contract stopped at the command list, so blank output passed; mutants dropping marks, shifting the canvas or changing tones passed the proof. Fix: the proof now reaches the final cells: each mark at its cell in its status's tone, at most one selected item, rows within the width, no control cell, and the snake order on `metroMap`. All 18 hand mutants fail the proof.
+- **Second review:** both reviewers found more gaps: two mutants changed the drawing and passed, a "1 repairs" mutant passed, the contracts didn't pin the stations of each row, the selected move could be missing, the ASCII tag at width 8 dropped its stage prefix, and the adapter ignored `jump.from`. Their fixes are running, so this part of the plan may change.
+- **A test name shared with Mermaid:** `spotOneStation` and `refuteOneStation` are also mermaid.ts's names, and the plan check matches tests by name. The metro worker renames the metro pair to `spotLoneStationLayout` and `refuteLoneStationLayout` in the second round's fixes. Until that lands, this plan and the graph-renderers plan each fail the check on the other's tests; with the rename both pass.
