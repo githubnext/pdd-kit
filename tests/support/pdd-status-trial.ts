@@ -2,6 +2,8 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { lscPin } from "../../packages/core/src/backends/lemmascript/pins.ts";
+import { isReleaseTag } from "../../packages/core/src/release-rules.ts";
 import { resolveProgram, spawnProgramSync, thisNode, type ResolvedProgram } from "../../packages/core/src/program-launch.ts";
 import { sessionEnvironment } from "../../packages/core/src/session.ts";
 
@@ -474,8 +476,13 @@ Computes refund amounts.
 `,
 };
 
-const workflow = `name: verify
+function workflow() {
+  const version = run(git, ["-C", dirname(pddKitEntry), "describe", "--tags", "--abbrev=0", "--match", "[0-9]*.[0-9]*.[0-9]*", "--exclude", "*-*"]).out.trim();
+  if (!isReleaseTag(version)) stop("The trial workflow needs a PDD Kit release tag. Fetch the repository's tags first.");
+  return `name: verify
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
   proof:
     runs-on: ubuntu-latest
@@ -484,9 +491,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - run: node --test src/
+      - run: node --test src/refunds.test.ts
+      - name: Install PDD Kit and the pinned proof tools
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/${version}/scripts/install.sh -o "$RUNNER_TEMP/install.sh"
+          bash "$RUNNER_TEMP/install.sh" --minimal --version ${version}
+          "$HOME/.local/bin/pdd-kit" tool lemmascript install
+          "$HOME/.local/bin/pdd-kit" tool lemmascript ready
+          "$HOME/.local/bin/pdd-kit" tool lemmascript trust-gate --check
       - run: node .github/pdd-kit/trust-gate.mjs lemmascript ${unit.join(" ")}
 `;
+}
 
 function mutate(kind: "spec" | "code", inputs: readonly string[]): string | undefined {
   if (skipMutation) return undefined;
@@ -524,7 +539,7 @@ async function main() {
   const backend = pddKit("backend", "src/refunds.ts").out;
   record("plan.backend", "--backend", "lemmascript");
   recordSetup("setup.install");
-  write("lean-toolchain", "leanprover/lean4:v4.34.0\n");
+  write("lean-toolchain", lscPin.lean);
   write("lakefile.lean", lakefile([]));
   pddKit("lemmascript", "install");
   recordSetup("setup.connect");
@@ -603,7 +618,7 @@ async function main() {
   step("ship.ci: the proof in CI");
   record("ship.ci");
   pddKit("lemmascript", "trust-gate");
-  write(".github/workflows/verify.yml", workflow);
+  write(".github/workflows/verify.yml", workflow());
   commit("ship.ci: the trust gate and the workflow");
 
   step("ship.done: CI checks the proof");
