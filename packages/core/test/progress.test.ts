@@ -554,7 +554,7 @@ test("the panel follows the record while open and closes on Esc, and only on Esc
   const rendered = () => new Promise<void>(done => void (wake = done));
   let closed = false;
   let first = rendered();
-  const panel = progressPanel(root, { ...plainHost, requestRender: () => { renders++; wake(); }, close: () => void (closed = true), isClose: data => data === "\x1b" });
+  const panel = progressPanel(root, { ...plainHost, ascii: false, requestRender: () => { renders++; wake(); }, close: () => void (closed = true), isClose: data => data === "\x1b" });
   t.after(() => panel.dispose());
   await first;
   assert.ok(panel.render(80).some(line => line.includes("● Contracts written and checked")));
