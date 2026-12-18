@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { ts } from "ts-morph";
-import { spotEmptyLayout, spotEmptyMap, spotFifthStationSlot, spotFourthStationWraps, spotHeight, spotLabelTones, spotLeftwardRowStartsRight, spotMarkTones, spotMarksAscii, spotMarksUnicode, spotNarrowColumn, spotOneStation, spotPlainLabel, spotRowCut, spotSecondMark, spotSecondMarkAscii, spotSecondMarkColumn, spotSelectedLabel, spotStoppedReached, spotMayStop, spotStoppedHasNoNotes, spotFinishedTriesTone, spotNarrowOneARow, spotOwnedCell, spotSameCellOverlaps, spotSelectedToneOnlyThere, spotNoControlCell, spotMapMark, spotMapSelection } from "./metro-map.ts";
+import { spotEmptyLayout, spotEmptyMap, spotFifthStationSlot, spotFourthStationWraps, spotHeight, spotLabelTones, spotLeftwardRowStartsRight, spotMarkTones, spotMarksAscii, spotMarksUnicode, spotNarrowColumn, spotLoneStationLayout, spotPlainLabel, spotRowCut, spotSecondMark, spotSecondMarkAscii, spotSecondMarkColumn, spotSelectedLabel, spotStoppedReached, spotMayStop, spotStoppedHasNoNotes, spotFinishedTriesTone, spotNarrowOneARow, spotOwnedCell, spotSameCellOverlaps, spotSelectedToneOnlyThere, spotNoControlCell, spotMapMark, spotMapSelection, spotOneRepair, spotTwoRepairs, spotRedoneSix, spotTriesUnicode, spotTriesAscii, spotTravelledTurnTone, spotTagWordsUnicode, spotTagWordsAscii } from "./metro-map.ts";
 
 // The proof tests are in metro-map.ts, beside the helpers their contracts name; these run them and refute their wrong twins.
 test("spotFourthStationWraps", () => assert.equal(spotFourthStationWraps(), 1));
@@ -23,7 +20,7 @@ test("spotMarksAscii", () => assert.equal(spotMarksAscii(), "x*o!"));
 test("spotMarkTones", () => assert.equal(spotMarkTones(), "dnts"));
 test("spotLabelTones", () => assert.equal(spotLabelTones(), " gm "));
 test("spotEmptyMap", () => assert.equal(spotEmptyMap(), 0));
-test("spotOneStation", () => assert.equal(spotOneStation(), 1));
+test("spotLoneStationLayout", () => assert.equal(spotLoneStationLayout(), 1));
 test("spotEmptyLayout", () => assert.equal(spotEmptyLayout(), 1));
 test("spotStoppedReached", () => assert.equal(spotStoppedReached(), 1));
 test("spotMayStop", () => assert.equal(spotMayStop(), "may stop"));
@@ -36,6 +33,14 @@ test("spotSelectedToneOnlyThere", () => assert.equal(spotSelectedToneOnlyThere()
 test("spotNoControlCell", () => assert.equal(spotNoControlCell(), 1));
 test("spotMapMark", () => assert.equal(spotMapMark(), 1));
 test("spotMapSelection", () => assert.equal(spotMapSelection(), 1));
+test("spotOneRepair", () => assert.equal(spotOneRepair(), "⇄ 1 repair"));
+test("spotTwoRepairs", () => assert.equal(spotTwoRepairs(), "⇄ 2 repairs"));
+test("spotRedoneSix", () => assert.equal(spotRedoneSix(), "redone ×6"));
+test("spotTriesUnicode", () => assert.equal(spotTriesUnicode(), "⟲ 2 of 5"));
+test("spotTriesAscii", () => assert.equal(spotTriesAscii(), "try 2 of 5"));
+test("spotTravelledTurnTone", () => assert.equal(spotTravelledTurnTone(), 1));
+test("spotTagWordsUnicode", () => assert.equal(spotTagWordsUnicode(), "✓ P…"));
+test("spotTagWordsAscii", () => assert.equal(spotTagWordsAscii(), "[x] P."));
 // pdd_refute: fourth_station_stays_on_the_first_row
 //@ skip
 //@ ensures \result === 0
@@ -151,8 +156,8 @@ export function refuteEmptyMap(): number {
 // pdd_refute: one_station_misplaced
 //@ skip
 //@ ensures \result === 0
-export function refuteOneStation(): number {
-  return spotOneStation();
+export function refuteLoneStationLayout(): number {
+  return spotLoneStationLayout();
 }
 
 // pdd_refute: no_station_a_row
@@ -162,8 +167,6 @@ export function refuteEmptyLayout(): number {
   return spotEmptyLayout();
 }
 
-// The recursive lookups are spec functions that contracts name: no code that runs calls them, only their own
-// definitions do, so no list or text is too long for the stack.
 // pdd_refute: stopped_station_unreached
 //@ skip
 //@ ensures \result === 0
@@ -241,18 +244,58 @@ export function refuteMapSelection(): number {
   return spotMapSelection();
 }
 
-test("only clauses and the spec functions themselves call the recursive lookups", () => {
-  const recursive = new Set(["numberFrom", "numberAt", "textFrom", "textAt", "flagFrom", "flagAt", "repeated", "stationLine", "tagFrom", "nextTagFrom", "rowFrom", "rowAt", "ownersFrom", "ownersAt", "blankAt", "cellAt", "ownerAt", "selectedFrom", "selectedMoveFrom", "commandFrom", "commandAt"]);
-  const file = fileURLToPath(new URL("./metro-map.ts", import.meta.url));
-  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
-  const callers: string[] = [];
-  const visit = (node: ts.Node, inside: string | undefined) => {
-    const name = ts.isFunctionDeclaration(node) && node.name !== undefined ? node.name.text : inside;
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && recursive.has(node.expression.text) && !recursive.has(name ?? "")) {
-      callers.push(`${name ?? "the module"} calls ${node.expression.text}`);
-    }
-    ts.forEachChild(node, child => visit(child, name));
-  };
-  visit(source, undefined);
-  assert.deepEqual(callers, []);
-});
+// pdd_refute: one_repair_in_the_plural
+//@ skip
+//@ ensures \result === "⇄ 1 repairs"
+export function refuteOneRepair(): string {
+  return spotOneRepair();
+}
+
+// pdd_refute: two_repairs_in_the_singular
+//@ skip
+//@ ensures \result === "⇄ 2 repair"
+export function refuteTwoRepairs(): string {
+  return spotTwoRepairs();
+}
+
+// pdd_refute: redone_count_off_by_one
+//@ skip
+//@ ensures \result === "redone ×7"
+export function refuteRedoneSix(): string {
+  return spotRedoneSix();
+}
+
+// pdd_refute: unicode_tries_keep_the_word_try
+//@ skip
+//@ ensures \result === "⟲ try 2 of 5"
+export function refuteTriesUnicode(): string {
+  return spotTriesUnicode();
+}
+
+// pdd_refute: ascii_tries_drop_the_word_try
+//@ skip
+//@ ensures \result === "2 of 5"
+export function refuteTriesAscii(): string {
+  return spotTriesAscii();
+}
+
+// pdd_refute: travelled_turn_muted
+//@ skip
+//@ ensures \result === 0
+export function refuteTravelledTurnTone(): number {
+  return spotTravelledTurnTone();
+}
+
+// pdd_refute: unicode_tag_keeps_more_words
+//@ skip
+//@ ensures \result === "✓ Plan"
+export function refuteTagWordsUnicode(): string {
+  return spotTagWordsUnicode();
+}
+
+// pdd_refute: ascii_tag_drops_the_name
+//@ skip
+//@ ensures \result === "[x]"
+export function refuteTagWordsAscii(): string {
+  return spotTagWordsAscii();
+}

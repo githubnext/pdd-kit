@@ -73,8 +73,12 @@ theorem tailFor_spec (name : String) (words : Array String) (room : Int) (hn : (
       · subst h; omega
       · exact h
 
-/-- The label's promises, about the definition the drawing calls. -/
-theorem labelFor_post (name : String) (words : Array String) (room : Int) (ascii : Bool) (h : room ≥ 1) :
+/-- labelFor's whole contract, from its whole domain: a room of at least 1, a plain name, and at most four plain
+words. Every call must show all three, though only the room is needed to prove the result. -/
+theorem labelFor_post (name : String) (words : Array String) (room : Int) (ascii : Bool) (h : room ≥ 1)
+    (_plain : ∀ i : Nat, i < name.length → Pure.plainChar (JSString.slice name i (i + 1)) = true)
+    (_words : words.size ≤ 4 ∧ ∀ j : Nat, j < words.size → ∀ i : Nat, i < (words[j]!).length →
+      Pure.plainChar (JSString.slice words[j]! i (i + 1)) = true) :
     ((Pure.labelFor name words room ascii).head.length : Int) + ((Pure.labelFor name words room ascii).tail.length : Int) ≤ room ∧
     ((name.length : Int) ≤ room → (Pure.labelFor name words room ascii).head = name) ∧
     ((name.length : Int) > room → (Pure.labelFor name words room ascii).tail = "" ∧
@@ -125,6 +129,18 @@ theorem digits_len (n : Int) (h0 : 0 ≤ n) (h1 : n ≤ 99) : ((Pure.digitsOf n)
 @[simp] theorem msn5 : ((milestoneShortName 5).length : Int) = 10 := by rw [milestoneShortName_spec]; decide
 @[simp] theorem msn6 : ((milestoneShortName 6).length : Int) = 8 := by rw [milestoneShortName_spec]; decide
 @[simp] theorem msn7 : ((milestoneShortName 7).length : Int) = 4 := by rw [milestoneShortName_spec]; decide
+
+/-- Each station's short name is plain text. -/
+theorem msn_plain (r : Int) (h0 : 0 ≤ r) (h7 : r < 8) :
+    ∀ i : Nat, i < (milestoneShortName r).length → Pure.plainChar (JSString.slice (milestoneShortName r) i (i + 1)) = true := by
+  rw [milestoneShortName_spec]
+  interval_cases r <;> (simp only [Pure.plainChar]; decide)
+
+/-- For eight stations, the words read at a station's index are that station's. -/
+theorem pick_words_eq (words : Array (Array String)) (h : words.size = 8) (k : Int) (h0 : 0 ≤ k) (h8 : k < 8) :
+    Pure.pickWords words k = words[k.toNat]! := by
+  have : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7 := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> simp [Pure.pickWords, h]
 
 @[simp] theorem open_length : "[".length = 1 := by decide
 @[simp] theorem close_length : "]".length = 1 := by decide

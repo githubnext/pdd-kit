@@ -26,6 +26,11 @@ method spotPlainText  returns (res : Bool)
   do
     return Pure.spotPlainText
 
+method spotStatusWord  returns (res : String)
+  ensures ensures_1: (res = "to do" : Prop)
+  do
+    return Pure.spotStatusWord
+
 method spotJoinWords  returns (res : String)
   ensures ensures_1: (res = "now, try 2 of 5" : Prop)
   do
@@ -55,6 +60,11 @@ method spotLabelCut  returns (res : String)
   ensures ensures_1: (res = "secur…" : Prop)
   do
     return Pure.spotLabelCut
+
+method spotLabelExactFit  returns (res : String)
+  ensures ensures_1: (res = " (now)" : Prop)
+  do
+    return Pure.spotLabelExactFit
 
 method spotGlyphs  returns (res : String)
   ensures ensures_1: (res = "!━-<-x┄┄" : Prop)
@@ -200,6 +210,11 @@ method spotStationSelectedNoHook  returns (res : String)
   ensures ensures_1: (res = "done" : Prop)
   do
     return Pure.spotStationSelectedNoHook
+
+method spotRunAtIntent  returns (res : String)
+  ensures ensures_1: (res = " (now)" : Prop)
+  do
+    return Pure.spotRunAtIntent
 
 method spotLabelTone  returns (res : String)
   ensures ensures_1: (res = "strong" : Prop)

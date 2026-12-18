@@ -135,6 +135,18 @@ def digitsOf (n : Int) : String :=
 def plainChar (c : String) : Bool :=
   c ≥ " " ∧ c ≤ "~" ∨ c = "×"
 
+def statusWord (status : String) : String :=
+  if status = "done" then
+    "done"
+  else
+    if status = "now" then
+      "now"
+    else
+      if status = "to-do" then
+        "to do"
+      else
+        "stopped"
+
 def cutMark (ascii : Bool) : String :=
   if ascii then
     "."

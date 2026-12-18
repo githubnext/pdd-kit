@@ -21,14 +21,15 @@ function oneColumn(text: string): string {
   return [...text].map(char => {
     const code = char.codePointAt(0) ?? 0;
     const control = code < 0x20 || (code >= 0x7f && code <= 0x9f);
-    return code > 0xffff || (!control && columnsOf(char) !== 1) ? "\ufffd" : char;
+    const lone = code >= 0xd800 && code <= 0xdfff;
+    return code > 0xffff || lone || (!control && columnsOf(char) !== 1) ? "\ufffd" : char;
   }).join("");
 }
 
 /** The groups' milestones as stations, their moves back, and each counted stage's tag above its first station. */
 function mapInput(content: GraphContent) {
   const stations: MapStation[] = [];
-  const moves: { from: number; target: number; fold: boolean; clock: string; folded: number; selected: boolean }[] = [];
+  const moves: { from: number; source: number; target: number; fold: boolean; clock: string; folded: number; selected: boolean }[] = [];
   const tags: MapTag[] = [];
   const selected = (key: string | undefined) => key !== undefined && key === content.selected;
   for (const group of content.groups) {
@@ -43,19 +44,22 @@ function mapInput(content: GraphContent) {
         stations.push({ milestone: item.milestone, status: item.status, selected: selected(item.key), tries: oneColumn(item.tries ?? ""), cap, redone: item.redone ?? 0, repairs: item.repairs ?? 0 });
       } else if (stations.length > 0 && (item.jump !== undefined || item.folded !== undefined)) {
         const from = stations.length - 1;
-        if (item.jump === undefined) moves.push({ from, target: -1, fold: true, clock: "", folded: item.folded ?? 0, selected: selected(item.key) });
-        else moves.push({ from, target: item.jump.to, fold: false, clock: oneColumn(clockOf(item.jump.at)), folded: 0, selected: selected(item.key) });
+        if (item.jump === undefined) moves.push({ from, source: -1, target: -1, fold: true, clock: "", folded: item.folded ?? 0, selected: selected(item.key) });
+        else moves.push({ from, source: item.jump.from, target: item.jump.to, fold: false, clock: oneColumn(clockOf(item.jump.at)), folded: 0, selected: selected(item.key) });
       }
     }
   }
-  // A move back's target is the station of the milestone it went back to; one whose milestone has no station is left
-  // out. A fold has no target. The moves keep their stations' order, which metroMap requires.
+  // A move back leaves the station of the milestone it names as its source and goes to the station of its target; one
+  // whose source or target has no station is left out, and so is its selection. A fold has no target and belongs to
+  // the station before it. The moves are sorted by the station they leave, keeping the history's order among a
+  // station's moves, which metroMap requires.
   const mapped: MapMove[] = moves.flatMap((move): MapMove[] => {
     if (move.fold) return [{ from: move.from, to: move.from, fold: true, clock: move.clock, folded: move.folded, selected: move.selected }];
+    const from = stations.findIndex(station => station.milestone === move.source);
     const to = stations.findIndex(station => station.milestone === move.target);
-    return to < 0 ? [] : [{ from: move.from, to, fold: false, clock: move.clock, folded: move.folded, selected: move.selected }];
+    return from < 0 || to < 0 ? [] : [{ from, to, fold: false, clock: move.clock, folded: move.folded, selected: move.selected }];
   });
-  return { stations, moves: mapped, tags };
+  return { stations, moves: mapped.sort((a, b) => a.from - b.from), tags };
 }
 
 /** A drawn row as spans, one for each run of cells that share a tone. */
