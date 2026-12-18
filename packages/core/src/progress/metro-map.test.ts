@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { spotEmptyLayout, spotEmptyMap, spotFifthStationSlot, spotFourthStationWraps, spotHeight, spotLabelTones, spotLeftwardRowStartsRight, spotMarkTones, spotMarksAscii, spotMarksUnicode, spotNarrowColumn, spotLoneStationLayout, spotPlainLabel, spotRowCut, spotSecondMark, spotSecondMarkAscii, spotSecondMarkColumn, spotSelectedLabel, spotStoppedReached, spotMayStop, spotStoppedHasNoNotes, spotFinishedTriesTone, spotNarrowOneARow, spotOwnedCell, spotSameCellOverlaps, spotSelectedToneOnlyThere, spotNoControlCell, spotMapMark, spotMapSelection, spotOneRepair, spotTwoRepairs, spotRedoneSix, spotTriesUnicode, spotTriesAscii, spotTravelledTurnTone, spotTagWordsUnicode, spotTagWordsAscii } from "./metro-map.ts";
+import { spotEmptyLayout, spotEmptyMap, spotFifthStationSlot, spotFourthStationWraps, spotHeight, spotLabelTones, spotLeftwardRowStartsRight, spotMarkTones, spotMarksAscii, spotMarksUnicode, spotNarrowColumn, spotLoneStationLayout, spotPlainLabel, spotRowCut, spotSecondMark, spotSecondMarkAscii, spotSecondMarkColumn, spotSelectedLabel, spotStoppedReached, spotMayStop, spotStoppedHasNoNotes, spotFinishedTriesTone, spotNarrowOneARow, spotOwnedCell, spotSameCellOverlaps, spotSelectedToneOnlyThere, spotNoControlCell, spotMapMark, spotMapSelection, spotOneRepair, spotTwoRepairs, spotRedoneSix, spotTriesUnicode, spotTriesAscii, spotTravelledTurnTone, spotTagWordsUnicode, spotTagWordsAscii, spotSelectedSideTrack, spotSelectedStub, spotMayStopThird, spotTenthTryUnicode, spotTenthTryAscii } from "./metro-map.ts";
 
 // The proof tests are in metro-map.ts, beside the helpers their contracts name; these run them and refute their wrong twins.
 test("spotFourthStationWraps", () => assert.equal(spotFourthStationWraps(), 1));
@@ -41,6 +41,11 @@ test("spotTriesAscii", () => assert.equal(spotTriesAscii(), "try 2 of 5"));
 test("spotTravelledTurnTone", () => assert.equal(spotTravelledTurnTone(), 1));
 test("spotTagWordsUnicode", () => assert.equal(spotTagWordsUnicode(), "✓ P…"));
 test("spotTagWordsAscii", () => assert.equal(spotTagWordsAscii(), "[x] P."));
+test("spotSelectedSideTrack", () => assert.equal(spotSelectedSideTrack(), " ↩ 14:02 "));
+test("spotSelectedStub", () => assert.equal(spotSelectedStub(), "↩ to intent · 14:02"));
+test("spotMayStopThird", () => assert.equal(spotMayStopThird(), "may stop"));
+test("spotTenthTryUnicode", () => assert.equal(spotTenthTryUnicode(), "⟲ 10 of …"));
+test("spotTenthTryAscii", () => assert.equal(spotTenthTryAscii(), "try 10 of ."));
 // pdd_refute: fourth_station_stays_on_the_first_row
 //@ skip
 //@ ensures \result === 0
@@ -298,4 +303,39 @@ export function refuteTagWordsUnicode(): string {
 //@ ensures \result === "[x]"
 export function refuteTagWordsAscii(): string {
   return spotTagWordsAscii();
+}
+
+// pdd_refute: selected_side_track_drawn_as_any_text
+//@ skip
+//@ ensures \result === "XXXX"
+export function refuteSelectedSideTrack(): string {
+  return spotSelectedSideTrack();
+}
+
+// pdd_refute: selected_stub_names_no_target
+//@ skip
+//@ ensures \result === "↩ to  · 14:02"
+export function refuteSelectedStub(): string {
+  return spotSelectedStub();
+}
+
+// pdd_refute: may_stop_left_out_after_two_notes
+//@ skip
+//@ ensures \result === ""
+export function refuteMayStopThird(): string {
+  return spotMayStopThird();
+}
+
+// pdd_refute: unicode_keeps_the_words_ascii_cuts
+//@ skip
+//@ ensures \result === "⟲ 10 of 10"
+export function refuteTenthTryUnicode(): string {
+  return spotTenthTryUnicode();
+}
+
+// pdd_refute: ascii_drops_the_try_cap
+//@ skip
+//@ ensures \result === "try 10 of"
+export function refuteTenthTryAscii(): string {
+  return spotTenthTryAscii();
 }

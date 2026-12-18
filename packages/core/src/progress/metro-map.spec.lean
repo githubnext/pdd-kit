@@ -829,4 +829,305 @@ theorem selectedMoveFrom_lt (xs : Array MapMove) :
     · rw [selectedMoveFrom_miss xs k (by omega) hs] at h ⊢
       exact ih (k + 1) (by omega) h
 
+/-! The notes under a station. -/
+
+theorem notesUnder_nonneg (s : MapStation) : 0 ≤ Pure.notesUnder s := by
+  unfold Pure.notesUnder; split_ifs <;> omega
+
+theorem notesUnder_le (s : MapStation) : Pure.notesUnder s ≤ 4 := by
+  unfold Pure.notesUnder; split_ifs <;> omega
+
+/-- Under security testing that may still stop the run, "may stop" is the last note, with no symbol. -/
+theorem mayStop_last (s : MapStation) (ascii : Bool) (h : Pure.mayStop s = true) :
+    0 < Pure.notesUnder s ∧ Pure.noteWords s (Pure.notesUnder s - 1) = "may stop" ∧
+      Pure.notePrefix s (Pure.notesUnder s - 1) ascii = "" := by
+  have hk : Pure.noteKind s (Pure.notesUnder s - 1) = 3 := by
+    unfold Pure.noteKind Pure.notesUnder; simp only [h]; split_ifs <;> omega
+  refine ⟨by unfold Pure.notesUnder; simp only [h]; split_ifs <;> omega, ?_, ?_⟩
+  · unfold Pure.noteWords; simp only [hk]; rfl
+  · unfold Pure.notePrefix; simp only [hk]; rfl
+
+/-- A note drawn in a room with room for at least one column of its words beside the wider symbol. -/
+theorem noteShown_words (s : MapStation) (k room : Int) (ascii : Bool) (h : 1 ≤ room - Pure.notePrefixRoom s k) :
+    Pure.noteShown s k room ascii = Pure.notePrefix s k ascii ++ Pure.cut (Pure.noteWords s k) (room - Pure.notePrefixRoom s k) ascii := by
+  unfold Pure.noteShown; simp only [show room - Pure.notePrefixRoom s k ≥ 1 from h, ↓reduceIte]
+
+theorem rowAt_in (g : Array (Array String)) (m : Nat) (h : m < g.size) : Pure.rowAt g m = g[m]! := by
+  rw [rowAt_eq, if_pos ⟨by omega, by omega⟩]; simp
+
+/-! Commands read by position after a push. -/
+
+theorem commandAt_in (cs : Array MapCommand) (m : Nat) (h : m < cs.size) : Pure.commandAt cs m = cs[m]! := by
+  rw [commandAt_eq, if_pos ⟨by omega, by omega⟩]; simp
+
+/-! How long a cut text is. -/
+
+theorem glyph_ellipsis_len (ascii : Bool) : (Pure.glyph "ellipsis" ascii).length = 1 := by
+  cases ascii <;> decide
+
+theorem cut_len (t : String) (room : Int) (ascii : Bool) (h : 0 ≤ room) :
+    ((Pure.cut t room ascii).length : Int) ≤ room := by
+  have hc := cut_eq t room ascii
+  by_cases h1 : (t.length : Int) ≤ room
+  · rw [hc.1 h1]; exact h1
+  · by_cases h2 : 1 ≤ room
+    · rw [hc.2.1 (by omega) h2, String.length_append, glyph_ellipsis_len]
+      have := slice_zero_length t (if room > 1 then room - 1 else 0) (by split_ifs <;> omega)
+      split_ifs at this ⊢ <;> omega
+    · rw [hc.2.2 (by omega) (by omega)]; simp; omega
+
+/-- A text cut to the smaller of its length and a room is the text cut to the room. -/
+theorem cut_min (t : String) (room : Int) (ascii : Bool) :
+    Pure.cut t (if (t.length : Int) < room then t.length else room) ascii = Pure.cut t room ascii := by
+  split_ifs with h
+  · rw [(cut_eq t _ ascii).1 (le_refl _), (cut_eq t room ascii).1 (by omega)]
+  · rfl
+
+/-- A side track's label lies strictly right of its left corner and ends by its right corner. -/
+theorem side_bounds (a5 a9 a10 a11 rowF perRow g left shown ls len : Int) (narrow : Bool)
+    (hx5 : a5 = if narrow = true then 0 else if rowF.tmod 2 = 1 then 2 + 12 * (perRow - 1 - a10) else 2 + 12 * a10)
+    (hx9 : a9 = if narrow = true then 0 else if rowF.tmod 2 = 1 then 2 + 12 * (perRow - 1 - a11) else 2 + 12 * a11)
+    (hn : narrow = true → perRow = 1)
+    (h10 : 0 ≤ a10 ∧ a10 < perRow) (h11 : 0 ≤ a11 ∧ a11 < perRow)
+    (hspan : 1 ≤ (if a11 < a10 then a10 - a11 else a11 - a10))
+    (hg : g ≤ (if a11 < a10 then a10 - a11 else a11 - a10) - 1 - g ∧ (if a11 < a10 then a10 - a11 else a11 - a10) - 1 - g ≤ g + 1)
+    (hleft : left = (if a5 < a9 then a5 else a9) + mapGap * g)
+    (hshown : shown ≤ mapGap - 1)
+    (hls : ls - left - 1 ≤ mapGap - 1 - shown - (ls - left - 1) ∧ mapGap - 1 - shown - (ls - left - 1) ≤ ls - left - 1 + 1)
+    (hlen : len ≤ shown) :
+    Pure.smaller a5 a9 < ls ∧ ls + len ≤ Pure.larger a5 a9 := by
+  unfold Pure.smaller Pure.larger
+  simp only [mapGap] at *
+  cases narrow <;> simp only [Bool.false_eq_true, ↓reduceIte, true_imp_iff, forall_const] at hx5 hx9 hn <;>
+    split_ifs at * <;> omega
+
+theorem commandAt_push_lt (xs : Array MapCommand) (x : MapCommand) (i : Int) (h0 : 0 ≤ i) (h : i < xs.size) :
+    Pure.commandAt (xs.push x) i = Pure.commandAt xs i := by
+  rw [commandAt_eq, commandAt_eq, if_pos ⟨h0, by simp; omega⟩, if_pos ⟨h0, h⟩, push_get_lt (by omega)]
+
+theorem commandAt_push_at (xs : Array MapCommand) (x : MapCommand) (i : Int) (h : i = xs.size) :
+    Pure.commandAt (xs.push x) i = x := by
+  rw [commandAt_eq, if_pos ⟨by omega, by simp; omega⟩, push_get_at (by omega)]
+
+theorem push_getElem_ite {α : Type} [Inhabited α] (xs : Array α) (x : α) (i : Nat) :
+    (xs.push x)[i]! = if i < xs.size then xs[i]! else if i = xs.size then x else default := by
+  split_ifs with h1 h2
+  · exact push_get_lt h1
+  · exact push_get_at h2
+  · have h3 : ¬ i < (xs.push x).size := by simp; omega
+    exact getElem!_neg (xs.push x) i h3
+
+/-! Commands of arrays put together, read by position. -/
+
+theorem commandAt_put_in (cs : Array MapCommand) (i : Int) (h : (Pure.commandAt cs i).kind = "put") : 0 ≤ i ∧ i < cs.size := by
+  rw [commandAt_eq] at h
+  by_contra hn
+  rw [if_neg hn] at h
+  exact absurd h (by decide)
+
+theorem commandAt_append_left (xs ys : Array MapCommand) (i : Int) (h0 : 0 ≤ i) (h : i < xs.size) :
+    Pure.commandAt (xs ++ ys) i = Pure.commandAt xs i := by
+  rw [commandAt_eq, commandAt_eq, if_pos ⟨h0, by simp; omega⟩, if_pos ⟨h0, h⟩, append_get_lt (by omega)]
+
+theorem commandAt_append_right (xs ys : Array MapCommand) (i : Int) (h0 : xs.size ≤ i) (h : i < xs.size + ys.size) :
+    Pure.commandAt (xs ++ ys) i = ys[(i - xs.size).toNat]! := by
+  rw [commandAt_eq, if_pos ⟨by omega, by simp; omega⟩, append_get_ge (by omega) (by omega)]
+  congr 1; omega
+
+theorem numberAt_push_lt (xs : Array Int) (x i fb : Int) (h0 : 0 ≤ i) (h : i < xs.size) :
+    Pure.numberAt (xs.push x) i fb = Pure.numberAt xs i fb := by
+  rw [numberAt_eq, numberAt_eq, if_pos ⟨h0, by simp; omega⟩, if_pos ⟨h0, h⟩, push_get_lt (by omega)]
+
+theorem numberAt_push_at (xs : Array Int) (x i fb : Int) (h : i = xs.size) :
+    Pure.numberAt (xs.push x) i fb = x := by
+  rw [numberAt_eq, if_pos ⟨by omega, by simp; omega⟩, push_get_at (by omega)]
+
+/-- The commands marked for the selection read, field by field, as the commands they mark. -/
+theorem marked_fields (ys xs : Array MapCommand) (sel : Int) (hsz : ys.size = xs.size)
+    (hf : ∀ c : Nat, c < ys.size → c < xs.size → (ys[c]!).kind = (xs[c]!).kind ∧ (ys[c]!).x = (xs[c]!).x ∧ (ys[c]!).y = (xs[c]!).y ∧ (ys[c]!).text = (xs[c]!).text ∧ (ys[c]!).tones = (xs[c]!).tones ∧ (ys[c]!).«to» = (xs[c]!).«to» ∧ (ys[c]!).track = (xs[c]!).track ∧ ((ys[c]!).selected ↔ c = sel))
+    (i : Int) :
+    (Pure.commandAt ys i).kind = (Pure.commandAt xs i).kind ∧ (Pure.commandAt ys i).x = (Pure.commandAt xs i).x ∧
+      (Pure.commandAt ys i).y = (Pure.commandAt xs i).y ∧ (Pure.commandAt ys i).text = (Pure.commandAt xs i).text ∧
+      (Pure.commandAt ys i).tones = (Pure.commandAt xs i).tones ∧ (Pure.commandAt ys i).track = (Pure.commandAt xs i).track := by
+  rw [commandAt_eq, commandAt_eq]
+  by_cases hi : 0 ≤ i ∧ i < xs.size
+  · rw [if_pos ⟨hi.1, by omega⟩, if_pos hi]
+    obtain ⟨k1, k2, k3, k4, k5, _, k7, _⟩ := hf i.toNat (by omega) (by omega)
+    exact ⟨k1, k2, k3, k4, k5, k7⟩
+  · rw [if_neg (by omega), if_neg hi]; simp
+
+theorem tmod_nat (q : Nat) : decide ((q : Int).tmod 2 = 1) = decide (q % 2 = 1) := by
+  have e : (q : Int).tmod 2 = ((q % 2 : Nat) : Int) := by
+    rw [show (2 : Int) = ((2 : Nat) : Int) from rfl, ← Int.ofNat_tmod]
+  rw [e]
+  by_cases h : q % 2 = 1
+  · simp [h]
+  · have : q % 2 = 0 := by omega
+    simp [this]
+
+/-! The first characters of a cut text. -/
+
+theorem slice_append_left (a b : String) (i : Nat) (h : i < a.length) :
+    JSString.slice (a ++ b) i (i + 1) = JSString.slice a i (i + 1) := by
+  have hab : i < (a ++ b).length := by simp; omega
+  rw [slice_one _ _ hab, slice_one _ _ h]
+  congr 1
+  simp only [String.toList_append]
+  rw [List.getElem_append_left]
+
+theorem slice_append_left0 (a b : String) (h : 0 < a.length) :
+    JSString.slice (a ++ b) 0 1 = JSString.slice a 0 1 := by
+  simpa using slice_append_left a b 0 h
+
+theorem slice_append_left1 (a b : String) (h : 1 < a.length) :
+    JSString.slice (a ++ b) 1 2 = JSString.slice a 1 2 := by
+  have := slice_append_left a b 1 h
+  norm_num at this
+  exact this
+
+theorem slice_zero_toList (s : String) (n : Int) (h : 0 ≤ n) :
+    (JSString.slice s 0 n).toList = s.toList.take (min (s.length : Int) n).toNat := by
+  unfold JSString.slice
+  simp only [show ¬ ((0 : Int) < 0) by omega, show ¬ (n < 0) by omega, ↓reduceIte]
+  simp
+
+theorem slice_zero_len (s : String) (n : Int) (h : 0 ≤ n) :
+    ((JSString.slice s 0 n).length : Int) = min (s.length : Int) n := by
+  rw [← String.length_toList, slice_zero_toList s n h, List.length_take, String.length_toList]; omega
+
+theorem slice_slice_char (s : String) (n : Int) (i : Nat) (h1 : (i : Int) + 1 ≤ n) (h2 : i < s.length) :
+    JSString.slice (JSString.slice s 0 n) i (i + 1) = JSString.slice s i (i + 1) := by
+  have hsl := slice_zero_toList s n (by omega)
+  have hlen : i < (JSString.slice s 0 n).length := by
+    rw [← String.length_toList, hsl, List.length_take, String.length_toList]; omega
+  rw [slice_one _ _ hlen, slice_one _ _ h2]
+  congr 1
+  simp only [hsl, List.getElem_take]
+
+/-- Character `i` of a text cut to a room with room for it and the ellipsis is the text's own. -/
+theorem cut_char (s : String) (room : Int) (ascii : Bool) (i : Nat) (hi : (i : Int) + 1 < room) (his : i < s.length) :
+    i < (Pure.cut s room ascii).length ∧ JSString.slice (Pure.cut s room ascii) i (i + 1) = JSString.slice s i (i + 1) := by
+  have hc := cut_eq s room ascii
+  by_cases h1 : (s.length : Int) ≤ room
+  · rw [hc.1 h1]; exact ⟨his, rfl⟩
+  · rw [hc.2.1 (by omega) (by omega), if_pos (by omega)]
+    have hl := slice_zero_len s (room - 1) (by omega)
+    have hl' : i < (JSString.slice s 0 (room - 1)).length := by omega
+    refine ⟨by simp only [String.length_append]; omega, ?_⟩
+    rw [slice_append_left _ _ i hl', slice_slice_char _ _ i (by omega) his]
+
+theorem cut_one (s : String) (ascii : Bool) (hs : 1 < s.length) :
+    Pure.cut s 1 ascii = Pure.glyph "ellipsis" ascii := by
+  have hc := cut_eq s 1 ascii
+  rw [hc.2.1 (by omega) (by omega), if_neg (by omega)]
+  have h0 : JSString.slice s 0 0 = "" := by
+    have := slice_zero_len s 0 (le_refl _)
+    have h' : (JSString.slice s 0 0).length = 0 := by omega
+    exact String.length_eq_zero_iff.mp h'
+  rw [h0, String.empty_append]
+
+theorem ellipsis_vis (ascii : Bool) :
+    1 ≤ (Pure.glyph "ellipsis" ascii).length ∧ Pure.leadOf (Pure.glyph "ellipsis" ascii) = 0 ∧
+      Pure.plainCell (JSString.slice (Pure.glyph "ellipsis" ascii) 0 1) ≠ " " := by
+  cases ascii <;> decide
+
+/-- A text whose first character shows keeps it, or shows an ellipsis, when cut to a room of a column or more. -/
+theorem cut_vis0 (s : String) (room : Int) (ascii : Bool) (hr : 1 ≤ room) (hs : 1 ≤ s.length)
+    (hfirst : JSString.slice s 0 1 ≠ " " ∧ Pure.plainCell (JSString.slice s 0 1) ≠ " ") :
+    1 ≤ (Pure.cut s room ascii).length ∧ Pure.leadOf (Pure.cut s room ascii) = 0 ∧
+      Pure.plainCell (JSString.slice (Pure.cut s room ascii) 0 1) ≠ " " := by
+  by_cases h1 : 1 < room
+  · obtain ⟨hl, hc⟩ := cut_char s room ascii 0 (by omega) (by omega)
+    norm_num at hc
+    refine ⟨by omega, ?_, ?_⟩
+    · unfold Pure.leadOf; rw [hc, if_neg hfirst.1]
+    · rw [hc]; exact hfirst.2
+  · have hr1 : room = 1 := by omega
+    subst hr1
+    by_cases hs1 : 1 < s.length
+    · rw [cut_one s ascii hs1]; exact ellipsis_vis ascii
+    · have hfit : (s.length : Int) ≤ 1 := by omega
+      rw [(cut_eq s 1 ascii).1 hfit]
+      refine ⟨hs, ?_, hfirst.2⟩
+      unfold Pure.leadOf; rw [if_neg hfirst.1]
+
+theorem shortName_first (m : Int) (hm : 0 ≤ m ∧ m < 8) :
+    1 ≤ (milestoneShortName m).length ∧ JSString.slice (milestoneShortName m) 0 1 ≠ " " ∧
+      Pure.plainCell (JSString.slice (milestoneShortName m) 0 1) ≠ " " := by
+  rw [milestoneShortName_spec]
+  have : m = 0 ∨ m = 1 ∨ m = 2 ∨ m = 3 ∨ m = 4 ∨ m = 5 ∨ m = 6 ∨ m = 7 := by omega
+  rcases this with h | h | h | h | h | h | h | h <;> subst h <;> decide
+
+theorem moveText_first (move : MapMove) (t : Int) (ascii : Bool) :
+    1 ≤ (Pure.moveTextFor move t ascii).length ∧ JSString.slice (Pure.moveTextFor move t ascii) 0 1 ≠ " " ∧
+      Pure.plainCell (JSString.slice (Pure.moveTextFor move t ascii) 0 1) ≠ " " := by
+  unfold Pure.moveTextFor
+  split_ifs
+  · have hp : "+".length = 1 := by decide
+    have e : JSString.slice ("+" ++ toString move.folded ++ " earlier") 0 1 = "+" := by
+      rw [slice_append_left0 _ _ (by simp; omega), slice_append_left0 _ _ (by omega)]; decide
+    refine ⟨by simp; omega, ?_, ?_⟩ <;> rw [e] <;> decide
+  · have e : JSString.slice (Pure.glyph "jump" ascii ++ "to " ++ milestoneShortName t ++ Pure.glyph "dot" ascii ++ move.clock) 0 1 = JSString.slice (Pure.glyph "jump" ascii) 0 1 := by
+      have hj : 0 < (Pure.glyph "jump" ascii).length := by cases ascii <;> decide
+      rw [slice_append_left0 _ _ (by simp; omega), slice_append_left0 _ _ (by simp; omega),
+        slice_append_left0 _ _ (by simp; omega), slice_append_left0 _ _ hj]
+    have hj : 0 < (Pure.glyph "jump" ascii).length := by cases ascii <;> decide
+    refine ⟨by simp; omega, ?_, ?_⟩ <;> rw [e] <;> cases ascii <;> decide
+
+theorem track_vis (clock : String) (ascii : Bool) :
+    2 ≤ (Pure.cut (Pure.trackLabel clock ascii) (mapGap - 1) ascii).length ∧
+      Pure.leadOf (Pure.cut (Pure.trackLabel clock ascii) (mapGap - 1) ascii) = 1 ∧
+      Pure.plainCell (JSString.slice (Pure.cut (Pure.trackLabel clock ascii) (mapGap - 1) ascii) 1 2) ≠ " " := by
+  have f1 : " ".length = 1 := by decide
+  have f3 : " <-".length = 3 := by decide
+  have fj : (Pure.glyph "jump" false).length = 2 := by decide
+  have fu : " ↩ ".length = 3 := by decide
+  have hlen : 2 ≤ (Pure.trackLabel clock ascii).length := by
+    unfold Pure.trackLabel; cases ascii <;> simp [Pure.glyph] <;> omega
+  obtain ⟨l0, c0⟩ := cut_char (Pure.trackLabel clock ascii) (mapGap - 1) ascii 0 (by simp [mapGap]) (by omega)
+  obtain ⟨l1, c1⟩ := cut_char (Pure.trackLabel clock ascii) (mapGap - 1) ascii 1 (by simp [mapGap]) (by omega)
+  norm_num at c0 c1
+  have e0 : JSString.slice (Pure.trackLabel clock ascii) 0 1 = " " := by
+    unfold Pure.trackLabel
+    cases ascii
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      have h3 : (" " ++ Pure.glyph "jump" false).length = 3 := by decide
+      rw [slice_append_left0 _ _ (by simp; omega), slice_append_left0 _ _ (by omega)]; decide
+    · simp only [↓reduceIte]
+      rw [slice_append_left0 _ _ (by simp; omega), slice_append_left0 _ _ (by decide)]; decide
+  have e1 : Pure.plainCell (JSString.slice (Pure.trackLabel clock ascii) 1 2) ≠ " " := by
+    unfold Pure.trackLabel
+    cases ascii
+    · simp only [Bool.false_eq_true, ↓reduceIte]
+      have h3 : (" " ++ Pure.glyph "jump" false).length = 3 := by decide
+      rw [slice_append_left1 _ _ (by simp; omega), slice_append_left1 _ _ (by omega)]; decide
+    · simp only [↓reduceIte]
+      rw [slice_append_left1 _ _ (by simp; omega), slice_append_left1 _ _ (by decide)]; decide
+  refine ⟨by omega, ?_, ?_⟩
+  · unfold Pure.leadOf; rw [c0, e0]; rfl
+  · rw [c1]; exact e1
+
+theorem slice_repeated (c : Char) (n j : Nat) (hj : j < n) :
+    JSString.slice (Pure.repeated (String.singleton c) n) j (j + 1) = String.singleton c := by
+  have hl : ∀ m : Nat, (Pure.repeated (String.singleton c) m).toList = List.replicate m c := by
+    intro m
+    induction m with
+    | zero => rw [repeated_nat]; simp
+    | succ m ih =>
+      rw [show ((m + 1 : Nat) : Int) = (m : Int) + 1 by push_cast; rfl, repeated_succ, String.toList_append, ih]
+      simp [List.replicate_succ]
+  have hl := hl n
+  have hlen : j < (Pure.repeated (String.singleton c) n).length := by
+    rw [← String.length_toList, hl, List.length_replicate]; exact hj
+  rw [slice_one _ _ hlen]
+  congr 1
+  simp only [hl, List.getElem_replicate]
+
+theorem paintCode_note (cmd : MapCommand) (t : String) (n j : Nat) (hsel : ¬cmd.selected = true)
+    (ht : cmd.tones = Pure.repeated t n) (hj : j < n) (htn : t = "n" ∨ t = "m") : Pure.paintCode cmd j = t := by
+  rw [paintCode_def, if_neg hsel, ht]
+  rcases htn with h | h <;> subst h
+  · rw [show ("n" : String) = String.singleton 'n' from rfl, slice_repeated _ _ _ hj]; decide
+  · rw [show ("m" : String) = String.singleton 'm' from rfl, slice_repeated _ _ _ hj]; decide
+
 end MetroMap

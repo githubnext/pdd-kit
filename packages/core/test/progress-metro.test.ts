@@ -686,7 +686,7 @@ test("a line down that meets a text where no text may end reports an overlap", (
 // The recursive lookups are spec functions that contracts name: no code that runs calls them, only their own
 // definitions do, so no list or text is too long for the stack.
 test("only clauses and the spec functions themselves call the recursive lookups", () => {
-  const recursive = new Set(["numberFrom", "numberAt", "textFrom", "textAt", "flagFrom", "flagAt", "repeated", "stationLine", "tagFrom", "nextTagFrom", "rowFrom", "rowAt", "ownersFrom", "ownersAt", "blankAt", "cellAt", "ownerAt", "selectedFrom", "selectedMoveFrom", "commandFrom", "commandAt", "reachedFrom", "reachedAt"]);
+  const recursive = new Set(["numberFrom", "numberAt", "textFrom", "textAt", "flagFrom", "flagAt", "repeated", "stationLine", "tagFrom", "nextTagFrom", "rowFrom", "rowAt", "ownersFrom", "ownersAt", "blankAt", "cellAt", "ownerAt", "selectedFrom", "selectedMoveFrom", "commandFrom", "commandAt", "reachedFrom", "reachedAt", "moveIsStub", "segmentText", "crossesAt"]);
   const file = fileURLToPath(new URL("../src/progress/metro-map.ts", import.meta.url));
   const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
   const callers: string[] = [];
@@ -699,4 +699,46 @@ test("only clauses and the spec functions themselves call the recursive lookups"
   };
   visit(source, undefined);
   assert.deepEqual(callers, []);
+});
+
+// Regressions for metro review round 3's reproducers.
+
+const tenthAttack = (() => {
+  const names: (string | [string, number])[] = ["plan.intent", "plan.backend", "plan.spec", "plan.check", ["plan.review", 1], "plan.write", "plan.intent-review", "plan.ready", "approved", "prove.implement"];
+  for (let k = 1; k <= 10; k++) names.push(["prove.attack", k], ...(k < 10 ? ["prove.repair"] : []));
+  const history = names.map((name, k) => ({ step: typeof name === "string" ? name : name[0], at: new Date(Date.UTC(2026, 11, 15, 10, k)).toISOString(), ...(typeof name === "string" ? {} : { try: name[1] }) }));
+  return { groups: progressGroups(parseRecord(JSON.stringify({ version: 1, setup: [], plans: [{ slug: "metro-test", tries: { review: 1, attack: 10 }, backends: [], step: "prove.attack", history }], active: { kind: "plan", slug: "metro-test" } }), "tenth.json")) };
+})();
+
+test("the tenth security try keeps the same words in ASCII as in Unicode, cut at the same point", () => {
+  const notes = (style: RenderStyle) => text(metroRows(tenthAttack, 100, style)).slice(3).map(line => line.trim());
+  assert.deepEqual(notes({}), ["⟲ 10 of …", "⇄ 9 repairs", "may stop"]);
+  assert.deepEqual(notes({ ascii: true }), ["try 10 of .", "9 repairs", "may stop"]);
+});
+
+test("a selected jump whose time doesn't parse still draws its side track's label, in the selected tone", () => {
+  const jump = { key: "jump", mark: "✓", label: "unused", status: "done", jump: { from: 1, to: 0, at: "not a time" } };
+  const content = mapContent([mapItem(0), mapItem(1), jump], "jump");
+  assert.deepEqual(metroRows(content, 100, {}).flat().filter(span => span.tone === "selected"), [{ text: " ↩  ", tone: "selected" }]);
+  assert.deepEqual(metroRows(content, 100, { ascii: true }).flat().filter(span => span.tone === "selected"), [{ text: " <- ", tone: "selected" }]);
+});
+
+test("a station that isn't one of the eight milestones is left out, with its selection", () => {
+  const content = mapContent([mapItem(0), mapItem(8)], "k8");
+  assert.equal(metroInput(content).stations.length, 1);
+  assert.deepEqual(metroRows(content, 40, {}).flat().filter(span => span.tone === "selected"), []);
+});
+
+test("whatever is selected shows at least one character in the selected tone, at every width in either style", () => {
+  for (const [name, progress, expanded] of reviewFixtures) {
+    const groups = fixtureGroups(progress, expanded);
+    for (const item of keyed(groups)) {
+      for (const style of styles) {
+        for (let width = 1; width <= 120; width++) {
+          const shown = metroRows({ groups, selected: item.key! }, width, style).flat().filter(span => span.tone === "selected" && span.text.trim() !== "");
+          assert.ok(shown.length > 0, `${name} ${item.key} at ${width}${style.ascii ? " in ASCII" : ""}`);
+        }
+      }
+    }
+  }
 });

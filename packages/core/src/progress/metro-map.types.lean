@@ -33,9 +33,8 @@ deriving Repr, Inhabited, DecidableEq
 
 structure MapTexts where
   labels : Array String
-  noteStation : Array Int
-  notes : Array String
-  noteTones : Array String
+  notes : Array (Array String)
+  noteTones : Array (Array String)
   tags : Array String
   tagTones : Array String
   tagWhole : Array Bool
@@ -94,14 +93,29 @@ structure LayoutChoice where
   chosen : MapCandidate
 deriving Repr, Inhabited, DecidableEq
 
+structure MapLines where
+  height : Int
+  rowSize : Array Int
+  rowTagLine : Array Int
+  rowLine : Array Int
+  moveLine : Array Int
+  legX : Array Int
+  legFrom : Array Int
+  legTo : Array Int
+deriving Repr, Inhabited, DecidableEq
+
 structure RowDrawing where
   commands : Array MapCommand
   selected : Int
+  lineStart : Int
 deriving Repr, Inhabited, DecidableEq
 
 structure MapDrawing where
   commands : Array MapCommand
+  rowLineStart : Array Int
+  rowEnd : Array Int
   labelStart : Int
+  noteStart : Int
   markStart : Int
   selected : Int
 deriving Repr, Inhabited, DecidableEq
@@ -114,6 +128,8 @@ structure MetroDrawing where
   commands : Array MapCommand
   selected : Int
   layout : MetroLayout
+  rowLineStart : Array Int
+  rowEnd : Array Int
 deriving Repr, Inhabited, DecidableEq
 
 structure MapGrid where
@@ -528,6 +544,81 @@ def repairsNote (repairs : Int) (ascii : Bool) : String :=
   else
     glyph "repair" ascii ++ "" ++ toString repairs ++ " repairs"
 
+def noteKind (station : MapStation) (k : Int) : Int :=
+  let loop := if hasLoopNote station then 1 else 0
+  let redone := if station.redone > 0 then 1 else 0
+  let repairs := if station.repairs > 0 then 1 else 0
+  if k < loop then
+    0
+  else
+    if k < loop + redone then
+      1
+    else
+      if k < loop + redone + repairs then
+        2
+      else
+        3
+
+def noteWords (station : MapStation) (k : Int) : String :=
+  let kind := noteKind station k
+  if kind = 0 then
+    if station.tries ≠ "" then
+      if JSString.indexOf station.tries "try " = 0 then
+        JSString.slice station.tries 4 (station.tries.length : Int)
+      else
+        station.tries
+    else
+      "up to " ++ toString station.cap
+  else
+    if kind = 1 then
+      "" ++ toString station.redone
+    else
+      if kind = 2 then
+        if station.repairs = 1 then
+          "1 repair"
+        else
+          "" ++ toString station.repairs ++ " repairs"
+      else
+        "may stop"
+
+def notePrefix (station : MapStation) (k : Int) (ascii : Bool) : String :=
+  let kind := noteKind station k
+  if kind = 0 then
+    if ascii ∧ JSString.indexOf station.tries "try " = 0 then
+      "try "
+    else
+      glyph "loop" ascii
+  else
+    if kind = 1 then
+      "redone " ++ glyph "times" ascii
+    else
+      if kind = 2 then
+        glyph "repair" ascii
+      else
+        ""
+
+def notePrefixRoom (station : MapStation) (k : Int) : Int :=
+  larger (notePrefix station k false).length (notePrefix station k true).length
+
+def noteShown (station : MapStation) (k : Int) (room : Int) (ascii : Bool) : String :=
+  let words := room - notePrefixRoom station k
+  if words ≥ 1 then
+    notePrefix station k ascii ++ cut (noteWords station k) words ascii
+  else
+    cut (notePrefix station k ascii ++ glyph "ellipsis" ascii) room ascii
+
+def noteTone (station : MapStation) (k : Int) : String :=
+  if k = 0 ∧ station.tries ≠ "" ∧ station.status = "now" then
+    "n"
+  else
+    "m"
+
+def moveTextFor (move : MapMove) (target : Int) (ascii : Bool) : String :=
+  if move.fold then
+    "+" ++ toString move.folded ++ " earlier"
+  else
+    glyph "jump" ascii ++ "to " ++ milestoneShortName target ++ glyph "dot" ascii ++ move.clock
+
 def tagText (tag : MapTag) (room : Int) (ascii : Bool) : String :=
   let markRoom := larger (statusMarkOf tag.status false).length (statusMarkOf tag.status true).length + 1
   let name := cut tag.name (room - markRoom) ascii
@@ -535,6 +626,19 @@ def tagText (tag : MapTag) (room : Int) (ascii : Bool) : String :=
     cut (statusMarkOf tag.status ascii) room ascii
   else
     statusMarkOf tag.status ascii ++ " " ++ name
+
+def rowFrom (grid : Array (Array String)) (y : Int) (k : Nat) : Array String :=
+  if k ≥ grid.size then
+    #[]
+  else
+    if k = y then
+      grid[k]!
+    else
+      rowFrom grid y (k + 1)
+termination_by grid.size - k
+
+def rowAt (grid : Array (Array String)) (y : Int) : Array String :=
+  rowFrom grid y 0
 
 def tagFrom (tags : Array MapTag) (first : Int) (next : Int) (t : Nat) : Bool :=
   if t ≥ tags.size then
@@ -545,6 +649,9 @@ def tagFrom (tags : Array MapTag) (first : Int) (next : Int) (t : Nat) : Bool :=
     else
       tagFrom tags first next (t + 1)
 termination_by tags.size - t
+
+def crossesAt (move : MapMove) (rows : Array Int) : Bool :=
+  move.fold ∨ move.«from» = move.«to» ∨ numberAt rows move.«from» noStation ≠ numberAt rows move.«to» otherStation
 
 def tagCountText (tag : MapTag) : String :=
   "  " ++ toString tag.done ++ " of " ++ toString tag.total ++ " done"
@@ -558,6 +665,15 @@ def nextTagFrom (tags : Array MapTag) (rows : Array Int) (xs : Array Int) (row :
     else
       nextTagFrom tags rows xs row x (u + 1) best
 termination_by tags.size - u
+
+def trackLabel (clock : String) (ascii : Bool) : String :=
+  if ascii then
+    " <-" ++ clock ++ " "
+  else
+    " " ++ glyph "jump" ascii ++ clock ++ " "
+
+def moveIsStub (layout : MetroLayout) (move : MapMove) (k : Int) : Bool :=
+  flagAt layout.moveCrosses k ∨ numberAt layout.stationSlot move.«from» 0 = numberAt layout.stationSlot move.«to» 0
 
 def selectedFrom (stations : Array MapStation) (k : Nat) : Int :=
   if k ≥ stations.size then
@@ -595,21 +711,21 @@ def commandAt (commands : Array MapCommand) (c : Int) : MapCommand :=
 def textCommand (x : Int) (y : Int) (text : String) (tones : String) : MapCommand :=
   { kind := "put", x := x, y := y, text := text, tones := tones, «to» := 0, track := false, selected := false }
 
+def segmentText (reach : Bool) (leftward : Bool) (ascii : Bool) : String :=
+  let along := if reach then glyph "solid" ascii else glyph "dotted" ascii
+  if leftward then
+    glyph "back" ascii ++ repeated along (mapGap - 2)
+  else
+    repeated along (mapGap - 1)
+
 def stationLine (layout : MetroLayout) (i : Int) : Int :=
   numberAt layout.rowLine (numberAt layout.stationRow i 0) 0
 
-def rowFrom (grid : Array (Array String)) (y : Int) (k : Nat) : Array String :=
-  if k ≥ grid.size then
-    #[]
+def leadOf (text : String) : Int :=
+  if JSString.slice text 0 1 = " " then
+    1
   else
-    if k = y then
-      grid[k]!
-    else
-      rowFrom grid y (k + 1)
-termination_by grid.size - k
-
-def rowAt (grid : Array (Array String)) (y : Int) : Array String :=
-  rowFrom grid y 0
+    0
 
 def ownersFrom (grid : Array (Array Int)) (y : Int) (k : Nat) : Array Int :=
   if k ≥ grid.size then

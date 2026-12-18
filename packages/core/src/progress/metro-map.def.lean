@@ -232,6 +232,7 @@ method mayStop (station : MapStation) returns (res : Bool)
     return Pure.mayStop station
 
 method notesUnder (station : MapStation) returns (res : Int)
+  ensures ensures_1: (res = Pure.notesUnder station : Prop)
   do
     return Pure.notesUnder station
 
@@ -243,128 +244,180 @@ method repairsNote (repairs : Int) (ascii : Bool) returns (res : String)
   do
     return Pure.repairsNote repairs ascii
 
-method noteTexts (station : MapStation) (ascii : Bool) returns (res : Array String)
+method noteKind (station : MapStation) (k : Int) returns (res : Int)
+  do
+    return Pure.noteKind station k
+
+method noteWords (station : MapStation) (k : Int) returns (res : String)
+  do
+    return Pure.noteWords station k
+
+method notePrefix (station : MapStation) (k : Int) (ascii : Bool) returns (res : String)
+  do
+    return Pure.notePrefix station k ascii
+
+method notePrefixRoom (station : MapStation) (k : Int) returns (res : Int)
+  do
+    return Pure.notePrefixRoom station k
+
+method noteShown (station : MapStation) (k : Int) (room : Int) (ascii : Bool) returns (res : String)
+  ensures ensures_1: (res = Pure.noteShown station k room ascii : Prop)
+  do
+    return Pure.noteShown station k room ascii
+
+method noteTone (station : MapStation) (k : Int) returns (res : String)
+  ensures ensures_1: (res = Pure.noteTone station k : Prop)
+  do
+    return Pure.noteTone station k
+
+method noteTexts (station : MapStation) (room : Int) (ascii : Bool) returns (res : Array String)
   ensures ensures_1: (res.size = Pure.notesUnder station : Prop)
-  ensures ensures_2: (station.tries ≠ "" → res.size > 0 ∧ res[0]! = Pure.glyph "loop" ascii ++ Pure.triesWord station.tries ascii : Prop)
-  ensures ensures_3: (station.tries = "" → station.cap > 0 → station.status = "to-do" → res.size > 0 ∧ res[0]! = Pure.capNote station.cap ascii : Prop)
-  ensures ensures_4: (Pure.mayStop station → res.size > 0 ∧ res[res.size - 1]! = "may stop" : Prop)
-  ensures ensures_5: (station.redone > 0 → res[if Pure.hasLoopNote station then 1 else 0]! = Pure.redoneNote station.redone ascii : Prop)
-  ensures ensures_6: (station.repairs > 0 → res[(if Pure.hasLoopNote station then 1 else 0) + (if station.redone > 0 then 1 else 0)]! = Pure.repairsNote station.repairs ascii : Prop)
+  ensures ensures_2: (∀ k : Nat, k < res.size → res[k]! = Pure.noteShown station k room ascii : Prop)
+  ensures ensures_3: (∀ k : Nat, k < res.size → room - Pure.notePrefixRoom station k ≥ 1 → res[k]! = Pure.notePrefix station k ascii ++ Pure.cut (Pure.noteWords station k) (room - Pure.notePrefixRoom station k) ascii : Prop)
+  ensures ensures_4: (Pure.mayStop station → res.size > 0 ∧ Pure.noteWords station (res.size - 1) = "may stop" ∧ Pure.notePrefix station (res.size - 1) ascii = "" : Prop)
+  ensures ensures_5: (∀ k : Nat, k < res.size → Pure.noteWords station k ≠ "" → Pure.notePrefixRoom station k + (Pure.noteWords station k).length ≤ room → res[k]! = Pure.notePrefix station k ascii ++ Pure.noteWords station k : Prop)
   do
     let mut notes : Array String := #[]
-    let word := if ascii then station.tries else if JSString.indexOf station.tries "try " = 0 then JSString.slice station.tries 4 (station.tries.length : Int) else station.tries
-    if station.tries ≠ "" then
-      let _t0 ← glyph "loop" ascii
-      notes := Array.push notes (_t0 ++ word)
-    else if station.cap > 0 && station.status = "to-do" then
-      let _t1 ← glyph "loop" ascii
-      notes := Array.push notes ("" ++ _t1 ++ "up to " ++ toString station.cap)
-    if station.redone > 0 then
-      let _t2 ← glyph "times" ascii
-      notes := Array.push notes ("redone " ++ _t2 ++ toString station.redone)
-    if station.repairs > 0 then
-      let _t3 ← glyph "repair" ascii
-      notes := Array.push notes ("" ++ _t3 ++ toString station.repairs ++ " repair" ++ (if station.repairs = 1 then "" else "s"))
-    if station.milestone = 6 && (station.status = "to-do" || station.status = "now") then
-      notes := Array.push notes "may stop"
+    let _t0 ← notesUnder station
+    let count := _t0
+    let mut k : Nat := 0
+    while k < count
+      invariant invariant_1: (k ≤ count : Prop)
+      invariant invariant_2: (notes.size = k : Prop)
+      invariant invariant_3: (∀ m : Nat, m < notes.size → notes[m]! = Pure.noteShown station m room ascii : Prop)
+      decreasing (count - k).toNat
+    do
+      let _t1 ← noteShown station k room ascii
+      notes := Array.push notes _t1
+      k := k + 1
     return notes
 
 method noteTones (station : MapStation) returns (res : Array String)
   ensures ensures_1: (res.size = Pure.notesUnder station : Prop)
-  ensures ensures_2: (station.tries ≠ "" → res.size > 0 ∧ res[0]! = (if station.status = "now" then "n" else "m") : Prop)
-  ensures ensures_3: (∀ k : Nat, k < res.size → k > 0 ∨ station.tries = "" → res[k]! = "m" : Prop)
+  ensures ensures_2: (∀ k : Nat, k < res.size → res[k]! = Pure.noteTone station k : Prop)
+  ensures ensures_3: (station.tries ≠ "" → res.size > 0 ∧ res[0]! = (if station.status = "now" then "n" else "m") : Prop)
+  ensures ensures_4: (∀ k : Nat, k < res.size → k > 0 ∨ station.tries = "" → res[k]! = "m" : Prop)
   do
     let mut tones : Array String := #[]
-    if station.tries ≠ "" then
-      tones := Array.push tones (if station.status = "now" then "n" else "m")
-    else if station.cap > 0 && station.status = "to-do" then
-      tones := Array.push tones "m"
-    if station.redone > 0 then
-      tones := Array.push tones "m"
-    if station.repairs > 0 then
-      tones := Array.push tones "m"
-    if station.milestone = 6 && (station.status = "to-do" || station.status = "now") then
-      tones := Array.push tones "m"
+    let _t2 ← notesUnder station
+    let count := _t2
+    let mut k : Nat := 0
+    while k < count
+      invariant invariant_1: (k ≤ count : Prop)
+      invariant invariant_2: (tones.size = k : Prop)
+      invariant invariant_3: (∀ m : Nat, m < tones.size → tones[m]! = Pure.noteTone station m : Prop)
+      decreasing (count - k).toNat
+    do
+      let _t3 ← noteTone station k
+      tones := Array.push tones _t3
+      k := k + 1
     return tones
 
-method moveText (move : MapMove) (stations : Array MapStation) (ascii : Bool) returns (res : String)
+method moveTextFor (move : MapMove) (target : Int) (ascii : Bool) returns (res : String)
+  ensures ensures_1: (res = Pure.moveTextFor move target ascii : Prop)
   do
-    if move.fold then
-      return "+" ++ toString move.folded ++ " earlier"
-    let _t4 ← milestoneAt stations move.«to»
-    let target := milestoneShortName _t4
-    let _t5 ← glyph "jump" ascii
-    let _t6 ← glyph "dot" ascii
-    return _t5 ++ "to " ++ target ++ _t6 ++ move.clock
+    return Pure.moveTextFor move target ascii
+
+method moveText (move : MapMove) (stations : Array MapStation) (ascii : Bool) returns (res : String)
+  ensures ensures_1: (res = Pure.moveTextFor move (if move.«to» ≥ 0 ∧ move.«to» < stations.size then (stations[(move.«to»).toNat]!).milestone else noStation) ascii : Prop)
+  do
+    let _t5 ← milestoneAt stations move.«to»
+    let _t4 ← moveTextFor move _t5 ascii
+    return _t4
 
 method tagText (tag : MapTag) (room : Int) (ascii : Bool) returns (res : String)
   do
     return Pure.tagText tag room ascii
+
+method rowFrom (grid : Array (Array String)) (y : Int) (k : Nat) returns (res : Array String)
+  do
+    return Pure.rowFrom grid y k
+
+method rowAt (grid : Array (Array String)) (y : Int) returns (res : Array String)
+  do
+    return Pure.rowAt grid y
+
+method rowOf (grid : Array (Array String)) (y : Int) returns (res : Array String)
+  ensures ensures_1: (res = Pure.rowAt grid y : Prop)
+  do
+    let mut found : Array String := #[]
+    let mut hit : Bool := false
+    let mut k : Nat := 0
+    while k < grid.size && !(hit)
+      invariant invariant_1: (k ≤ grid.size : Prop)
+      invariant invariant_2: (hit → found = Pure.rowAt grid y : Prop)
+      invariant invariant_3: (¬(hit) → found.size = 0 ∧ Pure.rowFrom grid y k = Pure.rowAt grid y : Prop)
+      decreasing grid.size - k
+    do
+      if k = y then
+        found := grid[k]!
+        hit := true
+      k := k + 1
+    return found
 
 method mapTexts (stations : Array MapStation) (moves : Array MapMove) (tags : Array MapTag) (width : Int) (ascii : Bool) returns (res : MapTexts)
   ensures ensures_1: ((res.labels).size = stations.size : Prop)
   ensures ensures_2: (∀ i : Nat, i < stations.size → Pure.textAt res.labels i = Pure.cut (milestoneShortName (stations[i]!).milestone) (labelRoom width) ascii : Prop)
   ensures ensures_3: ((res.tags).size = tags.size : Prop)
   ensures ensures_4: (∀ t : Nat, t < tags.size → Pure.textAt res.tags t = Pure.tagText tags[t]! (labelRoom width) ascii : Prop)
+  ensures ensures_5: ((res.notes).size = stations.size : Prop)
+  ensures ensures_6: ((res.noteTones).size = stations.size : Prop)
+  ensures ensures_7: (∀ i : Nat, i < stations.size → (Pure.rowAt res.notes i).size = Pure.notesUnder stations[i]! ∧ (Pure.rowAt res.noteTones i).size = Pure.notesUnder stations[i]! : Prop)
+  ensures ensures_8: (∀ i : Nat, ∀ k : Nat, i < stations.size → k < Pure.notesUnder stations[i]! → Pure.textAt (Pure.rowAt res.notes i) k = Pure.noteShown stations[i]! k (labelRoom width) ascii ∧ Pure.textAt (Pure.rowAt res.noteTones i) k = Pure.noteTone stations[i]! k : Prop)
+  ensures ensures_9: ((res.moves).size = moves.size : Prop)
+  ensures ensures_10: (∀ k : Nat, k < moves.size → Pure.textAt res.moves k = Pure.cut (Pure.moveTextFor moves[k]! (if (moves[k]!).«to» ≥ 0 ∧ (moves[k]!).«to» < stations.size then (stations[((moves[k]!).«to»).toNat]!).milestone else noStation) ascii) (stubRoom width) ascii : Prop)
   do
     let room := labelRoom width
     let longRoom := stubRoom width
     let mut labels : Array String := #[]
-    let mut noteStation : Array Int := #[]
-    let mut notes : Array String := #[]
-    let mut toneList : Array String := #[]
+    let mut notes : Array (Array String) := #[]
+    let mut toneList : Array (Array String) := #[]
     let mut i : Nat := 0
     while i < stations.size
       invariant invariant_1: (i ≤ stations.size : Prop)
       invariant invariant_2: (labels.size = i : Prop)
-      invariant invariant_3: (∀ j : Nat, j < i → Pure.textAt labels j = Pure.cut (milestoneShortName (stations[j]!).milestone) (labelRoom width) ascii : Prop)
+      invariant invariant_3: (notes.size = i : Prop)
+      invariant invariant_4: (toneList.size = i : Prop)
+      invariant invariant_5: (∀ j : Nat, j < i → Pure.textAt labels j = Pure.cut (milestoneShortName (stations[j]!).milestone) (labelRoom width) ascii : Prop)
+      invariant invariant_6: (∀ j : Nat, j < i → (Pure.rowAt notes j).size = Pure.notesUnder stations[j]! ∧ (Pure.rowAt toneList j).size = Pure.notesUnder stations[j]! : Prop)
+      invariant invariant_7: (∀ j : Nat, ∀ m : Nat, j < i → m < Pure.notesUnder stations[j]! → Pure.textAt (Pure.rowAt notes j) m = Pure.noteShown stations[j]! m (labelRoom width) ascii ∧ Pure.textAt (Pure.rowAt toneList j) m = Pure.noteTone stations[j]! m : Prop)
       decreasing stations.size - i
     do
       let station := stations[i]!
-      let _t7 ← cut (milestoneShortName station.milestone) room ascii
-      labels := Array.push labels _t7
-      let _t8 ← noteTexts station ascii
-      let mut texts : Array String := _t8
-      let _t9 ← noteTones station
-      let mut noteCodes : Array String := _t9
-      let mut n : Nat := 0
-      while n < texts.size
-        decreasing texts.size - n
-      do
-        noteStation := Array.push noteStation i
-        let _t10 ← cut texts[n]! room ascii
-        notes := Array.push notes _t10
-        let _t11 ← textOf noteCodes n
-        toneList := Array.push toneList _t11
-        n := n + 1
+      let _t6 ← cut (milestoneShortName station.milestone) room ascii
+      labels := Array.push labels _t6
+      let _t7 ← noteTexts station room ascii
+      notes := Array.push notes _t7
+      let _t8 ← noteTones station
+      toneList := Array.push toneList _t8
       i := i + 1
     let mut tagTexts : Array String := #[]
     let mut tagToneList : Array String := #[]
     let mut tagWhole : Array Bool := #[]
     let mut t : Nat := 0
     while t < tags.size
-      invariant invariant_4: (t ≤ tags.size : Prop)
-      invariant invariant_5: (tagTexts.size = t : Prop)
-      invariant invariant_6: (∀ j : Nat, j < t → Pure.textAt tagTexts j = Pure.tagText tags[j]! (labelRoom width) ascii : Prop)
+      invariant invariant_8: (t ≤ tags.size : Prop)
+      invariant invariant_9: (tagTexts.size = t : Prop)
+      invariant invariant_10: (∀ j : Nat, j < t → Pure.textAt tagTexts j = Pure.tagText tags[j]! (labelRoom width) ascii : Prop)
       decreasing tags.size - t
     do
       let tag := tags[t]!
       let mark := statusMarkOf tag.status ascii
-      let _t12 ← larger (statusMarkOf tag.status false).length (statusMarkOf tag.status true).length
-      let markRoom := _t12 + 1
-      let _t13 ← cut tag.name (room - markRoom) ascii
-      let name := _t13
+      let _t9 ← larger (statusMarkOf tag.status false).length (statusMarkOf tag.status true).length
+      let markRoom := _t9 + 1
+      let _t10 ← cut tag.name (room - markRoom) ascii
+      let name := _t10
       let mut _branch0 : String := (default : String)
       if name = "" then
-        let _t14 ← cut mark room ascii
-        _branch0 := _t14
+        let _t11 ← cut mark room ascii
+        _branch0 := _t11
       else
         _branch0 := mark ++ " " ++ name
       let shown := _branch0
-      let _t16 ← statusTone tag.status
-      let _t15 ← repeatOf _t16 mark.length
-      let _t17 ← repeatOf "g" (tag.name).length
-      let tagCodes := _t15 ++ " " ++ _t17
+      let _t13 ← statusTone tag.status
+      let _t12 ← repeatOf _t13 mark.length
+      let _t14 ← repeatOf "g" (tag.name).length
+      let tagCodes := _t12 ++ " " ++ _t14
       tagTexts := Array.push tagTexts shown
       tagToneList := Array.push tagToneList (JSString.slice tagCodes 0 shown.length)
       tagWhole := Array.push tagWhole (name ≠ "")
@@ -372,46 +425,41 @@ method mapTexts (stations : Array MapStation) (moves : Array MapMove) (tags : Ar
     let mut moveTexts : Array String := #[]
     let mut k : Nat := 0
     while k < moves.size
+      invariant invariant_11: (k ≤ moves.size : Prop)
+      invariant invariant_12: (moveTexts.size = k : Prop)
+      invariant invariant_13: (∀ j : Nat, j < k → Pure.textAt moveTexts j = Pure.cut (Pure.moveTextFor moves[j]! (if (moves[j]!).«to» ≥ 0 ∧ (moves[j]!).«to» < stations.size then (stations[((moves[j]!).«to»).toNat]!).milestone else noStation) ascii) (stubRoom width) ascii : Prop)
       decreasing moves.size - k
     do
-      let _t19 ← moveText moves[k]! stations ascii
-      let _t18 ← cut _t19 longRoom ascii
-      moveTexts := Array.push moveTexts _t18
+      let _t16 ← moveText moves[k]! stations ascii
+      let _t15 ← cut _t16 longRoom ascii
+      moveTexts := Array.push moveTexts _t15
       k := k + 1
-    return { labels := labels, noteStation := noteStation, notes := notes, noteTones := toneList, tags := tagTexts, tagTones := tagToneList, tagWhole := tagWhole, moves := moveTexts }
+    return { labels := labels, notes := notes, noteTones := toneList, tags := tagTexts, tagTones := tagToneList, tagWhole := tagWhole, moves := moveTexts }
 
 method stationWidth (texts : MapTexts) (station : Int) returns (res : Int)
   ensures ensures_1: (res ≥ Pure.larger 1 (Pure.textAt texts.labels station).length : Prop)
   do
-    let _t20 ← textOf texts.labels station
-    let label := _t20
-    let _t21 ← larger 1 label.length
-    let mut widest : Int := _t21
+    let _t17 ← textOf texts.labels station
+    let label := _t17
+    let _t18 ← rowOf texts.notes station
+    let mut notes : Array String := _t18
+    let _t19 ← larger 1 label.length
+    let mut widest : Int := _t19
     let mut n : Nat := 0
-    while n < (texts.notes).size
+    while n < notes.size
       invariant invariant_1: (widest ≥ Pure.larger 1 (Pure.textAt texts.labels station).length : Prop)
-      decreasing (texts.notes).size - n
+      decreasing notes.size - n
     do
-      let _t22 ← textOf texts.notes n
-      let note := _t22
-      let _t23 ← numberOf texts.noteStation n noStation
-      if _t23 = station then
-        widest ← larger widest note.length
+      widest ← larger widest (notes[n]!).length
       n := n + 1
     return widest
 
 method noteCount (texts : MapTexts) (station : Int) returns (res : Int)
+  ensures ensures_1: (res = (Pure.rowAt texts.notes station).size : Prop)
   do
-    let mut count : Int := 0
-    let mut n : Nat := 0
-    while n < (texts.noteStation).size
-      decreasing (texts.noteStation).size - n
-    do
-      let _t24 ← numberOf texts.noteStation n noStation
-      if _t24 = station then
-        count := count + 1
-      n := n + 1
-    return count
+    let _t20 ← rowOf texts.notes station
+    let mut notes : Array String := _t20
+    return notes.size
 
 method placeSnake (count : Int) (perRow : Int) returns (res : SnakePlaces)
   requires require_1: (count ≥ 0 : Prop)
@@ -514,49 +562,65 @@ method tagIn (tags : Array MapTag) (first : Int) (next : Int) returns (res : Boo
       t := t + 1
     return found
 
+method crossesAt (move : MapMove) (rows : Array Int) returns (res : Bool)
+  do
+    return Pure.crossesAt move rows
+
 method crossesRows (move : MapMove) (rows : Array Int) returns (res : Bool)
   ensures ensures_1: (res = (move.fold ∨ move.«from» = move.«to» ∨ Pure.numberAt rows move.«from» noStation ≠ Pure.numberAt rows move.«to» otherStation) : Prop)
+  ensures ensures_2: (res = Pure.crossesAt move rows : Prop)
   do
     let mut _branch1 : Bool := move.fold || move.«from» = move.«to»
     if !(_branch1) then
-      let _t25 ← numberOf rows move.«from» noStation
-      let _t26 ← numberOf rows move.«to» otherStation
-      _branch1 := _t25 ≠ _t26
+      let _t21 ← numberOf rows move.«from» noStation
+      let _t22 ← numberOf rows move.«to» otherStation
+      _branch1 := _t21 ≠ _t22
     return _branch1
 
 method moveStarts (moves : Array MapMove) (rows : Array Int) (xs : Array Int) (uni : MapTexts) (asc : MapTexts) (perRow : Int) (narrow : Bool) returns (res : Array Int)
+  ensures ensures_1: (res.size = moves.size : Prop)
+  ensures ensures_2: (∀ k : Nat, k < moves.size → ¬(Pure.crossesAt moves[k]! rows) → res[k]! = Pure.numberAt xs (moves[k]!).«from» 0 : Prop)
+  ensures ensures_3: (∀ k : Nat, k < moves.size → perRow = 1 → Pure.numberAt xs (moves[k]!).«from» 0 = (if narrow then 0 else 2) → res[k]! = Pure.numberAt xs (moves[k]!).«from» 0 : Prop)
+  ensures ensures_4: (∀ k : Nat, k < moves.size → res[k]! ≥ Pure.numberAt xs (moves[k]!).«from» 0 : Prop)
   do
     let mut starts : Array Int := #[]
     let mut legs : Array Int := #[]
     let mut legRow : Int := noStation
     let mut k : Nat := 0
     while k < moves.size
+      invariant invariant_1: (k ≤ moves.size : Prop)
+      invariant invariant_2: (starts.size = k : Prop)
+      invariant invariant_3: (∀ j : Nat, j < k → ¬(Pure.crossesAt moves[j]! rows) → starts[j]! = Pure.numberAt xs (moves[j]!).«from» 0 : Prop)
+      invariant invariant_4: (∀ j : Nat, j < k → perRow = 1 → Pure.numberAt xs (moves[j]!).«from» 0 = (if narrow then 0 else 2) → starts[j]! = Pure.numberAt xs (moves[j]!).«from» 0 : Prop)
+      invariant invariant_5: (∀ j : Nat, j < k → starts[j]! ≥ Pure.numberAt xs (moves[j]!).«from» 0 : Prop)
       decreasing moves.size - k
     do
       let move := moves[k]!
-      let _t27 ← numberOf rows move.«from» noStation
-      let row := _t27
+      let _t23 ← numberOf rows move.«from» noStation
+      let row := _t23
       if row ≠ legRow then
         legs := #[]
         legRow := row
-      let _t28 ← numberOf xs move.«from» 0
-      let x := _t28
-      let _t29 ← crossesRows move rows
-      if !(_t29) then
+      let _t24 ← numberOf xs move.«from» 0
+      let x := _t24
+      let _t25 ← crossesRows move rows
+      if !(_t25) then
         legs := Array.push legs x
-        let _t30 ← numberOf xs move.«to» 0
-        legs := Array.push legs _t30
+        let _t26 ← numberOf xs move.«to» 0
+        legs := Array.push legs _t26
         starts := Array.push starts x
       else
-        let _t31 ← textOf uni.moves k
-        let uniText := _t31
-        let _t32 ← textOf asc.moves k
-        let ascText := _t32
-        let _t33 ← larger uniText.length ascText.length
-        let textWidth := _t33
+        let _t27 ← textOf uni.moves k
+        let uniText := _t27
+        let _t28 ← textOf asc.moves k
+        let ascText := _t28
+        let _t29 ← larger uniText.length ascText.length
+        let textWidth := _t29
         let mut start : Int := x
         let mut slot : Nat := 0
         while slot < perRow
+          invariant invariant_6: (perRow = 1 → x = (if narrow then 0 else 2) → start = x : Prop)
+          invariant invariant_7: (start ≥ x : Prop)
           decreasing (perRow - slot).toNat
         do
           let leg := if narrow then 0 else mapMargin + mapGap * slot
@@ -581,6 +645,8 @@ method textEnds (moves : Array MapMove) (tags : Array MapTag) (rows : Array Int)
   ensures ensures_1: (res.size ≥ xs.size + tags.size : Prop)
   ensures ensures_2: (∀ m : Nat, m < xs.size → res[m]! ≥ xs[m]! + Pure.larger 1 (Pure.textAt uni.labels m).length ∧ res[m]! ≥ xs[m]! + Pure.larger 1 (Pure.textAt asc.labels m).length : Prop)
   ensures ensures_3: (∀ u : Nat, u < tags.size → res[xs.size + u]! ≥ Pure.numberAt xs (tags[u]!).station 0 + (Pure.textAt uni.tags u).length ∧ res[xs.size + u]! ≥ Pure.numberAt xs (tags[u]!).station 0 + (Pure.textAt asc.tags u).length : Prop)
+  ensures ensures_4: (res.size = xs.size + tags.size + moves.size : Prop)
+  ensures ensures_5: (∀ k : Nat, k < moves.size → Pure.crossesAt moves[k]! rows → res[xs.size + tags.size + k]! ≥ Pure.numberAt starts k 0 + (Pure.textAt uni.moves k).length ∧ res[xs.size + tags.size + k]! ≥ Pure.numberAt starts k 0 + (Pure.textAt asc.moves k).length : Prop)
   do
     let room := labelRoom width
     let mut ends : Array Int := #[]
@@ -591,10 +657,10 @@ method textEnds (moves : Array MapMove) (tags : Array MapTag) (rows : Array Int)
       invariant invariant_3: (∀ m : Nat, m < i → ends[m]! ≥ xs[m]! + Pure.larger 1 (Pure.textAt uni.labels m).length ∧ ends[m]! ≥ xs[m]! + Pure.larger 1 (Pure.textAt asc.labels m).length : Prop)
       decreasing xs.size - i
     do
-      let _t34 ← numberOf xs i 0
-      let _t35 ← stationWidth uni i
-      let _t36 ← stationWidth asc i
-      ends := Array.push ends (sharedEnd _t34 _t35 _t36)
+      let _t30 ← numberOf xs i 0
+      let _t31 ← stationWidth uni i
+      let _t32 ← stationWidth asc i
+      ends := Array.push ends (sharedEnd _t30 _t31 _t32)
       i := i + 1
     let mut t : Nat := 0
     while t < tags.size
@@ -605,37 +671,38 @@ method textEnds (moves : Array MapMove) (tags : Array MapTag) (rows : Array Int)
       decreasing tags.size - t
     do
       let tag := tags[t]!
-      let _t37 ← smaller room ((tag.name).length + 4)
-      let reserve := _t37
-      let _t38 ← numberOf xs tag.station 0
-      let tagX := _t38
-      let _t39 ← textOf uni.tags t
-      let uniTag := _t39
-      let _t40 ← textOf asc.tags t
-      let ascTag := _t40
-      let _t41 ← larger uniTag.length reserve
-      let uniWidth := _t41
-      let _t42 ← larger ascTag.length reserve
-      let ascWidth := _t42
+      let _t33 ← smaller room ((tag.name).length + 4)
+      let reserve := _t33
+      let _t34 ← numberOf xs tag.station 0
+      let tagX := _t34
+      let _t35 ← textOf uni.tags t
+      let uniTag := _t35
+      let _t36 ← textOf asc.tags t
+      let ascTag := _t36
+      let _t37 ← larger uniTag.length reserve
+      let uniWidth := _t37
+      let _t38 ← larger ascTag.length reserve
+      let ascWidth := _t38
       ends := Array.push ends (sharedEnd tagX uniWidth ascWidth)
       t := t + 1
     let mut k : Nat := 0
     while k < moves.size
-      invariant invariant_8: (ends.size ≥ xs.size + tags.size : Prop)
-      invariant invariant_9: (∀ m : Nat, m < xs.size → ends[m]! ≥ xs[m]! + Pure.larger 1 (Pure.textAt uni.labels m).length ∧ ends[m]! ≥ xs[m]! + Pure.larger 1 (Pure.textAt asc.labels m).length : Prop)
-      invariant invariant_10: (∀ u : Nat, u < tags.size → ends[xs.size + u]! ≥ Pure.numberAt xs (tags[u]!).station 0 + (Pure.textAt uni.tags u).length ∧ ends[xs.size + u]! ≥ Pure.numberAt xs (tags[u]!).station 0 + (Pure.textAt asc.tags u).length : Prop)
+      invariant invariant_8: (k ≤ moves.size : Prop)
+      invariant invariant_9: (ends.size = xs.size + tags.size + k : Prop)
+      invariant invariant_10: (∀ m : Nat, m < xs.size → ends[m]! ≥ xs[m]! + Pure.larger 1 (Pure.textAt uni.labels m).length ∧ ends[m]! ≥ xs[m]! + Pure.larger 1 (Pure.textAt asc.labels m).length : Prop)
+      invariant invariant_11: (∀ u : Nat, u < tags.size → ends[xs.size + u]! ≥ Pure.numberAt xs (tags[u]!).station 0 + (Pure.textAt uni.tags u).length ∧ ends[xs.size + u]! ≥ Pure.numberAt xs (tags[u]!).station 0 + (Pure.textAt asc.tags u).length : Prop)
+      invariant invariant_12: (∀ j : Nat, j < k → Pure.crossesAt moves[j]! rows → ends[xs.size + tags.size + j]! ≥ Pure.numberAt starts j 0 + (Pure.textAt uni.moves j).length ∧ ends[xs.size + tags.size + j]! ≥ Pure.numberAt starts j 0 + (Pure.textAt asc.moves j).length : Prop)
       decreasing moves.size - k
     do
-      let _t43 ← crossesRows moves[k]! rows
-      let crosses := _t43
-      let _t44 ← numberOf starts k 0
-      let moveX := _t44
-      let _t45 ← textOf uni.moves k
-      let uniMove := _t45
-      let _t46 ← textOf asc.moves k
-      let ascMove := _t46
-      if crosses then
-        ends := Array.push ends (sharedEnd moveX uniMove.length ascMove.length)
+      let _t39 ← crossesRows moves[k]! rows
+      let crosses := _t39
+      let _t40 ← numberOf starts k 0
+      let moveX := _t40
+      let _t41 ← textOf uni.moves k
+      let uniMove := _t41
+      let _t42 ← textOf asc.moves k
+      let ascMove := _t42
+      ends := Array.push ends (if crosses then sharedEnd moveX uniMove.length ascMove.length else 0)
       k := k + 1
     return ends
 
@@ -652,15 +719,20 @@ method layoutCandidate (stations : Array MapStation) (moves : Array MapMove) (ta
   ensures ensures_9: (∀ i : Nat, i < (res.xs).size → i < (res.rows).size → i < (res.slots).size → res.xs[i]! = (if narrow then 0 else if Int.tmod res.rows[i]! 2 = 1 then 2 + 12 * (perRow - 1 - res.slots[i]!) else 2 + 12 * res.slots[i]!) : Prop)
   ensures ensures_10: (∀ i : Nat, i < stations.size → res.xs[i]! + Pure.larger 1 (Pure.textAt uni.labels i).length < res.turn ∧ res.xs[i]! + Pure.larger 1 (Pure.textAt asc.labels i).length < res.turn : Prop)
   ensures ensures_11: (∀ t : Nat, t < tags.size → Pure.numberAt res.xs (tags[t]!).station 0 + (Pure.textAt uni.tags t).length < res.turn ∧ Pure.numberAt res.xs (tags[t]!).station 0 + (Pure.textAt asc.tags t).length < res.turn : Prop)
+  ensures ensures_12: ((res.starts).size = moves.size : Prop)
+  ensures ensures_13: (∀ k : Nat, k < moves.size → Pure.crossesAt moves[k]! res.rows → Pure.numberAt res.starts k 0 + (Pure.textAt uni.moves k).length < res.turn ∧ Pure.numberAt res.starts k 0 + (Pure.textAt asc.moves k).length < res.turn : Prop)
+  ensures ensures_14: (∀ k : Nat, k < moves.size → ¬(Pure.crossesAt moves[k]! res.rows) → res.starts[k]! = Pure.numberAt res.xs (moves[k]!).«from» 0 : Prop)
+  ensures ensures_15: (∀ k : Nat, k < moves.size → perRow = 1 → Pure.numberAt res.xs (moves[k]!).«from» 0 = (if narrow then 0 else 2) → res.starts[k]! = Pure.numberAt res.xs (moves[k]!).«from» 0 : Prop)
+  ensures ensures_16: (∀ k : Nat, k < moves.size → res.starts[k]! ≥ Pure.numberAt res.xs (moves[k]!).«from» 0 : Prop)
   do
-    let _t47 ← placeSnake stations.size perRow
-    let places := _t47
-    let _t48 ← stationColumns places.rows places.slots perRow narrow
-    let mut xs : Array Int := _t48
-    let _t49 ← moveStarts moves places.rows xs uni asc perRow narrow
-    let mut starts : Array Int := _t49
-    let _t50 ← textEnds moves tags places.rows xs starts uni asc width
-    let mut ends : Array Int := _t50
+    let _t43 ← placeSnake stations.size perRow
+    let places := _t43
+    let _t44 ← stationColumns places.rows places.slots perRow narrow
+    let mut xs : Array Int := _t44
+    let _t45 ← moveStarts moves places.rows xs uni asc perRow narrow
+    let mut starts : Array Int := _t45
+    let _t46 ← textEnds moves tags places.rows xs starts uni asc width
+    let mut ends : Array Int := _t46
     let turn := turnColumn ends
     return { rows := places.rows, slots := places.slots, xs := xs, starts := starts, turn := turn }
 
@@ -684,22 +756,27 @@ method rowStarts (rows : Array Int) returns (res : Array Int)
     do
       let mut _branch2 : Bool := i = 0
       if !(_branch2) then
-        let _t51 ← numberOf rows (i - 1) 0
-        _branch2 := rows[i]! ≠ _t51
+        let _t47 ← numberOf rows (i - 1) 0
+        _branch2 := rows[i]! ≠ _t47
       if _branch2 then
         starts := Array.push starts i
       i := i + 1
     return starts
 
 method crossings (moves : Array MapMove) (rows : Array Int) returns (res : Array Bool)
+  ensures ensures_1: (res.size = moves.size : Prop)
+  ensures ensures_2: (∀ k : Nat, k < moves.size → res[k]! = Pure.crossesAt moves[k]! rows : Prop)
   do
     let mut out : Array Bool := #[]
     let mut k : Nat := 0
     while k < moves.size
+      invariant invariant_1: (k ≤ moves.size : Prop)
+      invariant invariant_2: (out.size = k : Prop)
+      invariant invariant_3: (∀ j : Nat, j < k → out[j]! = Pure.crossesAt moves[j]! rows : Prop)
       decreasing moves.size - k
     do
-      let _t52 ← crossesRows moves[k]! rows
-      out := Array.push out _t52
+      let _t48 ← crossesRows moves[k]! rows
+      out := Array.push out _t48
       k := k + 1
     return out
 
@@ -724,10 +801,10 @@ method tagCounts (tags : Array MapTag) (rows : Array Int) (xs : Array Int) (uni 
       decreasing tags.size - t
     do
       let tag := tags[t]!
-      let _t53 ← numberOf xs tag.station 0
-      let x := _t53
-      let _t54 ← numberOf rows tag.station noStation
-      let row := _t54
+      let _t49 ← numberOf xs tag.station 0
+      let x := _t49
+      let _t50 ← numberOf rows tag.station noStation
+      let row := _t50
       let mut nextTag : Int := turn
       let mut u : Nat := 0
       while u < tags.size
@@ -735,23 +812,23 @@ method tagCounts (tags : Array MapTag) (rows : Array Int) (xs : Array Int) (uni 
         invariant invariant_5: (Pure.nextTagFrom tags rows xs row x u nextTag = Pure.nextTagFrom tags rows xs row x 0 turn : Prop)
         decreasing tags.size - u
       do
-        let _t55 ← numberOf xs (tags[u]!).station 0
-        let other := _t55
-        let _t56 ← numberOf rows (tags[u]!).station otherStation
-        if _t56 = row && other > x then
+        let _t51 ← numberOf xs (tags[u]!).station 0
+        let other := _t51
+        let _t52 ← numberOf rows (tags[u]!).station otherStation
+        if _t52 = row && other > x then
           nextTag ← smaller nextTag other
         u := u + 1
-      let _t57 ← textOf uni.tags t
-      let uniTag := _t57
-      let _t58 ← textOf asc.tags t
-      let ascTag := _t58
-      let _t59 ← larger uniTag.length ascTag.length
-      let bare := _t59
+      let _t53 ← textOf uni.tags t
+      let uniTag := _t53
+      let _t54 ← textOf asc.tags t
+      let ascTag := _t54
+      let _t55 ← larger uniTag.length ascTag.length
+      let bare := _t55
       let count := "  " ++ toString tag.done ++ " of " ++ toString tag.total ++ " done"
-      let _t60 ← flagOf uni.tagWhole t
-      let uniWhole := _t60
-      let _t61 ← flagOf asc.tagWhole t
-      let ascWhole := _t61
+      let _t56 ← flagOf uni.tagWhole t
+      let uniWhole := _t56
+      let _t57 ← flagOf asc.tagWhole t
+      let ascWhole := _t57
       out := Array.push out (uniWhole && ascWhole && tagShowsCount x bare count.length nextTag turn)
       t := t + 1
     return out
@@ -773,6 +850,11 @@ method chooseLayout (stations : Array MapStation) (moves : Array MapMove) (tags 
   ensures ensures_14: (∀ i : Nat, i < ((res.chosen).xs).size → i < ((res.chosen).rows).size → i < ((res.chosen).slots).size → (res.chosen).xs[i]! = (if narrow then 0 else if Int.tmod (res.chosen).rows[i]! 2 = 1 then 2 + 12 * (res.perRow - 1 - (res.chosen).slots[i]!) else 2 + 12 * (res.chosen).slots[i]!) : Prop)
   ensures ensures_15: (∀ i : Nat, i < stations.size → (res.chosen).xs[i]! + Pure.larger 1 (Pure.textAt uni.labels i).length < (res.chosen).turn ∧ (res.chosen).xs[i]! + Pure.larger 1 (Pure.textAt asc.labels i).length < (res.chosen).turn : Prop)
   ensures ensures_16: (∀ t : Nat, t < tags.size → Pure.numberAt (res.chosen).xs (tags[t]!).station 0 + (Pure.textAt uni.tags t).length < (res.chosen).turn ∧ Pure.numberAt (res.chosen).xs (tags[t]!).station 0 + (Pure.textAt asc.tags t).length < (res.chosen).turn : Prop)
+  ensures ensures_17: (((res.chosen).starts).size = moves.size : Prop)
+  ensures ensures_18: (∀ k : Nat, k < moves.size → Pure.crossesAt moves[k]! (res.chosen).rows → Pure.numberAt (res.chosen).starts k 0 + (Pure.textAt uni.moves k).length < (res.chosen).turn ∧ Pure.numberAt (res.chosen).starts k 0 + (Pure.textAt asc.moves k).length < (res.chosen).turn : Prop)
+  ensures ensures_19: (∀ k : Nat, k < moves.size → ¬(Pure.crossesAt moves[k]! (res.chosen).rows) → (res.chosen).starts[k]! = Pure.numberAt (res.chosen).xs (moves[k]!).«from» 0 : Prop)
+  ensures ensures_20: (∀ k : Nat, k < moves.size → res.perRow = 1 → Pure.numberAt (res.chosen).xs (moves[k]!).«from» 0 = (if narrow then 0 else 2) → (res.chosen).starts[k]! = Pure.numberAt (res.chosen).xs (moves[k]!).«from» 0 : Prop)
+  ensures ensures_21: (∀ k : Nat, k < moves.size → (res.chosen).starts[k]! ≥ Pure.numberAt (res.chosen).xs (moves[k]!).«from» 0 : Prop)
   do
     let mut fits : Array Bool := #[]
     let mut found : Bool := false
@@ -795,13 +877,17 @@ method chooseLayout (stations : Array MapStation) (moves : Array MapMove) (tags 
       invariant invariant_13: (found → ∀ i : Nat, i < (chosen.xs).size → i < (chosen.rows).size → i < (chosen.slots).size → chosen.xs[i]! = (if narrow then 0 else if Int.tmod chosen.rows[i]! 2 = 1 then 2 + 12 * (picked - 1 - chosen.slots[i]!) else 2 + 12 * chosen.slots[i]!) : Prop)
       invariant invariant_14: (found → ∀ i : Nat, i < stations.size → chosen.xs[i]! + Pure.larger 1 (Pure.textAt uni.labels i).length < chosen.turn ∧ chosen.xs[i]! + Pure.larger 1 (Pure.textAt asc.labels i).length < chosen.turn : Prop)
       invariant invariant_15: (found → ∀ t : Nat, t < tags.size → Pure.numberAt chosen.xs (tags[t]!).station 0 + (Pure.textAt uni.tags t).length < chosen.turn ∧ Pure.numberAt chosen.xs (tags[t]!).station 0 + (Pure.textAt asc.tags t).length < chosen.turn : Prop)
+      invariant invariant_16: (found → (chosen.starts).size = moves.size : Prop)
+      invariant invariant_17: (found → ∀ k : Nat, k < moves.size → Pure.crossesAt moves[k]! chosen.rows → Pure.numberAt chosen.starts k 0 + (Pure.textAt uni.moves k).length < chosen.turn ∧ Pure.numberAt chosen.starts k 0 + (Pure.textAt asc.moves k).length < chosen.turn : Prop)
+      invariant invariant_18: (found → ∀ k : Nat, k < moves.size → ¬(Pure.crossesAt moves[k]! chosen.rows) → chosen.starts[k]! = Pure.numberAt chosen.xs (moves[k]!).«from» 0 : Prop)
+      invariant invariant_19: (found → ∀ k : Nat, k < moves.size → chosen.starts[k]! ≥ Pure.numberAt chosen.xs (moves[k]!).«from» 0 : Prop)
       decreasing 7 - j
     do
       let choice := perRowChoice j
       let mut fit : Bool := false
       if !(narrow) && !(found) && choice ≥ 2 then
-        let _t62 ← layoutCandidate stations moves tags uni asc width choice narrow
-        let candidate := _t62
+        let _t58 ← layoutCandidate stations moves tags uni asc width choice narrow
+        let candidate := _t58
         if fitsWidth candidate.turn width then
           fit := true
           found := true
@@ -814,8 +900,149 @@ method chooseLayout (stations : Array MapStation) (moves : Array MapMove) (tags 
     let perRow := if narrow then 1 else stationsPerRow fits
     return { fits := fits, perRow := perRow, chosen := chosen }
 
+method mapLines (stations : Array MapStation) (moves : Array MapMove) (tags : Array MapTag) (uni : MapTexts) (firsts : Array Int) (rows : Array Int) (xs : Array Int) returns (res : MapLines)
+  requires require_1: (∀ k : Nat, k + 1 < moves.size → (moves[k]!).«from» ≤ (moves[k + 1]!).«from» : Prop)
+  requires require_2: (∀ k : Nat, k < moves.size → (moves[k]!).«from» ≥ 0 ∧ (moves[k]!).«from» < stations.size : Prop)
+  requires require_3: (stations.size > 0 → firsts.size > 0 : Prop)
+  requires require_4: (∀ i : Nat, i < stations.size → (Pure.rowAt uni.notes i).size = Pure.notesUnder stations[i]! : Prop)
+  ensures ensures_1: (res.height ≥ 0 : Prop)
+  ensures ensures_2: (firsts.size = 0 → res.height = 0 : Prop)
+  ensures ensures_3: ((res.rowSize).size = firsts.size : Prop)
+  ensures ensures_4: ((res.rowLine).size = firsts.size : Prop)
+  ensures ensures_5: ((res.rowTagLine).size = firsts.size : Prop)
+  ensures ensures_6: (∀ q : Nat, q < firsts.size → res.rowLine[q]! ≥ 0 ∧ res.rowLine[q]! + 2 ≤ res.height : Prop)
+  ensures ensures_7: (∀ q : Nat, q < firsts.size → res.rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
+  ensures ensures_8: ((res.moveLine).size = moves.size : Prop)
+  ensures ensures_9: (∀ k : Nat, k < moves.size → res.moveLine[k]! ≥ 0 ∧ res.moveLine[k]! < res.height : Prop)
+  ensures ensures_10: (∀ q : Nat, ∀ t : Nat, q < firsts.size → t < stations.size → t ≥ firsts[q]! → (q + 1 < firsts.size → t < firsts[q + 1]!) → res.rowLine[q]! + 2 + Pure.notesUnder stations[t]! ≤ res.height : Prop)
+  do
+    let mut rowSize : Array Int := #[]
+    let mut rowTagLine : Array Int := #[]
+    let mut rowLine : Array Int := #[]
+    let mut moveLine : Array Int := #[]
+    let mut legX : Array Int := #[]
+    let mut legFrom : Array Int := #[]
+    let mut legTo : Array Int := #[]
+    let mut y : Int := 0
+    let mut r : Nat := 0
+    let mut moveAt : Nat := 0
+    while r < firsts.size
+      invariant invariant_1: (y ≥ 0 : Prop)
+      invariant invariant_2: (r ≤ firsts.size : Prop)
+      invariant invariant_3: (rowSize.size = r : Prop)
+      invariant invariant_4: (rowLine.size = r : Prop)
+      invariant invariant_5: (rowTagLine.size = r : Prop)
+      invariant invariant_6: (moveAt ≤ moves.size : Prop)
+      invariant invariant_7: (moveLine.size = moveAt : Prop)
+      invariant invariant_8: (∀ j : Nat, j < moveLine.size → moveLine[j]! ≥ 0 ∧ moveLine[j]! < y : Prop)
+      invariant invariant_9: (r ≥ 1 → moveAt = moves.size ∨ (moves[moveAt]!).«from» ≥ (if r < firsts.size then firsts[r]! else stations.size) : Prop)
+      invariant invariant_10: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y : Prop)
+      invariant invariant_11: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
+      invariant invariant_12: (r = 0 → y = 0 : Prop)
+      invariant invariant_13: (∀ q : Nat, ∀ t : Nat, q < rowLine.size → t < stations.size → t ≥ firsts[q]! → (q + 1 < firsts.size → t < firsts[q + 1]!) → rowLine[q]! + 2 + Pure.notesUnder stations[t]! ≤ y : Prop)
+      decreasing firsts.size - r
+    do
+      let _t59 ← numberOf firsts r 0
+      let first := _t59
+      let mut _branch3 : Int := (default : Int)
+      if r + 1 < firsts.size then
+        let _t60 ← numberOf firsts (r + 1) 0
+        _branch3 := _t60
+      else
+        _branch3 := stations.size
+      let next := _branch3
+      rowSize := Array.push rowSize (next - first)
+      if r > 0 then
+        y := y + 1
+      let _t61 ← tagIn tags first next
+      let hasTag := _t61
+      rowTagLine := Array.push rowTagLine (if hasTag then y else noStation)
+      if hasTag then
+        y := y + 1
+      let legsFromHere := legX.size
+      while moveAt < moves.size && (moves[moveAt]!).«from» < next
+        invariant invariant_14: (y ≥ 0 : Prop)
+        invariant invariant_15: (rowSize.size = r + 1 : Prop)
+        invariant invariant_16: (rowLine.size = r : Prop)
+        invariant invariant_17: (rowTagLine.size = r + 1 : Prop)
+        invariant invariant_18: (moveAt ≤ moves.size : Prop)
+        invariant invariant_19: (moveLine.size = moveAt : Prop)
+        invariant invariant_20: (∀ j : Nat, j < moveLine.size → moveLine[j]! ≥ 0 ∧ moveLine[j]! < y : Prop)
+        invariant invariant_21: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y : Prop)
+        invariant invariant_22: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
+        invariant invariant_23: (∀ q : Nat, ∀ t : Nat, q < rowLine.size → t < stations.size → t ≥ firsts[q]! → (q + 1 < firsts.size → t < firsts[q + 1]!) → rowLine[q]! + 2 + Pure.notesUnder stations[t]! ≤ y : Prop)
+        decreasing moves.size - moveAt
+      do
+        let move := moves[moveAt]!
+        let _t62 ← numberOf xs move.«from» 0
+        let x := _t62
+        moveLine := Array.push moveLine y
+        if move.fold then
+          y := y + 1
+        else
+          let _t63 ← crossesRows move rows
+          if _t63 then
+            legX := Array.push legX x
+            legFrom := Array.push legFrom (y + 2)
+            y := y + 2
+          else
+            let _t64 ← numberOf xs move.«to» 0
+            let other := _t64
+            let _t65 ← smaller x other
+            legX := Array.push legX _t65
+            legFrom := Array.push legFrom (y + 2)
+            let _t66 ← larger x other
+            legX := Array.push legX _t66
+            legFrom := Array.push legFrom (y + 2)
+            y := y + 2
+        moveAt := moveAt + 1
+      let mut leg : Nat := legsFromHere
+      while leg < legX.size
+        invariant invariant_24: (rowSize.size = r + 1 : Prop)
+        invariant invariant_25: (rowLine.size = r : Prop)
+        invariant invariant_26: (rowTagLine.size = r + 1 : Prop)
+        invariant invariant_27: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y : Prop)
+        invariant invariant_28: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
+        invariant invariant_29: (moveAt ≤ moves.size : Prop)
+        invariant invariant_30: (moveLine.size = moveAt : Prop)
+        invariant invariant_31: (∀ j : Nat, j < moveLine.size → moveLine[j]! ≥ 0 ∧ moveLine[j]! < y : Prop)
+        invariant invariant_32: (moveAt = moves.size ∨ (moves[moveAt]!).«from» ≥ next : Prop)
+        invariant invariant_33: (∀ q : Nat, ∀ t : Nat, q < rowLine.size → t < stations.size → t ≥ firsts[q]! → (q + 1 < firsts.size → t < firsts[q + 1]!) → rowLine[q]! + 2 + Pure.notesUnder stations[t]! ≤ y : Prop)
+        decreasing legX.size - leg
+      do
+        legTo := Array.push legTo y
+        leg := leg + 1
+      rowLine := Array.push rowLine y
+      let mut most : Int := 0
+      let mut s : Int := first
+      while s < next
+        invariant invariant_34: (most ≥ 0 : Prop)
+        invariant invariant_35: (rowSize.size = r + 1 : Prop)
+        invariant invariant_36: (rowLine.size = r + 1 : Prop)
+        invariant invariant_37: (rowTagLine.size = r + 1 : Prop)
+        invariant invariant_38: (moveAt ≤ moves.size : Prop)
+        invariant invariant_39: (moveLine.size = moveAt : Prop)
+        invariant invariant_40: (∀ j : Nat, j < moveLine.size → moveLine[j]! ≥ 0 ∧ moveLine[j]! < y : Prop)
+        invariant invariant_41: (moveAt = moves.size ∨ (moves[moveAt]!).«from» ≥ next : Prop)
+        invariant invariant_42: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y + 2 : Prop)
+        invariant invariant_43: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
+        invariant invariant_44: (∀ q : Nat, ∀ t : Nat, q < r → t < stations.size → t ≥ firsts[q]! → (q + 1 < firsts.size → t < firsts[q + 1]!) → rowLine[q]! + 2 + Pure.notesUnder stations[t]! ≤ y : Prop)
+        invariant invariant_45: (rowLine[r]! = y : Prop)
+        invariant invariant_46: (s ≥ first : Prop)
+        invariant invariant_47: (∀ t : Nat, t ≥ first → t < s → t < stations.size → Pure.notesUnder stations[t]! ≤ most : Prop)
+        decreasing (next - s).toNat
+      do
+        let _t67 ← noteCount uni s
+        let notesHere := _t67
+        most ← larger most notesHere
+        s := s + 1
+      y := y + 2 + most
+      r := r + 1
+    return { height := y, rowSize := rowSize, rowTagLine := rowTagLine, rowLine := rowLine, moveLine := moveLine, legX := legX, legFrom := legFrom, legTo := legTo }
+
 method metroLayout (stations : Array MapStation) (moves : Array MapMove) (tags : Array MapTag) (width : Int) returns (res : MetroLayout)
   requires require_1: (∀ k : Nat, k + 1 < moves.size → (moves[k]!).«from» ≤ (moves[k + 1]!).«from» : Prop)
+  requires require_2: (∀ k : Nat, k < moves.size → (moves[k]!).«from» ≥ 0 ∧ (moves[k]!).«from» < stations.size : Prop)
   ensures ensures_1: (res.height ≥ 0 : Prop)
   ensures ensures_2: (res.narrow ↔ width < 5 : Prop)
   ensures ensures_3: (res.narrow → res.perRow = 1 : Prop)
@@ -839,14 +1066,22 @@ method metroLayout (stations : Array MapStation) (moves : Array MapMove) (tags :
   ensures ensures_21: (∀ q : Nat, q < (res.rowLine).size → res.rowLine[q]! ≥ 0 ∧ res.rowLine[q]! + 2 ≤ res.height : Prop)
   ensures ensures_22: (∀ i : Nat, i < stations.size → Pure.numberAt res.stationRow i 0 ≥ 0 ∧ Pure.numberAt res.stationRow i 0 < (res.rowStart).size ∧ Pure.numberAt res.rowStart (Pure.numberAt res.stationRow i 0) 0 ≤ i ∧ i < Pure.numberAt res.rowStart (Pure.numberAt res.stationRow i 0) 0 + Pure.numberAt res.rowSize (Pure.numberAt res.stationRow i 0) 0 : Prop)
   ensures ensures_23: (stations.size = 0 → res.height = 0 : Prop)
+  ensures ensures_24: (∀ i : Nat, i < stations.size → Pure.stationLine res i + 2 + Pure.notesUnder stations[i]! ≤ res.height : Prop)
+  ensures ensures_25: ((res.moveLine).size = moves.size : Prop)
+  ensures ensures_26: ((res.moveStart).size = moves.size : Prop)
+  ensures ensures_27: ((res.moveCrosses).size = moves.size : Prop)
+  ensures ensures_28: (∀ k : Nat, k < moves.size → res.moveLine[k]! ≥ 0 ∧ res.moveLine[k]! < res.height ∧ res.moveCrosses[k]! = Pure.crossesAt moves[k]! res.stationRow : Prop)
+  ensures ensures_29: (∀ k : Nat, k < moves.size → Pure.crossesAt moves[k]! res.stationRow → Pure.numberAt res.moveStart k 0 + (Pure.cut (Pure.moveTextFor moves[k]! (if (moves[k]!).«to» ≥ 0 ∧ (moves[k]!).«to» < stations.size then (stations[((moves[k]!).«to»).toNat]!).milestone else noStation) false) (stubRoom width) false).length < res.turn ∧ Pure.numberAt res.moveStart k 0 + (Pure.cut (Pure.moveTextFor moves[k]! (if (moves[k]!).«to» ≥ 0 ∧ (moves[k]!).«to» < stations.size then (stations[((moves[k]!).«to»).toNat]!).milestone else noStation) true) (stubRoom width) true).length < res.turn : Prop)
+  ensures ensures_30: (∀ k : Nat, k < moves.size → ¬(Pure.crossesAt moves[k]! res.stationRow) ∨ res.perRow = 1 → res.moveStart[k]! = Pure.numberAt res.stationX (moves[k]!).«from» 0 : Prop)
+  ensures ensures_31: (∀ k : Nat, k < moves.size → res.moveStart[k]! ≥ Pure.numberAt res.stationX (moves[k]!).«from» 0 : Prop)
   do
-    let _t63 ← mapTexts stations moves tags width false
-    let uni := _t63
-    let _t64 ← mapTexts stations moves tags width true
-    let asc := _t64
+    let _t68 ← mapTexts stations moves tags width false
+    let uni := _t68
+    let _t69 ← mapTexts stations moves tags width true
+    let asc := _t69
     let narrow := narrowMap width
-    let _t65 ← chooseLayout stations moves tags uni asc width narrow
-    let pick := _t65
+    let _t70 ← chooseLayout stations moves tags uni asc width narrow
+    let pick := _t70
     let mut fits : Array Bool := pick.fits
     let perRow := pick.perRow
     let chosen := pick.chosen
@@ -855,111 +1090,22 @@ method metroLayout (stations : Array MapStation) (moves : Array MapMove) (tags :
     let mut xs : Array Int := chosen.xs
     let mut starts : Array Int := chosen.starts
     let turn := chosen.turn
-    let _t66 ← rowStarts rows
-    let mut firsts : Array Int := _t66
-    let mut rowSize : Array Int := #[]
-    let mut rowTagLine : Array Int := #[]
-    let mut rowLine : Array Int := #[]
-    let mut moveLine : Array Int := #[]
-    let mut legX : Array Int := #[]
-    let mut legFrom : Array Int := #[]
-    let mut legTo : Array Int := #[]
-    let mut y : Int := 0
-    let mut r : Nat := 0
-    let mut moveAt : Nat := 0
-    while r < firsts.size
-      invariant invariant_1: (y ≥ 0 : Prop)
-      invariant invariant_2: (r ≤ firsts.size : Prop)
-      invariant invariant_3: (rowSize.size = r : Prop)
-      invariant invariant_4: (rowLine.size = r : Prop)
-      invariant invariant_5: (rowTagLine.size = r : Prop)
-      invariant invariant_6: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y : Prop)
-      invariant invariant_7: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
-      invariant invariant_8: (r = 0 → y = 0 : Prop)
-      decreasing firsts.size - r
-    do
-      let _t67 ← numberOf firsts r 0
-      let first := _t67
-      let mut _branch3 : Int := (default : Int)
-      if r + 1 < firsts.size then
-        let _t68 ← numberOf firsts (r + 1) 0
-        _branch3 := _t68
-      else
-        _branch3 := stations.size
-      let next := _branch3
-      rowSize := Array.push rowSize (next - first)
-      if r > 0 then
-        y := y + 1
-      let _t69 ← tagIn tags first next
-      let hasTag := _t69
-      rowTagLine := Array.push rowTagLine (if hasTag then y else noStation)
-      if hasTag then
-        y := y + 1
-      let legsFromHere := legX.size
-      while moveAt < moves.size && (moves[moveAt]!).«from» < next
-        invariant invariant_9: (y ≥ 0 : Prop)
-        invariant invariant_10: (rowSize.size = r + 1 : Prop)
-        invariant invariant_11: (rowLine.size = r : Prop)
-        invariant invariant_12: (rowTagLine.size = r + 1 : Prop)
-        invariant invariant_13: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y : Prop)
-        invariant invariant_14: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
-        decreasing moves.size - moveAt
-      do
-        let move := moves[moveAt]!
-        let _t70 ← numberOf xs move.«from» 0
-        let x := _t70
-        moveLine := Array.push moveLine y
-        if move.fold then
-          y := y + 1
-        else
-          let _t71 ← crossesRows move rows
-          if _t71 then
-            legX := Array.push legX x
-            legFrom := Array.push legFrom (y + 2)
-            y := y + 2
-          else
-            let _t72 ← numberOf xs move.«to» 0
-            let other := _t72
-            let _t73 ← smaller x other
-            legX := Array.push legX _t73
-            legFrom := Array.push legFrom (y + 2)
-            let _t74 ← larger x other
-            legX := Array.push legX _t74
-            legFrom := Array.push legFrom (y + 2)
-            y := y + 2
-        moveAt := moveAt + 1
-      let mut leg : Nat := legsFromHere
-      while leg < legX.size
-        invariant invariant_15: (rowSize.size = r + 1 : Prop)
-        invariant invariant_16: (rowLine.size = r : Prop)
-        invariant invariant_17: (rowTagLine.size = r + 1 : Prop)
-        invariant invariant_18: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y : Prop)
-        invariant invariant_19: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
-        decreasing legX.size - leg
-      do
-        legTo := Array.push legTo y
-        leg := leg + 1
-      rowLine := Array.push rowLine y
-      let mut most : Int := 0
-      let mut s : Int := first
-      while s < next
-        invariant invariant_20: (most ≥ 0 : Prop)
-        invariant invariant_21: (rowSize.size = r + 1 : Prop)
-        invariant invariant_22: (rowLine.size = r + 1 : Prop)
-        invariant invariant_23: (rowTagLine.size = r + 1 : Prop)
-        invariant invariant_24: (∀ q : Nat, q < rowLine.size → rowLine[q]! ≥ 0 ∧ rowLine[q]! + 2 ≤ y + 2 : Prop)
-        invariant invariant_25: (∀ q : Nat, q < rowSize.size → rowSize[q]! = (if q + 1 < firsts.size then firsts[q + 1]! else stations.size) - firsts[q]! : Prop)
-        decreasing (next - s).toNat
-      do
-        let _t75 ← noteCount uni s
-        let notesHere := _t75
-        most ← larger most notesHere
-        s := s + 1
-      y := y + 2 + most
-      r := r + 1
-    let _t76 ← crossings moves rows
-    let _t77 ← tagCounts tags rows xs uni asc turn
-    return { narrow := narrow, fits := fits, perRow := perRow, turn := turn, height := y, stationRow := rows, stationSlot := slots, stationX := xs, rowStart := firsts, rowSize := rowSize, rowTagLine := rowTagLine, rowLine := rowLine, moveLine := moveLine, moveStart := starts, moveCrosses := _t76, tagCount := _t77, legX := legX, legFrom := legFrom, legTo := legTo }
+    let _t71 ← rowStarts rows
+    let mut firsts : Array Int := _t71
+    let _t72 ← mapLines stations moves tags uni firsts rows xs
+    let lines := _t72
+    let _t73 ← crossings moves rows
+    let _t74 ← tagCounts tags rows xs uni asc turn
+    return { narrow := narrow, fits := fits, perRow := perRow, turn := turn, height := lines.height, stationRow := rows, stationSlot := slots, stationX := xs, rowStart := firsts, rowSize := lines.rowSize, rowTagLine := lines.rowTagLine, rowLine := lines.rowLine, moveLine := lines.moveLine, moveStart := starts, moveCrosses := _t73, tagCount := _t74, legX := lines.legX, legFrom := lines.legFrom, legTo := lines.legTo }
+
+method trackLabel (clock : String) (ascii : Bool) returns (res : String)
+  ensures ensures_1: (res = Pure.trackLabel clock ascii : Prop)
+  do
+    return Pure.trackLabel clock ascii
+
+method moveIsStub (layout : MetroLayout) (move : MapMove) (k : Int) returns (res : Bool)
+  do
+    return Pure.moveIsStub layout move k
 
 method selectedFrom (stations : Array MapStation) (k : Nat) returns (res : Int)
   do
@@ -1009,6 +1155,24 @@ method commandAt (commands : Array MapCommand) (c : Int) returns (res : MapComma
   do
     return Pure.commandAt commands c
 
+method commandTextOf (commands : Array MapCommand) (c : Int) returns (res : String)
+  ensures ensures_1: (res = (Pure.commandAt commands c).text : Prop)
+  do
+    let mut found : String := ""
+    let mut hit : Bool := false
+    let mut k : Nat := 0
+    while k < commands.size && !(hit)
+      invariant invariant_1: (k ≤ commands.size : Prop)
+      invariant invariant_2: (hit → found = (Pure.commandAt commands c).text : Prop)
+      invariant invariant_3: (¬(hit) → found = "" ∧ Pure.commandFrom commands c k = Pure.commandAt commands c : Prop)
+      decreasing commands.size - k
+    do
+      if k = c then
+        found := (commands[k]!).text
+        hit := true
+      k := k + 1
+    return found
+
 method markSelected (commands : Array MapCommand) (selected : Int) returns (res : Array MapCommand)
   ensures ensures_1: (res.size = commands.size : Prop)
   ensures ensures_2: (∀ c : Nat, c < res.size → c < commands.size → (res[c]!).kind = (commands[c]!).kind ∧ (res[c]!).x = (commands[c]!).x ∧ (res[c]!).y = (commands[c]!).y ∧ (res[c]!).text = (commands[c]!).text ∧ (res[c]!).tones = (commands[c]!).tones ∧ (res[c]!).«to» = (commands[c]!).«to» ∧ (res[c]!).track = (commands[c]!).track ∧ ((res[c]!).selected ↔ c = selected) : Prop)
@@ -1035,8 +1199,8 @@ method lineCommand (x : Int) (y : Int) (text : String) (tone : String) returns (
   ensures ensures_6: (¬(res.selected) : Prop)
   ensures ensures_7: (res.tones = Pure.repeated tone text.length : Prop)
   do
-    let _t78 ← repeatOf tone text.length
-    return { kind := "put", x := x, y := y, text := text, tones := _t78, «to» := 0, track := true, selected := false }
+    let _t75 ← repeatOf tone text.length
+    return { kind := "put", x := x, y := y, text := text, tones := _t75, «to» := 0, track := true, selected := false }
 
 method textCommand (x : Int) (y : Int) (text : String) (tones : String) returns (res : MapCommand)
   ensures ensures_1: (res.kind = "put" : Prop)
@@ -1049,114 +1213,130 @@ method textCommand (x : Int) (y : Int) (text : String) (tones : String) returns 
   do
     return Pure.textCommand x y text tones
 
+method segmentText (reach : Bool) (leftward : Bool) (ascii : Bool) returns (res : String)
+  do
+    return Pure.segmentText reach leftward ascii
+
+method segmentOf (reach : Bool) (leftward : Bool) (ascii : Bool) returns (res : String)
+  ensures ensures_1: (res = Pure.segmentText reach leftward ascii : Prop)
+  do
+    let mut _branch4 : String := (default : String)
+    if reach then
+      let _t76 ← glyph "solid" ascii
+      _branch4 := _t76
+    else
+      let _t77 ← glyph "dotted" ascii
+      _branch4 := _t77
+    let along := _branch4
+    let mut _branch5 : String := (default : String)
+    if leftward then
+      let _t78 ← glyph "back" ascii
+      let _t79 ← repeatOf along (mapGap - 2)
+      _branch5 := _t78 ++ _t79
+    else
+      let _t80 ← repeatOf along (mapGap - 1)
+      _branch5 := _t80
+    return _branch5
+
 method rowSegments (stations : Array MapStation) (layout : MetroLayout) (r : Int) (ascii : Bool) returns (res : Array MapCommand)
   requires require_1: (r ≥ 0 : Prop)
-  ensures ensures_1: (∀ c : Nat, c < res.size → (res[c]!).kind = "put" ∧ (res[c]!).track ∧ ¬((res[c]!).selected) ∧ (res[c]!).y = Pure.numberAt layout.rowLine r 0 ∧ (res[c]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1) then "d" else "m") ((res[c]!).text).length : Prop)
+  ensures ensures_1: (res.size = (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0) : Prop)
+  ensures ensures_2: (∀ c : Nat, c < res.size → (res[c]!).x = Pure.smaller (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart r 0 + c) 0) (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart r 0 + c + 1) 0) + 1 ∧ (res[c]!).text = Pure.segmentText (Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1)) (Int.tmod r 2 = 1) ascii : Prop)
+  ensures ensures_3: (∀ c : Nat, c < res.size → (res[c]!).kind = "put" ∧ (res[c]!).track ∧ ¬((res[c]!).selected) ∧ (res[c]!).y = Pure.numberAt layout.rowLine r 0 ∧ (res[c]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1) then "d" else "m") ((res[c]!).text).length : Prop)
   do
     let mut out : Array MapCommand := #[]
-    let _t79 ← numberOf layout.rowStart r 0
-    let first := _t79
-    let _t80 ← numberOf layout.rowSize r 0
-    let size := _t80
-    let _t81 ← numberOf layout.rowLine r 0
-    let line := _t81
+    let _t81 ← numberOf layout.rowStart r 0
+    let first := _t81
+    let _t82 ← numberOf layout.rowSize r 0
+    let size := _t82
+    let _t83 ← numberOf layout.rowLine r 0
+    let line := _t83
     let leftward := runsLeft r
-    let _t82 ← glyph "solid" ascii
-    let solid := _t82
     let mut slot : Nat := 0
     while slot + 1 < size
       invariant invariant_1: (out.size = slot : Prop)
-      invariant invariant_2: (∀ c : Nat, c < out.size → (out[c]!).kind = "put" ∧ (out[c]!).track ∧ ¬((out[c]!).selected) ∧ (out[c]!).y = Pure.numberAt layout.rowLine r 0 ∧ (out[c]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1) then "d" else "m") ((out[c]!).text).length : Prop)
+      invariant invariant_2: (size ≥ 1 → slot ≤ size - 1 : Prop)
+      invariant invariant_3: (size < 1 → slot = 0 : Prop)
+      invariant invariant_4: (∀ c : Nat, c < out.size → (out[c]!).x = Pure.smaller (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart r 0 + c) 0) (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart r 0 + c + 1) 0) + 1 ∧ (out[c]!).text = Pure.segmentText (Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1)) (Int.tmod r 2 = 1) ascii : Prop)
+      invariant invariant_5: (∀ c : Nat, c < out.size → (out[c]!).kind = "put" ∧ (out[c]!).track ∧ ¬((out[c]!).selected) ∧ (out[c]!).y = Pure.numberAt layout.rowLine r 0 ∧ (out[c]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1) then "d" else "m") ((out[c]!).text).length : Prop)
       decreasing (size - slot).toNat
     do
       let station := first + slot
-      let _t83 ← numberOf layout.stationX station 0
-      let markX := _t83
-      let _t84 ← numberOf layout.stationX (station + 1) 0
-      let nextX := _t84
-      let _t85 ← reached stations (station + 1)
-      let reach := _t85
-      let mut _branch4 : String := (default : String)
-      if reach then
-        _branch4 := solid
-      else
-        let _t87 ← glyph "dotted" ascii
-        _branch4 := _t87
-      let _t86 ← repeatOf _branch4 (mapGap - 1)
-      let segment := _t86
-      let _t89 ← smaller markX nextX
-      let mut _branch5 : String := (default : String)
-      if leftward then
-        let _t90 ← glyph "back" ascii
-        _branch5 := _t90 ++ JSString.slice segment 1 (segment.length : Int)
-      else
-        _branch5 := segment
-      let _t88 ← lineCommand (_t89 + 1) line _branch5 (if reach then "d" else "m")
-      out := Array.push out _t88
+      let _t84 ← numberOf layout.stationX station 0
+      let markX := _t84
+      let _t85 ← numberOf layout.stationX (station + 1) 0
+      let nextX := _t85
+      let _t86 ← reached stations (station + 1)
+      let reach := _t86
+      let _t88 ← smaller markX nextX
+      let _t89 ← segmentOf reach leftward ascii
+      let _t87 ← lineCommand (_t88 + 1) line _t89 (if reach then "d" else "m")
+      out := Array.push out _t87
       slot := slot + 1
     return out
 
 method turnInto (stations : Array MapStation) (layout : MetroLayout) (r : Int) (ascii : Bool) returns (res : Array MapCommand)
   requires require_1: (r ≥ 0 : Prop)
-  ensures ensures_1: (r ≥ 1 → ¬(layout.narrow) → res.size ≥ 1 : Prop)
+  ensures ensures_1: (r ≥ 1 → ¬(layout.narrow) → res.size ≥ 1 ∧ (res[0]!).y = Pure.numberAt layout.rowLine r 0 : Prop)
   ensures ensures_2: (∀ c : Nat, c < res.size → (res[c]!).kind = "put" ∧ (res[c]!).track ∧ ¬((res[c]!).selected) ∧ (res[c]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0) then "d" else "m") ((res[c]!).text).length : Prop)
   do
     let mut out : Array MapCommand := #[]
     if r < 1 || layout.narrow then
       return out
-    let _t91 ← numberOf layout.rowStart r 0
-    let first := _t91
-    let _t92 ← numberOf layout.rowLine r 0
-    let line := _t92
+    let _t90 ← numberOf layout.rowStart r 0
+    let first := _t90
+    let _t91 ← numberOf layout.rowLine r 0
+    let line := _t91
     let leftward := runsLeft r
-    let _t93 ← glyph "solid" ascii
-    let solid := _t93
-    let _t94 ← numberOf layout.stationX first 0
-    let firstX := _t94
-    let _t95 ← reached stations first
-    let isSolid := _t95
+    let _t92 ← glyph "solid" ascii
+    let solid := _t92
+    let _t93 ← numberOf layout.stationX first 0
+    let firstX := _t93
+    let _t94 ← reached stations first
+    let isSolid := _t94
     let tone := if isSolid then "d" else "m"
     let mut _branch6 : String := (default : String)
     if isSolid then
       _branch6 := solid
     else
-      let _t96 ← glyph "dotted" ascii
-      _branch6 := _t96
+      let _t95 ← glyph "dotted" ascii
+      _branch6 := _t95
     let along := _branch6
     let mut _branch7 : String := (default : String)
     if isSolid then
-      let _t97 ← glyph "up" ascii
-      _branch7 := _t97
+      let _t96 ← glyph "up" ascii
+      _branch7 := _t96
     else
-      let _t98 ← glyph "upDotted" ascii
-      _branch7 := _t98
+      let _t97 ← glyph "upDotted" ascii
+      _branch7 := _t97
     let down := _branch7
     let edge := turnAt (r - 1) layout.turn
     if edge = 0 then
-      let _t100 ← glyph (if isSolid then "turnLeftBottom" else "turnLeftDottedBottom") ascii
-      let _t101 ← glyph "forth" ascii
-      let _t99 ← lineCommand 0 line (_t100 ++ _t101) tone
-      out := Array.push out _t99
+      let _t99 ← glyph (if isSolid then "turnLeftBottom" else "turnLeftDottedBottom") ascii
+      let _t100 ← glyph "forth" ascii
+      let _t98 ← lineCommand 0 line (_t99 ++ _t100) tone
+      out := Array.push out _t98
     else
       let mut _branch8 : String := (default : String)
       if leftward then
-        let _t103 ← glyph "back" ascii
-        _branch8 := _t103
+        let _t102 ← glyph "back" ascii
+        _branch8 := _t102
       else
         _branch8 := along
-      let _t104 ← repeatOf along (edge - firstX - 2)
-      let _t105 ← glyph (if isSolid then "turnRightBottom" else "turnRightDottedBottom") ascii
-      let _t102 ← lineCommand (firstX + 1) line (_branch8 ++ _t104 ++ _t105) tone
-      out := Array.push out _t102
-    let _t106 ← numberOf layout.rowLine (r - 1) 0
-    let mut between : Int := _t106 + 1
+      let _t103 ← repeatOf along (edge - firstX - 2)
+      let _t104 ← glyph (if isSolid then "turnRightBottom" else "turnRightDottedBottom") ascii
+      let _t101 ← lineCommand (firstX + 1) line (_branch8 ++ _t103 ++ _t104) tone
+      out := Array.push out _t101
+    let _t105 ← numberOf layout.rowLine (r - 1) 0
+    let mut between : Int := _t105 + 1
     while between < line
       invariant invariant_1: (out.size ≥ 1 : Prop)
-      invariant invariant_2: (∀ c : Nat, c < out.size → (out[c]!).kind = "put" ∧ (out[c]!).track ∧ ¬((out[c]!).selected) ∧ (out[c]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0) then "d" else "m") ((out[c]!).text).length : Prop)
+      invariant invariant_2: ((out[0]!).y = Pure.numberAt layout.rowLine r 0 : Prop)
+      invariant invariant_3: (∀ c : Nat, c < out.size → (out[c]!).kind = "put" ∧ (out[c]!).track ∧ ¬((out[c]!).selected) ∧ (out[c]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0) then "d" else "m") ((out[c]!).text).length : Prop)
       decreasing (line - between).toNat
     do
-      let _t107 ← lineCommand edge between down tone
-      out := Array.push out _t107
+      let _t106 ← lineCommand edge between down tone
+      out := Array.push out _t106
       between := between + 1
     return out
 
@@ -1167,69 +1347,86 @@ method turnOnward (stations : Array MapStation) (layout : MetroLayout) (r : Int)
   do
     if r + 1 ≥ (layout.rowStart).size || layout.narrow then
       return #[]
-    let _t108 ← numberOf layout.rowStart r 0
-    let first := _t108
-    let _t109 ← numberOf layout.rowSize r 0
-    let size := _t109
-    let _t110 ← numberOf layout.rowLine r 0
-    let line := _t110
-    let _t111 ← glyph "solid" ascii
-    let solid := _t111
-    let _t112 ← numberOf layout.stationX (first + size - 1) 0
-    let lastX := _t112
-    let _t113 ← numberOf layout.rowStart (r + 1) 0
-    let nextFirst := _t113
-    let _t114 ← reached stations nextFirst
-    let reachNext := _t114
+    let _t107 ← numberOf layout.rowStart r 0
+    let first := _t107
+    let _t108 ← numberOf layout.rowSize r 0
+    let size := _t108
+    let _t109 ← numberOf layout.rowLine r 0
+    let line := _t109
+    let _t110 ← glyph "solid" ascii
+    let solid := _t110
+    let _t111 ← numberOf layout.stationX (first + size - 1) 0
+    let lastX := _t111
+    let _t112 ← numberOf layout.rowStart (r + 1) 0
+    let nextFirst := _t112
+    let _t113 ← reached stations nextFirst
+    let reachNext := _t113
     let nextTone := if reachNext then "d" else "m"
     let mut _branch9 : String := (default : String)
     if reachNext then
       _branch9 := solid
     else
-      let _t115 ← glyph "dotted" ascii
-      _branch9 := _t115
+      let _t114 ← glyph "dotted" ascii
+      _branch9 := _t114
     let nextAlong := _branch9
     let nextEdge := turnAt r layout.turn
     if nextEdge = 0 then
-      let _t117 ← glyph (if reachNext then "turnLeftTop" else "turnLeftDottedTop") ascii
-      let _t118 ← repeatOf nextAlong (lastX - 1)
-      let _t116 ← lineCommand 0 line (_t117 ++ _t118) nextTone
-      return #[_t116]
-    let _t120 ← repeatOf nextAlong (nextEdge - lastX - 1)
-    let _t121 ← glyph (if reachNext then "turnRightTop" else "turnRightDottedTop") ascii
-    let _t119 ← lineCommand (lastX + 1) line (_t120 ++ _t121) nextTone
-    return #[_t119]
+      let _t116 ← glyph (if reachNext then "turnLeftTop" else "turnLeftDottedTop") ascii
+      let _t117 ← repeatOf nextAlong (lastX - 1)
+      let _t115 ← lineCommand 0 line (_t116 ++ _t117) nextTone
+      return #[_t115]
+    let _t119 ← repeatOf nextAlong (nextEdge - lastX - 1)
+    let _t120 ← glyph (if reachNext then "turnRightTop" else "turnRightDottedTop") ascii
+    let _t118 ← lineCommand (lastX + 1) line (_t119 ++ _t120) nextTone
+    return #[_t118]
 
 method rowLines (stations : Array MapStation) (layout : MetroLayout) (r : Int) (ascii : Bool) returns (res : Array MapCommand)
   requires require_1: (r ≥ 0 : Prop)
   ensures ensures_1: (∀ c : Nat, c < res.size → (res[c]!).kind = "put" ∧ (res[c]!).track ∧ ¬((res[c]!).selected) : Prop)
+  ensures ensures_2: (res.size ≥ (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0) : Prop)
+  ensures ensures_3: (∀ c : Nat, c < (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0) → (res[c]!).y = Pure.numberAt layout.rowLine r 0 ∧ (res[c]!).x = Pure.smaller (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart r 0 + c) 0) (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart r 0 + c + 1) 0) + 1 ∧ (res[c]!).text = Pure.segmentText (Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1)) (Int.tmod r 2 = 1) ascii ∧ (res[c]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1) then "d" else "m") ((res[c]!).text).length : Prop)
+  ensures ensures_4: (r ≥ 1 → ¬(layout.narrow) → res.size > (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0) ∧ (res[(if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat]!).y = Pure.numberAt layout.rowLine r 0 ∧ (res[(if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0) then "d" else "m") ((res[(if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat]!).text).length : Prop)
+  ensures ensures_5: (r + 1 < (layout.rowStart).size → ¬(layout.narrow) → res.size ≥ 1 ∧ (res[res.size - 1]!).y = Pure.numberAt layout.rowLine r 0 ∧ (res[res.size - 1]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart (r + 1) 0) then "d" else "m") ((res[res.size - 1]!).text).length : Prop)
   do
-    let _t122 ← rowSegments stations layout r ascii
-    let mut segments : Array MapCommand := _t122
-    let _t123 ← turnInto stations layout r ascii
-    let mut into : Array MapCommand := _t123
-    let _t124 ← turnOnward stations layout r ascii
-    let mut onward : Array MapCommand := _t124
+    let _t121 ← rowSegments stations layout r ascii
+    let mut segments : Array MapCommand := _t121
+    let _t122 ← turnInto stations layout r ascii
+    let mut into : Array MapCommand := _t122
+    let _t123 ← turnOnward stations layout r ascii
+    let mut onward : Array MapCommand := _t123
     return segments ++ into ++ onward
 
 method rowCommands (stations : Array MapStation) (moves : Array MapMove) (tags : Array MapTag) (layout : MetroLayout) (texts : MapTexts) (r : Int) (ascii : Bool) (selMove : Int) returns (res : RowDrawing)
   requires require_1: (r ≥ 0 : Prop)
-  ensures ensures_1: (res.selected ≥ 0 → res.selected < (res.commands).size ∧ selMove ≥ 0 ∧ (res.commands[(res.selected).toNat]!).kind = "put" ∧ ¬((res.commands[(res.selected).toNat]!).track) ∧ (res.commands[(res.selected).toNat]!).y = Pure.numberAt layout.moveLine selMove 0 : Prop)
-  ensures ensures_2: (res.selected < 0 → res.selected = noStation : Prop)
-  ensures ensures_3: (selMove ≥ 0 → selMove < moves.size → (moves[selMove.toNat]!).«from» ≥ Pure.numberAt layout.rowStart r 0 → (moves[selMove.toNat]!).«from» < Pure.numberAt layout.rowStart r 0 + Pure.numberAt layout.rowSize r 0 → res.selected ≥ 0 : Prop)
+  requires require_2: (∀ k : Nat, k < moves.size → (moves[k]!).«from» ≥ 0 ∧ (moves[k]!).«from» < stations.size ∧ ((moves[k]!).fold ∨ (moves[k]!).«to» ≥ 0 ∧ (moves[k]!).«to» < stations.size) : Prop)
+  requires require_3: (∀ k : Nat, k < moves.size → Pure.flagAt layout.moveCrosses k = Pure.crossesAt moves[k]! layout.stationRow : Prop)
+  requires require_4: ((layout.stationRow).size = stations.size : Prop)
+  requires require_5: (layout.narrow → layout.perRow = 1 : Prop)
+  requires require_6: (∀ i : Nat, i < stations.size → Pure.numberAt layout.stationSlot i 0 ≥ 0 ∧ Pure.numberAt layout.stationSlot i 0 < layout.perRow ∧ Pure.numberAt layout.stationX i 0 = (if layout.narrow then 0 else if Int.tmod (Pure.numberAt layout.stationRow i 0) 2 = 1 then 2 + 12 * (layout.perRow - 1 - Pure.numberAt layout.stationSlot i 0) else 2 + 12 * Pure.numberAt layout.stationSlot i 0) : Prop)
+  ensures ensures_1: (res.lineStart ≥ 0 : Prop)
+  ensures ensures_2: (res.lineStart + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0) ≤ (res.commands).size : Prop)
+  ensures ensures_3: (∀ c : Nat, c < (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0) → (res.commands[(res.lineStart + c).toNat]!).kind = "put" ∧ (res.commands[(res.lineStart + c).toNat]!).track ∧ (res.commands[(res.lineStart + c).toNat]!).y = Pure.numberAt layout.rowLine r 0 ∧ (res.commands[(res.lineStart + c).toNat]!).x = Pure.smaller (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart r 0 + c) 0) (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart r 0 + c + 1) 0) + 1 ∧ (res.commands[(res.lineStart + c).toNat]!).text = Pure.segmentText (Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1)) (Int.tmod r 2 = 1) ascii ∧ (res.commands[(res.lineStart + c).toNat]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1) then "d" else "m") ((res.commands[(res.lineStart + c).toNat]!).text).length : Prop)
+  ensures ensures_4: (r ≥ 1 → ¬(layout.narrow) → res.lineStart + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0) < (res.commands).size ∧ (res.commands[(res.lineStart + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0)).toNat]!).kind = "put" ∧ (res.commands[(res.lineStart + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0)).toNat]!).track ∧ (res.commands[(res.lineStart + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0)).toNat]!).y = Pure.numberAt layout.rowLine r 0 ∧ (res.commands[(res.lineStart + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0)).toNat]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0) then "d" else "m") ((res.commands[(res.lineStart + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0)).toNat]!).text).length : Prop)
+  ensures ensures_5: (r + 1 < (layout.rowStart).size → ¬(layout.narrow) → (res.commands).size ≥ 1 ∧ res.lineStart < (res.commands).size ∧ (res.commands[(res.commands).size - 1]!).kind = "put" ∧ (res.commands[(res.commands).size - 1]!).track ∧ (res.commands[(res.commands).size - 1]!).y = Pure.numberAt layout.rowLine r 0 ∧ (res.commands[(res.commands).size - 1]!).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart (r + 1) 0) then "d" else "m") ((res.commands[(res.commands).size - 1]!).text).length : Prop)
+  ensures ensures_6: (res.selected ≥ 0 → res.selected < (res.commands).size ∧ selMove ≥ 0 ∧ (res.commands[(res.selected).toNat]!).kind = "put" ∧ ¬((res.commands[(res.selected).toNat]!).track) ∧ (res.commands[(res.selected).toNat]!).y = Pure.numberAt layout.moveLine selMove 0 : Prop)
+  ensures ensures_7: (res.selected < 0 → res.selected = noStation : Prop)
+  ensures ensures_8: (selMove ≥ 0 → selMove < moves.size → (moves[selMove.toNat]!).«from» ≥ Pure.numberAt layout.rowStart r 0 → (moves[selMove.toNat]!).«from» < Pure.numberAt layout.rowStart r 0 + Pure.numberAt layout.rowSize r 0 → res.selected ≥ 0 : Prop)
+  ensures ensures_9: (res.selected ≥ 0 → selMove < moves.size → Pure.moveIsStub layout moves[selMove.toNat]! selMove → (res.commands[(res.selected).toNat]!).text = Pure.textAt texts.moves selMove ∧ (res.commands[(res.selected).toNat]!).x = Pure.numberAt layout.moveStart selMove (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) : Prop)
+  ensures ensures_10: (res.selected ≥ 0 → selMove < moves.size → ¬(Pure.moveIsStub layout moves[selMove.toNat]! selMove) → (res.commands[(res.selected).toNat]!).text = Pure.cut (Pure.trackLabel (moves[selMove.toNat]!).clock ascii) (mapGap - 1) ascii ∧ (res.commands[(res.selected).toNat]!).x > Pure.smaller (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) ∧ (res.commands[(res.selected).toNat]!).x + ((res.commands[(res.selected).toNat]!).text).length ≤ Pure.larger (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) : Prop)
+  ensures ensures_11: (res.selected ≥ 0 → selMove < moves.size : Prop)
   do
     let mut out : Array MapCommand := #[]
     let mut sel : Int := noStation
-    let _t125 ← numberOf layout.rowStart r 0
-    let first := _t125
-    let _t126 ← numberOf layout.rowSize r 0
-    let size := _t126
-    let _t127 ← numberOf layout.rowLine r 0
-    let line := _t127
-    let _t128 ← numberOf layout.rowTagLine r noStation
-    let tagLine := _t128
-    let _t129 ← glyph "solid" ascii
-    let solid := _t129
+    let _t124 ← numberOf layout.rowStart r 0
+    let first := _t124
+    let _t125 ← numberOf layout.rowSize r 0
+    let size := _t125
+    let _t126 ← numberOf layout.rowLine r 0
+    let line := _t126
+    let _t127 ← numberOf layout.rowTagLine r noStation
+    let tagLine := _t127
+    let _t128 ← glyph "solid" ascii
+    let solid := _t128
     if tagLine ≥ 0 then
       let mut t : Nat := 0
       while t < tags.size
@@ -1238,20 +1435,20 @@ method rowCommands (stations : Array MapStation) (moves : Array MapMove) (tags :
       do
         let tag := tags[t]!
         if tag.station ≥ first && tag.station < first + size then
-          let _t130 ← flagOf layout.tagCount t
+          let _t129 ← flagOf layout.tagCount t
           let mut _branch10 : String := (default : String)
-          if _t130 then
-            let _t131 ← tagCountText tag
-            _branch10 := _t131
+          if _t129 then
+            let _t130 ← tagCountText tag
+            _branch10 := _t130
           else
             _branch10 := ""
           let count := _branch10
-          let _t133 ← numberOf layout.stationX tag.station 0
-          let _t134 ← textOf texts.tags t
-          let _t135 ← textOf texts.tagTones t
-          let _t136 ← repeatOf "m" count.length
-          let _t132 ← textCommand _t133 tagLine (_t134 ++ count) (_t135 ++ _t136)
-          out := Array.push out _t132
+          let _t132 ← numberOf layout.stationX tag.station 0
+          let _t133 ← textOf texts.tags t
+          let _t134 ← textOf texts.tagTones t
+          let _t135 ← repeatOf "m" count.length
+          let _t131 ← textCommand _t132 tagLine (_t133 ++ count) (_t134 ++ _t135)
+          out := Array.push out _t131
         t := t + 1
     let mut k : Nat := 0
     while k < moves.size
@@ -1259,107 +1456,115 @@ method rowCommands (stations : Array MapStation) (moves : Array MapMove) (tags :
       invariant invariant_3: (sel ≥ 0 → sel < out.size ∧ selMove ≥ 0 ∧ (out[sel.toNat]!).kind = "put" ∧ ¬((out[sel.toNat]!).track) ∧ (out[sel.toNat]!).y = Pure.numberAt layout.moveLine selMove 0 : Prop)
       invariant invariant_4: (sel < 0 → sel = noStation : Prop)
       invariant invariant_5: (selMove ≥ 0 → selMove < k → (moves[selMove.toNat]!).«from» ≥ first → (moves[selMove.toNat]!).«from» < first + size → sel ≥ 0 : Prop)
+      invariant invariant_6: (sel ≥ 0 → selMove < moves.size → Pure.moveIsStub layout moves[selMove.toNat]! selMove → (out[sel.toNat]!).text = Pure.textAt texts.moves selMove ∧ (out[sel.toNat]!).x = Pure.numberAt layout.moveStart selMove (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) : Prop)
+      invariant invariant_7: (sel ≥ 0 → selMove < moves.size → ¬(Pure.moveIsStub layout moves[selMove.toNat]! selMove) → (out[sel.toNat]!).text = Pure.cut (Pure.trackLabel (moves[selMove.toNat]!).clock ascii) (mapGap - 1) ascii ∧ (out[sel.toNat]!).x > Pure.smaller (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) ∧ (out[sel.toNat]!).x + ((out[sel.toNat]!).text).length ≤ Pure.larger (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) : Prop)
+      invariant invariant_8: (sel ≥ 0 → selMove < moves.size : Prop)
       decreasing moves.size - k
     do
       let move := moves[k]!
       if move.«from» ≥ first && move.«from» < first + size then
-        let _t137 ← numberOf layout.stationX move.«from» 0
-        let x := _t137
-        let _t138 ← numberOf layout.moveStart k x
-        let start := _t138
-        let _t139 ← numberOf layout.moveLine k 0
-        let y := _t139
-        let _t140 ← textOf texts.moves k
-        let moveWords := _t140
-        let _t141 ← numberOf layout.stationX move.«to» 0
-        let toX := _t141
-        let _t142 ← numberOf layout.stationSlot move.«from» 0
-        let fromSlot := _t142
-        let _t143 ← numberOf layout.stationSlot move.«to» 0
-        let toSlot := _t143
+        let _t136 ← numberOf layout.stationX move.«from» 0
+        let x := _t136
+        let _t137 ← numberOf layout.moveStart k x
+        let start := _t137
+        let _t138 ← numberOf layout.moveLine k 0
+        let y := _t138
+        let _t139 ← textOf texts.moves k
+        let moveWords := _t139
+        let _t140 ← numberOf layout.stationX move.«to» 0
+        let toX := _t140
+        let _t141 ← numberOf layout.stationSlot move.«from» 0
+        let fromSlot := _t141
+        let _t142 ← numberOf layout.stationSlot move.«to» 0
+        let toSlot := _t142
         let span := if fromSlot > toSlot then fromSlot - toSlot else toSlot - fromSlot
-        let _t144 ← flagOf layout.moveCrosses k
-        if _t144 || span < 1 then
+        let _t143 ← flagOf layout.moveCrosses k
+        if _t143 || span < 1 then
           out := Array.push out { kind := "start", x := start, y := y, text := "", tones := "", «to» := 0, track := false, selected := false }
           if start > x then
             let mut _branch11 : String := (default : String)
             if move.fold then
               _branch11 := solid
             else
-              let _t146 ← glyph "trackLeft" ascii
-              _branch11 := _t146
-            let _t147 ← repeatOf solid (start - x - 2)
-            let _t145 ← lineCommand x y (_branch11 ++ _t147) "d"
-            out := Array.push out _t145
+              let _t145 ← glyph "trackLeft" ascii
+              _branch11 := _t145
+            let _t146 ← repeatOf solid (start - x - 2)
+            let _t144 ← lineCommand x y (_branch11 ++ _t146) "d"
+            out := Array.push out _t144
           if k = selMove then
             sel := out.size
-          let _t149 ← repeatOf (if move.fold then "m" else "d") moveWords.length
-          let _t148 ← textCommand start y moveWords _t149
-          out := Array.push out _t148
+          let _t148 ← repeatOf (if move.fold then "m" else "d") moveWords.length
+          let _t147 ← textCommand start y moveWords _t148
+          out := Array.push out _t147
           if !(move.fold) then
-            let _t151 ← glyph "up" ascii
-            let _t150 ← lineCommand x (y + 1) _t151 "d"
-            out := Array.push out _t150
+            let _t150 ← glyph "up" ascii
+            let _t149 ← lineCommand x (y + 1) _t150 "d"
+            out := Array.push out _t149
         else
-          let _t152 ← smaller x toX
-          let a := _t152
-          let _t153 ← larger x toX
-          let b := _t153
+          let _t151 ← smaller x toX
+          let a := _t151
+          let _t152 ← larger x toX
+          let b := _t152
           assertGadget (span ≥ 1)
           let left := a + mapGap * trackLabelGap span
-          let mut _branch12 : String := (default : String)
-          if ascii then
-            _branch12 := " <-" ++ move.clock ++ " "
-          else
-            let _t154 ← glyph "jump" ascii
-            _branch12 := " " ++ _t154 ++ move.clock ++ " "
-          let label := _branch12
+          let _t153 ← trackLabel move.clock ascii
+          let label := _t153
           let shown := trackLabelWidth left (left + mapGap) label.length
           assertGadget (mapGap - 1 - shown ≥ 0)
           let labelStart := trackLabelStart left (mapGap - 1 - shown)
-          let _t155 ← cut label shown ascii
-          let words := _t155
-          let _t157 ← glyph "trackLeft" ascii
-          let _t158 ← repeatOf solid (labelStart - a - 1)
-          let _t156 ← lineCommand a y (_t157 ++ _t158) "d"
-          out := Array.push out _t156
+          let _t154 ← cut label shown ascii
+          let words := _t154
+          let _t156 ← glyph "trackLeft" ascii
+          let _t157 ← repeatOf solid (labelStart - a - 1)
+          let _t155 ← lineCommand a y (_t156 ++ _t157) "d"
+          out := Array.push out _t155
           if k = selMove then
             sel := out.size
-          let _t160 ← repeatOf "d" words.length
-          let _t159 ← textCommand labelStart y words _t160
-          out := Array.push out _t159
-          let _t162 ← repeatOf solid (b - labelStart - shown)
-          let _t163 ← glyph "trackRight" ascii
-          let _t161 ← lineCommand (labelStart + shown) y (_t162 ++ _t163) "d"
-          out := Array.push out _t161
-          let _t165 ← glyph "down" ascii
-          let _t164 ← lineCommand toX (y + 1) _t165 "d"
-          out := Array.push out _t164
-          let _t167 ← glyph "up" ascii
-          let _t166 ← lineCommand x (y + 1) _t167 "d"
-          out := Array.push out _t166
+          let _t159 ← repeatOf "d" words.length
+          let _t158 ← textCommand labelStart y words _t159
+          out := Array.push out _t158
+          let _t161 ← repeatOf solid (b - labelStart - shown)
+          let _t162 ← glyph "trackRight" ascii
+          let _t160 ← lineCommand (labelStart + shown) y (_t161 ++ _t162) "d"
+          out := Array.push out _t160
+          let _t164 ← glyph "down" ascii
+          let _t163 ← lineCommand toX (y + 1) _t164 "d"
+          out := Array.push out _t163
+          let _t166 ← glyph "up" ascii
+          let _t165 ← lineCommand x (y + 1) _t166 "d"
+          out := Array.push out _t165
       k := k + 1
     let mut leg : Nat := 0
     while leg < (layout.legX).size
-      invariant invariant_6: (sel ≥ 0 → sel < out.size ∧ selMove ≥ 0 ∧ (out[sel.toNat]!).kind = "put" ∧ ¬((out[sel.toNat]!).track) ∧ (out[sel.toNat]!).y = Pure.numberAt layout.moveLine selMove 0 : Prop)
+      invariant invariant_9: (sel ≥ 0 → sel < out.size ∧ selMove ≥ 0 ∧ (out[sel.toNat]!).kind = "put" ∧ ¬((out[sel.toNat]!).track) ∧ (out[sel.toNat]!).y = Pure.numberAt layout.moveLine selMove 0 : Prop)
+      invariant invariant_10: (sel ≥ 0 → selMove < moves.size → Pure.moveIsStub layout moves[selMove.toNat]! selMove → (out[sel.toNat]!).text = Pure.textAt texts.moves selMove ∧ (out[sel.toNat]!).x = Pure.numberAt layout.moveStart selMove (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) : Prop)
+      invariant invariant_11: (sel ≥ 0 → selMove < moves.size → ¬(Pure.moveIsStub layout moves[selMove.toNat]! selMove) → (out[sel.toNat]!).text = Pure.cut (Pure.trackLabel (moves[selMove.toNat]!).clock ascii) (mapGap - 1) ascii ∧ (out[sel.toNat]!).x > Pure.smaller (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) ∧ (out[sel.toNat]!).x + ((out[sel.toNat]!).text).length ≤ Pure.larger (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) : Prop)
+      invariant invariant_12: (sel ≥ 0 → selMove < moves.size : Prop)
       decreasing (layout.legX).size - leg
     do
-      let _t168 ← numberOf layout.legTo leg noStation
-      if _t168 = line then
-        let _t169 ← numberOf layout.legX leg 0
-        let _t170 ← numberOf layout.legFrom leg 0
-        out := Array.push out { kind := "down", x := _t169, y := _t170, text := "", tones := "", «to» := line, track := false, selected := false }
+      let _t167 ← numberOf layout.legTo leg noStation
+      if _t167 = line then
+        let _t168 ← numberOf layout.legX leg 0
+        let _t169 ← numberOf layout.legFrom leg 0
+        out := Array.push out { kind := "down", x := _t168, y := _t169, text := "", tones := "", «to» := line, track := false, selected := false }
       leg := leg + 1
-    let _t171 ← rowLines stations layout r ascii
-    let mut lines : Array MapCommand := _t171
+    let _t170 ← rowLines stations layout r ascii
+    let mut lines : Array MapCommand := _t170
+    let lineStart := out.size
     let mut c : Nat := 0
     while c < lines.size
-      invariant invariant_7: (sel ≥ 0 → sel < out.size ∧ selMove ≥ 0 ∧ (out[sel.toNat]!).kind = "put" ∧ ¬((out[sel.toNat]!).track) ∧ (out[sel.toNat]!).y = Pure.numberAt layout.moveLine selMove 0 : Prop)
+      invariant invariant_13: (c ≤ lines.size : Prop)
+      invariant invariant_14: (out.size = lineStart + c : Prop)
+      invariant invariant_15: (∀ j : Nat, j < c → Pure.commandAt out (lineStart + j) = lines[j]! : Prop)
+      invariant invariant_16: (sel ≥ 0 → sel < lineStart ∧ sel < out.size ∧ selMove ≥ 0 ∧ (out[sel.toNat]!).kind = "put" ∧ ¬((out[sel.toNat]!).track) ∧ (out[sel.toNat]!).y = Pure.numberAt layout.moveLine selMove 0 : Prop)
+      invariant invariant_17: (sel ≥ 0 → selMove < moves.size → Pure.moveIsStub layout moves[selMove.toNat]! selMove → (out[sel.toNat]!).text = Pure.textAt texts.moves selMove ∧ (out[sel.toNat]!).x = Pure.numberAt layout.moveStart selMove (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) : Prop)
+      invariant invariant_18: (sel ≥ 0 → selMove < moves.size → ¬(Pure.moveIsStub layout moves[selMove.toNat]! selMove) → (out[sel.toNat]!).text = Pure.cut (Pure.trackLabel (moves[selMove.toNat]!).clock ascii) (mapGap - 1) ascii ∧ (out[sel.toNat]!).x > Pure.smaller (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) ∧ (out[sel.toNat]!).x + ((out[sel.toNat]!).text).length ≤ Pure.larger (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) : Prop)
+      invariant invariant_19: (sel ≥ 0 → selMove < moves.size : Prop)
       decreasing lines.size - c
     do
       out := Array.push out lines[c]!
       c := c + 1
-    return { commands := out, selected := sel }
+    return { commands := out, selected := sel, lineStart := lineStart }
 
 method stationLine (layout : MetroLayout) (i : Int) returns (res : Int)
   do
@@ -1368,9 +1573,9 @@ method stationLine (layout : MetroLayout) (i : Int) returns (res : Int)
 method lineOf (layout : MetroLayout) (i : Int) returns (res : Int)
   ensures ensures_1: (res = Pure.stationLine layout i : Prop)
   do
-    let _t173 ← numberOf layout.stationRow i 0
-    let _t172 ← numberOf layout.rowLine _t173 0
-    return _t172
+    let _t172 ← numberOf layout.stationRow i 0
+    let _t171 ← numberOf layout.rowLine _t172 0
+    return _t171
 
 method labelCommands (stations : Array MapStation) (layout : MetroLayout) (texts : MapTexts) returns (res : Array MapCommand)
   ensures ensures_1: (res.size = stations.size : Prop)
@@ -1384,46 +1589,52 @@ method labelCommands (stations : Array MapStation) (layout : MetroLayout) (texts
       invariant invariant_3: (∀ m : Nat, m < out.size → m < stations.size → (out[m]!).kind = "put" ∧ ¬((out[m]!).track) ∧ ¬((out[m]!).selected) ∧ (out[m]!).x = Pure.numberAt layout.stationX m 0 ∧ (out[m]!).y = Pure.stationLine layout m + 1 ∧ (out[m]!).text = Pure.textAt texts.labels m ∧ (out[m]!).tones = Pure.repeated (Pure.labelTone (stations[m]!).status) (Pure.textAt texts.labels m).length : Prop)
       decreasing stations.size - i
     do
-      let _t174 ← textOf texts.labels i
-      let label := _t174
-      let _t176 ← numberOf layout.stationX i 0
-      let _t177 ← lineOf layout i
-      let _t179 ← labelTone (stations[i]!).status
-      let _t178 ← repeatOf _t179 label.length
-      let _t175 ← textCommand _t176 (_t177 + 1) label _t178
-      out := Array.push out _t175
+      let _t173 ← textOf texts.labels i
+      let label := _t173
+      let _t175 ← numberOf layout.stationX i 0
+      let _t176 ← lineOf layout i
+      let _t178 ← labelTone (stations[i]!).status
+      let _t177 ← repeatOf _t178 label.length
+      let _t174 ← textCommand _t175 (_t176 + 1) label _t177
+      out := Array.push out _t174
       i := i + 1
     return out
 
 method noteCommands (stations : Array MapStation) (layout : MetroLayout) (texts : MapTexts) returns (res : Array MapCommand)
-  ensures ensures_1: (∀ c : Nat, c < res.size → (res[c]!).kind = "put" ∧ ¬((res[c]!).selected) : Prop)
+  ensures ensures_1: (res.size = 4 * stations.size : Prop)
+  ensures ensures_2: (∀ i : Nat, ∀ k : Nat, i < stations.size → k < 4 → (res[4 * i + k]!).kind = "put" ∧ ¬((res[4 * i + k]!).track) ∧ ¬((res[4 * i + k]!).selected) ∧ (res[4 * i + k]!).x = Pure.numberAt layout.stationX i 0 ∧ (res[4 * i + k]!).y = Pure.stationLine layout i + 2 + k ∧ (res[4 * i + k]!).text = Pure.textAt (Pure.rowAt texts.notes i) k ∧ (res[4 * i + k]!).tones = Pure.repeated (Pure.textAt (Pure.rowAt texts.noteTones i) k) (Pure.textAt (Pure.rowAt texts.notes i) k).length : Prop)
   do
     let mut out : Array MapCommand := #[]
     let mut i : Nat := 0
     while i < stations.size
-      invariant invariant_1: (∀ c : Nat, c < out.size → (out[c]!).kind = "put" ∧ ¬((out[c]!).selected) : Prop)
+      invariant invariant_1: (i ≤ stations.size : Prop)
+      invariant invariant_2: (out.size = 4 * i : Prop)
+      invariant invariant_3: (∀ j : Nat, ∀ m : Nat, j < i → m < 4 → (out[4 * j + m]!).kind = "put" ∧ ¬((out[4 * j + m]!).track) ∧ ¬((out[4 * j + m]!).selected) ∧ (out[4 * j + m]!).x = Pure.numberAt layout.stationX j 0 ∧ (out[4 * j + m]!).y = Pure.stationLine layout j + 2 + m ∧ (out[4 * j + m]!).text = Pure.textAt (Pure.rowAt texts.notes j) m ∧ (out[4 * j + m]!).tones = Pure.repeated (Pure.textAt (Pure.rowAt texts.noteTones j) m) (Pure.textAt (Pure.rowAt texts.notes j) m).length : Prop)
       decreasing stations.size - i
     do
-      let _t180 ← numberOf layout.stationX i 0
-      let x := _t180
-      let _t181 ← lineOf layout i
-      let line := _t181
-      let mut below : Int := 0
-      let mut n : Nat := 0
-      while n < (texts.notes).size
-        invariant invariant_2: (∀ c : Nat, c < out.size → (out[c]!).kind = "put" ∧ ¬((out[c]!).selected) : Prop)
-        decreasing (texts.notes).size - n
+      let _t179 ← numberOf layout.stationX i 0
+      let x := _t179
+      let _t180 ← lineOf layout i
+      let line := _t180
+      let _t181 ← rowOf texts.notes i
+      let mut notes : Array String := _t181
+      let _t182 ← rowOf texts.noteTones i
+      let mut tones : Array String := _t182
+      let mut k : Nat := 0
+      while k < 4
+        invariant invariant_4: (k ≤ 4 : Prop)
+        invariant invariant_5: (out.size = 4 * i + k : Prop)
+        invariant invariant_6: (∀ j : Nat, ∀ m : Nat, j < i → m < 4 → (out[4 * j + m]!).kind = "put" ∧ ¬((out[4 * j + m]!).track) ∧ ¬((out[4 * j + m]!).selected) ∧ (out[4 * j + m]!).x = Pure.numberAt layout.stationX j 0 ∧ (out[4 * j + m]!).y = Pure.stationLine layout j + 2 + m ∧ (out[4 * j + m]!).text = Pure.textAt (Pure.rowAt texts.notes j) m ∧ (out[4 * j + m]!).tones = Pure.repeated (Pure.textAt (Pure.rowAt texts.noteTones j) m) (Pure.textAt (Pure.rowAt texts.notes j) m).length : Prop)
+        invariant invariant_7: (∀ m : Nat, m < k → (out[4 * i + m]!).kind = "put" ∧ ¬((out[4 * i + m]!).track) ∧ ¬((out[4 * i + m]!).selected) ∧ (out[4 * i + m]!).x = Pure.numberAt layout.stationX i 0 ∧ (out[4 * i + m]!).y = Pure.stationLine layout i + 2 + m ∧ (out[4 * i + m]!).text = Pure.textAt (Pure.rowAt texts.notes i) m ∧ (out[4 * i + m]!).tones = Pure.repeated (Pure.textAt (Pure.rowAt texts.noteTones i) m) (Pure.textAt (Pure.rowAt texts.notes i) m).length : Prop)
+        decreasing 4 - k
       do
-        let _t182 ← numberOf texts.noteStation n noStation
-        if _t182 = i then
-          let _t183 ← textOf texts.notes n
-          let note := _t183
-          let _t186 ← textOf texts.noteTones n
-          let _t185 ← repeatOf _t186 note.length
-          let _t184 ← textCommand x (line + 2 + below) note _t185
-          out := Array.push out _t184
-          below := below + 1
-        n := n + 1
+        let _t183 ← textOf notes k
+        let note := _t183
+        let _t186 ← textOf tones k
+        let _t185 ← repeatOf _t186 note.length
+        let _t184 ← textCommand x (line + 2 + k) note _t185
+        out := Array.push out _t184
+        k := k + 1
       i := i + 1
     return out
 
@@ -1451,35 +1662,64 @@ method markCommands (stations : Array MapStation) (layout : MetroLayout) (ascii 
 
 method metroDraw (stations : Array MapStation) (moves : Array MapMove) (tags : Array MapTag) (layout : MetroLayout) (width : Int) (ascii : Bool) (selStation : Int) (selMove : Int) returns (res : MapDrawing)
   requires require_1: (∀ i : Nat, i < stations.size → Pure.numberAt layout.stationRow i 0 ≥ 0 ∧ Pure.numberAt layout.stationRow i 0 < (layout.rowStart).size ∧ Pure.numberAt layout.rowStart (Pure.numberAt layout.stationRow i 0) 0 ≤ i ∧ i < Pure.numberAt layout.rowStart (Pure.numberAt layout.stationRow i 0) 0 + Pure.numberAt layout.rowSize (Pure.numberAt layout.stationRow i 0) 0 : Prop)
-  ensures ensures_1: (res.markStart ≥ 0 : Prop)
-  ensures ensures_2: (res.markStart + stations.size = (res.commands).size : Prop)
-  ensures ensures_3: (∀ i : Nat, i < stations.size → (Pure.commandAt res.commands (res.markStart + i)).kind = "put" ∧ ¬((Pure.commandAt res.commands (res.markStart + i)).track) ∧ (Pure.commandAt res.commands (res.markStart + i)).x = Pure.numberAt layout.stationX i 0 ∧ (Pure.commandAt res.commands (res.markStart + i)).y = Pure.stationLine layout i ∧ (Pure.commandAt res.commands (res.markStart + i)).text = Pure.stationMark (stations[i]!).status ascii ∧ (Pure.commandAt res.commands (res.markStart + i)).tones = Pure.statusTone (stations[i]!).status : Prop)
-  ensures ensures_4: (res.labelStart ≥ 0 : Prop)
-  ensures ensures_5: (res.labelStart + stations.size ≤ res.markStart : Prop)
-  ensures ensures_6: (∀ i : Nat, i < stations.size → (Pure.commandAt res.commands (res.labelStart + i)).kind = "put" ∧ ¬((Pure.commandAt res.commands (res.labelStart + i)).track) ∧ (Pure.commandAt res.commands (res.labelStart + i)).x = Pure.numberAt layout.stationX i 0 ∧ (Pure.commandAt res.commands (res.labelStart + i)).y = Pure.stationLine layout i + 1 ∧ (Pure.commandAt res.commands (res.labelStart + i)).text = Pure.cut (milestoneShortName (stations[i]!).milestone) (labelRoom width) ascii : Prop)
-  ensures ensures_7: (∀ c : Nat, c < (res.commands).size → ((res.commands[c]!).selected ↔ c = res.selected) : Prop)
-  ensures ensures_8: (res.selected < 0 → res.selected = noStation : Prop)
-  ensures ensures_9: (res.selected ≥ 0 → res.selected < (res.commands).size : Prop)
-  ensures ensures_10: (res.selected < res.labelStart + stations.size : Prop)
-  ensures ensures_11: (selStation ≥ 0 → selStation < stations.size → res.selected = res.labelStart + selStation : Prop)
-  ensures ensures_12: (¬(selStation ≥ 0 ∧ selStation < stations.size) → res.selected ≥ 0 → selMove ≥ 0 ∧ (res.commands[(res.selected).toNat]!).kind = "put" ∧ ¬((res.commands[(res.selected).toNat]!).track) ∧ (res.commands[(res.selected).toNat]!).y = Pure.numberAt layout.moveLine selMove 0 : Prop)
-  ensures ensures_13: (selMove ≥ 0 → selMove < moves.size → (moves[selMove.toNat]!).«from» ≥ 0 → (moves[selMove.toNat]!).«from» < stations.size → res.selected ≥ 0 : Prop)
+  requires require_2: (∀ k : Nat, k < moves.size → (moves[k]!).«from» ≥ 0 ∧ (moves[k]!).«from» < stations.size ∧ ((moves[k]!).fold ∨ (moves[k]!).«to» ≥ 0 ∧ (moves[k]!).«to» < stations.size) : Prop)
+  requires require_3: (∀ k : Nat, k < moves.size → Pure.flagAt layout.moveCrosses k = Pure.crossesAt moves[k]! layout.stationRow : Prop)
+  requires require_4: ((layout.stationRow).size = stations.size : Prop)
+  requires require_5: (layout.narrow → layout.perRow = 1 : Prop)
+  requires require_6: (∀ i : Nat, i < stations.size → Pure.numberAt layout.stationSlot i 0 ≥ 0 ∧ Pure.numberAt layout.stationSlot i 0 < layout.perRow ∧ Pure.numberAt layout.stationX i 0 = (if layout.narrow then 0 else if Int.tmod (Pure.numberAt layout.stationRow i 0) 2 = 1 then 2 + 12 * (layout.perRow - 1 - Pure.numberAt layout.stationSlot i 0) else 2 + 12 * Pure.numberAt layout.stationSlot i 0) : Prop)
+  ensures ensures_1: ((res.rowLineStart).size = (layout.rowStart).size : Prop)
+  ensures ensures_2: ((res.rowEnd).size = (layout.rowStart).size : Prop)
+  ensures ensures_3: (∀ r : Nat, ∀ c : Nat, r < (layout.rowStart).size → c < (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0) → (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).kind = "put" ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).track ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).y = Pure.numberAt layout.rowLine r 0 ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).x = Pure.smaller (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart r 0 + c) 0) (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart r 0 + c + 1) 0) + 1 ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).text = Pure.segmentText (Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1)) (r % 2 = 1) ascii ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0 + c + 1) then "d" else "m") ((Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).text).length : Prop)
+  ensures ensures_4: (∀ r : Nat, r < (layout.rowStart).size → r ≥ 1 → ¬(layout.narrow) → (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0))).kind = "put" ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0))).track ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0))).y = Pure.numberAt layout.rowLine r 0 ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0))).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart r 0) then "d" else "m") ((Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + (if Pure.numberAt layout.rowSize r 0 ≥ 1 then Pure.numberAt layout.rowSize r 0 - 1 else 0))).text).length : Prop)
+  ensures ensures_5: (∀ r : Nat, r + 1 < (layout.rowStart).size → ¬(layout.narrow) → (Pure.commandAt res.commands (Pure.numberAt res.rowEnd r 0)).kind = "put" ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowEnd r 0)).track ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowEnd r 0)).y = Pure.numberAt layout.rowLine r 0 ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowEnd r 0)).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart (r + 1) 0) then "d" else "m") ((Pure.commandAt res.commands (Pure.numberAt res.rowEnd r 0)).text).length : Prop)
+  ensures ensures_6: (res.markStart ≥ 0 : Prop)
+  ensures ensures_7: (res.markStart + stations.size = (res.commands).size : Prop)
+  ensures ensures_8: (∀ i : Nat, i < stations.size → (Pure.commandAt res.commands (res.markStart + i)).kind = "put" ∧ ¬((Pure.commandAt res.commands (res.markStart + i)).track) ∧ (Pure.commandAt res.commands (res.markStart + i)).x = Pure.numberAt layout.stationX i 0 ∧ (Pure.commandAt res.commands (res.markStart + i)).y = Pure.stationLine layout i ∧ (Pure.commandAt res.commands (res.markStart + i)).text = Pure.stationMark (stations[i]!).status ascii ∧ (Pure.commandAt res.commands (res.markStart + i)).tones = Pure.statusTone (stations[i]!).status : Prop)
+  ensures ensures_9: (res.labelStart ≥ 0 : Prop)
+  ensures ensures_10: (res.labelStart + stations.size ≤ res.markStart : Prop)
+  ensures ensures_11: (∀ i : Nat, i < stations.size → (Pure.commandAt res.commands (res.labelStart + i)).kind = "put" ∧ ¬((Pure.commandAt res.commands (res.labelStart + i)).track) ∧ (Pure.commandAt res.commands (res.labelStart + i)).x = Pure.numberAt layout.stationX i 0 ∧ (Pure.commandAt res.commands (res.labelStart + i)).y = Pure.stationLine layout i + 1 ∧ (Pure.commandAt res.commands (res.labelStart + i)).text = Pure.cut (milestoneShortName (stations[i]!).milestone) (labelRoom width) ascii : Prop)
+  ensures ensures_12: (res.noteStart = res.labelStart + stations.size : Prop)
+  ensures ensures_13: (res.markStart = res.noteStart + 4 * stations.size : Prop)
+  ensures ensures_14: (∀ i : Nat, ∀ k : Nat, i < stations.size → k < 4 → (Pure.commandAt res.commands (res.noteStart + 4 * i + k)).kind = "put" ∧ ¬((Pure.commandAt res.commands (res.noteStart + 4 * i + k)).track) ∧ ¬((Pure.commandAt res.commands (res.noteStart + 4 * i + k)).selected) ∧ (Pure.commandAt res.commands (res.noteStart + 4 * i + k)).x = Pure.numberAt layout.stationX i 0 ∧ (Pure.commandAt res.commands (res.noteStart + 4 * i + k)).y = Pure.stationLine layout i + 2 + k ∧ (Pure.commandAt res.commands (res.noteStart + 4 * i + k)).text = (if k < Pure.notesUnder stations[i]! then Pure.noteShown stations[i]! k (labelRoom width) ascii else "") ∧ (Pure.commandAt res.commands (res.noteStart + 4 * i + k)).tones = Pure.repeated (Pure.noteTone stations[i]! k) ((Pure.commandAt res.commands (res.noteStart + 4 * i + k)).text).length : Prop)
+  ensures ensures_15: (∀ c : Nat, c < (res.commands).size → ((res.commands[c]!).selected ↔ c = res.selected) : Prop)
+  ensures ensures_16: (res.selected < 0 → res.selected = noStation : Prop)
+  ensures ensures_17: (res.selected ≥ 0 → res.selected < (res.commands).size : Prop)
+  ensures ensures_18: (res.selected < res.labelStart + stations.size : Prop)
+  ensures ensures_19: (selStation ≥ 0 → selStation < stations.size → res.selected = res.labelStart + selStation : Prop)
+  ensures ensures_20: (¬(selStation ≥ 0 ∧ selStation < stations.size) → res.selected ≥ 0 → selMove ≥ 0 ∧ (res.commands[(res.selected).toNat]!).kind = "put" ∧ ¬((res.commands[(res.selected).toNat]!).track) ∧ (res.commands[(res.selected).toNat]!).y = Pure.numberAt layout.moveLine selMove 0 : Prop)
+  ensures ensures_21: (selMove ≥ 0 → selMove < moves.size → (moves[selMove.toNat]!).«from» ≥ 0 → (moves[selMove.toNat]!).«from» < stations.size → res.selected ≥ 0 : Prop)
+  ensures ensures_22: (¬(selStation ≥ 0 ∧ selStation < stations.size) → res.selected ≥ 0 → selMove < moves.size : Prop)
+  ensures ensures_23: (¬(selStation ≥ 0 ∧ selStation < stations.size) → res.selected ≥ 0 → selMove < moves.size → Pure.moveIsStub layout moves[selMove.toNat]! selMove → (res.commands[(res.selected).toNat]!).text = Pure.cut (Pure.moveTextFor moves[selMove.toNat]! (if (moves[selMove.toNat]!).«to» ≥ 0 ∧ (moves[selMove.toNat]!).«to» < stations.size then (stations[((moves[selMove.toNat]!).«to»).toNat]!).milestone else noStation) ascii) (stubRoom width) ascii ∧ (res.commands[(res.selected).toNat]!).x = Pure.numberAt layout.moveStart selMove (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) : Prop)
+  ensures ensures_24: (¬(selStation ≥ 0 ∧ selStation < stations.size) → res.selected ≥ 0 → selMove < moves.size → ¬(Pure.moveIsStub layout moves[selMove.toNat]! selMove) → (res.commands[(res.selected).toNat]!).text = Pure.cut (Pure.trackLabel (moves[selMove.toNat]!).clock ascii) (mapGap - 1) ascii ∧ (res.commands[(res.selected).toNat]!).x > Pure.smaller (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) ∧ (res.commands[(res.selected).toNat]!).x + ((res.commands[(res.selected).toNat]!).text).length ≤ Pure.larger (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) : Prop)
   do
     let _t192 ← mapTexts stations moves tags width ascii
     let texts := _t192
     let mut out : Array MapCommand := #[]
+    let mut lineStarts : Array Int := #[]
+    let mut rowEnds : Array Int := #[]
     let mut sel : Int := noStation
     let mut r : Nat := 0
     while r < (layout.rowStart).size
-      invariant invariant_1: (sel ≥ 0 → sel < out.size ∧ selMove ≥ 0 ∧ (out[sel.toNat]!).kind = "put" ∧ ¬((out[sel.toNat]!).track) ∧ (out[sel.toNat]!).y = Pure.numberAt layout.moveLine selMove 0 : Prop)
-      invariant invariant_2: (sel < 0 → sel = noStation : Prop)
-      invariant invariant_3: (sel < 0 → selMove ≥ 0 → selMove < moves.size → (moves[selMove.toNat]!).«from» ≥ 0 → (moves[selMove.toNat]!).«from» < stations.size → r ≤ Pure.numberAt layout.stationRow (moves[selMove.toNat]!).«from» 0 : Prop)
+      invariant invariant_1: (r ≤ (layout.rowStart).size : Prop)
+      invariant invariant_2: (lineStarts.size = r : Prop)
+      invariant invariant_3: (rowEnds.size = r : Prop)
+      invariant invariant_4: (∀ q : Nat, ∀ c : Nat, q < r → c < (if Pure.numberAt layout.rowSize q 0 ≥ 1 then Pure.numberAt layout.rowSize q 0 - 1 else 0) → (Pure.commandAt out (Pure.numberAt lineStarts q 0 + c)).kind = "put" ∧ (Pure.commandAt out (Pure.numberAt lineStarts q 0 + c)).track ∧ (Pure.commandAt out (Pure.numberAt lineStarts q 0 + c)).y = Pure.numberAt layout.rowLine q 0 ∧ (Pure.commandAt out (Pure.numberAt lineStarts q 0 + c)).x = Pure.smaller (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart q 0 + c) 0) (Pure.numberAt layout.stationX (Pure.numberAt layout.rowStart q 0 + c + 1) 0) + 1 ∧ (Pure.commandAt out (Pure.numberAt lineStarts q 0 + c)).text = Pure.segmentText (Pure.reachedAt stations (Pure.numberAt layout.rowStart q 0 + c + 1)) (q % 2 = 1) ascii ∧ (Pure.commandAt out (Pure.numberAt lineStarts q 0 + c)).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart q 0 + c + 1) then "d" else "m") ((Pure.commandAt out (Pure.numberAt lineStarts q 0 + c)).text).length : Prop)
+      invariant invariant_5: (∀ q : Nat, q < r → q ≥ 1 → ¬(layout.narrow) → (Pure.commandAt out (Pure.numberAt lineStarts q 0 + (if Pure.numberAt layout.rowSize q 0 ≥ 1 then Pure.numberAt layout.rowSize q 0 - 1 else 0))).kind = "put" ∧ (Pure.commandAt out (Pure.numberAt lineStarts q 0 + (if Pure.numberAt layout.rowSize q 0 ≥ 1 then Pure.numberAt layout.rowSize q 0 - 1 else 0))).track ∧ (Pure.commandAt out (Pure.numberAt lineStarts q 0 + (if Pure.numberAt layout.rowSize q 0 ≥ 1 then Pure.numberAt layout.rowSize q 0 - 1 else 0))).y = Pure.numberAt layout.rowLine q 0 ∧ (Pure.commandAt out (Pure.numberAt lineStarts q 0 + (if Pure.numberAt layout.rowSize q 0 ≥ 1 then Pure.numberAt layout.rowSize q 0 - 1 else 0))).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart q 0) then "d" else "m") ((Pure.commandAt out (Pure.numberAt lineStarts q 0 + (if Pure.numberAt layout.rowSize q 0 ≥ 1 then Pure.numberAt layout.rowSize q 0 - 1 else 0))).text).length : Prop)
+      invariant invariant_6: (∀ q : Nat, q < r → q + 1 < (layout.rowStart).size → ¬(layout.narrow) → (Pure.commandAt out (Pure.numberAt rowEnds q 0)).kind = "put" ∧ (Pure.commandAt out (Pure.numberAt rowEnds q 0)).track ∧ (Pure.commandAt out (Pure.numberAt rowEnds q 0)).y = Pure.numberAt layout.rowLine q 0 ∧ (Pure.commandAt out (Pure.numberAt rowEnds q 0)).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt layout.rowStart (q + 1) 0) then "d" else "m") ((Pure.commandAt out (Pure.numberAt rowEnds q 0)).text).length : Prop)
+      invariant invariant_7: (sel ≥ 0 → selMove < moves.size : Prop)
+      invariant invariant_8: (sel ≥ 0 → Pure.moveIsStub layout moves[selMove.toNat]! selMove → (out[sel.toNat]!).text = Pure.textAt texts.moves selMove ∧ (out[sel.toNat]!).x = Pure.numberAt layout.moveStart selMove (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) : Prop)
+      invariant invariant_9: (sel ≥ 0 → ¬(Pure.moveIsStub layout moves[selMove.toNat]! selMove) → (out[sel.toNat]!).text = Pure.cut (Pure.trackLabel (moves[selMove.toNat]!).clock ascii) (mapGap - 1) ascii ∧ (out[sel.toNat]!).x > Pure.smaller (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) ∧ (out[sel.toNat]!).x + ((out[sel.toNat]!).text).length ≤ Pure.larger (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«from» 0) (Pure.numberAt layout.stationX (moves[selMove.toNat]!).«to» 0) : Prop)
+      invariant invariant_10: (sel ≥ 0 → sel < out.size ∧ selMove ≥ 0 ∧ (out[sel.toNat]!).kind = "put" ∧ ¬((out[sel.toNat]!).track) ∧ (out[sel.toNat]!).y = Pure.numberAt layout.moveLine selMove 0 : Prop)
+      invariant invariant_11: (sel < 0 → sel = noStation : Prop)
+      invariant invariant_12: (sel < 0 → selMove ≥ 0 → selMove < moves.size → (moves[selMove.toNat]!).«from» ≥ 0 → (moves[selMove.toNat]!).«from» < stations.size → r ≤ Pure.numberAt layout.stationRow (moves[selMove.toNat]!).«from» 0 : Prop)
       decreasing (layout.rowStart).size - r
     do
       let _t193 ← rowCommands stations moves tags layout texts r ascii (if sel ≥ 0 then noStation else selMove)
       let row := _t193
       if row.selected ≥ 0 then
         sel := out.size + row.selected
+      lineStarts := Array.push lineStarts (out.size + row.lineStart)
+      rowEnds := Array.push rowEnds (out.size + (row.commands).size - 1)
       out := out ++ row.commands
       r := r + 1
     let labelStart := out.size
@@ -1493,15 +1733,11 @@ method metroDraw (stations : Array MapStation) (moves : Array MapMove) (tags : A
       sel := labelStart + selStation
     let mut all : Array MapCommand := out ++ labels ++ notes ++ marks
     let _t197 ← markSelected all sel
-    return { commands := _t197, labelStart := labelStart, markStart := labelStart + labels.size + notes.size, selected := sel }
+    return { commands := _t197, rowLineStart := lineStarts, rowEnd := rowEnds, labelStart := labelStart, noteStart := labelStart + labels.size, markStart := labelStart + labels.size + notes.size, selected := sel }
 
-method rowFrom (grid : Array (Array String)) (y : Int) (k : Nat) returns (res : Array String)
+method leadOf (text : String) returns (res : Int)
   do
-    return Pure.rowFrom grid y k
-
-method rowAt (grid : Array (Array String)) (y : Int) returns (res : Array String)
-  do
-    return Pure.rowAt grid y
+    return Pure.leadOf text
 
 method ownersFrom (grid : Array (Array Int)) (y : Int) (k : Nat) returns (res : Array Int)
   do
@@ -1522,24 +1758,6 @@ method cellAt (grid : Array (Array String)) (y : Int) (x : Int) returns (res : S
 method ownerAt (grid : Array (Array Int)) (y : Int) (x : Int) returns (res : Int)
   do
     return Pure.ownerAt grid y x
-
-method rowOf (grid : Array (Array String)) (y : Int) returns (res : Array String)
-  ensures ensures_1: (res = Pure.rowAt grid y : Prop)
-  do
-    let mut found : Array String := #[]
-    let mut hit : Bool := false
-    let mut k : Nat := 0
-    while k < grid.size && !(hit)
-      invariant invariant_1: (k ≤ grid.size : Prop)
-      invariant invariant_2: (hit → found = Pure.rowAt grid y : Prop)
-      invariant invariant_3: (¬(hit) → found.size = 0 ∧ Pure.rowFrom grid y k = Pure.rowAt grid y : Prop)
-      decreasing grid.size - k
-    do
-      if k = y then
-        found := grid[k]!
-        hit := true
-      k := k + 1
-    return found
 
 method ownersOf (grid : Array (Array Int)) (y : Int) returns (res : Array Int)
   ensures ensures_1: (res = Pure.ownersAt grid y : Prop)
@@ -1674,11 +1892,11 @@ method startsAt (grid : MapGrid) (x : Int) (y : Int) returns (res : Bool)
       decreasing (grid.startX).size - i
     do
       let _t202 ← numberOf grid.startX i noStation
-      let mut _branch13 : Bool := _t202 = x
-      if _branch13 then
+      let mut _branch12 : Bool := _t202 = x
+      if _branch12 then
         let _t203 ← numberOf grid.startY i noStation
-        _branch13 := _t203 = y
-      if _branch13 then
+        _branch12 := _t203 = y
+      if _branch12 then
         found := true
       i := i + 1
     return found
@@ -1920,6 +2138,8 @@ method metroCompose (commands : Array MapCommand) (height : Int) (width : Int) (
 method metroMap (stations : Array MapStation) (moves : Array MapMove) (tags : Array MapTag) (width : Int) (ascii : Bool) returns (res : MetroDrawing)
   requires require_1: (∀ k : Nat, k + 1 < moves.size → (moves[k]!).«from» ≤ (moves[k + 1]!).«from» : Prop)
   requires require_2: (∀ k : Nat, k < moves.size → (moves[k]!).«from» ≥ 0 ∧ (moves[k]!).«from» < stations.size : Prop)
+  requires require_3: (∀ k : Nat, k < moves.size → (moves[k]!).fold ∨ (moves[k]!).«to» ≥ 0 ∧ (moves[k]!).«to» < stations.size : Prop)
+  requires require_4: (∀ i : Nat, i < stations.size → (stations[i]!).milestone ≥ 0 ∧ (stations[i]!).milestone < 8 : Prop)
   ensures ensures_1: ((res.cells).size = (res.tones).size : Prop)
   ensures ensures_2: ((res.cells).size = (res.owners).size : Prop)
   ensures ensures_3: (∀ y : Nat, y < (res.cells).size → (res.cells[y]!).size ≤ (if width > 0 then width else 0) ∧ (res.tones[y]!).size = (res.cells[y]!).size ∧ (res.owners[y]!).size = (res.cells[y]!).size : Prop)
@@ -1932,39 +2152,50 @@ method metroMap (stations : Array MapStation) (moves : Array MapMove) (tags : Ar
   ensures ensures_10: (∀ y : Nat, ∀ x : Nat, y < (res.tones).size → x < (res.tones[y]!).size → res.tones[y]![x]! = "S" → res.selected ≥ 0 ∧ res.selected < (res.commands).size ∧ (res.commands[(res.selected).toNat]!).y = y ∧ (res.commands[(res.selected).toNat]!).x ≤ x ∧ x < (res.commands[(res.selected).toNat]!).x + ((res.commands[(res.selected).toNat]!).text).length : Prop)
   ensures ensures_11: (Pure.selectedFrom stations 0 ≥ 0 → res.selected ≥ 0 ∧ res.selected < (res.commands).size ∧ (res.commands[(res.selected).toNat]!).kind = "put" ∧ (res.commands[(res.selected).toNat]!).x = Pure.numberAt (res.layout).stationX (Pure.selectedFrom stations 0) 0 ∧ (res.commands[(res.selected).toNat]!).y = Pure.stationLine res.layout (Pure.selectedFrom stations 0) + 1 ∧ (res.commands[(res.selected).toNat]!).text = Pure.cut (milestoneShortName (stations[(Pure.selectedFrom stations 0).toNat]!).milestone) (labelRoom width) ascii : Prop)
   ensures ensures_12: (Pure.selectedFrom stations 0 < 0 → res.selected ≥ 0 → Pure.selectedMoveFrom moves 0 ≥ 0 ∧ (res.commands[(res.selected).toNat]!).kind = "put" ∧ (res.commands[(res.selected).toNat]!).y = Pure.numberAt (res.layout).moveLine (Pure.selectedMoveFrom moves 0) 0 : Prop)
-  ensures ensures_13: (res.selected ≥ 0 ↔ Pure.selectedFrom stations 0 ≥ 0 ∨ Pure.selectedMoveFrom moves 0 ≥ 0 : Prop)
-  ensures ensures_14: (∀ y : Nat, ∀ x : Nat, y < (res.cells).size → x < (res.cells[y]!).size → ¬(Pure.isControl res.cells[y]![x]!) : Prop)
-  ensures ensures_15: ((res.layout).perRow ≥ 1 : Prop)
-  ensures ensures_16: (((res.layout).stationRow).size = stations.size : Prop)
-  ensures ensures_17: (((res.layout).stationSlot).size = stations.size : Prop)
-  ensures ensures_18: (((res.layout).stationX).size = stations.size : Prop)
-  ensures ensures_19: (stations.size > 0 → (res.layout).stationRow[0]! = 0 ∧ (res.layout).stationSlot[0]! = 0 : Prop)
-  ensures ensures_20: (∀ i : Nat, i + 1 < ((res.layout).stationRow).size → i + 1 < ((res.layout).stationSlot).size → (res.layout).stationRow[i + 1]! = (res.layout).stationRow[i]! ∧ (res.layout).stationSlot[i + 1]! = (res.layout).stationSlot[i]! + 1 ∨ (res.layout).stationRow[i + 1]! = (res.layout).stationRow[i]! + 1 ∧ (res.layout).stationSlot[i + 1]! = 0 : Prop)
-  ensures ensures_21: (∀ i : Nat, i < ((res.layout).stationSlot).size → (res.layout).stationSlot[i]! ≥ 0 ∧ (res.layout).stationSlot[i]! < (res.layout).perRow : Prop)
-  ensures ensures_22: (∀ i : Nat, i + 1 < ((res.layout).stationRow).size → i + 1 < ((res.layout).stationSlot).size → (res.layout).stationRow[i + 1]! = (res.layout).stationRow[i]! + 1 → (res.layout).stationSlot[i]! = (res.layout).perRow - 1 : Prop)
-  ensures ensures_23: (∀ i : Nat, i < ((res.layout).stationX).size → i < ((res.layout).stationRow).size → i < ((res.layout).stationSlot).size → (res.layout).stationX[i]! = (if (res.layout).narrow then 0 else if Int.tmod (res.layout).stationRow[i]! 2 = 1 then 2 + 12 * ((res.layout).perRow - 1 - (res.layout).stationSlot[i]!) else 2 + 12 * (res.layout).stationSlot[i]!) : Prop)
-  ensures ensures_24: ((res.layout).narrow ↔ width < 5 : Prop)
-  ensures ensures_25: ((res.layout).narrow → (res.layout).perRow = 1 : Prop)
-  ensures ensures_26: (((res.layout).fits).size = 7 : Prop)
-  ensures ensures_27: ((res.layout).perRow = (if (res.layout).narrow then 1 else stationsPerRow (res.layout).fits) : Prop)
-  ensures ensures_28: (¬((res.layout).narrow) → (res.layout).perRow > 1 → (res.layout).turn + 1 ≤ width : Prop)
+  ensures ensures_13: (Pure.selectedFrom stations 0 < 0 → res.selected ≥ 0 → Pure.moveIsStub res.layout moves[(Pure.selectedMoveFrom moves 0).toNat]! (Pure.selectedMoveFrom moves 0) → (res.commands[(res.selected).toNat]!).text = Pure.cut (Pure.moveTextFor moves[(Pure.selectedMoveFrom moves 0).toNat]! (if (moves[(Pure.selectedMoveFrom moves 0).toNat]!).«to» ≥ 0 ∧ (moves[(Pure.selectedMoveFrom moves 0).toNat]!).«to» < stations.size then (stations[((moves[(Pure.selectedMoveFrom moves 0).toNat]!).«to»).toNat]!).milestone else noStation) ascii) (stubRoom width) ascii ∧ (res.commands[(res.selected).toNat]!).x = Pure.numberAt (res.layout).moveStart (Pure.selectedMoveFrom moves 0) (Pure.numberAt (res.layout).stationX (moves[(Pure.selectedMoveFrom moves 0).toNat]!).«from» 0) : Prop)
+  ensures ensures_14: (Pure.selectedFrom stations 0 < 0 → res.selected ≥ 0 → ¬(Pure.moveIsStub res.layout moves[(Pure.selectedMoveFrom moves 0).toNat]! (Pure.selectedMoveFrom moves 0)) → (res.commands[(res.selected).toNat]!).text = Pure.cut (Pure.trackLabel (moves[(Pure.selectedMoveFrom moves 0).toNat]!).clock ascii) (mapGap - 1) ascii ∧ (res.commands[(res.selected).toNat]!).x > Pure.smaller (Pure.numberAt (res.layout).stationX (moves[(Pure.selectedMoveFrom moves 0).toNat]!).«from» 0) (Pure.numberAt (res.layout).stationX (moves[(Pure.selectedMoveFrom moves 0).toNat]!).«to» 0) ∧ (res.commands[(res.selected).toNat]!).x + ((res.commands[(res.selected).toNat]!).text).length ≤ Pure.larger (Pure.numberAt (res.layout).stationX (moves[(Pure.selectedMoveFrom moves 0).toNat]!).«from» 0) (Pure.numberAt (res.layout).stationX (moves[(Pure.selectedMoveFrom moves 0).toNat]!).«to» 0) : Prop)
+  ensures ensures_15: (res.selected ≥ 0 → ¬(res.overlap) → width ≥ 1 → res.selected < (res.commands).size ∧ Pure.cellAt res.cells (res.commands[(res.selected).toNat]!).y ((res.commands[(res.selected).toNat]!).x + Pure.leadOf (res.commands[(res.selected).toNat]!).text) ≠ " " ∧ Pure.cellAt res.tones (res.commands[(res.selected).toNat]!).y ((res.commands[(res.selected).toNat]!).x + Pure.leadOf (res.commands[(res.selected).toNat]!).text) = "S" : Prop)
+  ensures ensures_16: (res.selected ≥ 0 ↔ Pure.selectedFrom stations 0 ≥ 0 ∨ Pure.selectedMoveFrom moves 0 ≥ 0 : Prop)
+  ensures ensures_17: (∀ y : Nat, ∀ x : Nat, y < (res.cells).size → x < (res.cells[y]!).size → ¬(Pure.isControl res.cells[y]![x]!) : Prop)
+  ensures ensures_18: ((res.layout).perRow ≥ 1 : Prop)
+  ensures ensures_19: (((res.layout).stationRow).size = stations.size : Prop)
+  ensures ensures_20: (((res.layout).stationSlot).size = stations.size : Prop)
+  ensures ensures_21: (((res.layout).stationX).size = stations.size : Prop)
+  ensures ensures_22: (stations.size > 0 → (res.layout).stationRow[0]! = 0 ∧ (res.layout).stationSlot[0]! = 0 : Prop)
+  ensures ensures_23: (∀ i : Nat, i + 1 < ((res.layout).stationRow).size → i + 1 < ((res.layout).stationSlot).size → (res.layout).stationRow[i + 1]! = (res.layout).stationRow[i]! ∧ (res.layout).stationSlot[i + 1]! = (res.layout).stationSlot[i]! + 1 ∨ (res.layout).stationRow[i + 1]! = (res.layout).stationRow[i]! + 1 ∧ (res.layout).stationSlot[i + 1]! = 0 : Prop)
+  ensures ensures_24: (∀ i : Nat, i < ((res.layout).stationSlot).size → (res.layout).stationSlot[i]! ≥ 0 ∧ (res.layout).stationSlot[i]! < (res.layout).perRow : Prop)
+  ensures ensures_25: (∀ i : Nat, i + 1 < ((res.layout).stationRow).size → i + 1 < ((res.layout).stationSlot).size → (res.layout).stationRow[i + 1]! = (res.layout).stationRow[i]! + 1 → (res.layout).stationSlot[i]! = (res.layout).perRow - 1 : Prop)
+  ensures ensures_26: (∀ i : Nat, i < ((res.layout).stationX).size → i < ((res.layout).stationRow).size → i < ((res.layout).stationSlot).size → (res.layout).stationX[i]! = (if (res.layout).narrow then 0 else if Int.tmod (res.layout).stationRow[i]! 2 = 1 then 2 + 12 * ((res.layout).perRow - 1 - (res.layout).stationSlot[i]!) else 2 + 12 * (res.layout).stationSlot[i]!) : Prop)
+  ensures ensures_27: ((res.layout).narrow ↔ width < 5 : Prop)
+  ensures ensures_28: ((res.layout).narrow → (res.layout).perRow = 1 : Prop)
+  ensures ensures_29: (((res.layout).fits).size = 7 : Prop)
+  ensures ensures_30: ((res.layout).perRow = (if (res.layout).narrow then 1 else stationsPerRow (res.layout).fits) : Prop)
+  ensures ensures_31: (¬((res.layout).narrow) → (res.layout).perRow > 1 → (res.layout).turn + 1 ≤ width : Prop)
+  ensures ensures_32: ((res.commands).size ≥ 5 * stations.size : Prop)
+  ensures ensures_33: (∀ i : Nat, ∀ k : Nat, i < stations.size → k < Pure.notesUnder stations[i]! → (Pure.commandAt res.commands ((res.commands).size - 5 * stations.size + 4 * i + k)).kind = "put" ∧ ¬((Pure.commandAt res.commands ((res.commands).size - 5 * stations.size + 4 * i + k)).track) ∧ (Pure.commandAt res.commands ((res.commands).size - 5 * stations.size + 4 * i + k)).x = Pure.numberAt (res.layout).stationX i 0 ∧ (Pure.commandAt res.commands ((res.commands).size - 5 * stations.size + 4 * i + k)).y = Pure.stationLine res.layout i + 2 + k ∧ Pure.stationLine res.layout i + 2 + k < (res.cells).size ∧ (Pure.commandAt res.commands ((res.commands).size - 5 * stations.size + 4 * i + k)).text = Pure.noteShown stations[i]! k (labelRoom width) ascii : Prop)
+  ensures ensures_34: (¬(res.overlap) → ∀ i : Nat, ∀ k : Nat, ∀ j : Nat, i < stations.size → k < Pure.notesUnder stations[i]! → j < (Pure.noteShown stations[i]! k (labelRoom width) ascii).length → Pure.plainCell (JSString.slice (Pure.noteShown stations[i]! k (labelRoom width) ascii) j (j + 1)) ≠ " " → Pure.numberAt (res.layout).stationX i 0 + j < width → Pure.cellAt res.cells (Pure.stationLine res.layout i + 2 + k) (Pure.numberAt (res.layout).stationX i 0 + j) = Pure.plainCell (JSString.slice (Pure.noteShown stations[i]! k (labelRoom width) ascii) j (j + 1)) ∧ Pure.cellAt res.tones (Pure.stationLine res.layout i + 2 + k) (Pure.numberAt (res.layout).stationX i 0 + j) = Pure.noteTone stations[i]! k : Prop)
+  ensures ensures_35: ((res.rowLineStart).size = ((res.layout).rowStart).size : Prop)
+  ensures ensures_36: ((res.rowEnd).size = ((res.layout).rowStart).size : Prop)
+  ensures ensures_37: (∀ r : Nat, ∀ c : Nat, r < ((res.layout).rowStart).size → c < (if Pure.numberAt (res.layout).rowSize r 0 ≥ 1 then Pure.numberAt (res.layout).rowSize r 0 - 1 else 0) → (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).kind = "put" ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).track ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).y = Pure.numberAt (res.layout).rowLine r 0 ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).x = Pure.smaller (Pure.numberAt (res.layout).stationX (Pure.numberAt (res.layout).rowStart r 0 + c) 0) (Pure.numberAt (res.layout).stationX (Pure.numberAt (res.layout).rowStart r 0 + c + 1) 0) + 1 ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).text = Pure.segmentText (Pure.reachedAt stations (Pure.numberAt (res.layout).rowStart r 0 + c + 1)) (r % 2 = 1) ascii ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt (res.layout).rowStart r 0 + c + 1) then "d" else "m") ((Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + c)).text).length : Prop)
+  ensures ensures_38: (∀ r : Nat, r < ((res.layout).rowStart).size → r ≥ 1 → ¬((res.layout).narrow) → (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + (if Pure.numberAt (res.layout).rowSize r 0 ≥ 1 then Pure.numberAt (res.layout).rowSize r 0 - 1 else 0))).kind = "put" ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + (if Pure.numberAt (res.layout).rowSize r 0 ≥ 1 then Pure.numberAt (res.layout).rowSize r 0 - 1 else 0))).track ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + (if Pure.numberAt (res.layout).rowSize r 0 ≥ 1 then Pure.numberAt (res.layout).rowSize r 0 - 1 else 0))).y = Pure.numberAt (res.layout).rowLine r 0 ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + (if Pure.numberAt (res.layout).rowSize r 0 ≥ 1 then Pure.numberAt (res.layout).rowSize r 0 - 1 else 0))).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt (res.layout).rowStart r 0) then "d" else "m") ((Pure.commandAt res.commands (Pure.numberAt res.rowLineStart r 0 + (if Pure.numberAt (res.layout).rowSize r 0 ≥ 1 then Pure.numberAt (res.layout).rowSize r 0 - 1 else 0))).text).length : Prop)
+  ensures ensures_39: (∀ r : Nat, r + 1 < ((res.layout).rowStart).size → ¬((res.layout).narrow) → (Pure.commandAt res.commands (Pure.numberAt res.rowEnd r 0)).kind = "put" ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowEnd r 0)).track ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowEnd r 0)).y = Pure.numberAt (res.layout).rowLine r 0 ∧ (Pure.commandAt res.commands (Pure.numberAt res.rowEnd r 0)).tones = Pure.repeated (if Pure.reachedAt stations (Pure.numberAt (res.layout).rowStart (r + 1) 0) then "d" else "m") ((Pure.commandAt res.commands (Pure.numberAt res.rowEnd r 0)).text).length : Prop)
   do
     let _t233 ← firstSelected stations
     let selStation := _t233
-    let mut _branch14 : Int := (default : Int)
+    let mut _branch13 : Int := (default : Int)
     if selStation ≥ 0 then
-      _branch14 := noStation
+      _branch13 := noStation
     else
       let _t234 ← firstSelectedMove moves
-      _branch14 := _t234
-    let selMove := _branch14
+      _branch13 := _t234
+    let selMove := _branch13
     let _t235 ← metroLayout stations moves tags width
     let layout := _t235
     let _t236 ← metroDraw stations moves tags layout width ascii selStation selMove
     let drawn := _t236
     let _t237 ← metroCompose drawn.commands layout.height width ascii drawn.selected
     let composed := _t237
-    return { cells := composed.cells, tones := composed.tones, owners := composed.owners, overlap := composed.overlap, commands := drawn.commands, selected := drawn.selected, layout := layout }
+    return { cells := composed.cells, tones := composed.tones, owners := composed.owners, overlap := composed.overlap, commands := drawn.commands, selected := drawn.selected, layout := layout, rowLineStart := drawn.rowLineStart, rowEnd := drawn.rowEnd }
 
 method spotFourthStationWraps  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
@@ -2035,7 +2266,7 @@ method spotPlainLabel  returns (res : String)
   do
     let layout := { narrow := false, fits := #[], perRow := 2, turn := 20, height := 3, stationRow := #[0, 0], stationSlot := #[0, 1], stationX := #[2, 14], rowStart := #[0], rowSize := #[2], rowTagLine := #[-1], rowLine := #[0], moveLine := #[], moveStart := #[], moveCrosses := #[], tagCount := #[], legX := #[], legFrom := #[], legTo := #[] }
     let mut stations : Array MapStation := #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 1, status := "now", selected := true, tries := "", cap := 0, redone := 0, repairs := 0 }]
-    let texts := { labels := #["intent", "contracts"], noteStation := #[], notes := #[], noteTones := #[], tags := #[], tagTones := #[], tagWhole := #[], moves := #[] }
+    let texts := { labels := #["intent", "contracts"], notes := #[], noteTones := #[], tags := #[], tagTones := #[], tagWhole := #[], moves := #[] }
     let _t246 ← labelCommands stations layout texts
     let mut labels : Array MapCommand := _t246
     return if 0 < labels.size then (labels[0]!).tones else ""
@@ -2086,7 +2317,7 @@ method spotLabelTones  returns (res : String)
   do
     let layout := { narrow := false, fits := #[], perRow := 2, turn := 20, height := 3, stationRow := #[0, 0], stationSlot := #[0, 1], stationX := #[2, 14], rowStart := #[0], rowSize := #[2], rowTagLine := #[-1], rowLine := #[0], moveLine := #[], moveStart := #[], moveCrosses := #[], tagCount := #[], legX := #[], legFrom := #[], legTo := #[] }
     let mut stations : Array MapStation := #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 1, status := "now", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 2, status := "to-do", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 3, status := "stopped", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }]
-    let texts := { labels := #["a", "b", "c", "d"], noteStation := #[], notes := #[], noteTones := #[], tags := #[], tagTones := #[], tagWhole := #[], moves := #[] }
+    let texts := { labels := #["a", "b", "c", "d"], notes := #[], noteTones := #[], tags := #[], tagTones := #[], tagWhole := #[], moves := #[] }
     let _t252 ← labelCommands stations layout texts
     let mut labels : Array MapCommand := _t252
     return if labels.size = 4 then (labels[0]!).tones ++ (labels[1]!).tones ++ (labels[2]!).tones ++ (labels[3]!).tones else ""
@@ -2125,7 +2356,7 @@ method spotMayStop  returns (res : String)
   do
     let station := { milestone := 6, status := "now", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }
     let mut notes : Array String := #[]
-    notes ← noteTexts station false
+    notes ← noteTexts station 11 false
     return if notes.size > 0 then notes[notes.size - 1]! else ""
 
 method spotStoppedHasNoNotes  returns (res : Int)
@@ -2133,7 +2364,7 @@ method spotStoppedHasNoNotes  returns (res : Int)
   do
     let station := { milestone := 6, status := "stopped", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }
     let mut notes : Array String := #[]
-    notes ← noteTexts station false
+    notes ← noteTexts station 11 false
     return notes.size
 
 method spotFinishedTriesTone  returns (res : String)
@@ -2181,11 +2412,11 @@ method spotNoControlCell  returns (res : Int)
     let _t261 ← metroCompose #[{ kind := "put", x := 0, y := 0, text := "", tones := "m", «to» := 0, track := false, selected := false }] 1 10 false noStation
     let drawing := _t261
     let mut row : Array String := if 0 < (drawing.cells).size then drawing.cells[0]! else #[]
-    let mut _branch15 : Bool := 0 < row.size
-    if _branch15 then
+    let mut _branch14 : Bool := 0 < row.size
+    if _branch14 then
       let _t262 ← plainCell row[0]!
-      _branch15 := _t262 ≠ row[0]!
-    return if _branch15 then 0 else 1
+      _branch14 := _t262 ≠ row[0]!
+    return if _branch14 then 0 else 1
 
 method spotMapMark  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
@@ -2199,11 +2430,11 @@ method spotMapMark  returns (res : Int)
     let x := _t265
     let _t266 ← rowOf drawing.cells line
     let mut row : Array String := _t266
-    let mut _branch16 : Bool := drawing.overlap
-    if !(_branch16) then
+    let mut _branch15 : Bool := drawing.overlap
+    if !(_branch15) then
       let _t267 ← textOf row x
-      _branch16 := _t267 = "●"
-    return if _branch16 then 1 else 0
+      _branch15 := _t267 = "●"
+    return if _branch15 then 1 else 0
 
 method spotMapSelection  returns (res : Int)
   ensures ensures_1: (res = 1 : Prop)
@@ -2218,7 +2449,7 @@ method spotOneRepair  returns (res : String)
   do
     let station := { milestone := 6, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 1 }
     let mut notes : Array String := #[]
-    notes ← noteTexts station false
+    notes ← noteTexts station 11 false
     return if notes.size > 0 then notes[0]! else ""
 
 method spotTwoRepairs  returns (res : String)
@@ -2226,7 +2457,7 @@ method spotTwoRepairs  returns (res : String)
   do
     let station := { milestone := 6, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 2 }
     let mut notes : Array String := #[]
-    notes ← noteTexts station false
+    notes ← noteTexts station 11 false
     return if notes.size > 0 then notes[0]! else ""
 
 method spotRedoneSix  returns (res : String)
@@ -2234,7 +2465,7 @@ method spotRedoneSix  returns (res : String)
   do
     let station := { milestone := 1, status := "done", selected := false, tries := "", cap := 0, redone := 6, repairs := 0 }
     let mut notes : Array String := #[]
-    notes ← noteTexts station false
+    notes ← noteTexts station 11 false
     return if notes.size > 0 then notes[0]! else ""
 
 method spotTriesUnicode  returns (res : String)
@@ -2242,7 +2473,7 @@ method spotTriesUnicode  returns (res : String)
   do
     let station := { milestone := 2, status := "now", selected := false, tries := "try 2 of 5", cap := 5, redone := 0, repairs := 0 }
     let mut notes : Array String := #[]
-    notes ← noteTexts station false
+    notes ← noteTexts station 11 false
     return if notes.size > 0 then notes[0]! else ""
 
 method spotTriesAscii  returns (res : String)
@@ -2250,7 +2481,7 @@ method spotTriesAscii  returns (res : String)
   do
     let station := { milestone := 2, status := "now", selected := false, tries := "try 2 of 5", cap := 5, redone := 0, repairs := 0 }
     let mut notes : Array String := #[]
-    notes ← noteTexts station true
+    notes ← noteTexts station 11 true
     return if notes.size > 0 then notes[0]! else ""
 
 method spotTravelledTurnTone  returns (res : Int)
@@ -2260,18 +2491,18 @@ method spotTravelledTurnTone  returns (res : Int)
     let mut stations : Array MapStation := #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 1, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 2, status := "now", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }]
     let _t269 ← turnInto stations layout 1 false
     let mut turn : Array MapCommand := _t269
-    let mut _branch17 : MapCommand := (default : MapCommand)
+    let mut _branch16 : MapCommand := (default : MapCommand)
     if turn.size > 0 then
-      _branch17 := turn[turn.size - 1]!
+      _branch16 := turn[turn.size - 1]!
     else
       let _t270 ← textCommand 0 0 "" ""
-      _branch17 := _t270
-    let last := _branch17
-    let mut _branch18 : Bool := turn.size > 0
-    if _branch18 then
+      _branch16 := _t270
+    let last := _branch16
+    let mut _branch17 : Bool := turn.size > 0
+    if _branch17 then
       let _t271 ← repeatOf "d" (last.text).length
-      _branch18 := last.tones = _t271
-    return if _branch18 then 1 else 0
+      _branch17 := last.tones = _t271
+    return if _branch17 then 1 else 0
 
 method spotTagWordsUnicode  returns (res : String)
   ensures ensures_1: (res = "✓ P…" : Prop)
@@ -2288,3 +2519,51 @@ method spotTagWordsAscii  returns (res : String)
     let _t273 ← mapTexts #[] #[] tags 10 true
     let texts := _t273
     return if (texts.tags).size > 0 then texts.tags[0]! else ""
+
+method spotSelectedSideTrack  returns (res : String)
+  ensures ensures_1: (res = " ↩ 14:02 " : Prop)
+  do
+    let layout := { narrow := false, fits := #[], perRow := 2, turn := 20, height := 4, stationRow := #[0, 0], stationSlot := #[0, 1], stationX := #[2, 14], rowStart := #[0], rowSize := #[2], rowTagLine := #[-1], rowLine := #[1], moveLine := #[0], moveStart := #[14], moveCrosses := #[false], tagCount := #[], legX := #[], legFrom := #[], legTo := #[] }
+    let mut stations : Array MapStation := #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 1, status := "now", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }]
+    let mut moves : Array MapMove := #[{ «from» := 1, «to» := 0, fold := false, clock := "14:02", folded := 0, selected := true }]
+    let _t274 ← metroDraw stations moves #[] layout 40 false noStation 0
+    let drawing := _t274
+    let _t275 ← commandTextOf drawing.commands drawing.selected
+    return _t275
+
+method spotSelectedStub  returns (res : String)
+  ensures ensures_1: (res = "↩ to intent · 14:02" : Prop)
+  do
+    let layout := { narrow := false, fits := #[], perRow := 2, turn := 20, height := 8, stationRow := #[0, 0, 1], stationSlot := #[0, 1, 0], stationX := #[2, 14, 14], rowStart := #[0, 2], rowSize := #[2, 1], rowTagLine := #[-1, -1], rowLine := #[0, 4], moveLine := #[3], moveStart := #[14], moveCrosses := #[true], tagCount := #[], legX := #[], legFrom := #[], legTo := #[] }
+    let mut stations : Array MapStation := #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 1, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }, { milestone := 2, status := "now", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 }]
+    let mut moves : Array MapMove := #[{ «from» := 2, «to» := 0, fold := false, clock := "14:02", folded := 0, selected := true }]
+    let _t276 ← metroDraw stations moves #[] layout 40 false noStation 0
+    let drawing := _t276
+    let _t277 ← commandTextOf drawing.commands drawing.selected
+    return _t277
+
+method spotMayStopThird  returns (res : String)
+  ensures ensures_1: (res = "may stop" : Prop)
+  do
+    let layout := { narrow := false, fits := #[], perRow := 1, turn := 20, height := 6, stationRow := #[0], stationSlot := #[0], stationX := #[2], rowStart := #[0], rowSize := #[1], rowTagLine := #[-1], rowLine := #[0], moveLine := #[], moveStart := #[], moveCrosses := #[], tagCount := #[], legX := #[], legFrom := #[], legTo := #[] }
+    let mut stations : Array MapStation := #[{ milestone := 6, status := "now", selected := false, tries := "try 2 of 10", cap := 10, redone := 0, repairs := 1 }]
+    let _t278 ← metroDraw stations #[] #[] layout 40 false noStation noStation
+    let drawing := _t278
+    let _t279 ← commandTextOf drawing.commands (drawing.noteStart + 2)
+    return _t279
+
+method spotTenthTryUnicode  returns (res : String)
+  ensures ensures_1: (res = "⟲ 10 of …" : Prop)
+  do
+    let station := { milestone := 6, status := "now", selected := false, tries := "try 10 of 10", cap := 10, redone := 0, repairs := 0 }
+    let mut notes : Array String := #[]
+    notes ← noteTexts station 11 false
+    return if notes.size > 0 then notes[0]! else ""
+
+method spotTenthTryAscii  returns (res : String)
+  ensures ensures_1: (res = "try 10 of ." : Prop)
+  do
+    let station := { milestone := 6, status := "now", selected := false, tries := "try 10 of 10", cap := 10, redone := 0, repairs := 0 }
+    let mut notes : Array String := #[]
+    notes ← noteTexts station 11 true
+    return if notes.size > 0 then notes[0]! else ""

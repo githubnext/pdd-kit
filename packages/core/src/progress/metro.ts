@@ -35,7 +35,8 @@ function mapInput(content: GraphContent) {
   for (const group of content.groups) {
     let tagged = false;
     for (const item of group.items) {
-      if (item.milestone !== undefined) {
+      // A station is one of the eight milestones, 0 to 7; an item with any other milestone is left out, with its moves.
+      if (item.milestone !== undefined && Number.isInteger(item.milestone) && item.milestone >= 0 && item.milestone < 8) {
         if (!tagged && group.total !== undefined) {
           tags.push({ station: stations.length, name: oneColumn(group.label), status: group.status, done: group.done ?? 0, total: group.total });
           tagged = true;
