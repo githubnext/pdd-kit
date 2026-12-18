@@ -168,7 +168,7 @@ method mermaidChart (stations : Array Station) (moves : Array MoveBack) returns 
   ensures ensures_4: (∀ k : Nat, k + 1 < stations.size → 1 + k < res.size ∧ res[1 + k]! = "  " ++ Pure.stationNode stations[k]! (Pure.stationLabel stations[k]!) ++ " " ++ (if (stations[k + 1]!).status = "to-do" then "-.->" else "-->") ++ (if (stations[k]!).milestone = 6 then "|proven|" else if (stations[k]!).milestone = 2 ∨ (stations[k]!).milestone = 4 then "|yes|" else "") ++ " " ++ Pure.stationNode stations[k + 1]! (Pure.stationLabel stations[k + 1]!) : Prop)
   ensures ensures_5: (stations.size = 1 → 1 < res.size ∧ res[1]! = "  " ++ Pure.stationNode stations[0]! (Pure.stationLabel stations[0]!) : Prop)
   ensures ensures_6: (stations.size > 0 → Pure.wayOut stations = 1 → res[1 + Pure.stepCount stations.size]! = "  m6 -.->|blocked or failed| x([\"stops\"]):::todo" : Prop)
-  ensures ensures_7: (stations.size > 0 → ∀ k : Nat, k < moves.size → Pure.hasMilestone stations (moves[k]!).«from» stations.size → Pure.hasMilestone stations (moves[k]!).«to» stations.size → Pure.lineAt res (1 + Pure.stepCount stations.size + Pure.wayOut stations + Pure.keptBefore stations moves k) = "  m" ++ toString (moves[k]!).«from» ++ " ==>|\"" ++ Pure.labelFrom ((if (moves[k]!).«from» = 2 ∨ (moves[k]!).«from» = 4 then "no" else "edit") ++ " · ↩ " ++ (moves[k]!).clock) 0 false false ++ "\"| m" ++ toString (moves[k]!).«to» : Prop)
+  ensures ensures_7: (stations.size > 0 → ∀ k : Nat, k < moves.size → Pure.hasMilestone stations (moves[k]!).«from» stations.size → Pure.hasMilestone stations (moves[k]!).«to» stations.size → (moves[k]!).«to» < (moves[k]!).«from» → Pure.lineAt res (1 + Pure.stepCount stations.size + Pure.wayOut stations + Pure.keptBefore stations moves k) = "  m" ++ toString (moves[k]!).«from» ++ " ==>|\"" ++ Pure.labelFrom ((if (moves[k]!).«from» = 2 ∨ (moves[k]!).«from» = 4 then "no" else "edit") ++ " · ↩ " ++ (moves[k]!).clock) 0 false false ++ "\"| m" ++ toString (moves[k]!).«to» : Prop)
   ensures ensures_8: (stations.size > 0 → res[1 + Pure.stepCount stations.size + Pure.wayOut stations + Pure.keptBefore stations moves moves.size]! = "  classDef done fill:#dafbe1,stroke:#1a7f37,color:#1a7f37" : Prop)
   ensures ensures_9: (stations.size > 0 → res[2 + Pure.stepCount stations.size + Pure.wayOut stations + Pure.keptBefore stations moves moves.size]! = "  classDef now fill:#fff1e5,stroke:#bc4c00,color:#bc4c00,stroke-width:3px" : Prop)
   ensures ensures_10: (stations.size > 0 → res[3 + Pure.stepCount stations.size + Pure.wayOut stations + Pure.keptBefore stations moves moves.size]! = "  classDef stopped fill:#ffebe9,stroke:#cf222e,color:#cf222e" : Prop)
@@ -207,14 +207,14 @@ method mermaidChart (stations : Array Station) (moves : Array MoveBack) returns 
       invariant invariant_8: (∀ k : Nat, k + 1 < stations.size → 1 + k < lines.size ∧ lines[1 + k]! = "  " ++ Pure.stationNode stations[k]! (Pure.stationLabel stations[k]!) ++ " " ++ (if (stations[k + 1]!).status = "to-do" then "-.->" else "-->") ++ (if (stations[k]!).milestone = 6 then "|proven|" else if (stations[k]!).milestone = 2 ∨ (stations[k]!).milestone = 4 then "|yes|" else "") ++ " " ++ Pure.stationNode stations[k + 1]! (Pure.stationLabel stations[k + 1]!) : Prop)
       invariant invariant_9: (stations.size = 1 → 1 < lines.size ∧ lines[1]! = "  " ++ Pure.stationNode stations[0]! (Pure.stationLabel stations[0]!) : Prop)
       invariant invariant_10: (Pure.wayOut stations = 1 → lines[1 + Pure.stepCount stations.size]! = "  m6 -.->|blocked or failed| x([\"stops\"]):::todo" : Prop)
-      invariant invariant_11: (∀ k : Nat, k < j → k < moves.size → Pure.hasMilestone stations (moves[k]!).«from» stations.size → Pure.hasMilestone stations (moves[k]!).«to» stations.size → Pure.lineAt lines (1 + Pure.stepCount stations.size + Pure.wayOut stations + Pure.keptBefore stations moves k) = "  m" ++ toString (moves[k]!).«from» ++ " ==>|\"" ++ Pure.labelFrom ((if (moves[k]!).«from» = 2 ∨ (moves[k]!).«from» = 4 then "no" else "edit") ++ " · ↩ " ++ (moves[k]!).clock) 0 false false ++ "\"| m" ++ toString (moves[k]!).«to» : Prop)
+      invariant invariant_11: (∀ k : Nat, k < j → k < moves.size → Pure.hasMilestone stations (moves[k]!).«from» stations.size → Pure.hasMilestone stations (moves[k]!).«to» stations.size → (moves[k]!).«to» < (moves[k]!).«from» → Pure.lineAt lines (1 + Pure.stepCount stations.size + Pure.wayOut stations + Pure.keptBefore stations moves k) = "  m" ++ toString (moves[k]!).«from» ++ " ==>|\"" ++ Pure.labelFrom ((if (moves[k]!).«from» = 2 ∨ (moves[k]!).«from» = 4 then "no" else "edit") ++ " · ↩ " ++ (moves[k]!).clock) 0 false false ++ "\"| m" ++ toString (moves[k]!).«to» : Prop)
       decreasing moves.size - j
     do
       let _t17 ← drawsMilestone stations (moves[j]!).«from»
       let fromShown := _t17
       let _t18 ← drawsMilestone stations (moves[j]!).«to»
       let toShown := _t18
-      if fromShown && toShown then
+      if fromShown && toShown && (moves[j]!).«to» < (moves[j]!).«from» then
         let _t19 ← moveLine moves[j]!
         let back := _t19
         lines := Array.push lines back
@@ -374,3 +374,10 @@ method spotSparseInOrder  returns (res : Bool)
   ensures ensures_1: (res = true : Prop)
   do
     return Pure.spotSparseInOrder
+
+method spotOnlyMovesBack  returns (res : Array String)
+  ensures ensures_1: (res.size = 7 : Prop)
+  ensures ensures_2: (res[2]! = "  m1 ==>|\"edit · ↩ 14:03\"| m0" : Prop)
+  do
+    let _t42 ← mermaidChart #[{ milestone := 0, status := "done", tries := "", redone := 1 }, { milestone := 1, status := "now", tries := "", redone := 0 }] #[{ «from» := 0, «to» := 1, clock := "14:02" }, { «from» := 1, «to» := 0, clock := "14:03" }, { «from» := 1, «to» := 1, clock := "14:04" }]
+    return _t42
