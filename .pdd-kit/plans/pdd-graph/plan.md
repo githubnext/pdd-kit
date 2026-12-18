@@ -18,7 +18,7 @@
 
 | Entrypoint | Proven for every input | Modelled in TLA+ | Tested only | Trusted |
 | --- | --- | --- | --- | --- |
-| 1, Atomic and Pi /pdd-graph | progressGroupsOf, focusIndex, marks; metroMap with metro-rules (metro-map in review); flow-rules; compactDrawing with compact-rules and panelDrawing | the panel's selection, view switch, folds and reloads | progressPanel's drawing, render.ts's progressGroups, metro.ts, the metro layout's largest fitting choice, flow.ts and flowChart, compact-drawing.ts and its row assembly, the switch rule's sizes, key decoding | the agent's TUI and the terminal |
+| 1, Atomic and Pi /pdd-graph | progressGroupsOf, focusIndex, marks; metroMap with metro-rules; flow-rules; compactDrawing with compact-rules and panelDrawing | the panel's selection, view switch, folds and reloads | progressPanel's drawing, render.ts's progressGroups, metro.ts, the metro layout's largest fitting choice, flow.ts and flowChart, compact-drawing.ts and its row assembly, the switch rule's sizes, key decoding | the agent's TUI and the terminal |
 | 2, Atomic and Pi /pdd-status | progressGroupsOf, focusIndex, marks | the same model | checklistRows and the adapter | the agent's TUI |
 | 3, OpenCode /pdd-status | progressGroupsOf, focusIndex | the dialog's cards | the dialog and panelChecklist | OpenCode's dialogs |
 | 4, show --format graph | as entrypoint 1, without panelDrawing | none | progressGraph and the adapters | the terminal or the reader |
@@ -46,7 +46,7 @@ flowchart TB
   host["Atomic or Pi command: tested"] --> panel["progressPanel in view.ts: selection modelled in TLA+, drawing tested"]
   panel --> groups["progressGroups in render.ts: tested adapter"] --> pgo["progressGroupsOf, focusIndex, marks: proven"]
   panel --> pick["graphViewRows: sizes tested"] --> pd["panelDrawing: proven"]
-  panel --> metro["metro.ts: tested adapter"] --> mm["metroMap: proven, in review; overlap checked at run time; largest fitting choice tested"] --> mr["metro rules: proven"]
+  panel --> metro["metro.ts: tested adapter"] --> mm["metroMap: proven; overlap checked at run time; largest fitting choice tested"] --> mr["metro rules: proven"]
   panel --> flow["flow.ts: tested adapter"] --> fc["flowChart: tested only; checks each number it hands a rule"] --> fr["flow rules: proven"]
   panel --> comp["compact-drawing.ts: tested adapter, rows assembled there"] --> cd["compactDrawing and compact rules: proven"]
 ```
@@ -109,8 +109,6 @@ Scenario: /pdd-graph opens the same panel on the graph, g switches it to the che
 </details>
 
 Still open: should a proof tie each drawing to the checklist's items, the spec's first promise? Today no clause says a drawing shows progressGroups' items: the adapters metro.ts, flow.ts, compact-drawing.ts and graph.ts build each drawing's input, and tests alone check them. Until someone answers, the plan assumes the tests stand in for that proof
-
-Still open: metro-map.ts is in its third review, so its contracts may change. Until that review ends, the plan assumes its contracts at this commit
 
 </details>
 
@@ -481,7 +479,7 @@ Still open: should OpenCode, Amp and Copilot's experimental extension get /pdd-g
 flowchart TB
   cli["show --format graph: tested"] --> pg["progressGraph in graph.ts: tested"]
   pg --> groups["progressGroups: tested"] --> pgo["progressGroupsOf: proven"]
-  pg --> metro["metro.ts: tested"] --> mm["metroMap: proven, in review"]
+  pg --> metro["metro.ts: tested"] --> mm["metroMap: proven"]
   pg --> flow["flow.ts: tested"] --> fc["flowChart: tested only"]
   pg --> comp["compact-drawing.ts: tested"] --> cd["compactDrawing: proven"]
 ```
@@ -532,8 +530,6 @@ Scenario: every line of the map fits its width, at every width from 1 to 120, in
 Still open: should a proof tie each drawing to the checklist's items, the spec's first promise? Today no clause says a drawing shows progressGroups' items: the adapters metro.ts, flow.ts, compact-drawing.ts and graph.ts build each drawing's input, and tests alone check them. Until someone answers, the plan assumes the tests stand in for that proof
 
 Still open: when does the flow chart's proof land? flow-chart.ts is tested, not proven; its proof continues on feat/pdd-graph-flow-proof-wip, with about 28 functions left. It checks that each number it hands a proven flow rule is a safe integer, as the class guard LF-3 asks. Until someone answers, the plan assumes the flow chart ships tested only
-
-Still open: metro-map.ts is in its third review, so its contracts may change. Until that review ends, the plan assumes its contracts at this commit
 
 </details>
 
@@ -934,7 +930,7 @@ progressGroupsOf, focusIndex and allMoves are proven in the `graph-rules` plan. 
 statusMarkOf, milestoneShortName, milestoneLabel and mermaidChart are proven in the `graph-renderers` plan, under the same gate. → [`mermaid.ts:253-275`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/mermaid.ts#L253-L275)
 
 **metro-layout: the metro map** *(assumed)*:
-metroMap and metro-map.ts are proven in the `metro-layout` plan: the gate on metro-map.ts, metro-rules.ts, marks.ts and their tests was justified with 251 proven and 65 refuted. metro-map.ts is in its third review. It doesn't prove that parts never overlap, nor that the layout takes the largest fitting choice; tests check both. → [`metro-map.ts:2102-2140`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/metro-map.ts#L2102-L2140)
+metroMap and metro-map.ts are proven in the `metro-layout` plan, whose reviews are closed: the gate on metro-map.ts, metro-rules.ts, marks.ts and their tests was justified with 271 proven and 70 refuted. It doesn't prove that parts never overlap, nor that the layout takes the largest fitting choice, and metro.ts, its adapter, is not proven; tests check all three. → [`metro-map.ts:2408-2464`](https://github.com/githubnext/pdd-kit/blob/aeea373eaf790eaa1ae53537c0378b857e57162b/packages/core/src/progress/metro-map.ts#L2408-L2464)
 
 **flow-layout: the flow chart's rules** *(assumed)*:
 flow-rules.ts is proven in the `flow-layout` plan, gate justified with 61 proven and 19 refuted. flow-chart.ts, which puts the parts in rows, is tested, not proven. → [`flow-rules.ts:11-16`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/flow-rules.ts#L11-L16)
