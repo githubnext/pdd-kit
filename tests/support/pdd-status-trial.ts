@@ -577,9 +577,10 @@ function main() {
   write(`research/${key}.md`, researchPage({ backend, review: true, commit: pinned, attack: report.split("\n").filter(line => /^(proven|refuted|NO PROOF|WARNING|UNPROVEN|axioms|trust)/i.test(line)).join("\n") || "report found nothing to flag" }));
   commit("prove.attack: round 1 in the research");
 
-  step("proved: the trust gate passes on the files as they are");
+  step("proved: the trust gate passes on the files as they are, and both reviewers pass the round");
   pddKit("lemmascript", "trust", ...unit);
-  commit("proved: recorded by the trust gate");
+  record("proved");
+  commit("proved: the trust gate's receipt is current and round 1 passed");
 
   step("ship.build: the proof in the build");
   record("ship.build");
