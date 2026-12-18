@@ -2483,7 +2483,7 @@ export function spotMapMark(): number {
   const line = lineOf(drawing.layout, 1);
   const x = numberOf(drawing.layout.stationX, 1, 0);
   const row = rowOf(drawing.cells, line);
-  return drawing.overlap || line < 0 || line >= drawing.cells.length || x < 0 || x >= 40 || textOf(row, x) === "●" ? 1 : 0;
+  return drawing.overlap || textOf(row, x) === "●" ? 1 : 0;
 }
 
 // pdd_spot: The map draws one command as its selected item when a station is selected.

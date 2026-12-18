@@ -1714,10 +1714,6 @@ prove_correct spotMapMark by
        · rfl
        · exfalso
          have h0 : ¬a.overlap = true := by intro h; simp [h] at if_cond
-         have h1 : 0 ≤ a_1 := by by_contra h; simp [show a_1 < 0 by omega] at if_cond
-         have h2 : a_1 < ↑a.cells.size := by by_contra h; simp [show ↑a.cells.size ≤ a_1 by omega] at if_cond
-         have h3 : 0 ≤ a_2 := by by_contra h; simp [show a_2 < 0 by omega] at if_cond
-         have h4 : a_2 < 40 := by by_contra h; simp [show 40 ≤ a_2 by omega] at if_cond
          simp only [decide_eq_true_eq] at hc
          exact hc (by rw [ensures_1_4]; exact key h0))
 

@@ -2199,7 +2199,7 @@ method spotMapMark  returns (res : Int)
     let x := _t265
     let _t266 ← rowOf drawing.cells line
     let mut row : Array String := _t266
-    let mut _branch16 : Bool := drawing.overlap || line < 0 || line ≥ (drawing.cells).size || x < 0 || x ≥ 40
+    let mut _branch16 : Bool := drawing.overlap
     if !(_branch16) then
       let _t267 ← textOf row x
       _branch16 := _t267 = "●"
