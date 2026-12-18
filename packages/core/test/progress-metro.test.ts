@@ -742,3 +742,10 @@ test("whatever is selected shows at least one character in the selected tone, at
     }
   }
 });
+
+test("a jump back to a milestone with no station on the map is left out, with its selection", () => {
+  const jump = { key: "jump", mark: "✓", label: "unused", status: "done", jump: { from: 1, to: 5, at: "2026-12-15T14:02:00Z" } };
+  const content = mapContent([mapItem(0), mapItem(1), jump], "jump");
+  assert.deepEqual(metroInput(content).moves, []);
+  assert.deepEqual(metroRows(content, 40, {}).flat().filter(span => span.tone === "selected"), []);
+});
