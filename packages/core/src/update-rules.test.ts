@@ -34,7 +34,8 @@ test("spotUpgrade", () => assert.equal(spotUpgrade(), "install"));
 // pdd_spot: An older target leaves the newer install alone.
 //@ ensures \result === "newer"
 export function spotNoDowngrade(): string {
-  return updateAction(true, -1);
+  const older = -1;
+  return updateAction(true, older);
 }
 test("spotNoDowngrade", () => assert.equal(spotNoDowngrade(), "newer"));
 
@@ -69,14 +70,16 @@ test("spotNoticeDue", () => assert.deepEqual(spotNoticeDue(), { lookup: true, sh
 // pdd_spot: Opting out suppresses even a fresh notice.
 //@ ensures \result === { lookup: false, show: false }
 export function spotNoticeDisabled(): NoticeDecision {
-  return noticeDecision("1.0.0", true, true, 1, false, -1, -1, 0);
+  const missing = -1;
+  return noticeDecision("1.0.0", true, true, 1, false, missing, missing, 0);
 }
 test("spotNoticeDisabled", () => assert.deepEqual(spotNoticeDisabled(), { lookup: false, show: false }));
 
 // pdd_spot: A checkout neither announces nor checks.
 //@ ensures \result === { lookup: false, show: false }
 export function spotCheckoutNotice(): NoticeDecision {
-  return noticeDecision("0.0.0", false, true, 1, false, -1, -1, 0);
+  const missing = -1;
+  return noticeDecision("0.0.0", false, true, 1, false, missing, missing, 0);
 }
 test("spotCheckoutNotice", () => assert.deepEqual(spotCheckoutNotice(), { lookup: false, show: false }));
 
@@ -112,7 +115,8 @@ export function refuteUpgrade(): string {
 //@ skip
 //@ ensures \result === "install"
 export function refuteNoDowngrade(): string {
-  return updateAction(true, -1);
+  const older = -1;
+  return updateAction(true, older);
 }
 
 // pdd_refute: Current
@@ -147,12 +151,14 @@ export function refuteNoticeDue(): NoticeDecision {
 //@ skip
 //@ ensures \result === { lookup: false, show: true }
 export function refuteNoticeDisabled(): NoticeDecision {
-  return noticeDecision("1.0.0", true, true, 1, false, -1, -1, 0);
+  const missing = -1;
+  return noticeDecision("1.0.0", true, true, 1, false, missing, missing, 0);
 }
 
 // pdd_refute: CheckoutNotice
 //@ skip
 //@ ensures \result === { lookup: true, show: false }
 export function refuteCheckoutNotice(): NoticeDecision {
-  return noticeDecision("0.0.0", false, true, 1, false, -1, -1, 0);
+  const missing = -1;
+  return noticeDecision("0.0.0", false, true, 1, false, missing, missing, 0);
 }

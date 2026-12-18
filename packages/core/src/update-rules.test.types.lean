@@ -42,7 +42,8 @@ def spotUpgrade  : String :=
   updateAction true 1
 
 def spotNoDowngrade  : String :=
-  updateAction true (-1)
+  let older := -1
+  updateAction true older
 
 def spotCurrent  : String :=
   updateAction true 0
@@ -57,9 +58,11 @@ def spotNoticeDue  : NoticeDecision :=
   noticeDecision "1.0.0" false true 1 true 1 1 86400001
 
 def spotNoticeDisabled  : NoticeDecision :=
-  noticeDecision "1.0.0" true true 1 false (-1) (-1) 0
+  let missing := -1
+  noticeDecision "1.0.0" true true 1 false missing missing 0
 
 def spotCheckoutNotice  : NoticeDecision :=
-  noticeDecision "0.0.0" false true 1 false (-1) (-1) 0
+  let missing := -1
+  noticeDecision "0.0.0" false true 1 false missing missing 0
 
 end Pure
