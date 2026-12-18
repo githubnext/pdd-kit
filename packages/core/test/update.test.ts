@@ -1,12 +1,15 @@
+import "./support/setup.ts";
 import { home, temporary } from "./support/hermetic.ts";
+import { needsNativeAddon } from "./support/native-addon.ts";
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { progressHook } from "../src/progress/agent-progress.ts";
 import { runUpdate, type UpdateCall } from "../src/update.ts";
-import { compareVersions, refreshLatestRelease, updateNotice } from "../src/update-check.ts";
+import { compareVersions, latestStableRelease, refreshLatestRelease, updateNotice } from "../src/update-check.ts";
 
 const day = 24 * 60 * 60 * 1000;
 /** A fixed moment, so no assertion depends on the wall clock. */
@@ -32,9 +35,14 @@ test("compareVersions orders releases by number, a prerelease before its release
   assert.equal(compareVersions("0.0.9-rc.10", "0.0.9-rc.2"), 1);
   assert.equal(compareVersions("0.1.0", "0.0.99"), 1);
   assert.equal(compareVersions("latest", "0.0.9"), undefined);
+  assert.equal(compareVersions("1.0.9007199254740993", "1.0.9007199254740992"), 1);
+  assert.equal(compareVersions("1.0.0-rc.9007199254740992", "1.0.0-rc.9007199254740993"), -1);
+  assert.equal(compareVersions("1.0.0-rc.1", "0.99.999"), 1);
 });
 
-test("updateNotice shows a newer release once a day, and never for a source checkout or with checks off", () => {
+const native = { skip: needsNativeAddon };
+
+test("updateNotice shows a newer release once a day, and never for a source checkout or with checks off", native, () => {
   const refreshed: string[] = [];
   const refresh = () => void refreshed.push("looked up");
   const env = homeWith({ checkedAt: now - 1000, latest: "0.0.9" });
@@ -51,7 +59,7 @@ test("updateNotice shows a newer release once a day, and never for a source chec
   assert.deepEqual(refreshed, []);
 });
 
-test("updateNotice starts one lookup when the last is a day old, and doesn't wait for it", async () => {
+test("updateNotice starts one lookup when the last is a day old, and doesn't wait for it", native, async () => {
   const env = homeWith({ checkedAt: now - day - 1 });
   let lookups = 0;
   const refresh = () => new Promise<void>(() => void lookups++);
@@ -62,13 +70,44 @@ test("updateNotice starts one lookup when the last is a day old, and doesn't wai
   assert.equal(stateOf(env).checkedAt, now);
 });
 
-test("refreshLatestRelease keeps GitHub's latest stable release, and nothing when the lookup fails", async () => {
+test("overlapping agents cannot both claim the notice or the lookup", native, async () => {
+  const env = homeWith({ latest: "0.0.9" });
+  const binding = await loadNativeBinding();
+  const lock = openSync(join(env.HOME!, ".pdd-kit", "state", "update-check.json.lock"), "w");
+  let lookups = 0;
+  const options = { env, installed: "0.0.8", now, refresh: () => lookups++ };
+  try {
+    assert.ok(binding.installLockTry(lock));
+    assert.equal(updateNotice(options), undefined);
+    assert.deepEqual(stateOf(env), { latest: "0.0.9" });
+  } finally {
+    closeSync(lock);
+  }
+  assert.equal(updateNotice(options), notice);
+  assert.equal(updateNotice({ ...options, now: now - 1 }), undefined, "a clock rollback doesn't renew either claim");
+  await new Promise(done => setImmediate(done));
+  assert.equal(lookups, 1);
+  assert.deepEqual(stateOf(env), { latest: "0.0.9", shown: "0.0.9", checkedAt: now, shownAt: now });
+});
+
+test("GitHub CLI looks up the release without prompting and preserves a legacy tag", { skip: process.platform === "win32" }, async () => {
+  const bin = temporary();
+  writeFileSync(join(bin, "gh"), `#!/bin/sh
+[ "$GH_PROMPT_DISABLED" = 1 ] && [ "$*" = 'api --hostname github.com repos/githubnext/pdd-kit/releases/latest --jq .tag_name' ] || exit 1
+echo v0.0.10
+`, { mode: 0o700 });
+  assert.equal(await latestStableRelease(undefined, { ...homeWith(), PATH: bin }), "v0.0.10");
+});
+
+test("refreshLatestRelease keeps GitHub's latest stable release, and nothing when the lookup fails", native, async () => {
   const env = homeWith({ checkedAt: 1, shown: "0.0.8", shownAt: 2 });
   const answer = (status: number, body: object) => async () => new Response(JSON.stringify(body), { status });
   await refreshLatestRelease(env, answer(200, { tag_name: "0.0.9" }));
   assert.deepEqual(stateOf(env), { checkedAt: 1, shown: "0.0.8", shownAt: 2, latest: "0.0.9" });
   await assert.rejects(refreshLatestRelease(env, answer(500, {})));
-  await assert.rejects(refreshLatestRelease(env, answer(200, { tag_name: "0.1.0-rc.1" })), /no stable release tag/);
+  for (const tag_name of ["0.1.0-rc.1", "tools-1.0.0", "vv0.0.9", "v0.0.0", "0.0.0", "0.0.10\n", ["0.0.9"]]) {
+    await assert.rejects(refreshLatestRelease(env, answer(200, { tag_name })), /no stable release tag/);
+  }
   assert.equal(stateOf(env).latest, "0.0.9");
 });
 

@@ -6,15 +6,24 @@
 
 ## Evidence
 
-packages/core/test/update.test.ts checks a newer release, with the installer's arguments and the agents from setup's record, and a current, a newer installed, an unreachable and a failing update, and a source checkout.
+The [`decision tests`](https://github.com/githubnext/pdd-kit/blob/da6c5cfb328998013c767b7fc3cabcc539c82adc/packages/core/src/update-rules.test.ts#L6-L55) cover patch 10 after 9, a stable release after its candidate, an unmarked copy, an upgrade, a downgrade, a current install and a prerelease target. The [`contrary examples`](https://github.com/githubnext/pdd-kit/blob/da6c5cfb328998013c767b7fc3cabcc539c82adc/packages/core/src/update-rules.test.ts#L86-L135) require the opposite results and fail to prove.
+
+The rules compare exact integers and stable flags. When both versions are prereleases with the same numbers, the numeric rule ties. Only the TypeScript adapter orders their suffixes. Neither installation nor notification accepts a prerelease target.
+
+[Integration tests](../../../../packages/core/test/update.test.ts) exercise the running TypeScript with an isolated home directory. The tests substitute release responses and installer calls.
 
 ## Proof strategy
 
-Stand in for the lookup and the installer, and compare what runs and the exit code for each case.
+Run from the repository root:
 
-This is a proposed test strategy. The boundary example is not a proof for other inputs.
+```sh
+node bin/pdd-kit.mjs tool lemmascript trust packages/core/src/update-rules.ts packages/core/src/update-rules.test.ts
+node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit packages/core/test/update.test.ts
+```
 
-**Trust boundary:** The installed copy's own installer verifies and installs the release.
+The trust check passed for the four decision functions and eleven examples. It rejected all eleven contrary results. The proofs rely on LemmaScript translating plain TypeScript data and integer operations into Lean faithfully.
+
+**Trust boundary:** The caller parses the tag, reads the install marker and setup record, and interprets the result. GitHub identifies the latest stable release. The bundled installer checks downloads, replaces files and runs setup. The proof does not guarantee rollback if setup fails.
 
 [PDD Kit terms](../../../../plans/glossary.md)
 

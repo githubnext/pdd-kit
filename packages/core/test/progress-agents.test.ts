@@ -246,6 +246,20 @@ test("Copilot CLI's hook prints one progress line only when the line changed, an
   assert.equal(await progressHook("copilot", call(claudeStyle, withDir, pluginFolder)), "");
 });
 
+test("an update notice and a new progress step share one hook reply", native, async t => {
+  const root = await folder(t);
+  const env = terminal(home());
+  await seed(root, planAt("plan.spec"));
+  const updateNotice = () => "PDD Kit 1.0.0 is available.";
+  const message = `${updateNotice()}\n${specMessage}`;
+  const gemini = call(geminiPayload("s", root), env, root);
+  const copilot = call(copilotHookPayload("s", root), env, root);
+  assert.deepEqual(JSON.parse(await progressHook("gemini", { ...gemini, updateNotice })), { systemMessage: message });
+  assert.deepEqual(JSON.parse(await progressHook("copilot", { ...copilot, updateNotice })), { type: "progress", message });
+  assert.equal(await progressHook("gemini", gemini), "{}\n");
+  assert.equal(await progressHook("copilot", copilot), "");
+});
+
 test("overlapping hooks announce a change once per agent and session, including across processes", native, async t => {
   const root = await folder(t);
   const env = terminal(home());

@@ -8,53 +8,64 @@ Status: draft
 
 # Summary
 
-- **What it does:** Returns the notice an agent shows when a newer stable PDD Kit release is out, at most once a day, and starts the next daily lookup of the latest release without waiting for it.
+- **What it does:** Offers one notice about a newer stable release without waiting for GitHub.
 - **Entrypoints:**
-  - `updateNotice`: Returns the notice an agent shows when a newer stable PDD Kit release is out, at most once a day, and starts the next daily lookup of the latest release without waiting for it.
+  - `updateNotice`: Reads the cached release, claims any due lookup and returns a notice only when the agent should show one.
 
 [Module](__plan__.md) · [Research](../../../../research/packages/core/update-check/update-notice.md) · [Proof strategy](../../../../research/packages/core/update-check/update-notice.md#proof-strategy) · [Source](../../../../packages/core/src/update-check.ts)
 
-**Conditions and security:** Never installs anything. Never shows a notice for a source checkout (0.0.0) or while PDD_KIT_NO_UPDATE_CHECK or PDD_KIT_OFFLINE is set. Writes only its own file in ~/.pdd-kit/state, staged privately and renamed into place.
+```mermaid
+flowchart LR
+    Start["Agent checks for a notice"] --> Enabled{"Release and checks on?"}
+    Enabled -->|No| Quiet["Stay quiet"]
+    Enabled -->|Yes| Cache["Read cache"]
+    Cache -->|Lookup due| Claim["Claim and refresh in background"]
+    Cache -->|Newer release and notice due| Show["Show update command"]
+```
 
-**Boundary case:** Given a last lookup under a day old that found a newer stable release, and a notice already shown for it today, an agent asks for the notice again. The required outcome: no notice, and no new lookup.
+**Caption:** The agent can show a cached result now. A background lookup supplies the next result.
 
-**Formal coverage:** The scenarios specify observable behavior. No end-to-end proof is claimed.
+**Conditions and security:** A source checkout, PDD_KIT_NO_UPDATE_CHECK=1 or PDD_KIT_OFFLINE=1 suppresses both actions. The check never installs anything.
+
+**Formal coverage:** Lean checks [`noticeDecision`](https://github.com/githubnext/pdd-kit/blob/da6c5cfb328998013c767b7fc3cabcc539c82adc/packages/core/src/update-rules.ts#L42-L50) on parsed inputs. Tests cover the cache, lock and hook replies. The proof does not cover the clock, concurrent processes, GitHub or agent displays.
 
 Related operations: [`pdd-kit update`](../update/update.md).
 
 ## Decisions
 
-This is a proposed acceptance rule, not a reviewed proof claim.
+Count 24 hours from each lookup and from each notice for the same release. A clock rollback does not renew either claim.
 
 # Entrypoints
 
 ## 1. `updateNotice`
 
-- **Description:** Returns the notice an agent shows when a newer stable PDD Kit release is out, at most once a day, and starts the next daily lookup of the latest release without waiting for it.
+- **Description:** Reads the cached release, claims any due lookup and returns a notice only when the agent should show one.
 
 ### Invariants
 
 <details>
-<summary>A newer release is announced at most once a day, and looked up at most once a day.</summary>
+<summary>A second request within 24 hours neither repeats the same notice nor starts another lookup.</summary>
 
 ```mermaid
 flowchart LR
-    before["a last lookup under a day old that found a newer stable release, and a notice already shown for it today"] --> call["an agent asks for the notice again"] --> result["no notice, and no new lookup"]
+    First["Day 1 · 09:00"] --> Shown["Claim lookup and show 0.0.9"]
+    Shown -->|23 hours later| Quiet["No lookup or notice"]
+    Shown -->|24 hours later| Due["Both due again"]
 ```
 
-**Caption:** A newer release is announced at most once a day, and looked up at most once a day.
+**Caption:** The same release is eligible again at exactly 24 hours if it is still newer.
 
 **Tests**
 
 <details>
-<summary>Scenario: no notice, and no new lookup</summary>
+<summary>Scenario: two agents share the same cache</summary>
 
 ```gherkin
-@unit
-Scenario: no notice, and no new lookup
-  Given a last lookup under a day old that found a newer stable release, and a notice already shown for it today
-  When an agent asks for the notice again
-  Then no notice, and no new lookup
+@integration @passed
+Scenario: two agents share the same cache
+  Given a lookup found 0.0.9 and one agent just announced it to a user running 0.0.8
+  When another agent checks one second later
+  Then it starts no lookup and returns no notice
 ```
 
 </details>

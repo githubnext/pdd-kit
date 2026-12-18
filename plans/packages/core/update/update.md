@@ -8,53 +8,66 @@ Status: draft
 
 # Summary
 
-- **What it does:** Updates the installer's copy of PDD Kit to the latest stable release with that copy's own installer, then sets up the agents setup last named again.
+- **What it does:** Installs a newer stable release on request. A source checkout gets instructions instead.
 - **Entrypoints:**
-  - `runUpdate`: Updates the installer's copy of PDD Kit to the latest stable release with that copy's own installer, then sets up the agents setup last named again.
+  - `runUpdate`: Checks the installed copy, looks up the latest stable release and runs the installer only for an upgrade.
 
 [Module](__plan__.md) · [Research](../../../../research/packages/core/update/update.md) · [Proof strategy](../../../../research/packages/core/update/update.md#proof-strategy) · [Source](../../../../packages/core/src/update.ts)
 
-**Conditions and security:** Never installs an older release or a prerelease. Never replaces a source checkout. The installer checks the release's SHA-256 sums and provenance, and replaces the copy only once the new one loads.
+```mermaid
+flowchart LR
+    Start["pdd-kit update"] --> Managed{"Release install?"}
+    Managed -->|No| Git["Show checkout instructions"]
+    Managed -->|Yes| Latest{"Newer stable release?"}
+    Latest -->|Yes| Install["Run bundled installer"]
+    Latest -->|No| Keep["Keep current version"]
+    Latest -->|Lookup failed| Error["Report failure"]
+```
 
-**Boundary case:** Given an installed release as new as the latest stable release, the person runs pdd-kit update. The required outcome: it says that PDD Kit is up to date, runs no installer, and exits 0.
+**Caption:** An update notice never starts the installer. Only the command can do that.
 
-**Formal coverage:** The scenarios specify observable behavior. No end-to-end proof is claimed.
+**Conditions and security:** A fresh minimal install stays minimal. Setup otherwise uses its saved selection or redetects agents. A failed lookup leaves the install alone. Setup can fail after replacement.
+
+**Formal coverage:** Lean checks [`isSourceCheckout`](https://github.com/githubnext/pdd-kit/blob/da6c5cfb328998013c767b7fc3cabcc539c82adc/packages/core/src/update-rules.ts#L20-L23), [`compareRelease`](https://github.com/githubnext/pdd-kit/blob/da6c5cfb328998013c767b7fc3cabcc539c82adc/packages/core/src/update-rules.ts#L8-L18) and [`updateAction`](https://github.com/githubnext/pdd-kit/blob/da6c5cfb328998013c767b7fc3cabcc539c82adc/packages/core/src/update-rules.ts#L25-L35) on parsed inputs. Tests cover tag parsing, command output and installer arguments. The proof does not cover downloads, file replacement or setup.
 
 Related operations: [`updateNotice`](../update-check/update-notice.md).
 
 ## Decisions
 
-This is a proposed acceptance rule, not a reviewed proof claim.
+Compare major, minor and patch as integers, in that order. A stable release follows its prerelease. The installer receives the exact release tag.
 
 # Entrypoints
 
 ## 1. `runUpdate`
 
-- **Description:** Updates the installer's copy of PDD Kit to the latest stable release with that copy's own installer, then sets up the agents setup last named again.
+- **Description:** Checks the installed copy, looks up the latest stable release and runs the installer only for an upgrade.
 
 ### Invariants
 
 <details>
-<summary>An up-to-date install is never reinstalled or downgraded.</summary>
+<summary>Only a newer stable target qualifies for installation.</summary>
 
 ```mermaid
 flowchart LR
-    before["an installed release as new as the latest stable release"] --> call["the person runs pdd-kit update"] --> result["it says that PDD Kit is up to date, runs no installer, and exits 0"]
+    Target["Latest: 0.0.10"] --> Check{"Installed"}
+    Check -->|"0.0.9"| Upgrade["Install 0.0.10"]
+    Check -->|"0.0.10"| Same["Up to date"]
+    Check -->|"0.0.11"| Keep["Keep 0.0.11"]
 ```
 
-**Caption:** An up-to-date install is never reinstalled or downgraded.
+**Caption:** Patch 10 follows patch 9. An equal or older target never triggers installation.
 
 **Tests**
 
 <details>
-<summary>Scenario: it says that PDD Kit is up to date, runs no installer, and exits 0</summary>
+<summary>Scenario: the latest release is already installed</summary>
 
 ```gherkin
-@unit
-Scenario: it says that PDD Kit is up to date, runs no installer, and exits 0
-  Given an installed release as new as the latest stable release
+@integration @passed
+Scenario: the latest release is already installed
+  Given the installed version and the latest stable release are both 0.0.8
   When the person runs pdd-kit update
-  Then it says that PDD Kit is up to date, runs no installer, and exits 0
+  Then the command reports that the release is current and exits 0 without starting the installer
 ```
 
 </details>
