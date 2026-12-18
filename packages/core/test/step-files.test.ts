@@ -7,12 +7,12 @@ import { test, type TestContext } from "node:test";
 
 import { registry } from "../src/backends/registry.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
-import { fileSpans, previewOf, previewSpans } from "../src/progress/chat-preview.ts";
+import { fileSpans, previewOf, previewSpans, selectedFileLine } from "../src/progress/chat-preview.ts";
 import { readProgress } from "../src/progress/progress-record.ts";
 import { progressChecklistRows } from "../src/progress/render.ts";
 import { fileViewLines, headingAnchors, readFileView } from "../src/progress/file-view.ts";
 import { besideKind, namedFor, provesCode, sourceLinks, stepFiles } from "../src/progress/step-files.ts";
-import { fileCue, panelCues, progressPanel, type PanelKey } from "../src/progress/view.ts";
+import { panelCues, previewRows, progressPanel, type PanelKey } from "../src/progress/view.ts";
 import { eventually } from "./support/eventually.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -143,9 +143,13 @@ test("a file view starts at its anchor's heading and numbers the lines of a file
   assert.equal(await readFileView(root, { path: "src/gone.ts", label: "Source", exists: false }), undefined);
 });
 
-test("in a step's preview a number key opens that file inside the panel, o opens it in the editor, and Esc goes back", native, async t => {
+test("in a step's preview the arrows choose a file, Enter opens it inside the panel, o opens it in the editor, and Esc goes back", native, async t => {
   setVariables(t, noAgents);
-  const root = await project(t, { "plans/refunds/refund_amount.md": draftPlan, "src/refunds.ts": "export const refund = 1;\n" });
+  const root = await project(t, {
+    "plans/refunds/refund_amount.md": draftPlan,
+    "src/refunds.ts": "export const refund = 1;\n",
+    "src/refunds.test.ts": "// pdd_spot: one\nexport const spot = 1;\n",
+  });
   await record(root, "refunds/refund_amount", "plan.intent");
   await record(root, "refunds/refund_amount", "plan.spec");
   const opened: [string, number][] = [];
@@ -154,7 +158,8 @@ test("in a step's preview a number key opens that file inside the panel, o opens
   let next = rendered();
   const panel = progressPanel(root, {
     measure: text => [...text].length, fit: (text, width) => [...text].slice(0, width).join(""),
-    requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b", keyOf: data => ({ "\r": "open" } as Record<string, PanelKey>)[data],
+    requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b",
+    keyOf: data => ({ "\r": "open", "\x1b[A": "up", "\x1b[B": "down", "\x1b[6~": "page-down" } as Record<string, PanelKey>)[data],
     rows: () => 30, openInEditor: (path, line) => void opened.push([path, line]),
   });
   t.after(() => panel.dispose());
@@ -164,19 +169,38 @@ test("in a step's preview a number key opens that file inside the panel, o opens
   await next;
   const preview = await eventually(() => {
     const lines = panel.render(90);
-    return lines.some(line => line.includes("1. src/refunds.ts")) ? lines : undefined;
+    return lines.some(line => line.includes("2. src/refunds.test.ts")) ? lines : undefined;
   }, { signal: t.signal });
-  assert.ok(preview.at(-1)!.includes(fileCue(1)), preview.at(-1));
+  assert.ok(preview.some(line => line.includes("▸ ✓ 1. src/refunds.ts")), preview.join("\n"));
+  assert.ok(preview.at(-1)!.includes("↑↓ choose file · Enter open"), preview.at(-1));
+  assert.equal(panel.handleInput("\x1b[B"), true);
+  assert.ok(panel.render(90).some(line => line.includes("▸ ✓ 2. src/refunds.test.ts")), "Down moves the pointer to the next file");
+  assert.equal(panel.handleInput("\x1b[B"), true);
+  assert.ok(panel.render(90).some(line => line.includes("▸ ✓ 2. src/refunds.test.ts")), "the pointer stops at the last file");
   next = rendered();
-  assert.equal(panel.handleInput("1"), true);
+  assert.equal(panel.handleInput("\r"), true);
   await next;
   const file = panel.render(90);
-  assert.ok(file[0]!.includes("src/refunds.ts"), file[0]);
-  assert.ok(file.some(line => line.includes("1  export const refund = 1;")), file.join("\n"));
+  assert.ok(file[0]!.includes("src/refunds.test.ts"), file[0]);
+  assert.ok(file.some(line => line.includes("2  export const spot = 1;")), file.join("\n"));
   assert.ok(file.at(-1)!.includes(panelCues.file.join(" · ")), file.at(-1));
   assert.equal(panel.handleInput("o"), true);
   await eventually(() => opened.length > 0 || undefined, { signal: t.signal });
-  assert.deepEqual(opened, [[join(root, "src/refunds.ts"), 1]]);
+  assert.deepEqual(opened, [[join(root, "src/refunds.test.ts"), 1]]);
   assert.equal(panel.handleInput("\x1b"), true);
-  assert.ok(panel.render(90).some(line => line.includes("1. src/refunds.ts")), "Esc goes back to the preview");
+  assert.ok(panel.render(90).some(line => line.includes("▸ ✓ 2. src/refunds.test.ts")), "Esc goes back to the preview, the pointer where it was");
+  next = rendered();
+  assert.equal(panel.handleInput("1"), true, "a number opens its file directly");
+  await next;
+  assert.ok(panel.render(90)[0]!.includes("src/refunds.ts"));
+});
+
+test("moving the pointer down a long list of files scrolls the preview to keep it in view", () => {
+  const files = Array.from({ length: 12 }, (_, index) => ({ path: `src/f${index}.ts`, label: "Source", exists: true }));
+  const preview = { title: "t", files: { files }, card: [], chat: { state: "none" as const } };
+  const host = { measure: (text: string) => [...text].length, fit: (text: string, width: number) => [...text].slice(0, width).join("") };
+  const shown = previewRows(preview, 60, 10, 0, host, 11);
+  assert.ok(!shown.some(line => line.includes("f11.ts")), "a fixed scroll leaves the last file below the box");
+  const line = selectedFileLine(preview, 56, 11)!;
+  assert.ok(previewRows(preview, 60, 10, line - 1, host, 11).some(line => line.includes("▸ ✓ src/f11.ts")), "scrolled to it, the pointer shows, unnumbered past nine");
 });

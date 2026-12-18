@@ -116,12 +116,12 @@ const hhmm = (at: string | undefined) => at === undefined || Number.isNaN(Date.p
  * A preview as lines `columns` wide: the title, the card, then the chat. Each message is labelled with who said it and
  * when, its words indented below; the marked message also says "this step" in words, so it never rests on colour alone.
  */
-export function previewSpans(preview: Preview, columns: number, style: RenderStyle = {}, options: { numberFiles?: boolean } = {}): PreviewLine[] {
+export function previewSpans(preview: Preview, columns: number, style: RenderStyle = {}, options: { numberFiles?: boolean; selectedFile?: number } = {}): PreviewLine[] {
   const room = Math.max(8, columns);
   const indent = "  ";
   const lines: PreviewLine[] = [[{ text: preview.title, tone: "strong" }]];
   const files = preview.files;
-  if (files !== undefined) lines.push(...fileSpans(files, room, style, options.numberFiles === true), []);
+  if (files !== undefined) lines.push(...fileSpans(files, room, style, options.numberFiles === true, options.selectedFile), []);
   if (files !== undefined && preview.card.length > 0) lines.push([{ text: "Recorded", tone: "muted" }]);
   for (const paragraph of preview.card) for (const line of wrapText(paragraph, room)) lines.push([{ text: line }]);
   lines.push([]);
@@ -143,8 +143,17 @@ export function previewSpans(preview: Preview, columns: number, style: RenderSty
   return lines;
 }
 
-/** The files a preview can open, in the order the panel numbers them: those that are there, at most nine. */
-export const openableFiles = (files: StepFiles | undefined): StepFile[] => (files?.files ?? []).filter(file => file.exists).slice(0, 9);
+/** The files a preview can open, in the order the panel lists them: those that are there. The first nine have a number key. */
+export const openableFiles = (files: StepFiles | undefined): StepFile[] => (files?.files ?? []).filter(file => file.exists);
+
+/** The pointer on the file a preview has selected, so the choice never rests on colour alone. */
+export const filePointer = (style: RenderStyle = {}) => style.ascii ? "> " : "▸ ";
+
+/** The line of `preview`'s lines, `columns` wide, that holds its selected file, or undefined when it has none. */
+export function selectedFileLine(preview: Preview, columns: number, selectedFile: number, style: RenderStyle = {}): number | undefined {
+  const at = previewSpans(preview, columns, style, { numberFiles: true, selectedFile }).findIndex(spans => spans[0]?.text === filePointer(style));
+  return at < 0 ? undefined : at;
+}
 
 /** A step file's path as the preview names it: with the section it points into. */
 export const filePath = (file: StepFile) => `${file.path}${file.anchor === undefined ? "" : `#${file.anchor}`}`;
@@ -153,15 +162,17 @@ export const filePath = (file: StepFile) => `${file.path}${file.anchor === undef
  * A step's files and evidence as lines: each file with a mark saying whether it is there, its path, and below it what
  * it holds, so the mark never stands alone; then whether the step's evidence holds now.
  */
-export function fileSpans(files: StepFiles, room: number, style: RenderStyle = {}, numbered = false): PreviewLine[] {
+export function fileSpans(files: StepFiles, room: number, style: RenderStyle = {}, numbered = false, selected?: number): PreviewLine[] {
   const lines: PreviewLine[] = [[{ text: "Files", tone: "muted" }]];
   if (files.files.length === 0) lines.push([{ text: "  None yet", tone: "muted" }]);
   const numbers = openableFiles(files);
   for (const file of files.files) {
     const status = file.exists ? "done" : "to-do";
-    const number = numbered ? numbers.indexOf(file) + 1 : 0;
+    const index = numbers.indexOf(file);
+    const number = numbered && index >= 0 && index < 9 ? index + 1 : 0;
+    const pointed = selected !== undefined && index === selected;
     const [first = "", ...rest] = wrapText(`${number > 0 ? `${number}. ` : ""}${printedText(filePath(file))}`, room - 4);
-    lines.push([{ text: "  " }, { text: statusMark(status, style), tone: status }, { text: ` ${first}`, ...file.exists ? {} : { tone: "muted" as const } }]);
+    lines.push([{ text: pointed ? filePointer(style) : "  ", ...pointed ? { tone: "strong" as const } : {} }, { text: statusMark(status, style), tone: status }, { text: ` ${first}`, ...pointed ? { tone: "strong" as const } : file.exists ? {} : { tone: "muted" as const } }]);
     for (const line of rest) lines.push([{ text: `    ${line}`, ...file.exists ? {} : { tone: "muted" as const } }]);
     for (const line of wrapText(file.exists ? file.label : `Not written yet: ${file.label}`, room - 4)) lines.push([{ text: `    ${line}`, tone: "muted" }]);
   }

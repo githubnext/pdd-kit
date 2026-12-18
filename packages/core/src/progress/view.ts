@@ -7,7 +7,7 @@ import { printedText } from "../workflows/lib/printed-path.ts";
 import { progressFile, progressRoot, readProgress, RecordUnreadable, type PlanProgress } from "./progress-record.ts";
 import { completionDelay } from "./completion-delay.ts";
 import { chatLink, type Agent } from "./chat-place.ts";
-import { openableFiles, previewFound, previewSpans, previewOf, type Preview } from "./chat-preview.ts";
+import { openableFiles, previewFound, previewSpans, previewOf, selectedFileLine, type Preview } from "./chat-preview.ts";
 import { fileViewLines, readFileView, vsCodeOpener, type FileView } from "./file-view.ts";
 import type { StepFile, StepFiles } from "./step-files.ts";
 import type { ChatReader } from "./chat-readers/reader.ts";
@@ -261,11 +261,9 @@ export const panelCloseCue = "Esc to close";
 export const panelCues = {
   list: ["↑↓ choose", "Enter open", "Esc close"],
   preview: ["↑↓ scroll", "p put in prompt", "Esc back"],
+  files: ["↑↓ choose file", "Enter open", "PgUp/PgDn scroll", "p put in prompt", "Esc back"],
   file: ["↑↓ scroll", "o open in editor", "Esc back"],
 } as const;
-
-/** The cue for the number keys that open a preview's files, when it has `count` of them. */
-export const fileCue = (count: number) => `${count === 1 ? "1" : `1-${count}`} open file`;
 
 /** What a panel shows: its heading (the plan and how far it is), what is happening now and next, the stages, and the plan's answered questions. */
 export interface PanelContent { heading?: string; now?: string; nowTone?: Tone; next?: string; groups: readonly ProgressGroup[]; decisions?: readonly Decision[] }
@@ -324,14 +322,14 @@ export function panelRows(content: PanelContent, width: number, host: BoxHost, s
 }
 
 /** A preview in a box: `scroll` lines down, as many lines as `height` holds, and the keys it takes in its bottom edge. */
-export function previewRows(preview: Preview, width: number, height: number, scroll: number, host: BoxHost & { putInPrompt?: unknown }): string[] {
+export function previewRows(preview: Preview, width: number, height: number, scroll: number, host: BoxHost & { putInPrompt?: unknown }, selectedFile?: number): string[] {
   const style = styleOf(host);
   const inner = Math.max(10, width - 4);
-  const lines = previewSpans(preview, inner, style, { numberFiles: true }).map(spans => spans.map(span => span.tone === undefined || host.paint === undefined ? span.text : host.paint(span.tone, span.text)).join(""));
+  const files = openableFiles(preview.files).length;
+  const lines = previewSpans(preview, inner, style, { numberFiles: true, ...files > 0 ? { selectedFile: selectedFile ?? 0 } : {} }).map(spans => spans.map(span => span.tone === undefined || host.paint === undefined ? span.text : host.paint(span.tone, span.text)).join(""));
   const room = Math.max(1, height - 2);
   const top = Math.max(0, Math.min(scroll, lines.length - room));
-  const files = openableFiles(preview.files).length;
-  const cues = [...panelCues.preview.slice(0, 1), ...files > 0 ? [fileCue(files)] : [], ...panelCues.preview.slice(1)].filter(cue => cue !== "p put in prompt" || (host.putInPrompt !== undefined && preview.place !== undefined)).map(cue => host.ascii ? cue.replace("↑↓", "Up/Down") : cue);
+  const cues = (files > 0 ? panelCues.files : panelCues.preview).filter(cue => cue !== "p put in prompt" || (host.putInPrompt !== undefined && preview.place !== undefined)).map(cue => host.ascii ? cue.replace("↑↓", "Up/Down") : cue);
   const loading = preview.chat.state === "loading" && host.ascii ? lines.map(line => line.replace("…", "...")) : lines;
   return boxed("PDD Kit", loading.slice(top, top + room), cues, width, inner, host);
 }
@@ -358,7 +356,8 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   let unwatch: (() => void) | undefined;
   let closed = false;
   let selected: string | undefined;
-  let open: { key: string; preview: Preview; scroll: number } | undefined;
+  let open: { key: string; preview: Preview; scroll: number; file: number } | undefined;
+  let lastWidth = 80;
   let reading: { view: FileView; scroll: number; layout: (width: number) => readonly string[]; lines?: { width: number; lines: readonly string[] } } | undefined;
   const aborter = new AbortController();
   const previews = new Map<string, Preview>();
@@ -391,7 +390,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     const cached = previews.get(key);
     const initial = cached === undefined || cached.chat.state === "loading" ? previewOf(target) : cached;
     if (initial.chat.state === "loading") previews.set(key, initial);
-    open = { key, preview: initial, scroll: 0 };
+    open = { key, preview: initial, scroll: 0, file: 0 };
     host.requestRender();
     void loadFiles(key, target);
     if (initial.chat.state !== "loading") return;
@@ -430,6 +429,13 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     if (reading.lines?.width !== inner) reading.lines = { width: inner, lines: reading.layout(inner) };
     return reading.lines.lines;
   };
+  const keepFileInView = (current: NonNullable<typeof open>) => {
+    const line = selectedFileLine(shown(current), Math.max(10, lastWidth - 4), current.file, styleOf(host));
+    if (line === undefined) return;
+    const room = Math.max(1, height() - 2);
+    if (current.file === 0 || line - 1 < current.scroll) current.scroll = current.file === 0 ? 0 : Math.max(0, line - 1);
+    else if (line + 1 >= current.scroll + room) current.scroll = line + 2 - room;
+  };
   const read = async (file: StepFile) => {
     const view = await readFileView(await root, file);
     if (closed || view === undefined || open === undefined) return;
@@ -437,8 +443,11 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     host.requestRender();
   };
   return {
-    render: width => reading !== undefined ? fileRows(reading.view, readLines(width), width, height(), reading.scroll, host)
-      : open === undefined ? panelRows(content, width, host, selected) : previewRows(shown(open), width, height(), open.scroll, host),
+    render: width => {
+      lastWidth = width;
+      if (reading !== undefined) return fileRows(reading.view, readLines(width), width, height(), reading.scroll, host);
+      return open === undefined ? panelRows(content, width, host, selected) : previewRows(shown(open), width, height(), open.scroll, host, open.file);
+    },
     invalidate() {
       if (reading !== undefined) reading.lines = undefined;
     },
@@ -468,14 +477,26 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
           host.requestRender();
           return true;
         }
+        const files = openableFiles(shown(open).files);
+        if (files.length > 0 && (key === "up" || key === "down")) {
+          open.file = Math.max(0, Math.min(files.length - 1, open.file + (key === "down" ? 1 : -1)));
+          keepFileInView(open);
+          host.requestRender();
+          return true;
+        }
+        if (files.length > 0 && key === "open") {
+          void read(files[open.file]!);
+          return true;
+        }
         const by = key === "down" ? 1 : key === "up" ? -1 : key === "page-down" ? page() : key === "page-up" ? -page() : 0;
         if (by !== 0) {
           open.scroll = Math.max(0, open.scroll + by);
           host.requestRender();
           return true;
         }
-        const file = /^[1-9]$/.test(data) ? openableFiles(shown(open).files)[Number(data) - 1] : undefined;
+        const file = /^[1-9]$/.test(data) ? files[Number(data) - 1] : undefined;
         if (file !== undefined) {
+          open.file = Number(data) - 1;
           void read(file);
           return true;
         }

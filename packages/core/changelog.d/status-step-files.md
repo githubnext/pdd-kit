@@ -1,7 +1,7 @@
 ### Added
 
 - Each step in `/pdd-status` and `pdd-kit tool progress open` now lists the files it produced, such as the plan's decisions, the source with its contracts and SPOTs, the proof and the CI trust gate, and says whether its evidence holds now. The contracts show as soon as they are written, before the plan quotes them.
-- In the `/pdd-status` panel, a number key opens that file inside the panel, starting at the section the step points to. `o` opens it in VS Code at that line when `code` is on `PATH`.
+- In the `/pdd-status` panel, ↑↓ choose one of a step's files and Enter opens it inside the panel, starting at the section the step points to; `1`–`9` open one directly. `o` opens it in VS Code at that line when `code` is on `PATH`.
 
 ### Changed
 
