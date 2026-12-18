@@ -1,7 +1,6 @@
 [
   {"rule":"PW-1","file":"apps/claude-code-plugin/.plugin-root/scripts/session-env.mjs","symbol":"writeSessionEnvironment","count":1,"reason":"user state: the session environment file Claude Code names for its hook"},
   {"rule":"PW-1","file":"apps/droid-plugin/.plugin-root/scripts/session-env.mjs","symbol":"writeSessionEnvironment","count":1,"reason":"user state: the session environment file Droid names for its hook"},
-  {"rule":"PW-1","file":"apps/codex/.plugin-root/scripts/session-env.mjs","symbol":"writeSessionEnvironment","count":1,"reason":"user state: the session environment file Droid names for its hook"},
   {"rule":"PW-1","file":"packages/core/scripts/artifact-install.mjs","symbol":"destinationOf","count":1,"reason":"tools home: pdd-kit's installer of a tool's archive, which install.ts runs into the tools home"},
   {"rule":"PW-1","file":"packages/core/scripts/artifact-install.mjs","symbol":"moveInto","count":2,"reason":"tools home: pdd-kit's installer of a tool's archive, which install.ts runs into the tools home"},
   {"rule":"PW-1","file":"packages/core/scripts/image-unpack.mjs","symbol":"untarZstd","count":1,"reason":"image build: unpacks an archive, its SHA-256 checked against the pin, into a new folder its caller made"},

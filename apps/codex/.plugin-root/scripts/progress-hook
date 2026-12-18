@@ -1,6 +1,6 @@
 #!/bin/sh
 set -f
-script="${0%/*}/session-env.mjs"
+script="${0%/*}/progress-hook.mjs"
 IFS=:
 for dir in $PATH; do
   case $dir in

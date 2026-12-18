@@ -5,8 +5,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$PLUGIN_ROOT/scripts/session-env\"",
-            "commandWindows": "& (Join-Path $env:PLUGIN_ROOT 'scripts/session-env.cmd')",
+            "command": "\"$PLUGIN_ROOT/scripts/progress-hook\" session-start",
+            "commandWindows": "& (Join-Path $env:PLUGIN_ROOT 'scripts/progress-hook.cmd') session-start",
             "timeout": 30
           }
         ]

@@ -23,13 +23,12 @@ export function bundledSkills(): string[] {
  * has a progress record, redrawn when a session starts, after each tool and turn, and whenever the record changes.
  * Status items are an experimental Amp API, so an Amp without it shows nothing.
  */
-async function showProgress(amp: PluginAPI, cwd: string): Promise<void> {
+async function showProgress(amp: PluginAPI, cwd: string): Promise<(() => void) | undefined> {
   const experimental = amp.experimental;
   if (experimental === undefined) return;
   let item: StatusItem | undefined;
   const display = progressDisplay();
   const refresh = () => void display.refresh();
-  amp.on("session.start", refresh);
   amp.on("tool.result", refresh);
   amp.on("agent.end", refresh);
   amp.onDispose(() => display.stop());
@@ -44,6 +43,7 @@ async function showProgress(amp: PluginAPI, cwd: string): Promise<void> {
       }
     },
   });
+  return refresh;
 }
 
 /**
@@ -87,8 +87,9 @@ export default async function pddKit(amp: PluginAPI): Promise<void> {
   amp.registerCommand("pdd-status", { title: "pdd-status", category: "PDD Kit", description: "Where verification stands in this project" }, async ctx => {
     await ctx.ui.confirm({ title: "PDD Kit", message: await statusMessage(cwd), confirmButtonText: "Close" });
   });
-  await showProgress(amp, cwd);
+  const refresh = await showProgress(amp, cwd);
   amp.on("session.start", () => {
+    refresh?.();
     const notice = updateNotice({ inProcess: true });
     if (notice !== undefined) amp.ui.notify(notice).catch(() => {});
   });
