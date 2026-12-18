@@ -12,12 +12,13 @@ import { registry } from "../src/backends/registry.ts";
 import { resolveProgram, spawnProgramSync } from "../src/program-launch.ts";
 import { writeTrustGate } from "../src/backends/trust-kit/file.ts";
 import { runTool } from "../src/backends/tool-cli.ts";
+import { columnsOf, fitColumns } from "../src/progress/columns.ts";
 import { fileSpans, previewOf, previewSpans, selectedFileLine } from "../src/progress/chat-preview.ts";
 import { readProgress } from "../src/progress/progress-record.ts";
 import { progressChecklistRows } from "../src/progress/render.ts";
 import { cut, fileViewLines, headingAnchors, readFileView, vsCodeOpener } from "../src/progress/file-view.ts";
 import { besideKind, codePermalinks, namedFor, provesCode, sourceLinks, stepFiles, type StepFiles } from "../src/progress/step-files.ts";
-import { panelCues, previewRows, progressPanel, type PanelKey } from "../src/progress/view.ts";
+import { fileRows, panelCues, previewRows, progressPanel, type PanelKey } from "../src/progress/view.ts";
 import { eventually } from "./support/eventually.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
@@ -213,6 +214,26 @@ test("in a step's preview the arrows choose a file, Enter opens it inside the pa
   assert.ok(panel.render(90)[0]!.includes("src/refunds.ts"));
 });
 
+test("in a one-row viewport either arrow keeps the chosen file visible", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, { "plans/refunds/refund_amount.md": draftPlan, "src/refunds.ts": "", "src/refunds.test.ts": "" });
+  await record(root, "refunds/refund_amount", "plan.spec");
+  const ready = Promise.withResolvers<void>();
+  const panel = progressPanel(root, {
+    measure: columnsOf, fit: fitColumns, rows: () => 3, ascii: false,
+    requestRender: ready.resolve, close() {}, isClose: () => false, keyOf: key => key === "\r" ? "open" : undefined,
+  });
+  t.after(() => panel.dispose());
+  await ready.promise;
+  panel.render(28);
+  panel.handleInput("\r");
+  await eventually(() => panel.render(28).some(line => line.includes("▸ ✓ 1.")) || undefined, t);
+  panel.handleInput("j");
+  assert.match(panel.render(28)[1]!, /▸ ✓ 2\./);
+  panel.handleInput("k");
+  assert.match(panel.render(28)[1]!, /▸ ✓ 1\./);
+});
+
 test("moving the pointer down a long list of files scrolls the preview to keep it in view", () => {
   const files = Array.from({ length: 12 }, (_, index) => ({ path: `src/f${index}.ts`, label: "Source", exists: true }));
   const preview = { title: "t", files: { files }, card: [], chat: { state: "none" as const } };
@@ -297,6 +318,39 @@ test("the CI step lists the trust gate and the workflow, and its evidence holds 
   const after = await openStep(root, "Build and CI check the proof");
   assert.ok(after.files?.files.some(file => file.path === ".github/pdd-kit/trust-gate.mjs"), after.files?.files.map(file => file.path).join(", "));
   assert.deepEqual(after.files?.evidence, { holds: true, text: "CI's trust gate is current" });
+});
+
+test("narrow previews keep the pointer on the chosen file and every row inside the frame", () => {
+  const files = [
+    { path: "src/old.ts", label: "Not present", exists: false },
+    { path: "src/退款.ts", label: "Source", exists: true },
+    { path: "src/👩‍💻.ts", label: "SPOTs", exists: true },
+  ];
+  for (const ascii of [false, true]) {
+    const host = { ascii, measure: columnsOf, fit: fitColumns };
+    const pointer = ascii ? ">" : "▸";
+    const preview = { title: `${pointer} `, card: ["Recorded"], files: { files, evidence: { holds: false, text: "Check again" } }, chat: { state: "loading" as const } };
+    for (let width = 1; width <= 40; width++) {
+      const lines = previewSpans(preview, width, host, { numberFiles: true, selectedFile: 1 }).map(row => row.map(span => span.text).join(""));
+      assert.ok(lines.every(line => columnsOf(line) <= width), `${width}: ${lines.join("\n")}`);
+      const selected = selectedFileLine(preview, width, 1, host, columnsOf);
+      assert.ok(selected !== undefined && selected > 0 && lines[selected]!.startsWith(pointer));
+      const panel = previewRows(preview, width + 4, 12, selected, host, 1);
+      assert.ok(panel.every(row => columnsOf(row) <= width + 4), panel.join("\n"));
+      assert.ok(panel.some(row => row.includes(pointer)));
+    }
+  }
+});
+
+test("one cell of file content is enough for the frame even when a glyph or a Markdown row is wider", () => {
+  const host = { measure: columnsOf, fit: fitColumns };
+  const view = { path: "plans/check.md", text: "界", firstLine: 1 };
+  for (const width of [1, 2, 5, 9, 10]) {
+    const lines = fileViewLines(view, width, { renderMarkdown: () => ["界", "a very long preformatted row"] });
+    const rows = fileRows(view, lines, width + 4, 5, 0, host);
+    assert.ok(rows.every(row => columnsOf(row) <= width + 4), rows.join("\n"));
+    if (width >= 2) assert.ok(rows[1]?.includes("界"));
+  }
 });
 
 test("file rows wrap to the columns the host counts, so a wide path stays inside the box", () => {

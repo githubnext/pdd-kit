@@ -6,4 +6,5 @@
 ### Changed
 
 - Reopening a step ignores late replies from its previous preview. A plan without an applicable trust gate lists its CI workflows without claiming a gate passed.
+- Narrow file previews wrap status marks and paths to fit. The arrow keys keep the selected file visible even when only one content row fits.
 - A step's chat excerpt now follows its files. When the chat can't be read, its note is shown in a muted colour instead of as a warning.

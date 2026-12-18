@@ -268,7 +268,7 @@ test("under a real pseudo-terminal, pdd-kit tool progress watch draws the panel 
   const bin = resolve(import.meta.dirname, "..", "..", "..", "bin", "pdd-kit.mjs");
   const quoted = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
   const command = `stty cols 90 rows 30; exec ${[process.execPath, bin, "tool", "progress", "watch", "--project", root].map(quoted).join(" ")}`;
-  const child = spawnProgram(script!, ["-qec", command, "/dev/null"], { env: { ...process.env, SHELL: "/bin/sh", TERM: "xterm-256color", LANG: "C.UTF-8" } });
+  const child = spawnProgram(script!, ["-qec", command, "/dev/null"], { env: { ...process.env, SHELL: "/bin/sh", TERM: "xterm-256color", LC_ALL: "C.UTF-8" } });
   t.after(() => child.kill());
   let shown = "";
   child.stdout.on("data", chunk => void (shown += String(chunk)));
