@@ -96,10 +96,10 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
   import assert from "node:assert/strict";
   import { distance } from "./distance";
 
-  // pdd_spot: 8 and 2 are 6 apart.
+  // pdd_spot: 2 and 8 are 6 apart.
   //@ ensures \result === 6
   export function spotDistance(): number {
-    return distance(8, 2);
+    return distance(2, 8);
   }
   test("spotDistance", () => assert.equal(spotDistance(), 6));
 

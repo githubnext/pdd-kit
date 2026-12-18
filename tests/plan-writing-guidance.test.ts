@@ -41,6 +41,7 @@ test("a command can tell the reader what to run or document a check and its resu
 test("documenting approved contracts preserves the source and keeps permission to prove separate from intent", () => {
   const artifact = read("create-plan-artifact/SKILL.md").replace(/\s+/g, " ");
   assert.match(artifact, /approved contracts[^.]*plan or research[^.]*without changing [^.]*source/i);
+  assert.match(artifact, /approved contracts[^.]*instead of asking[^.]*confirm/i);
   assert.match(artifact, /neither [^.]*unanswered question nor [^.]*intent authorizes proof/i);
   const sections = read("create-plan-artifact/references/sections.md").replace(/\s+/g, " ");
   assert.match(sections, /explicitly [^.]*proof under [^.]*assumption[^.]*separately/i);

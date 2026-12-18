@@ -32,6 +32,7 @@ test("C# setup reserves #if PAL for ghost declarations Release need not resolve,
     assert.match(flat(specs), /`#if PAL`[^.]*\bghost\b[^.]*\bRelease\b/, name);
     assert.match(flat(specs), /\b(?:erased|omitted) calls?\b/i, name);
   }
+  assert.doesNotMatch(flat(await skill("pdd-setup")), /spec module[^.]*seen only by the verifier/i);
   assert.equal(pulseCsharp.setup.layout.specModule, "<project>/PalSpecs.cs");
 });
 

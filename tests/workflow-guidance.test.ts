@@ -159,12 +159,20 @@ test("specs and proofs go in place: one spec module per crate or package, a TRUS
 });
 
 test("the verifier proves the example that runs as a test and rejects the wrong answer separately", async () => {
-  for (const name of ["pdd-kit-manual", "pdd-plan"]) {
+  for (const name of ["pdd-kit-manual", "pdd-plan", "pdd-setup"]) {
     const text = await skill(name);
     assert.match(text, /`pdd_spot`[^.]*verifier proves[^.]*test runner runs/i, name);
     assert.match(text, /`pdd_refute`[^.]*outside [^.]*test run/i, name);
     assert.match(text, /verifier must reject [^.]*wrong answer/i, name);
   }
+});
+
+test("the LemmaScript example rejects the wrong result for the same call", async () => {
+  const text = await skill("lemmascript-typescript");
+  const examples = [...text.matchAll(/ensures \\result === (-?\d+) export function (?:spot|refute)Distance\(\): number \{ return (distance\([^)]*\))/g)];
+  assert.equal(examples.length, 2);
+  assert.equal(examples[0]![2], examples[1]![2]);
+  assert.notEqual(examples[0]![1], examples[1]![1]);
 });
 
 test("standalone specs have production owners and domain names before a caller exists", async () => {

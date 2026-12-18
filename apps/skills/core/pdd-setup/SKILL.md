@@ -115,14 +115,16 @@ The command installs nothing. After an install, load the lines again so the shel
 
 ## 2. Lay out the project
 
-An in-place backend (Verus, LemmaScript, PAL, pal-csharp) proves the user's code where it lives and keeps
-everything in the user's own crate or package, with no folder of its own: each function's contract,
-invariants and proof hints sit on the function in the user's own file; each crate or package has one spec
-module, inside it and seen only by the verifier, for the specs of outside types and functions and the
-lemmas several files share (LemmaScript puts each import's contract beside the import instead, on a
-declaration TypeScript erases); every assumption carries a `// TRUSTED: <why>` comment directly above it;
-and the SPOTs are the project's own tests, each marked `pdd_spot`, that the verifier proves and the test
-runner runs. Keep each TLA+ model in `<Module>.model/` beside the code that owns the behavior. Use the
+In-place backends keep contracts, invariants and proof hints on the user's functions.
+Each crate or package has one spec module, inside it, for shared lemmas and contracts for outside calls. In TypeScript, put
+an import's contract beside the import on a declaration TypeScript erases. In C#, keep declarations
+that Release must resolve visible in `PalSpecs.cs`. Use `#if PAL` only for declarations Release never needs.
+
+Every assumption carries a `// TRUSTED: <why>` comment directly above it.
+Mark a correct example `pdd_spot` so the verifier proves it and the test runner runs it.
+Check its false twin (`pdd_refute`) outside the normal test run. The verifier must reject the wrong answer.
+
+Keep each TLA+ model in `<Module>.model/` beside the code that owns the behavior. Use the
 nearest common source owner for a shared protocol. Never copy code into a folder of its own and have the
 host import a proven core from there. Readable plans and research
 mirror the [target modules](../create-plan-artifact/references/layout.md) under `plans/` and `research/`,

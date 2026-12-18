@@ -48,12 +48,11 @@ Check [readiness](../pdd-plan/SKILL.md#6-write-the-plan), including independent 
 `pdd-kit tool plan check plans/<key>.md`. If the person already asked to prove these exact contracts,
 don't ask them again.
 
-Read the plan's first-line status, `## Decisions` and linked Glossary. Follow the proof strategy in
-research and prove the actual linked formal files.
+Read the plan's first-line status, `## Decisions` and linked Glossary.
 Don't start proof work until the plan is `ready to prove` and the person has asked to prove it.
 For each open question, check that they explicitly asked to prove under its recorded assumption.
 If not, stop before proving. Don't guess a missing answer. Report any result that depends on the
-assumption as conditional.
+assumption as conditional. Once authorized, follow the proof strategy in research and prove the linked formal files.
 
 [Show the system](../pdd-voice/SKILL.md#show-the-system) as approved. Trace the public call through the
 real implementation, including refusals and the boundary where each effect happens. Keep proposed

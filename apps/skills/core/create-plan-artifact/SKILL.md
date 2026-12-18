@@ -136,7 +136,8 @@ engineer sees it before it is final.
 
 For unresolved intent, [illustrate each useful variant](../pdd-voice/SKILL.md#questions-to-the-person)
 with the same example. After writing or materially revising the plan, confirm the selected behavior.
-Don't reopen settled choices. On re-review lead with what changed.
+Don't reopen settled choices. If you're documenting unchanged, approved contracts, cite the approval
+instead of asking the person to confirm the same behavior again. On re-review lead with what changed.
 
 Ask one short question about the behavior. Keep commits, progress and proof approval out of it.
 Give a short walkthrough **in the question itself** before the choices. Use a title under 60 characters
