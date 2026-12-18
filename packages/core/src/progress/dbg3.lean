@@ -164,91 +164,7 @@ prove_correct chooseLayout by
 
 set_option maxHeartbeats 1600000 in
 prove_correct metroLayout by
-  velvet_vcgen [metroLayout] with (expose_names)
-  all_goals (try simp only [natCast_def] at *)
-  all_goals first
-    | omega
-    | (simp; done)
-    | (intro q hq; simp at hq; done)
-    | (have h := h_loop_1; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega)
-    | (have h := h_loop_1; omega)
-    | (have h := h_loop_1; rw [Int.toNat_lt_toNat (by omega)]; omega)
-    | (have h : s < (stations.size : Int) := h_loop_1; omega)
-    | (have := narrowMap_spec width; simpa using this)
-    | (intro h; exact (ensures_9 (by omega)).1)
-    | (intro i hi
-       rcases ensures_10 i hi (by omega) with h | h
-       · exact Or.inl h.1
-       · exact Or.inr h.1)
-    | (intro i hi
-       obtain ⟨h1, h2⟩ := ensures_15 i hi
-       rw [ensures_2 i hi] at h1
-       rw [ensures_2_1 i hi] at h2
-       exact ⟨h1, h2⟩)
-    | (intro t ht
-       obtain ⟨h1, h2⟩ := ensures_16 t ht
-       rw [ensures_4 t ht] at h1
-       rw [ensures_4_1 t ht] at h2
-       exact ⟨h1, h2⟩)
-    | (intro hw i hi
-       have hx := ensures_14 i (by omega) (by omega)
-       have hs := ensures_11 i (by omega)
-       by_cases hn : narrowMap width = true
-       · rw [if_pos hn] at hx; omega
-       · rw [if_neg hn] at hx
-         have hnw : 5 ≤ width := by
-           have := narrowMap_spec width; simp only [hn, false_iff, not_lt, Bool.false_eq_true] at this; omega
-         by_cases hp : 1 < a_2.perRow
-         · have ht := ensures_5 hn hp
-           have hl := (ensures_15 i (by omega)).1
-           have h1 : 1 ≤ Pure.larger 1 ↑(Pure.textAt a.labels ↑i).length := by unfold Pure.larger; split_ifs <;> omega
-           constructor
-           · split_ifs at hx <;> omega
-           · omega
-         · have hp1 : a_2.perRow = 1 := by omega
-           rw [hp1] at hx hs
-           split_ifs at hx <;> omega)
-    | (intro i hi
-       obtain ⟨m0, m1, m2, m3⟩ := ensures_4_3 i (by omega)
-       have hr : r = a_3.size := by omega
-       rw [numberAt_in _ _ _ (by omega)]
-       refine ⟨m0, m1, ?_, ?_⟩
-       · rw [numberAt_eq, if_pos ⟨m0, m1⟩]; exact m2
-       · rw [numberAt_eq, if_pos ⟨m0, m1⟩, numberAt_eq, if_pos ⟨m0, by omega⟩, invariant_7 _ (by omega)]
-         split_ifs with hc
-         · have h3 := m3 (by omega)
-           rw [show (a_2.chosen.rows[i]! + 1).toNat = (a_2.chosen.rows[i]!).toNat + 1 by omega] at h3
-           omega
-         · omega)
-    | (simp only [Array.size_push]; omega)
-    | (intro q hq
-       first
-       | (have := invariant_6 q (by omega); omega)
-       | (have := invariant_12 q (by omega); omega)
-       | (have := invariant_17 q (by omega); omega))
-    | (intro q hq
-       simp only [Array.size_push] at hq
-       by_cases hql : q < rowLine.size
-       · rw [push_get_lt hql]
-         first
-         | (have := invariant_17 q hql; omega)
-         | (have := invariant_12 q hql; omega)
-         | (have := invariant_23 q hql; have := invariant_19; omega)
-         | (have := invariant_6 q hql; omega)
-       · rw [push_get_at (by omega)]
-         first | omega | (have := invariant_19; omega))
-    | (intro q hq
-       simp only [Array.size_push] at hq
-       by_cases hql : q < rowSize.size
-       · rw [push_get_lt hql]; exact invariant_7 q hql
-       · rw [push_get_at (by omega)]
-         have hq' : q = r := by omega
-         subst hq'
-         rw [ensures_1_4, numberAt_in _ _ _ (by omega)]
-         first
-         | (rw [ensures_1_5, if_pos if_cond, show (↑q : Int) + 1 = ↑(q + 1) by push_cast; rfl, numberAt_in _ _ _ (by omega)])
-         | (rw [if_neg (by omega)]))
-    | (trace_state; sorry)
+  sorry
 
 prove_correct selectedFrom by
   sorry
@@ -311,7 +227,83 @@ prove_correct markCommands by
 
 set_option maxHeartbeats 4000000 in
 prove_correct metroDraw by
-  sorry
+  velvet_vcgen [metroDraw] with (expose_names; try finish)
+  all_goals first
+    | (try simp only [natCast_def] at *
+       intro hs h0 h1 h2 h3
+       have hold := invariant_3 hs h0 h1 h2 h3
+       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
+       rw [Int.toNat_of_nonneg h2] at hm
+       obtain ⟨m0, m1, m2, m3⟩ := hm
+       have hsel : ¬(0 ≤ sel) := by omega
+       simp only [hsel, if_false] at ensures_3_1
+       by_contra hcon
+       have hR : Pure.numberAt layout.stationRow moves[selMove.toNat]!.from 0 = ↑r := by push_cast at hcon ⊢; omega
+       rw [hR] at m2 m3
+       exact if_cond (ensures_3_1 h0 h1 m2 m3))
+    | (try simp only [natCast_def] at *
+       intro _ h0 h1 h2 h3
+       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
+       rw [Int.toNat_of_nonneg h2] at hm
+       try simp only [Nat.cast_zero]
+       omega)
+    | (try simp only [natCast_def] at *
+       intro h0 h1 h2 h3
+       by_contra hneg
+       have hs : sel < 0 := by omega
+       have hr := invariant_3 hs h0 h1 h2 h3
+       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
+       rw [Int.toNat_of_nonneg h2] at hm
+       omega)
+    | (try simp only [natCast_def] at *
+       rw [ensures_1_4]; simp; omega)
+    | (intro h; exfalso; simp [noStation] at h; done)
+    | (try simp only [natCast_def] at *
+       intro i hi
+       have hs : (out ++ a_1 ++ a_2 ++ a_3).size = out.size + a_1.size + a_2.size + a_3.size := by simp; omega
+       have hidx : ((out.size : Int) + (a_1.size : Int) + (a_2.size : Int) + (i : Int)) = ((out.size + a_1.size + a_2.size + i : Nat) : Int) := by push_cast; rfl
+       rw [hidx, commandAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       obtain ⟨k1, k2, k3, k4, k5, _, k7, _⟩ := ensures_2_3 (out.size + a_1.size + a_2.size + i) (by omega) (by omega)
+       have hget : (out ++ a_1 ++ a_2 ++ a_3)[out.size + a_1.size + a_2.size + i]! = a_3[i]! := by
+         rw [append_get_ge (by simp; omega) (by simp; omega)]
+         congr 1; simp; omega
+       rw [k1, k2, k3, k4, k5, k7, hget]
+       obtain ⟨m1, m2, _, m4, m5, m6, m7⟩ := ensures_2_2 i (by omega) hi
+       exact ⟨m1, m2, m4, m5, m6, m7⟩)
+    | (try simp only [natCast_def] at *
+       intro i hi
+       have hs : (out ++ a_1 ++ a_2 ++ a_3).size = out.size + a_1.size + a_2.size + a_3.size := by simp; omega
+       have hidx : ((out.size : Int) + (i : Int)) = ((out.size + i : Nat) : Int) := by push_cast; rfl
+       rw [hidx, commandAt_eq, if_pos ⟨by omega, by omega⟩, Int.toNat_natCast]
+       obtain ⟨k1, k2, k3, k4, k5, _, k7, _⟩ := ensures_2_3 (out.size + i) (by omega) (by omega)
+       have hget : (out ++ a_1 ++ a_2 ++ a_3)[out.size + i]! = a_1[i]! := by
+         rw [append_get_lt (by simp; omega), append_get_lt (by simp; omega), append_get_ge (by omega) (by omega)]
+         congr 1; omega
+       rw [k1, k2, k3, k4, k7, hget]
+       obtain ⟨m1, m2, _, m4, m5, m6, _⟩ := ensures_2_1 i (by omega) hi
+       exact ⟨m1, m2, m4, m5, by rw [m6, ensures_2 i hi]⟩)
+    | (try simp only [natCast_def] at *
+       intro _
+       obtain ⟨h1, h2, h3, h4, h5⟩ := ensures_1_1 if_cond
+       have hsel : ¬ 0 ≤ sel := by
+         intro hs; rw [if_pos hs] at h2; simp [noStation] at h2
+       rw [if_neg hsel] at h2 h5
+       have hidx : ((out.size : Int) + a_1.selected).toNat = out.size + a_1.selected.toNat := by omega
+       rw [hidx, append_get_ge (by omega) (by omega), show out.size + a_1.selected.toNat - out.size = a_1.selected.toNat by omega]
+       exact ⟨by simp; omega, h2, h3, h4, h5⟩)
+    | (try simp only [natCast_def] at *
+       intro _ hs
+       obtain ⟨h1, h2, h3, h4, h5⟩ := invariant_1 hs
+       have hs4 : a_4.size = out.size + a_1.size + a_2.size + a_3.size := by rw [ensures_1_4]; simp; omega
+       obtain ⟨k1, _, k3, _, _, _, k7, _⟩ := ensures_2_3 sel.toNat (by omega) (by simp; omega)
+       have hget : (out ++ a_1 ++ a_2 ++ a_3)[sel.toNat]! = out[sel.toNat]! := by
+         rw [append_get_lt (by simp; omega), append_get_lt (by simp; omega), append_get_lt (by omega)]
+       exact ⟨h2, by rw [k1, hget]; exact h3, by rw [k7, hget]; exact h4, by rw [k3, hget]; exact h5⟩)
+    | (simp only [Bool.and_eq_true, decide_eq_true_eq] at if_cond; omega)
+    | (by_cases hs : 0 ≤ sel
+       · have := (invariant_1 hs).1; omega
+       · have := invariant_2 (by omega); simp only [noStation] at this; omega)
+    | (trace_state; sorry)
 
 prove_correct rowFrom by
   sorry

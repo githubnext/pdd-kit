@@ -799,6 +799,34 @@ set_option maxHeartbeats 4000000 in
 prove_correct metroDraw by
   velvet_vcgen [metroDraw] with (expose_names; try finish)
   all_goals first
+    | (try simp only [natCast_def] at *
+       intro hs h0 h1 h2 h3
+       have hold := invariant_3 hs h0 h1 h2 h3
+       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
+       rw [Int.toNat_of_nonneg h2] at hm
+       obtain ⟨m0, m1, m2, m3⟩ := hm
+       have hsel : ¬(0 ≤ sel) := by omega
+       simp only [hsel, if_false] at ensures_3_1
+       by_contra hcon
+       have hR : Pure.numberAt layout.stationRow moves[selMove.toNat]!.from 0 = ↑r := by push_cast at hcon ⊢; omega
+       rw [hR] at m2 m3
+       exact if_cond (ensures_3_1 h0 h1 m2 m3))
+    | (try simp only [natCast_def] at *
+       intro _ h0 h1 h2 h3
+       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
+       rw [Int.toNat_of_nonneg h2] at hm
+       try simp only [Nat.cast_zero]
+       omega)
+    | (try simp only [natCast_def] at *
+       intro h0 h1 h2 h3
+       by_contra hneg
+       have hs : sel < 0 := by omega
+       have hr := invariant_3 hs h0 h1 h2 h3
+       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
+       rw [Int.toNat_of_nonneg h2] at hm
+       omega)
+    | (try simp only [natCast_def] at *
+       rw [ensures_1_4]; simp; omega)
     | (intro h; exfalso; simp [noStation] at h; done)
     | (try simp only [natCast_def] at *
        intro i hi
