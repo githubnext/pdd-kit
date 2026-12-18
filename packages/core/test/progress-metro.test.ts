@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { metroInput, metroRows } from "../src/progress/metro.ts";
-import { metroCompose, metroLayout, metroMap, noStation, textCommand, type MapStation } from "../src/progress/metro-map.ts";
+import { layoutCandidate, mapTexts, metroCompose, metroLayout, metroMap, noStation, textCommand, type MapStation } from "../src/progress/metro-map.ts";
 import { columnsOf } from "../src/progress/columns.ts";
 import { parseRecord } from "../src/progress/progress-record.ts";
 import type { ProgressRecord } from "../src/progress/progress-record.ts";
@@ -651,4 +651,23 @@ test("a jump leaves the station its source names, and one whose source has no st
 test("a lone UTF-16 half in a stage name or a loop's tries is drawn as U+FFFD", () => {
   const rows = text(metroRows(mapContent([mapItem(2, { tries: "\uD800" })], undefined, { total: 1, done: 1, label: "\uDFFF" }), 40, {}));
   assert.deepEqual(rows, ["  ✓ \ufffd", "  ✓", "  reviewers", "  ⟲ \ufffd"]);
+});
+
+// The proof shows the layout's flags pick its stations a row and that the choice it takes fits; this checks it takes
+// the largest choice that fits: no larger choice whose texts end before the width was skipped.
+test("the layout takes the most stations a row whose texts fit, at every width from 1 to 200", () => {
+  const records = [stateA, stateB, folding, manyReviews, shipReturn, mixedMoves];
+  for (const progress of records) {
+    const { stations, moves, tags } = metroInput({ groups: planGroups(progress) });
+    for (let width = 1; width <= 200; width++) {
+      const layout = metroLayout(stations, moves, tags, width);
+      if (layout.narrow) continue;
+      const uni = mapTexts(stations, moves, tags, width, false);
+      const asc = mapTexts(stations, moves, tags, width, true);
+      for (const larger of [8, 6, 5, 4, 3, 2].filter(choice => choice > layout.perRow)) {
+        const candidate = layoutCandidate(stations, moves, tags, uni, asc, width, larger, false);
+        assert.ok(candidate.turn + 1 > width, `width ${width}: ${larger} a row fits, but the layout took ${layout.perRow}`);
+      }
+    }
+  }
 });
