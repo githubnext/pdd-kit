@@ -10,7 +10,7 @@ The [`decision tests`](https://github.com/githubnext/pdd-kit/blob/da6c5cfb328998
 
 The input times are nonnegative safe integer milliseconds. A negative value means no prior claim. The caller checks the cached tag and compares it with the installed version. The rule returns two independent decisions: start a lookup and show a notice.
 
-[Integration tests](../../../../packages/core/test/update.test.ts) exercise the running TypeScript with an isolated home directory. The tests substitute release responses and installer calls.
+[Integration tests](../../../../packages/core/test/update.test.ts) hold the cache lock during a second request and exercise the 24-hour cutoff and clock rollback. A separate Linux run started the detached lookup against GitHub. The next call showed 0.0.9 once, and the installed version stayed at 0.0.8 until an explicit update.
 
 ## Proof strategy
 
@@ -22,6 +22,8 @@ node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit 
 ```
 
 The trust check passed for the four decision functions and eleven examples. It rejected all eleven contrary results. The proofs rely on LemmaScript translating plain TypeScript data and integer operations into Lean faithfully.
+
+The [mutation results for the shared rules](../update/update.md#proof-strategy) include this decision.
 
 **Trust boundary:** The proof assumes the caller supplies the correct flags and times. The application rereads the cache under a nonblocking file lock before saving a claim. It releases the lock before the network request. A busy lock skips the notice. Losing or replacing the cache can reset the limits.
 

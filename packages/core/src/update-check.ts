@@ -54,7 +54,7 @@ async function githubCliTag(env: NodeJS.ProcessEnv): Promise<string | undefined>
   return new Promise(resolve => {
     execProgram(gh, ["api", "--hostname", "github.com", endpoint, "--jq", ".tag_name"], {
       env: { ...env, GH_PROMPT_DISABLED: "1" }, timeout: lookupTimeoutMs, windowsHide: true,
-    }, (error, stdout) => resolve(error ? undefined : stdout.replace(/\r?\n$/, ""))).stdin?.end();
+    }, (error, stdout) => resolve(error ? undefined : stdout.trimEnd())).stdin?.end();
   });
 }
 
@@ -144,18 +144,17 @@ export interface UpdateNoticeOptions {
   refresh?: (env: NodeJS.ProcessEnv) => unknown;
 }
 
-const timestamp = (value?: number) => value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : -1;
-
 export function updateNotice(options: UpdateNoticeOptions = {}): string | undefined {
   const installed = options.installed ?? pddKitVersion;
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now();
   const disabled = updateChecksOff(env) || !releaseTag.test(installed);
-  if (timestamp(now) < 0) return undefined;
-  const decide = ({ latest, shown, checkedAt, shownAt }: UpdateState) => {
+  const decide = ({ latest, shown, checkedAt = -1, shownAt = -1 }: UpdateState) => {
     const stable = isStableRelease(latest);
-    const order = stable ? compareVersions(latest, installed) : undefined;
-    return noticeDecision(installed, disabled, stable, order ?? 0, shown === latest, timestamp(checkedAt), timestamp(shownAt), now);
+    const order = stable ? compareVersions(latest, installed) : 0;
+    if (order === undefined || !Number.isSafeInteger(order) || !Number.isSafeInteger(now) || now < 0) return { lookup: false, show: false };
+    if (!Number.isSafeInteger(checkedAt) || !Number.isSafeInteger(shownAt)) return { lookup: false, show: false };
+    return noticeDecision(installed, disabled, stable, order, shown === latest, checkedAt, shownAt, now);
   };
   try {
     const path = statePath(env);

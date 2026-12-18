@@ -107,7 +107,8 @@ export async function runUpdate(io: Io, call: UpdateCall = {}): Promise<number> 
     io.err(`Couldn't look up PDD Kit's latest release, so nothing changed: ${(error as Error).message}\n`);
     return 1;
   }
-  const decision = updateAction(isStableRelease(latest), compareVersions(latest, installed) ?? 2);
+  const order = compareVersions(latest, installed);
+  const decision = order !== undefined && Number.isSafeInteger(order) ? updateAction(isStableRelease(latest), order) : "invalid";
   if (decision === "current") {
     io.out(`PDD Kit ${installed} is the latest stable release. Nothing to update.\n`);
     return 0;

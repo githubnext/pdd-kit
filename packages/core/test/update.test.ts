@@ -68,6 +68,17 @@ test("updateNotice starts one lookup when the last is a day old, and doesn't wai
   assert.equal(stateOf(env).checkedAt, now);
 });
 
+test("timestamps outside the proof's integer domain cannot start a lookup or show a notice", async () => {
+  let lookups = 0;
+  for (const time of [NaN, Infinity, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    const env = homeWith({ latest: "0.0.9" });
+    assert.equal(updateNotice({ env, installed: "0.0.8", now: time, refresh: () => lookups++ }), undefined);
+    assert.deepEqual(stateOf(env), { latest: "0.0.9" });
+  }
+  await new Promise(done => setImmediate(done));
+  assert.equal(lookups, 0);
+});
+
 test("overlapping agents cannot both claim the notice or the lookup", native, async () => {
   const env = homeWith({ latest: "0.0.9" });
   const binding = await loadNativeBinding();
