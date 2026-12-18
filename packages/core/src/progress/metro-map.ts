@@ -265,11 +265,28 @@ export function milestoneAt(stations: MapStation[], i: number): number {
   return found;
 }
 
+/** Whether the line reached station `i`, looked for from station `k` on: the spec of reached. */
+//@ pure
+export function reachedFrom(stations: MapStation[], i: number, k: number): boolean {
+  //@ type k nat
+  //@ decreases stations.length - k
+  if (k >= stations.length) return false;
+  if (k === i) return stations[k]!.status !== "to-do";
+  return reachedFrom(stations, i, k + 1);
+}
+
+/** Whether the line reached station `i`: it is done, now or stopped. */
+//@ pure
+export function reachedAt(stations: MapStation[], i: number): boolean {
+  return reachedFrom(stations, i, 0);
+}
+
 /** Whether station `i`'s line has reached it, done, now or stopped, found by counting. */
 export function reached(stations: MapStation[], i: number): boolean {
   //@ type k nat
   // The line has reached a station that is done, now or stopped, and no station that is to do
   //@ ensures \result === (i >= 0 && i < stations.length && stations[i].status !== "to-do")
+  //@ ensures \result === reachedAt(stations, i)
   let found = false;
   let k = 0;
   while (k < stations.length) {
@@ -450,6 +467,18 @@ export function notesUnder(station: MapStation): number {
   return (hasLoopNote(station) ? 1 : 0) + (station.redone > 0 ? 1 : 0) + (station.repairs > 0 ? 1 : 0) + (mayStop(station) ? 1 : 0);
 }
 
+/** A station's redone note, "redone ×N": how often the step was done again. */
+//@ pure
+export function redoneNote(redone: number, ascii: boolean): string {
+  return "redone " + glyph("times", ascii) + `${redone}`;
+}
+
+/** A station's repairs note: "1 repair" for one, "N repairs" for more. */
+//@ pure
+export function repairsNote(repairs: number, ascii: boolean): string {
+  return repairs === 1 ? glyph("repair", ascii) + "1 repair" : glyph("repair", ascii) + `${repairs}` + " repairs";
+}
+
 /** The notes under a station: its loop, how often it was redone, its repairs, and "may stop" under security testing. */
 export function noteTexts(station: MapStation, ascii: boolean): string[] {
   // Each note stands under its station in order: the loop's, the redone count's, the repairs', then "may stop"
@@ -457,6 +486,8 @@ export function noteTexts(station: MapStation, ascii: boolean): string[] {
   //@ ensures station.tries !== "" ==> (\result.length > 0 && \result[0] === glyph("loop", ascii) + triesWord(station.tries, ascii))
   //@ ensures (station.tries === "" && station.cap > 0 && station.status === "to-do") ==> (\result.length > 0 && \result[0] === capNote(station.cap, ascii))
   //@ ensures mayStop(station) ==> (\result.length > 0 && \result[\result.length - 1] === "may stop")
+  //@ ensures station.redone > 0 ==> \result[hasLoopNote(station) ? 1 : 0] === redoneNote(station.redone, ascii)
+  //@ ensures station.repairs > 0 ==> \result[(hasLoopNote(station) ? 1 : 0) + (station.redone > 0 ? 1 : 0)] === repairsNote(station.repairs, ascii)
   const notes: string[] = [];
   const word = ascii ? station.tries : (station.tries.indexOf("try ") === 0 ? station.tries.slice(4) : station.tries);
   if (station.tries !== "") notes.push(glyph("loop", ascii) + word);
@@ -489,12 +520,26 @@ export function moveText(move: MapMove, stations: MapStation[], ascii: boolean):
   return glyph("jump", ascii) + "to " + target + glyph("dot", ascii) + move.clock;
 }
 
+/**
+ * A stage tag as drawn in a room of `room` columns: its status mark, then as much of its name as fits beside the wider
+ * of the two styles' marks, so both styles keep the same words; only the mark, cut, when none of the name fits.
+ */
+//@ pure
+export function tagText(tag: MapTag, room: number, ascii: boolean): string {
+  const markRoom = larger(statusMarkOf(tag.status, false).length, statusMarkOf(tag.status, true).length) + 1;
+  const name = cut(tag.name, room - markRoom, ascii);
+  return name === "" ? cut(statusMarkOf(tag.status, ascii), room, ascii) : statusMarkOf(tag.status, ascii) + " " + name;
+}
+
 /** Every text of the map in one style, cut to the room `width` gives it. */
 export function mapTexts(stations: MapStation[], moves: MapMove[], tags: MapTag[], width: number, ascii: boolean): MapTexts {
   //@ type i nat
   // Each station's label is its milestone's short name, cut to its room
   //@ ensures \result.labels.length === stations.length
   //@ ensures forall(i: nat, i < stations.length ==> textAt(\result.labels, i) === cut(milestoneShortName(stations[i].milestone), labelRoom(width), ascii))
+  // Each stage tag keeps the same words in both styles: its name is cut beside the wider of the two marks
+  //@ ensures \result.tags.length === tags.length
+  //@ ensures forall(t: nat, t < tags.length ==> textAt(\result.tags, t) === tagText(tags[t], labelRoom(width), ascii))
   //@ type n nat
   //@ type t nat
   //@ type k nat
@@ -528,14 +573,18 @@ export function mapTexts(stations: MapStation[], moves: MapMove[], tags: MapTag[
   const tagWhole: boolean[] = [];
   let t = 0;
   while (t < tags.length) {
+    //@ invariant t <= tags.length && tagTexts.length === t
+    //@ invariant forall(j: nat, j < t ==> textAt(tagTexts, j) === tagText(tags[j], labelRoom(width), ascii))
     //@ decreases tags.length - t
     const tag = tags[t]!;
     const mark = statusMarkOf(tag.status, ascii);
-    const shown = cut(mark + " " + tag.name, room, ascii);
+    const markRoom = larger(statusMarkOf(tag.status, false).length, statusMarkOf(tag.status, true).length) + 1;
+    const name = cut(tag.name, room - markRoom, ascii);
+    const shown = name === "" ? cut(mark, room, ascii) : mark + " " + name;
     const tagCodes = repeatOf(statusTone(tag.status), mark.length) + " " + repeatOf("g", tag.name.length);
     tagTexts.push(shown);
     tagToneList.push(tagCodes.slice(0, shown.length));
-    tagWhole.push(shown.length > mark.length + 1);
+    tagWhole.push(name !== "");
     t = t + 1;
   }
   const moveTexts: string[] = [];
@@ -1097,6 +1146,7 @@ export interface MapDrawing {
 /** A put of a line: a track, a turn or a line between stations, which a line down may cross. */
 export function lineCommand(x: number, y: number, text: string, tone: string): MapCommand {
   //@ ensures \result.kind === "put" && \result.x === x && \result.y === y && \result.text === text && \result.track && !\result.selected
+  //@ ensures \result.tones === repeated(tone, text.length)
   return { kind: "put", x: x, y: y, text: text, tones: repeatOf(tone, text.length), to: 0, track: true, selected: false };
 }
 
@@ -1104,6 +1154,102 @@ export function lineCommand(x: number, y: number, text: string, tone: string): M
 export function textCommand(x: number, y: number, text: string, tones: string): MapCommand {
   //@ ensures \result.kind === "put" && \result.x === x && \result.y === y && \result.text === text && \result.tones === tones && !\result.track && !\result.selected
   return { kind: "put", x: x, y: y, text: text, tones: tones, to: 0, track: false, selected: false };
+}
+
+/** The line between row `r`'s stations, one segment a gap, each into the station after it. */
+export function rowSegments(stations: MapStation[], layout: MetroLayout, r: number, ascii: boolean): MapCommand[] {
+  //@ requires r >= 0
+  //@ type slot nat
+  // The segment into a station is in the done tone exactly when the run reached it
+  //@ ensures forall(c: nat, c < \result.length ==> (\result[c].kind === "put" && \result[c].track && !\result[c].selected && \result[c].y === numberAt(layout.rowLine, r, 0) && \result[c].tones === repeated(reachedAt(stations, numberAt(layout.rowStart, r, 0) + c + 1) ? "d" : "m", \result[c].text.length)))
+  const out: MapCommand[] = [];
+  const first = numberOf(layout.rowStart, r, 0);
+  const size = numberOf(layout.rowSize, r, 0);
+  const line = numberOf(layout.rowLine, r, 0);
+  const leftward = runsLeft(r);
+  const solid = glyph("solid", ascii);
+  let slot = 0;
+  while (slot + 1 < size) {
+    //@ invariant out.length === slot
+    //@ invariant forall(c: nat, c < out.length ==> (out[c].kind === "put" && out[c].track && !out[c].selected && out[c].y === numberAt(layout.rowLine, r, 0) && out[c].tones === repeated(reachedAt(stations, numberAt(layout.rowStart, r, 0) + c + 1) ? "d" : "m", out[c].text.length)))
+    //@ decreases (size - slot).toNat
+    const station = first + slot;
+    const markX = numberOf(layout.stationX, station, 0);
+    const nextX = numberOf(layout.stationX, station + 1, 0);
+    const reach = reached(stations, station + 1);
+    const segment = repeatOf(reach ? solid : glyph("dotted", ascii), mapGap - 1);
+    out.push(lineCommand(smaller(markX, nextX) + 1, line, leftward ? glyph("back", ascii) + segment.slice(1) : segment, reach ? "d" : "m"));
+    slot = slot + 1;
+  }
+  return out;
+}
+
+/** The turn into row `r` from the row above, along the row's line and down the edge, into the row's first station; none on the first row or a narrow map. */
+export function turnInto(stations: MapStation[], layout: MetroLayout, r: number, ascii: boolean): MapCommand[] {
+  //@ requires r >= 0
+  //@ ensures (r >= 1 && !layout.narrow) ==> \result.length >= 1
+  // The turn is in the done tone exactly when the run reached the row's first station
+  //@ ensures forall(c: nat, c < \result.length ==> (\result[c].kind === "put" && \result[c].track && !\result[c].selected && \result[c].tones === repeated(reachedAt(stations, numberAt(layout.rowStart, r, 0)) ? "d" : "m", \result[c].text.length)))
+  const out: MapCommand[] = [];
+  if (r < 1 || layout.narrow) return out;
+  const first = numberOf(layout.rowStart, r, 0);
+  const line = numberOf(layout.rowLine, r, 0);
+  const leftward = runsLeft(r);
+  const solid = glyph("solid", ascii);
+  const firstX = numberOf(layout.stationX, first, 0);
+  const isSolid = reached(stations, first);
+  const tone = isSolid ? "d" : "m";
+  const along = isSolid ? solid : glyph("dotted", ascii);
+  const down = isSolid ? glyph("up", ascii) : glyph("upDotted", ascii);
+  const edge = turnAt(r - 1, layout.turn);
+  if (edge === 0) out.push(lineCommand(0, line, glyph(isSolid ? "turnLeftBottom" : "turnLeftDottedBottom", ascii) + glyph("forth", ascii), tone));
+  else out.push(lineCommand(firstX + 1, line, (leftward ? glyph("back", ascii) : along) + repeatOf(along, edge - firstX - 2) + glyph(isSolid ? "turnRightBottom" : "turnRightDottedBottom", ascii), tone));
+  let between = numberOf(layout.rowLine, r - 1, 0) + 1;
+  while (between < line) {
+    //@ invariant out.length >= 1
+    //@ invariant forall(c: nat, c < out.length ==> (out[c].kind === "put" && out[c].track && !out[c].selected && out[c].tones === repeated(reachedAt(stations, numberAt(layout.rowStart, r, 0)) ? "d" : "m", out[c].text.length)))
+    //@ decreases (line - between).toNat
+    out.push(lineCommand(edge, between, down, tone));
+    between = between + 1;
+  }
+  return out;
+}
+
+/** The turn out of row `r` to the row below, from its last station to the edge, into the next row's first station; none on the last row or a narrow map. */
+export function turnOnward(stations: MapStation[], layout: MetroLayout, r: number, ascii: boolean): MapCommand[] {
+  //@ requires r >= 0
+  // The turn is in the done tone exactly when the run reached the next row's first station
+  //@ ensures \result.length === ((r + 1 < layout.rowStart.length && !layout.narrow) ? 1 : 0)
+  //@ ensures forall(c: nat, c < \result.length ==> (\result[c].kind === "put" && \result[c].track && !\result[c].selected && \result[c].y === numberAt(layout.rowLine, r, 0) && \result[c].tones === repeated(reachedAt(stations, numberAt(layout.rowStart, r + 1, 0)) ? "d" : "m", \result[c].text.length)))
+  if (r + 1 >= layout.rowStart.length || layout.narrow) return [];
+  const first = numberOf(layout.rowStart, r, 0);
+  const size = numberOf(layout.rowSize, r, 0);
+  const line = numberOf(layout.rowLine, r, 0);
+  const solid = glyph("solid", ascii);
+  const lastX = numberOf(layout.stationX, first + size - 1, 0);
+  const nextFirst = numberOf(layout.rowStart, r + 1, 0);
+  const reachNext = reached(stations, nextFirst);
+  const nextTone = reachNext ? "d" : "m";
+  const nextAlong = reachNext ? solid : glyph("dotted", ascii);
+  const nextEdge = turnAt(r, layout.turn);
+  if (nextEdge === 0) return [lineCommand(0, line, glyph(reachNext ? "turnLeftTop" : "turnLeftDottedTop", ascii) + repeatOf(nextAlong, lastX - 1), nextTone)];
+  return [lineCommand(lastX + 1, line, repeatOf(nextAlong, nextEdge - lastX - 1) + glyph(reachNext ? "turnRightTop" : "turnRightDottedTop", ascii), nextTone)];
+}
+
+/**
+ * The lines of row `r`: the line between its stations, the turn into it from the row above with the line down to it,
+ * and the turn out of it to the row below. Each runs into one station and is drawn solid, in the done tone, exactly
+ * when the run reached that station; otherwise dotted and muted.
+ */
+export function rowLines(stations: MapStation[], layout: MetroLayout, r: number, ascii: boolean): MapCommand[] {
+  //@ requires r >= 0
+  //@ type c nat
+  // Each is a line, which a line down may cross, and none is selected
+  //@ ensures forall(c: nat, c < \result.length ==> (\result[c].kind === "put" && \result[c].track && !\result[c].selected))
+  const segments = rowSegments(stations, layout, r, ascii);
+  const into = turnInto(stations, layout, r, ascii);
+  const onward = turnOnward(stations, layout, r, ascii);
+  return [...segments, ...into, ...onward];
 }
 
 /**
@@ -1116,7 +1262,7 @@ export function rowCommands(stations: MapStation[], moves: MapMove[], tags: MapT
   //@ type t nat
   //@ type k nat
   //@ type leg nat
-  //@ type slot nat
+  //@ type c nat
   // The selected move's text is a text on the move's line
   //@ ensures \result.selected >= 0 ==> (\result.selected < \result.commands.length && selMove >= 0 && \result.commands[\result.selected].kind === "put" && !\result.commands[\result.selected].track && \result.commands[\result.selected].y === numberAt(layout.moveLine, selMove, 0))
   //@ ensures \result.selected < 0 ==> \result.selected === noStation
@@ -1128,7 +1274,6 @@ export function rowCommands(stations: MapStation[], moves: MapMove[], tags: MapT
   const size = numberOf(layout.rowSize, r, 0);
   const line = numberOf(layout.rowLine, r, 0);
   const tagLine = numberOf(layout.rowTagLine, r, noStation);
-  const leftward = runsLeft(r);
   const solid = glyph("solid", ascii);
   if (tagLine >= 0) {
     let t = 0;
@@ -1193,44 +1338,13 @@ export function rowCommands(stations: MapStation[], moves: MapMove[], tags: MapT
     if (numberOf(layout.legTo, leg, noStation) === line) out.push({ kind: "down", x: numberOf(layout.legX, leg, 0), y: numberOf(layout.legFrom, leg, 0), text: "", tones: "", to: line, track: false, selected: false });
     leg = leg + 1;
   }
-  let slot = 0;
-  while (slot + 1 < size) {
+  const lines = rowLines(stations, layout, r, ascii);
+  let c = 0;
+  while (c < lines.length) {
     //@ invariant sel >= 0 ==> (sel < out.length && selMove >= 0 && out[sel].kind === "put" && !out[sel].track && out[sel].y === numberAt(layout.moveLine, selMove, 0))
-    //@ decreases (size - slot).toNat
-    const station = first + slot;
-    const markX = numberOf(layout.stationX, station, 0);
-    const nextX = numberOf(layout.stationX, station + 1, 0);
-    const reach = reached(stations, station + 1);
-    const segment = repeatOf(reach ? solid : glyph("dotted", ascii), mapGap - 1);
-    out.push(lineCommand(smaller(markX, nextX) + 1, line, leftward ? glyph("back", ascii) + segment.slice(1) : segment, reach ? "d" : "m"));
-    slot = slot + 1;
-  }
-  if (r > 0 && !layout.narrow) {
-    const firstX = numberOf(layout.stationX, first, 0);
-    const isSolid = reached(stations, first);
-    const tone = isSolid ? "d" : "m";
-    const along = isSolid ? solid : glyph("dotted", ascii);
-    const down = isSolid ? glyph("up", ascii) : glyph("upDotted", ascii);
-    const edge = turnAt(r - 1, layout.turn);
-    if (edge === 0) out.push(lineCommand(0, line, glyph(isSolid ? "turnLeftBottom" : "turnLeftDottedBottom", ascii) + glyph("forth", ascii), tone));
-    else out.push(lineCommand(firstX + 1, line, (leftward ? glyph("back", ascii) : along) + repeatOf(along, edge - firstX - 2) + glyph(isSolid ? "turnRightBottom" : "turnRightDottedBottom", ascii), tone));
-    let between = numberOf(layout.rowLine, r - 1, 0) + 1;
-    while (between < line) {
-      //@ invariant sel >= 0 ==> (sel < out.length && selMove >= 0 && out[sel].kind === "put" && !out[sel].track && out[sel].y === numberAt(layout.moveLine, selMove, 0))
-      //@ decreases (line - between).toNat
-      out.push(lineCommand(edge, between, down, tone));
-      between = between + 1;
-    }
-  }
-  if (r + 1 < layout.rowStart.length && !layout.narrow) {
-    const lastX = numberOf(layout.stationX, first + size - 1, 0);
-    const nextFirst = numberOf(layout.rowStart, r + 1, 0);
-    const reachNext = reached(stations, nextFirst);
-    const nextTone = reachNext ? "d" : "m";
-    const nextAlong = reachNext ? solid : glyph("dotted", ascii);
-    const nextEdge = turnAt(r, layout.turn);
-    if (nextEdge === 0) out.push(lineCommand(0, line, glyph(reachNext ? "turnLeftTop" : "turnLeftDottedTop", ascii) + repeatOf(nextAlong, lastX - 1), nextTone));
-    else out.push(lineCommand(lastX + 1, line, repeatOf(nextAlong, nextEdge - lastX - 1) + glyph(reachNext ? "turnRightTop" : "turnRightDottedTop", ascii), nextTone));
+    //@ decreases lines.length - c
+    out.push(lines[c]!);
+    c = c + 1;
   }
   return { commands: out, selected: sel };
 }
@@ -2119,7 +2233,7 @@ export function spotEmptyMap(): number {
 
 // pdd_spot: A plan with one station lays it out alone, in the first slot of the first row.
 //@ ensures \result === 1
-export function spotOneStation(): number {
+export function spotLoneStationLayout(): number {
   const one: MapStation[] = [{ milestone: 0, status: "now", selected: true, tries: "", cap: 0, redone: 0, repairs: 0 }];
   const layout = metroLayout(one, [], [], 40);
   return layout.stationRow.length === 1 && layout.stationSlot.length === 1 && layout.stationRow[0]! === 0 && layout.stationSlot[0]! === 0 ? 1 : 0;
@@ -2237,4 +2351,83 @@ export function spotMapSelection(): number {
   ];
   const drawing = metroMap(stations, [], [], 40, false);
   return drawing.selected >= 0 && drawing.selected < drawing.commands.length ? 1 : 0;
+}
+
+// pdd_spot: One repair is "1 repair", in the singular.
+//@ ensures \result === "⇄ 1 repair"
+export function spotOneRepair(): string {
+  const station: MapStation = { milestone: 6, status: "done", selected: false, tries: "", cap: 0, redone: 0, repairs: 1 };
+  let notes: string[] = [];
+  notes = noteTexts(station, false);
+  return notes.length > 0 ? notes[0]! : "";
+}
+
+// pdd_spot: Two repairs are "2 repairs", in the plural.
+//@ ensures \result === "⇄ 2 repairs"
+export function spotTwoRepairs(): string {
+  const station: MapStation = { milestone: 6, status: "done", selected: false, tries: "", cap: 0, redone: 0, repairs: 2 };
+  let notes: string[] = [];
+  notes = noteTexts(station, false);
+  return notes.length > 0 ? notes[0]! : "";
+}
+
+// pdd_spot: A step done again six times says "redone ×6".
+//@ ensures \result === "redone ×6"
+export function spotRedoneSix(): string {
+  const station: MapStation = { milestone: 1, status: "done", selected: false, tries: "", cap: 0, redone: 6, repairs: 0 };
+  let notes: string[] = [];
+  notes = noteTexts(station, false);
+  return notes.length > 0 ? notes[0]! : "";
+}
+
+// pdd_spot: A running loop's try reads "⟲ 2 of 5" in Unicode, without the word "try".
+//@ ensures \result === "⟲ 2 of 5"
+export function spotTriesUnicode(): string {
+  const station: MapStation = { milestone: 2, status: "now", selected: false, tries: "try 2 of 5", cap: 5, redone: 0, repairs: 0 };
+  let notes: string[] = [];
+  notes = noteTexts(station, false);
+  return notes.length > 0 ? notes[0]! : "";
+}
+
+// pdd_spot: A running loop's try reads "try 2 of 5" in ASCII, in words.
+//@ ensures \result === "try 2 of 5"
+export function spotTriesAscii(): string {
+  const station: MapStation = { milestone: 2, status: "now", selected: false, tries: "try 2 of 5", cap: 5, redone: 0, repairs: 0 };
+  let notes: string[] = [];
+  notes = noteTexts(station, true);
+  return notes.length > 0 ? notes[0]! : "";
+}
+
+// pdd_spot: The turn into a row whose first station the run reached is in the done tone, down to its last connector.
+//@ ensures \result === 1
+export function spotTravelledTurnTone(): number {
+  const layout: MetroLayout = {
+    narrow: false, perRow: 2, turn: 20, height: 7,
+    stationRow: [0, 0, 1], stationSlot: [0, 1, 0], stationX: [2, 14, 14],
+    rowStart: [0, 2], rowSize: [2, 1], rowTagLine: [-1, -1], rowLine: [0, 3], moveLine: [], moveStart: [], moveCrosses: [], tagCount: [], legX: [], legFrom: [], legTo: [],
+  };
+  const stations: MapStation[] = [
+    { milestone: 0, status: "done", selected: false, tries: "", cap: 0, redone: 0, repairs: 0 },
+    { milestone: 1, status: "done", selected: false, tries: "", cap: 0, redone: 0, repairs: 0 },
+    { milestone: 2, status: "now", selected: false, tries: "", cap: 0, redone: 0, repairs: 0 },
+  ];
+  const turn = turnInto(stations, layout, 1, false);
+  const last = turn.length > 0 ? turn[turn.length - 1]! : textCommand(0, 0, "", "");
+  return turn.length > 0 && last.tones === repeatOf("d", last.text.length) ? 1 : 0;
+}
+
+// pdd_spot: At 10 columns a done stage named Plan keeps the same words in Unicode as in ASCII: "✓ P…".
+//@ ensures \result === "✓ P…"
+export function spotTagWordsUnicode(): string {
+  const tags: MapTag[] = [{ station: 0, name: "Plan", status: "done", done: 1, total: 1 }];
+  const texts = mapTexts([], [], tags, 10, false);
+  return texts.tags.length > 0 ? texts.tags[0]! : "";
+}
+
+// pdd_spot: At 10 columns the same stage keeps its first letter in ASCII too: "[x] P.".
+//@ ensures \result === "[x] P."
+export function spotTagWordsAscii(): string {
+  const tags: MapTag[] = [{ station: 0, name: "Plan", status: "done", done: 1, total: 1 }];
+  const texts = mapTexts([], [], tags, 10, true);
+  return texts.tags.length > 0 ? texts.tags[0]! : "";
 }

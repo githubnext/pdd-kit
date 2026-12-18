@@ -734,4 +734,56 @@ theorem selectedFrom_lt (xs : Array MapStation) :
     · rw [selectedFrom_miss xs k (by omega) hs] at h ⊢
       exact ih (k + 1) (by omega) h
 
+/-- Whether the line reached station `i`, looked for from `k` on, is whether `i` is a station from `k` on not to do. -/
+theorem reachedFrom_iff (xs : Array MapStation) (i : Int) :
+    ∀ (n k : Nat), xs.size - k = n →
+      (Pure.reachedFrom xs i k = true ↔ ((k : Int) ≤ i ∧ i < xs.size ∧ ¬xs[i.toNat]!.status = "to-do")) := by
+  intro n
+  induction n with
+  | zero =>
+    intro k hk
+    unfold Pure.reachedFrom
+    rw [if_pos (by omega)]
+    simp only [Bool.false_eq_true, false_iff, not_and]
+    intro _ h; omega
+  | succ n ih =>
+    intro k hk
+    unfold Pure.reachedFrom
+    rw [if_neg (by omega)]
+    by_cases hki : (k : Int) = i
+    · rw [if_pos hki]
+      have e : i.toNat = k := by omega
+      rw [e]
+      simp only [decide_eq_true_eq]
+      constructor
+      · intro h; exact ⟨by omega, by omega, h⟩
+      · intro h; exact h.2.2
+    · rw [if_neg hki, ih (k + 1) (by omega)]
+      constructor
+      · intro h; exact ⟨by omega, h.2.1, h.2.2⟩
+      · intro h; exact ⟨by omega, h.2.1, h.2.2⟩
+
+theorem reachedAt_iff (xs : Array MapStation) (i : Int) :
+    Pure.reachedAt xs i = true ↔ (0 ≤ i ∧ i < xs.size ∧ ¬xs[i.toNat]!.status = "to-do") := by
+  unfold Pure.reachedAt
+  rw [reachedFrom_iff xs i _ 0 rfl]
+  simp
+
+/-- The stage tag Plan, done, at 10 columns: the proof tests' example of both styles keeping the same words. -/
+theorem tagText_plan10 (asc : Bool) :
+    Pure.tagText { station := 0, name := "Plan", status := "done", done := 1, total := 1 } (labelRoom 10) asc =
+      (if asc then "[x] P." else "✓ P…") := by
+  have hr : labelRoom 10 = 6 := by rw [labelRoom_spec]; decide
+  have m1 := (statusMarkOf_spec "done" false).1 rfl
+  have m2 := (statusMarkOf_spec "done" true).1 rfl
+  unfold Pure.tagText
+  dsimp only
+  rw [hr, m1, m2]
+  simp only [Bool.false_eq_true, ↓reduceIte]
+  have hl : Pure.larger (↑("✓" : String).length) (↑("[x]" : String).length) = 3 := by decide
+  rw [hl]
+  have c1 := (cut_eq "Plan" (6 - (3 + 1)) asc).2.1 (by decide) (by decide)
+  rw [c1]
+  cases asc <;> simp only [m1, m2, Pure.glyph, Bool.false_eq_true, ↓reduceIte] <;> decide
+
 end MetroMap
