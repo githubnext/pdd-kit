@@ -96,9 +96,10 @@ function setupWords(setup: SetupProgress, titles: BackendTitles): string {
   return `${title} is set up`;
 }
 
-/** The plan the person is most likely looking at: the active one, else the one that moved last, else the first. */
+/** A quick check has no plan. Otherwise show the active plan, the one that moved last, or the first. */
 export function focusPlan(record: ProgressRecord): PlanProgress | undefined {
   const active = record.active;
+  if (active?.kind === "quick" && record.quick !== undefined) return undefined;
   if (active?.kind === "plan") return record.plans.find(plan => plan.slug === active.slug);
   const moved = record.plans.filter(plan => plan.history.length > 0);
   const lastAt = (plan: PlanProgress) => plan.history.at(-1)!.at;

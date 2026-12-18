@@ -145,6 +145,30 @@ test("show --links lists the answered questions, numbers each row that opens, an
   assert.equal((await progress(root, "open", "1", "--expect", "bad")).code, 2);
 });
 
+test("a quick check hides the plan's percentage and decisions until the plan is shown again", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t);
+  await mkdir(join(root, "plans"));
+  await writeFile(join(root, "plans", "refunds.md"), "## Decisions\n\n- **Rounding.** **Answer:** half up.\n");
+  const show = async () => {
+    const { percent, opens } = JSON.parse((await progress(root, "show", "--format", "json", "--links")).out);
+    return { percent, opens };
+  };
+  assert.equal((await progress(root, "record", "refunds", "plan.intent")).code, 0);
+  const plan = await show();
+  assert.equal(plan.percent, 6);
+  assert.equal(plan.opens[1].label, "Rounding");
+
+  assert.equal((await progress(root, "record", "--quick", "quick.checking", "--note", "checking clamp")).code, 0);
+  const quick = await show();
+  assert.equal(quick.percent, null);
+  assert.deepEqual(quick.opens.map((row: { label: string }) => row.label), ["checking clamp"]);
+  assert.match((await progress(root, "open", "2")).err, /There is no number 2/);
+
+  assert.equal((await progress(root, "record", "--quick", "quick.done")).code, 0);
+  assert.deepEqual(await show(), plan);
+});
+
 test("open prints the card and the chat around its mark, or why it can't, and refuses a number it doesn't have", native, async t => {
   setVariables(t, { ...noAgents, PI_SESSION_ID: "p1" });
   const root = await project(t);
