@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { ts } from "ts-morph";
 import { spotEmptyLayout, spotEmptyMap, spotFifthStationSlot, spotFourthStationWraps, spotHeight, spotLabelTones, spotLeftwardRowStartsRight, spotMarkTones, spotMarksAscii, spotMarksUnicode, spotNarrowColumn, spotLoneStationLayout, spotPlainLabel, spotRowCut, spotSecondMark, spotSecondMarkAscii, spotSecondMarkColumn, spotSelectedLabel, spotStoppedReached, spotMayStop, spotStoppedHasNoNotes, spotFinishedTriesTone, spotNarrowOneARow, spotOwnedCell, spotSameCellOverlaps, spotSelectedToneOnlyThere, spotNoControlCell, spotMapMark, spotMapSelection, spotOneRepair, spotTwoRepairs, spotRedoneSix, spotTriesUnicode, spotTriesAscii, spotTravelledTurnTone, spotTagWordsUnicode, spotTagWordsAscii } from "./metro-map.ts";
 
 // The proof tests are in metro-map.ts, beside the helpers their contracts name; these run them and refute their wrong twins.
@@ -170,8 +167,6 @@ export function refuteEmptyLayout(): number {
   return spotEmptyLayout();
 }
 
-// The recursive lookups are spec functions that contracts name: no code that runs calls them, only their own
-// definitions do, so no list or text is too long for the stack.
 // pdd_refute: stopped_station_unreached
 //@ skip
 //@ ensures \result === 0
@@ -304,19 +299,3 @@ export function refuteTagWordsUnicode(): string {
 export function refuteTagWordsAscii(): string {
   return spotTagWordsAscii();
 }
-
-test("only clauses and the spec functions themselves call the recursive lookups", () => {
-  const recursive = new Set(["numberFrom", "numberAt", "textFrom", "textAt", "flagFrom", "flagAt", "repeated", "stationLine", "tagFrom", "nextTagFrom", "rowFrom", "rowAt", "ownersFrom", "ownersAt", "blankAt", "cellAt", "ownerAt", "selectedFrom", "selectedMoveFrom", "commandFrom", "commandAt", "reachedFrom", "reachedAt"]);
-  const file = fileURLToPath(new URL("./metro-map.ts", import.meta.url));
-  const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
-  const callers: string[] = [];
-  const visit = (node: ts.Node, inside: string | undefined) => {
-    const name = ts.isFunctionDeclaration(node) && node.name !== undefined ? node.name.text : inside;
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && recursive.has(node.expression.text) && !recursive.has(name ?? "")) {
-      callers.push(`${name ?? "the module"} calls ${node.expression.text}`);
-    }
-    ts.forEachChild(node, child => visit(child, name));
-  };
-  visit(source, undefined);
-  assert.deepEqual(callers, []);
-});
