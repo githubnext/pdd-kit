@@ -96,10 +96,10 @@ Everything sits in the user's own package; nothing goes in a folder of its own.
   import assert from "node:assert/strict";
   import { distance } from "./distance";
 
-  // pdd_spot: 8 and 2 are 6 apart.
+  // pdd_spot: 2 and 8 are 6 apart.
   //@ ensures \result === 6
   export function spotDistance(): number {
-    return distance(8, 2);
+    return distance(2, 8);
   }
   test("spotDistance", () => assert.equal(spotDistance(), 6));
 
@@ -166,6 +166,8 @@ functions and clauses, every `WARNING`, `claimcheck --claims-only`'s gaps, a def
 what can change, functions that use module-level state, names declared again or in a block on its own, changes to arrays and objects the Lean doesn't follow and calls it
 can't read, accessors, proxies and property definitions, union field reads the Lean gets wrong for some variant, generated files that differ from the committed ones, the trust
 annotations, the hand-written Lean's markers, and `NO PROOF` for each function without a `prove_correct`.
+
+### Trust gate
 
 The prove command and CI end with the trust gate: `pdd-kit tool lemmascript trust` in prove, and in CI the committed
 `.github/pdd-kit/trust-gate.mjs` with `PddKitAudit.lean` beside it, which `pdd-kit tool lemmascript trust-gate` writes. It
@@ -318,10 +320,9 @@ export function handle(user: string, limit: number): number {
 
 Whether `lsc` takes a construct the entrypoint uses (`async` and
 `await`, a class, a non-integer number) is what its source and a probe say at the installed version (see the end of **The work**), never this
-skill or memory. When `lsc` refuses the entrypoint's body, a state machine goes to a TLA+ model as itself in
-`models/tla/<Module>/`, and other code is a trusted boundary with tests, never a proven helper behind an unproven route
-that does more than a shell's I/O;
-the plan cites the refusal.
+skill or memory. When `lsc` refuses the entrypoint's body, cite the refusal in the plan. If the entrypoint
+is a state machine, model it in TLA+ beside its source. Otherwise treat it as a trusted boundary with tests.
+Never substitute a proven helper for an unproven route that does more than a shell's I/O.
 
 **Specify.** A contract is `//@ requires` and `//@ ensures` before the function. A SPOT pins one exact answer (see **Where things go**);
 prove it from the callee's clauses alone, and write its refuted twin, which must not prove. A `//@ contract` with no
@@ -440,4 +441,4 @@ Whether `lsc` takes the screen's code is what its source and a probe say on that
 goes to a TLA+ model and the plan carries the refusal. Keep the state in the transition function's parameters and result:
 a store kept in module-level variables is refused before `lsc` is asked, so prove the transition function it calls and say
 the store itself is outside the proof. What no transition's contract states, such as another tab on the same state or a
-reply that must eventually come, is a separate `protocol` unit in TLA+, under `models/tla/<Module>/`.
+reply that must eventually come, is a separate `protocol` unit in TLA+ beside the owning source.

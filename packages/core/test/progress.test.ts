@@ -65,11 +65,10 @@ async function seed(root: string, record: ProgressRecord): Promise<void> {
   await writeFile(progressFile(root), JSON.stringify(record));
 }
 
-/** A plan.md for `slug` whose one invariant's formal spec links each of `files`. */
 async function planLinking(root: string, slug: string, files: readonly string[]): Promise<void> {
-  const folder = join(root, ".pdd-kit", "plans", slug);
-  await mkdir(folder, { recursive: true });
-  await writeFile(join(folder, "plan.md"), [
+  const path = join(root, "plans", `${slug}.md`);
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, [
     "# Refunds", "", "# Summary", "", "- **What it does:** refunds an order.", "- **Entrypoints:**", "  - `refund` → `refund`: Refunds an order once.", "",
     "# Entrypoints", "", "## 1. `refund` → `refund`", "", "- **Description:** Refunds an order once.", "",
     "<details>", "<summary>An order is refunded at most once</summary>", "", "**Formal spec**", "",
@@ -82,6 +81,10 @@ const at = "2026-12-11T10:00:00.000Z";
 const planAt = (slug: string, step: NonNullable<ProgressRecord["plans"][number]["step"]>, extra: Partial<ProgressRecord["plans"][number]> = {}): ProgressRecord => ({
   version: 1, setup: [], active: { kind: "plan", slug },
   plans: [{ slug, step, tries: { review: 0, attack: 0 }, backends: ["verus"], history: [{ step, at }], ...extra }],
+});
+
+const atAttack = (slug: string, backends = ["verus"]) => planAt(slug, "prove.attack", {
+  backends, tries: { review: 0, attack: 1 }, history: [{ step: "prove.attack", at, try: 1 }],
 });
 
 test("a first step goes into a record that ignores itself in git, and the status line says it", native, async t => {
@@ -119,13 +122,13 @@ test("approval needs the plan at plan.ready, and plan.ready needs a plan that pa
   assert.match(early.err, /record plan\.ready first/);
   const missing = await progress(root, "record", "refunds", "plan.ready");
   assert.equal(missing.code, 1);
-  assert.match(missing.err, /there is no \.pdd-kit\/plans\/refunds\/plan\.md to approve/);
+  assert.match(missing.err, /there is no plans\/refunds\.md to approve/);
   assert.doesNotMatch(missing.err, /\\/, "the plan's path is shown with / on every system");
-  await mkdir(join(root, ".pdd-kit", "plans", "refunds"), { recursive: true });
-  await writeFile(join(root, ".pdd-kit", "plans", "refunds", "plan.md"), "# Not a plan\n");
+  await mkdir(join(root, "plans"), { recursive: true });
+  await writeFile(join(root, "plans", "refunds.md"), "# Not a plan\n");
   const failing = await progress(root, "record", "refunds", "plan.ready");
   assert.equal(failing.code, 1);
-  assert.match(failing.err, /doesn't pass its check .*run pdd-kit tool plan check \.pdd-kit\/plans\/refunds\/plan\.md/);
+  assert.match(failing.err, /doesn't pass its check .*run pdd-kit tool plan check plans\/refunds\.md/);
   assert.doesNotMatch(failing.err, /\\/, "the plan's path is shown with / on every system");
 });
 
@@ -156,7 +159,7 @@ test("a record pdd-kit can't read is never overwritten", native, async t => {
 });
 
 test("a record that names a backend by anything but a backend's name is unread, so no receipt is looked for outside the receipts", native, async t => {
-  const plan = planAt("refunds", "prove.repair");
+  const plan = atAttack("refunds");
   for (const backend of ["..", "../../outside", "verus/../..", "a/b", "a\\b", "/etc", "Verus", "-x", ""]) {
     const named = [
       { ...plan, plans: [{ ...plan.plans[0]!, backends: [backend] }] },
@@ -206,7 +209,7 @@ test("the record's lock is the system's lock on its file: a lock file a stopped 
 test("proved needs the plan's backend to have passed its trust account on the files as they are now", native, async t => {
   const root = await project(t, true);
   await planLinking(root, "refunds", ["lib.rs"]);
-  await seed(root, planAt("refunds", "prove.repair"));
+  await seed(root, atAttack("refunds"));
   const none = await progress(root, "record", "refunds", "proved");
   assert.equal(none.code, 1);
   assert.match(none.err, /no run of pdd-kit tool verus trust is recorded/);
@@ -223,7 +226,7 @@ test("proved needs the plan's backend to have passed its trust account on the fi
 
 test("a failed run's receipt records no fingerprint of the files, so passing it off as a pass shows nothing proved", native, async t => {
   const root = await project(t, true);
-  await seed(root, planAt("refunds", "prove.repair"));
+  await seed(root, atAttack("refunds"));
   assert.ok(await issueReceipt(root, "verus", "trust", 1));
   const file = join(root, ".pdd-kit", "state", "receipts", "verus-trust.json");
   const receipt = JSON.parse(await readFile(file, "utf8")) as { runs: Record<string, unknown>[] };
@@ -241,7 +244,7 @@ test("proved needs passing runs that checked each file the plan's formal specs l
   await writeFile(join(root, "other.ts"), "export const g = 2;\n");
   await writeFile(join(root, "lib.spec.lean"), "theorem t : True := trivial\n");
   await planLinking(root, "refunds", ["lib.ts", "lib.spec.lean", "other.ts"]);
-  await seed(root, planAt("refunds", "prove.repair", { backends: ["lemmascript"] }));
+  await seed(root, atAttack("refunds", ["lemmascript"]));
   // A run on lib.ts covers it and the spec beside it named like it, but not other.ts.
   assert.ok(await issueReceipt(root, "lemmascript", "trust", 0, [{ path: "lib.ts", folder: false }]));
   const refused = await progress(root, "record", "refunds", "proved");
@@ -257,14 +260,14 @@ test("proved needs passing runs that checked each file the plan's formal specs l
   assert.equal(proved.code, 0, proved.err);
 });
 
-test("a plan checked with TLA+ is proved by a passing TLC run on its model's folder, and a TLC receipt from before runs recorded TLC's verdict shows nothing", native, async t => {
+test("proved for TLA+ needs a passing TLC verdict on the model, not a receipt from before verdicts were recorded", native, async t => {
   const root = await project(t, true);
   await mkdir(join(root, "models", "tla", "Handshake"), { recursive: true });
   await writeFile(join(root, "models", "tla", "Handshake", "HandshakeSpec.tla"), "---- MODULE HandshakeSpec ----\n====\n");
   await writeFile(join(root, "models", "tla", "Handshake", "Run.tla"), "---- MODULE Run ----\n====\n");
   await writeFile(join(root, "models", "tla", "Handshake", "Run.cfg"), "INIT Init\n");
   await planLinking(root, "refunds", ["models/tla/Handshake/HandshakeSpec.tla"]);
-  await seed(root, planAt("refunds", "prove.repair", { backends: ["tla"] }));
+  await seed(root, atAttack("refunds", ["tla"]));
   const receipt = join(root, ".pdd-kit", "state", "receipts", "tla-tlc.json");
   // A receipt as pdd-kit wrote one before a TLC run's exit code was its verdict: exit 0 whatever TLC found.
   await mkdir(dirname(receipt), { recursive: true });
@@ -284,7 +287,7 @@ test("proved takes the passing runs of each set of targets together, and a later
     await writeFile(join(root, "crates", crate, "src", "lib.rs"), `fn ${crate}() {}\n`);
   }
   await planLinking(root, "refunds", ["crates/a/src/lib.rs", "crates/b/src/lib.rs"]);
-  await seed(root, planAt("refunds", "prove.repair"));
+  await seed(root, atAttack("refunds"));
   assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "crates/a", folder: true }]));
   assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "crates/b", folder: true }]));
   assert.ok(await issueReceipt(root, "verus", "trust", 1, [{ path: "crates/b", folder: true }]));
@@ -300,13 +303,13 @@ test("proved takes the passing runs of each set of targets together, and a later
 
 test("proved needs a plan whose formal specs link the files it proves", native, async t => {
   const root = await project(t, true);
-  await seed(root, planAt("refunds", "prove.repair"));
+  await seed(root, atAttack("refunds"));
   assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "", folder: true }]));
   const missing = await progress(root, "record", "refunds", "proved");
   assert.equal(missing.code, 1);
-  assert.match(missing.err, /pdd-kit can't read \.pdd-kit\/plans\/refunds\/plan\.md, whose formal specs link the files the proof is of/);
+  assert.match(missing.err, /pdd-kit can't read plans\/refunds\.md, whose formal specs link the files the proof is of/);
   await planLinking(root, "refunds", []);
-  assert.match((await progress(root, "record", "refunds", "proved")).err, /plan\.md's formal specs link no file of the project, so pdd-kit can't tell which files the proof ran on: link each file the plan proves/);
+  assert.match((await progress(root, "record", "refunds", "proved")).err, /refunds\.md's formal specs link no file of the project, so pdd-kit can't tell which files the proof ran on: link each file the plan proves/);
 });
 
 function helpOf(backend: string, tool: string): ToolHelp {
@@ -399,7 +402,7 @@ test("proved needs each file the plan proves to be one the fingerprint reads, ne
   await rm(join(root, "lib.rs"));
   await symlink("real.rs", join(root, "lib.rs"));
   await planLinking(root, "refunds", ["lib.rs"]);
-  await seed(root, planAt("refunds", "prove.repair"));
+  await seed(root, atAttack("refunds"));
   assert.ok(await issueReceipt(root, "verus", "trust", 0, [{ path: "", folder: true }]));
   const refused = await progress(root, "record", "refunds", "proved");
   assert.equal(refused.code, 1, refused.out);
@@ -431,7 +434,23 @@ test("declared plans keep their order, and the line counts them", native, async 
   const root = await project(t);
   assert.equal((await progress(root, "plans", "refunds", "ledger", "payouts")).out, "⊢ PDD refunds (1 of 3) ░░░░░░░░░░░░ 0% · Not started\n");
   assert.equal((await progress(root, "record", "ledger", "plan.spec")).out, "⊢ PDD ledger (2 of 3) ▓▓░░░░░░░░░░ 19% · Writing and checking the contracts · Next: reviewers check them\n");
-  assert.equal((await progress(root, "plans", "Bad Slug")).code, 2);
+});
+
+test("plan keys preserve the owning path and casing, but exclude traversal, indexes and extensions", native, async t => {
+  const root = await project(t);
+  const key = "packages/Arcade/PrizeBooth/sell_ticket";
+  const other = "packages/Arcade/Toy-Shelf/sell_ticket";
+  const declared = await progress(root, "plans", key, other);
+  assert.equal(declared.code, 0, declared.err);
+  assert.equal((await progress(root, "record", key, "plan.spec")).code, 0);
+  const record = await readProgress(root);
+  assert.deepEqual(record.plans.map(plan => [plan.slug, plan.step]), [[key, "plan.spec"], [other, undefined]]);
+  for (const bad of ["../entry", "a/../entry", "a/./entry", "/entry", "a//entry", "a/", "a\\entry", "C:/entry", "a/\nentry", "a/__plan__", "__research__", "x/refund.md", "a/\u202erefund", "a/".repeat(2048) + "refund"]) {
+    assert.equal((await progress(root, "plans", bad)).code, 2, bad);
+    assert.equal((await progress(root, "record", bad, "plan.spec")).code, 1, bad);
+    assert.throws(() => parseRecord(JSON.stringify(planAt(bad, "plan.spec")), "progress.json"), RecordUnreadable, bad);
+  }
+  assert.deepEqual(await readProgress(root), record);
 });
 
 test("show --format json carries the line, the checklist, who the run waits on and the record", native, async t => {
@@ -626,9 +645,17 @@ test("the files' fingerprint follows their content: a touched file keeps it; an 
   assert.match(base ?? "", /^[0-9a-f]{64}$/);
   await utimes(join(root, "lib.rs"), new Date(2001, 1, 1), new Date(2001, 1, 1));
   assert.equal(await worktreeState(root), base, "a new timestamp on the same content");
-  await mkdir(join(root, ".pdd-kit", "plans", "p"), { recursive: true });
-  await writeFile(join(root, ".pdd-kit", "plans", "p", "plan.md"), "# a plan\n");
-  assert.equal(await worktreeState(root), base, "plans and state are left out");
+  await mkdir(join(root, "plans", "p"), { recursive: true });
+  await writeFile(join(root, "plans", "__plan__.md"), "# Plans\n");
+  await writeFile(join(root, "plans", "p", "entry.md"), "# a plan\n");
+  await seed(root, planAt("p/entry", "plan.write"));
+  assert.equal(await worktreeState(root), base, "Markdown plans and local state are left out");
+  await mkdir(join(root, "research"));
+  for (const file of ["plans/p/lib.rs", "research/entry.md"]) {
+    await writeFile(join(root, file), "contents");
+    assert.notEqual(await worktreeState(root), base, file);
+    await rm(join(root, file));
+  }
   await writeFile(join(root, "lib.rs"), "fn f() { 1 }\n");
   const edited = await worktreeState(root);
   assert.notEqual(edited, base);
@@ -769,20 +796,20 @@ test("a record, a receipt or a plan file reached through a link is never read: e
   assert.equal(await readReceipt(root, "../../../elsewhere", "trust"), undefined, "a receipt named outside the receipts folder");
   // The whole .pdd-kit folder a link: no record, no receipt, and the project keeps no progress.
   await rm(join(root, ".pdd-kit"), { recursive: true });
-  await mkdir(join(elsewhere, "plans", "refunds"), { recursive: true });
-  await writeFile(join(elsewhere, "plans", "refunds", "plan.md"), "# a plan elsewhere\n");
+  await mkdir(join(elsewhere, "plans"), { recursive: true });
+  await writeFile(join(elsewhere, "plans", "refunds.md"), "# a plan elsewhere\n");
   await symlink(elsewhere, join(root, ".pdd-kit"), "dir");
   await assert.rejects(readProgress(root), RecordUnreadable, "a record behind a linked .pdd-kit");
   assert.equal(await readReceipt(root, "verus", "trust"), undefined, "a receipt behind a linked .pdd-kit");
   assert.equal(await keepsProgress(root), false, "a linked .pdd-kit keeps no progress");
   // A plan file that is a link is no plan to approve.
   await rm(join(root, ".pdd-kit"));
-  await mkdir(join(root, ".pdd-kit", "plans", "refunds"), { recursive: true });
-  await symlink(join(elsewhere, "plans", "refunds", "plan.md"), join(root, ".pdd-kit", "plans", "refunds", "plan.md"), "file");
+  await mkdir(join(root, "plans"), { recursive: true });
+  await symlink(join(elsewhere, "plans", "refunds.md"), join(root, "plans", "refunds.md"), "file");
   await progress(root, "record", "refunds", "plan.write");
   const linked = await progress(root, "record", "refunds", "plan.ready");
   assert.equal(linked.code, 1);
-  assert.match(linked.err, /plan\.md (can't be read|to approve)/);
+  assert.match(linked.err, /refunds\.md (can't be read|to approve)/);
 });
 
 test("the state folder takes a write only at a name of its own, and ignores everything in it in git whatever its .gitignore held", native, async t => {
@@ -816,9 +843,8 @@ test("git's index reads entry by entry, and an entry of another shape is unread"
 /** A plan that passes pdd-kit tool plan check in a project whose tests/loans.rs holds its one SPOT. */
 const passingPlan = join(import.meta.dirname, "fixtures", "progress", "passing-plan.md");
 
-/** A project whose plan `slug`, at .pdd-kit/plans/SLUG/plan.md, passes plan check. */
 async function planPassing(root: string, slug: string): Promise<string> {
-  const plan = join(root, ".pdd-kit", "plans", slug, "plan.md");
+  const plan = join(root, "plans", `${slug}.md`);
   await mkdir(dirname(plan), { recursive: true });
   await writeFile(plan, await readFile(passingPlan, "utf8"));
   await mkdir(join(root, "tests"), { recursive: true });
@@ -866,24 +892,39 @@ async function filesIn(root: string): Promise<Map<string, string>> {
 
 const stepOf = async (root: string, slug: string) => (await readProgress(root)).plans.find(plan => plan.slug === slug)?.step;
 
+async function recordStep(root: string, slug: string, step: string, ...args: string[]): Promise<void> {
+  const result = await progress(root, "record", slug, step, ...args);
+  assert.equal(result.code, 0, result.err);
+  assert.equal(await stepOf(root, slug), step);
+}
+
+async function expectRefusal(root: string, slug: string, step: string, reason: RegExp): Promise<void> {
+  const before = await readProgress(root);
+  const result = await progress(root, "record", slug, step);
+  assert.equal(result.code, 1, result.out);
+  assert.match(result.err, reason);
+  assert.deepEqual(await readProgress(root), before);
+}
+
 test("intent review hands work back to the agent before the separate approval step", native, async t => {
   const root = await project(t, true);
   const plan = await planPassing(root, "store");
-  const decisions = join(dirname(plan), "decisions.md");
+  const draft = await readFile(plan, "utf8");
   const show = async () => JSON.parse((await progress(root, "show", "--format", "json")).out) as { waitingOn: string; line: string };
   assert.equal((await progress(root, "record", "store", "plan.intent-review")).code, 0);
   assert.equal((await show()).waitingOn, "you");
-  await writeFile(decisions, "Status: draft\n\nExplain the refund limit.\n");
+  await writeFile(plan, draft.replace("## Decisions", "## Decisions\n\n- **Review.** **Answer:** Explain the refund limit."));
   assert.equal((await progress(root, "record", "store", "plan.write")).code, 0);
   const revising = await show();
   assert.equal(revising.waitingOn, "agent");
   assert.match(revising.line, /44% · Writing the plan/);
   assert.equal((await progress(root, "record", "store", "plan.intent-review")).code, 0);
-  await writeFile(decisions, "Status: draft\n\nMatches my intent.\n");
+  const confirmed = draft.replace("## Decisions", "## Decisions\n\n- **Review.** **Answer:** Matches my intent.");
+  await writeFile(plan, confirmed);
   assert.equal((await tool(root, registry, "plan", "check", plan)).code, 0);
   assert.equal(await stepOf(root, "store"), "plan.intent-review");
   assert.equal((await progress(root, "record", "store", "plan.ready")).code, 1);
-  await writeFile(decisions, "Status: ready to prove\n\nMatches my intent.\n");
+  await writeFile(plan, confirmed.replace("Status: draft", "Status: ready to prove"));
   const ready = await progress(root, "record", "store", "plan.ready");
   assert.equal(ready.code, 0, ready.err);
   assert.match(ready.out, /56% · Waiting for you: approve the plan/);
@@ -894,11 +935,9 @@ test("intent review hands work back to the agent before the separate approval st
 test("a confirmed draft with local links can return to writing without skipping proof approval", native, async t => {
   const root = await project(t, true);
   const plan = await planPassing(root, "shopping");
-  const pinned = await readFile(plan, "utf8");
-  const decisions = join(dirname(plan), "decisions.md");
+  const pinned = (await readFile(plan, "utf8")).replace("## Decisions", "## Decisions\n\n- **Review.** **Answer:** Matches my intent.");
   const fixtureRoot = "https://github.com/example/loans/blob/4b1d2c3e5f60718293a4b5c6d7e8f9012a3b4c5d/";
-  await writeFile(plan, pinned.replaceAll(fixtureRoot, "../../../"));
-  await writeFile(decisions, "Status: draft\n\nMatches my intent.\n");
+  await writeFile(plan, pinned.replaceAll(fixtureRoot, "../"));
   assert.equal((await progress(root, "record", "shopping", "plan.intent-review")).code, 0);
   const checked = await tool(root, registry, "plan", "check", plan);
   assert.equal(checked.code, 1);
@@ -911,7 +950,7 @@ test("a confirmed draft with local links can return to writing without skipping 
   assert.match(draft.line, /44% · Writing the plan/);
   await writeFile(plan, pinned);
   assert.equal((await tool(root, registry, "plan", "check", plan)).code, 0);
-  await writeFile(decisions, "Status: ready to prove\n\nMatches my intent.\n");
+  await writeFile(plan, pinned.replace("Status: draft", "Status: ready to prove"));
   for (const step of ["plan.ready", "approved", "prove.implement"]) {
     const recorded = await progress(root, "record", "shopping", step);
     assert.equal(recorded.code, 0, recorded.err);
@@ -921,23 +960,23 @@ test("a confirmed draft with local links can return to writing without skipping 
 
 test("a plan check that passes records plan.check for a plan whose contracts are being written, and never moves a plan that is proving back", native, async t => {
   const root = await project(t, true);
-  const plan = await planPassing(root, "refunds");
-  await seed(root, planAt("refunds", "plan.spec"));
-  const checked = await tool(root, registry, "plan", "check", ".pdd-kit/plans/refunds/plan.md");
+  const slug = "packages/Loans/renew_loan";
+  const plan = await planPassing(root, slug);
+  await seed(root, planAt(slug, "plan.spec"));
+  const checked = await tool(root, registry, "plan", "check", "plans/packages/Loans/renew_loan.md");
   assert.equal(checked.code, 0, checked.out);
   assert.equal(checked.err, "");
-  assert.match(checked.out, /^\.pdd-kit\/plans\/refunds\/plan\.md: it has create-plan-artifact's shape/);
-  assert.equal(await stepOf(root, "refunds"), "plan.check");
+  assert.match(checked.out, /^plans\/packages\/Loans\/renew_loan\.md: it has create-plan-artifact's shape/);
+  assert.equal(await stepOf(root, slug), "plan.check");
   assert.equal((await readProgress(root)).plans[0]!.history.at(-1)!.chat, undefined, "a step a gate records names no place in the chat, since it printed no chat mark");
-  await seed(root, planAt("refunds", "prove.implement"));
+  await seed(root, planAt(slug, "prove.implement"));
   const before = await readFile(progressFile(root), "utf8");
   assert.equal((await tool(root, registry, "plan", "check", plan)).code, 0);
   assert.equal(await readFile(progressFile(root), "utf8"), before, "a plan that is proving stays where it is");
-  // A plan that passes, but isn't a plan folder's plan.md, is no plan of the record's.
-  await seed(root, planAt("refunds", "plan.spec"));
-  await writeFile(join(root, "plan.md"), await readFile(plan, "utf8"));
-  assert.equal((await tool(root, registry, "plan", "check", "plan.md")).code, 0);
-  assert.equal(await stepOf(root, "refunds"), "plan.spec");
+  await seed(root, planAt(slug, "plan.spec"));
+  await writeFile(join(root, "renew_loan.md"), await readFile(plan, "utf8"));
+  assert.equal((await tool(root, registry, "plan", "check", "renew_loan.md")).code, 0);
+  assert.equal(await stepOf(root, slug), "plan.spec");
 });
 
 test("plan check accepts a link above the project, but a link inside it cannot name the plan to advance", native, async t => {
@@ -946,18 +985,39 @@ test("plan check accepts a link above the project, but a link inside it cannot n
   await seed(root, planAt("refunds", "plan.spec"));
   const alias = join(root, "alias");
   await symlink(dirname(plan), alias, "junction");
-  assert.equal((await tool(root, registry, "plan", "check", join(alias, "plan.md"))).code, 0);
+  assert.equal((await tool(root, registry, "plan", "check", join(alias, "refunds.md"))).code, 0);
   assert.equal(await stepOf(root, "refunds"), "plan.spec");
   assert.equal((await tool(root, registry, "plan", "check", plan)).code, 0);
   assert.equal(await stepOf(root, "refunds"), "plan.check");
+});
+
+test("checking through an alias above the project resolves the module glossary and advances only that operation", { skip: noLinks }, async t => {
+  const root = await project(t, true);
+  const alias = join(await project(t), "alias");
+  await symlink(root, alias, "junction");
+  const key = "Library/Loans/renew_loan";
+  const plan = await planPassing(root, key);
+  const draft = await readFile(plan, "utf8");
+  const split = draft.indexOf("# Glossary");
+  await writeFile(join(root, "plans", "Library", "glossary.md"), draft.slice(split));
+  const linked = `${draft.slice(0, split)}# Glossary\n\n[Glossary](../glossary.md)\n`;
+  await writeFile(plan, linked);
+  await seed(root, { version: 1, setup: [], plans: [key, "Other/renew_loan"].flatMap(slug => planAt(slug, "plan.spec").plans) });
+  const result = await tool(root, registry, "plan", "check", join(alias, "plans", `${key}.md`));
+  assert.equal(result.code, 0, result.out + result.err);
+  assert.equal(await stepOf(root, key), "plan.check");
+  assert.equal(await stepOf(root, "Other/renew_loan"), "plan.spec");
+  await writeFile(plan, linked.replace("Status: draft", "Status: ready to prove"));
+  const ready = await progress(root, "record", key, "plan.ready");
+  assert.equal(ready.code, 0, ready.err);
+  assert.ok(ready.out.includes("(plans/Library/Loans/renew_loan.md)"));
 });
 
 test("a passing check of a linked plan or with another project's tests cannot advance the plan", native, async t => {
   const root = await project(t, true);
   const other = await project(t, true);
   const plan = await planPassing(root, "refunds");
-  await planPassing(other, "refunds");
-  const outside = await planPassing(root, "different");
+  const outside = await planPassing(other, "refunds");
   await seed(root, planAt("refunds", "plan.spec"));
   assert.equal((await tool(root, registry, "plan", "check", "--repo", other, plan)).code, 0);
   assert.equal(await stepOf(root, "refunds"), "plan.spec");
@@ -989,6 +1049,52 @@ test("a plan check that fails on a later plan records none of them", native, asy
   assert.deepEqual((await readProgress(root)).plans.map(plan => plan.step), ["plan.check", "plan.check", "plan.spec"]);
 });
 
+test("passing checks leave room for review and repair; only an explicit proved after review unlocks shipping", native, async t => {
+  const root = await project(t, true);
+  const key = "Loans/renew_loan";
+  const plan = await planPassing(root, key);
+  await writeFile(plan, (await readFile(plan, "utf8")).replace("Status: draft", "Status: ready to prove"));
+  await mkdir(join(root, "src"));
+  await mkdir(join(root, "spec"));
+  await writeFile(join(root, "spec", "loans.rs"), "fn renew_post() {}\n");
+  const source = join(root, "src", "loans.rs");
+  await writeFile(source, "fn renew_loan() {}\n");
+  const backends = [withFakeGates("verus", { trust: 0, ready: 0 })];
+  const check = async (step: string) => {
+    const ran = await tool(root, backends, "verus", "trust");
+    assert.equal(ran.code, 0, ran.err);
+    const run = (await readReceipt(root, "verus", "trust"))?.runs[0];
+    assert.equal(run?.exitCode, 0);
+    assert.ok(run.worktree);
+    assert.equal(run.worktree, await worktreeState(root));
+    assert.equal(await stepOf(root, key), step);
+  };
+
+  await recordStep(root, key, "plan.backend", "--backend", "verus");
+  await recordStep(root, key, "plan.ready");
+  await recordStep(root, key, "approved");
+  await recordStep(root, key, "prove.implement");
+  await check("prove.implement");
+  await expectRefusal(root, key, "proved", /prove\.attack/);
+  await expectRefusal(root, key, "ship.build", /record proved first/);
+
+  await expectRefusal(root, key, "prove.attack", /--try/);
+  await recordStep(root, key, "prove.attack", "--try", "1");
+  await recordStep(root, key, "prove.repair");
+  await writeFile(source, "fn renew_loan(due: u32) -> u32 { due + 14 }\n");
+  await check("prove.repair");
+  await expectRefusal(root, key, "proved", /prove\.attack/);
+
+  await recordStep(root, key, "prove.attack", "--try", "2");
+  await expectRefusal(root, key, "ship.build", /record proved first/);
+  await recordStep(root, key, "proved");
+  await recordStep(root, key, "ship.build");
+  await recordStep(root, key, "ship.ci");
+  assert.equal((await tool(root, registry, "verus", "trust-gate")).code, 0);
+  assert.equal((await tool(root, registry, "verus", "trust-gate", "--check")).code, 0);
+  assert.equal(await stepOf(root, key), "ship.done");
+});
+
 test("Verus credits only its crate-relative --files, never an outside crate or an unchecked Rust file", native, async t => {
   const root = await project(t, true);
   const outside = await project(t, true);
@@ -997,15 +1103,14 @@ test("Verus credits only its crate-relative --files, never an outside crate or a
   await mkdir(join(root, "crate", "tests"));
   for (const file of ["src/a.rs", "src/b.rs", "src/c.rs", "tests/case.rs"]) await writeFile(join(root, "crate", file), "fn f() {}\n");
   await planLinking(root, "refunds", ["crate/src/a.rs", "crate/src/b.rs", "crate/src/c.rs", "crate/tests/case.rs"]);
-  await seed(root, planAt("refunds", "prove.attack"));
+  await seed(root, atAttack("refunds"));
   const check = (...args: string[]) => tool(root, backends, "verus", "trust", "--crate", "crate", ...args);
   assert.equal((await tool(root, backends, "verus", "trust", "--crate", outside)).code, 0);
   assert.equal(await readReceipt(root, "verus", "trust"), undefined);
   assert.equal((await check("--files", "src/a.rs,src/b.rs", "--files", "tests/")).code, 0);
-  assert.equal(await stepOf(root, "refunds"), "prove.attack");
-  assert.match((await progress(root, "record", "refunds", "proved")).err, /covering: crate\/src\/c\.rs\./);
+  await expectRefusal(root, "refunds", "proved", /covering: crate\/src\/c\.rs\./);
   assert.equal((await check("--files", "src/c.rs")).code, 0);
-  assert.equal(await stepOf(root, "refunds"), "proved");
+  await recordStep(root, "refunds", "proved");
 });
 
 test("LemmaScript credits the checked module's own generated names, not arbitrary same-stem files", native, async t => {
@@ -1015,11 +1120,11 @@ test("LemmaScript credits the checked module's own generated names, not arbitrar
   for (const file of ["Renamed.spec.lean", "b.mts.def.lean", "a.spec.lean", "b.test.ts"]) await writeFile(join(root, file), "");
   await planLinking(root, "actual", ["a.ts", "Renamed.spec.lean", "b.mts.def.lean"]);
   await planLinking(root, "unrelated", ["a.spec.lean", "b.test.ts"]);
-  await seed(root, { version: 1, setup: [], plans: ["actual", "unrelated"].flatMap(slug => planAt(slug, "prove.implement", { backends: ["lemmascript"] }).plans) });
+  await seed(root, { version: 1, setup: [], plans: ["actual", "unrelated"].flatMap(slug => atAttack(slug, ["lemmascript"]).plans) });
   const backends = [withFakeGates("lemmascript", { trust: 0, ready: 0 })];
   assert.equal((await tool(root, backends, "lemmascript", "trust", "a.ts", "b.mts")).code, 0);
-  assert.equal(await stepOf(root, "actual"), "proved");
-  assert.equal(await stepOf(root, "unrelated"), "prove.implement");
+  await recordStep(root, "actual", "proved");
+  await expectRefusal(root, "unrelated", "proved", /covering: a\.spec\.lean, b\.test\.ts\./);
 });
 
 test("a parent crate never checks a nested crate, other languages, or files of unknown kind", native, async t => {
@@ -1032,59 +1137,60 @@ test("a parent crate never checks a nested crate, other languages, or files of u
     await writeFile(join(root, file), "");
     await planLinking(root, `unit-${index}`, [file]);
   }
-  await seed(root, { version: 1, setup: [], plans: paths.flatMap((_, index) => planAt(`unit-${index}`, "prove.attack").plans) });
+  await seed(root, { version: 1, setup: [], plans: paths.flatMap((_, index) => atAttack(`unit-${index}`).plans) });
   const backends = [withFakeGates("verus", { trust: 0, ready: 0 })];
   assert.equal((await tool(root, backends, "verus", "trust")).code, 0);
-  assert.ok((await readProgress(root)).plans.every(plan => plan.step === "prove.attack"));
+  for (const index of paths.keys()) await expectRefusal(root, `unit-${index}`, "proved", /covering:/);
   assert.equal((await tool(root, backends, "verus", "trust", "--files", "nested/lib.rs")).code, 0);
-  assert.equal(await stepOf(root, "unit-0"), "prove.attack");
+  await expectRefusal(root, "unit-0", "proved", /covering: nested\/lib\.rs\./);
   assert.equal((await tool(root, backends, "verus", "trust", "--crate", "nested")).code, 0);
-  assert.equal(await stepOf(root, "unit-0"), "proved");
+  await recordStep(root, "unit-0", "proved");
 });
 
-test("a passing trust account records proved for each plan its backend proves, once every backend's passing runs cover the plan; a failing one records nothing", native, async t => {
+test("trust leaves receipts without recording proved, and each plan needs coverage from all its backends", native, async t => {
   const root = await project(t, true);
   await planLinking(root, "refunds", ["lib.rs"]);
   await writeFile(join(root, "a.ts"), "export const a = 1;\n");
   await writeFile(join(root, "b.ts"), "export const b = 2;\n");
   await planLinking(root, "payouts", ["lib.rs", "a.ts", "b.ts"]);
-  await seed(root, {
-    ...planAt("refunds", "prove.repair"),
-    plans: [...planAt("refunds", "prove.repair").plans, ...planAt("payouts", "prove.implement", { backends: ["verus", "lemmascript"] }).plans],
-  });
+  const refunds = atAttack("refunds");
+  const payouts = atAttack("payouts", ["verus", "lemmascript"]);
+  await seed(root, { ...refunds, plans: [...refunds.plans, ...payouts.plans] });
   const exits: Exits = { trust: 1, ready: 0 };
   const backends = [withFakeGates("verus", exits), withFakeGates("lemmascript", exits)];
   const failing = await tool(root, backends, "verus", "trust");
   assert.deepEqual(failing, { code: 1, out: "checked \n", err: "" });
-  assert.equal(await stepOf(root, "refunds"), "prove.repair");
-  assert.equal((await readReceipt(root, "verus", "trust"))!.runs[0]!.exitCode, 1, "the failing run's receipt is left as before");
+  await expectRefusal(root, "refunds", "proved", /the last run of pdd-kit tool verus trust failed \(exit 1\)/);
   exits.trust = 0;
   const passing = await tool(root, backends, "verus", "trust");
   assert.deepEqual(passing, { code: 0, out: "checked \n", err: "" });
-  assert.equal(await stepOf(root, "refunds"), "proved");
-  assert.equal(await stepOf(root, "payouts"), "prove.implement", "its LemmaScript run hasn't passed yet, and that says nothing");
+  assert.equal(await stepOf(root, "refunds"), "prove.attack");
+  await recordStep(root, "refunds", "proved");
+  await expectRefusal(root, "payouts", "proved", /covering: a\.ts, b\.ts\./);
   assert.deepEqual(await tool(root, backends, "lemmascript", "trust", "a.ts"), { code: 0, out: "checked a.ts\n", err: "" });
-  assert.equal(await stepOf(root, "payouts"), "prove.implement", "the root crate cannot fill in the missing TypeScript file");
+  await expectRefusal(root, "payouts", "proved", /covering: b\.ts\./);
   assert.equal((await tool(root, backends, "lemmascript", "trust", "b.ts")).code, 0);
-  assert.equal(await stepOf(root, "payouts"), "proved", "both backends' passing runs cover it now");
+  assert.equal(await stepOf(root, "payouts"), "prove.attack");
+  await recordStep(root, "payouts", "proved");
 });
 
-test("only a successful TLC verdict on the plan's model advances it, and a repeat adds no history", native, async t => {
+test("a passing TLC verdict supplies evidence without ending review, and a repeat adds no history", native, async t => {
   const root = await project(t, true);
   await mkdir(join(root, "model"));
   await writeFile(join(root, "model", "Safety.tla"), "---- MODULE Safety ----\n====\n");
   await writeFile(join(root, "model", "Safety.cfg"), "INIT Init\n");
   await planLinking(root, "refunds", ["model/Safety.tla"]);
-  await seed(root, planAt("refunds", "prove.attack", { backends: ["tla"] }));
+  await seed(root, atAttack("refunds", ["tla"]));
   const tla = registry.find(entry => entry.id === "tla")!;
   let exitCode = 1;
   const tlc: BackendGate = { describe: "Checks the model.", run: async () => ({ text: exitCode === 0 ? "PASS" : "FAIL", exitCode }) };
   const check = () => tool(root, [{ ...tla, tools: { ...tla.tools, tlc } }], "tla", "tlc", "model/Safety.tla");
   assert.equal((await check()).code, 1);
-  assert.equal(await stepOf(root, "refunds"), "prove.attack");
+  await expectRefusal(root, "refunds", "proved", /the last run of pdd-kit tool tla tlc failed \(exit 1\)/);
   exitCode = 0;
   assert.deepEqual(await check(), { code: 0, out: "PASS\n", err: "" });
-  assert.equal(await stepOf(root, "refunds"), "proved");
+  assert.equal(await stepOf(root, "refunds"), "prove.attack");
+  await recordStep(root, "refunds", "proved");
   const before = await readFile(progressFile(root), "utf8");
   assert.equal((await check()).code, 0);
   assert.equal(await readFile(progressFile(root), "utf8"), before);
@@ -1092,7 +1198,7 @@ test("only a successful TLC verdict on the plan's model advances it, and a repea
 
 test("TLC needs every configuration beside a linked model to pass with its own module", native, async t => {
   const root = await project(t, true);
-  const dir = "models/tla/Example";
+  const dir = "src/refunds/Example.model";
   await mkdir(join(root, dir, "crosscheck"), { recursive: true });
   await writeFile(join(root, dir, "crosscheck", "Ignored.cfg"), "");
   await writeFile(join(root, dir, "ExampleSpec.tla"), "---- MODULE ExampleSpec ----\n====\n");
@@ -1101,7 +1207,7 @@ test("TLC needs every configuration beside a linked model to pass with its own m
     await writeFile(join(root, dir, `${name}.cfg`), "INIT Init\n");
   }
   await planLinking(root, "refunds", [`${dir}/ExampleSpec.tla`]);
-  await seed(root, planAt("refunds", "prove.repair", { backends: ["tla"] }));
+  await seed(root, atAttack("refunds", ["tla"]));
   const tla = registry.find(entry => entry.id === "tla")!;
   let exitCode = 0;
   const tlc: BackendGate = { describe: "Checks the model.", help: helpOf("tla", "tlc"), run: async () => ({ text: exitCode === 0 ? "PASS" : "FAIL", exitCode }) };
@@ -1111,59 +1217,58 @@ test("TLC needs every configuration beside a linked model to pass with its own m
     assert.equal(result.code, exitCode, result.err);
   };
   await check("Tiny");
-  assert.equal(await stepOf(root, "refunds"), "prove.repair", "unchecked siblings are not proved");
+  await expectRefusal(root, "refunds", "proved", /covering: .*Extra\.cfg/);
   exitCode = 1;
   await check("Full");
   exitCode = 0;
   await check("Tiny", "Full");
   await check("Extra");
-  assert.equal(await stepOf(root, "refunds"), "prove.repair", "neither a sibling nor a different spec using Full.cfg erases Full's failure");
-  assert.match((await progress(root, "record", "refunds", "proved")).err, /Full\.cfg/);
+  await expectRefusal(root, "refunds", "proved", /covering: .*Full\.cfg\./);
   await check("Full", "Full");
-  assert.equal(await stepOf(root, "refunds"), "proved");
+  await recordStep(root, "refunds", "proved");
 });
 
 test("a passing proof cannot ignore a missing file among the files the plan links", native, async t => {
   const root = await project(t, true);
   await planLinking(root, "refunds", ["lib.rs", "missing.rs"]);
-  await seed(root, planAt("refunds", "prove.repair"));
+  await seed(root, atAttack("refunds"));
   const backends = [withFakeGates("verus", { trust: 0, ready: 0 })];
   assert.equal((await tool(root, backends, "verus", "trust")).code, 0);
-  assert.equal(await stepOf(root, "refunds"), "prove.repair");
-  assert.match((await progress(root, "record", "refunds", "proved")).err, /missing\.rs/);
+  await expectRefusal(root, "refunds", "proved", /can't find in the project: missing\.rs/);
 });
 
 test("every backend must cover a file of the plan, not just have a passing run in the project", native, async t => {
   const root = await project(t, true);
   await writeFile(join(root, "refunds.ts"), "export const total = 1;\n");
   await writeFile(join(root, "other.ts"), "export const other = 2;\n");
-  await planLinking(root, "refunds", ["lib.rs", "refunds.ts"]);
-  await seed(root, planAt("refunds", "prove.repair", { backends: ["verus", "lemmascript"] }));
+  await planLinking(root, "refunds", ["lib.rs"]);
+  await seed(root, atAttack("refunds", ["verus", "lemmascript"]));
   const exits = { trust: 0, ready: 0 };
   const backends = [withFakeGates("verus", exits), withFakeGates("lemmascript", exits)];
   assert.equal((await tool(root, backends, "verus", "trust")).code, 0);
   assert.equal((await tool(root, backends, "lemmascript", "trust", "other.ts")).code, 0);
-  assert.equal(await stepOf(root, "refunds"), "prove.repair");
+  await expectRefusal(root, "refunds", "proved", /from each of: pdd-kit tool lemmascript trust/);
+  await planLinking(root, "refunds", ["lib.rs", "refunds.ts"]);
+  await expectRefusal(root, "refunds", "proved", /covering: refunds\.ts\./);
   assert.equal((await tool(root, backends, "lemmascript", "trust", "refunds.ts")).code, 0);
-  assert.equal(await stepOf(root, "refunds"), "proved");
+  await recordStep(root, "refunds", "proved");
 });
 
 test("a legacy whole-crate receipt cannot stand in for a scoped proof", native, async t => {
   const root = await project(t, true);
   await planLinking(root, "refunds", ["lib.rs"]);
-  await seed(root, planAt("refunds", "prove.repair"));
+  await seed(root, atAttack("refunds"));
   const receipts = join(root, ".pdd-kit", "state", "receipts");
   await mkdir(receipts);
   const runs = [{ exitCode: 0, worktree: await worktreeState(root), targets: [{ path: "", folder: true }], at }];
   await writeFile(join(receipts, "verus-trust.json"), JSON.stringify({ version: 2, backend: "verus", tool: "trust", runs }));
-  assert.equal((await progress(root, "record", "refunds", "proved")).code, 1);
-  assert.equal(await stepOf(root, "refunds"), "prove.repair");
+  await expectRefusal(root, "refunds", "proved", /no run of pdd-kit tool verus trust is recorded/);
 });
 
 test("a proof that finishes after its input changed cannot record proved or leave a current receipt", native, async t => {
   const root = await project(t, true);
   await planLinking(root, "refunds", ["lib.rs"]);
-  await seed(root, planAt("refunds", "prove.implement"));
+  await seed(root, atAttack("refunds"));
   const backend = withFakeGates("verus", { trust: 0, ready: 0 });
   const trust: BackendGate = {
     describe: "Checks lib.rs while it is edited.",
@@ -1173,8 +1278,7 @@ test("a proof that finishes after its input changed cannot record proved or leav
     },
   };
   assert.deepEqual(await tool(root, [{ ...backend, tools: { ...backend.tools, trust } }], "verus", "trust"), { code: 0, out: "checked\n", err: "" });
-  assert.equal(await stepOf(root, "refunds"), "prove.implement");
-  assert.match((await progress(root, "record", "refunds", "proved")).err, /project's files changed/);
+  await expectRefusal(root, "refunds", "proved", /project's files changed/);
 });
 
 test("a successful ready preflight records setup without replacing the plan waiting for approval", native, async t => {
@@ -1242,7 +1346,7 @@ test("in a project that keeps no progress record, the gates write nothing and pr
   assert.ok(!existsSync(join(root, ".pdd-kit", "state")));
 });
 
-test("a progress record pdd-kit can't read costs a passing gate one line on stderr, and never its output or exit code", native, async t => {
+test("an unreadable progress record warns only gates that record steps, not trust writing its receipt", native, async t => {
   const root = await project(t, true);
   await planPassing(root, "refunds");
   await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
@@ -1252,11 +1356,12 @@ test("a progress record pdd-kit can't read costs a passing gate one line on stde
   const trust = await tool(root, backends, "verus", "trust", "lib.rs");
   assert.equal(trust.code, 0);
   assert.equal(trust.out, "checked lib.rs\n");
-  assert.match(trust.err, line);
+  assert.equal(trust.err, "");
+  assert.equal((await readReceipt(root, "verus", "trust"))?.runs[0]?.exitCode, 0);
   const ready = await tool(root, backends, "verus", "ready");
   assert.equal(ready.code, 0);
   assert.match(ready.err, line);
-  const checked = await tool(root, backends, "plan", "check", ".pdd-kit/plans/refunds/plan.md");
+  const checked = await tool(root, backends, "plan", "check", "plans/refunds.md");
   assert.equal(checked.code, 0);
   assert.match(checked.err, line);
   assert.equal(await readFile(progressFile(root), "utf8"), "{ not json", "the record is left as it is");

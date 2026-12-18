@@ -3,7 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, join, matchesGlob, relative } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -37,12 +37,12 @@ test("pdd-kit --version prints the package's version", () => {
   assert.equal(stdout, `pdd-kit ${version}\n`);
 });
 
-test("pdd-kit help lists its commands, tool, mcp, setup, uninstall and help, and no other", () => {
+test("pdd-kit help lists its commands, tool, mcp, update, setup, uninstall and help, and no other", () => {
   const { code, stdout } = run(process.execPath, [pddKit, "help"]);
   assert.equal(code, 0);
   assert.match(stdout, /^  help /m);
   const listed = stdout.slice(stdout.indexOf("Commands:\n"), stdout.indexOf("\n\nOptions:")).split("\n").slice(1).flatMap(line => /^  (\S+)/.exec(line)?.[1] ?? []);
-  assert.deepEqual(listed, ["tool", "mcp", "setup", "uninstall", "help"]);
+  assert.deepEqual(listed, ["tool", "mcp", "update", "setup", "uninstall", "help"]);
 });
 
 test("pdd-kit setup and pdd-kit uninstall run from the setup package, with their own options and help", () => {
@@ -109,7 +109,11 @@ test("plain Node imports the package where npm installs it, under node_modules, 
   const project = join(scratch, "consumer");
   const installed = join(project, "node_modules", "@githubnext", "pdd-kit-core");
   const { files, dependencies = {} } = JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")) as { files: string[]; dependencies?: Record<string, string> };
-  for (const entry of ["package.json", ...files]) cpSync(join(packageRoot, entry), join(installed, entry), { recursive: true });
+  const excluded = files.filter(entry => entry.startsWith("!")).map(entry => entry.slice(1));
+  const filter = (path: string) => !excluded.some(pattern => matchesGlob(relative(packageRoot, path), pattern));
+  for (const entry of ["package.json", ...files]) {
+    if (!entry.startsWith("!")) cpSync(join(packageRoot, entry), join(installed, entry), { recursive: true, filter });
+  }
   // What npm installs beside the package: its dependencies, from this checkout's own install.
   for (const dependency of Object.keys(dependencies)) {
     mkdirSync(dirname(join(project, "node_modules", dependency)), { recursive: true });

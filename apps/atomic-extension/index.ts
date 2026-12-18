@@ -4,7 +4,7 @@ import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ExtensionAPI } from "@bastani/atomic";
 import { Key, matchesKey, Text, truncateToWidth, visibleWidth } from "@bastani/atomic-tui";
-import { astGrepSummary, astGrepTool, atomicReader, progressDisplay, progressPanel, runAstGrep, sessionEnvironment, storedSessionReader, type AstGrepToolDetails, type PanelKey, type PanelView } from "@githubnext/pdd-kit-core";
+import { astGrepSummary, astGrepTool, atomicReader, progressDisplay, progressPanel, runAstGrep, sessionEnvironment, storedSessionReader, updateNotice, type AstGrepToolDetails, type PanelKey, type PanelView } from "@githubnext/pdd-kit-core";
 
 /**
  * The theme colour of each tone in the /pdd-status and /pdd-graph panels: green for done, the warning colour (the theme's orange) for the step under way, red for a
@@ -74,6 +74,8 @@ export default function pddKit(atomic: ExtensionAPI): void {
     prependPath(environment.pathPrepend);
     Object.assign(process.env, environment.env);
     if (ctx.hasUI) await progress.start(ctx.cwd, { setStatus: (key, text) => ctx.ui.setStatus(key, text), ...ctx.ui.theme === undefined ? {} : { paint: themePaint(ctx.ui.theme) } });
+    const notice = ctx.hasUI ? updateNotice({ inProcess: true }) : undefined;
+    if (notice !== undefined) ctx.ui.notify(notice, "info");
   });
 
   const openPanel = async (ctx: Parameters<Parameters<typeof atomic.registerCommand>[1]["handler"]>[1], view: PanelView) => {
@@ -103,8 +105,8 @@ export default function pddKit(atomic: ExtensionAPI): void {
     handler: async (_args, ctx) => await openPanel(ctx, "graph"),
   });
 
-  atomic.on("tool_execution_end", async () => {
-    await progress.refresh();
+  atomic.on("tool_execution_end", async (_event, ctx) => {
+    await progress.refresh(ctx.cwd);
   });
 
   atomic.on("session_shutdown", () => {

@@ -392,8 +392,8 @@ async function realPanel(progress: ProgressRecord, options: { decisions?: string
   mkdirSync(join(project, ".pdd-kit", "state"), { recursive: true });
   writeFileSync(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify(progress));
   if (options.decisions !== undefined) {
-    mkdirSync(join(project, ".pdd-kit", "plans", "refunds"), { recursive: true });
-    writeFileSync(join(project, ".pdd-kit", "plans", "refunds", "decisions.md"), options.decisions);
+    mkdirSync(join(project, "plans"), { recursive: true });
+    writeFileSync(join(project, "plans", "refunds.md"), `Status: draft\n\n## Decisions\n\n${options.decisions}`);
   }
   let loaded: () => void = () => {};
   const ready = new Promise<void>(done => void (loaded = done));

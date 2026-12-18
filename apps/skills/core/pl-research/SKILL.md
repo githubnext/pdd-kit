@@ -4,7 +4,7 @@ description: >
   Find and cite programming-languages and verification papers through pdd-kit's pldb server to ground a
   spec, model, proof, attack or review in invariants, spec shapes and pitfalls others found. Use whenever
   someone asks for related work, prior art, papers, citations or precedent for code being verified, or how
-  widely used projects build the same component.
+  widely used projects build the same component. Compare similar products when proposing architecture and features.
 license: MIT
 ---
 
@@ -75,6 +75,24 @@ What to look for depends on the stage:
 | Attacking | known attacks on this kind of code and bugs found in similar verified components |
 | Reviewing | a plan's claims about guarantees and limits, against the literature |
 
+## Compare user experiences
+
+When advising the person directly, [show the system](../pdd-voice/SKILL.md#show-the-system) and mark
+where the comparison changes a decision. Lead with the implication, not a bibliography.
+
+For a new system or migration, find widely used projects that solve the same user problem, not just
+projects written in the same language. Prefer two with different approaches when available. Check the
+specific task in first-party documentation, source, release notes or a reproducible example. Product
+behavior needs product evidence, not a paper title or a popularity claim.
+
+- Link each observation to the source you checked. Distinguish visible behavior from guesses about internals.
+- Explain what problem the practice solves, where it fits poorly, and what to adopt, adapt or defer here.
+  Include failure recovery and accessibility, not just the happy path.
+- Translate the idea into a candidate correctness or security property and a case that would distinguish it.
+  Record the source and limitations in research. A precedent is not a requirement or a proof.
+- If sources are unavailable, say what you couldn't verify. Offer clearly labeled design hypotheses
+  without invented examples, links, benchmarks or claims about another product.
+
 ## Nudge toward proven practice
 
 Compare the unit with how popular, long-maintained projects build the same component: the Rust, Go, or
@@ -88,9 +106,8 @@ the standard rejects, an API easy to misuse), suggest the change:
 
 - Name the project and the practice, and say what it buys in one sentence. Keep to the few that matter
   most; taste alone is no reason.
-- A suggestion is the person's to take. Record it in the plan's Glossary, on the entry for the
-  pattern, or in your result. It becomes a question only when it changes what the code must do, asked as
-  the invariant it decides. Spec and code stay as they are until the person takes it.
+- A suggestion is the person's to take. Record it in the operation's research or in your result. It becomes a
+  question only when it changes what the code must do, asked as the invariant it decides. Spec and code stay as they are until the person takes it.
 - Name only a project and a practice you know well or checked here. An invented one, or an invented
   link, misleads the person you are advising.
 
@@ -123,10 +140,10 @@ cite its main claim. Say which of the two you read for each source: an abstract 
 ## Rules
 
 - Keep to a few requests per second. The server is shared.
-- Cite each paper the plan relies on by title, venue, year, and DOI, on the Glossary entry of the term
-  or pattern it supports in the readable plan, with the one finding it supports, taken from the paper's
-  record: `Source: <Title>. <Venue> <Year>. DOI <doi>. <The finding the plan relies on, and the § that
-  relies on it>.` Outside a plan, use the same line wherever the person asked for the results.
+- Cite each paper the plan relies on in the [corresponding research](../create-plan-artifact/references/layout.md#write-the-pair),
+  or once at the nearest common owner for shared evidence. Link to the finding from the plan. Use the paper's
+  record: `Source: <Title>. <Venue> <Year>. DOI <doi>. <The finding and the invariant that relies on it>.`
+  Outside a plan, use the same line wherever the person asked for the results.
 - An abstract is not proof. A paper's claim never raises a requirement's evidence tier; only a check
   that ran on this code does.
 - Literature informs judgment. It never overrides the user's intent or a settled decision. When a paper

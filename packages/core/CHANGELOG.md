@@ -2,6 +2,48 @@
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-18
+
+### Breaking Changes
+
+- A passing `trust` or `tlc` check saves evidence but no longer marks a plan `proved`. If you script progress, record `prove.attack --try N` for each review round. Run `pdd-kit tool progress record <key> proved` only after both independent reviewers pass the same round. After repairs, start a new round. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+
+### Fixed
+
+- Plan diagnostics now allow contracts in both the entrypoint and invariant sections. C# setup instructions no longer hide all of `PalSpecs.cs` from Release builds. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+
+## [0.0.10] - 2026-12-18
+
+### Added
+
+- `pdd-kit update` installs a newer stable release with the existing installer. It preserves your last agent selection and skips setup on a fresh minimal install. A source checkout gets `git pull` instructions instead.
+  ([#699](https://github.com/githubnext/pdd-kit/issues/699))
+- Agents share one background check per day. A notice never installs anything. Set `PDD_KIT_NO_UPDATE_CHECK=1` to turn off notices and checks. `PDD_KIT_OFFLINE=1` also blocks manual updates.
+  ([#699](https://github.com/githubnext/pdd-kit/issues/699))
+
+## [0.0.9] - 2026-12-17
+
+### Fixed
+
+- Integrations can now call `refresh(cwd)` to switch the live display to the current project without changing the saved progress record. ([#697](https://github.com/githubnext/pdd-kit/pull/697))
+
+## [0.0.8] - 2026-12-17
+
+### Added
+
+- `pdd-kit tool lean install` installs Lean and Lake for new native Lean projects. It checks release archives against pinned checksums and leaves LemmaScript's Lean toolchain unchanged. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+
+### Changed
+
+- For native `.lean` files, `pdd-kit tool backend` now points you to Lean and Lake instead of suggesting tests alone. The command doesn't run a proof. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+- TLA+ checks and trace replay now find models beside their source. Use `pdd-kit tool tla knowledge` with the model's `.tla` path to refresh your CI commands. Existing projects can keep their current paths. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+
+## [0.0.7] - 2026-12-16
+
+### Breaking Changes
+
+- Use the operation path below `plans/` without `.md` for progress commands. For example, check `plans/billing/refund.md` and record steps for `billing/refund`. Move the status to the plan's first line and answers to `## Decisions` under `# Summary`. Plan checks can read linked glossaries and recognize scenarios split across operations. ([#685](https://github.com/githubnext/pdd-kit/pull/685))
+
 ## [0.0.5] - 2026-12-15
 
 ### Changed

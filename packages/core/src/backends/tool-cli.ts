@@ -1,5 +1,6 @@
 import { backendSetupKnowledge, checkCommand, checkStep, proveCommand, shellLine, sourcesOf } from "./knowledge.ts";
 import { registry } from "./registry.ts";
+import { installNativeLean, nativeLeanHelp } from "./lean-kit/native.ts";
 import { planCall, toolStep } from "./dispatch-rules.ts";
 import { formatEntries, formatToolHelp, readOptions, UsageError, type ToolHelp } from "./tool-help.ts";
 import type { BackendGate, BackendTool, ProofBackend } from "./types.ts";
@@ -14,7 +15,7 @@ import { configFileOf, optionValue, specIndex } from "./tla/tla-backend-rules.ts
 import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
-import { isSlug, keepsProgress, progressRoot } from "../progress/progress-record.ts";
+import { isPlanKey, keepsProgress, progressRoot } from "../progress/progress-record.ts";
 import { crateBoundary, inFingerprint, issueReceipt, receiptTools, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
 import { backendGate, covers } from "../progress/step-rules.ts";
 import { trustGateFolderOf } from "./trust-kit/file.ts";
@@ -47,11 +48,11 @@ const planCheckHelp: ToolHelp = {
   summary: "Checks that each plan matches create-plan-artifact's shape, Glossary entries, and unit tests.",
   usage: "pdd-kit tool plan check [--repo <dir>] <plan.md>…",
   details: [
-    "Verifies the top-level structure: # Summary with two bullets, numbered # Entrypoints (each with a one-sentence Description, ### Formal Spec, ### Formal Model, and ### Invariants with a captioned diagram opening every closed fold), and a folded # Glossary naming every called spec function and the Trusted Computing Base.",
+    "Pass operation pages, not module indexes. In plans/, start with Status: draft or Status: ready to prove. Put ## Decisions under # Summary. Under # Entrypoints give the Description, ### Formal Spec or ### Formal Model and ### Invariants with captioned diagrams. Include or link the folded # Glossary.",
     "Checks inline promise comments against invariant titles, commit-pinned code links, and Gherkin scenarios against unit tests in the repository. A draft, invariant, or group reading \"Not written yet\" passes the check. Older plan layouts are flagged for conversion. For full rules, see pdd-kit's docs/readable-plan.md.",
   ],
   arguments: [
-    { term: "<plan.md>…", description: "One or more Markdown plan files to check." },
+    { term: "<plan.md>…", description: "One or more operation plans, each paired with the same path under research/." },
   ],
   options: [
     { term: "--repo <dir>", description: "Repository root where unit test files live. Default: the Git repository containing the plan file." },
@@ -61,8 +62,8 @@ const planCheckHelp: ToolHelp = {
     { term: "1", description: "A plan failed, a tool source or test file couldn't be read, or the check couldn't run." },
     { term: "2", description: "An argument, subcommand, or option wasn't recognized." },
   ],
-  example: "pdd-kit tool plan check --repo . .pdd-kit/plans/refunds/plan.md",
-  expectedOutput: ".pdd-kit/plans/refunds/plan.md: it has create-plan-artifact's shape: ...",
+  example: "pdd-kit tool plan check --repo . plans/billing/refund.md",
+  expectedOutput: "plans/billing/refund.md: it has create-plan-artifact's shape: ...",
 };
 
 const knowledgeHelp = (backendId: string): ToolHelp => ({
@@ -263,12 +264,10 @@ async function gateProject(tool: string, args: readonly string[], io: Io, signal
   }
 }
 
-/** The slug of the plan at `file`, when it is the plan.md of a plan folder in the project at `root`: .pdd-kit/plans/SLUG/plan.md. */
-function planSlugOf(root: string, file: string): string | undefined {
-  const fromTop = projectPaths(root, dirname(file));
-  const parts = fromTop(file)?.split("/");
-  if (parts?.length !== 4 || parts[0] !== ".pdd-kit" || parts[1] !== "plans" || parts[3] !== "plan.md" || !isSlug(parts[2]!)) return undefined;
-  return parts[2];
+function planKeyOf(path: string | undefined): string | undefined {
+  if (!path?.startsWith("plans/") || !path.endsWith(".md")) return undefined;
+  const key = path.slice("plans/".length, -3);
+  return isPlanKey(key) ? key : undefined;
 }
 
 /** `pdd-kit tool <backend> ready`: runs the backend's ready check in the project, prints what it printed, and leaves its receipt. */
@@ -291,7 +290,7 @@ async function runReadyCheck(backend: ProofBackend, args: readonly string[], io:
   if (run.error !== undefined) io.err(`${backend.id}'s ready check couldn't start: ${run.error}\n`);
   else if (run.timed_out) io.err(`${backend.id}'s ready check took too long and was stopped.\n`);
   const recorded = await leaveReceipt(root, backend.id, "ready", exitCode, io, signal);
-  const gate = backendGate(backend.id, "ready", read.args, exitCode, true, recorded);
+  const gate = backendGate("ready", read.args, exitCode, true, recorded);
   if (gate === "ready") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
   return exitCode;
 }
@@ -342,6 +341,7 @@ export function toolUsage(backends: readonly ProofBackend[] = registry, singleBa
 
   const commandEntries = [
     { term: "backend <file>…", description: whichSummary },
+    { term: "lean install", description: nativeLeanHelp.summary },
     { term: "plan check <plan.md>…", description: planCheckHelp.summary },
     { term: "env [--shell sh|powershell]", description: envHelp.summary },
     { term: "progress {record|plans|show|watch|status-line|hook}", description: progressSummary },
@@ -385,6 +385,23 @@ const asksForHelp = (arg: string | undefined) => arg === "-h" || arg === "--help
  */
 export async function runTool(backendId: string | undefined, name: string | undefined, args: readonly string[], io: Io, signal = new AbortController().signal, backends: readonly ProofBackend[] = registry): Promise<number> {
   if (backendId === "progress") return await runProgress(name, args, io, backendTitles(backends), signal);
+  if (backendId === "lean") {
+    if (name === undefined || asksForHelp(name) || args.some(asksForHelp)) {
+      io.out(`${formatToolHelp(nativeLeanHelp)}\n`);
+      return 0;
+    }
+    if (name !== "install" || args.length) {
+      io.err("Usage: pdd-kit tool lean install\n");
+      return 2;
+    }
+    try {
+      io.out(`Native Lean toolchain: ${await installNativeLean(signal)}\n`);
+      return 0;
+    } catch (error) {
+      io.err(`lean install failed: ${error instanceof Error ? error.message : String(error)}\n`);
+      return 1;
+    }
+  }
   const backend = backends.find(entry => entry.id === backendId);
   const step = toolStep(
     backendId !== undefined,
@@ -422,7 +439,7 @@ export async function runTool(backendId: string | undefined, name: string | unde
       io.err(`pdd-kit tool has no option ${backendId}. Run pdd-kit tool --help for its commands and backends.\n`);
       return 2;
     case "unknown-backend":
-      io.err(`pdd-kit tool has no backend or command "${backendId}". Its backends are ${backends.map(entry => entry.id).join(", ")}, and its commands are backend, plan check, env and progress. Run pdd-kit tool --help for what each does.\n`);
+      io.err(`pdd-kit tool has no backend or command "${backendId}". Its backends are ${backends.map(entry => entry.id).join(", ")}, and its commands are backend, lean install, plan check, env and progress. Run pdd-kit tool --help for what each does.\n`);
       return 2;
     case "backend-tools":
       io.out(toolUsage([backend!], true));
@@ -489,8 +506,8 @@ async function runBackendTool(backend: ProofBackend, name: string, args: readonl
     if (progress !== undefined && Number.isSafeInteger(exitCode)) {
       const { root, local, before } = progress;
       const recorded = before !== undefined && await leaveReceipt(root, backend.id, name, exitCode, io, signal, { args: read.args, help, before });
-      const gate = backendGate(backend.id, name, read.args, exitCode, local, recorded);
-      if (gate === "trust" || gate === "trust-gate") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
+      const gate = backendGate(name, read.args, exitCode, local, recorded);
+      if (gate === "trust-gate") await recordGateRun(root, { gate, backend: backend.id }, io, signal);
     }
     return exitCode;
   } catch (error) {
@@ -573,10 +590,13 @@ async function checkPlans(args: readonly string[], io: Io, signal: AbortSignal):
   let failed = false;
   for (const file of call.files) {
     try {
-      const planDir = dirname(resolve(file));
-      const root = await repositoryRoot(planDir, signal) ?? repo;
+      const absolute = resolve(file);
+      const root = await repositoryRoot(dirname(absolute), signal) ?? repo;
+      const project = repo ?? root;
+      const path = project && projectPaths(project, dirname(absolute))(absolute);
+      const planPath = project && path ? resolve(project, path) : absolute;
       const text = await readFile(file, "utf8");
-      const check = await checkPlan(text, signal, { tests: { repo: repo ?? root, planDir } });
+      const check = await checkPlan(text, signal, { tests: { repo: project, planDir: dirname(planPath), planPath } });
       // Contracts or tests it couldn't read leave the plan unchecked, never passed.
       const verdict = planVerdict(check.misses.length, check.shape.length, check.unread.length, check.untested === undefined);
       if (verdict !== "passes") {
@@ -585,7 +605,7 @@ async function checkPlans(args: readonly string[], io: Io, signal: AbortSignal):
       } else {
         io.out(`${file}: ${checked}\n${check.questions?.length ? `${questionsMessage(check.questions)}\n` : ""}`);
         if (root !== undefined && (repo === undefined || repositoryPath(root, repo) === ".")) {
-          const slug = planSlugOf(root, resolve(file));
+          const slug = planKeyOf(path);
           if (slug !== undefined) passed.push({ root, run: { gate: "plan check", slug, text } });
         }
       }

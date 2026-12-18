@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { after, describe, test } from "node:test";
 
-import { makeRunFolder, readReports, removeRunFolder } from "../models/tla/McpRoots/crosscheck/coverage.mjs";
+import { makeRunFolder, readReports, removeRunFolder } from "../packages/core/src/mcp/McpRoots.model/crosscheck/coverage.mjs";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
 import { needsLinks } from "../packages/core/test/support/links.ts";
 
@@ -51,7 +51,7 @@ describe("the McpRoots replay's coverage run folder", () => {
       writeFileSync(join(run.folder, "coverage-1-1-0.json"), JSON.stringify({ result: [] }));
       const made = spawnSync("mkfifo", [join(run.folder, "coverage-2-2-0.json")]);
       assert.equal(made.status, 0, "mkfifo made the FIFO");
-      const coverage = pathToFileURL(join(import.meta.dirname, "..", "models", "tla", "McpRoots", "crosscheck", "coverage.mjs")).href;
+      const coverage = pathToFileURL(join(import.meta.dirname, "..", "packages/core/src/mcp/McpRoots.model", "crosscheck", "coverage.mjs")).href;
       const read = spawnSync(process.execPath, [
         "--input-type=module",
         "-e",
@@ -98,6 +98,17 @@ describe("the McpRoots replay's coverage run folder", () => {
   });
 });
 
+test("a failed coverage recording names the trace that failed and reports no percentage", () => {
+  const folder = temporary("mcp-roots-recording-");
+  const coverage = join(folder, "coverage.mjs");
+  copyFileSync(join(import.meta.dirname, "../packages/core/src/mcp/McpRoots.model/crosscheck/coverage.mjs"), coverage);
+  writeFileSync(join(folder, "replay.mjs"), 'console.log("listed: error: the server exited 17, not 0"); process.exitCode = 1;\n');
+  const run = spawnSync(process.execPath, [coverage], { cwd: folder, encoding: "utf8" });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /listed: error: the server exited 17/);
+  assert.equal(run.stdout, "");
+});
+
 describe("the McpRoots replay's scratch folder", () => {
   test("is removed when making the recorded runs' links fails", () => {
     const temporary = mkdtempSync(join(outside, "tmp-"));
@@ -108,7 +119,7 @@ describe("the McpRoots replay's scratch folder", () => {
       'fs.symlinkSync = () => { throw Object.assign(new Error("EPERM: operation not permitted, symlink"), { code: "EPERM" }); };',
       "syncBuiltinESMExports();",
     ].join("\n"));
-    const replay = join(import.meta.dirname, "..", "models", "tla", "McpRoots", "crosscheck", "replay.mjs");
+    const replay = join(import.meta.dirname, "..", "packages/core/src/mcp/McpRoots.model", "crosscheck", "replay.mjs");
     const run = spawnSync(process.execPath, ["--import", pathToFileURL(failing).href, replay], {
       env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary, PDD_CASES: "0", PDD_RECORDED: "", PDD_KEEP: "", PDD_SAVE: "" },
       encoding: "utf8",

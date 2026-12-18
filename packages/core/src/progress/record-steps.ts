@@ -1,7 +1,5 @@
-import { join } from "node:path";
-
-import { evidenceRefusal, planFolder } from "./evidence.ts";
-import { applyClaim, changeProgress, claimRefusal, keepsProgress, readProgress, readProjectFile, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
+import { evidenceRefusal } from "./evidence.ts";
+import { applyClaim, changeProgress, claimRefusal, keepsProgress, planFile, readProgress, readProjectFile, type ProgressRecord, type StepClaim, type StepTarget } from "./progress-record.ts";
 import { isStep } from "./progress-rules.ts";
 import { gateStep, planGate } from "./step-rules.ts";
 
@@ -14,16 +12,11 @@ export async function withClaim(root: string, record: ProgressRecord, claim: Ste
   return refused === undefined ? applyClaim(record, claim, at) : { refused };
 }
 
-/** A gate's passing run: a plan's check, or a backend's trust account (TLC for TLA+), trust gate check or ready check. */
-export type GateRun = { gate: "plan check"; slug: string; text: string } | { gate: "trust" | "trust-gate" | "ready"; backend: string };
+export type GateRun = { gate: "plan check"; slug: string; text: string } | { gate: "trust-gate" | "ready"; backend: string };
 
 /** A claim that `target` reached `step`, when gateStep gave one: none for "". */
 const claimOf = (target: StepTarget, step: string): StepClaim[] => isStep(step) ? [{ target, step }] : [];
 
-/**
- * The steps `run` claims in `record`: plan check's for its plan, `ready`'s for its backend's setup, and the others' for
- * each plan the backend proves. A claim is made only where step-rules.ts's gateStep gives a step.
- */
 function gateClaims(record: ProgressRecord, run: GateRun): StepClaim[] {
   if (run.gate === "ready") return claimOf({ kind: "setup", backend: run.backend }, gateStep(run.gate, record.setup.find(entry => entry.backend === run.backend)?.step ?? ""));
   const subject = run.gate === "plan check" ? run.slug : run.backend;
@@ -42,7 +35,7 @@ export async function recordGateSteps(root: string, run: GateRun, signal?: Abort
   const at = new Date().toISOString();
   await changeProgress(root, async current => {
     if (run.gate === "plan check") {
-      const text = await readProjectFile(root, join(planFolder(root, run.slug), "plan.md")).catch(() => undefined);
+      const text = await readProjectFile(root, planFile(root, run.slug)).catch(() => undefined);
       if (text !== run.text) return { refused: "the project's plan is not the plan that passed" };
     }
     let record = current;

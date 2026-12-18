@@ -2,6 +2,54 @@
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-18
+
+PDD Kit 0.0.11 keeps proof review open when a checker passes. The agent can still record a repair and ask both reviewers to check it again.
+
+**Breaking change:** If you script progress, a passing `trust` or `tlc` command now saves evidence without recording `proved`. Start each review round with `pdd-kit tool progress record <key> prove.attack --try N`. Record `pdd-kit tool progress record <key> proved` only after both reviewers pass the same round. A repair needs a new round. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+
+- **Keep approval explicit.** The agent documents approved contracts without rewriting them. It asks before proving under an unresolved assumption. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+- **Read one rule at a time.** Plans show the full contract. Each rule’s diagram shows only the outcomes it promises. Reports can include the check command and result. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+- **Match the verifier.** The skills distinguish correct examples from deliberately false ones, keep C# declarations visible to Release builds and explain why LemmaScript rejects `native_decide`. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+- **Go straight to the skill.** Gemini CLI and Kiro CLI use the skill you name instead of always starting with the manual. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+
+## [0.0.10] - 2026-12-18
+
+PDD Kit 0.0.10 tells you when a stable release is available. You decide when to install it.
+
+- **Update on your schedule.** Rerun the installer once to get 0.0.10. For future releases, run `pdd-kit update`. It keeps your choice of agents and never downgrades your install. ([#701](https://github.com/githubnext/pdd-kit/pull/701) by [@disamhembere](https://github.com/disamhembere))
+- **See one notice, not one per agent.** Nine integrations share a daily background check. Set `PDD_KIT_NO_UPDATE_CHECK=1` to turn it off. In Codex, review the hook in `/hooks` after each update. ([#699](https://github.com/githubnext/pdd-kit/issues/699))
+- **Review one decision at a time.** One example shows the normal result and the exception. Progress updates need no commit. If a plan needs a permanent source link, the agent can commit just the reviewed changes locally without asking. Draft-only and no-commit requests still apply. ([#704](https://github.com/githubnext/pdd-kit/pull/704))
+- **See what gets installed.** The guides explain what PDD Kit adds to your agent and how it checks a specification. ([#700](https://github.com/githubnext/pdd-kit/pull/700), [#702](https://github.com/githubnext/pdd-kit/pull/702))
+
+## [0.0.9] - 2026-12-17
+
+PDD Kit 0.0.9 shows how your system should behave before you approve a plan and keeps progress current when you rename a project.
+
+- **Compare designs.** Follow one action through the system in a diagram. For a new project or migration, compare speed, accessibility, proof effort and the assumptions each design relies on. ([#697](https://github.com/githubnext/pdd-kit/pull/697))
+- **Review decisions in chat.** Your agent shows how each choice changes the outcome of the same example. The confirmation prompt links to the plan. Follow the research link in the plan for supporting evidence. ([#697](https://github.com/githubnext/pdd-kit/pull/697))
+- **Find specs beside the code.** Standalone specifications use domain names in your source tree. Plans and research follow the same modules, even when a user action spans packages. ([#697](https://github.com/githubnext/pdd-kit/pull/697))
+- **Keep progress current.** Atomic and Pi follow the project folder reported after each tool call. If the agent loses track of the project folder, Atomic, Pi, Amp and OpenCode tell you when to reload. ([#697](https://github.com/githubnext/pdd-kit/pull/697))
+
+## [0.0.8] - 2026-12-17
+
+PDD Kit 0.0.8 lets you start a verified project in Lean and keeps executable models beside the code they describe.
+
+- **Start in Lean.** New projects and migrations from scratch default to Lean when neither you nor the destination specifies a language. `pdd-kit tool lean install` installs Lean and Lake without changing the toolchain LemmaScript uses for TypeScript. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+- **Keep models with their code.** TLA+ checks and trace replay now find `.model/` folders beside the source. Existing projects can keep their previous layout. ([#690](https://github.com/githubnext/pdd-kit/pull/690))
+- **Review plans directly.** Intent questions include the paths to the plan and its research, even after revisions. ([#691](https://github.com/githubnext/pdd-kit/pull/691))
+- **Agent compatibility.** The Atomic extension targets Atomic 0.12.11. The Pi extension tests now use Pi 1.10.0 with the patched `semver` 7.8.6 development dependency. ([#690](https://github.com/githubnext/pdd-kit/pull/690), [#687](https://github.com/githubnext/pdd-kit/pull/687))
+- **Dependency updates.** Structural search uses `ast-grep-core` 0.51.4, and the OpenCode plugin uses `js-yaml` 5.6.0. ([#686](https://github.com/githubnext/pdd-kit/pull/686), [#687](https://github.com/githubnext/pdd-kit/pull/687))
+
+## [0.0.7] - 2026-12-16
+
+PDD Kit 0.0.7 puts each operation’s guarantees and supporting research side by side in your project’s module hierarchy.
+
+**Breaking change:** Move existing plans to `plans/` and their evidence to `research/`. Keep the status, answers and diagrams on each operation plan. Use its path below `plans/` without `.md` for progress commands.
+
+- **Find a guarantee by module.** Start at `plans/__plan__.md` or `research/__research__.md`. Follow the links from each operation to its evidence, proof strategy and shared definitions. ([#685](https://github.com/githubnext/pdd-kit/pull/685))
+- **Keep reviews with the operation.** Plan checks resolve shared glossaries and account for tests across related pages. The approval prompt points to the operation you’re reviewing. ([#685](https://github.com/githubnext/pdd-kit/pull/685))
+
 ## [0.0.6] - 2026-12-16
 
 PDD Kit 0.0.6 updates how agents resume work after a plan review and choose independent reviewers.

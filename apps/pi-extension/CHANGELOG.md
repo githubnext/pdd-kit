@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+## [0.0.10] - 2026-12-18
+
+### Added
+
+- Pi shows a notice when a newer stable PDD Kit is out, at most once a day, at the start of a session.
+  ([#699](https://github.com/githubnext/pdd-kit/issues/699))
+
+## [0.0.9] - 2026-12-17
+
+### Fixed
+
+- In Atomic and Pi, the footer follows the folder the agent reports after each tool call. If the agent still reports a missing or replaced folder, the footer asks you to reload. ([#697](https://github.com/githubnext/pdd-kit/pull/697))
+
+## [0.0.8] - 2026-12-17
+
+### Security
+
+- Development installs now resolve Pi’s `semver` dependency to the patched 7.8.6 release. The extension tests use Pi 1.10.0. This doesn’t update your installed copy of Pi. ([#687](https://github.com/githubnext/pdd-kit/pull/687))
+
 ## [0.0.5] - 2026-12-15
 
 ### Fixed

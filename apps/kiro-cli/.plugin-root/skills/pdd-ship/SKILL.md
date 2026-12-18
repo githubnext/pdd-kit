@@ -16,10 +16,14 @@ a change that breaks the proof can't ship. This skill wires both into the projec
 Start from the project's own build, verification and integration commands: read `DEV_SETUP.md` or its
 equivalent first, and reuse its entry points, manifests, build directory and binding arrangement. In-place
 backends prove the code where it lives, so what ships is the user's own code with its ghost parts erased,
-and its SPOTs are the project's own tests; `models/tla/` holds a TLA+ model's project, as `pdd-setup`
-says. Plans are context, never build targets.
+and its positive SPOTs run in the project's own tests. Keep each TLA+ model beside its source. Exclude
+the model and its replay harness from the release artifact. Plans are context, never build targets.
 
-For each backend in scope, `pdd-kit tool <backend> knowledge <source file>` prints its check and prove
+For native Lean, build the actual Lake targets and include every proof module in CI. Follow
+[Native Lean projects](../lean4/SKILL.md#native-lean-projects) instead of the backend install,
+trust-gate and progress commands. Run the project's integration tests on the artifact you ship.
+
+For each registered backend in scope, `pdd-kit tool <backend> knowledge <source file>` prints its check and prove
 commands and, for CI, the install steps, the files the project commits for CI to run, and the checks to
 add, from the backend's own definition. If no verified implementation exists, say what is missing; if a
 toolchain is missing, set it up with `pdd-setup` without asking.
@@ -30,7 +34,7 @@ toolchain is missing, set it up with `pdd-setup` without asking.
 | `lemmascript` | The TypeScript itself, `//@` annotations included. | The Lean files regenerated and compared, and built in each package's Lake package (beside its `package.json`) with no `sorry`. |
 | `pulse-c` | The annotated C itself, or the C a Pulse rewrite beside it produces. | Each library's `pal.h` copy against the installed PAL's, then PAL and F* on every C file that includes `pal.h`. |
 | `pulse-csharp` | The annotated C# itself, `[Lemma]` calls erased. | Every `[Lemma]` erased, then palcs and F* on every C# file that uses PalLang. |
-| `tla` | The host's own code, unchanged: the proof is about a model, tied to the code by trace replay tests. | TLC on every configuration in `models/tla/`. |
+| `tla` | The host's own code, unchanged: the proof is about a model, tied to the code by trace replay tests. | Run TLC on every configuration directly in each `<Module>.model/` folder and in any older units. Replay implementation traces. |
 
 Run the real verifier and the required build and integration checks before declaring the project
 ready. A non-zero verifier or build result rules out any readiness, launch or deployment claim. Tests
@@ -43,10 +47,10 @@ asks for instructions), and don't deploy or publish without explicit authorizati
 
 ## Wire it in
 
-Record each step for the person, with `pdd-kit tool progress record <slug> <step>` (`pdd-kit-manual`, Show
-the person where the run is): `ship.build` when you wire the build, `ship.ci` when you add the CI gate, and
-`ship.done` once `pdd-kit tool <backend> trust-gate --check` passes for each backend. That check records
-`ship.done` by itself when it passes; recording it again is harmless.
+For registered backends, start `ship.build` only after `pdd-prove` records `proved` following both
+independent reviews. A checker receipt alone isn't enough. Use the operation's path under `plans/`
+without `.md` as its key, preserving casing. Record `ship.build` when you wire the build and `ship.ci`
+when you add the CI gate with `pdd-kit tool progress record <key> <step>`.
 
 - **Build and package.** Make the build the project releases from (its release command, package build,
   container image or deployment pipeline) compile the verified implementation into the artifact,
@@ -79,6 +83,10 @@ Then check it locally: run the release or package build, confirm the built artif
 code (an integration test against it), and run the CI step's commands. Editing CI files doesn't
 authorize pushing them or starting a remote run.
 
+For each in-place backend, run `pdd-kit tool <backend> trust-gate --check`. During shipping, a passing
+check records `ship.done` when every required gate is current. Check `pdd-kit tool progress show` first
+and record `ship.done` yourself if still missing after all checks pass, including for a TLA+-only plan.
+
 ## Run, use and deploy
 
 Give concrete usage: for an application, its run command, required configuration names (never secret
@@ -93,6 +101,10 @@ infrastructure or deploy to a substitute target, and verify the deployed result 
 ## Final report
 
 Write it as [pdd-voice](../pdd-voice/SKILL.md) says, in [words a newcomer to the project follows](../pdd-voice/SKILL.md#words-from-inside-the-tools).
+
+Lead with the release outcome. [Show the system](../pdd-voice/SKILL.md#show-the-system) as built, from
+user action through the shipped entrypoint to the visible result. Label unchecked boundaries. Distinguish
+measured performance and accessibility results from proposed targets and untested platforms.
 
 - **Scope and evidence:** each command run, its directory, exit code and key output line.
 - **Build and CI wiring:** how the release artifact calls the verified code, what CI installs, and which step gates the proof.

@@ -2,6 +2,19 @@
 
 ## [Unreleased]
 
+## [0.0.11] - 2026-12-18
+
+### Fixed
+
+- Gemini CLI goes directly to the right skill when you name a verifier, model or workflow step. ([#706](https://github.com/githubnext/pdd-kit/issues/706))
+
+## [0.0.10] - 2026-12-18
+
+### Added
+
+- Gemini CLI shows a notice when a newer stable PDD Kit is out, at most once a day, after a tool runs.
+  ([#699](https://github.com/githubnext/pdd-kit/issues/699))
+
 ## [0.0.4] - 2026-12-14
 
 ### Added

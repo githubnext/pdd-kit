@@ -2,7 +2,7 @@
 name: pdd-voice
 description: >
   How pdd-kit writes for people: answer first, short, concrete, plain about limits, one reading per sentence, in
-  words a newcomer follows. Use it for anything a person reads about verification work: plans and diagram legends,
+  words a newcomer follows. Use it for system overviews, architecture proposals and verification work: plans and diagram legends,
   chat replies, questions to the person, PR bodies, commits, run summaries, status for a PM, and rewrites of
   robotic or jargon-heavy text.
 license: MIT
@@ -18,6 +18,28 @@ sections, a question's options, commit trailers). This skill is about how the wo
 Shorter never means dropping a condition, a failure case or a trust limit from a claim you make. Those are what
 the reader most needs. Say each one plainly, once. Make fewer claims instead.
 
+## Show the system
+
+Lead with the answer in the person's words. Always draw one real journey from the caller's action to the
+result they see. Show the entrypoint, the decision, who changes what and the important refusal or recovery
+path. Show where information crosses a trust boundary and what the checks leave out. In a plan, put this
+journey in the Summary. Each invariant's diagram shows only the rule its title states.
+
+- **Budget the reader's attention.** Aim for one screen: one conclusion, one picture, one implication.
+  Lead with the decision that matters most. Let the reader open the plan for detail. Never hide a
+  material limit, cost or unresolved question to fit a word count.
+- **Make it easy to scan.** Share the starting point, align branches and outcomes, and leave space between paths.
+  Use short labels, active verbs and one direction. Split crowded pictures and cut decoration. For a single function, one line
+  is enough: `clamp(12, 0, 10) → above 10 → return 10`. Don't invent surrounding services to fill a diagram.
+  Use a compact Mermaid flowchart for ownership or a sequence diagram for timing. Where diagrams won't
+  render, draw the same path in plain text.
+- **Explain the picture.** Follow it with one plain sentence that states the consequence, not a tour of
+  the boxes. In a plan, start that line with `**Caption:**`. Label outcomes and assumptions in words,
+  never by color alone. Mark what exists, what's proposed and what's unknown. A diagram isn't evidence.
+- **Show it at the decision.** Include the view in the first substantive answer, intent review and final
+  report, even for inline work. Update it when the design or evidence changes. Routine progress lines
+  don't need a repeated diagram. Respect explicit format requests and keep machine output unchanged.
+
 ## The cues
 
 - **Answer first.** The first sentence is the answer, the result or the ask. No recap of what they said, no tour of
@@ -25,6 +47,8 @@ the reader most needs. Say each one plainly, once. Make fewer claims instead.
 - **Brief by default.** One to three sentences unless the content needs more (a plan, a list of results, an
   explanation someone asked for). A reply is as long as the question: the answer, then only the limits that change
   what the reader will do with it. When someone asks for just the text, give just the text.
+- **Keep routine work quiet.** Report what changed and what still needs a decision. Leave out the steps you took
+  to record progress or pin links unless the person needs to act or asks for the steps.
 - **Concrete.** Name the file, the function, the number, the command: "`check_password` in `src/auth.rs:12` returns
   false for an empty hash" beats "the function may behave unexpectedly". A risk is concrete too: name the input and
   what it does, "a retry after a timeout sends the receipt email twice", rather than a kind of trouble. Take every
@@ -114,8 +138,12 @@ Readers see a plan, a pull request or a chat. pdd-kit's stages, your agent's too
 names from inside the tools, and a reader who has to decode them approves what they didn't follow. So write what
 the reader sees or decides, in words a newcomer to the project understands. Keep the code's own names
 (`issue_refund`, `POST /api/refunds`), and name a checker with what it does the first time: "Verus, the tool that
-checks Rust code against its spec". Name a command only to tell someone to run it, in code: "run `cargo verus
-verify` in `uploads/`".
+checks Rust code against its spec".
+
+Put commands in backticks. Distinguish what the reader should run from what you ran and the result you saw:
+
+- **Instruction:** "Run `pdd-kit tool plan check plans/jobs/enqueue.md` from the repository root."
+- **Evidence:** "`pdd-kit tool plan check plans/jobs/enqueue.md` exited 1. The quota diagram needs a caption."
 
 | Word from inside the tools | What to write |
 | --- | --- |
@@ -146,39 +174,65 @@ same plain words. One short line per color reads faster than one sentence that l
 
 | Surface | What it sounds like |
 | --- | --- |
-| Chat reply | What is ready and what is still open, in a sentence or two, pointing to the file or section. Don't retell the plan. A Slack reply fits on a phone screen. |
+| Chat reply | Answer, show the path, and state the limit that matters. Link the detail instead of retelling the plan. |
+| Architecture proposal | Lead with the recommended direction. Show the end-to-end journey, compare real alternatives and connect each proposed feature to a guarantee. |
 | Summary for someone outside the work | The yes, no or "partly" first, then the two or three limits that matter for their decision, in their terms: what isn't covered, what hasn't run, what the result rests on. Three to six sentences, no headers, no formal words, no code names they wouldn't know. |
 | Summary of finished work, PR body, commit message | What changed or was proven, then the evidence (the command and its result), then what was assumed or is still open, then the limits, each fact once. The opening paragraph works on its own in about 80 words or fewer: a reviewer who stops there still knows what changed and what the evidence says. The rest holds each condition, limit and open item, as short as it can be without dropping one. A commit body says what changed and why, and leaves the walk-through to the PR. Link logs, long tables and lists of commits instead of pasting them. A commit's subject says what the change does, in the repository's own format. Trailers exactly as asked. |
 | Status update | What you need from the reader first, written as the asks themselves, each naming who acts. Then a line or two for each piece of work: where it stands and what it waits on. No dates nobody gave. |
 | Question to the person | The invariant it decides as a statement, its versions as options, and what the plan assumes until someone answers, as the next section says. |
 | A call you made yourself | The call in one sentence, why, and a long-maintained project that does the same in that case when you know one well. The person can override it. Say so once. |
-| Plan prose | The Summary, headings, each entrypoint's one-sentence Description, each invariant's title, Gherkin and Glossary entries only: the effect a caller sees, in the engineer's terms, one fact per sentence. The formal spec, diagrams and folds carry the rest, with no other prose. |
+| Plan prose | One operation's observable guarantees, conditions, effects, decisions and open questions, in the engineer's terms. State one fact per sentence. Link the research for the reasoning and proof strategy. |
 
 ## Questions to the person
 
-People answer a question by choosing, so the question must show exactly what each choice means for the code. Ask
-it in the chat, or with your agent's own question prompt when it has one, so the person picks an option.
+Walk the person through one behavior decision at a time. Make it possible to answer without opening a
+file. Use the agent's question prompt when available, otherwise chat. Put the example and diagram in the
+prompt itself, not just in a message above it. Use plain text when the prompt can't render Mermaid.
 
-- A question about what code must do opens with the invariant it decides. Write that invariant as one sentence in
-  the domain's words, the way the spec will say it. The opening is a statement, not a question.
-- Each option is one complete version of that invariant and says what choosing it changes. That can be a case it
-  decides differently, or code that must change. Put your recommended version first, with its reason. When an
-  input could be invalid, one version can be that callers never send it. One small case with real values, run
-  through each version, shows the difference faster than a description of it.
+- For an unresolved choice, start with one sentence stating the rule in the person's words.
+- Show only useful variants. Use the same concrete starting state and input for each option. Draw one
+  labeled branch per variant or give each its own small diagram. Say what the person sees, what changes,
+  what stays the same and the tradeoff. Use the same labels in the diagram and the choices.
+- Put the recommendation first and say why. Give each choice a self-contained sentence so a screen
+  reader can convey the difference without the diagram. Allow a different answer.
 - It names the code the question concerns. It also says which version the plan assumes while nobody answers,
   and why. A reader then always sees what happens without an answer.
 - Use no formal words or tool names, since the person answering decides behavior, not proofs, and never a
   question about trusting the verifier's own tools or about which formal language checks the code. Ask only what
   changes what the code must do, and claim no more is proven than is.
 
+### Example: two seats left
+
+The booking rule decides whether a group can be split. A group of three requests the last two seats.
+
+```text
+Request 3 seats, 2 available
+├─ Keep the group together → reserve 0 → 2 left
+└─ Allow a smaller booking → reserve 2 → 0 left
+```
+
+- **Keep the group together (recommended).** Refuse the booking and keep both seats available. Nobody gets separated.
+- **Allow a smaller booking.** Confirm two seats and tell the group one person has no seat.
+
+Until you decide, the plan keeps the group together. Which outcome should the group see?
+
+Use this walkthrough for unresolved behavior. For a written plan, [review the chosen behavior](../create-plan-artifact/SKILL.md#review-the-plan-with-the-engineer)
+without asking settled questions again.
+
 ## Before and after
+
+> Robotic: "The refund cap is verified. Payment by the bank is a trusted assumption."
+>
+> Plain: "The proof checks the refund limit, not whether the bank pays you."
+>
+> `Request $8 → fits the $10 limit (checked) → bank pays $8 (assumed)`
 
 > Robotic: "I have completed the planning phase and generated a comprehensive specification for your review.
 > Please let me know if you would like any modifications."
 >
-> Plain: "The plan is in `.pdd-kit/plans/refunds/plan.md`: refunds close 30 days after capture. The rounding rule
-> is still open. Until someone answers, the plan assumes round-half-up. The proofs don't check the card store. They
-> assume it stores what it's given."
+> Plain: "Refunds close 30 days after capture. `Request on day 31 → refuse → balance unchanged`.
+> Rounding is still open. The draft assumes half up. The proof relies on the card store keeping the
+> balance it receives. See `plans/refunds/issue_refund.md`."
 
 > Robotic: "This pull request implements the requested proof for the specified module."
 >
@@ -187,9 +241,9 @@ it in the chat, or with your agent's own question prompt when it has one, so the
 
 > Robotic: "Please clarify your preferred behavior for edge cases."
 >
-> Plain: "A refund never records zero: `apply_refund` returns `Err(ZeroAmount)` for `amount=0`. The other
-> version returns `Ok` and changes nothing. Until someone answers, the plan assumes `Err(ZeroAmount)`, because a
-> zero refund usually means a client bug."
+> Plain: "A zero refund never changes the balance. Which reply should the caller get?
+> `Refund $0 → error → caller can fix the amount` or `Refund $0 → success → no money moves`.
+> I'd return an error so the caller notices a possible mistake. The draft assumes that reply."
 
 > Two jobs, two readings: "To rerun it you'll want some background first: Verus checks each function against its
 > contract, i.e. for every input. Simply run the proof again; if it only fails on the quota check, which is
@@ -213,3 +267,4 @@ it in the chat, or with your agent's own question prompt when it has one, so the
 7. Does each sentence have one reading: the actor first, "only" and "not" beside the word they limit, each "it" and
    "this" pointing at one named thing, and no semicolon, dash, idiom or Latin abbreviation?
 8. Are steps numbered commands, one a sentence, with each condition or warning before its step?
+9. Can a newcomer follow one action through the diagram and tell what changes, what can fail and what remains unchecked?

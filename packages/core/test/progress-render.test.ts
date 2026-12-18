@@ -3,7 +3,7 @@ import "./support/setup.ts";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -135,13 +135,13 @@ test("what waits on the person stands out: the line paints that phrase alone, an
   const style = { paint: tags };
   const waiting = planAt("refunds", "plan.ready");
   const line = progressLine(waiting, {}, undefined, style);
-  assert.equal(line, "⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · <attention>Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)</attention>");
+  assert.equal(line, "⊢ PDD refunds ▓▓▓▓▓▓▓░░░░░ 56% · <attention>Waiting for you: approve the plan to start proving (plans/refunds.md)</attention>");
   assert.equal(untagged(line), progressLine(waiting), "the painted line says the same as the plain one");
   assert.equal(progressLine(blocked(), {}, undefined, style), "⊢ PDD refunds ▓▓▓▓▓▓▓▓▓▓░░ ✗ 81% · <stopped>Blocked: the spec needs a decision</stopped>");
   assert.equal(progressLine(planAt("refunds", "plan.spec"), {}, undefined, style), progressLine(planAt("refunds", "plan.spec")), "work under way stays plain");
   assert.ok(!progressLine(waiting, {}, 40, style).includes("<"), "a line cut to fit stays plain, so no colour ends inside a cut word");
   assert.equal(progressNowNext(waiting).tone, "attention");
-  assert.ok(progressChecklist(waiting, {}, { style }).includes("<strong>Now:  </strong><attention>Waiting for you: approve the plan to start proving (.pdd-kit/plans/refunds/plan.md)</attention>"));
+  assert.ok(progressChecklist(waiting, {}, { style }).includes("<strong>Now:  </strong><attention>Waiting for you: approve the plan to start proving (plans/refunds.md)</attention>"));
   const panel = panelRows({ heading: "refunds · 56%", now: "Waiting for you: approve the plan", nowTone: "attention", groups: progressGroups(waiting) }, 100, { ...plainHost, paint: tags });
   assert.ok(panel.some(row => row.includes("<attention>Waiting for you: approve the plan</attention>")), panel.join("\n"));
 });
@@ -326,6 +326,40 @@ test("switching projects or stopping the display retires the old completion and 
   display.stop();
   await pending;
   assert.equal(status.at(-1), undefined, "a delayed read after shutdown cannot redraw");
+});
+
+test("a moved project requests a reload until the host reports the new folder, then follows its record", async t => {
+  const root = await projectWith(t, planAt("refunds", "plan.spec"));
+  const moved = `${root}-renamed`;
+  t.after(() => rm(moved, { recursive: true, force: true }));
+  const display = progressDisplay();
+  t.after(display.stop);
+  const status: (string | undefined)[] = [];
+  await display.start(root, { setStatus: (_key, text) => status.push(text) });
+  assert.match(status.at(-1)!, /refunds/);
+  await rename(root, moved);
+  await eventually(() => status.length > 1, { signal: t.signal });
+  assert.match(status.at(-1)!, /Reload.*project folder/);
+  await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
+  await writeFile(progressFile(root), JSON.stringify(planAt("other", "plan.ready")));
+  await display.refresh(root);
+  assert.match(status.at(-1)!, /Reload/);
+  await display.refresh(moved);
+  assert.match(status.at(-1)!, /refunds.*Writing/);
+  await writeFile(progressFile(moved), JSON.stringify(planAt("billing", "plan.check")));
+  await eventually(() => status.at(-1)?.includes("billing"), { signal: t.signal });
+  assert.ok(status.every(text => !text?.includes("other")));
+});
+
+test("removing only the progress record clears the footer without asking to reload", async t => {
+  const root = await projectWith(t, reviewing());
+  const display = progressDisplay();
+  t.after(display.stop);
+  const status: (string | undefined)[] = [];
+  await display.start(root, { setStatus: (_key, text) => status.push(text) });
+  await rm(progressFile(root));
+  await display.refresh();
+  assert.equal(status.at(-1), undefined);
 });
 
 test("a display fits the status line to its terminal's width, and fits it again when the terminal is resized", async t => {

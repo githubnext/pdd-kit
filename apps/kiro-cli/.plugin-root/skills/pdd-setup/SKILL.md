@@ -1,7 +1,7 @@
 ---
 name: pdd-setup
 description: >
-  Set up each unit's proof backend (Verus, LemmaScript, Pulse for C or C#, TLA+) and connect
+  Set up Lean and Lake or each unit's proof backend (Verus, LemmaScript, Pulse for C or C#, TLA+) and connect
   verified code to the host application or library. Use when setting up verification in a repository,
   installing a backend toolchain, setting a crate or package up for in-place proofs, or before planning
   or proving in a project that isn't set up.
@@ -28,6 +28,13 @@ existing behavior and unrelated changes. Don't commit, publish, launch, deploy o
 unless asked. Setup is complete only when the backend's real check command exits 0 on real code;
 tests, `--version` and a successful binding build don't count.
 
+For a new project or migration from scratch with no target language, start with the
+[target choice](../pdd-plan/SKILL.md) before setup. For native Lean, follow
+[Native Lean projects](../lean4/SKILL.md#native-lean-projects) instead of the backend commands below.
+Reuse the target's Lake package. For a fresh native Lean target, run `pdd-kit tool lean install`
+and use the exact toolchain it prints. Initialize the [Lake package](../lean4/SKILL.md#package-layout)
+in the destination itself, without introducing a Rust workspace. Don't install LemmaScript for native Lean.
+
 ## 1. Learn each backend from the tool
 
 Each unit goes to the backend `pdd-plan` chose for it. For each backend in scope, run
@@ -48,8 +55,8 @@ passes records `setup.ready` too; recording it again is harmless.
 | `verus` | Rust, in place | On the functions in the crate, the crate's spec module, a `// TRUSTED:` comment above each assumption, and SPOTs in the crate's own tests | The host builds its own crate; plain `cargo build` erases the ghost code ([references/verus.md](references/verus.md)) |
 | `lemmascript` | TypeScript, in place | `//@` on the functions where they are, Lean beside them, the Lake package at the package root beside `package.json`, and SPOTs in the package's `*.test.ts` | The host runs the same TypeScript: its `//@` annotations are comments |
 | `pulse-c` | C, in place through PAL, or a Pulse rewrite extracted to C | Annotations on each function's first declaration: its prototype in the library header, the declaration every caller includes, or its definition when it has no prototype; one `pal_specs.h` per library, a copy of PAL's `pal.h` beside the header that includes it, and SPOTs in the library's C tests | In place, the host builds the same annotated C; extracted, it builds the C the rewrite beside it produces |
-| `pulse-csharp` | C#, in place through pal-csharp | Attributes on the C# members, one `PalSpecs.cs` per project compiled only with `PAL`, and SPOTs in the test project | The host builds the same C# with its attributes |
-| `tla` | A model of a protocol or state machine | `models/tla/` | The host keeps its code; trace replay ties model and code by tests, not proof |
+| `pulse-csharp` | C#, in place through pal-csharp | Attributes on the C# members, one [`PalSpecs.cs`](../pulse-csharp/SKILL.md#where-things-go) per project, and SPOTs in the test project | Release builds without `PAL` but still resolves methods named in erased calls. Use `#if PAL` only for whole ghost declarations Release never needs. |
+| `tla` | A model of a protocol or state machine | `<Module>.model/` beside the owning source | The host keeps its code; trace replay ties model and code by tests, not proof |
 
 ### Load PDD Kit's environment
 
@@ -108,23 +115,30 @@ The command installs nothing. After an install, load the lines again so the shel
 
 ## 2. Lay out the project
 
-An in-place backend (Verus, LemmaScript, PAL, pal-csharp) proves the user's code where it lives and keeps
-everything in the user's own crate or package, with no folder of its own: each function's contract,
-invariants and proof hints sit on the function in the user's own file; each crate or package has one spec
-module, inside it and seen only by the verifier, for the specs of outside types and functions and the
-lemmas several files share (LemmaScript puts each import's contract beside the import instead, on a
-declaration TypeScript erases); every assumption carries a `// TRUSTED: <why>` comment directly above it;
-and the SPOTs are the project's own tests, each marked `pdd_spot`, that the verifier proves and the test
-runner runs. The model backend, TLA+, keeps its project in `<project root>/models/tla/`. Never copy code
-into a folder of its own and have the host import a proven core from there. Readable plans live at
-`.pdd-kit/plans/<slug>/` or the requested path, never among source modules. Keep the host building, and never
+In-place backends keep contracts, invariants and proof hints on the user's functions.
+Each crate or package has one spec module, inside it, for shared lemmas and contracts for outside calls. In TypeScript, put
+an import's contract beside the import on a declaration TypeScript erases. In C#, keep declarations
+that Release must resolve visible in `PalSpecs.cs`. Use `#if PAL` only for declarations Release never needs.
+
+Every assumption carries a `// TRUSTED: <why>` comment directly above it.
+Mark a correct example `pdd_spot` so the verifier proves it and the test runner runs it.
+Check its false twin (`pdd_refute`) outside the normal test run. The verifier must reject the wrong answer.
+
+Keep each TLA+ model in `<Module>.model/` beside the code that owns the behavior. Use the
+nearest common source owner for a shared protocol. Never copy code into a folder of its own and have the
+host import a proven core from there. Readable plans and research
+mirror the [target modules](../create-plan-artifact/references/layout.md) under `plans/` and `research/`,
+not among source modules. Keep the host building, and never
 change the host's toolchain to suit a backend.
 
+Give a [standalone spec](../pdd-plan/SKILL.md#standalone-specifications) a domain name in the
+production source tree. Include it in the project's verification target. Don't add a runtime dependency
+or a dummy implementation to check it.
+
 The backend's skill says what its spec module is and how its build leaves the proof out of what ships;
-`pdd-kit tool verus scaffold --crate <dir>` sets up a Rust crate. A project that already keeps verified
-code under `verified/<backend>/` is still checked there; the backend's skill says how to move it in place
-(a TLA+ project moves from `verified/tla/` to `models/tla/` as it is). Install the host's own dependencies with
-its documented command when they are missing, so its build and tests run. Decide layout and toolchain questions yourself, naming how a popular, long-maintained
+`pdd-kit tool verus scaffold --crate <dir>` sets up a Rust crate. Keep checking existing layouts where they are.
+Move them only on request. Follow the backend's skill, including the [TLA+ migration steps](../tla/SKILL.md#the-units-folder).
+Install missing host dependencies with the project's documented command so its build and tests run. Decide layout and toolchain questions yourself, naming how a popular, long-maintained
 project handles the same case, and report each as an assumed decision the user can override.
 
 ## 3. Connect the verified code
@@ -135,7 +149,8 @@ leaves the host's code as it is and ties model and code by tests. Add a focused 
 calls the verified code the way the host does. Marshalling and I/O are trusted unless separately verified,
 and each trusted piece still gets a written contract, as the backend's skill shows.
 
-If no behavior is selected or the unit has no implementation yet, verify a small example instead.
+If a standalone spec exists, check it and report exactly what was checked. Otherwise, if no behavior
+is selected or the unit has no implementation yet, verify a small example instead.
 Call it a setup smoke test, not a proof of application code. Leave integration tests that need the
 missing implementation to `pdd-prove`. Don't call a planning stub from the host.
 
@@ -149,6 +164,9 @@ commands, where the proofs live, the check command and its directory, and the ho
 test commands. No walkthroughs, proof coverage, trust analysis, logs or results. For install commands,
 point to `pdd-kit tool <backend> knowledge` rather than copying the versions it prints, here or in your
 reply: a copied version goes stale when pdd-kit updates its tools.
+
+[Show the system](../pdd-voice/SKILL.md#show-the-system) in the reply, not in the setup guide. Trace the
+host call through any binding to the code being checked. Mark a proposed connection as not yet tested.
 
 In the final response, report what changed, how the host uses the verified code, each command with its
 exit code, what is trusted and unproven, and any blocker. `pdd-ship` covers wiring CI, running and
