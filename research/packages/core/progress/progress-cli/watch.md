@@ -18,7 +18,7 @@ This is a proposed test strategy. The boundary example is not a proof for other 
 
 [PDD Kit: show where verification stands, in every agent's terminal](../verification-progress.md) · [PDD Kit terms](../../../../../plans/glossary.md)
 
-The trust gate on watch-rules.ts with watch-rules.test.ts passed after the fifth review round; the recorded runs give no counts. Splitting the input into whole keys is tested, not proven.
+The trust gate on watch-rules.ts with watch-rules.test.ts ended `justified`, with 38 proven and 10 refuted, on `merge/pdd-graph-main`; it passed after the fifth review round too. Splitting the input into whole keys is tested, not proven.
 
 ## Evidence from the former /pdd-graph plans
 
