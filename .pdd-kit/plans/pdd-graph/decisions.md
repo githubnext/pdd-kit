@@ -2,7 +2,9 @@ Status: draft
 
 # Intent review: the question for you
 
-**Does this plan match what you meant?** Not answered yet.
+**Does this plan match what you meant?** Answered: **Matches my intent** ([chat, 18 Dec 20:31 UTC](pdd-chat:pkf4f827ed?at=2026-12-18T20%3A31%3A07.283Z&atomic=01a2672b-569d-7dc0-a639-1815b28947ec)). The answer covers this plan's layout and its seven entrypoints, with what each one has proven, modelled and only tested.
+
+The plan stays `Status: draft`. A plan is ready to prove only when both reviewers approved it in the same round. Both approved watch-keys, metro-layout's rules and marks. For graph-rules, graph-renderers, metro-map, compact-layout, flow-layout and status-panel, the last round's findings are fixed and tested, but no later round reviewed them.
 
 This is the top plan for /pdd-graph. It covers the seven entrypoints the hosts register and, for each, the chain from the host down to the proven units:
 
@@ -33,6 +35,8 @@ These are the calls you made; the plans follow them.
 - **The flow chart ships tested:** its proof continues in a follow-up pull request.
 - **Copilot rejects Gemini models:** the second reviewer became Grok 4.7 for the remaining rounds.
 - **Use the impeccable skill** for every visual design of the panel.
+- **Metro closes with its run-time overlap check and tests:** no proof that parts never overlap.
+- **Make the remaining calls without asking:** each is listed under the assumed decisions, which you can override.
 
 # Assumed decisions
 
@@ -42,6 +46,12 @@ These calls were made while you couldn't answer. Each one is an assumption you c
 - **The top plan cites, the unit plans prove:** the top plan shows no contract of its own, since its entrypoints have none. Each proven unit appears in its Trusted Computing Base as a piece another plan proves, with its gate's counts. A formal group here would make the plan check ask for every test of every unit again.
 - **Claude Code's pane under watch, as you grouped it:** the pane actually runs `show --format graph`, so its chain is entrypoint 4's. The plan files it under entrypoint 6 and says so.
 - **Every unit is closed:** metro-map.ts, compact-rules.ts and compact.ts finished their reviews, so no section carries a "may change" line.
+- **Same items in every drawing (spec §5.9 promise 1):** tests check the adapters now. A proof that ties each drawing to `progressGroups`' items is a follow-up.
+- **The switch rule's inputs:** view.ts's measures of the tallest box and its cuts stay tested. A proof is a follow-up.
+- **`g` and Tab in `watch`:** watchAction's proofs and the panel's tests cover them separately. An end-to-end test that presses them is a follow-up.
+- **OpenCode, Amp and Copilot's extension:** /pdd-graph waits until each agent's drawing surface is checked against its release (spec §9).
+- **What the proofs assume:** a model relays `show` unchanged, a viewer draws Mermaid as written, and the TLA+ model stops at five moves back and two folds, with no liveness property.
+- **The comment in graph-rules.ts (11be7da5) stays:** `plan check` needs it to place allMoves's tests under an invariant.
 - **Test runs for this restructure:** 373 Node tests of the progress drawings, panel and rules passed on 34953601, and 477 after the merge of 4aac2b35. The Atomic and Pi extension tests and OpenCode's dialog tests passed (28, 2 skipped for an unbuilt native module) once the worktree's own core was linked; run from the worktree without that link, they resolve the main checkout's core and fail. The three /pdd-graph plugin tests passed. No Lean gate and no TLC run was repeated: the gate counts come from the runs recorded during the work.
 
 # After merging origin/feat/pdd-graph at 4aac2b35
