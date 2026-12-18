@@ -977,6 +977,74 @@ export function tagCounts(tags: MapTag[], rows: number[], xs: number[], uni: Map
   return out;
 }
 
+/** The layout's choice of stations a row, each choice's flag, and the layout chosen. */
+export interface LayoutChoice {
+  fits: boolean[];
+  perRow: number;
+  chosen: MapCandidate;
+}
+
+/**
+ * The most stations a row whose layout ends before the width, tried from 8 down, never 7; one a row when none does,
+ * or on a narrow map. A choice's flag is set when its layout was tried and fit.
+ */
+export function chooseLayout(stations: MapStation[], moves: MapMove[], tags: MapTag[], uni: MapTexts, asc: MapTexts, width: number, narrow: boolean): LayoutChoice {
+  //@ type j nat
+  // The flags pick the choice, and a choice of more than one station a row ends before the width
+  //@ ensures \result.fits.length === 7
+  //@ ensures \result.perRow === (narrow ? 1 : stationsPerRow(\result.fits))
+  //@ ensures \result.perRow >= 1 && (narrow ==> \result.perRow === 1)
+  //@ ensures (!narrow && \result.perRow > 1) ==> \result.chosen.turn + 1 <= width
+  // The chosen layout is the snake with the choice's stations a row, its columns, and a turn past every label and tag
+  //@ ensures \result.chosen.rows.length === stations.length && \result.chosen.slots.length === stations.length && \result.chosen.xs.length === stations.length
+  //@ ensures stations.length > 0 ==> (\result.chosen.rows[0] === 0 && \result.chosen.slots[0] === 0)
+  //@ ensures forall(i: nat, i + 1 < \result.chosen.rows.length && i + 1 < \result.chosen.slots.length ==> ((\result.chosen.rows[i + 1] === \result.chosen.rows[i] && \result.chosen.slots[i + 1] === \result.chosen.slots[i] + 1) || (\result.chosen.rows[i + 1] === \result.chosen.rows[i] + 1 && \result.chosen.slots[i + 1] === 0)))
+  //@ ensures forall(i: nat, i < \result.chosen.slots.length ==> (\result.chosen.slots[i] >= 0 && \result.chosen.slots[i] < \result.perRow))
+  //@ ensures forall(i: nat, i < \result.chosen.rows.length ==> \result.chosen.rows[i] >= 0)
+  //@ ensures forall(i: nat, i + 1 < \result.chosen.rows.length && i + 1 < \result.chosen.slots.length ==> (\result.chosen.rows[i + 1] === \result.chosen.rows[i] + 1 ==> \result.chosen.slots[i] === \result.perRow - 1))
+  //@ ensures forall(i: nat, i < \result.chosen.xs.length && i < \result.chosen.rows.length && i < \result.chosen.slots.length ==> \result.chosen.xs[i] === (narrow ? 0 : (\result.chosen.rows[i] % 2 === 1 ? 2 + 12 * (\result.perRow - 1 - \result.chosen.slots[i]) : 2 + 12 * \result.chosen.slots[i])))
+  //@ ensures forall(i: nat, i < stations.length ==> (\result.chosen.xs[i] + larger(1, textAt(uni.labels, i).length) < \result.chosen.turn && \result.chosen.xs[i] + larger(1, textAt(asc.labels, i).length) < \result.chosen.turn))
+  //@ ensures forall(t: nat, t < tags.length ==> (numberAt(\result.chosen.xs, tags[t].station, 0) + textAt(uni.tags, t).length < \result.chosen.turn && numberAt(\result.chosen.xs, tags[t].station, 0) + textAt(asc.tags, t).length < \result.chosen.turn))
+  const fits: boolean[] = [];
+  let found = false;
+  let picked = 1;
+  let chosen: MapCandidate = { rows: [], slots: [], xs: [], starts: [], turn: 0 };
+  let j = 0;
+  while (j < 7) {
+    //@ invariant j <= 7 && fits.length === j
+    //@ invariant !found ==> picked === 1
+    //@ invariant found ==> (!narrow && picked >= 2 && chosen.turn + 1 <= width)
+    //@ invariant forall(k: nat, k < fits.length ==> (fits[k] <==> (found && perRowChoice(k) === picked)))
+    //@ invariant found ==> exists(k: nat, k < fits.length && perRowChoice(k) === picked)
+    //@ invariant found ==> (chosen.rows.length === stations.length && chosen.slots.length === stations.length && chosen.xs.length === stations.length)
+    //@ invariant found ==> (stations.length > 0 ==> (chosen.rows[0] === 0 && chosen.slots[0] === 0))
+    //@ invariant found ==> (forall(i: nat, i + 1 < chosen.rows.length && i + 1 < chosen.slots.length ==> ((chosen.rows[i + 1] === chosen.rows[i] && chosen.slots[i + 1] === chosen.slots[i] + 1) || (chosen.rows[i + 1] === chosen.rows[i] + 1 && chosen.slots[i + 1] === 0))))
+    //@ invariant found ==> (forall(i: nat, i < chosen.slots.length ==> (chosen.slots[i] >= 0 && chosen.slots[i] < picked)))
+    //@ invariant found ==> (forall(i: nat, i < chosen.rows.length ==> chosen.rows[i] >= 0))
+    //@ invariant found ==> (forall(i: nat, i + 1 < chosen.rows.length && i + 1 < chosen.slots.length ==> (chosen.rows[i + 1] === chosen.rows[i] + 1 ==> chosen.slots[i] === picked - 1)))
+    //@ invariant found ==> (forall(i: nat, i < chosen.xs.length && i < chosen.rows.length && i < chosen.slots.length ==> chosen.xs[i] === (narrow ? 0 : (chosen.rows[i] % 2 === 1 ? 2 + 12 * (picked - 1 - chosen.slots[i]) : 2 + 12 * chosen.slots[i]))))
+    //@ invariant found ==> (forall(i: nat, i < stations.length ==> (chosen.xs[i] + larger(1, textAt(uni.labels, i).length) < chosen.turn && chosen.xs[i] + larger(1, textAt(asc.labels, i).length) < chosen.turn)))
+    //@ invariant found ==> (forall(t: nat, t < tags.length ==> (numberAt(chosen.xs, tags[t].station, 0) + textAt(uni.tags, t).length < chosen.turn && numberAt(chosen.xs, tags[t].station, 0) + textAt(asc.tags, t).length < chosen.turn)))
+    //@ decreases 7 - j
+    const choice = perRowChoice(j);
+    let fit = false;
+    if (!narrow && !found && choice >= 2) {
+      const candidate = layoutCandidate(stations, moves, tags, uni, asc, width, choice, narrow);
+      if (fitsWidth(candidate.turn, width)) {
+        fit = true;
+        found = true;
+        picked = choice;
+        chosen = candidate;
+      }
+    }
+    fits.push(fit);
+    j = j + 1;
+  }
+  if (!found) chosen = layoutCandidate(stations, moves, tags, uni, asc, width, picked, narrow);
+  const perRow = narrow ? 1 : stationsPerRow(fits);
+  return { fits: fits, perRow: perRow, chosen: chosen };
+}
+
 /**
  * The metro map's layout: each station's place and each move's, from both styles' texts, so it never reads the style.
  * metro-rules.ts decides each number: how many stations a row holds, each column, each room, the turn and the starts.
@@ -1008,50 +1076,16 @@ export function metroLayout(stations: MapStation[], moves: MapMove[], tags: MapT
   //@ ensures \result.rowLine.length === \result.rowStart.length && \result.rowSize.length === \result.rowStart.length
   //@ ensures forall(q: nat, q < \result.rowLine.length ==> (\result.rowLine[q] >= 0 && \result.rowLine[q] + 2 <= \result.height))
   //@ ensures forall(i: nat, i < stations.length ==> (numberAt(\result.stationRow, i, 0) >= 0 && numberAt(\result.stationRow, i, 0) < \result.rowStart.length && numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) <= i && i < numberAt(\result.rowStart, numberAt(\result.stationRow, i, 0), 0) + numberAt(\result.rowSize, numberAt(\result.stationRow, i, 0), 0)))
-  //@ type j nat
   //@ type r nat
   //@ type moveAt nat
   //@ type leg nat
   const uni = mapTexts(stations, moves, tags, width, false);
   const asc = mapTexts(stations, moves, tags, width, true);
   const narrow = narrowMap(width);
-  // The largest choice whose layout ends before the width is taken; a narrow map takes one station a row
-  const fits: boolean[] = [];
-  let found = false;
-  let picked = 1;
-  let chosen: MapCandidate = { rows: [], slots: [], xs: [], starts: [], turn: 0 };
-  let j = 0;
-  while (j < 7) {
-    //@ invariant j <= 7 && fits.length === j
-    //@ invariant !found ==> picked === 1
-    //@ invariant found ==> (!narrow && picked >= 2 && chosen.turn + 1 <= width)
-    //@ invariant forall(k: nat, k < fits.length ==> (fits[k] <==> (found && perRowChoice(k) === picked)))
-    //@ invariant found ==> (chosen.rows.length === stations.length && chosen.slots.length === stations.length && chosen.xs.length === stations.length)
-    //@ invariant found ==> (stations.length > 0 ==> (chosen.rows[0] === 0 && chosen.slots[0] === 0))
-    //@ invariant found ==> (forall(i: nat, i + 1 < chosen.rows.length && i + 1 < chosen.slots.length ==> ((chosen.rows[i + 1] === chosen.rows[i] && chosen.slots[i + 1] === chosen.slots[i] + 1) || (chosen.rows[i + 1] === chosen.rows[i] + 1 && chosen.slots[i + 1] === 0))))
-    //@ invariant found ==> (forall(i: nat, i < chosen.slots.length ==> (chosen.slots[i] >= 0 && chosen.slots[i] < picked)))
-    //@ invariant found ==> (forall(i: nat, i < chosen.rows.length ==> chosen.rows[i] >= 0))
-    //@ invariant found ==> (forall(i: nat, i + 1 < chosen.rows.length && i + 1 < chosen.slots.length ==> (chosen.rows[i + 1] === chosen.rows[i] + 1 ==> chosen.slots[i] === picked - 1)))
-    //@ invariant found ==> (forall(i: nat, i < chosen.xs.length && i < chosen.rows.length && i < chosen.slots.length ==> chosen.xs[i] === (narrow ? 0 : (chosen.rows[i] % 2 === 1 ? 2 + 12 * (picked - 1 - chosen.slots[i]) : 2 + 12 * chosen.slots[i]))))
-    //@ invariant found ==> (forall(i: nat, i < stations.length ==> (chosen.xs[i] + larger(1, textAt(uni.labels, i).length) < chosen.turn && chosen.xs[i] + larger(1, textAt(asc.labels, i).length) < chosen.turn)))
-    //@ invariant found ==> (forall(t: nat, t < tags.length ==> (numberAt(chosen.xs, tags[t].station, 0) + textAt(uni.tags, t).length < chosen.turn && numberAt(chosen.xs, tags[t].station, 0) + textAt(asc.tags, t).length < chosen.turn)))
-    //@ decreases 7 - j
-    const choice = perRowChoice(j);
-    let fit = false;
-    if (!narrow && !found && choice >= 2) {
-      const candidate = layoutCandidate(stations, moves, tags, uni, asc, width, choice, narrow);
-      if (fitsWidth(candidate.turn, width)) {
-        fit = true;
-        found = true;
-        picked = choice;
-        chosen = candidate;
-      }
-    }
-    fits.push(fit);
-    j = j + 1;
-  }
-  if (!found) chosen = layoutCandidate(stations, moves, tags, uni, asc, width, picked, narrow);
-  const perRow = narrow ? 1 : stationsPerRow(fits);
+  const pick = chooseLayout(stations, moves, tags, uni, asc, width, narrow);
+  const fits = pick.fits;
+  const perRow = pick.perRow;
+  const chosen = pick.chosen;
   const rows = chosen.rows;
   const slots = chosen.slots;
   const xs = chosen.xs;

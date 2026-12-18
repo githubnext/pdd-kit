@@ -88,6 +88,12 @@ structure MapCandidate where
   turn : Int
 deriving Repr, Inhabited, DecidableEq
 
+structure LayoutChoice where
+  fits : Array Bool
+  perRow : Int
+  chosen : MapCandidate
+deriving Repr, Inhabited, DecidableEq
+
 structure RowDrawing where
   commands : Array MapCommand
   selected : Int
@@ -169,9 +175,6 @@ opaque turnColumn (ends : Array Int) : Int
 opaque tagShowsCount (x : Int) (bare : Int) (count : Int) (nextTag : Int) (turn : Int) : Bool
 @[grind] axiom tagShowsCount_spec (x : Int) (bare : Int) (count : Int) (nextTag : Int) (turn : Int) : (tagShowsCount x bare count nextTag turn ↔ x + bare + count < nextTag ∧ x + bare + count < turn)
 
-opaque narrowMap (width : Int) : Bool
-@[grind] axiom narrowMap_spec (width : Int) : (narrowMap width ↔ width < 5)
-
 opaque perRowChoice (j : Int) : Int
 @[grind] axiom perRowChoice_spec (j : Int) : (perRowChoice j = (if j = 0 then 8 else if j = 1 then 6 else if j = 2 then 5 else if j = 3 then 4 else if j = 4 then 3 else if j = 5 then 2 else if j = 6 then 1 else 0))
 
@@ -180,6 +183,9 @@ opaque fitsWidth (turn : Int) (width : Int) : Bool
 
 opaque stationsPerRow (fits : Array Bool) : Int
 @[grind] axiom stationsPerRow_spec (fits : Array Bool) : (stationsPerRow fits ≥ 1) ∧ (∀ i : Nat, i < fits.size → perRowChoice i > stationsPerRow fits → ¬(fits[i]!)) ∧ (stationsPerRow fits = 1 ∨ (∃ i : Nat, i < fits.size ∧ fits[i]! ∧ perRowChoice i = stationsPerRow fits))
+
+opaque narrowMap (width : Int) : Bool
+@[grind] axiom narrowMap_spec (width : Int) : (narrowMap width ↔ width < 5)
 
 opaque turnAt (row : Int) (turn : Int) : Int
 @[grind] axiom turnAt_spec (row : Int) (turn : Int) : (Int.tmod row 2 = 0 → turnAt row turn = turn) ∧ (Int.tmod row 2 = 1 → turnAt row turn = 0)

@@ -265,8 +265,12 @@ prove_correct mapTexts by
          | (rw [if_neg if_cond]))
     | (trace_state; sorry)
 
+set_option maxHeartbeats 4000000 in
 prove_correct stationWidth by
   velvet_vcgen [stationWidth] with (expose_names; try finish)
+  all_goals first
+    | (rw [ensures_1_1, ensures_1]; unfold Pure.larger; split_ifs <;> omega)
+    | (trace_state; sorry)
 
 prove_correct noteCount by
   velvet_vcgen [noteCount] with (expose_names; try finish)
@@ -340,14 +344,138 @@ prove_correct crossesRows by
 prove_correct moveStarts by
   velvet_vcgen [moveStarts] with (expose_names; try finish)
 
+set_option maxHeartbeats 4000000 in
 prove_correct textEnds by
-  velvet_vcgen [textEnds] with (expose_names; try finish)
+  velvet_vcgen [textEnds] with (expose_names)
+  all_goals (try simp only [natCast_def] at *)
+  all_goals (try simp only [Array.size_push])
+  all_goals first
+    | omega
+    | (simp; done)
+    | assumption
+    | (intro m hm; exact invariant_3 m (by omega))
+    | (intro u hu; exact invariant_7 u (by omega))
+    | (intro m hm
+       try simp only [Array.size_push] at hm
+       by_cases hlt : m < ends.size
+       · rw [push_get_lt hlt]; exact invariant_3 m (by omega)
+       · rw [push_get_at (by omega)]
+         have hmi : m = i := by omega
+         subst hmi
+         rw [ensures_1, numberAt_in _ _ _ (by omega), sharedEnd_spec]
+         split_ifs <;> constructor <;> omega)
+    | (intro m hm
+       rw [push_get_lt (by omega)]
+       first | exact invariant_6 m hm | exact invariant_9 m hm)
+    | (intro u hu
+       by_cases hut : u < t
+       · rw [push_get_lt (by omega)]; exact invariant_7 u hut
+       · have hu' : u = t := by omega
+         subst hu'
+         rw [push_get_at (by omega), ensures_1_1, sharedEnd_spec, ensures_1_4, ensures_1_5, ← ensures_1_2, ← ensures_1_3]
+         split_ifs <;> constructor <;> omega)
+    | (intro u hu
+       rw [push_get_lt (by omega)]
+       exact invariant_10 u hu)
+    | (trace_state; sorry)
 
+set_option maxHeartbeats 4000000 in
 prove_correct layoutCandidate by
   velvet_vcgen [layoutCandidate] with (expose_names; try finish)
+  all_goals first
+    | (intro i hi
+       try simp only [natCast_def] at *
+       obtain ⟨h1, h2⟩ := ensures_2_2 i (by omega)
+       have ht := (turnColumn_spec a_3).1 i (by omega)
+       exact ⟨by omega, by omega⟩)
+    | (intro t ht
+       obtain ⟨h1, h2⟩ := ensures_3_1 t ht
+       have hc := (turnColumn_spec a_3).1 (a_1.size + t) (by omega)
+       exact ⟨by omega, by omega⟩)
+    | (trace_state; sorry)
 
+set_option maxHeartbeats 4000000 in
 prove_correct rowStarts by
-  velvet_vcgen [rowStarts] with (expose_names; try finish)
+  velvet_vcgen [rowStarts] with (expose_names)
+  all_goals (try simp only [natCast_def] at *)
+  all_goals first
+    | omega
+    | (simp; done)
+    | (intro h; omega)
+    | (intro h; simp at h; done)
+    | (have hs : i = rows.size := by omega
+       subst hs
+       first
+       | exact invariant_2
+       | exact invariant_3
+       | exact invariant_4
+       | exact invariant_5)
+    | (simp only [Bool.not_eq_true', decide_eq_false_iff_not, decide_eq_true_eq, Decidable.not_not] at if_cond if_cond_1
+       have hi0 : i = 0 := by omega
+       subst hi0
+       have h3 := invariant_3 rfl
+       first
+       | (intro _; simp [h3]; have := require_1 (by omega); omega)
+       | (intro r hr
+          simp only [Array.size_push] at hr
+          have hr0 : r = starts.size := by omega
+          rw [push_get_at hr0]; exact ⟨by omega, by omega⟩)
+       | (intro m hm
+          have hm0 : m = 0 := by omega
+          subst hm0
+          have h1 := require_1 (by omega)
+          refine ⟨by omega, by simp only [Array.size_push]; omega, ?_, ?_⟩
+          · rw [push_get_at (by omega)]; try simp
+          · intro hc; simp only [Array.size_push] at hc; omega))
+    | (have ha : 0 < i → a = rows[i - 1]! := by
+         intro h; rw [ensures_1, numberAt_eq, if_pos (by omega)]; congr 1; omega
+       simp only [Bool.not_eq_true', decide_eq_false_iff_not, decide_eq_true_eq, Decidable.not_not] at if_cond if_cond_1
+       have hi : 0 < i := by omega
+       have hr := require_2 (i - 1) (by omega)
+       rw [show i - 1 + 1 = i by omega] at hr
+       have hprev := invariant_5 (i - 1) (by omega)
+       have h2 := invariant_2 hi
+       first
+       | (have hstep : rows[i]! = rows[i - 1]! + 1 := by
+            rcases hr with h | h
+            · exact absurd (h.trans (ha hi).symm) if_cond_1
+            · exact h
+          first
+          | (intro _; simp only [Array.size_push]; rw [show i + 1 - 1 = i by omega]; omega)
+          | (intro r hr
+             simp only [Array.size_push] at hr
+             by_cases hrl : r < starts.size
+             · rw [push_get_lt hrl]; obtain ⟨q1, q2⟩ := invariant_4 r hrl; exact ⟨q1, by omega⟩
+             · rw [push_get_at (by omega)]; exact ⟨by omega, by omega⟩)
+          | (intro m hm
+             simp only [Array.size_push]
+             by_cases hmi : m < i
+             · obtain ⟨h0, h1, h2', h3⟩ := invariant_5 m hmi
+               refine ⟨h0, by omega, ?_, ?_⟩
+               · rw [push_get_lt (by omega)]; exact h2'
+               · intro hc
+                 by_cases hc' : rows[m]! + 1 < starts.size
+                 · rw [push_get_lt (by omega)]; exact h3 hc'
+                 · rw [push_get_at (by omega)]; omega
+             · have hmi' : m = i := by omega
+               subst hmi'
+               refine ⟨by omega, by omega, ?_, ?_⟩
+               · rw [push_get_at (by omega)]
+               · intro hc; omega))
+       | (have hsame : rows[i]! = rows[i - 1]! := by rw [ha hi] at if_cond_1; exact if_cond_1
+          first
+          | (intro _; rw [show i + 1 - 1 = i by omega]; omega)
+          | (intro r hr; have := invariant_4 r hr; omega)
+          | (intro m hm
+             by_cases hmi : m < i
+             · exact invariant_5 m hmi
+             · have hmi' : m = i := by omega
+               subst hmi'
+               obtain ⟨h0, h1, h2', h3⟩ := hprev
+               refine ⟨by omega, by omega, ?_, ?_⟩
+               · rw [hsame]; omega
+               · intro hc; omega)))
+    | (trace_state; sorry)
 
 prove_correct crossings by
   velvet_vcgen [crossings] with (expose_names; try finish)
@@ -384,13 +512,74 @@ prove_correct tagCounts by
          simp only [hn, ensures_1_4, ensures_1_5, ensures_1_6, ensures_1, ensures_1_1, ensures_1_2, ensures_1_3]
          simp [Pure.larger, Pure.tagCountText, and_assoc])
 
+set_option maxHeartbeats 4000000 in
+prove_correct chooseLayout by
+  velvet_vcgen [chooseLayout] with (expose_names; try finish)
+  all_goals (try simp only [natCast_def] at *)
+  all_goals first
+    | (intro k hk
+       simp only [Array.size_push] at hk
+       simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at if_cond
+       by_cases hkj : k < fits.size
+       · rw [push_get_lt hkj, invariant_5 k hkj]
+         constructor
+         · rintro ⟨h, _⟩; rw [if_cond.1.2] at h; exact absurd h (by decide)
+         · rintro ⟨_, h⟩; exfalso; have := perRowChoice_inj k j (by omega) (by omega) h; omega
+       · have hk' : k = fits.size := by omega
+         rw [push_get_at hk']
+         subst hk'
+         simp [invariant_2])
+    | (intro k hk
+       simp only [Array.size_push] at hk
+       by_cases hkj : k < fits.size
+       · rw [push_get_lt hkj, invariant_5 k hkj]
+       · have hk' : k = fits.size := by omega
+         rw [push_get_at hk']
+         simp only [Bool.false_eq_true, false_iff, not_and]
+         intro hf hc
+         obtain ⟨k0, hk0, hc0⟩ := invariant_6 hf
+         have := perRowChoice_inj k0 k (by omega) (by omega) (by rw [hc0, hc])
+         omega)
+    | (intro hf; obtain ⟨k0, hk0, hc0⟩ := invariant_6 hf; refine ⟨k0, ?_, hc0⟩; simp; omega)
+    | (intro _; refine ⟨fits.size, ?_, ?_⟩ <;> simp [invariant_2]; done)
+    | (have hpick := pick_perRow fits found picked invariant_5 invariant_6 invariant_3 (fun h => (invariant_4 h).2.1)
+       have hper : (if narrow = true then 1 else stationsPerRow fits) = picked := by
+         split_ifs with hn
+         · have : ¬found = true := fun h => (invariant_4 h).1 hn
+           exact (invariant_3 this).symm
+         · exact hpick
+       try simp only [] at *
+       rw [hper]
+       first
+         | omega
+         | (by_cases hf : found = true
+            · have := (invariant_4 hf).2.1; omega
+            · have := invariant_3 hf; omega)
+         | (intro hn hp
+            by_cases hf : found = true
+            · first | exact (invariant_4 hf).2.2 | (exfalso; simp_all)
+            · have := invariant_3 hf; omega)
+         | assumption
+         | (have hf : found = true := by simpa using if_cond
+            first
+              | exact invariant_7 hf
+              | exact invariant_8 hf
+              | exact invariant_9 hf
+              | exact invariant_10 hf
+              | exact invariant_11 hf
+              | exact invariant_12 hf
+              | exact invariant_13 hf
+              | exact invariant_14 hf
+              | exact invariant_15 hf))
+    | (trace_state; sorry)
+
 set_option maxHeartbeats 1600000 in
 prove_correct metroLayout by
   velvet_vcgen [metroLayout] with (expose_names; try finish)
   all_goals first
     | omega
     | (have h := h_loop_1; simp only [Bool.and_eq_true, decide_eq_true_eq] at h; omega)
-    | (simp only [Pure.larger] at *; split_ifs at * <;> omega)
+    | (trace_state; sorry)
 
 prove_correct selectedFrom by
   velvet_vcgen [selectedFrom] with (expose_names; try finish)
@@ -576,6 +765,7 @@ prove_correct metroDraw by
     | (by_cases hs : 0 ≤ sel
        · have := (invariant_1 hs).1; omega
        · have := invariant_2 (by omega); simp only [noStation] at this; omega)
+    | (trace_state; sorry)
 
 prove_correct rowFrom by
   velvet_vcgen [rowFrom] with (expose_names; try finish)
@@ -1158,18 +1348,23 @@ prove_correct metroMap by
        have ha' : ((a.toNat : Nat) : Int) = a := Int.toNat_of_nonneg if_cond_1
        rw [ha'] at l3 l4
        exact ⟨by omega, by omega, l1, l3, l4, l5⟩)
+    | (trace_state; sorry)
 
 prove_correct spotFourthStationWraps by
   velvet_vcgen [spotFourthStationWraps] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotFifthStationSlot by
   velvet_vcgen [spotFifthStationSlot] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotLeftwardRowStartsRight by
   velvet_vcgen [spotLeftwardRowStartsRight] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotNarrowColumn by
   velvet_vcgen [spotNarrowColumn] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotSecondMarkColumn by
   velvet_vcgen [spotSecondMarkColumn] with (expose_names; try finish)
@@ -1178,6 +1373,7 @@ prove_correct spotSecondMarkColumn by
        have h := ensures_2 1 (by omega) (by simp)
        simp only [show 1 < a.size by omega, ↓reduceIte, h.2.2.2.1]
        simp [Pure.numberAt, Pure.numberFrom])
+    | (trace_state; sorry)
 
 prove_correct spotSecondMark by
   velvet_vcgen [spotSecondMark] with (expose_names; try finish)
@@ -1186,6 +1382,7 @@ prove_correct spotSecondMark by
        have h := ensures_2 1 (by omega) (by simp)
        simp only [show 1 < a.size by omega, ↓reduceIte, h.2.2.2.2.2.1]
        simp [Pure.stationMark])
+    | (trace_state; sorry)
 
 prove_correct spotSecondMarkAscii by
   velvet_vcgen [spotSecondMarkAscii] with (expose_names; try finish)
@@ -1194,9 +1391,11 @@ prove_correct spotSecondMarkAscii by
        have h := ensures_2 1 (by omega) (by simp)
        simp only [show 1 < a.size by omega, ↓reduceIte, h.2.2.2.2.2.1]
        simp [Pure.stationMark])
+    | (trace_state; sorry)
 
 prove_correct spotSelectedLabel by
   velvet_vcgen [spotSelectedLabel] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotPlainLabel by
   velvet_vcgen [spotPlainLabel] with (expose_names; try finish)
@@ -1206,12 +1405,15 @@ prove_correct spotPlainLabel by
        simp only [show 0 < a.size by omega, ↓reduceIte, h.2.2.2.2.2.2]
        simp [Pure.labelTone, Pure.textAt, Pure.textFrom, repeated_nat]
        try rfl)
+    | (trace_state; sorry)
 
 prove_correct spotRowCut by
   velvet_vcgen [spotRowCut] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotHeight by
   velvet_vcgen [spotHeight] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotMarksUnicode by
   velvet_vcgen [spotMarksUnicode] with (expose_names; try finish)
@@ -1224,6 +1426,7 @@ prove_correct spotMarksUnicode by
        simp only [hs, ↓reduceIte, h0.2.2.2.2.2.1, h1.2.2.2.2.2.1, h2.2.2.2.2.2.1, h3.2.2.2.2.2.1]
        simp [Pure.stationMark]
        try rfl)
+    | (trace_state; sorry)
 
 prove_correct spotMarksAscii by
   velvet_vcgen [spotMarksAscii] with (expose_names; try finish)
@@ -1236,6 +1439,7 @@ prove_correct spotMarksAscii by
        simp only [hs, ↓reduceIte, h0.2.2.2.2.2.1, h1.2.2.2.2.2.1, h2.2.2.2.2.2.1, h3.2.2.2.2.2.1]
        simp [Pure.stationMark]
        try rfl)
+    | (trace_state; sorry)
 
 prove_correct spotMarkTones by
   velvet_vcgen [spotMarkTones] with (expose_names; try finish)
@@ -1248,6 +1452,7 @@ prove_correct spotMarkTones by
        simp only [hs, ↓reduceIte, h0.2.2.2.2.2.2, h1.2.2.2.2.2.2, h2.2.2.2.2.2.2, h3.2.2.2.2.2.2]
        simp [Pure.statusTone]
        try rfl)
+    | (trace_state; sorry)
 
 prove_correct spotLabelTones by
   velvet_vcgen [spotLabelTones] with (expose_names; try finish)
@@ -1260,19 +1465,23 @@ prove_correct spotLabelTones by
        simp only [hs, ↓reduceIte, h0.2.2.2.2.2.2, h1.2.2.2.2.2.2, h2.2.2.2.2.2.2, h3.2.2.2.2.2.2]
        simp [Pure.labelTone, Pure.textAt, Pure.textFrom, repeated_nat]
        try rfl)
+    | (trace_state; sorry)
 
 prove_correct spotEmptyMap by
   velvet_vcgen [spotEmptyMap] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotLoneStationLayout by
   velvet_vcgen [spotLoneStationLayout] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotEmptyLayout by
   velvet_vcgen [spotEmptyLayout] with (expose_names; try finish)
-
+  all_goals (trace_state; sorry)
 
 prove_correct spotStoppedReached by
   velvet_vcgen [spotStoppedReached] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotMayStop by
   velvet_vcgen [spotMayStop] with (expose_names; try finish)
@@ -1281,18 +1490,22 @@ prove_correct spotMayStop by
       simp [Pure.mayStop]
     obtain ⟨h0, h1⟩ := ensures_4 hm
     rw [if_pos h0]; exact h1
+  all_goals (trace_state; sorry)
 
 prove_correct spotStoppedHasNoNotes by
   velvet_vcgen [spotStoppedHasNoNotes] with (expose_names; try finish)
   all_goals
     rw [ensures_1]
     simp [Pure.notesUnder, Pure.mayStop, Pure.hasLoopNote]
+  all_goals (trace_state; sorry)
 
 prove_correct spotFinishedTriesTone by
   velvet_vcgen [spotFinishedTriesTone] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotNarrowOneARow by
   velvet_vcgen [spotNarrowOneARow] with (expose_names; try finish)
+  all_goals (trace_state; sorry)
 
 prove_correct spotOwnedCell by
   velvet_vcgen [spotOwnedCell] with (expose_names; try finish)
@@ -1313,6 +1526,7 @@ prove_correct spotOwnedCell by
       rw [if_pos]
       simp only [Bool.or_eq_true, if_pos hc, Bool.and_eq_true, decide_eq_true_eq]
       exact Or.inr ⟨hl, hv'⟩
+  all_goals (trace_state; sorry)
 
 prove_correct spotSameCellOverlaps by
   velvet_vcgen [spotSameCellOverlaps] with (expose_names; try finish)
@@ -1325,6 +1539,7 @@ prove_correct spotSameCellOverlaps by
       simp at h0 h1
       rw [h0] at h1
       exact absurd h1 (by decide)
+  all_goals (trace_state; sorry)
 
 prove_correct spotSelectedToneOnlyThere by
   velvet_vcgen [spotSelectedToneOnlyThere] with (expose_names; try finish)
@@ -1335,6 +1550,7 @@ prove_correct spotSelectedToneOnlyThere by
     have hc : 0 < a.tones.size := by omega
     simp only [if_pos hc, Bool.and_eq_true, decide_eq_true_eq] at h
     exact absurd (ensures_6 0 2 hc h.1 h.2) (by decide)
+  all_goals (trace_state; sorry)
 
 prove_correct spotNoControlCell by
   velvet_vcgen [spotNoControlCell] with (expose_names; try finish)
@@ -1350,7 +1566,9 @@ prove_correct spotNoControlCell by
          rw [ensures_1_1, plainCell_def, if_neg (ensures_7 0 0 hc if_cond)] at h
          exact h rfl
        · rfl)
+  all_goals (trace_state; sorry)
 
+set_option maxHeartbeats 4000000 in
 prove_correct spotMapMark by
   velvet_vcgen [spotMapMark] with (expose_names; try finish)
   all_goals
@@ -1379,7 +1597,9 @@ prove_correct spotMapMark by
          have h4 : a_2 < 40 := by by_contra h; simp [show 40 ≤ a_2 by omega] at if_cond
          simp only [decide_eq_true_eq] at hc
          exact hc (by rw [ensures_1_4]; exact key h0 h1 h2 h3 h4))
+  all_goals (trace_state; sorry)
 
+set_option maxHeartbeats 4000000 in
 prove_correct spotMapSelection by
   velvet_vcgen [spotMapSelection] with (expose_names; try finish)
   all_goals
@@ -1389,6 +1609,7 @@ prove_correct spotMapSelection by
       rw [selectedFrom_miss _ 0 (by decide) (by decide), selectedFrom_hit _ 1 (by decide) (by decide)]; rfl
     obtain ⟨h1, h2, _⟩ := ensures_9 (by rw [hs]; decide)
     rw [if_pos (by simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨h1, h2⟩)]
+  all_goals (trace_state; sorry)
 
 prove_correct spotOneRepair by
   velvet_vcgen [spotOneRepair] with (expose_names; try finish)

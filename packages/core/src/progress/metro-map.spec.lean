@@ -786,4 +786,31 @@ theorem tagText_plan10 (asc : Bool) :
   rw [c1]
   cases asc <;> simp only [m1, m2, Pure.glyph, Bool.false_eq_true, ↓reduceIte] <;> decide
 
+/-- A choice's flags pick it: with every flag set exactly at the choice picked, stationsPerRow gives that choice. -/
+theorem pick_perRow (fits : Array Bool) (found : Bool) (picked : Int)
+    (hf : ∀ k < fits.size, fits[k]! = true ↔ (found = true ∧ perRowChoice k = picked))
+    (hex : found = true → ∃ k, k < fits.size ∧ perRowChoice k = picked)
+    (hp : ¬found = true → picked = 1) (hge : found = true → 2 ≤ picked) :
+    stationsPerRow fits = picked := by
+  obtain ⟨s1, s2, s3⟩ := stationsPerRow_spec fits
+  by_cases hfound : found = true
+  · obtain ⟨k0, hk0, hc0⟩ := hex hfound
+    have hfk0 : fits[k0]! = true := (hf k0 hk0).2 ⟨hfound, hc0⟩
+    rcases s3 with h1 | ⟨i, hi, hfi, hci⟩
+    · exfalso
+      have h2 := hge hfound
+      exact s2 k0 hk0 (by rw [hc0, h1]; omega) hfk0
+    · have := ((hf i hi).1 hfi).2
+      omega
+  · rcases s3 with h1 | ⟨i, hi, hfi, _⟩
+    · rw [h1, hp hfound]
+    · exact absurd ((hf i hi).1 hfi).1 hfound
+
+/-- No two of the seven choices are the same number of stations a row. -/
+theorem perRowChoice_inj (k j : Nat) (hk : k < 7) (hj : j < 7) (h : perRowChoice k = perRowChoice j) : k = j := by
+  rw [perRowChoice_spec, perRowChoice_spec] at h
+  rcases (show k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 by omega) with e | e | e | e | e | e | e <;>
+    rcases (show j = 0 ∨ j = 1 ∨ j = 2 ∨ j = 3 ∨ j = 4 ∨ j = 5 ∨ j = 6 by omega) with f | f | f | f | f | f | f <;>
+    subst e <;> subst f <;> simp at h ⊢
+
 end MetroMap
