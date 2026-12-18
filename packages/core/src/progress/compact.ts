@@ -57,6 +57,14 @@ export function plainChar(c: string): boolean {
   return (c >= " " && c <= "~") || c === "×";
 }
 
+/** A status in the checklist's words, as the first of a station's words names it: done, now, to do or stopped. */
+//@ pure
+export function statusWord(status: "done" | "now" | "to-do" | "stopped"): string {
+  // Note: the checklist's status words.
+  //@ ensures \result === (status === "done" ? "done" : status === "now" ? "now" : status === "to-do" ? "to do" : "stopped")
+  return status === "done" ? "done" : status === "now" ? "now" : status === "to-do" ? "to do" : "stopped";
+}
+
 /** What ends a cut name: … in Unicode, and . in ASCII. */
 //@ pure
 export function cutMark(ascii: boolean): string {
@@ -274,6 +282,8 @@ export function compactDrawing(statuses: ("done" | "now" | "to-do" | "stopped")[
   //@ requires forall(k: nat, k < 8 ==> redone[k] >= 0 && redone[k] <= 99 && redoneTexts[k] === digitsOf(redone[k])) && redone[7] === 0
   // Note: the words are plain text, at most four for each station.
   //@ requires forall(k: nat, k < 8 ==> words[k].length <= 4 && forall(j: nat, j < words[k].length ==> forall(i: nat, i < words[k][j].length ==> plainChar(words[k][j].slice(i, i + 1)))))
+  // Note: each station's words start with its status, in the checklist's words.
+  //@ requires forall(k: nat, k < 8 ==> words[k].length >= 1 && words[k][0] === statusWord(statuses[k]))
   // Note: one item is selected, a station or the hooks of a move back.
   //@ requires selected >= 0 ==> forall(k: nat, k < 8 ==> !chosen[k])
   // Note: the hooks take the top rows, then the line, the label and the stage names, one row each; every slot keeps its index.

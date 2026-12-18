@@ -1,4 +1,4 @@
-import { columnsOf, fitColumns } from "./columns.ts";
+import { brokenColumns, columnsOf, fitColumns } from "./columns.ts";
 import { milestoneShortName, statusMarkOf } from "./marks.ts";
 import { printedText } from "../workflows/lib/printed-path.ts";
 import { finishesMilestone, milestoneOf, milestones, tryCaps, waitingOn, type PlanStep, type WaitingOn } from "./progress-rules.ts";
@@ -521,6 +521,39 @@ function wrap(text: string, room: number, style: RenderStyle): string[] {
 const keptTogether = (text: string, room: number): string =>
   text.replace(/\([^()]*\)/g, group => width(group) <= room ? group.replaceAll(" ", "\u00a0") : group);
 
+/**
+ * `text` wrapped at spaces to `room` columns a line with nothing cut: a word longer than the room is broken across
+ * lines, so a selected item is named in full however long its words.
+ */
+function wrapWhole(text: string, room: number): string[] {
+  const lines: string[] = [];
+  let line = "";
+  for (const word of text.split(" ")) {
+    const joined = line === "" ? word : `${line} ${word}`;
+    if (width(joined) <= room) line = joined;
+    else if (width(word) <= room) {
+      if (line !== "") lines.push(line);
+      line = word;
+    } else {
+      // Too long for any line: its first piece goes after what the line holds when there is room for one character.
+      const start = line === "" ? "" : `${line} `;
+      const pieces = brokenColumns(word, room);
+      const first = brokenColumns(pieces[0]!, Math.max(1, room - width(start)));
+      if (width(start) < room && width(start) + width(first[0]!) <= room) {
+        lines.push(start + first[0]!);
+        const rest = brokenColumns(word.slice(first[0]!.length), room);
+        lines.push(...rest.slice(0, -1));
+        line = rest.at(-1)!;
+      } else {
+        if (line !== "") lines.push(line);
+        lines.push(...pieces.slice(0, -1));
+        line = pieces.at(-1)!;
+      }
+    }
+  }
+  return [...lines, line];
+}
+
 /** The spans before a row's name: the pointer, then a step's mark and the space after it. */
 const nameStart = (row: ChecklistRow): number => row.kind === "decision" ? 1 : 3;
 
@@ -552,7 +585,7 @@ function wrappedName(row: ChecklistRow, style: RenderStyle, columns: number): st
   const name = row.left.slice(at);
   const indent = width(spanText(prefix));
   const tone = name[0]?.tone;
-  const lines = wrap(spanText(name), Math.max(8, columns - indent), style);
+  const lines = wrapWhole(spanText(name), Math.max(1, columns - indent));
   const out = lines.map((line, index) => `${index === 0 ? paintSpans(prefix, style) : " ".repeat(indent)}${paintSpans([{ text: line, ...tone === undefined ? {} : { tone } }], style)}`);
   let used = indent + width(lines.at(-1)!);
   let first = true;
@@ -563,9 +596,12 @@ function wrappedName(row: ChecklistRow, style: RenderStyle, columns: number): st
       out[out.length - 1] += `${lead}${paintSpans(unit.spans, style)}`;
       used += width(lead) + width(text);
     } else {
-      const spans = unit.lead === ", " ? unit.spans.map(span => ({ ...span, tone: "muted" as const })) : unit.spans;
-      out.push(`${" ".repeat(indent + 2)}${paintSpans(spans, style, Math.max(1, columns - indent - 2))}`);
-      used = indent + 2 + Math.min(width(text), Math.max(1, columns - indent - 2));
+      // A fact that starts a line goes dim, and one longer than a line goes on over the next lines, so nothing is cut.
+      const tone = unit.lead === ", " ? "muted" as const : unit.spans[0]?.tone;
+      const room = Math.max(1, columns - indent - 2);
+      const pieces = unit.spans.length === 1 || unit.lead === ", " ? wrapWhole(text, room) : [text];
+      for (const piece of pieces) out.push(`${" ".repeat(indent + 2)}${pieces.length === 1 ? paintSpans(unit.lead === ", " ? unit.spans.map(span => ({ ...span, tone: "muted" as const })) : unit.spans, style, room) : paintSpans([{ text: piece, ...tone === undefined ? {} : { tone } }], style)}`);
+      used = indent + 2 + width(pieces.at(-1)!);
     }
     first = false;
   }

@@ -36,10 +36,9 @@ function wordsOf(item: ProgressItem, ascii: boolean): string[] {
   return words;
 }
 
-/** The milestones each selected move back, or "+N earlier" fold, went back to: the hooks that show the selection. */
-function chosenTargets(items: readonly ProgressItem[], selected: string | undefined): boolean[] {
+/** The milestones a selected move back, or "+N earlier" fold, went back to: the hooks that show the selection. */
+function chosenTargets(item: ProgressItem | undefined): boolean[] {
   const chosen = Array.from({ length: 8 }, () => false);
-  const item = selected === undefined ? undefined : items.find(entry => entry.key === selected && (entry.jump !== undefined || entry.folded !== undefined));
   if (item?.jump !== undefined && item.jump.to >= 0 && item.jump.to < 8) chosen[item.jump.to] = true;
   if (item?.folded !== undefined) for (const entry of item.entries ?? []) {
     if (!isPlanStep(entry.step)) continue;
@@ -88,9 +87,11 @@ export const compactRows: GraphRows = (content: GraphContent, width: number, sty
   // which names the count in words. Nothing moves back to ship, so its count is 0.
   if (redone.some(count => count > maxCount) || redone[7] !== 0) throw new Error(`compact line: a step was redone more than ${maxCount} times`);
   const statuses: StepStatus[] = stations.map(item => item.status);
-  const selected = stations.findIndex(item => item.key !== undefined && item.key === content.selected);
-  // One item is selected: a station, or a move back or fold, whose hooks show it.
-  const chosen = selected >= 0 ? Array.from({ length: 8 }, () => false) : chosenTargets(items, content.selected);
+  // One item is selected: the first with the key, as the panel's row that names the selection finds it. A station shows
+  // it on its mark, and a move back or fold on its hooks.
+  const item = content.selected === undefined ? undefined : items.find(entry => entry.key === content.selected);
+  const selected = item?.milestone !== undefined ? stations.indexOf(item) : -1;
+  const chosen = selected >= 0 ? Array.from({ length: 8 }, () => false) : chosenTargets(item);
   const drawWidth = width < narrowest ? narrowest : width;
   if (!Number.isSafeInteger(drawWidth)) return [];
   const drawn = compactDrawing(statuses, redone, redone.map(count => Number.isSafeInteger(count) ? digitsOf(count) : ""), stations.map(item => wordsOf(item, ascii)), selected, chosen, drawWidth, ascii, style.paint !== undefined);

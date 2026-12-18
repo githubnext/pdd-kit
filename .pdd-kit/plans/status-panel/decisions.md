@@ -1,6 +1,27 @@
 Status: draft
 
-# Intent review
+# Intent review: the question for you
+
+**Does this plan match what you meant?** Not answered yet.
+
+It covers the panel's selection, modelled in TLA+ and checked by TLC on bounded runs:
+
+- **Behavior:** g switches view and keeps the selected item; moves back and +N earlier folds are selectable; Enter on a fold opens or folds it and keeps the selection; a reload keeps a surviving selection, else selects the last step.
+- **Conditions:** at most five moves back, two folds in a smaller configuration, no liveness, and the MaxReads3 stress configuration not run.
+- **Scope:** the model of `progressPanel`; a replay of the real Atomic and Pi handlers agreed on 124 traces. Your earlier answer for #648 stands for the preview cache.
+- **Trust limits:** the model's fidelity to view.ts rests on the replay.
+
+Answer with one of:
+
+- **Matches my intent**
+- **Change the intent**: name the promise to change.
+- **Explain or simplify**: another example or a diagram, with the same promises.
+- **Review the formal spec**
+
+You chose to give one intent review, on these restructured plans. Start with the `pdd-graph` plan: it lists the seven entrypoints, says for each what is proven, modelled, tested only and trusted, and names the unit plans below it. Your answer goes in this file; the plan stays a draft until then.
+
+# Intent review for #648
+
 
 **Matches my intent.** The maintainer confirmed the following scope for [#648](https://github.com/githubnext/pdd-kit/pull/648).
 
@@ -73,3 +94,7 @@ What stays unchecked:
 - A run of Tabs has no event in the model. It is a Trusted Computing Base entry that tests of the running panel check.
 
 Still open: an answered question without a link previews as "This step was recorded before pdd-kit kept links to the chat." It says step although the row is an answered question. The words come from `placeChat` in `chat-preview.ts`, which /pdd-status shares.
+
+# In the restructure
+
+- status-panel is the TLA+ model under the `pdd-graph` plan's entrypoints 1, 2 and 3. Its model didn't change. Its own plan still lists those three host entrypoints; the `pdd-graph` plan adds each one's chain to the proven units and the gaps.

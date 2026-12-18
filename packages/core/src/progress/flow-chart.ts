@@ -270,7 +270,8 @@ export function armAt(axis: number, right: number, repairs: number): number {
   // @ ensures \result >= right + 3 && \result >= axis + (" " + repairWords(repairs) + " ").length + 3
   // Note: as close as both allow.
   // @ ensures \result === armColumn(axis, right, (" " + repairWords(repairs) + " ").length > 11 ? (" " + repairWords(repairs) + " ").length : 11)
-  return armColumn(axis, right, (" " + repairWords(repairs) + " ").length > 11 ? (" " + repairWords(repairs) + " ").length : 11);
+  // Note: the chart's columns come from lengths, so they are safe integers; any other has no arm past its box.
+  return Number.isSafeInteger(axis) && Number.isSafeInteger(right) ? armColumn(axis, right, (" " + repairWords(repairs) + " ").length > 11 ? (" " + repairWords(repairs) + " ").length : 11) : right;
 }
 
 /** `row` with the part `text` at column `col` after its parts. */
@@ -517,7 +518,7 @@ export function shortestName(m: number): string {
 export function nameOf(m: number): string {
   // Note: the short name the checklist's rows and the other drawings use, written out.
   // @ ensures \result === boxName(m)
-  return milestoneShortName(m) + (isQuestion(m) ? "?" : "");
+  return (Number.isSafeInteger(m) ? milestoneShortName(m) : "") + (isQuestion(m) ? "?" : "");
 }
 
 /** A status's mark in a style, from marks.ts. */
@@ -907,7 +908,8 @@ export function belowAt(rails: FlowRails, t: number): number {
 export function railAt(rails: FlowRails, t: number, ascii: boolean): number {
   // Note: the return line's column by how many lines stand left of it.
   // @ ensures \result === railColumn(t >= 0 && t < rails.below.length ? rails.below[t] : 0, ascii)
-  return railColumn(belowAt(rails, t), ascii);
+  const rank = belowAt(rails, t);
+  return Number.isSafeInteger(rank) ? railColumn(rank, ascii) : 0;
 }
 
 /** Whether the count below each milestone grows by one at each milestone with a return line. */
@@ -957,7 +959,10 @@ export function putRails(row: Row2, rails: FlowRails, bound: number, drawn: numb
 /** Whether `at` is the wide chart's columns at `width` in a style, for its boxes and jumps and return lines. */
 // @ pure
 export function geometryFits(at: FlowGeometry, rails: FlowRails, width: number, ascii: boolean): boolean {
-  return at.free === railColumn(belowAt(rails, 8), ascii) && at.axis === spineColumn(spineBand(width, ascii), at.free, at.widest, at.half) && at.leftStop === 19;
+  const rank = belowAt(rails, 8);
+  const band = Number.isSafeInteger(width) ? spineBand(width, ascii) : 0;
+  return Number.isSafeInteger(rank) && Number.isSafeInteger(band) && Number.isSafeInteger(at.free) && Number.isSafeInteger(at.widest) && Number.isSafeInteger(at.half)
+    && at.free === railColumn(rank, ascii) && at.axis === spineColumn(band, at.free, at.widest, at.half) && at.leftStop === 19;
 }
 
 /** Half of `len`, rounded down, with its contract: how far left of the spine a box that long starts. */
@@ -986,10 +991,13 @@ export function geometryOf(boxes: FlowBox[], jumps: FlowJump[], rails: FlowRails
   // @ ensures forall(k: nat, k < boxes.length && boxes[k].folded > 0 ==> 1 + foldWords(boxes[k].folded).length <= \result.widest)
   // @ ensures forall(j: nat, j < jumps.length ==> jumpLabelLength(jumps[j].from, jumps[j].clock, ascii) <= \result.widest)
   // @ ensures forall(k: nat, k < boxes.length ==> halfLength(boxLength(boxes[k], ascii)) <= \result.half)
-  const free = railColumn(belowAt(rails, 8), ascii);
+  // Note: every count and length here is a safe integer, and so is a width flow.ts hands over; any other draws column 0.
+  const rank = belowAt(rails, 8);
+  const free = Number.isSafeInteger(rank) ? railColumn(rank, ascii) : 0;
   const widest = widestLabel(boxes, jumps, ascii);
   const half = halfOf(widestBox(boxes, ascii));
-  const axis = spineColumn(spineBand(width, ascii), free, widest, half);
+  const band = Number.isSafeInteger(width) ? spineBand(width, ascii) : 0;
+  const axis = Number.isSafeInteger(band) && Number.isSafeInteger(free) && Number.isSafeInteger(widest) && Number.isSafeInteger(half) ? spineColumn(band, free, widest, half) : 0;
   // The left stop, `blocked · stop ◀┄┄┄`, takes 19 columns in either style.
   const leftStop = 19;
   return { free, axis, leftStop, widest, half };
@@ -1000,7 +1008,7 @@ export function geometryOf(boxes: FlowBox[], jumps: FlowJump[], rails: FlowRails
 export function boxStart(axis: number, len: number, half: number, free: number): number {
   // @ requires 2 * half <= len && len <= 2 * half + 1
   // @ ensures \result === boxLeft(axis, len, half, free) && \result >= free && 2 * (axis - \result) <= len
-  return boxLeft(axis, len, half, free);
+  return Number.isSafeInteger(axis) && Number.isSafeInteger(len) && Number.isSafeInteger(half) && Number.isSafeInteger(free) ? boxLeft(axis, len, half, free) : free;
 }
 
 /** How long the arrow from a return line at `rail` to a box starting at `left` runs: flow-rules' arrowLength, its precondition checked here. */
@@ -1008,14 +1016,14 @@ export function arrowRun(rail: number, left: number): number {
   // @ requires left >= rail + 2
   // Each return line ends at the box its jumps went back to
   // @ ensures rail + 1 + \result + 1 === left && \result >= 0
-  return arrowLength(rail, left);
+  return Number.isSafeInteger(rail) && Number.isSafeInteger(left) ? arrowLength(rail, left) : 0;
 }
 
 /** How long the line from a jump's label to the spine runs: flow-rules' jumpFill, its precondition checked here. */
 export function fillRun(axis: number, free: number, labelLen: number): number {
   // @ requires axis >= free + labelLen + 1
   // @ ensures free + labelLen + \result === axis && \result >= 1
-  return jumpFill(axis, free, labelLen);
+  return Number.isSafeInteger(axis) && Number.isSafeInteger(free) && Number.isSafeInteger(labelLen) ? jumpFill(axis, free, labelLen) : 0;
 }
 
 /** The fullest of a row's shapes that fits both styles at `width`, or the last: flow-rules' shapeIndex, its precondition checked here. */
@@ -1023,7 +1031,7 @@ export function shapeChoice(width: number, lengths: number[], asciiLengths: numb
   // @ requires lengths.length >= 1 && asciiLengths.length === lengths.length
   // @ ensures \result >= 0 && \result < lengths.length
   // @ ensures \result + 1 === lengths.length || (lengths[\result] <= width && asciiLengths[\result] <= width)
-  return shapeIndex(width, lengths, asciiLengths);
+  return Number.isSafeInteger(width) ? shapeIndex(width, lengths, asciiLengths) : lengths.length - 1;
 }
 
 /**
@@ -1054,7 +1062,9 @@ export function acrossText(rails: FlowRails, target: number, m: number, drawn: n
 /** Where box `b` of the wide chart starts in a style. */
 // @ pure
 export function boxLeftAt(b: FlowBox, at: FlowGeometry, ascii: boolean): number {
-  return boxLeft(at.axis, boxLength(b, ascii), halfLength(boxLength(b, ascii)), at.free);
+  const len = boxLength(b, ascii);
+  const half = halfLength(len);
+  return Number.isSafeInteger(at.axis) && Number.isSafeInteger(len) && Number.isSafeInteger(half) && Number.isSafeInteger(at.free) ? boxLeft(at.axis, len, half, at.free) : at.free;
 }
 
 /** The column of security's loop arm in a style. */
@@ -1070,7 +1080,8 @@ export function armOf(b: FlowBox, at: FlowGeometry, ascii: boolean): number {
 /** Whether `at` is the wide chart's columns in a style: the labels start where a return line after the last would stand, and the spine stands clear of them. */
 // @ pure
 export function columnsFit(at: FlowGeometry, rails: FlowRails, ascii: boolean): boolean {
-  return at.free === railColumn(belowAt(rails, 8), ascii) && at.axis >= at.free + at.widest + 1 && at.axis >= at.free + at.half && at.widest >= 0 && at.half >= 0 && at.leftStop === 19;
+  const rank = belowAt(rails, 8);
+  return Number.isSafeInteger(rank) && at.free === railColumn(rank, ascii) && at.axis >= at.free + at.widest + 1 && at.axis >= at.free + at.half && at.widest >= 0 && at.half >= 0 && at.leftStop === 19;
 }
 
 /** Whether box `b` stands clear of the spine at `at`: its half and its fold's label fit the room `at` keeps for them. */
@@ -1526,7 +1537,7 @@ export function jumpShapes(m: number, j: FlowJump, joint: string, picked: boolea
   // @ ensures forall(k: nat, forall(p: nat, k < \result.length && p < \result[k].u.length ==> \result[k].u[p].box === noPart()))
   const noItem = noPart();
   const tone = picked ? "selected" : "done";
-  const name = milestoneShortName(j.to);
+  const name = Number.isSafeInteger(j.to) ? milestoneShortName(j.to) : "";
   const short = shortestName(j.to);
   const word = jumpWord(m);
   const jointU = glyph(joint, false);
@@ -2294,13 +2305,15 @@ export function flowChart(given: FlowBox[], givenJumps: FlowJump[], width: numbe
   const rails = railsOf(jumps);
   const atU = geometryOf(boxes, jumps, rails, width, false);
   const atA = geometryOf(boxes, jumps, rails, width, true);
-  const beside = stopsBeside(width, atU.axis, atU.free, atU.leftStop, atA.axis, atA.free, atA.leftStop);
+  const beside = Number.isSafeInteger(width) && Number.isSafeInteger(atU.axis) && Number.isSafeInteger(atU.free) && Number.isSafeInteger(atU.leftStop)
+    && Number.isSafeInteger(atA.axis) && Number.isSafeInteger(atA.free) && Number.isSafeInteger(atA.leftStop)
+    && stopsBeside(width, atU.axis, atU.free, atU.leftStop, atA.axis, atA.free, atA.leftStop);
   const wide = wideChart(boxes, jumps, rails, pick, atU, atA, beside);
   const wideU = styleRows(wide.rows, false);
   const wideA = styleRows(wide.rows, true);
   const lengthsU = lengthsOfRows(wide.rows, false);
   const lengthsA = lengthsOfRows(wide.rows, true);
-  if (wideFits(width, lengthsU, lengthsA)) {
+  if (Number.isSafeInteger(width) && wideFits(width, lengthsU, lengthsA)) {
     return { unicode: wideU, ascii: wideA, kinds: wide.kinds, boxRows: wide.boxRows, selectedRow: wide.picked, wide: true, wideU, wideA, atU, atA, rails };
   }
   const narrow = narrowChart(boxes, jumps, width, pick);

@@ -1,10 +1,28 @@
 Status: draft
 
-# Intent review
+# Intent review: the question for you
 
-Nobody has reviewed this plan's intent yet. The question "Does this plan match what you meant?" is still open, so the plan isn't ready to prove until someone answers it.
+**Does this plan match what you meant?** Not answered yet.
 
-Both independent reviewers approved this unit in the same round, the fifth. The plan is reviewed, and it now waits on your intent review.
+It covers the metro map, proven with LemmaScript for every input:
+
+- **Behavior:** how many stations a row holds, the snake order, each column, the turns and every text's room (metro-rules.ts); and the drawn cells: each mark at its cell in its tone, the labels, the selection once, no control character, no row past the width (metro-map.ts).
+- **Conditions:** the cells hold each text only when no two parts overlap; the map reports an overlap, metro.ts throws and the panel shows the checklist.
+- **Scope:** metro-rules.ts (closed) and metro-map.ts, **in its third review: its contracts may change**. metro.ts, the adapter, is tested.
+- **Trust limits:** no proof rules out overlaps; the largest fitting choice is tested, not proven; no clause says the map draws the checklist's items.
+
+Answer with one of:
+
+- **Matches my intent**
+- **Change the intent**: name the promise to change.
+- **Explain or simplify**: another example or a diagram, with the same promises.
+- **Review the formal spec**
+
+You chose to give one intent review, on these restructured plans. Start with the `pdd-graph` plan: it lists the seven entrypoints, says for each what is proven, modelled, tested only and trusted, and names the unit plans below it. Your answer goes in this file; the plan stays a draft until then.
+
+## Review status
+
+metro-rules.ts: both independent reviewers approved it in the same round, the fifth, so that part is reviewed and waits on your intent review. metro-map.ts: the first two reviews' fixes are merged, and its third review is running, so its part of the plan may change.
 
 # Assumed decisions
 
@@ -152,3 +170,36 @@ The key format in its final form came after those reviews. It fixes the round-7 
 - The spec's fifth promise says no two labels, notes, tags or stubs overlap. The rules state each room and column, and metro.ts puts them together. No proof covers the whole map. The canvas throws when a character would cover another, and a test draws eleven runs at every width from 1 to 120 without a throw.
 - The spec says ASCII changes only the symbols. To share one layout, Unicode reserves ASCII's wider texts. A Unicode map can then turn a column further right, or drop a tag's count, where the spec's drawings don't.
 - The titles of this plan state the spec's promises for the whole map. Each contract states the one number its rule decides. The Glossary's flagged ambiguities say so.
+
+# metro-map.ts, added in the restructure (in review, round 3)
+
+The metro map's drawing was rewritten into LemmaScript's faithful subset and proven, after the rules above. Its third review is running, so its contracts may still change. These calls were made while nobody could answer; each is an assumption you can override.
+
+## Your decisions
+
+- **Prove the renderers:** after a probe showed LemmaScript refusing the old renderers, you chose to rewrite them in the faithful subset and prove them.
+- **The largest fitting choice is tested, not proven:** the proof shows that a set fit flag means its choice fits; that the layout takes the largest fitting choice is pinned by a test at every width from 1 to 200 over six fixture records.
+
+## Assumed decisions
+
+- **Recursion only in clauses:** the recursive lookups (`numberFrom`, `textFrom`, `flagFrom`, `repeated`) appear only in contracts. The code calls loops proven equal to them, and a test draws the largest real record.
+- **Overlap is checked at run time:** the cells hold each text only when no two parts overlap. `metroMap` reports an overlap, metro.ts throws, and the panel shows the checklist. A proof that rules overlaps out is estimated at 20 to 30 hours and isn't written.
+- **One character, one column:** metro.ts writes each lone UTF-16 half, each character outside the Basic Multilingual Plane and each wide character as U+FFFD, because the map counts a text's columns as its characters. Only tests check this mapping.
+- **A move leaves the station its source names:** metro.ts places each move at the station of `jump.from`'s milestone, sorts the moves by that station, and drops a move whose source or target has no station, with its selection.
+- **ASCII keeps the same tag words as Unicode:** a tag's name is cut beside the wider of the two styles' marks. This changed output on purpose: a tag too narrow for a name shows its mark alone, and from 9 to 12 columns a Unicode name is cut 3 columns shorter, to match ASCII.
+- **An empty cell trims to a blank** (`shownCells`), a change that never shows today.
+
+## Review so far
+
+- **Gate:** `trust account: justified`, 251 proven and 65 refuted, on metro-map.ts, metro-rules.ts, marks.ts and their tests (234 and 57 after round 1).
+- **First review:** the top contract stopped at the command list, so blank output passed. Fix: the proof reaches the final cells: each mark at its cell in its status's tone, at most one selected item, rows within the width, no control cell, and the snake order.
+- **Second review and its fixes:** the note words ("1 repair", "N repairs", "redone ×N", the tries in each style) and the line tones are pinned in contracts; a non-empty layout states its rows, lines and columns, and draws every station once, with the per-row count its fit flags pick; the selection is drawn exactly when a station or a move is selected, and every move must leave a station of the map; ASCII keeps the same tag words as Unicode; the adapter uses `jump.from` and maps lone halves to U+FFFD. Each named mutant (a muted travelled turn, "redone" off by one, "1 repairs", a zero height, a station off its row, a selected move not drawn, segments always done, a tag cut with its mark) fails the proof.
+- **Mutants the proof doesn't catch:** a side-track label shifted one column right, and a line down that no longer reports running into text. Both are placement and overlap questions, which wait on the no-overlap proof; tests kill both. A `chooseLayout` that never accepts a fit also passes the proof, by your choice above, and 18 tests kill it.
+- **Byte identity:** over 705,000 renders against 34953601, only the tag fix changes output.
+- **The shared test names are gone:** the metro pair is now `spotLoneStationLayout` and `refuteLoneStationLayout`, so the plan check no longer mixes this plan's tests with mermaid's.
+
+## Open
+
+- **No overlap:** the cell clauses still read "unless parts overlap", and `metroRows` throws on an overlap.
+- **The largest fitting choice:** tested, not proven, as you chose.
+- **The adapter's decisions:** the move's source and target, the fold flag, the caps, `clockOf` and U+FFFD are tested, not proven.

@@ -498,7 +498,7 @@ export function moveAt(moves: MoveOut[], i: number): MoveOut {
 export function allMoves(ms: number[], legal: boolean[], origin: number[]): MoveOut[] {
   //@ requires legal.length === ms.length && origin.length === ms.length
   //@ type k nat
-  // Note: every move back the history records, each once and in order, from the milestone it left to the one it went back to.
+  // Every move back the history records is listed once, in history order, from the milestone it left to the one it went back to
   //@ ensures \result.length === jumpsBefore(ms, legal, ms.length)
   //@ ensures forall(k: nat, (k >= 1 && k < ms.length && isJump(ms, legal, k)) ==> jumpsBefore(ms, legal, k) < \result.length && moveAt(\result, jumpsBefore(ms, legal, k)).from === ms[k - 1] && moveAt(\result, jumpsBefore(ms, legal, k)).to === ms[k] && moveAt(\result, jumpsBefore(ms, legal, k)).entry === origin[k])
   const out: MoveOut[] = [];

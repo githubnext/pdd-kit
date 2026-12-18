@@ -1,8 +1,26 @@
 Status: draft
 
-# Intent review
+# Intent review: the question for you
 
-Nobody has reviewed this plan's intent yet. The question "Does this plan match what you meant?" is still open, so the plan isn't ready to prove until someone answers it.
+**Does this plan match what you meant?** Not answered yet.
+
+It covers the flow chart's rules, proven with LemmaScript for every input:
+
+- **Behavior:** the spine, the boxes, the return lines, the labels, the security loop and its stops, the wide or narrow chart, and each box's row.
+- **Conditions:** each choice reads both styles' lengths, so ASCII changes only the symbols.
+- **Scope:** flow-rules.ts. You decided the flow chart ships tested: flow-chart.ts, which puts the parts in rows, is tested, not proven, and its proof continues on feat/pdd-graph-flow-proof-wip.
+- **Trust limits:** no proof shows that the drawn rows keep these rules' promises; tests at every width from 1 to 120 in both styles do.
+
+Answer with one of:
+
+- **Matches my intent**
+- **Change the intent**: name the promise to change.
+- **Explain or simplify**: another example or a diagram, with the same promises.
+- **Review the formal spec**
+
+You chose to give one intent review, on these restructured plans. Start with the `pdd-graph` plan: it lists the seven entrypoints, says for each what is proven, modelled, tested only and trusted, and names the unit plans below it. Your answer goes in this file; the plan stays a draft until then.
+
+## Review status
 
 Two independent reviewers never approved this unit in the same round. The fifth round was the unit's last allowed round, and both reviewers found one gap in it. The fix below is tested but not reviewed again. The panel's sixth round checks it as a fix.
 
@@ -157,3 +175,11 @@ The key format in its final form came after those reviews. It fixes the round-7 
 - The design's prototype drew state A's ASCII chart with branches at 57 and 58 columns. The code keeps its return lines there. At those widths state B now lists branches in Unicode too.
 - The spec shows one narrow form for each row. The code adds shorter shapes, down to the box's shortest distinct name, such as `con`, for a branch and `repair: retry` for the repair loop. A narrow branch names its box before its time.
 - The titles of this plan state the spec's promises for the whole chart. Each contract states the one number its rule decides. The Glossary's flagged ambiguities say so.
+
+# The flow chart ships tested (your decision)
+
+- **Your decision, Dec 18:** ship the flow chart as tested only in this pull request; its proof continues in a follow-up. flow-rules.ts stays proven. flow-chart.ts left the Lean targets, and its contracts stay as `// @` lines that LemmaScript doesn't read, so CI's unit-sources check doesn't ask for a `.def.lean`.
+- **What the proof had reached:** the top contract, the wide and narrow charts, the return lines, the geometry and the length helpers were proven; about 28 functions were left, an estimated 2 to 3 days. The work is on `feat/pdd-graph-flow-proof-wip`.
+- **What tests check instead:** the first review's fixes stayed, each with its regression test (13), and the chart is drawn at every width from 1 to 120 in both styles, for every selection. The output is byte-identical to the chart before at width 1 and from 18 to 120.
+- **Known limit:** a wide character counts as one column, as before.
+- **LF-3 after the flow chart left the proofs:** once flow-chart.ts was out of the Lean targets, the class guard LF-3 read it as a caller of flow-rules.ts and marks.ts and found 40 unchecked numbers. Fix: each call checks its numbers are safe integers first. The chart's columns and counts always are, so the drawing is unchanged.

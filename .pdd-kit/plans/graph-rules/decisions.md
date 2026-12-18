@@ -2,9 +2,25 @@ Status: draft
 
 Round 5, the last allowed review round for this unit, is done. No round had both reviewers approve the plan. In round 5 both reviewers found the rules themselves held, and both found faults in render.ts, the code that calls them. Those fixes are in the caller code, and tests cover them, but no reviewer has checked them again. The panel's next review round checks them as fixes.
 
-# Intent review
+# Intent review: the question for you
 
-Nobody has reviewed this plan's intent yet. The question "Does this plan match what you meant?" is still open, so the plan isn't ready to prove until someone answers it.
+**Does this plan match what you meant?** Not answered yet.
+
+It covers the shared facts every view shows, proven with LemmaScript for every history:
+
+- **Behavior:** each milestone's status; its moves back, how often it was redone, repaired and tried; the groups and items the checklist and every drawing show (`progressGroupsOf`); the plan in focus (`focusIndex`); and every move back for the Mermaid chart (`allMoves`).
+- **Conditions:** only plan steps count, a move counts only when `transitionRefusal` allows it, and a loop's tries count only its current round.
+- **Scope:** graph-rules.ts. render.ts's `progressGroups`, which reads the record into these rules, is tested, not proven.
+- **Trust limits:** no clause says a drawing shows these items; tests check that in each drawing's adapter.
+
+Answer with one of:
+
+- **Matches my intent**
+- **Change the intent**: name the promise to change.
+- **Explain or simplify**: another example or a diagram, with the same promises.
+- **Review the formal spec**
+
+You chose to give one intent review, on these restructured plans. Start with the `pdd-graph` plan: it lists the seven entrypoints, says for each what is proven, modelled, tested only and trusted, and names the unit plans below it. Your answer goes in this file; the plan stays a draft until then.
 
 # Assumed decisions
 
@@ -88,3 +104,23 @@ These changes are in render.ts, the code that calls the rules. graph-rules.ts an
 # Promises left to the caller
 
 The spec's first promise, that both views show the same items, isn't a rule of graph-rules.ts. Both views read render.ts's `progressGroups`, and tests check that each drawing shows its items once, in that order. The plan lists render.ts in its Trusted Computing Base.
+
+# Added in the restructure: the groups, the focus and every move back
+
+`progressGroupsOf`, `focusIndex` and `allMoves` joined graph-rules.ts in the renderer rewrite. The plan now shows them as entrypoints 8 to 10. These calls were made while nobody could answer; each is an assumption you can override.
+
+## Assumed decisions
+
+- **The groups core lives in graph-rules.ts:** another file can't import graph-rules' counts as proven, because their contracts name helpers with `//@ type nat` parameters that LemmaScript 0.6.19 can't carry into an importing file. render.ts keeps a thin adapter that flattens the record.
+- **Where the spec's Mermaid sample and the code disagreed, the code follows the spec:** a loop's tries count only the current round. The reviewers' round starts where the plan last went from proving, or from approval, back into planning by an allowed move. A refused move starts no round. This reversed an earlier choice that a restarted loop shows its tries.
+- **One policy for unsafe input:** unsafe tries, an unsafe recorded try, or a slug or time holding a lone surrogate drop the plan and keep the setup. Displayed titles and notes get U+FFFD. Times, slugs and backends reach the rules through `leanText`, so two texts stay apart.
+- **The last record wins:** two plans with one slug keep the last, and two setup entries for one backend keep the last, as the record's writer does.
+- **The focus by time:** `focusPlan` ranks plans by their last plan step's time as a whole number; a time that doesn't read ranks lowest. Only plan steps move a plan.
+- **A move back's key** is `jump:plan:<slug>:<milestone>:<from step>><to step>@<at>#<n>`, and a fold's `fold:plan:<slug>:<milestone>`. Both are proven in `moveItems`'s contract.
+- **allMoves's contract names its promise:** its comment was a note; the restructure made it the sentence of its invariant, a comment-only change.
+
+## Review so far (five rounds, closed)
+
+- **Gate:** the trust gate on graph-rules.ts, marks.ts and mermaid.ts was justified with 184 proven and 76 refuted after the fifth round's fixes; 7 of 7 hand mutants failed, 648 scoped tests passed and the class guards held.
+- **Rounds 1 to 4** found self-equal helper contracts (now exact: `foldKey` and `isMoveKind` state their results), the reviewers' round not restarting after approval, refused moves starting a round, chat targets unpinned through the filtered history, lone surrogates reaching Lean, a duplicate plan slug trapping Tab, and a move's clock taken from the filtered index. Each fix has a proof test or a Node test.
+- **Round 5 was the last;** its fixes weren't reviewed again.
