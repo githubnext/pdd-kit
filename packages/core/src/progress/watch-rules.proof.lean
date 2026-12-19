@@ -16,4 +16,3 @@ prove_correct screenWindow by
 
 prove_correct currentSelection by
   velvet_vcgen [currentSelection] with finish [Pure.currentSelection]
-

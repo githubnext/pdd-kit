@@ -5,7 +5,7 @@ VARIABLES run, n
 Observe(p) ==
     IF p.closed THEN <<"", "", "", TRUE, p.pasted, "">>
     ELSE IF p.target # "" THEN <<"", p.visible.card, p.visible.chat, FALSE, p.pasted, "">>
-    ELSE <<p.selected, p.visible.card, p.visible.chat, FALSE, p.pasted, p.view>>
+    ELSE <<p.selected, p.visible.card, p.visible.chat, FALSE, p.pasted, p.view, p.plan>>
 
 Start == Init /\ run \in DOMAIN Traces /\ s.view = Opened[run] /\ n = 0
 Advance ==

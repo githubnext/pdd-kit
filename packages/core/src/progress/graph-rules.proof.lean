@@ -597,7 +597,6 @@ prove_correct moveItems by
                        subst hkj'
                        exact absurd ⟨h3, h4⟩ hjm)))
       )
-   
 
 prove_correct setupItem by
   velvet_vcgen [setupItem] with (expose_names)
@@ -625,7 +624,6 @@ prove_correct groupOf by
        rw [itemAt_nat part n h_loop]
        subst_vars
        simp_all [Pure.isMoveKind])
-   
 
 prove_correct focusIndex by
   velvet_vcgen [focusIndex] with (expose_names; try finish)

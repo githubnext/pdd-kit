@@ -137,6 +137,7 @@ RejectWrongSteps ==
         ~Intent!Selection(s, <<"load", Folded4>>, [s EXCEPT !.rows = Folded4]))
     /\ (story = "fold" /\ n = 2 => ~Intent!Reload(s, Enter, [Toggle(s) EXCEPT !.opened = s.opened]))
     /\ (story = "stale" /\ n = 4 => ~Intent!Selection(s, <<"stale", Folded4, {}, "a">>, [s EXCEPT !.rows = Folded4]))
+    /\ (story = "tabs" /\ n = 4 => ~Intent!Reload(s, Stories[story][5], [s EXCEPT !.chosen = "b"]))
     /\ (story = "tabs" /\ n = 4 => ~Intent!Tabs(s, <<"stale", <<"plan">>, {}, "b">>, [s EXCEPT !.plan = "b"]))
     /\ (story = "tabs" /\ n = 5 => ~Intent!Tabs(s, Tab, [s EXCEPT !.chosen = "c"]))
     /\ (story = "two" /\ n = 10 => ~Intent!OtherFolds(s, Enter, [Toggle(s) EXCEPT !.expanded = {"fold"}]))

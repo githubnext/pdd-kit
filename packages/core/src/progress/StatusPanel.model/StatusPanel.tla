@@ -32,7 +32,8 @@
  shown, and starts a load. It does nothing while a quick check or a preview
  is shown. The panel keys each plan's rows by its plan, but the model names
  them alike in every plan, so it claims nothing about the selection or the
- open folds after a load of another plan, and the replay presses no Tab.
+ open folds after a load of another plan. The replay checks Tab with one
+ identical step per plan and reads the plan name from the panel heading.
  DropsSuperseded is the request check, which the configuration
  negative/RefutedPanelSupersededLoad.cfg turns off. Records and Plans are
  constants: MCStatusPanel reads every record but Two with one plan,

@@ -31,7 +31,7 @@ const at = "2026-12-12T09:00:00.000Z";
 const markers = { first: "pk1234abcd", second: "pk1234abce", answer: "pk1234abcf", jump5: "pk1234abd0" };
 const link = (agent, row) => `[chat, 12 Dec 09:00 UTC](pdd-chat:${markers[row]}?at=2026-12-12T09%3A00%3A00.000Z&${agent}=synthetic)`;
 const entry = row => ({ type: "message", message: { role: "toolResult", toolCallId: "r", toolName: "bash", content: [{ type: "text", text: `Chat mark: ${markers[row]}` }] } });
-const bytes = { up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b", p: "p", j: "j", k: "k", q: "q", g: "g" };
+const bytes = { up: "\x1b[A", down: "\x1b[B", enter: "\r", esc: "\x1b", p: "p", tab: "\t", j: "j", k: "k", q: "q", g: "g" };
 const names = { j: "down", k: "up", q: "esc" };
 const labels = { old: "What it should do, and how to check it", plan: "Contracts written and checked", review: "Reviewers agree with the contracts", write: "Plan written for you to read", ready: "You approve the plan", answer: "Mode", answer2: "Size", first: "first", second: "second" };
 // Move back k goes from the reviewers to the contracts 2k minutes after 09:00. Its row says "back to the contracts" and that time.
@@ -46,7 +46,7 @@ const nameOf = (line, below = "") => line.includes("back to the contracts")
   : line.includes("back to the plan") ? backs.find(back => line.includes(backClock(back)) || below.includes(`${backClock(back)} UTC`))
   : line.includes("earlier move") ? (/\b2 earlier moves/.test(line) ? "fold2" : "fold") : Object.keys(labels).find(name => line.includes(labels[name]));
 
-async function record(cwd, agent, rows) {
+async function record(cwd, agent, rows, multiple = false) {
   const folder = join(cwd, ".pdd-kit", "state");
   const plans = join(cwd, "plans");
   await mkdir(folder, { recursive: true });
@@ -71,6 +71,9 @@ async function record(cwd, agent, rows) {
     const answers = `${rows.includes("answer") ? `- **Mode.** **Answer:** fast. ${link(agent, "answer")}\n` : ""}${rows.includes("answer2") ? "- **Size.** **Answer:** small.\n" : ""}`;
     await writeFile(join(plans, "demo.md"), `Status: draft\n\n## Decisions\n\n${answers}`);
   }
+  if (multiple) {
+    for (const slug of ["beta", "gamma"]) data.plans.push({ ...data.plans[0], slug });
+  }
   await writeFile(join(folder, "next"), JSON.stringify(data));
   await rename(join(folder, "next"), join(folder, "progress.json"));
 }
@@ -88,7 +91,7 @@ await writeFile(join(process.env.PI_CODING_AGENT_SESSION_DIR, "test_synthetic.js
 
 async function trace(agent, rows, script, view) {
   const cwd = temporary("panel-project-");
-  await record(cwd, agent, rows);
+  await record(cwd, agent, rows, script.includes("tab"));
   let current = rows;
   const reads = [], targets = [], pastes = [], log = [];
   let redraw = Promise.withResolvers(), start = Promise.withResolvers();
@@ -131,11 +134,12 @@ async function trace(agent, rows, script, view) {
       if (pointer === undefined) {
         // Only a panel with nothing to choose has no pointer, and both views then say so and name the other view's key.
         assert.ok(text.includes("No verification in progress") && (cues.includes("g graph") || cues.includes("g checklist")), text);
-        return ["", "", "none", false, pasted, shownView];
+        return ["", "", "none", false, pasted, shownView, ""];
       }
       const row = named(nameOf(pointer));
       assert.ok(row, pointer);
-      return [["first", "second"].includes(row) ? "quick" : row === "contracts" ? "plan" : row, "", "none", false, pasted, shownView];
+      const plan = lines[0].includes("gamma") ? "c" : lines[0].includes("beta") ? "b" : lines[0].includes("demo") ? "a" : "";
+      return [["first", "second"].includes(row) ? "quick" : row === "contracts" ? "plan" : row, "", "none", false, pasted, shownView, plan];
     }
     const row = named(nameOf(lines[1], lines[2]));
     assert.ok(row, text);
@@ -154,6 +158,9 @@ async function trace(agent, rows, script, view) {
         current = action;
         await record(cwd, agent, action);
         await next;
+        see("load", current);
+      } else if (action === "loaded") {
+        await redraw.promise;
         see("load", current);
       } else if (action === "start") {
         await start.promise;
@@ -219,6 +226,8 @@ const two = ["plan", "review", "fold", "jump2", "jump3", "jump4", "write", "read
 const ups = Array(6).fill("k"), downs = Array(8).fill("j");
 const overlap = ["enter", "start", "esc", "enter", "start"];
 const edges = [
+  ["atomic", ["plan"], ["tab", "tab", "loaded", "g", "tab", "loaded", "esc"]],
+  ["pi", ["plan"], ["tab", "loaded", "g", "tab", "tab", "loaded", "q"], "graph"],
   ["atomic", ["first"], ["enter", "esc", "cancelled", "esc"]],
   ["atomic", ["first"], ["enter", "esc", "enter", "restarted", "p"]],
   ["atomic", ["first"], [...overlap, "enter", -1, 2, "p"]],
@@ -261,7 +270,7 @@ await mkdir(dirname(tlaJar()), { recursive: true });
 await copyFile(tlaJar(pinnedTools), tlaJar());
 await copyFile(join(here, "../StatusPanel.tla"), join(scratch, "StatusPanel.tla"));
 await copyFile(join(here, "TraceStatusPanel.tla"), join(scratch, "TraceStatusPanel.tla"));
-await writeFile(join(scratch, "TraceStatusPanel.cfg"), "SPECIFICATION Replay\nCONSTANT MaxReads = 2\nCONSTANT Plans <- OnePlan\nCONSTANT Records <- AllRecords\nINVARIANT TraceAgrees\nCHECK_DEADLOCK TRUE\n");
+await writeFile(join(scratch, "TraceStatusPanel.cfg"), "SPECIFICATION Replay\nCONSTANT MaxReads = 2\nCONSTANT Plans <- ThreePlans\nCONSTANT Records <- AllRecords\nINVARIANT TraceAgrees\nCHECK_DEADLOCK TRUE\n");
 const tla = value => Array.isArray(value) ? `<<${value.map(tla).join(", ")}>>` : typeof value === "boolean" ? String(value).toUpperCase() : JSON.stringify(value);
 await writeFile(join(scratch, "Recorded.tla"), `---- MODULE Recorded ----\nOpened == ${tla(opened)}\nTraces == <<\n${logs.map(tla).join(",\n")}\n>>\n====\n`);
 const result = spawnProgramSync(thisNode, [join(root, "bin/pdd-kit.mjs"), "tool", "tla", "tlc", join(scratch, "TraceStatusPanel.tla")], { cwd: scratch, encoding: "utf8" });

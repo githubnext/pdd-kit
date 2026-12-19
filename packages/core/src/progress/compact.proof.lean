@@ -323,4 +323,3 @@ prove_correct compactDrawing by
     obtain ⟨hr0, hr7⟩ := hrs
     generalize runStation statuses = r at *
     interval_cases r <;> simp only [msn0, msn1, msn2, msn3, msn4, msn5, msn6, msn7, natCast_eq] <;> omega
-

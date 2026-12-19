@@ -87,7 +87,7 @@ Fold(p, e, q) ==
 \* The newest load shows a +N earlier row's earlier moves exactly when the fold is open, and a load that a newer one superseded shows nothing.
 Reload(p, e, q) ==
     /\ q.opened = p.opened \cup (q.expanded \cap {"fold"})
-    /\ (e[1] = "stale" => e[3] \subseteq p.opened)
+    /\ (e[1] = "stale" => e[3] \subseteq p.opened /\ q = p)
     /\ (e[1] = "load" /\ ~p.closed =>
           \A f \in Folds \cap Range(q.rows) : Folded(f)[1] \in Range(q.rows) <=> f \in q.expanded)
 
