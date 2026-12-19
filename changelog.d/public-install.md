@@ -1,6 +1,6 @@
 ### Changed
 
-- GitHub release notes now start with what changed and link to the full comparison. The install commands use `curl` or PowerShell’s `irm`.
+- GitHub release notes now start with what changed and link to the full comparison. Installation instructions stay in the README.
   ([#726](https://github.com/githubnext/pdd-kit/pull/726))
 
 ### Fixed

@@ -37,20 +37,12 @@ function preview(root: string, ...args: string[]) {
   return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
-test("without a changelog, the commits link precedes the prerelease warning and both pinned public installers", () => {
+test("without a changelog the release links to commits, with no installation instructions", () => {
   const { code, stdout, stderr } = preview(withoutChangelogs, "0.2.0-rc.1", "true");
   assert.equal(code, 0, stderr);
-  const [changes, install] = stdout.split("\n\n## Install\n\n");
-  assert.equal(changes, `## What's Changed
+  assert.equal(stdout.trimEnd(), `## What's Changed
 
 [View commits through 0.2.0-rc.1](https://github.com/githubnext/pdd-kit/commits/0.2.0-rc.1/)`);
-  assert.ok(install);
-  assert.match(install, /^PDD Kit 0\.2\.0-rc\.1 is a prerelease\./);
-  assert.deepEqual(Array.from(install.matchAll(/```(\w+)\n([^`]+)\n```/g), match => match.slice(1)), [
-    ["bash", "curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/0.2.0-rc.1/scripts/install.sh | bash -s -- --version 0.2.0-rc.1"],
-    ["powershell", "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/0.2.0-rc.1/scripts/install.ps1))) -Version 0.2.0-rc.1"],
-  ]);
-  assert.doesNotMatch(stdout, /\bgh\b|sign(?:ed)?[ -]in|\/main\/scripts\//i);
 });
 
 test("a linked changelog and a directory named CHANGELOG.md supply no release notes", { skip: needsLinks }, () => {
@@ -62,19 +54,17 @@ test("a linked changelog and a directory named CHANGELOG.md supply no release no
   assert.deepEqual(preview(root, "0.0.1", "false"), preview(withoutChangelogs, "0.0.1", "false"));
 });
 
-test("the first stable release links to commits and installs its tag, not its release candidate", () => {
+test("the first stable release links to commits through its tag, not the release candidate", () => {
   const root = checkout();
   writeFileSync(join(root, "CHANGELOG.md"), "## [0.0.1]\n\nThe first stable release.\n\n## [0.0.1-rc.1]\n\nCandidate.");
   const { code, stdout, stderr } = preview(root, "0.0.1", "false");
   assert.equal(code, 0, stderr);
-  assert.equal(stdout.split("\n\n## Install")[0], `## What's Changed
+  assert.equal(stdout.trimEnd(), `## What's Changed
 
 The first stable release.
 
 [View commits through 0.0.1](https://github.com/githubnext/pdd-kit/commits/0.0.1/)`);
-  assert.ok(stdout.includes("curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/0.0.1/scripts/install.sh | bash -s -- --version 0.0.1\n"));
-  assert.ok(stdout.includes("irm https://raw.githubusercontent.com/githubnext/pdd-kit/0.0.1/scripts/install.ps1))) -Version 0.0.1\n"));
-  assert.doesNotMatch(stdout, /prerelease|\bgh\b|sign(?:ed)?[ -]in/i);
+  assert.doesNotMatch(stdout, /## Install|curl|\birm\b|install\.(sh|ps1)|prerelease/i);
 });
 
 test("without Git history, a stable release shows only the summary and compares against the previous stable release", () => {
@@ -100,7 +90,7 @@ An earlier version.
   writeFileSync(join(root, "packages/core/CHANGELOG.md"), "## [0.0.10]\n\n### Fixed\n\n- Fixed a check.\n");
   const { code, stdout, stderr } = preview(root, "0.0.10", "false");
   assert.equal(code, 0, stderr);
-  assert.equal(stdout.split("\n\n## Install")[0], `## What's Changed
+  assert.equal(stdout.trimEnd(), `## What's Changed
 
 - **Faster checks.** Reuse the cache. ([#1](https://github.com/githubnext/pdd-kit/pull/1) by [alex](https://github.com/alex))
 
@@ -116,7 +106,7 @@ test("a prerelease preview without a summary compares to the previous candidate 
   writeFileSync(join(root, "apps/skills/CHANGELOG.md"), change);
   const { code, stdout, stderr } = preview(root, "0.2.0-rc.10", "true");
   assert.equal(code, 0, stderr);
-  assert.equal(stdout.split("\n\n## Install")[0], `## What's Changed
+  assert.equal(stdout.trimEnd(), `## What's Changed
 
 ### Fixed
 

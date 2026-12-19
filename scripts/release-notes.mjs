@@ -22,27 +22,4 @@ const history = previous
   ? `**Full Changelog**: ${repo}/compare/${previous}...${tag}`
   : `[View commits through ${tag}](${repo}/commits/${tag}/)`;
 const changes = buildReleaseNotes(tag, changelogs);
-const warning = prerelease
-  ? `PDD Kit ${tag} is a prerelease. These commands install it instead of the latest stable release.\n\n`
-  : "";
-
-process.stdout.write(`## What's Changed
-
-${[changes, history].filter(Boolean).join("\n\n")}
-
-## Install
-
-${warning}**macOS and Linux**
-
-\`\`\`bash
-curl -fsSL https://raw.githubusercontent.com/githubnext/pdd-kit/${tag}/scripts/install.sh | bash -s -- --version ${tag}
-\`\`\`
-
-**Windows (PowerShell)**
-
-\`\`\`powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/githubnext/pdd-kit/${tag}/scripts/install.ps1))) -Version ${tag}
-\`\`\`
-
-The installer checks the archive against \`SHA256SUMS\`. [Verify a download](${repo}/blob/main/docs/reference/verifying-your-install.md#check-a-release-download) · [Installation options](${repo}#install)
-`);
+process.stdout.write(`## What's Changed\n\n${[changes, history].filter(Boolean).join("\n\n")}\n`);

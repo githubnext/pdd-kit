@@ -23,7 +23,7 @@ Before you tag a release, prepare its notes in a pull request. [Prepare a checko
 
    - **What's Changed** shows the root summary. The preview keeps contributor profile links but drops the `@` from their labels. Put literal names such as `@scope/package` in backticks. If you see detailed entries or only a link, check the version heading and summary.
    - **Full Changelog** compares a stable release with the previous stable release, or a prerelease with the previous release of either kind. The script reads root changelog headings, newest first, so it works in a shallow checkout. If there's no earlier matching release, it links to the tag's commits instead.
-   - **Install** uses `curl` on macOS and Linux and `irm` in Windows PowerShell. Both commands fetch the installer at the tag and install that exact version without a GitHub account.
+   - Keep installation commands in the [README](../../README.md#install), not in the release notes.
 
 1. Include the changelog edits and fragment deletions in the pull request. After it merges and CI passes, use that reviewed commit to publish the release.
 
@@ -110,12 +110,12 @@ The job saves that tree before it builds the native module. It packs the saved t
 
 | Job | What it does |
 | --- | --- |
-| `version` | Checks the `0.0.0` versions and the tag. Writes the [notes preview](#prepare-the-changelogs) (`scripts/release-notes.mjs`) as the `release-notes` artifact. The commands fetch the installer at that tag and request that exact release. |
+| `version` | Checks the `0.0.0` versions and the tag. Writes the [notes preview](#prepare-the-changelogs) (`scripts/release-notes.mjs`) as the `release-notes` artifact. |
 | `build` | Sets the version before building the native module per platform: glibc Linux with napi-rs's cross toolchain, musl Linux with zig (pinned by version and SHA-256), and Windows arm64 on its own runner. Packs, unpacks and installs each archive, then checks that `pdd-kit --version` names the version and `pdd-kit mcp` answers an `ast_grep` call (`scripts/release-smoke.mjs`). Linux arm64 is checked in an arm64 container, and musl Linux in Alpine containers. |
 | `checksums` | Writes `SHA256SUMS`, and checks that each musl and Windows arm64 archive holds what its glibc or x64 sibling holds, but its own native module. |
 | `attest` | For a pushed tag, attests each archive's build provenance, with `attestations: write`. Adds the attestation's bundle, `pdd-kit-VERSION-provenance.sigstore.json`, to the release and lists it in `SHA256SUMS`. |
 | `install-check` | Runs `tests/release-install.test.ts` with the commit's installers in a temporary home: `install.sh` on Linux and macOS, and in Alpine containers on x64 and arm64; and `install.ps1` on Windows x64 and arm64, as a file and a script block in Windows PowerShell and PowerShell 7. Every install must run, pass and print the version, and the installed `pdd-kit mcp` must answer an `ast_grep` call; a skip fails. The tests serve the built archives locally. On a tag, each install uses `gh` to verify the run's attestation. |
-| `release` | Creates the GitHub Release. Only this job has `contents: write`. The job publishes the preview unchanged, with **What's Changed** before **Install**. It doesn't append pull request titles or author mentions. The job marks a stable release as **Latest** and a tag with a suffix such as `-rc.1` as a prerelease, never **Latest**. |
+| `release` | Creates the GitHub Release. Only this job has `contents: write`. The job publishes the preview unchanged, with **What's Changed** and a link to the full comparison or commit history. It doesn't append pull request titles or author mentions. The job marks a stable release as **Latest** and a tag with a suffix such as `-rc.1` as a prerelease, never **Latest**. |
 
 </details>
 
@@ -123,7 +123,7 @@ The job saves that tree before it builds the native module. It packs the saved t
 
 To test the release on a branch, select **Actions** > **release** > **Run workflow** and choose the branch. Pull requests that change the [workflow's listed paths](../../.github/workflows/release.yml), including the installers and release scripts, also run this check.
 
-Both runs use `0.0.1` as a test version. They build and install the archives without creating a tag, attesting, or publishing. The installers check SHA-256 only. The run's artifacts include the archives, `SHA256SUMS`, and a preview of the release notes for that test version. The preview commands point to tag `0.0.1`, not the branch's artifacts. A manual run on a tag fails.
+Both runs use `0.0.1` as a test version. They build and install the archives without creating a tag, attesting, or publishing. The installers check SHA-256 only. The run's artifacts include the archives, `SHA256SUMS`, and a preview of the release notes for that test version. A manual run on a tag fails.
 
 ## Fix a bad release
 
