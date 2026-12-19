@@ -27,4 +27,4 @@ Related operations: [`Pi /pdd-status`](../pi-extension/pdd-status.md), [`progres
 
 ## Evidence from the former /pdd-graph plans
 
-The former status-panel plan's second entrypoint and the former pdd-graph plan's second entrypoint covered both commands; their invariants are here and on the other host's page. The replay now covers both commands on both hosts: 124 traces agree.
+The former status-panel plan's second entrypoint and the former pdd-graph plan's second entrypoint covered both commands; their invariants are here and on the other host's page. The replay now covers both commands on both hosts: 126 traces agree.

@@ -211,7 +211,31 @@ test("in a step's preview the arrows choose a file, Enter opens it inside the pa
   next = rendered();
   assert.equal(panel.handleInput("1"), true, "a number opens its file directly");
   await next;
+  assert.ok(panel.render(90).some(line => line.includes("▸ ✓ 1. src/refunds.ts")), "the pointer moves before the read finishes");
+  await rendered();
   assert.ok(panel.render(90)[0]!.includes("src/refunds.ts"));
+});
+
+test("a number redraws the pointer even when its file has been deleted", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, { "plans/refunds/refund_amount.md": draftPlan, "src/refunds.ts": "", "src/refunds.test.ts": "" });
+  await record(root, "refunds/refund_amount", "plan.spec");
+  let frame: string[] = [];
+  const panel = progressPanel(root, {
+    measure: columnsOf, fit: fitColumns, rows: () => 3, ascii: false,
+    requestRender() { frame = panel.render(90); }, close() {}, isClose: () => false, keyOf: key => key === "\r" ? "open" : undefined,
+  });
+  t.after(() => panel.dispose());
+  await eventually(() => frame.length || undefined, t);
+  panel.handleInput("\r");
+  await eventually(() => frame[1]?.includes("▸ ✓ 1. src/refunds.ts") || undefined, t);
+  panel.handleInput("j");
+  assert.match(frame[1]!, /▸ ✓ 2\. src\/refunds\.test\.ts/);
+  panel.handleInput("k");
+  assert.match(frame[1]!, /▸ ✓ 1\. src\/refunds\.ts/);
+  await rm(join(root, "src/refunds.test.ts"));
+  assert.equal(panel.handleInput("2"), true);
+  assert.match(frame[1]!, /▸ ✓ 2\. src\/refunds\.test\.ts/);
 });
 
 test("in a one-row viewport either arrow keeps the chosen file visible", native, async t => {
@@ -233,6 +257,31 @@ test("in a one-row viewport either arrow keeps the chosen file visible", native,
   panel.handleInput("k");
   assert.match(panel.render(28)[1]!, /▸ ✓ 1\./);
 });
+
+for (const [dimension, width, height] of [["width", 90, 3], ["height", 28, 24]] as const) {
+  test(`changing only the panel's ${dimension} keeps the selected file visible without undoing page scroll`, native, async t => {
+    setVariables(t, noAgents);
+    const root = await project(t, { "plans/refunds/refund_amount.md": draftPlan, "src/refunds.ts": "" });
+    await record(root, "refunds/refund_amount", "plan.spec");
+    let rows: number = height;
+    const ready = Promise.withResolvers<void>();
+    const panel = progressPanel(root, {
+      measure: columnsOf, fit: fitColumns, rows: () => rows, ascii: false,
+      requestRender: ready.resolve, close() {}, isClose: () => false,
+      keyOf: key => key === "\r" ? "open" : key === "\x1b[6~" ? "page-down" : undefined,
+    });
+    t.after(() => panel.dispose());
+    await ready.promise;
+    panel.render(width);
+    panel.handleInput("\r");
+    await eventually(() => panel.render(width).some(line => line.includes("▸ ✓ 1.")) || undefined, t);
+    rows = 3;
+    assert.match(panel.render(28)[1]!, /▸ ✓ 1\./);
+    assert.equal(panel.handleInput("\x1b[6~"), true);
+    assert.match(panel.render(28)[1]!, /Source with/);
+    assert.match(panel.render(29)[1]!, /Source with/);
+  });
+}
 
 test("moving the pointer down a long list of files scrolls the preview to keep it in view", () => {
   const files = Array.from({ length: 12 }, (_, index) => ({ path: `src/f${index}.ts`, label: "Source", exists: true }));

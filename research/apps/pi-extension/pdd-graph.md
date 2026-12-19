@@ -10,6 +10,6 @@ The former pdd-graph plan's first entrypoint covered both commands, and the form
 
 ## Proof strategy
 
-TLC checks the bounded StatusPanel model (MCStatusPanel and MCStatusPanelFolds). A replay of the real Atomic and Pi handlers against the model agreed on 124 traces. The stress configuration MaxReads3 did not run, and the model states no liveness.
+TLC checks the bounded StatusPanel model (MCStatusPanel, MCStatusPanelFolds and MCStatusPanelTabs). A replay of the real Atomic and Pi handlers against the model agreed on 126 traces. The stress configuration MaxReads3 did not run, and the model states no liveness.
 
 The drawings' gates are on [`progressGraph`](../../packages/core/progress/graph/progress-graph.md#proof-strategy) and [`graphPanelRows`](../../packages/core/progress/view/graph-panel-rows.md#proof-strategy). The host command and its key decoding are tested only.

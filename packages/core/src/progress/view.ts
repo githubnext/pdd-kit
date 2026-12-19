@@ -543,7 +543,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   let unwatch: (() => void) | undefined;
   let closed = false;
   let selected: string | undefined;
-  let open: { target: Openable; preview: Preview; scroll: number; file: number; files: StepFiles | undefined; request?: AbortController } | undefined;
+  let open: { target: Openable; preview: Preview; scroll: number; file: number; files: StepFiles | undefined; followFile?: { width: number; height: number }; request?: AbortController } | undefined;
   let view: PanelView = host.view ?? "checklist";
   let chosenPlan: string | undefined;
   const expanded = new Set<string>();
@@ -585,6 +585,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     current.files = files;
     current.file = index >= 0 ? index : Math.max(0, Math.min(current.file, next.length - 1));
     if (next.length > 0) keepFileInView(current);
+    else current.followFile = undefined;
     host.requestRender();
   };
   const show = async (target: Openable) => {
@@ -639,7 +640,8 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   const keepFileInView = (current: NonNullable<typeof open>) => {
     const line = selectedFileLine(shown(current), Math.max(1, lastWidth - 4), current.file, styleOf(host), host.measure);
     if (line === undefined) return;
-    const room = Math.max(1, height() - 2);
+    current.followFile = { width: lastWidth, height: height() };
+    const room = Math.max(1, current.followFile.height - 2);
     const margin = room >= 3 ? 1 : 0;
     if (current.file === 0 && line < room) current.scroll = 0;
     else if (line - margin < current.scroll) current.scroll = Math.max(0, line - margin);
@@ -658,6 +660,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     render: width => {
       lastWidth = width;
       if (reading !== undefined) return fileRows(reading.view, readLines(width), width, height(), reading.scroll, host);
+      if (open?.followFile !== undefined && (open.followFile.width !== width || open.followFile.height !== height())) keepFileInView(open);
       return open !== undefined ? previewRows(shown(open), width, height(), open.scroll, host, open.file)
         : view === "graph" ? graphViewRows(content, width, host, selected, host.drawing ?? "metro", rows() < 3 && Number.isSafeInteger(rows()) ? 3 : rows())
         : panelRows(content, width, host, selected, panelCues.checklist, idleChecklistCues);
@@ -717,6 +720,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
         }
         const by = key === "down" ? 1 : key === "up" ? -1 : key === "page-down" ? page() : key === "page-up" ? -page() : 0;
         if (by !== 0) {
+          open.followFile = undefined;
           open.scroll = Math.max(0, open.scroll + by);
           host.requestRender();
           return true;
@@ -724,7 +728,9 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
         const file = key?.startsWith("file-") ? files[Number(key.slice("file-".length)) - 1] : undefined;
         if (file !== undefined) {
           open.file = files.indexOf(file);
+          keepFileInView(open);
           void read(file);
+          host.requestRender();
           return true;
         }
         if (key === "paste" && host.putInPrompt !== undefined && open.preview.place !== undefined) {

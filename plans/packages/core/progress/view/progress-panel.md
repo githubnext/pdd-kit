@@ -36,7 +36,7 @@ It covers the panel's selection, modelled in TLA+ and checked by TLC on bounded 
 
 - **Behavior:** g switches view and keeps the selected item; moves back and +N earlier folds are selectable; Enter on a fold opens or folds it and keeps the selection; a reload keeps a surviving selection, else selects the last step.
 - **Conditions:** at most five moves back, two folds in a smaller configuration, no liveness, and the MaxReads3 stress configuration not run.
-- **Scope:** the model of `progressPanel`; a replay of the real Atomic and Pi handlers agreed on 124 traces. Your earlier answer for #648 stands for the preview cache.
+- **Scope:** the model of `progressPanel`; a replay of the real Atomic and Pi handlers agreed on 126 traces. Your earlier answer for #648 stands for the preview cache.
 - **Trust limits:** the model's fidelity to view.ts rests on the replay.
 
 Answer with one of:
@@ -64,7 +64,7 @@ Keep the selection when its exact row key remains. Moving an answer to another i
 These calls cover the graph view, moves back and folds. Nobody has reviewed them yet. Each one is an assumption you can override.
 
 - **One linked move back:** jump5 has a place in the chat and the other moves back have none. Enter on jump5 reads its chat, and p pastes its link. The contracts step holds jump5's entry, so it links to the same place. Only lists with five moves have a linked row, which keeps the check to about two million states.
-- **Tab is an event:** while the list shows one of several plans, Tab chooses the plan after the one chosen last, or after the one shown, and starts a load. While a quick check or a preview is shown, Tab does nothing. The panel keys each plan's rows by its plan, but the model names them alike in every plan, so it claims nothing about the selection or the open folds after a load of another plan, and the replay presses no Tab. MCStatusPanelTabs checks three plans with five records.
+- **Tab is an event:** while the list shows one of several plans, Tab chooses the plan after the one chosen last, or after the one shown, and starts a load. While a quick check or a preview is shown, Tab does nothing. The panel keys each plan's rows by its plan, but the model names them alike in every plan, so it claims nothing about the selection or the open folds after a load of another plan. The replay checks two rapid Tabs and wraparound on both hosts. It compares the plan in the heading with the model after each load. MCStatusPanelTabs checks three plans with five records.
 - **Only the newest load shows what it read:** a load reads the open folds and the chosen plan before its last await, and shows them only while no newer load has been requested. A load that read before the latest Enter on the fold or the latest Tab shows nothing. Any number of loads can be in flight. Before Copilot's review of [#684](https://github.com/githubnext/pdd-kit/pull/684), such a stale load showed what it read.
 - **Five moves back:** the panel shows a milestone's three most recent moves back. A fold needs a fourth, and a selected move back that a newer one folds needs a fifth.
 - **Default selection skips moves back:** when the selected key is gone after a reload, the panel selects the last step that is neither an answer nor a move back. A fold counts as a move back. Without a step, it selects the first row.
@@ -195,13 +195,13 @@ Fold(p, e, q) ==
     ELSE q.expanded = p.expanded
 ```
 
-[`StatusPanelSpec.tla:87-92`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L87-L92)
+[`StatusPanelSpec.tla:87-92`](https://github.com/githubnext/pdd-kit/blob/b3ab5619aebd8ee213b815dd5ca5b558caa0e4e3/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L87-L92)
 
 ```tla
 \* The newest load shows a +N earlier row's earlier moves exactly when the fold is open, and a load that a newer one superseded shows nothing.
 Reload(p, e, q) ==
     /\ q.opened = p.opened \cup (q.expanded \cap {"fold"})
-    /\ (e[1] = "stale" => e[3] \subseteq p.opened)
+    /\ (e[1] = "stale" => e[3] \subseteq p.opened /\ q = p)
     /\ (e[1] = "load" /\ ~p.closed =>
           \A f \in Folds \cap Range(q.rows) : Folded(f)[1] \in Range(q.rows) <=> f \in q.expanded)
 ```
@@ -1132,7 +1132,7 @@ sequenceDiagram
 
 **Formal model**
 
-[`StatusPanelSpec.tla:5-19`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L5-L19)
+[`StatusPanelSpec.tla:5-19`](https://github.com/githubnext/pdd-kit/blob/b3ab5619aebd8ee213b815dd5ca5b558caa0e4e3/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L5-L19)
 
 ```tla
 Row(t) == IF t = "first" \/ t = "second" THEN "quick" ELSE IF t = "contracts" THEN "plan" ELSE t
@@ -1152,13 +1152,13 @@ RECURSIVE Shows(_, _)
 Shows(r, x) == IF Len(r) < 2 THEN r ELSE <<r[1]>> \o (IF r[1] \in x THEN Earlier(r[1], r[2]) ELSE <<>>) \o Shows(Tail(r), x)
 ```
 
-[`StatusPanelSpec.tla:87-92`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L87-L92)
+[`StatusPanelSpec.tla:87-92`](https://github.com/githubnext/pdd-kit/blob/b3ab5619aebd8ee213b815dd5ca5b558caa0e4e3/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L87-L92)
 
 ```tla
 \* The newest load shows a +N earlier row's earlier moves exactly when the fold is open, and a load that a newer one superseded shows nothing.
 Reload(p, e, q) ==
     /\ q.opened = p.opened \cup (q.expanded \cap {"fold"})
-    /\ (e[1] = "stale" => e[3] \subseteq p.opened)
+    /\ (e[1] = "stale" => e[3] \subseteq p.opened /\ q = p)
     /\ (e[1] = "load" /\ ~p.closed =>
           \A f \in Folds \cap Range(q.rows) : Folded(f)[1] \in Range(q.rows) <=> f \in q.expanded)
 ```

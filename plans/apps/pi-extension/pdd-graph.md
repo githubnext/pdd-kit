@@ -73,7 +73,7 @@ Scenario: Each /pdd-graph opens on the graph and g keeps the step
 Scenario: Real handlers opened on the graph replay synthetic keys and record changes
   Given seed 648 with 100 generated key sequences and twenty-four fixed examples across both handlers and both commands
   When  TLC compares each observed selection, view, card, chat state, close and paste with the model
-  Then  all 124 traces agree at the recorded observations
+  Then  all 126 traces agree at the recorded observations
 ```
 
 </details>

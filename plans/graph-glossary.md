@@ -149,7 +149,7 @@ compactDrawing, the compact rules and panelDrawing are proven in the `graphPanel
 watchAction and missingTerminal are proven in the `pdd-kit tool progress watch` plan, whose trust gate passed. → [`watch-rules.ts:7-17`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/watch-rules.ts#L7-L17)
 
 **status-panel: the model's fidelity to the panel** *(assumed)*:
-The `progressPanel` plan's TLA+ model stands for progressPanel's selection, view switch, folds and reloads. A replay of the real Atomic and Pi handlers agreed with it on 124 traces. → [`view.ts:478-609`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/view.ts#L478-L609)
+The `progressPanel` plan's TLA+ model stands for progressPanel's selection, view switch, folds and reloads. A replay of the real Atomic and Pi handlers agreed with it on 126 traces. → [`view.ts:478-609`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/view.ts#L478-L609)
 
 **The adapters** *(assumed)*:
 render.ts's progressGroups, metro.ts, flow.ts, compact-drawing.ts and graph.ts read the record into the cores' values and write rows. They are tested, not proven: 477 Node tests of the progress drawings, panel and rules passed after the merge of 4aac2b35. → [`graph.ts:30-61`](https://github.com/githubnext/pdd-kit/blob/4aac2b35681ac02bd6606a2fe8e3e06e360db86b/packages/core/src/progress/graph.ts#L30-L61)
