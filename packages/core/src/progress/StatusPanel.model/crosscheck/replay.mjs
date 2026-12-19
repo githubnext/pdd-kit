@@ -261,7 +261,7 @@ await mkdir(dirname(tlaJar()), { recursive: true });
 await copyFile(tlaJar(pinnedTools), tlaJar());
 await copyFile(join(here, "../StatusPanel.tla"), join(scratch, "StatusPanel.tla"));
 await copyFile(join(here, "TraceStatusPanel.tla"), join(scratch, "TraceStatusPanel.tla"));
-await writeFile(join(scratch, "TraceStatusPanel.cfg"), "SPECIFICATION Replay\nCONSTANT MaxReads = 2\nCONSTANT Records <- AllRecords\nINVARIANT TraceAgrees\nCHECK_DEADLOCK TRUE\n");
+await writeFile(join(scratch, "TraceStatusPanel.cfg"), "SPECIFICATION Replay\nCONSTANT MaxReads = 2\nCONSTANT Plans <- OnePlan\nCONSTANT Records <- AllRecords\nINVARIANT TraceAgrees\nCHECK_DEADLOCK TRUE\n");
 const tla = value => Array.isArray(value) ? `<<${value.map(tla).join(", ")}>>` : typeof value === "boolean" ? String(value).toUpperCase() : JSON.stringify(value);
 await writeFile(join(scratch, "Recorded.tla"), `---- MODULE Recorded ----\nOpened == ${tla(opened)}\nTraces == <<\n${logs.map(tla).join(",\n")}\n>>\n====\n`);
 const result = spawnProgramSync(thisNode, [join(root, "bin/pdd-kit.mjs"), "tool", "tla", "tlc", join(scratch, "TraceStatusPanel.tla")], { cwd: scratch, encoding: "utf8" });

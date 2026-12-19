@@ -1,5 +1,6 @@
 -------------------------- MODULE StatusPanelSpec ---------------------------
 EXTENDS Integers, Sequences
+CONSTANT Plans
 
 Row(t) == IF t = "first" \/ t = "second" THEN "quick" ELSE IF t = "contracts" THEN "plan" ELSE t
 At(ls, k) == {i \in DOMAIN ls : Row(ls[i]) = k}
@@ -11,13 +12,15 @@ Folds == {"fold", "fold2"}
 Other(v) == IF v = "checklist" THEN "graph" ELSE "checklist"
 Folded(f) == IF f = "fold" THEN <<"jump1", "jump2", "jump3", "jump4", "jump5">> ELSE <<"back1", "back2", "back3", "back4", "back5">>
 Range(ls) == {ls[i] : i \in DOMAIN ls}
+Planned(r) == r # <<>> /\ r[1] \notin {"first", "second"}
+After(pl) == Plans[((CHOOSE i \in DOMAIN Plans : Plans[i] = pl) % Len(Plans)) + 1]
 Earlier(f, m) == SubSeq(Folded(f), 1, (CHOOSE i \in DOMAIN Folded(f) : Folded(f)[i] = m) - 1)
 RECURSIVE Shows(_, _)
 Shows(r, x) == IF Len(r) < 2 THEN r ELSE <<r[1]>> \o (IF r[1] \in x THEN Earlier(r[1], r[2]) ELSE <<>>) \o Shows(Tail(r), x)
 
 \* Arrows stop at list ends and reloads keep a surviving key or select the last step that isn't a move back, then the first answer if no step remains.
 Selection(p, e, q) ==
-    /\ q.rows = (IF ~p.closed /\ e[1] = "load" THEN Shows(e[2], p.expanded) ELSE IF ~p.closed /\ e[1] = "stale" THEN Shows(e[2], e[3]) ELSE p.rows)
+    /\ q.rows = (IF ~p.closed /\ e[1] = "load" THEN Shows(e[2], p.expanded) ELSE p.rows)
     /\ IF p.closed THEN q.selected = p.selected
        ELSE IF q.rows = <<>> THEN q.selected = ""
        ELSE LET i == Point(q.rows, q.selected)
@@ -53,7 +56,7 @@ Exit(p, e, q) ==
     LET paste == e[1] = "p" /\ p.target \in Places
     IN /\ q.pasted = (IF paste THEN p.target ELSE p.pasted)
        /\ (q.closed <=> p.closed \/ paste \/ e[1] = "dispose" \/ (e[1] = "esc" /\ p.target = ""))
-       /\ (p.closed => <<q.rows, q.selected, q.visible, q.cache, q.view, q.expanded>> = <<p.rows, p.selected, p.visible, p.cache, p.view, p.expanded>>)
+       /\ (p.closed => <<q.rows, q.selected, q.visible, q.cache, q.view, q.expanded, q.plan, q.chosen>> = <<p.rows, p.selected, p.visible, p.cache, p.view, p.expanded, p.plan, p.chosen>>)
 
 Latest(p, t, i) ==
     /\ p.jobs[i].target = t
@@ -81,14 +84,19 @@ Fold(p, e, q) ==
         /\ q.selected = p.selected /\ q.target = "" /\ q.visible = p.visible /\ q.jobs = p.jobs
     ELSE q.expanded = p.expanded
 
-\* A load that reads after the latest Enter on a +N earlier row shows that fold's earlier moves exactly when the fold is open, and an older load shows them as they were.
+\* The newest load shows a +N earlier row's earlier moves exactly when the fold is open, and a load that a newer one superseded shows nothing.
 Reload(p, e, q) ==
     /\ q.opened = p.opened \cup (q.expanded \cap {"fold"})
     /\ (e[1] = "stale" => e[3] \subseteq p.opened)
-    /\ (e[1] \in {"load", "stale"} /\ ~p.closed =>
-          \A f \in Folds \cap Range(q.rows) : Folded(f)[1] \in Range(q.rows) <=> f \in (IF e[1] = "load" THEN q.expanded ELSE e[3]))
+    /\ (e[1] = "load" /\ ~p.closed =>
+          \A f \in Folds \cap Range(q.rows) : Folded(f)[1] \in Range(q.rows) <=> f \in q.expanded)
 
 \* Enter on one +N earlier row leaves every other fold open or folded as it was.
 OtherFolds(p, e, q) ==
     \A f \in Folds : (f \in q.expanded <=> f \in p.expanded) \/ (p.target = "" /\ p.selected = f /\ e[1] = "enter")
+
+\* Tab in the list chooses the plan after the one chosen last, or after the one shown, and only the newest load shows a plan: the one chosen, or the active one before any Tab.
+Tabs(p, e, q) ==
+    /\ q.chosen = (IF e[1] = "tab" /\ p.target = "" /\ p.plan # "" /\ Len(Plans) > 1 THEN After(IF p.chosen = "" THEN p.plan ELSE p.chosen) ELSE p.chosen)
+    /\ q.plan = (IF p.closed \/ e[1] # "load" THEN p.plan ELSE IF ~Planned(e[2]) THEN "" ELSE IF p.chosen = "" THEN Plans[1] ELSE p.chosen)
 =============================================================================

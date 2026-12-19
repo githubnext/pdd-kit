@@ -277,6 +277,33 @@ test("in a long file, Up moves the view right after paging past its end", native
   assert.notDeepEqual(panel.render(90), bottom, "one Up moves the view");
 });
 
+test("in a narrow panel, a file view wraps its lines to the box, so every character of the file is on screen", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, { "plans/refunds/refund_amount.md": draftPlan, "src/refunds.ts": "abcdefghij\n" });
+  await record(root, "refunds/refund_amount", "plan.intent");
+  await record(root, "refunds/refund_amount", "plan.spec");
+  let wake = () => {};
+  const rendered = () => new Promise<void>(done => void (wake = done));
+  let next = rendered();
+  const panel = progressPanel(root, {
+    measure: text => [...text].length, fit: (text, width) => [...text].slice(0, width).join(""),
+    requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b",
+    keyOf: data => data === "\r" ? "open" : undefined, rows: () => 30, ascii: false, openInEditor: () => {},
+  });
+  t.after(() => panel.dispose());
+  await next;
+  panel.handleInput("\r");
+  await eventually(() => panel.render(90).some(line => line.includes("1. src/refunds.ts")) || undefined, { signal: t.signal });
+  next = rendered();
+  panel.handleInput("\r");
+  await next;
+  for (let width = 5; width <= 14; width++) {
+    const box = panel.render(width);
+    const inside = box.slice(1, -1).map(line => line.slice(2, -2));
+    assert.equal(inside.join("").replace(/[\d ]/g, ""), "abcdefghij", `at ${width} columns:\n${box.join("\n")}`);
+  }
+});
+
 test("the CI step lists the trust gate and the workflow, and its evidence holds once the gate is the one pdd-kit writes", native, async t => {
   setVariables(t, noAgents);
   const root = await project(t, {

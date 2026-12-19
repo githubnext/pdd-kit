@@ -1,6 +1,6 @@
 ----------------------------- MODULE StatusPanel -----------------------------
 (***************************************************************************
- progressPanel in packages/core/src/progress/view.ts:533-766. One mounted
+ progressPanel in packages/core/src/progress/view.ts:536-771. One mounted
  Atomic or Pi overlay, opened by /pdd-status on the checklist or by
  /pdd-graph on the graph. Inputs are decoded keys, completed loads and async
  continuations. A load reads the record and the open folds before its last
@@ -17,17 +17,27 @@
  are its moves back. The panel shows a milestone's three most recent moves.
  Its fold row, fold or fold2, stands for the older ones, which a load shows
  when expanded holds that fold. A load reads expanded before its last await.
- A load event is a load that reads after the latest Enter on a fold, as the
- load that Enter starts does. A stale event is a load that read earlier and
- completes later, so it shows the open folds it read. A stale load of a list
- without a fold shows what a load event shows. Only the lists with one fold
- have stale loads, so only whether fold was open matters to them, and opened
- holds fold once Enter has opened it. Any number of loads can be in flight,
- so a stale load can show fold open or folded once fold has been open. Tab, while
- a plan is shown, only starts a load of another plan, which the record loads
- already include, and it does nothing while a quick check is shown. So Tab
- has no event of its own. Records is a constant: MCStatusPanel reads every
- record but Two, and MCStatusPanelFolds reads Two with a few others.
+ Each load takes a new request number when it starts, and shows what it read
+ only while no newer load has been requested. A load event is the newest
+ load: it reads after the latest Enter on a fold and the latest Tab, as the
+ load either starts does. A stale event is a load that read earlier and
+ completes after a newer one was requested, so it shows nothing. It read the
+ open folds and the chosen plan of its time: opened holds fold once Enter has
+ opened it, and asked holds each plan a load has read. Only the lists with
+ one fold have stale loads that read other folds, so only whether fold was
+ open matters to them. Any number of loads can be in flight. Plans names the
+ plans of the record, the first the active one, and every record with a step
+ or an answer shows one of them. Tab, while the list shows one of several
+ plans, chooses the plan after the one it chose last, or after the one
+ shown, and starts a load. It does nothing while a quick check or a preview
+ is shown. The panel keys each plan's rows by its plan, but the model names
+ them alike in every plan, so it claims nothing about the selection or the
+ open folds after a load of another plan, and the replay presses no Tab.
+ DropsSuperseded is the request check, which the configuration
+ negative/RefutedPanelSupersededLoad.cfg turns off. Records and Plans are
+ constants: MCStatusPanel reads every record but Two with one plan,
+ MCStatusPanelFolds reads Two with a few others, and MCStatusPanelTabs reads
+ three plans with a few records.
 
  Each string names a whole serialized Openable. first and second are two
  recordings of quick, with different notes and places. old and plan are
@@ -44,6 +54,7 @@
 EXTENDS Integers, Sequences, FiniteSets                                      \* synth: standard modules
 CONSTANT MaxReads                                                          \* synth: bound on fresh loading previews
 CONSTANT Records                                                           \* synth: what a load reads, named by its rows with every fold closed
+CONSTANT Plans                                                             \* synth: the plans a record holds, the active one first
 VARIABLE s                                                                 \* synth: one panel and its pending continuations
 
 Folded4 == <<"plan", "review", "fold", "jump2", "jump3", "jump4">>          \* synth: four moves back, the oldest folded
@@ -57,6 +68,11 @@ Small == {<<>>, <<"first">>, <<"second">>, <<"answer">>, <<"plan">>,       \* sy
           <<"answer", "answer2">>}                                         \* synth: two answers and no step
 OneFold == {Folded4, Folded5}                                              \* synth: four and five moves back
 AllRecords == Small \cup OneFold \cup {Two}                                \* synth: every record the stories and the replay read
+OnePlan == <<"a">>                                                         \* synth: a record with one plan, which Tab leaves
+ThreePlans == <<"a", "b", "c">>                                           \* synth: a request that needs three plans
+Planned == {r \in AllRecords : r # <<>> /\ r[1] \notin {"first", "second"}}  \* src: ...plan === undefined || record.active?.kind === "quick" ? {} : { percent: progressPercent(plan.step), plan: plan.slug },
+Current(p) == IF p.chosen = "" THEN Plans[1] ELSE p.chosen                 \* src: const record = chosen !== undefined && read.active?.kind !== "quick" && read.plans.some(plan => plan.slug === chosen) ? { ...read, active: { kind: "plan" as const, slug: chosen } } : read;
+DropsSuperseded == TRUE                                                    \* src: if (closed || request !== loadRequest) return;
 Hidden(r, f) == IF f = "fold2" THEN <<"back1", "back2">>                   \* synth: the moves back each fold of a record folds
                 ELSE IF r = Folded5 THEN <<"jump1", "jump2">> ELSE <<"jump1">>  \* synth: the moves back each fold of a record folds
 RECURSIVE Expand(_, _, _)                                                  \* synth: each open fold followed by the moves it folds
@@ -81,21 +97,31 @@ Initial == [rows |-> <<>>, selected |-> "", closed |-> FALSE,              \* sr
             target |-> "", visible |-> Empty, pasted |-> "",                \* src: let open: { target: Openable; preview: Preview; scroll: number; file: number; files: StepFiles | undefined; request?: AbortController } | undefined;
             cache |-> [t \in Linked |-> Empty], jobs |-> <<>>,           \* src: const previews = new Map<string, Preview>();
             view |-> "checklist", expanded |-> {},                         \* src: const expanded = new Set<string>();
-            opened |-> {}]                                                 \* synth: fold, once Enter has opened it
+            opened |-> {},                                                 \* synth: fold, once Enter has opened it
+            plan |-> "", chosen |-> "", asked |-> {Plans[1]}]             \* src: let chosenPlan: string | undefined;
 Init == s \in {[Initial EXCEPT !.view = v] : v \in Views}                  \* src: let view: PanelView = host.view ?? "checklist";
 
-Load(p, ls) ==                                                             \* src: const load = async () => {
+Load(p, r, ls, pl, newest) ==                                              \* src: const load = async () => {
     LET steps == SelectSeq(ls, LAMBDA t : t \notin Answers \cup Moves)      \* synth: answers are decisions, and moves back are not steps
         pick == IF p.selected \in Keys(ls) THEN p.selected                 \* src: if (selected === undefined || !keys.includes(selected)) selected = keys.findLast((key, index) => openables()[index]!.kind === "step" && !isMove(key)) ?? keys[0];
                 ELSE IF steps # <<>> THEN Key(steps[Len(steps)])           \* synth: the last step
                 ELSE IF ls = <<>> THEN "" ELSE Key(ls[1])                  \* synth: otherwise the first row, or undefined
-    IN IF p.closed THEN p ELSE [p EXCEPT !.rows = ls, !.selected = pick]  \* src: if (closed) return;
+    IN IF p.closed \/ (~newest /\ DropsSuperseded) THEN p                  \* src: if (closed || request !== loadRequest) return;
+       ELSE [p EXCEPT !.rows = ls, !.selected = pick,                      \* src: if (selected === undefined || !keys.includes(selected)) selected = keys.findLast((key, index) => openables()[index]!.kind === "step" && !isMove(key)) ?? keys[0];
+                      !.plan = IF r \in Planned THEN pl ELSE ""]          \* src: content = { groups: shown?.groups ?? [],
 
 Move(p, delta) ==                                                          \* src: const move = (by: number) => {
     IF p.target # "" \/ p.rows = <<>> THEN p                               \* synth: preview scroll is invisible in this projection
     ELSE LET i == Index(p.rows, p.selected) + delta                         \* src: const at = selected === undefined ? -1 : keys.indexOf(selected);
              j == IF i < 1 THEN 1 ELSE IF i > Len(p.rows) THEN Len(p.rows) ELSE i  \* synth: one-based clamping
          IN [p EXCEPT !.selected = Key(p.rows[j])]                         \* src: selected = keys[Math.max(0, Math.min(keys.length - 1, at + by))];
+
+NextPlan(p) ==                                                             \* src: if (key === "next-plan") {
+    IF p.target # "" \/ p.plan = "" \/ Len(Plans) < 2 THEN p              \* src: if (plans.length < 2 || content.plan === undefined) return false;
+    ELSE LET from == IF p.chosen # "" THEN p.chosen ELSE p.plan            \* src: const from = chosenPlan !== undefined && plans.some(plan => plan.slug === chosenPlan) ? chosenPlan : content.plan;
+             at == CHOOSE i \in DOMAIN Plans : Plans[i] = from             \* src: const at = plans.findIndex(plan => plan.slug === from);
+             next == Plans[(at % Len(Plans)) + 1]                          \* src: chosenPlan = plans[(at + 1) % plans.length]!.slug;
+         IN [p EXCEPT !.chosen = next, !.asked = @ \cup {next}]           \* synth: the load it starts reads next
 
 Miss(p, t) == IF t \in Linked THEN p.cache[t].chat \in {"none", "loading"} ELSE FALSE  \* src: const initial = cached === undefined || cached.chat.state === "loading" ? previewOf(target) : cached;
 Show(p, t) ==                                                              \* src: const show = async (target: Openable) => {
@@ -129,6 +155,7 @@ Input(p, k) ==                                                             \* sr
                       ELSE [p EXCEPT !.target = "", !.visible = Empty]     \* src: open = undefined;
       [] k = "up" -> Move(p, -1)                                         \* src: move(key === "down" ? 1 : -1);
       [] k = "down" -> Move(p, 1)                                        \* src: move(key === "down" ? 1 : -1);
+      [] k = "tab" -> NextPlan(p)                                         \* src: if (key === "next-plan") {
       [] k = "g" -> IF p.target # "" THEN p                               \* src: return false;
                     ELSE [p EXCEPT !.view = IF @ = "checklist" THEN "graph" ELSE "checklist"]  \* src: view = view === "checklist" ? "graph" : "checklist";
       [] k = "enter" /\ p.target = "" /\ p.selected # "" ->               \* src: const target = openables().find(entry => entry.key === selected);
@@ -145,13 +172,15 @@ Outcomes(j) == CASE j.stage = "read" -> {"found", "unreachable", "error"}  \* sy
                  [] OTHER -> {j.stage}                                    \* synth: import and root each have one continuation
 Events(p) ==                                                               \* synth: each event has a kind and argument
     {<<"load", r>> : r \in Records}                                       \* src: if (!closed) unwatch = watchProgress(at, () => void load());
-    \cup {<<"stale", r, x>> : r \in Records \cap OneFold, x \in SUBSET p.opened \ {p.expanded \cap {"fold"}}}  \* src: const decisions = shown?.plan === undefined ? [] : await planDecisions(at, shown.plan).catch(() => []);
+    \cup (({<<"stale", r, x, pl>> : r \in Records \cap OneFold, x \in SUBSET p.opened, pl \in p.asked}  \* src: const decisions = shown?.plan === undefined ? [] : await planDecisions(at, shown.plan).catch(() => []);
+           \cup {<<"stale", r, {}, pl>> : r \in (Records \cap Planned) \ (OneFold \cup {Two}), pl \in p.asked})  \* synth: an older load of a list without a fold
+          \ {<<"stale", r, p.expanded \cap {"fold"}, Current(p)>> : r \in Records})  \* synth: what the newest load reads is a load event
     \cup (IF p.closed THEN {}                                             \* synth: a load in flight can finish after disposal, and no key arrives
-          ELSE {<<k, 0>> : k \in {"up", "down", "esc", "p", "g", "dispose"}}  \* synth: host keys and external disposal
+          ELSE {<<k, 0>> : k \in {"up", "down", "esc", "p", "g", "tab", "dispose"}}  \* synth: host keys and external disposal
                \cup (IF CanEnter(p) THEN {<<"enter", 0>>} ELSE {}))        \* synth: input within the read bound
     \cup UNION {{<<a, i>> : a \in Outcomes(p.jobs[i])} : i \in DOMAIN p.jobs}  \* synth: callbacks may finish after disposal
-Step(p, e) == CASE e[1] = "load" -> Load(p, Rows(e[2], p.expanded))      \* synth: a load that read after the latest Enter on a fold
-                [] e[1] = "stale" -> Load(p, Rows(e[2], e[3]))            \* synth: a load that read earlier
+Step(p, e) == CASE e[1] = "load" -> Load(p, e[2], Rows(e[2], p.expanded), Current(p), TRUE)  \* synth: the newest load
+                [] e[1] = "stale" -> Load(p, e[2], Rows(e[2], e[3]), e[4], FALSE)  \* synth: a load that read earlier
                 [] e[1] \in {"root", "import", "found", "unreachable", "error"} -> Resume(p, e[2], e[1])  \* synth: asynchronous show continuation
                 [] OTHER -> Input(p, e[1])                                \* synth: key or dispose
 Next == \E e \in Events(s) : s' = Step(s, e)                              \* synth: no fairness or ordering assumption between requests

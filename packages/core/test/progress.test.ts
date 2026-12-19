@@ -6,8 +6,10 @@ import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { closeSync, existsSync, openSync } from "node:fs";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { registerHooks } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
+import { setImmediate as settle } from "node:timers/promises";
 
 import { registry } from "../src/backends/registry.ts";
 import { checkedTargets, receiptTargets, runTool } from "../src/backends/tool-cli.ts";
@@ -17,6 +19,7 @@ import { changeProgress, declarePlans, keepsProgress, parseRecord, progressFile,
 import { issueReceipt, readReceipt, worktreeState } from "../src/progress/receipts.ts";
 import { readIndexEntries } from "../src/readers/git-index.ts";
 import { progressDisplay, progressPanel } from "../src/progress/view.ts";
+import { eventually } from "./support/eventually.ts";
 import { needsNativeAddon } from "./support/native-addon.ts";
 
 const native = { skip: needsNativeAddon };
@@ -644,6 +647,50 @@ test("each Tab moves one plan on, even when the panel hasn't yet shown the plan 
   assert.equal(panel.handleInput("\t"), true);
   await next;
   assert.match(panel.render(80)[0]!, /gamma/);
+});
+
+test("when an earlier Tab's load finishes after a later one's, the panel stays on the plan the later Tab chose, and the next Tab moves on from it", native, async t => {
+  const root = await project(t);
+  const at = "2026-12-15T12:00:00.000Z";
+  const plan = (slug: string) => ({ slug, step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at }] });
+  await mkdir(join(root, ".pdd-kit", "state"), { recursive: true });
+  await writeFile(join(root, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], plans: [plan("alpha"), plan("beta"), plan("gamma")], active: { kind: "plan", slug: "alpha" } }));
+  // Each load's read of the plan's answered questions waits until the test lets it finish, so the loads finish in the order the test picks.
+  const view = new URL("../src/progress/view.ts?reversed", import.meta.url).href;
+  const url = `data:text/javascript,${encodeURIComponent(`
+    export const requests = [];
+    export function planDecisions(root, slug) {
+      const request = Promise.withResolvers();
+      requests.push({ slug, finish: () => request.resolve([]) });
+      return request.promise;
+    }
+  `)}`;
+  const hooks = registerHooks({
+    resolve(name, context, next) {
+      return context.parentURL === view && name === "./decisions.ts" ? { shortCircuit: true, url } : next(name, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const { requests }: { requests: { slug: string; finish: () => void }[] } = await import(url);
+  const { progressPanel: create } = await import(view) as typeof import("../src/progress/view.ts");
+  const panel = create(root, { ...plainHost, requestRender: () => {}, close: () => {}, isClose: data => data === "\x1b" });
+  t.after(() => panel.dispose());
+  const shown = (slug: string) => eventually(() => panel.render(80)[0]!.includes(slug) || undefined, { signal: t.signal });
+  const asked = (slug: string) => eventually(() => requests.find(request => request.slug === slug), { signal: t.signal });
+  (await asked("alpha")).finish();
+  await shown("alpha");
+  assert.equal(panel.handleInput("\t"), true);
+  const beta = await asked("beta");
+  assert.equal(panel.handleInput("\t"), true);
+  (await asked("gamma")).finish();
+  await shown("gamma");
+  beta.finish();
+  await settle();
+  assert.match(panel.render(80)[0]!, /gamma/, "the load the first Tab started finished last, and is dropped");
+  requests.length = 0;
+  assert.equal(panel.handleInput("\t"), true);
+  (await asked("alpha")).finish();
+  await shown("alpha");
 });
 
 test("Tab moves on from the plan shown when the plan the last Tab chose has left the record", native, async t => {

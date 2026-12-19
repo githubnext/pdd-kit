@@ -10,6 +10,7 @@ Paste == <<"p", 0>>
 Down == <<"down", 0>>
 Up == <<"up", 0>>
 G == <<"g", 0>>
+Tab == <<"tab", 0>>
 Reading == <<First, Enter, <<"import", 1>>, <<"root", 1>>>>
 Twice == Reading \o <<Back, Enter, <<"import", 2>>, <<"root", 2>>>>
 Stories == [
@@ -27,7 +28,8 @@ Stories == [
     view |-> <<<<"load", <<"plan", "answer">>>>, Down, G, G, Enter, G, Back>>,
     fold |-> <<<<"load", Folded4>>, Down, Enter, <<"load", Folded4>>, Down, Up, Enter, <<"load", Folded4>>>>,
     drop |-> <<<<"load", Folded4>>, Down, Down, <<"load", Folded5>>>>,
-    stale |-> <<<<"load", Folded4>>, Down, Enter, <<"stale", Folded4, {}>>, <<"load", Folded4>>>>,
+    stale |-> <<<<"load", Folded4>>, Down, Enter, <<"load", Folded4>>, <<"stale", Folded4, {}, "a">>>>,
+    tabs |-> <<<<"load", <<"plan">>>>, Tab, Tab, <<"load", <<"plan">>>>, <<"stale", <<"plan">>, {}, "b">>, Tab, <<"load", <<"plan">>>>>>,
     answers |-> <<<<"load", <<"plan">>>>, <<"load", <<"answer", "answer2">>>>, Down>>,
     closed |-> <<<<"load", <<"plan">>>>, Back, <<"load", <<"old", "plan">>>>>>,
     two |-> <<<<"load", Two>>, Down, Enter, <<"load", Two>>, Up, Up, Up, Up, Up, Up, Enter, <<"load", Two>>>>,
@@ -82,8 +84,11 @@ SpotPanelFold == story = "fold" =>
     /\ s.target = "" /\ s.jobs = <<>>
 SpotPanelStaleLoad == story = "stale" =>
     /\ (n \in 3..5 => s.expanded = {"fold"} /\ s.selected = "fold")
-    /\ (n = 4 => s.rows = Folded4)
-    /\ (n = 5 => s.rows = Open4)
+    /\ (n = 3 => s.rows = Folded4)
+    /\ (n \in 4..5 => s.rows = Open4)
+SpotPanelTabs == story = "tabs" =>
+    /\ s.plan = <<"", "a", "a", "a", "c", "c", "c", "a">>[n + 1]
+    /\ s.chosen = <<"", "", "b", "c", "c", "c", "a", "a">>[n + 1]
 SpotPanelTwoFolds == story = "two" =>
     /\ (n \in 1..2 => s.rows = Two)
     /\ (n = 2 => s.selected = "fold2")
@@ -131,7 +136,9 @@ RejectWrongSteps ==
     /\ (story = "fold" /\ n = 3 =>
         ~Intent!Selection(s, <<"load", Folded4>>, [s EXCEPT !.rows = Folded4]))
     /\ (story = "fold" /\ n = 2 => ~Intent!Reload(s, Enter, [Toggle(s) EXCEPT !.opened = s.opened]))
-    /\ (story = "stale" /\ n = 3 => ~Intent!Selection(s, <<"stale", Folded4, {}>>, [s EXCEPT !.rows = Open4]))
+    /\ (story = "stale" /\ n = 4 => ~Intent!Selection(s, <<"stale", Folded4, {}, "a">>, [s EXCEPT !.rows = Folded4]))
+    /\ (story = "tabs" /\ n = 4 => ~Intent!Tabs(s, <<"stale", <<"plan">>, {}, "b">>, [s EXCEPT !.plan = "b"]))
+    /\ (story = "tabs" /\ n = 5 => ~Intent!Tabs(s, Tab, [s EXCEPT !.chosen = "c"]))
     /\ (story = "two" /\ n = 10 => ~Intent!OtherFolds(s, Enter, [Toggle(s) EXCEPT !.expanded = {"fold"}]))
     /\ (story = "linked" /\ n = 9 => ~Intent!Exit(s, Paste, [s EXCEPT !.closed = TRUE]))
     /\ (story = "answers" /\ n = 1 =>

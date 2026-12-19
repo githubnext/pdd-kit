@@ -236,7 +236,10 @@ export function progressDisplay(terminal?: ProgressTerminal): ProgressDisplay {
 }
 
 /** A key the panel acts on, as the agent's terminal reads it. */
-export type PanelKey = "up" | "down" | "open" | "page-up" | "page-down" | "switch-view" | "next-plan" | "paste";
+export type PanelKey = "up" | "down" | "open" | "page-up" | "page-down" | "switch-view" | "next-plan" | "paste" | "open-in-editor" | FileKey;
+
+/** The key that opens a preview's numbered file: 1 to 9. */
+export type FileKey = `file-${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
 
 /** What a progress panel needs from the agent's terminal: how to redraw, close, read a key, and measure and style text. */
 export interface ProgressPanelHost {
@@ -244,7 +247,7 @@ export interface ProgressPanelHost {
   close(): void;
   /** Whether a key the panel received closes it: Esc, or q as in most terminal tools. In a preview, it goes back to the list. */
   isClose(data: string): boolean;
-  /** Which of the panel's keys `data` is: the arrows, Enter, Page Up and Page Down. Without it, only `j`, `k` and Esc work. */
+  /** Which of the panel's keys `data` is: the arrows, Enter, Page Up and Page Down. Without it, only the plain characters (`j`, `k`, `g`, Tab, `p`, `o`, 1 to 9) and Esc work. */
   keyOf?(data: string): PanelKey | undefined;
   /** How many columns `text` takes on screen. */
   measure(text: string): number;
@@ -522,7 +525,7 @@ export function fileRows(view: FileView, lines: readonly string[], width: number
   const top = Math.max(0, Math.min(scroll, lines.length - room));
   const cues = panelCues.file.filter(cue => cue !== "o open in editor" || host.openInEditor !== undefined).map(cue => host.ascii ? cue.replace("↑↓", "Up/Down") : cue);
   const title = `${view.path}${view.anchor === undefined ? "" : `#${view.anchor}`}`;
-  return boxed(`PDD Kit${host.ascii ? " - " : " · "}${printedText(title)}`, lines.slice(top, top + room), cues, width, Math.max(10, width - 4), host);
+  return boxed(`PDD Kit${host.ascii ? " - " : " · "}${printedText(title)}`, lines.slice(top, top + room), cues, width, Math.max(1, width - 4), host);
 }
 
 /**
@@ -544,6 +547,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   const expanded = new Set<string>();
   let lastWidth = 80;
   let readRequest = 0;
+  let loadRequest = 0;
   let reading: { view: FileView; scroll: number; layout: (width: number) => readonly string[]; lines?: { width: number; lines: readonly string[] } } | undefined;
   const aborter = new AbortController();
   const previews = new Map<string, Preview>();
@@ -551,10 +555,11 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   const root = progressRoot(cwd).catch(() => cwd);
   const openables = () => panelChecklist(content).flatMap(row => row.open === undefined ? [] : [row.open]);
   const load = async () => {
+    const request = ++loadRequest;
     const at = await root;
     const shown = await progressViewAt(at, undefined, {}, { ...chosenPlan === undefined ? {} : { plan: chosenPlan }, expanded }).catch(() => undefined);
     const decisions = shown?.plan === undefined ? [] : await planDecisions(at, shown.plan).catch(() => []);
-    if (closed) return;
+    if (closed || request !== loadRequest) return;
     content = { groups: shown?.groups ?? [], ...shown?.title === undefined ? {} : { heading: shown.title }, ...shown?.now === undefined ? {} : { now: shown.now }, ...shown?.nowTone === undefined ? {} : { nowTone: shown.nowTone }, ...shown?.next === undefined ? {} : { next: shown.next }, ...decisions.length === 0 ? {} : { decisions }, ...shown?.plans === undefined ? {} : { plans: shown.plans }, ...shown?.plan === undefined ? {} : { plan: shown.plan } };
     const keys = openables().map(entry => entry.key);
     const isMove = (key: string) => key.startsWith("jump:") || key.startsWith("fold:");
@@ -624,7 +629,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
   const page = () => Math.max(1, height() - 3);
   const readLines = (width: number) => {
     if (reading === undefined) return [];
-    const inner = Math.max(10, width - 4);
+    const inner = Math.max(1, width - 4);
     if (reading.lines?.width !== inner) reading.lines = { width: inner, lines: reading.layout(inner) };
     return reading.lines.lines;
   };
@@ -657,7 +662,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     },
     handleInput(data) {
       if (closed) return false;
-      const key = host.keyOf?.(data) ?? (data === "j" ? "down" : data === "k" ? "up" : data === "g" ? "switch-view" : data === "\t" ? "next-plan" : data === "p" ? "paste" : undefined);
+      const key = host.keyOf?.(data) ?? (data === "j" ? "down" : data === "k" ? "up" : data === "g" ? "switch-view" : data === "\t" ? "next-plan" : data === "p" ? "paste" : data === "o" ? "open-in-editor" : /^[1-9]$/.test(data) ? `file-${data}` as FileKey : undefined);
       if (reading !== undefined) {
         if (host.isClose(data)) {
           reading = undefined;
@@ -670,7 +675,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
           host.requestRender();
           return true;
         }
-        if (data === "o" && host.openInEditor !== undefined) {
+        if (key === "open-in-editor" && host.openInEditor !== undefined) {
           const { path, firstLine } = reading.view;
           const openInEditor = host.openInEditor;
           void root.then(at => {
@@ -710,9 +715,9 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
           host.requestRender();
           return true;
         }
-        const file = /^[1-9]$/.test(data) ? files[Number(data) - 1] : undefined;
+        const file = key?.startsWith("file-") ? files[Number(key.slice("file-".length)) - 1] : undefined;
         if (file !== undefined) {
-          open.file = Number(data) - 1;
+          open.file = files.indexOf(file);
           void read(file);
           return true;
         }

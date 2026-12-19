@@ -16,9 +16,15 @@ const toneColours = { done: "success", now: "warning", "to-do": "muted", stopped
 const themePaint = (theme: { fg(color: (typeof toneColours)[keyof typeof toneColours], text: string): string; bold(text: string): string }) =>
   (tone: keyof typeof toneColours | "strong" | "selected", text: string) => tone === "selected" ? `\x1b[7m${theme.bold(text)}\x1b[27m` : tone === "strong" ? theme.bold(text) : tone === "attention" ? theme.bold(theme.fg("warning", text)) : theme.fg(toneColours[tone], text);
 
-/** Which of the /pdd-status panel's keys `data` is: the arrows, Enter, Page Up and Page Down, g, Tab, j, k and p, in any form the terminal sends. */
+/** The key that opens a preview's numbered file, 1 to 9, in any form the terminal sends. */
+const fileKeyOf = (data: string): PanelKey | undefined => {
+  const digit = (["1", "2", "3", "4", "5", "6", "7", "8", "9"] as const).find(digit => matchesKey(data, digit));
+  return digit === undefined ? undefined : `file-${digit}`;
+};
+
+/** Which of the /pdd-status panel's keys `data` is: the arrows, Enter, Page Up and Page Down, g, Tab, j, k, p, o and 1 to 9, in any form the terminal sends. */
 const panelKeyOf = (data: string): PanelKey | undefined =>
-  matchesKey(data, Key.up) ? "up" : matchesKey(data, Key.down) ? "down" : matchesKey(data, Key.enter) ? "open" : matchesKey(data, Key.pageUp) ? "page-up" : matchesKey(data, Key.pageDown) ? "page-down" : matchesKey(data, "g") ? "switch-view" : matchesKey(data, Key.tab) ? "next-plan" : matchesKey(data, "j") ? "down" : matchesKey(data, "k") ? "up" : matchesKey(data, "p") ? "paste" : undefined;
+  matchesKey(data, Key.up) ? "up" : matchesKey(data, Key.down) ? "down" : matchesKey(data, Key.enter) ? "open" : matchesKey(data, Key.pageUp) ? "page-up" : matchesKey(data, Key.pageDown) ? "page-down" : matchesKey(data, "g") ? "switch-view" : matchesKey(data, Key.tab) ? "next-plan" : matchesKey(data, "j") ? "down" : matchesKey(data, "k") ? "up" : matchesKey(data, "p") ? "paste" : matchesKey(data, "o") ? "open-in-editor" : fileKeyOf(data);
 
 /** The PDD Kit skills: vendored into the published package, or the repository's own copy in a checkout. */
 function skillsRoot(): string | undefined {
