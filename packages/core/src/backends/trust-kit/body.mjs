@@ -9087,12 +9087,17 @@ function sharedProject(morph, shared, tsConfigFilePath, options) {
         return project;
     };
     const own = load(JSON.stringify([tsConfigFilePath]), {});
+    const entries = Object.entries(options);
+    if (!entries.length)
+        return own;
     const ownOptions = own.getCompilerOptions();
     const held = new Map(Object.entries(ownOptions));
     const computed = morph.ts.computedOptions === undefined ? undefined : new Map(Object.entries(morph.ts.computedOptions));
-    const inEffect = (name) => computed === undefined ? undefined : computed.get(name)?.computeValue(ownOptions) ?? held.get(name);
-    const extra = Object.entries(options).filter(([name, value]) => inEffect(name) !== value);
-    return extra.length ? load(JSON.stringify([tsConfigFilePath, extra.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)]), options) : own;
+    const inEffect = (name) => computed?.get(name)?.computeValue(ownOptions) ?? held.get(name);
+    if (entries.every(([name, value]) => inEffect(name) === value))
+        return own;
+    entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    return load(JSON.stringify([tsConfigFilePath, entries]), options);
 }
 function problemsIn(morph, path, unit, externs, root) {
     const program = lscProgram(morph, path);

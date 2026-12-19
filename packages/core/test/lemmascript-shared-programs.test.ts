@@ -3,6 +3,11 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { Project, ts } from "ts-morph";
+
+import { accessorProblems } from "../src/backends/lemmascript/accessors.mjs";
+import { faithfulProblems } from "../src/backends/lemmascript/faithful.mjs";
+import { faithfulSubset } from "../src/backends/lemmascript/faithful.ts";
 import { lscHome } from "../src/backends/lemmascript/lsc-package.ts";
 import { lscMorph, lscProgram, withSharedLscPrograms } from "../src/backends/lemmascript/mutations.ts";
 import { temporary } from "./support/hermetic.ts";
@@ -81,6 +86,38 @@ test("inside withSharedLscPrograms options a tsconfig.json already has in effect
   } finally {
     restore();
   }
+});
+
+test("turning strict off still refuses an optional slice bound when strictNullChecks is explicitly kept on, in either read order", async () => {
+  const root = temporary("pdd-kit-shared-programs-");
+  const file = join(root, "slice.ts");
+  await writeFile(join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, lib: ["ES5"], types: [] } }));
+  await writeFile(file, "export function cut(s: string, x: number | undefined): string { return s.slice(x, 2); }\n");
+  const morph = { ts, Project };
+  const read = (options: ts.CompilerOptions) => {
+    const program = lscProgram(morph, file, [], options);
+    return faithfulProblems(ts, program, program.getSourceFile(file), faithfulSubset, faithfulSubset.lsc).map(problem => problem.construct);
+  };
+  const loose = { strict: false };
+  const checked = { strict: false, strictNullChecks: true };
+  const independent = [read(loose), read(checked)];
+  assert.deepEqual(independent, [[], ["property"]]);
+  await withSharedLscPrograms(async () => assert.deepEqual([read(loose), read(checked)], independent));
+  await withSharedLscPrograms(async () => assert.deepEqual([read(checked), read(loose)], independent.toReversed()));
+});
+
+test("one program admits a Math index only in the unit that excludes the untyped write", () => {
+  const project = new Project({ useInMemoryFileSystem: true, compilerOptions: { strict: true, lib: ["lib.es5.d.ts"] } });
+  project.createSourceFile("/pick.ts", "export function pick(xs: number[], i: number) { return xs[Math.floor(i)]; }");
+  project.createSourceFile("/reset.ts", "export function reset(g: any, key: string) { g[key].floor = () => 'x'; }");
+  const program = project.getProgram().compilerObject;
+  const pick = program.getSourceFile("/pick.ts")!;
+  const reset = program.getSourceFile("/reset.ts")!;
+  const check = (...files: ts.SourceFile[]) => accessorProblems(ts, program, pick, files).map(problem => [problem.kind, problem.held?.reason]);
+  assert.deepEqual(check(pick), []);
+  assert.deepEqual(check(pick, reset), [["dynamic-key", "math-reach"]]);
+  assert.deepEqual(check(reset, pick), [["dynamic-key", "math-reach"]]);
+  assert.deepEqual(check(pick), []);
 });
 
 test("inside withSharedLscPrograms two lsc installations never share a program, though they read one tsconfig.json", { skip: process.platform === "win32" ? "the fake lsc is a shell script" : false }, async () => {

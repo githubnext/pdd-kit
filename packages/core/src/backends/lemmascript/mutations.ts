@@ -177,12 +177,15 @@ function sharedProject(morph: Morph, shared: Map<string, Project>, tsConfigFileP
     return project;
   };
   const own = load(JSON.stringify([tsConfigFilePath]), {});
+  const entries = Object.entries(options);
+  if (!entries.length) return own;
   const ownOptions = own.getCompilerOptions();
   const held = new Map(Object.entries(ownOptions));
   const computed = morph.ts.computedOptions === undefined ? undefined : new Map(Object.entries(morph.ts.computedOptions));
-  const inEffect = (name: string) => computed === undefined ? undefined : computed.get(name)?.computeValue(ownOptions) ?? held.get(name);
-  const extra = Object.entries(options).filter(([name, value]) => inEffect(name) !== value);
-  return extra.length ? load(JSON.stringify([tsConfigFilePath, extra.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)]), options) : own;
+  const inEffect = (name: string) => computed?.get(name)?.computeValue(ownOptions) ?? held.get(name);
+  if (entries.every(([name, value]) => inEffect(name) === value)) return own;
+  entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return load(JSON.stringify([tsConfigFilePath, entries]), options);
 }
 
 function problemsIn(morph: Morph, path: string, unit: ReadonlyMap<string, readonly ExtractedFunction[] | undefined>, externs: ReadonlySet<string>, root: string): { line?: number; detail: string }[] {
