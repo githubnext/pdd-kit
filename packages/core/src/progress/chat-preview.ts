@@ -1,4 +1,4 @@
-import { columnsOf, wrapText } from "./columns.ts";
+import { columnsOf, splitColumns, wrapText } from "./columns.ts";
 import { agentNames, placeTime, type ChatPlace } from "./chat-place.ts";
 import type { ChatFound, ChatMessage, ChatReaders, ChatUnreachable } from "./chat-readers/reader.ts";
 import type { Step } from "./progress-rules.ts";
@@ -86,7 +86,7 @@ const whoWords: Record<ChatMessage["who"], string> = { you: "You", agent: "Agent
 export { wrapText };
 
 /** A line of a preview: its spans, painted by the panel. */
-export type PreviewLine = Span[];
+export type PreviewLine = (Span & { fileIndex?: number })[];
 
 const hhmm = (at: string | undefined) => at === undefined || Number.isNaN(Date.parse(at)) ? "" : ` · ${placeTime(at).split(" ").at(-2)}`;
 
@@ -99,16 +99,16 @@ export function previewSpans(preview: Preview, columns: number, style: RenderSty
   const room = Math.max(1, columns);
   const lines: PreviewLine[] = [];
   function paragraph(text: string, tone?: Tone, indent = "") {
-    for (const line of wrapText(text, room - indent.length, undefined, style.ascii ? "." : "…")) lines.push([{ text: indent + line, ...tone === undefined ? {} : { tone } }]);
+    for (const line of wrapText(text, room - indent.length, options.measure, style.ascii ? "." : "…")) lines.push([{ text: indent + line, ...tone === undefined ? {} : { tone } }]);
   }
   if (!options.omitTitle) paragraph(preview.title, "strong");
   const files = preview.files;
   if (files !== undefined) lines.push(...fileSpans(files, room, style, options.numberFiles === true, options.selectedFile, options.measure), []);
-  if (files !== undefined && preview.card.length > 0) lines.push([{ text: "Recorded", tone: "muted" }]);
+  if (files !== undefined && preview.card.length > 0) paragraph("Recorded", "muted");
   for (const text of preview.card) paragraph(text);
   lines.push([]);
   const chat = preview.chat;
-  if (files !== undefined && chat.state !== "none") lines.push([{ text: "Chat", tone: "muted" }]);
+  if (files !== undefined && chat.state !== "none") paragraph("Chat", "muted");
   if (chat.state === "loading") paragraph(style.ascii ? "Reading the chat..." : "Reading the chat…", "muted");
   else if (chat.state === "unreachable") {
     paragraph(chat.why, files === undefined ? "attention" : "muted");
@@ -140,7 +140,7 @@ export const filePointer = (style: RenderStyle = {}) => style.ascii ? "> " : "�
 
 /** The line of `preview`'s lines, `columns` wide, that holds its selected file, or undefined when it has none. */
 export function selectedFileLine(preview: Preview, columns: number, selectedFile: number, style: RenderStyle = {}, measure?: (text: string) => number): number | undefined {
-  const at = previewSpans(preview, columns, style, { numberFiles: true, selectedFile, ...measure === undefined ? {} : { measure } }).findIndex(spans => spans[0]?.text === filePointer(style));
+  const at = previewSpans(preview, columns, style, { numberFiles: true, selectedFile, ...measure === undefined ? {} : { measure } }).findIndex(spans => spans[0]?.fileIndex === selectedFile);
   return at < 0 ? undefined : at;
 }
 
@@ -152,27 +152,40 @@ export const filePath = (file: StepFile) => `${file.path}${file.anchor === undef
  * it holds, so the mark never stands alone; then whether the step's evidence holds now.
  */
 export function fileSpans(files: StepFiles, room: number, style: RenderStyle = {}, numbered = false, selected?: number, measure: (text: string) => number = columnsOf): PreviewLine[] {
-  const lines: PreviewLine[] = [[{ text: "Files", tone: "muted" }]];
-  if (files.files.length === 0) lines.push([{ text: "  None yet", tone: "muted" }]);
-  const numbers = openableFiles(files);
-  const indented = (text: string, status: "done" | "to-do" | "stopped") => wrapText(text, room - 3 - measure(statusMark(status, style)), measure, style.ascii ? "." : "…");
+  const lines: PreviewLine[] = [];
+  const overflow = style.ascii ? "." : "…";
+  const indent = room > 4 ? "    " : "";
+  function paragraph(text: string, tone?: Tone, prefix = "") {
+    for (const line of wrapText(text, room - prefix.length, measure, overflow)) lines.push([{ text: prefix + line, tone }]);
+  }
+  function marked(text: string, status: "done" | "to-do" | "stopped", tone?: Tone, fileIndex?: number) {
+    const mark = statusMark(status, style);
+    const available = room - 3 - measure(mark);
+    if (available < 1) {
+      if (fileIndex !== undefined) lines.push([{ text: filePointer(style).trimEnd(), tone: "strong", fileIndex }]);
+      for (const part of splitColumns(mark, room, measure)) lines.push([{ text: part, tone: status }]);
+      paragraph(text, tone);
+      return;
+    }
+    const [first = "", ...rest] = wrapText(text, available, measure, overflow);
+    const pointer: PreviewLine[number] = fileIndex === undefined ? { text: "  " } : { text: filePointer(style), tone: "strong", fileIndex };
+    lines.push([pointer, { text: mark, tone: status }, { text: ` ${first}`, tone }]);
+    for (const line of rest) lines.push([{ text: indent + line, tone }]);
+  }
+  paragraph("Files", "muted");
+  if (files.files.length === 0) paragraph("None yet", "muted", room > 2 ? "  " : "");
+  let index = 0;
   for (const file of files.files) {
-    const status = file.exists ? "done" : "to-do";
-    const index = numbers.indexOf(file);
-    const number = numbered && index >= 0 && index < 9 ? index + 1 : 0;
-    const pointed = selected !== undefined && index === selected;
-    const [first = "", ...rest] = indented(`${number > 0 ? `${number}. ` : ""}${printedText(filePath(file))}`, status);
-    lines.push([{ text: pointed ? filePointer(style) : "  ", ...pointed ? { tone: "strong" as const } : {} }, { text: statusMark(status, style), tone: status }, { text: ` ${first}`, ...pointed ? { tone: "strong" as const } : file.exists ? {} : { tone: "muted" as const } }]);
-    for (const line of rest) lines.push([{ text: `    ${line}`, ...file.exists ? {} : { tone: "muted" as const } }]);
-    for (const line of wrapText(printedText(file.exists ? file.label : `Not written yet: ${file.label}`), room - 4, measure)) lines.push([{ text: `    ${line}`, tone: "muted" }]);
+    const pointed = file.exists && index === selected;
+    const number = numbered && file.exists && index < 9 ? `${index + 1}. ` : "";
+    marked(number + printedText(filePath(file)), file.exists ? "done" : "to-do", pointed ? "strong" : file.exists ? undefined : "muted", pointed ? index : undefined);
+    paragraph(printedText(file.exists ? file.label : `Not written yet: ${file.label}`), "muted", indent);
+    if (file.exists) index++;
   }
   if (files.evidence !== undefined) {
-    const status = files.evidence.holds ? "done" : "stopped";
     lines.push([]);
-    for (const text of wrapText("Evidence now", room, measure)) lines.push([{ text, tone: "muted" }]);
-    const [first = "", ...rest] = indented(printedText(files.evidence.text), status);
-    lines.push([{ text: "  " }, { text: statusMark(status, style), tone: status }, { text: ` ${first}`, ...files.evidence.holds ? {} : { tone: "attention" as const } }]);
-    for (const line of rest) lines.push([{ text: `    ${line}`, ...files.evidence.holds ? {} : { tone: "attention" as const } }]);
+    paragraph("Evidence now", "muted");
+    marked(printedText(files.evidence.text), files.evidence.holds ? "done" : "stopped", files.evidence.holds ? undefined : "attention");
   }
   return lines;
 }

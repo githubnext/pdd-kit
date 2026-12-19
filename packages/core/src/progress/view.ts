@@ -525,7 +525,9 @@ export function fileRows(view: FileView, lines: readonly string[], width: number
   const top = Math.max(0, Math.min(scroll, lines.length - room));
   const cues = panelCues.file.filter(cue => cue !== "o open in editor" || host.openInEditor !== undefined).map(cue => host.ascii ? cue.replace("↑↓", "Up/Down") : cue);
   const title = `${view.path}${view.anchor === undefined ? "" : `#${view.anchor}`}`;
-  return boxed(`PDD Kit${host.ascii ? " - " : " · "}${printedText(title)}`, lines.slice(top, top + room), cues, width, Math.max(1, width - 4), host);
+  const inner = Math.max(1, width - 4);
+  const visible = lines.slice(top, top + room).map(line => host.measure(line) > inner ? host.fit(line, inner) : line);
+  return boxed(`PDD Kit${host.ascii ? " - " : " · "}${printedText(title)}`, visible, cues, width, inner, host);
 }
 
 /**
@@ -582,6 +584,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     const index = chosen === undefined ? -1 : next.findIndex(file => file.path === chosen.path && file.anchor === chosen.anchor);
     current.files = files;
     current.file = index >= 0 ? index : Math.max(0, Math.min(current.file, next.length - 1));
+    if (next.length > 0) keepFileInView(current);
     host.requestRender();
   };
   const show = async (target: Openable) => {
@@ -637,8 +640,10 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
     const line = selectedFileLine(shown(current), Math.max(1, lastWidth - 4), current.file, styleOf(host), host.measure);
     if (line === undefined) return;
     const room = Math.max(1, height() - 2);
-    if (current.file === 0 || line - 1 < current.scroll) current.scroll = current.file === 0 ? 0 : Math.max(0, line - 1);
-    else if (line + 1 >= current.scroll + room) current.scroll = line + 2 - room;
+    const margin = room >= 3 ? 1 : 0;
+    if (current.file === 0 && line < room) current.scroll = 0;
+    else if (line - margin < current.scroll) current.scroll = Math.max(0, line - margin);
+    else if (line + margin >= current.scroll + room) current.scroll = line + margin + 1 - room;
   };
   const read = async (file: StepFile) => {
     const request = ++readRequest;
@@ -666,6 +671,7 @@ export function progressPanel(cwd: string, given: ProgressPanelHost): ProgressPa
       if (reading !== undefined) {
         if (host.isClose(data)) {
           reading = undefined;
+          if (open !== undefined) keepFileInView(open);
           host.requestRender();
           return true;
         }
