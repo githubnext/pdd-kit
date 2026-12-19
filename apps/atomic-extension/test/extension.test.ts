@@ -238,7 +238,7 @@ describe("PDD Kit for Atomic", () => {
     await result;
   });
 
-  test("in a step's preview, 1 in the Kitty keyboard protocol's form opens the first file, and o in that form opens it in the editor", { skip: needsNativeAddon }, async t => {
+  test("in a step's preview, 1 in the Kitty keyboard protocol's form opens the first file, and o in that form opens it in the editor", { skip: process.platform === "win32" ? "starting a .cmd editor stand-in hangs on Windows runners; step-files.test.ts checks the Windows launcher, and the Kitty keys map the same on every platform" : needsNativeAddon, timeout: 120_000 }, async t => {
     const project = join(scratch, "progress-project-kitty-files");
     const at = "2026-12-11T10:00:00.000Z";
     await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
