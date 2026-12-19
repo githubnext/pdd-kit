@@ -166,7 +166,8 @@ describe("PDD Kit for Pi", () => {
     await result;
   });
 
-  test("/pdd-graph opens the same panel on the graph, g switches it to the checklist with the same step chosen, and Esc closes it", async () => {
+  test("/pdd-graph opens the same panel on the graph, g switches it to the checklist with the same step chosen, and Esc closes it", async t => {
+    setVariables(t, { TERM: "xterm-256color", LC_ALL: "C.UTF-8" });
     const project = join(scratch, "progress-project-graph");
     await mkdir(join(project, ".pdd-kit", "state"), { recursive: true });
     await writeFile(join(project, ".pdd-kit", "state", "progress.json"), JSON.stringify({ version: 1, setup: [], active: { kind: "plan", slug: "refunds" }, plans: [{ slug: "refunds", step: "plan.spec", tries: { review: 0, attack: 0 }, backends: [], history: [{ step: "plan.spec", at: "2026-12-11T10:00:00.000Z" }] }] }));

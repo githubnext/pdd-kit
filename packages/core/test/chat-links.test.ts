@@ -300,7 +300,7 @@ test("a record edited to hold two setup entries for one backend shows the last: 
   const rendered = () => new Promise<void>(done => void (wake = done));
   const prompt: string[] = [];
   let next = rendered();
-  const panel = progressPanel(root, { ...plainHost, requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b", keyOf: data => keys[data], rows: () => 30, putInPrompt: text => void prompt.push(text) });
+  const panel = progressPanel(root, { ...plainHost, ascii: false, requestRender: () => wake(), close: () => {}, isClose: data => data === "\x1b", keyOf: data => keys[data], rows: () => 30, putInPrompt: text => void prompt.push(text) });
   t.after(() => panel.dispose());
   await next;
   const list = panel.render(90);
