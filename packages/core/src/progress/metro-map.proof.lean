@@ -458,6 +458,9 @@ prove_correct textEnds by
     | assumption
     | (intro m hm; exact invariant_3 m (by omega))
     | (intro u hu; exact invariant_7 u (by omega))
+    | (intro u hu; exact invariant_12 u hu)
+    | (intro k hk hc; exact invariant_13 k (by omega) hc)
+    | (intro m hm; exact invariant_11 m hm)
     | (intro m hm
        try simp only [Array.size_push] at hm
        by_cases hlt : m < ends.size
@@ -469,27 +472,23 @@ prove_correct textEnds by
          split_ifs <;> constructor <;> omega)
     | (intro m hm
        rw [push_get_lt (by omega)]
-       first | exact invariant_6 m hm | exact invariant_9 m hm)
+       first | exact invariant_6 m hm | exact invariant_11 m hm)
     | (intro u hu
        by_cases hut : u < t
-       · rw [push_get_lt (by omega)]; exact invariant_7 u hut
+       · rw [numberAt_push_lt _ _ _ _ (by omega) (by omega)]; exact invariant_7 u hut
        · have hu' : u = t := by omega
          subst hu'
-         rw [push_get_at (by omega), ensures_1_1, sharedEnd_spec, ensures_1_4, ensures_1_5, ← ensures_1_2, ← ensures_1_3]
+         rw [numberAt_push_at _ _ _ _ (by omega), ensures_1_1, sharedEnd_spec, ensures_1_4, ensures_1_5, ← ensures_1_2, ← ensures_1_3]
          split_ifs <;> constructor <;> omega)
     | (intro u hu
-       rw [push_get_lt (by omega)]
-       exact invariant_10 u hu)
-    | (intro u hu hc; exact invariant_12 u (by omega) hc)
-    | (intro u hu
-       rw [push_get_lt (by omega)]
-       exact invariant_11 u hu)
+       rw [numberAt_push_lt _ _ _ _ (by omega) (by omega)]
+       exact invariant_12 u hu)
     | (intro j hj hc
        by_cases hjk : j < k
-       · rw [push_get_lt (by omega)]; exact invariant_12 j hjk hc
+       · rw [numberAt_push_lt _ _ _ _ (by omega) (by omega)]; exact invariant_13 j hjk hc
        · have : j = k := by omega
          subst this
-         rw [push_get_at (by omega), if_pos (by rw [ensures_2]; exact hc), sharedEnd_spec, ensures_1_1, ensures_1_2, ensures_1_3]
+         rw [numberAt_push_at _ _ _ _ (by omega), if_pos (by rw [ensures_2]; exact hc), sharedEnd_spec, ensures_1_1, ensures_1_2, ensures_1_3]
          split_ifs <;> constructor <;> omega)))
 
 set_option maxHeartbeats 4000000 in
@@ -504,10 +503,12 @@ prove_correct layoutCandidate by
     | (intro t ht
        obtain ⟨h1, h2⟩ := ensures_3_2 t ht
        have hc := (turnColumn_spec a_3).1 (a_1.size + t) (by omega)
+       rw [show ((a_1.size : Int) + (t : Int)) = ((a_1.size + t : Nat) : Int) by push_cast; rfl, numberAt_in a_3 (a_1.size + t) 0 (by omega)] at h1 h2
        exact ⟨by omega, by omega⟩)
     | (intro k hk hc
        obtain ⟨h1, h2⟩ := ensures_5_1 k hk hc
        have hc2 := (turnColumn_spec a_3).1 (a_1.size + tags.size + k) (by omega)
+       rw [show ((a_1.size : Int) + (tags.size : Int) + (k : Int)) = ((a_1.size + tags.size + k : Nat) : Int) by push_cast; rfl, numberAt_in a_3 (a_1.size + tags.size + k) 0 (by omega)] at h1 h2
        exact ⟨by omega, by omega⟩)
 
 set_option maxHeartbeats 4000000 in
@@ -639,6 +640,12 @@ prove_correct chooseLayout by
                   · exact h2.1 hn
                   · omega))
   all_goals (try (first
+    | (intro _ i hi _; exact ensures_10 i hi)
+    | (intro _ h; exact ensures_4 h.1)
+    | (intro _ k hk _ hc; exact ensures_14 k hk hc)
+    | (intro _ k hk _; exact ensures_16 k hk)
+    | (have hf : found = true := by simpa using if_cond
+       intro i hi; obtain ⟨_, _, hx⟩ := invariant_7 hf; exact invariant_14 hf i hi (by omega))
     | (intro k hk
        simp only [Array.size_push] at hk
        simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at if_cond
@@ -695,7 +702,11 @@ prove_correct chooseLayout by
               | exact invariant_15 hf
               | exact invariant_16 hf
               | exact invariant_17 hf
-              | exact invariant_18 hf))))
+              | exact invariant_18 hf
+              | (intro i hi; obtain ⟨_, _, hx⟩ := invariant_7 hf; exact invariant_14 hf i hi (by omega))
+              | (intro hs; obtain ⟨hr, hsl, _⟩ := invariant_7 hf; exact invariant_8 hf ⟨hs, by omega, by omega⟩)
+              | (intro k hk hc; exact invariant_18 hf k hk (by have := invariant_16 hf; omega) hc)
+              | (intro k hk; exact invariant_19 hf k hk (by have := invariant_16 hf; omega))))))
 
 set_option maxHeartbeats 16000000 in
 prove_correct mapLines by
@@ -711,26 +722,26 @@ prove_correct mapLines by
        first
        | (have := invariant_23 q t h1 h2 h3 h4; omega)
        | (have := invariant_13 q t h1 h2 h3 h4; omega)
-       | (have := invariant_33 q t h1 h2 h3 h4; omega))
+       | (have := invariant_34 q t h1 h2 h3 h4; omega))
     | (intro q t h1 h2 h3 h4
        rw [push_get_lt (by omega)]
-       exact invariant_33 q t (by omega) h2 h3 h4)
+       exact invariant_34 q t (by omega) h2 h3 h4)
     | (intro t h1 h2 h3
        subst_vars
        by_cases hts : (t : Int) < s
-       · have := invariant_47 t h1 hts h3; split_ifs <;> omega
+       · have := invariant_49 t h1 hts h3; split_ifs <;> omega
        · have hs : s = (t : Int) := by omega
          have hn := require_4 t h3
          rw [hs]; split_ifs <;> omega)
     | (intro q t h1 h2 h3 h4
        simp only [Array.size_push] at h1
-       have h34 := invariant_34
+       have h34 := invariant_36
        by_cases hq : q < r
-       · have := invariant_44 q t hq h2 h3 h4
+       · have := invariant_46 q t hq h2 h3 h4
          omega
        · have hqr : r = q := by omega
          subst hqr
-         have h45 := invariant_45
+         have h45 := invariant_47
          have hge : a ≤ (t : Int) := by rw [ensures_1, numberAt_in _ _ _ (by omega)]; exact h3
          have hlt : (t : Int) < s := by
            first
@@ -739,10 +750,10 @@ prove_correct mapLines by
                 exact h4 (by omega)
               omega)
            | omega
-         have := invariant_47 t hge hlt h2
+         have := invariant_49 t hge hlt h2
          omega)
     | (intro _
-       rcases invariant_41 with h | h
+       rcases invariant_43 with h | h
        · exact Or.inl h
        · right
          by_cases hc : r + 1 < firsts.size
@@ -788,10 +799,10 @@ prove_correct mapLines by
        by_cases hql : q < rowLine.size
        · rw [push_get_lt hql]
          first
-         | (have := invariant_42 q hql; have := invariant_34; omega)
+         | (have := invariant_44 q hql; have := invariant_36; omega)
          | (have := invariant_10 q hql; omega)
        · rw [push_get_at (by omega)]
-         first | omega | (have := invariant_34; omega))
+         first | omega | (have := invariant_36; omega))
     | (simp only [Bool.and_eq_true, decide_eq_true_eq, not_and, not_lt] at h_done_with
        by_cases hm : moveAt < moves.size
        · right; exact h_done_with hm
@@ -1035,9 +1046,8 @@ prove_correct rowLines by
     | (intro h1 h2
        obtain ⟨hs1, hy⟩ := ensures_1_1 h1 h2
        rw [← ensures_1]
-       simp only [Int.toNat_natCast]
-       have e : (a ++ a_1 ++ a_2)[a.size]! = a_1[0]! := by
-         rw [append_get_lt (by simp; omega), append_get_ge (by omega) (by omega)]; simp
+       have e : Pure.commandAt (a ++ a_1 ++ a_2) (a.size : Int) = a_1[0]! := by
+         rw [commandAt_in _ _ (by simp; omega), append_get_lt (by simp; omega), append_get_ge (by omega) (by omega)]; simp
        refine ⟨by simp; omega, ?_, ?_⟩
        · rw [e]; exact hy
        · rw [e]; exact (ensures_2_1 0 (by omega)).2.2.2)
@@ -1066,24 +1076,23 @@ prove_correct rowCommands by
        obtain ⟨g1, g2, g3, g4, g5, g6⟩ := invariant_16 h0
        refine ⟨g1, by simp; omega, g3, ?_⟩
        rw [push_get_lt (by omega)]; exact ⟨g4, g5, g6⟩)
-    | (intro h0 h1 h2
+    | (intro h0 hsz h1 h2 h3
        have hs := (invariant_16 h0).2.1
        rw [push_get_lt (by omega)]
-       first | exact invariant_17 h0 h1 h2 | exact invariant_18 h0 h1 h2)
+       first | exact invariant_17 h0 hs h1 h2 h3 | exact invariant_18 h0 hs h1 h2 h3)
     | (intro c hc
        have hc5 : (c : Int) < a_5.size := by have := ensures_2_1; omega
-       have hj := invariant_15 c (by omega)
-       rw [show ((↑out_2.size : Int) + (↑c : Int)) = (((out_2.size + c : Nat)) : Int) by push_cast; rfl, commandAt_in _ _ (by omega)] at hj
-       rw [show ((↑out_2.size : Int) + (↑c : Int)).toNat = out_2.size + c by omega, hj]
+       rw [invariant_15 c (by omega)]
        obtain ⟨k1, k2, _⟩ := ensures_1_5 c (by omega)
-       obtain ⟨y1, x1, t1, o1⟩ := ensures_3_1 c hc
+       obtain ⟨y1, x1, t1, o1⟩ := ensures_3_1 c hc (by omega)
        exact ⟨k1, k2, y1, x1, t1, o1⟩)
     | (intro h1 h2
        obtain ⟨s1, y1, t1⟩ := ensures_4_1 h1 h2
        have hS0 : (0 : Int) ≤ (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0) := by split_ifs <;> omega
        have hj := invariant_15 (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat (by omega)
-       rw [show ((↑out_2.size : Int) + ((if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat : Int)) = ((out_2.size + (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat : Nat) : Int) by push_cast; rfl, commandAt_in _ _ (by omega)] at hj
-       rw [show ((↑out_2.size : Int) + (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0)).toNat = out_2.size + (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat by omega, hj]
+       rw [Int.toNat_of_nonneg hS0] at hj
+       rw [hj]
+       rw [commandAt_eq, if_pos ⟨hS0, by omega⟩] at y1 t1
        obtain ⟨k1, k2, _⟩ := ensures_1_5 (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat (by omega)
        exact ⟨by omega, k1, k2, y1, t1⟩)
     | (intro h1 h2
@@ -1093,22 +1102,6 @@ prove_correct rowCommands by
        rw [show out.size - 1 = out_2.size + (a_5.size - 1) by omega, hj]
        obtain ⟨k1, k2, _⟩ := ensures_1_5 (a_5.size - 1) (by omega)
        exact ⟨by omega, by omega, k1, k2, y1, t1⟩)
-    | (intro c hc
-       have hc5 : (c : Int) < a_5.size := by have := ensures_2_1; omega
-       have hj := invariant_15 c (by omega)
-       rw [show ((↑out_3.size : Int) + (↑c : Int)) = (((out_3.size + c : Nat)) : Int) by push_cast; rfl, commandAt_in _ _ (by omega)] at hj
-       rw [show ((↑out_3.size : Int) + (↑c : Int)).toNat = out_3.size + c by omega, hj]
-       obtain ⟨k1, k2, _⟩ := ensures_1_5 c (by omega)
-       obtain ⟨y1, x1, t1, o1⟩ := ensures_3_1 c hc
-       exact ⟨k1, k2, y1, x1, t1, o1⟩)
-    | (intro h1 h2
-       obtain ⟨s1, y1, t1⟩ := ensures_4_1 h1 h2
-       have hS0 : (0 : Int) ≤ (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0) := by split_ifs <;> omega
-       have hj := invariant_15 (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat (by omega)
-       rw [show ((↑out_3.size : Int) + ((if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat : Int)) = ((out_3.size + (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat : Nat) : Int) by push_cast; rfl, commandAt_in _ _ (by omega)] at hj
-       rw [show ((↑out_3.size : Int) + (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0)).toNat = out_3.size + (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat by omega, hj]
-       obtain ⟨k1, k2, _⟩ := ensures_1_5 (if 1 ≤ Pure.numberAt layout.rowSize r 0 then Pure.numberAt layout.rowSize r 0 - 1 else 0).toNat (by omega)
-       exact ⟨by omega, k1, k2, y1, t1⟩)
     | (intro h1 h2
        obtain ⟨s1, y1, t1⟩ := ensures_5_1 h1 h2
        have hj := invariant_15 (a_5.size - 1) (by omega)
@@ -1116,7 +1109,7 @@ prove_correct rowCommands by
        rw [show out.size - 1 = out_3.size + (a_5.size - 1) by omega, hj]
        obtain ⟨k1, k2, _⟩ := ensures_1_5 (a_5.size - 1) (by omega)
        exact ⟨by omega, by omega, k1, k2, y1, t1⟩)
-    | (intro _ _ hns
+    | (intro _ _ _ _ hns
        exfalso; apply hns
        have hks : (k : Int) = selMove := by assumption
        subst hks
@@ -1125,7 +1118,7 @@ prove_correct rowCommands by
        rw [← ensures_1_12, ← ensures_1_10, ← ensures_1_11]
        revert if_cond_2
        cases a_12 <;> simp <;> split_ifs <;> omega)
-    | (intro _ _ hs
+    | (intro _ _ _ _ hs
        exfalso
        have hks : (k : Int) = selMove := by assumption
        subst hks
@@ -1134,23 +1127,23 @@ prove_correct rowCommands by
        rw [← ensures_1_12, ← ensures_1_10, ← ensures_1_11] at hs
        revert if_cond_2 hs
        cases a_12 <;> simp <;> split_ifs <;> omega)
-    | (intro _ _ _
+    | (intro _ _ _ _ _
        have hks : (k : Int) = selMove := by assumption
        subst hks
        simp only [Int.toNat_natCast, Array.size_push, push_getElem_ite]
        split_ifs <;> (try omega)
        subst_vars
        exact ⟨by assumption, by assumption⟩)
-    | (intro _ _ hns
+    | (intro _ _ _ _ hns
        have hks : (k : Int) = selMove := by assumption
        subst hks
        simp only [Int.toNat_natCast, Array.size_push, push_getElem_ite]
        split_ifs <;> (try omega)
        rw [ensures_4_3, ensures_2_4, ← ensures_1_5, ← ensures_1_9]
        have hcr : a_12 = false := by revert if_cond_2; cases a_12 <;> simp
-       have hnc := require_3 k h_loop
+       have hnc := require_4 k h_loop
        rw [← ensures_1_12, hcr] at hnc
-       obtain ⟨f0, f1, f2⟩ := require_2 k h_loop
+       obtain ⟨f0, f1, f2⟩ := require_3 k h_loop
        unfold Pure.crossesAt at hnc
        have hnf : moves[k]!.fold = false := by
          cases hf : moves[k]!.fold
@@ -1166,8 +1159,8 @@ prove_correct rowCommands by
          rw [numberAt_eq, numberAt_eq] at hrow ⊢
          rw [if_pos ⟨f0, by omega⟩, if_pos ⟨t0, by omega⟩] at hrow ⊢
          exact hrow
-       obtain ⟨s0, s1, hx5⟩ := require_6 (moves[k]!.from).toNat (by omega)
-       obtain ⟨u0, u1, hx9⟩ := require_6 (moves[k]!.to).toNat (by omega)
+       obtain ⟨s0, s1, hx5⟩ := require_7 (moves[k]!.from).toNat (by omega)
+       obtain ⟨u0, u1, hx9⟩ := require_7 (moves[k]!.to).toNat (by omega)
        rw [Int.toNat_of_nonneg f0] at s0 s1 hx5
        rw [Int.toNat_of_nonneg t0] at u0 u1 hx9
        rw [← hr1] at hx9
@@ -1185,7 +1178,7 @@ prove_correct rowCommands by
        obtain ⟨b1, b2⟩ := side_bounds a_5 a_9 a_10 a_11 (Pure.numberAt layout.stationRow moves[k]!.from 0) layout.perRow
          (trackLabelGap (if a_11 < a_10 then a_10 - a_11 else a_11 - a_10))
          (a_13 + mapGap * trackLabelGap (if a_11 < a_10 then a_10 - a_11 else a_11 - a_10))
-         _ _ a_16.length layout.narrow (by rw [ensures_1_5]; exact hx5) (by rw [ensures_1_9]; exact hx9) require_5 ⟨s0, s1⟩ ⟨u0, u1⟩ h hg
+         _ _ a_16.length layout.narrow (by rw [ensures_1_5]; exact hx5) (by rw [ensures_1_9]; exact hx9) require_6 ⟨s0, s1⟩ ⟨u0, u1⟩ h hg
          (by rw [ensures_1_13]) hshown hls (by rw [hcut]; exact hlen)
        refine ⟨?_, by rw [← ensures_1_5, ← ensures_1_9] at *; exact b1, by rw [← ensures_1_5, ← ensures_1_9] at *; exact b2⟩
        rw [hcut, hw, ensures_1_15, cut_min])
@@ -1222,12 +1215,12 @@ prove_correct noteCommands by
        · have : j = i := by omega
          subst this
          exact invariant_7 m (by omega))
-    | (intro j m hj hm; rw [push_get_lt (by omega)]; exact invariant_6 j m hj hm)
+    | (intro j m hj hm; rw [commandAt_push_lt _ _ _ (by omega) (by omega)]; exact invariant_6 j m hj hm)
     | (intro m hm
        by_cases hmk : m < k
-       · rw [push_get_lt (by omega)]; exact invariant_7 m hmk
+       · rw [commandAt_push_lt _ _ _ (by omega) (by omega)]; exact invariant_7 m hmk
        · obtain rfl : m = k := by omega
-         rw [push_get_at (by omega)]
+         rw [commandAt_push_at _ _ _ (by omega)]
          subst_vars
          refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> first | assumption | (rw [ensures_1_6, ensures_1_4]))
 
@@ -1265,7 +1258,9 @@ prove_correct metroDraw by
          rw [commandAt_append_right _ _ _ (by omega) (by omega)]
          rw [show (↑out.size + a_1.lineStart + ↑c - ↑out.size) = a_1.lineStart + ↑c by omega]
          rw [← tmod_nat q]
-         exact ensures_3_1 c hc)
+         have h := ensures_3_1 c hc
+         rw [commandAt_eq, if_pos ⟨by omega, by omega⟩] at h
+         exact h)
     | (intro q hq h1 h2
        by_cases hqr : q < r
        · rw [numberAt_push_lt _ _ _ _ (by omega) (by omega)]
@@ -1280,6 +1275,7 @@ prove_correct metroDraw by
          have hS0 : (0:Int) ≤ (if 1 ≤ Pure.numberAt layout.rowSize (↑q) 0 then Pure.numberAt layout.rowSize (↑q) 0 - 1 else 0) := by split_ifs <;> omega
          rw [commandAt_append_right _ _ _ (by omega) (by omega)]
          rw [show (↑out.size + a_1.lineStart + (if 1 ≤ Pure.numberAt layout.rowSize (↑q) 0 then Pure.numberAt layout.rowSize (↑q) 0 - 1 else 0) - ↑out.size) = a_1.lineStart + (if 1 ≤ Pure.numberAt layout.rowSize (↑q) 0 then Pure.numberAt layout.rowSize (↑q) 0 - 1 else 0) by omega]
+         rw [commandAt_eq, if_pos ⟨by omega, by omega⟩] at s2
          exact s2)
     | (intro q hq h1 h2
        by_cases hqr : q < r
@@ -1306,8 +1302,8 @@ prove_correct metroDraw by
           rw [hidx, append_get_ge (by omega) (by simp; omega), show out.size + a_1.selected.toNat - out.size = a_1.selected.toNat by omega]
           first
           | exact ⟨by simp; omega, g2, g3, g4, g5⟩
-          | (intro h1; exact ensures_9_1 if_cond (ensures_11 if_cond) h1)
-          | (intro h1; exact ensures_10_1 if_cond (ensures_11 if_cond) h1)))
+          | (intro _ _ _ h1; exact ensures_9_1 if_cond g1 g2 (ensures_11 if_cond) h1)
+          | (intro _ _ _ h1; exact ensures_10_1 if_cond g1 g2 (ensures_11 if_cond) h1)))
     | (intro h0
        obtain ⟨g1, g2, g3, g4, g5⟩ := invariant_10 h0
        first
@@ -1315,11 +1311,11 @@ prove_correct metroDraw by
        | (rw [append_get_lt (by omega)]
           first
           | exact ⟨by simp; omega, g2, g3, g4, g5⟩
-          | (intro h1; exact invariant_8 h0 h1)
-          | (intro h1; exact invariant_9 h0 h1)))
+          | (intro _ h1 h2 h3; exact invariant_8 h0 g1 h1 h2 h3)
+          | (intro _ h1 h2 h3; exact invariant_9 h0 g1 h1 h2 h3)))
     | (intro hs h0 h1 h2 h3
        have hold := invariant_12 hs h0 h1 h2 h3
-       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
+       have hm := require_2 (moves[selMove.toNat]!.from).toNat (by omega)
        rw [Int.toNat_of_nonneg h2] at hm
        obtain ⟨m0, m1, m2, m3⟩ := hm
        have hsel : ¬(0 ≤ sel) := by omega
@@ -1373,6 +1369,7 @@ prove_correct metroDraw by
          rw [append_get_lt (by simp; omega), append_get_ge (by simp; omega) (by simp; omega)]; congr 1; simp; omega
        rw [hget]
        obtain ⟨n1, n2, n3, n4, n5, n6, n7⟩ := ensures_2_2 i k hi hk
+       rw [show (4 * (i : Int) + (k : Int)) = ((4 * i + k : Nat) : Int) by push_cast; rfl, commandAt_in a_2 (4 * i + k) (by omega)] at n1 n2 n3 n4 n5 n6 n7
        have hnu := (ensures_7 i hi).1
        refine ⟨n1, n2, ?_, n4, n5, ?_, ?_⟩
        · intro hc
@@ -1398,7 +1395,7 @@ prove_correct metroDraw by
     | (rw [ensures_1_4]; simp; omega)
     | (intro h; exfalso; simp [noStation] at h; done)
     | (intro _ h0 h1 h2 h3
-       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
+       have hm := require_2 (moves[selMove.toNat]!.from).toNat (by omega)
        rw [Int.toNat_of_nonneg h2] at hm
        try simp only [Nat.cast_zero]
        omega)
@@ -1410,15 +1407,16 @@ prove_correct metroDraw by
          rw [append_get_lt (by simp; omega), append_get_lt (by simp; omega), append_get_lt (by omega)]
        first
        | (rw [k1, k7, k3, hget]; exact ⟨g2, g3, g4, g5⟩)
-       | (intro h1 h2
-          obtain ⟨t1, x1⟩ := invariant_8 h0 h2
+       | (intro _; rw [k1, k7, k3, hget]; exact ⟨g2, g3, g4, g5⟩)
+       | (intro _ _ h1 h2
+          obtain ⟨t1, x1⟩ := invariant_8 h0 g1 g2 h1 h2
           have e := ensures_10 selMove.toNat (by omega)
           rw [Int.toNat_of_nonneg g2] at e
           refine ⟨?_, ?_⟩
           · rw [k4, hget, t1, e]
           · rw [k2, hget, x1])
-       | (intro h1 h2
-          obtain ⟨t1, b1, b2⟩ := invariant_9 h0 h2
+       | (intro _ _ h1 h2
+          obtain ⟨t1, b1, b2⟩ := invariant_9 h0 g1 g2 h1 h2
           refine ⟨?_, ?_, ?_⟩
           · rw [k4, hget, t1]
           · rw [k2, hget]; exact b1
@@ -1426,7 +1424,7 @@ prove_correct metroDraw by
     | (intro h0 h1 h2 h3
        by_contra hneg
        have hr := invariant_12 (by omega) h0 h1 h2 h3
-       have hm := require_1 (moves[selMove.toNat]!.from).toNat (by omega)
+       have hm := require_2 (moves[selMove.toNat]!.from).toNat (by omega)
        rw [Int.toNat_of_nonneg h2] at hm
        omega)))
 
@@ -2031,7 +2029,7 @@ prove_correct metroMap by
        refine ⟨h.1, h.2.1, ?_⟩
        rw [h.2.2]
        omega)
-    | (intro hs
+    | (intro hs _
        have ha : a < stations.size := by rw [ensures_1]; exact selectedFrom_lt stations _ 0 rfl hs
        have hsel := ensures_19_1 if_cond ha
        obtain ⟨l1, l2, l3, l4, l5⟩ := ensures_11_1 a.toNat (by omega)
@@ -2051,14 +2049,14 @@ prove_correct metroMap by
     | (constructor
        · intro hs
          right
-         have h := ensures_20_1 (fun h => if_cond h.1) hs
+         have h := ensures_20_1 (fun h => if_cond h.1) hs (ensures_17_1 hs)
          rw [← ensures_1_1]; exact h.1
        · intro h
          rcases h with h | h
          · exfalso; rw [← ensures_1] at h; exact if_cond h
          · have hm : a_1 < moves.size := by rw [ensures_1_1]; exact selectedMoveFrom_lt moves _ 0 rfl h
            have h0 : 0 ≤ a_1 := by rw [ensures_1_1]; exact h
-           have hr := require_2 a_1.toNat (by omega)
+           have hr := require_3 a_1.toNat (by omega)
            try rw [Int.toNat_of_nonneg h0] at hr
            exact ensures_21_1 h0 hm hr.1 hr.2)
     | (intro i k hi hk
@@ -2066,7 +2064,6 @@ prove_correct metroMap by
        have h4 : Pure.notesUnder stations[i]! ≤ 4 := by unfold Pure.notesUnder; split_ifs <;> omega
        obtain ⟨n1, n2, n3, n4, n5, n6, n7⟩ := ensures_14_1 i k hi (by omega)
        rw [if_pos hk] at n6
-       rw [hn] at n1 n2 n3 n4 n5 n6 n7
        have hb := ensures_24 i hi
        exact ⟨n1, n2, n4, n5, by omega, n6⟩)
     | (intro i k hi hk
@@ -2074,7 +2071,6 @@ prove_correct metroMap by
        have h4 : Pure.notesUnder stations[i]! ≤ 4 := by unfold Pure.notesUnder; split_ifs <;> omega
        obtain ⟨n1, n2, n3, n4, n5, n6, n7⟩ := ensures_14_1 i k hi (by omega)
        rw [if_pos hk] at n6
-       rw [hn] at n1 n2 n3 n4 n5 n6 n7
        have hb := ensures_24 i hi
        exact ⟨n1, n2, n4, n5, by omega, n6⟩)
     | (intro hov i k j hi hk hj hpc hw
@@ -2142,7 +2138,7 @@ prove_correct metroMap by
     have hx : 0 ≤ Pure.numberAt a_1.stationX ↑a.toNat 0 ∧ Pure.numberAt a_1.stationX ↑a.toNat 0 < width := by
       rw [numberAt_in _ _ _ (by omega)]; exact ensures_18 hw a.toNat (by omega)
     have hroom : 1 ≤ labelRoom width := by rw [labelRoom_spec]; split_ifs <;> omega
-    have hm := shortName_first _ (require_4 a.toNat (by omega))
+    have hm := shortName_first _ (require_5 a.toNat (by omega))
     obtain ⟨v1, v2, v3⟩ := cut_vis0 _ (labelRoom width) ascii hroom hm.1 hm.2
     have hselc : a_2.commands[a_2.selected.toNat]!.selected = true := (ensures_15_1 _ (by omega)).2 (by omega)
     have h := ensures_5_2 hov a_2.selected.toNat (by omega) l1 l2 (by rw [l4]; omega) (by rw [l4]; omega) (by rw [l3]; exact hx.1) 0 (by rw [l5]; omega) (by rw [l5]; simpa using v3) (by rw [l3]; simpa using hx.2)
@@ -2155,20 +2151,20 @@ prove_correct metroMap by
     have hov : ¬a_4.overlap = true := by first | exact ‹¬a_4.overlap = true› | simp [‹a_4.overlap = false›]
     have hna : ¬(0 ≤ a ∧ a < ↑stations.size) := fun h => if_cond h.1
     have hs0 : 0 ≤ a_3.selected := by assumption
-    obtain ⟨m0, mk, mt, my⟩ := ensures_20_1 hna hs0
-    have hm := ensures_22_1 hna hs0
     have hlt := ensures_17_1 hs0
+    obtain ⟨m0, mk, mt, my⟩ := ensures_20_1 hna hs0 hlt
+    have hm := ensures_22_1 hna hs0
     have hselc : a_3.commands[a_3.selected.toNat]!.selected = true := (ensures_15_1 _ (by omega)).2 (by omega)
     obtain ⟨y0, y1, _⟩ := ensures_28 a_1.toNat (by omega)
     have hy : a_3.commands[a_3.selected.toNat]!.y = a_2.moveLine[a_1.toNat]! := by
       rw [my, numberAt_eq, if_pos ⟨m0, by omega⟩]
-    have hfrom := require_2 a_1.toNat (by omega)
+    have hfrom := require_3 a_1.toNat (by omega)
     have hfx : 0 ≤ Pure.numberAt a_2.stationX moves[a_1.toNat]!.from 0 ∧ Pure.numberAt a_2.stationX moves[a_1.toNat]!.from 0 < width := by
       rw [numberAt_eq, if_pos ⟨hfrom.1, by omega⟩]; exact ensures_18 hw _ (by omega)
     have hcr : Pure.flagAt a_2.moveCrosses a_1 = Pure.crossesAt moves[a_1.toNat]! a_2.stationRow := by
       rw [flagAt_eq, if_pos ⟨m0, by omega⟩]; exact (ensures_28 a_1.toNat (by omega)).2.2
     by_cases hstub : Pure.moveIsStub a_2 moves[a_1.toNat]! a_1 = true
-    · obtain ⟨t1, t2⟩ := ensures_23_1 hna hs0 hm hstub
+    · obtain ⟨t1, t2⟩ := ensures_23_1 hna hs0 hlt m0 hm hstub
       have hms : Pure.numberAt a_2.moveStart a_1 (Pure.numberAt a_2.stationX moves[a_1.toNat]!.from 0) = a_2.moveStart[a_1.toNat]! := by
         rw [numberAt_eq, if_pos ⟨m0, by omega⟩]
       rw [hms] at t2
@@ -2194,10 +2190,10 @@ prove_correct metroMap by
       rw [hz, add_zero, h.1, h.2.1, paintCode_def, if_pos hselc]
       refine ⟨by omega, ?_, rfl⟩
       rw [t1]; simpa using v3
-    · obtain ⟨t1, t2, t3⟩ := ensures_24_1 hna hs0 hm hstub
+    · obtain ⟨t1, t2, t3⟩ := ensures_24_1 hna hs0 hlt m0 hm hstub
       have hnf : ¬moves[a_1.toNat]!.fold = true := by
         intro hf; apply hstub; unfold Pure.moveIsStub; rw [hcr]; unfold Pure.crossesAt; simp [hf]
-      have hto := (require_3 a_1.toNat (by omega)).resolve_left hnf
+      have hto := (require_4 a_1.toNat (by omega)).resolve_left hnf
       have htx : 0 ≤ Pure.numberAt a_2.stationX moves[a_1.toNat]!.to 0 ∧ Pure.numberAt a_2.stationX moves[a_1.toNat]!.to 0 < width := by
         rw [numberAt_eq, if_pos ⟨hto.1, by omega⟩]; exact ensures_18 hw _ (by omega)
       obtain ⟨w1, w2, w3⟩ := track_vis moves[a_1.toNat]!.clock ascii
@@ -2215,18 +2211,23 @@ prove_correct metroMap by
 
 prove_correct spotFourthStationWraps by
   velvet_vcgen [spotFourthStationWraps] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
 
 prove_correct spotFifthStationSlot by
   velvet_vcgen [spotFifthStationSlot] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
 
 prove_correct spotLeftwardRowStartsRight by
   velvet_vcgen [spotLeftwardRowStartsRight] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
 
 prove_correct spotNarrowColumn by
   velvet_vcgen [spotNarrowColumn] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
 
 prove_correct spotSecondMarkColumn by
   velvet_vcgen [spotSecondMarkColumn] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals first
     | (have hs : a.size = 2 := by rw [ensures_1]; rfl
        have h := ensures_2 1 (by omega) (by simp)
@@ -2235,6 +2236,7 @@ prove_correct spotSecondMarkColumn by
 
 prove_correct spotSecondMark by
   velvet_vcgen [spotSecondMark] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals first
     | (have hs : a.size = 2 := by rw [ensures_1]; rfl
        have h := ensures_2 1 (by omega) (by simp)
@@ -2243,6 +2245,7 @@ prove_correct spotSecondMark by
 
 prove_correct spotSecondMarkAscii by
   velvet_vcgen [spotSecondMarkAscii] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals first
     | (have hs : a.size = 2 := by rw [ensures_1]; rfl
        have h := ensures_2 1 (by omega) (by simp)
@@ -2252,15 +2255,19 @@ prove_correct spotSecondMarkAscii by
 set_option maxHeartbeats 4000000 in
 prove_correct spotSelectedLabel by
   velvet_vcgen [spotSelectedLabel] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (intro i hi
        simp only [List.size_toArray, List.length_cons, List.length_nil] at hi
        rcases (show i = 0 ∨ i = 1 ∨ i = 2 by omega) with rfl | rfl | rfl <;> first | (exfalso; omega) | decide | (simp [numberAt_eq, flagAt_eq, Pure.crossesAt]; done) | (simp [numberAt_eq, flagAt_eq, Pure.crossesAt] <;> decide))
+    | (simp [mapGap]; done)
+    | decide
     | (rw [if_pos (ensures_19 (by decide) (by decide))])
 
 prove_correct spotPlainLabel by
   velvet_vcgen [spotPlainLabel] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals first
     | (have hs : a.size = 2 := by rw [ensures_1]; rfl
        have h := ensures_2 0 (by omega) (by simp)
@@ -2270,12 +2277,15 @@ prove_correct spotPlainLabel by
 
 prove_correct spotRowCut by
   velvet_vcgen [spotRowCut] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
 
 prove_correct spotHeight by
   velvet_vcgen [spotHeight] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
 
 prove_correct spotMarksUnicode by
   velvet_vcgen [spotMarksUnicode] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals first
     | (have hs : a.size = 4 := by rw [ensures_1]; rfl
        have h0 := ensures_2 0 (by omega) (by simp)
@@ -2288,6 +2298,7 @@ prove_correct spotMarksUnicode by
 
 prove_correct spotMarksAscii by
   velvet_vcgen [spotMarksAscii] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals first
     | (have hs : a.size = 4 := by rw [ensures_1]; rfl
        have h0 := ensures_2 0 (by omega) (by simp)
@@ -2300,6 +2311,7 @@ prove_correct spotMarksAscii by
 
 prove_correct spotMarkTones by
   velvet_vcgen [spotMarkTones] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals first
     | (have hs : a.size = 4 := by rw [ensures_1]; rfl
        have h0 := ensures_2 0 (by omega) (by simp)
@@ -2312,6 +2324,7 @@ prove_correct spotMarkTones by
 
 prove_correct spotLabelTones by
   velvet_vcgen [spotLabelTones] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals first
     | (have hs : a.size = 4 := by rw [ensures_1]; rfl
        have h0 := ensures_2 0 (by omega) (by simp)
@@ -2324,10 +2337,12 @@ prove_correct spotLabelTones by
 
 prove_correct spotEmptyMap by
   velvet_vcgen [spotEmptyMap] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotLoneStationLayout by
   velvet_vcgen [spotLoneStationLayout] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (have h5 := ensures_5
@@ -2338,13 +2353,16 @@ prove_correct spotLoneStationLayout by
 
 prove_correct spotEmptyLayout by
   velvet_vcgen [spotEmptyLayout] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
 
 prove_correct spotStoppedReached by
   velvet_vcgen [spotStoppedReached] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotMayStop by
   velvet_vcgen [spotMayStop] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (have h1 := ensures_1
@@ -2355,18 +2373,22 @@ prove_correct spotMayStop by
 
 prove_correct spotStoppedHasNoNotes by
   velvet_vcgen [spotStoppedHasNoNotes] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals
     rw [ensures_1]
     simp [Pure.notesUnder, Pure.mayStop, Pure.hasLoopNote]
 
 prove_correct spotFinishedTriesTone by
   velvet_vcgen [spotFinishedTriesTone] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
 
 prove_correct spotNarrowOneARow by
   velvet_vcgen [spotNarrowOneARow] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
 
 prove_correct spotOwnedCell by
   velvet_vcgen [spotOwnedCell] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals
     try simp only [natCast_def] at *
     have hc1 : a.cells.size = 1 := by omega
@@ -2387,6 +2409,7 @@ prove_correct spotOwnedCell by
 
 prove_correct spotSameCellOverlaps by
   velvet_vcgen [spotSameCellOverlaps] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals
     by_cases hov : a.overlap = true
     · simp [hov]
@@ -2399,6 +2422,7 @@ prove_correct spotSameCellOverlaps by
 
 prove_correct spotSelectedToneOnlyThere by
   velvet_vcgen [spotSelectedToneOnlyThere] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals
     try simp only [natCast_def] at *
     rw [if_neg]
@@ -2409,6 +2433,7 @@ prove_correct spotSelectedToneOnlyThere by
 
 prove_correct spotNoControlCell by
   velvet_vcgen [spotNoControlCell] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals
     try simp only [natCast_def] at *
     first
@@ -2425,6 +2450,7 @@ prove_correct spotNoControlCell by
 set_option maxHeartbeats 4000000 in
 prove_correct spotMapMark by
   velvet_vcgen [spotMapMark] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals
     try simp only [natCast_def] at *
     have key : ¬a.overlap = true → Pure.textAt a_3 a_2 = "●" := by
@@ -2449,17 +2475,19 @@ prove_correct spotMapMark by
 set_option maxHeartbeats 4000000 in
 prove_correct spotMapSelection by
   velvet_vcgen [spotMapSelection] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals
     try simp only [natCast_def] at *
     have hs : Pure.selectedFrom #[{ milestone := 0, status := "done", selected := false, tries := "", cap := 0, redone := 0, repairs := 0 },
         { milestone := 1, status := "now", selected := true, tries := "", cap := 0, redone := 0, repairs := 0 }] 0 = 1 := by
       rw [selectedFrom_miss _ 0 (by decide) (by decide), selectedFrom_hit _ 1 (by decide) (by decide)]; rfl
-    obtain ⟨h1, h2, _⟩ := ensures_11 (by rw [hs]; decide)
+    obtain ⟨h1, h2, _⟩ := ensures_11 (by rw [hs]; decide) (by rw [hs]; decide)
     rw [if_pos (by simp only [Bool.and_eq_true, decide_eq_true_eq]; exact ⟨h1, h2⟩)]
 
 set_option maxHeartbeats 4000000 in
 prove_correct spotOneRepair by
   velvet_vcgen [spotOneRepair] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (have h1 := ensures_1
@@ -2481,6 +2509,7 @@ prove_correct spotOneRepair by
 set_option maxHeartbeats 4000000 in
 prove_correct spotTwoRepairs by
   velvet_vcgen [spotTwoRepairs] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (have h1 := ensures_1
@@ -2502,6 +2531,7 @@ prove_correct spotTwoRepairs by
 set_option maxHeartbeats 4000000 in
 prove_correct spotRedoneSix by
   velvet_vcgen [spotRedoneSix] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (have h1 := ensures_1
@@ -2523,6 +2553,7 @@ prove_correct spotRedoneSix by
 set_option maxHeartbeats 4000000 in
 prove_correct spotTriesUnicode by
   velvet_vcgen [spotTriesUnicode] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (have h1 := ensures_1
@@ -2544,6 +2575,7 @@ prove_correct spotTriesUnicode by
 set_option maxHeartbeats 4000000 in
 prove_correct spotTriesAscii by
   velvet_vcgen [spotTriesAscii] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (have h1 := ensures_1
@@ -2564,6 +2596,7 @@ prove_correct spotTriesAscii by
 
 prove_correct spotTravelledTurnTone by
   velvet_vcgen [spotTravelledTurnTone] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals first
     | (have h := (ensures_2 (a.size - 1) (by omega)).2.2.2
        simp [reachedAt_iff, numberAt_eq] at h
@@ -2571,6 +2604,7 @@ prove_correct spotTravelledTurnTone by
 
 prove_correct spotTagWordsUnicode by
   velvet_vcgen [spotTagWordsUnicode] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals first
     | (have hs := ensures_3
        have h : Pure.textAt a.tags 0 = (if false = true then "[x] P." else "✓ P…") := by
@@ -2585,6 +2619,7 @@ prove_correct spotTagWordsUnicode by
 
 prove_correct spotTagWordsAscii by
   velvet_vcgen [spotTagWordsAscii] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals first
     | (have hs := ensures_3
        have h : Pure.textAt a.tags 0 = (if true = true then "[x] P." else "✓ P…") := by
@@ -2600,15 +2635,18 @@ prove_correct spotTagWordsAscii by
 set_option maxHeartbeats 4000000 in
 prove_correct spotSelectedSideTrack by
   velvet_vcgen [spotSelectedSideTrack] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (intro i hi
        simp only [List.size_toArray, List.length_cons, List.length_nil] at hi
        rcases (show i = 0 ∨ i = 1 ∨ i = 2 by omega) with rfl | rfl | rfl <;> first | (exfalso; omega) | decide | (simp [numberAt_eq, flagAt_eq, Pure.crossesAt]; done) | (simp [numberAt_eq, flagAt_eq, Pure.crossesAt] <;> decide))
+    | (simp [mapGap]; done)
+    | decide
     | (rw [ensures_1_1]
        have hs := ensures_21 (by decide) (by decide) (by decide) (by decide)
        have hl := ensures_17 hs
-       have ht := (ensures_24 (by decide) hs (by decide) (by simp [Pure.moveIsStub, flagAt_eq, numberAt_eq])).1
+       have ht := (ensures_24 (by decide) hs hl (by decide) (by decide) (by simp [Pure.moveIsStub, flagAt_eq, numberAt_eq])).1
        rw [commandAt_eq, if_pos ⟨hs, hl⟩, ht]
        try simp only [Pure.moveTextFor]
        try rw [milestoneShortName_spec]
@@ -2620,15 +2658,18 @@ prove_correct spotSelectedSideTrack by
 set_option maxHeartbeats 4000000 in
 prove_correct spotSelectedStub by
   velvet_vcgen [spotSelectedStub] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (intro i hi
        simp only [List.size_toArray, List.length_cons, List.length_nil] at hi
        rcases (show i = 0 ∨ i = 1 ∨ i = 2 by omega) with rfl | rfl | rfl <;> first | (exfalso; omega) | decide | (simp [numberAt_eq, flagAt_eq, Pure.crossesAt]; done) | (simp [numberAt_eq, flagAt_eq, Pure.crossesAt] <;> decide))
+    | (simp [mapGap]; done)
+    | decide
     | (rw [ensures_1_1]
        have hs := ensures_21 (by decide) (by decide) (by decide) (by decide)
        have hl := ensures_17 hs
-       have ht := (ensures_23 (by decide) hs (by decide) (by simp [Pure.moveIsStub, flagAt_eq, numberAt_eq])).1
+       have ht := (ensures_23 (by decide) hs hl (by decide) (by decide) (by simp [Pure.moveIsStub, flagAt_eq, numberAt_eq])).1
        rw [commandAt_eq, if_pos ⟨hs, hl⟩, ht]
        try simp only [Pure.moveTextFor]
        try rw [milestoneShortName_spec]
@@ -2640,11 +2681,14 @@ prove_correct spotSelectedStub by
 set_option maxHeartbeats 4000000 in
 prove_correct spotMayStopThird by
   velvet_vcgen [spotMayStopThird] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (intro i hi
        simp only [List.size_toArray, List.length_cons, List.length_nil] at hi
        rcases (show i = 0 ∨ i = 1 ∨ i = 2 by omega) with rfl | rfl | rfl <;> first | (exfalso; omega) | decide | (simp [numberAt_eq, flagAt_eq, Pure.crossesAt]; done) | (simp [numberAt_eq, flagAt_eq, Pure.crossesAt] <;> decide))
+    | (simp [mapGap]; done)
+    | decide
     | (rw [ensures_1_1]
        obtain ⟨n1, n2, n3, n4, n5, n6, n7⟩ := ensures_14 0 2 (by decide) (by decide)
        simp only [Nat.cast_zero, mul_zero, add_zero, Nat.cast_ofNat] at n6
@@ -2657,6 +2701,7 @@ prove_correct spotMayStopThird by
 set_option maxHeartbeats 4000000 in
 prove_correct spotTenthTryUnicode by
   velvet_vcgen [spotTenthTryUnicode] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (have h1 := ensures_1
@@ -2673,6 +2718,7 @@ prove_correct spotTenthTryUnicode by
 set_option maxHeartbeats 4000000 in
 prove_correct spotTenthTryAscii by
   velvet_vcgen [spotTenthTryAscii] with (expose_names; try finish)
+  all_goals (try (show (1:Int) ≤ mapGap; decide))
   all_goals (try simp only [natCast_def] at *)
   all_goals first
     | (have h1 := ensures_1

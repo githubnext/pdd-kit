@@ -130,6 +130,7 @@ structure MetroDrawing where
   layout : MetroLayout
   rowLineStart : Array Int
   rowEnd : Array Int
+  noteStart : Int
 deriving Repr, Inhabited, DecidableEq
 
 structure MapGrid where
