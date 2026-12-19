@@ -64,8 +64,8 @@ Keep the selection when its exact row key remains. Moving an answer to another i
 These calls cover the graph view, moves back and folds. Nobody has reviewed them yet. Each one is an assumption you can override.
 
 - **One linked move back:** jump5 has a place in the chat and the other moves back have none. Enter on jump5 reads its chat, and p pastes its link. The contracts step holds jump5's entry, so it links to the same place. Only lists with five moves have a linked row, which keeps the check to about two million states.
-- **Tab has no event:** while a plan is shown, Tab only starts a load of another plan. The model already lets a load of any record finish at any time, so Tab adds no state of its own. While a quick check is shown, Tab does nothing: the panel shows the quick check, and Tab moves between plans only while a plan is shown.
-- **Loads show the folds they read:** a load shows the open folds it read before its last await. A load that read before the latest Enter on the fold shows them as they were. Any number of loads can be in flight, so such a stale load can follow any Enter on the fold.
+- **Tab is an event:** while the list shows one of several plans, Tab chooses the plan after the one chosen last, or after the one shown, and starts a load. While a quick check or a preview is shown, Tab does nothing. The panel keys each plan's rows by its plan, but the model names them alike in every plan, so it claims nothing about the selection or the open folds after a load of another plan, and the replay presses no Tab. MCStatusPanelTabs checks three plans with five records.
+- **Only the newest load shows what it read:** a load reads the open folds and the chosen plan before its last await, and shows them only while no newer load has been requested. A load that read before the latest Enter on the fold or the latest Tab shows nothing. Any number of loads can be in flight. Before Copilot's review of [#684](https://github.com/githubnext/pdd-kit/pull/684), such a stale load showed what it read.
 - **Five moves back:** the panel shows a milestone's three most recent moves back. A fold needs a fourth, and a selected move back that a newer one folds needs a fifth.
 - **Default selection skips moves back:** when the selected key is gone after a reload, the panel selects the last step that is neither an answer nor a move back. A fold counts as a move back. Without a step, it selects the first row.
 - **The graph names every selection:** a selected setup or quick check row shows the checklist's pointer at the top of the graph. A selected plan item or answered question gets a pointer row under the drawing, named as the checklist names it.
@@ -85,7 +85,7 @@ These calls cover the graph view, moves back and folds. Nobody has reviewed them
 <details>
 <summary>Formal model</summary>
 
-[`StatusPanelSpec.tla:4-16`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L4-L16)
+[`StatusPanelSpec.tla:5-19`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L5-L19)
 
 ```tla
 Row(t) == IF t = "first" \/ t = "second" THEN "quick" ELSE IF t = "contracts" THEN "plan" ELSE t
@@ -98,17 +98,19 @@ Folds == {"fold", "fold2"}
 Other(v) == IF v = "checklist" THEN "graph" ELSE "checklist"
 Folded(f) == IF f = "fold" THEN <<"jump1", "jump2", "jump3", "jump4", "jump5">> ELSE <<"back1", "back2", "back3", "back4", "back5">>
 Range(ls) == {ls[i] : i \in DOMAIN ls}
+Planned(r) == r # <<>> /\ r[1] \notin {"first", "second"}
+After(pl) == Plans[((CHOOSE i \in DOMAIN Plans : Plans[i] = pl) % Len(Plans)) + 1]
 Earlier(f, m) == SubSeq(Folded(f), 1, (CHOOSE i \in DOMAIN Folded(f) : Folded(f)[i] = m) - 1)
 RECURSIVE Shows(_, _)
 Shows(r, x) == IF Len(r) < 2 THEN r ELSE <<r[1]>> \o (IF r[1] \in x THEN Earlier(r[1], r[2]) ELSE <<>>) \o Shows(Tail(r), x)
 ```
 
-[`StatusPanelSpec.tla:18-33`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L18-L33)
+[`StatusPanelSpec.tla:21-36`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L21-L36)
 
 ```tla
 \* Arrows stop at list ends and reloads keep a surviving key or select the last step that isn't a move back, then the first answer if no step remains.
 Selection(p, e, q) ==
-    /\ q.rows = (IF ~p.closed /\ e[1] = "load" THEN Shows(e[2], p.expanded) ELSE IF ~p.closed /\ e[1] = "stale" THEN Shows(e[2], e[3]) ELSE p.rows)
+    /\ q.rows = (IF ~p.closed /\ e[1] = "load" THEN Shows(e[2], p.expanded) ELSE p.rows)
     /\ IF p.closed THEN q.selected = p.selected
        ELSE IF q.rows = <<>> THEN q.selected = ""
        ELSE LET i == Point(q.rows, q.selected)
@@ -124,7 +126,7 @@ Selection(p, e, q) ==
                   ELSE q.selected = p.selected
 ```
 
-[`StatusPanelSpec.tla:35-49`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L35-L49)
+[`StatusPanelSpec.tla:38-52`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L38-L52)
 
 ```tla
 \* Enter opens the selected recording even on a reused key, and only that preview's read can change its chat before Escape returns to the list.
@@ -144,7 +146,7 @@ Preview(p, e, q) ==
                ELSE q.visible = p.visible
 ```
 
-[`StatusPanelSpec.tla:51-56`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L51-L56)
+[`StatusPanelSpec.tla:54-59`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L54-L59)
 
 ```tla
 \* Only p in a linked preview pastes its link on close, and callbacks after disposal leave the display and cache unchanged.
@@ -152,10 +154,10 @@ Exit(p, e, q) ==
     LET paste == e[1] = "p" /\ p.target \in Places
     IN /\ q.pasted = (IF paste THEN p.target ELSE p.pasted)
        /\ (q.closed <=> p.closed \/ paste \/ e[1] = "dispose" \/ (e[1] = "esc" /\ p.target = ""))
-       /\ (p.closed => <<q.rows, q.selected, q.visible, q.cache, q.view, q.expanded>> = <<p.rows, p.selected, p.visible, p.cache, p.view, p.expanded>>)
+       /\ (p.closed => <<q.rows, q.selected, q.visible, q.cache, q.view, q.expanded, q.plan, q.chosen>> = <<p.rows, p.selected, p.visible, p.cache, p.view, p.expanded, p.plan, p.chosen>>)
 ```
 
-[`StatusPanelSpec.tla:58-70`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L58-L70)
+[`StatusPanelSpec.tla:61-73`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L61-L73)
 
 ```tla
 Latest(p, t, i) ==
@@ -173,7 +175,7 @@ Cache(p, e, q) ==
         ELSE q.cache[t] = p.cache[t]
 ```
 
-[`StatusPanelSpec.tla:72-75`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L72-L75)
+[`StatusPanelSpec.tla:75-78`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L75-L78)
 
 ```tla
 \* Switching view with g, either way, keeps the same item selected and changes nothing else.
@@ -182,7 +184,7 @@ View(p, e, q) ==
     ELSE q.view = p.view
 ```
 
-[`StatusPanelSpec.tla:77-82`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L77-L82)
+[`StatusPanelSpec.tla:80-85`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L80-L85)
 
 ```tla
 \* Enter on a +N earlier row opens or folds its earlier moves back, opens no preview and keeps the selection on that row.
@@ -193,18 +195,18 @@ Fold(p, e, q) ==
     ELSE q.expanded = p.expanded
 ```
 
-[`StatusPanelSpec.tla:84-89`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L84-L89)
+[`StatusPanelSpec.tla:87-92`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L87-L92)
 
 ```tla
-\* A load that reads after the latest Enter on a +N earlier row shows that fold's earlier moves exactly when the fold is open, and an older load shows them as they were.
+\* The newest load shows a +N earlier row's earlier moves exactly when the fold is open, and a load that a newer one superseded shows nothing.
 Reload(p, e, q) ==
     /\ q.opened = p.opened \cup (q.expanded \cap {"fold"})
     /\ (e[1] = "stale" => e[3] \subseteq p.opened)
-    /\ (e[1] \in {"load", "stale"} /\ ~p.closed =>
-          \A f \in Folds \cap Range(q.rows) : Folded(f)[1] \in Range(q.rows) <=> f \in (IF e[1] = "load" THEN q.expanded ELSE e[3]))
+    /\ (e[1] = "load" /\ ~p.closed =>
+          \A f \in Folds \cap Range(q.rows) : Folded(f)[1] \in Range(q.rows) <=> f \in q.expanded)
 ```
 
-[`StatusPanelSpec.tla:91-93`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L91-L93)
+[`StatusPanelSpec.tla:94-96`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L94-L96)
 
 ```tla
 \* Enter on one +N earlier row leaves every other fold open or folded as it was.
@@ -212,7 +214,7 @@ OtherFolds(p, e, q) ==
     \A f \in Folds : (f \in q.expanded <=> f \in p.expanded) \/ (p.target = "" /\ p.selected = f /\ e[1] = "enter")
 ```
 
-[`MCStatusPanel.tla:6-22`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/MCStatusPanel.tla#L6-L22)
+[`MCStatusPanel.tla:6-25`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/MCStatusPanel.tla#L6-L25)
 
 ```tla
 TypeOK ==
@@ -223,6 +225,8 @@ TypeOK ==
     /\ \A i \in DOMAIN s.jobs : s.jobs[i].stage \in {"import", "root", "read", "done"}
     /\ s.view \in Views /\ s.expanded \subseteq Folds
     /\ s.opened \subseteq {"fold"} /\ s.expanded \cap {"fold"} \subseteq s.opened
+    /\ s.plan \in Intent!Range(Plans) \cup {""} /\ s.chosen \in Intent!Range(Plans) \cup {""}
+    /\ s.asked \subseteq Intent!Range(Plans) /\ Current(s) \in s.asked
 
 PanelSelection == \A e \in Events(s) : Intent!Selection(s, e, Step(s, e))
 PanelPreview == \A e \in Events(s) : Intent!Preview(s, e, Step(s, e))
@@ -232,12 +236,29 @@ PanelView == \A e \in Events(s) : Intent!View(s, e, Step(s, e))
 PanelFold == \A e \in Events(s) : Intent!Fold(s, e, Step(s, e))
 PanelReload == \A e \in Events(s) : Intent!Reload(s, e, Step(s, e))
 PanelOtherFolds == \A e \in Events(s) : Intent!OtherFolds(s, e, Step(s, e))
+PanelTabs == \A e \in Events(s) : Intent!Tabs(s, e, Step(s, e))
 ```
 
-[`MCStatusPanelFolds.tla:3-3`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/MCStatusPanelFolds.tla#L3-L3)
+[`MCStatusPanelFolds.tla:3-3`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/MCStatusPanelFolds.tla#L3-L3)
 
 ```tla
 FoldRecords == {<<>>, <<"answer">>, Folded4, Two}
+```
+
+[`StatusPanelSpec.tla:98-101`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L98-L101)
+
+```tla
+\* Tab in the list chooses the plan after the one chosen last, or after the one shown, and only the newest load shows a plan: the one chosen, or the active one before any Tab.
+Tabs(p, e, q) ==
+    /\ q.chosen = (IF e[1] = "tab" /\ p.target = "" /\ p.plan # "" /\ Len(Plans) > 1 THEN After(IF p.chosen = "" THEN p.plan ELSE p.chosen) ELSE p.chosen)
+    /\ q.plan = (IF p.closed \/ e[1] # "load" THEN p.plan ELSE IF ~Planned(e[2]) THEN "" ELSE IF p.chosen = "" THEN Plans[1] ELSE p.chosen)
+```
+
+[`MCStatusPanelTabs.tla:3-4`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/MCStatusPanelTabs.tla#L3-L4)
+
+```tla
+TabRecords == {<<>>, <<"first">>, <<"plan">>, <<"old", "plan">>, Folded4}
+KeepsSuperseded == FALSE
 ```
 
 </details>
@@ -260,7 +281,7 @@ flowchart LR
 
 **Formal model**
 
-[`StatusPanelSpec.tla:4-16`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L4-L16)
+[`StatusPanelSpec.tla:5-19`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L5-L19)
 
 ```tla
 Row(t) == IF t = "first" \/ t = "second" THEN "quick" ELSE IF t = "contracts" THEN "plan" ELSE t
@@ -273,17 +294,19 @@ Folds == {"fold", "fold2"}
 Other(v) == IF v = "checklist" THEN "graph" ELSE "checklist"
 Folded(f) == IF f = "fold" THEN <<"jump1", "jump2", "jump3", "jump4", "jump5">> ELSE <<"back1", "back2", "back3", "back4", "back5">>
 Range(ls) == {ls[i] : i \in DOMAIN ls}
+Planned(r) == r # <<>> /\ r[1] \notin {"first", "second"}
+After(pl) == Plans[((CHOOSE i \in DOMAIN Plans : Plans[i] = pl) % Len(Plans)) + 1]
 Earlier(f, m) == SubSeq(Folded(f), 1, (CHOOSE i \in DOMAIN Folded(f) : Folded(f)[i] = m) - 1)
 RECURSIVE Shows(_, _)
 Shows(r, x) == IF Len(r) < 2 THEN r ELSE <<r[1]>> \o (IF r[1] \in x THEN Earlier(r[1], r[2]) ELSE <<>>) \o Shows(Tail(r), x)
 ```
 
-[`StatusPanelSpec.tla:18-33`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L18-L33)
+[`StatusPanelSpec.tla:21-36`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L21-L36)
 
 ```tla
 \* Arrows stop at list ends and reloads keep a surviving key or select the last step that isn't a move back, then the first answer if no step remains.
 Selection(p, e, q) ==
-    /\ q.rows = (IF ~p.closed /\ e[1] = "load" THEN Shows(e[2], p.expanded) ELSE IF ~p.closed /\ e[1] = "stale" THEN Shows(e[2], e[3]) ELSE p.rows)
+    /\ q.rows = (IF ~p.closed /\ e[1] = "load" THEN Shows(e[2], p.expanded) ELSE p.rows)
     /\ IF p.closed THEN q.selected = p.selected
        ELSE IF q.rows = <<>> THEN q.selected = ""
        ELSE LET i == Point(q.rows, q.selected)
@@ -433,7 +456,7 @@ sequenceDiagram
 
 **Formal model**
 
-[`StatusPanelSpec.tla:4-16`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L4-L16)
+[`StatusPanelSpec.tla:5-19`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L5-L19)
 
 ```tla
 Row(t) == IF t = "first" \/ t = "second" THEN "quick" ELSE IF t = "contracts" THEN "plan" ELSE t
@@ -446,12 +469,14 @@ Folds == {"fold", "fold2"}
 Other(v) == IF v = "checklist" THEN "graph" ELSE "checklist"
 Folded(f) == IF f = "fold" THEN <<"jump1", "jump2", "jump3", "jump4", "jump5">> ELSE <<"back1", "back2", "back3", "back4", "back5">>
 Range(ls) == {ls[i] : i \in DOMAIN ls}
+Planned(r) == r # <<>> /\ r[1] \notin {"first", "second"}
+After(pl) == Plans[((CHOOSE i \in DOMAIN Plans : Plans[i] = pl) % Len(Plans)) + 1]
 Earlier(f, m) == SubSeq(Folded(f), 1, (CHOOSE i \in DOMAIN Folded(f) : Folded(f)[i] = m) - 1)
 RECURSIVE Shows(_, _)
 Shows(r, x) == IF Len(r) < 2 THEN r ELSE <<r[1]>> \o (IF r[1] \in x THEN Earlier(r[1], r[2]) ELSE <<>>) \o Shows(Tail(r), x)
 ```
 
-[`StatusPanelSpec.tla:35-49`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L35-L49)
+[`StatusPanelSpec.tla:38-52`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L38-L52)
 
 ```tla
 \* Enter opens the selected recording even on a reused key, and only that preview's read can change its chat before Escape returns to the list.
@@ -599,7 +624,7 @@ flowchart LR
 
 **Formal model**
 
-[`StatusPanelSpec.tla:58-70`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L58-L70)
+[`StatusPanelSpec.tla:61-73`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L61-L73)
 
 ```tla
 Latest(p, t, i) ==
@@ -727,7 +752,7 @@ flowchart LR
 
 **Formal model**
 
-[`StatusPanelSpec.tla:4-16`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L4-L16)
+[`StatusPanelSpec.tla:5-19`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L5-L19)
 
 ```tla
 Row(t) == IF t = "first" \/ t = "second" THEN "quick" ELSE IF t = "contracts" THEN "plan" ELSE t
@@ -740,12 +765,14 @@ Folds == {"fold", "fold2"}
 Other(v) == IF v = "checklist" THEN "graph" ELSE "checklist"
 Folded(f) == IF f = "fold" THEN <<"jump1", "jump2", "jump3", "jump4", "jump5">> ELSE <<"back1", "back2", "back3", "back4", "back5">>
 Range(ls) == {ls[i] : i \in DOMAIN ls}
+Planned(r) == r # <<>> /\ r[1] \notin {"first", "second"}
+After(pl) == Plans[((CHOOSE i \in DOMAIN Plans : Plans[i] = pl) % Len(Plans)) + 1]
 Earlier(f, m) == SubSeq(Folded(f), 1, (CHOOSE i \in DOMAIN Folded(f) : Folded(f)[i] = m) - 1)
 RECURSIVE Shows(_, _)
 Shows(r, x) == IF Len(r) < 2 THEN r ELSE <<r[1]>> \o (IF r[1] \in x THEN Earlier(r[1], r[2]) ELSE <<>>) \o Shows(Tail(r), x)
 ```
 
-[`StatusPanelSpec.tla:51-56`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L51-L56)
+[`StatusPanelSpec.tla:54-59`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L54-L59)
 
 ```tla
 \* Only p in a linked preview pastes its link on close, and callbacks after disposal leave the display and cache unchanged.
@@ -753,7 +780,7 @@ Exit(p, e, q) ==
     LET paste == e[1] = "p" /\ p.target \in Places
     IN /\ q.pasted = (IF paste THEN p.target ELSE p.pasted)
        /\ (q.closed <=> p.closed \/ paste \/ e[1] = "dispose" \/ (e[1] = "esc" /\ p.target = ""))
-       /\ (p.closed => <<q.rows, q.selected, q.visible, q.cache, q.view, q.expanded>> = <<p.rows, p.selected, p.visible, p.cache, p.view, p.expanded>>)
+       /\ (p.closed => <<q.rows, q.selected, q.visible, q.cache, q.view, q.expanded, q.plan, q.chosen>> = <<p.rows, p.selected, p.visible, p.cache, p.view, p.expanded, p.plan, p.chosen>>)
 ```
 
 **Tests**
@@ -907,7 +934,7 @@ flowchart LR
 
 **Formal model**
 
-[`StatusPanelSpec.tla:4-16`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L4-L16)
+[`StatusPanelSpec.tla:5-19`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L5-L19)
 
 ```tla
 Row(t) == IF t = "first" \/ t = "second" THEN "quick" ELSE IF t = "contracts" THEN "plan" ELSE t
@@ -920,12 +947,14 @@ Folds == {"fold", "fold2"}
 Other(v) == IF v = "checklist" THEN "graph" ELSE "checklist"
 Folded(f) == IF f = "fold" THEN <<"jump1", "jump2", "jump3", "jump4", "jump5">> ELSE <<"back1", "back2", "back3", "back4", "back5">>
 Range(ls) == {ls[i] : i \in DOMAIN ls}
+Planned(r) == r # <<>> /\ r[1] \notin {"first", "second"}
+After(pl) == Plans[((CHOOSE i \in DOMAIN Plans : Plans[i] = pl) % Len(Plans)) + 1]
 Earlier(f, m) == SubSeq(Folded(f), 1, (CHOOSE i \in DOMAIN Folded(f) : Folded(f)[i] = m) - 1)
 RECURSIVE Shows(_, _)
 Shows(r, x) == IF Len(r) < 2 THEN r ELSE <<r[1]>> \o (IF r[1] \in x THEN Earlier(r[1], r[2]) ELSE <<>>) \o Shows(Tail(r), x)
 ```
 
-[`StatusPanelSpec.tla:72-75`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L72-L75)
+[`StatusPanelSpec.tla:75-78`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L75-L78)
 
 ```tla
 \* Switching view with g, either way, keeps the same item selected and changes nothing else.
@@ -994,7 +1023,7 @@ flowchart LR
 
 **Formal model**
 
-[`StatusPanelSpec.tla:4-16`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L4-L16)
+[`StatusPanelSpec.tla:5-19`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L5-L19)
 
 ```tla
 Row(t) == IF t = "first" \/ t = "second" THEN "quick" ELSE IF t = "contracts" THEN "plan" ELSE t
@@ -1007,12 +1036,14 @@ Folds == {"fold", "fold2"}
 Other(v) == IF v = "checklist" THEN "graph" ELSE "checklist"
 Folded(f) == IF f = "fold" THEN <<"jump1", "jump2", "jump3", "jump4", "jump5">> ELSE <<"back1", "back2", "back3", "back4", "back5">>
 Range(ls) == {ls[i] : i \in DOMAIN ls}
+Planned(r) == r # <<>> /\ r[1] \notin {"first", "second"}
+After(pl) == Plans[((CHOOSE i \in DOMAIN Plans : Plans[i] = pl) % Len(Plans)) + 1]
 Earlier(f, m) == SubSeq(Folded(f), 1, (CHOOSE i \in DOMAIN Folded(f) : Folded(f)[i] = m) - 1)
 RECURSIVE Shows(_, _)
 Shows(r, x) == IF Len(r) < 2 THEN r ELSE <<r[1]>> \o (IF r[1] \in x THEN Earlier(r[1], r[2]) ELSE <<>>) \o Shows(Tail(r), x)
 ```
 
-[`StatusPanelSpec.tla:77-82`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L77-L82)
+[`StatusPanelSpec.tla:80-85`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L80-L85)
 
 ```tla
 \* Enter on a +N earlier row opens or folds its earlier moves back, opens no preview and keeps the selection on that row.
@@ -1083,7 +1114,7 @@ Scenario: An open fold of one move names it in the singular
 </details>
 
 <details>
-<summary>A load that reads after the latest Enter on a +N earlier row shows that fold's earlier moves exactly when the fold is open, and an older load shows them as they were.</summary>
+<summary>The newest load shows a +N earlier row's earlier moves exactly when the fold is open, and a load that a newer one superseded shows nothing.</summary>
 
 ```mermaid
 sequenceDiagram
@@ -1092,16 +1123,16 @@ sequenceDiagram
     participant Record
     Panel->>Record: Load A reads, the fold is closed
     You->>Panel: Enter on the fold opens it and starts load B
-    Record-->>Panel: Load A finishes: jump1 hidden
     Panel->>Record: Load B reads, the fold is open
     Record-->>Panel: Load B finishes: jump1 shown
+    Record-->>Panel: Load A finishes: dropped
 ```
 
-**Caption:** Load A read before the Enter, so it shows the fold as it was. Load B started after the Enter, so it shows jump1.
+**Caption:** Load B started after the Enter, so it shows jump1. Load A read before the Enter and finishes after load B was requested, so it shows nothing.
 
 **Formal model**
 
-[`StatusPanelSpec.tla:4-16`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L4-L16)
+[`StatusPanelSpec.tla:5-19`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L5-L19)
 
 ```tla
 Row(t) == IF t = "first" \/ t = "second" THEN "quick" ELSE IF t = "contracts" THEN "plan" ELSE t
@@ -1114,34 +1145,36 @@ Folds == {"fold", "fold2"}
 Other(v) == IF v = "checklist" THEN "graph" ELSE "checklist"
 Folded(f) == IF f = "fold" THEN <<"jump1", "jump2", "jump3", "jump4", "jump5">> ELSE <<"back1", "back2", "back3", "back4", "back5">>
 Range(ls) == {ls[i] : i \in DOMAIN ls}
+Planned(r) == r # <<>> /\ r[1] \notin {"first", "second"}
+After(pl) == Plans[((CHOOSE i \in DOMAIN Plans : Plans[i] = pl) % Len(Plans)) + 1]
 Earlier(f, m) == SubSeq(Folded(f), 1, (CHOOSE i \in DOMAIN Folded(f) : Folded(f)[i] = m) - 1)
 RECURSIVE Shows(_, _)
 Shows(r, x) == IF Len(r) < 2 THEN r ELSE <<r[1]>> \o (IF r[1] \in x THEN Earlier(r[1], r[2]) ELSE <<>>) \o Shows(Tail(r), x)
 ```
 
-[`StatusPanelSpec.tla:84-89`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L84-L89)
+[`StatusPanelSpec.tla:87-92`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L87-L92)
 
 ```tla
-\* A load that reads after the latest Enter on a +N earlier row shows that fold's earlier moves exactly when the fold is open, and an older load shows them as they were.
+\* The newest load shows a +N earlier row's earlier moves exactly when the fold is open, and a load that a newer one superseded shows nothing.
 Reload(p, e, q) ==
     /\ q.opened = p.opened \cup (q.expanded \cap {"fold"})
     /\ (e[1] = "stale" => e[3] \subseteq p.opened)
-    /\ (e[1] \in {"load", "stale"} /\ ~p.closed =>
-          \A f \in Folds \cap Range(q.rows) : Folded(f)[1] \in Range(q.rows) <=> f \in (IF e[1] = "load" THEN q.expanded ELSE e[3]))
+    /\ (e[1] = "load" /\ ~p.closed =>
+          \A f \in Folds \cap Range(q.rows) : Folded(f)[1] \in Range(q.rows) <=> f \in q.expanded)
 ```
 
 **Tests**
 
 <details>
-<summary>Scenario: An older load shows the fold as it was, and the next load opens it</summary>
+<summary>Scenario: The load after Enter opens the fold, and an older load that finishes later changes nothing</summary>
 
 ```gherkin
 @test @checked @SpotPanelStaleLoad
-Scenario: An older load shows the fold as it was, and the next load opens it
+Scenario: The load after Enter opens the fold, and an older load that finishes later changes nothing
   Given the list shows plan, review, the fold and jump2, jump3 and jump4, and Down selects the fold
-  When  Enter opens the fold and a load that read before the Enter finishes
-  Then  the list still hides jump1 and the fold stays selected and open
-  And   the next load shows jump1 after the fold
+  When  Enter opens the fold and the load it starts finishes
+  Then  the list shows jump1 after the fold, and the fold stays selected and open
+  And   a load that read before the Enter and finishes now leaves jump1 shown
 ```
 
 </details>
@@ -1160,15 +1193,15 @@ Scenario: The load after Enter on the fold shows the older move
 </details>
 
 <details>
-<summary>Scenario: Every load shows the folds it read in every reachable state</summary>
+<summary>Scenario: Only the newest load shows the folds in every reachable state</summary>
 
 ```gherkin
 @test @checked @PanelReload
-Scenario: Every load shows the folds it read in every reachable state
+Scenario: Only the newest load shows the folds in every reachable state
   Given one panel with at most two fresh chat reads, eleven records and thirteen possible lists
-  When  a load that read after the latest Enter on the fold finishes
+  When  the newest load finishes
   Then  jump1 shows exactly when the fold is open
-  And   a load that read before that Enter shows fold open or folded, as it was when that load read
+  And   a load that read before the latest Enter on the fold changes nothing when it finishes
 ```
 
 </details>
@@ -1189,7 +1222,7 @@ flowchart LR
 
 **Formal models**
 
-[`StatusPanelSpec.tla:4-16`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L4-L16)
+[`StatusPanelSpec.tla:5-19`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L5-L19)
 
 ```tla
 Row(t) == IF t = "first" \/ t = "second" THEN "quick" ELSE IF t = "contracts" THEN "plan" ELSE t
@@ -1202,12 +1235,14 @@ Folds == {"fold", "fold2"}
 Other(v) == IF v = "checklist" THEN "graph" ELSE "checklist"
 Folded(f) == IF f = "fold" THEN <<"jump1", "jump2", "jump3", "jump4", "jump5">> ELSE <<"back1", "back2", "back3", "back4", "back5">>
 Range(ls) == {ls[i] : i \in DOMAIN ls}
+Planned(r) == r # <<>> /\ r[1] \notin {"first", "second"}
+After(pl) == Plans[((CHOOSE i \in DOMAIN Plans : Plans[i] = pl) % Len(Plans)) + 1]
 Earlier(f, m) == SubSeq(Folded(f), 1, (CHOOSE i \in DOMAIN Folded(f) : Folded(f)[i] = m) - 1)
 RECURSIVE Shows(_, _)
 Shows(r, x) == IF Len(r) < 2 THEN r ELSE <<r[1]>> \o (IF r[1] \in x THEN Earlier(r[1], r[2]) ELSE <<>>) \o Shows(Tail(r), x)
 ```
 
-[`StatusPanelSpec.tla:91-93`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L91-L93)
+[`StatusPanelSpec.tla:94-96`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L94-L96)
 
 ```tla
 \* Enter on one +N earlier row leaves every other fold open or folded as it was.
@@ -1215,7 +1250,7 @@ OtherFolds(p, e, q) ==
     \A f \in Folds : (f \in q.expanded <=> f \in p.expanded) \/ (p.target = "" /\ p.selected = f /\ e[1] = "enter")
 ```
 
-[`MCStatusPanelFolds.tla:3-3`](https://github.com/githubnext/pdd-kit/blob/b3cdfe0b29f64c51e2e80f15897191172929c7ca/packages/core/src/progress/StatusPanel.model/MCStatusPanelFolds.tla#L3-L3)
+[`MCStatusPanelFolds.tla:3-3`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/MCStatusPanelFolds.tla#L3-L3)
 
 ```tla
 FoldRecords == {<<>>, <<"answer">>, Folded4, Two}
@@ -1272,6 +1307,114 @@ Scenario: The real panels keep both folds open
   Given seed 648 and the two fixed examples that open fold2, then fold, in Atomic's checklist and Pi's graph
   When  Down keys move from fold to the first row after fold2
   Then  that row is back1, which only an open fold2 shows, and TLC agrees at every observation
+```
+
+</details>
+
+</details>
+
+<details>
+<summary>Tab in the list chooses the plan after the one chosen last, or after the one shown, and only the newest load shows a plan: the one chosen, or the active one before any Tab.</summary>
+
+```mermaid
+sequenceDiagram
+    participant You
+    participant Panel
+    participant Record
+    Note over Panel: shows a, the first of a, b and c
+    You->>Panel: Tab chooses b and starts load B
+    You->>Panel: Tab chooses c and starts load C
+    Record-->>Panel: Load C finishes: c shown
+    Record-->>Panel: Load B finishes: dropped, c still shown
+    You->>Panel: Tab chooses a, the plan after c
+```
+
+**Caption:** Load B finishes after load C was requested, so it shows nothing. The panel stays on c, the plan the last Tab chose, and the next Tab moves on from c.
+
+**Formal model**
+
+[`StatusPanelSpec.tla:5-19`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L5-L19)
+
+```tla
+Row(t) == IF t = "first" \/ t = "second" THEN "quick" ELSE IF t = "contracts" THEN "plan" ELSE t
+At(ls, k) == {i \in DOMAIN ls : Row(ls[i]) = k}
+Point(ls, k) == CHOOSE i \in At(ls, k) : TRUE
+Places == {"first", "second", "answer", "contracts", "jump5"}
+Answers == {"answer", "answer2"}
+Moves == {"fold", "jump1", "jump2", "jump3", "jump4", "jump5", "fold2", "back1", "back2", "back3", "back4", "back5"}
+Folds == {"fold", "fold2"}
+Other(v) == IF v = "checklist" THEN "graph" ELSE "checklist"
+Folded(f) == IF f = "fold" THEN <<"jump1", "jump2", "jump3", "jump4", "jump5">> ELSE <<"back1", "back2", "back3", "back4", "back5">>
+Range(ls) == {ls[i] : i \in DOMAIN ls}
+Planned(r) == r # <<>> /\ r[1] \notin {"first", "second"}
+After(pl) == Plans[((CHOOSE i \in DOMAIN Plans : Plans[i] = pl) % Len(Plans)) + 1]
+Earlier(f, m) == SubSeq(Folded(f), 1, (CHOOSE i \in DOMAIN Folded(f) : Folded(f)[i] = m) - 1)
+RECURSIVE Shows(_, _)
+Shows(r, x) == IF Len(r) < 2 THEN r ELSE <<r[1]>> \o (IF r[1] \in x THEN Earlier(r[1], r[2]) ELSE <<>>) \o Shows(Tail(r), x)
+```
+
+[`StatusPanelSpec.tla:98-101`](https://github.com/githubnext/pdd-kit/blob/0113f7f1b34a5b3eeaf977e0243cf9eb723fa330/packages/core/src/progress/StatusPanel.model/StatusPanelSpec.tla#L98-L101)
+
+```tla
+\* Tab in the list chooses the plan after the one chosen last, or after the one shown, and only the newest load shows a plan: the one chosen, or the active one before any Tab.
+Tabs(p, e, q) ==
+    /\ q.chosen = (IF e[1] = "tab" /\ p.target = "" /\ p.plan # "" /\ Len(Plans) > 1 THEN After(IF p.chosen = "" THEN p.plan ELSE p.chosen) ELSE p.chosen)
+    /\ q.plan = (IF p.closed \/ e[1] # "load" THEN p.plan ELSE IF ~Planned(e[2]) THEN "" ELSE IF p.chosen = "" THEN Plans[1] ELSE p.chosen)
+```
+
+**Tests**
+
+<details>
+<summary>Scenario: A Tab's load that finishes after a newer Tab's changes nothing</summary>
+
+```gherkin
+@test @checked @SpotPanelTabs
+Scenario: A Tab's load that finishes after a newer Tab's changes nothing
+  Given the list shows plan a of a, b and c
+  When  Tab chooses b, Tab chooses c, the load of c finishes and then the load of b finishes
+  Then  the panel shows c
+  And   the next Tab chooses a and its load shows a
+```
+
+</details>
+
+<details>
+<summary>Scenario: The superseded load of b does not show b</summary>
+
+```gherkin
+@test @refuted @RefutedPanelOldTab
+Scenario: The superseded load of b does not show b
+  Given Tab chose b and then c, and the load of c showed c
+  When  a claim says the load of b, finishing last, shows b
+  Then  TLC rejects the claim
+```
+
+</details>
+
+<details>
+<summary>Scenario: Tab and the loads it starts keep to the rule in every reachable state</summary>
+
+```gherkin
+@test @checked @PanelTabs
+Scenario: Tab and the loads it starts keep to the rule in every reachable state
+  Given one panel with three plans, at most two fresh chat reads and five records
+  When  any key, load or chat read happens
+  Then  Tab chooses the plan after the one chosen last, or after the one shown, and only the newest load shows a plan
+  And   with the request check turned off, as negative/RefutedPanelSupersededLoad.cfg does, TLC finds a load of b shown after Tab chose c
+```
+
+</details>
+
+<details>
+<summary>Scenario: The real panel stays on the plan the last Tab chose</summary>
+
+```gherkin
+@integration @passed
+Scenario: The real panel stays on the plan the last Tab chose
+  Given the running panel shows alpha of alpha, beta and gamma, and each plan's answered questions are read only when the test lets them finish
+  When  Tab chooses beta, Tab chooses gamma, gamma's read finishes and then beta's
+  Then  the panel shows gamma
+  And   the next Tab shows alpha
 ```
 
 </details>

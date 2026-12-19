@@ -50,7 +50,7 @@ The row that stands for a milestone's older **moves back**, shown when it has mo
 _Avoid_: +N earlier button
 
 **Stale load**:
-A load that read the open folds before the latest Enter on a **fold** and finishes after it. It shows the folds as they were. The model has stale loads for the lists with one fold, which show `fold` open or folded once `opened` holds it. A load event reads after that Enter, as the load the Enter starts does.
+A load that finishes after a newer load was requested, as by an Enter on a **fold** or a Tab. It shows nothing: each load takes a request number when it starts, and only the newest shows what it read. The model's stale loads read the open folds of their time, `fold` open or folded once `opened` holds it, or a plan a Tab chose, held in `asked`. A load event is the newest load.
 _Avoid_: old reply
 
 ## Checking
@@ -95,7 +95,7 @@ _Avoid_: compiler proofs
 
 - One panel holds one list of zero to fifteen rows, one selection or none, one **view** and at most one open preview.
 - One milestone shows its three most recent **moves back**. One **fold** stands for the older ones. Each fold opens and folds on its own.
-- One load reads one record and the open folds. A **stale load** shows the folds it read before the latest Enter on a fold.
+- One load reads one record, the open folds and the chosen plan. Only the newest load shows them; a **stale load** shows nothing.
 - One recording can have several reads. The standard check admits two fresh linked openings in total. The larger check admits three, and it did not finish in its 25-minute run.
 - One event advances one callback or handles one input. No event must eventually occur.
 - One panel holds one list of zero to three rows, one selection or none, and at most one open preview.
