@@ -237,299 +237,464 @@ theorem hTat : hookRowAt (hookRows #[1, 1, 0, 0, 0, 0, 0, 0] #["1", "1", "0", "0
   obtain ⟨hs, -⟩ := hookRows_spec #[1, 1, 0, 0, 0, 0, 0, 0] #["1", "1", "0", "0", "0", "0", "0", "0"] 2 20 rfl
   rw [hookRowAt_spec]; simp only [hs]; simpa using hT.1
 
+private theorem readPastEndResult : Pure.spotReadPastEnd = true := by
+  simp only [Pure.spotReadPastEnd]
+  simp only [decide_eq_true_eq]
+  refine ⟨by rw [statusAt_spec]; decide, by rw [countAt_spec]; decide, by rw [stringAt_spec]; decide,
+    by rw [flagAt_spec]; decide, by rw [hookRowAt_spec]; decide, (pieceAt_spec #[] 0).2 (by decide),
+    by rw [pickWords_spec _ 2 (by decide) (by decide) (by decide)]; decide⟩
+
 prove_correct spotReadPastEnd by
-  velvet_vcgen [spotReadPastEnd] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotReadPastEnd]
-    simp only [decide_eq_true_eq]
-    refine ⟨by rw [statusAt_spec]; decide, by rw [countAt_spec]; decide, by rw [stringAt_spec]; decide,
-      by rw [flagAt_spec]; decide, by rw [hookRowAt_spec]; decide, (pieceAt_spec #[] 0).2 (by decide),
-      by rw [pickWords_spec _ 2 (by decide) (by decide) (by decide)]; decide⟩)
+  velvet_vcgen [spotReadPastEnd]
+  exact readPastEndResult
+
+private theorem tensResult : Pure.spotTens = "5" := by
+  simp only [Pure.spotTens]
+  rw [t57, digitChar_spec]; decide
 
 prove_correct spotTens by
-  velvet_vcgen [spotTens] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotTens]
-    rw [t57, digitChar_spec]; decide)
+  velvet_vcgen [spotTens]
+  exact tensResult
+
+private theorem digitsResult : Pure.spotDigits = "42" := by
+  simp only [Pure.spotDigits]
+  rw [(digitsOf_spec 42).2 (by decide) (by decide), t42, digitChar_spec, digitChar_spec]; decide
 
 prove_correct spotDigits by
-  velvet_vcgen [spotDigits] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotDigits]
-    rw [(digitsOf_spec 42).2 (by decide) (by decide), t42, digitChar_spec, digitChar_spec]; decide)
+  velvet_vcgen [spotDigits]
+  exact digitsResult
+
+private theorem plainTextResult : Pure.spotPlainText = true := by
+  simp only [Pure.spotPlainText]
+  simp only [decide_eq_true_eq, plainChar_spec]; decide
 
 prove_correct spotPlainText by
-  velvet_vcgen [spotPlainText] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotPlainText]
-    simp only [decide_eq_true_eq, plainChar_spec]; decide)
+  velvet_vcgen [spotPlainText]
+  exact plainTextResult
+
+private theorem statusWordResult : Pure.spotStatusWord = "to do" := by
+  simp only [Pure.spotStatusWord]
+  rw [statusWord_spec]; decide
 
 prove_correct spotStatusWord by
-  velvet_vcgen [spotStatusWord] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotStatusWord]
-    rw [statusWord_spec]; decide)
+  velvet_vcgen [spotStatusWord]
+  exact statusWordResult
+
+private theorem joinWordsResult : Pure.spotJoinWords = "now, try 2 of 5" := by
+  simp only [Pure.spotJoinWords]
+  rw [join2]; decide
 
 prove_correct spotJoinWords by
-  velvet_vcgen [spotJoinWords] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotJoinWords]
-    rw [join2]; decide)
+  velvet_vcgen [spotJoinWords]
+  exact joinWordsResult
+
+private theorem wordsInParenthesesResult : Pure.spotWordsInParentheses = " (now)" := by
+  simp only [Pure.spotWordsInParentheses]
+  rw [words1]; decide
 
 prove_correct spotWordsInParentheses by
-  velvet_vcgen [spotWordsInParentheses] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotWordsInParentheses]
-    rw [words1]; decide)
+  velvet_vcgen [spotWordsInParentheses]
+  exact wordsInParenthesesResult
+
+private theorem cutMarkAsciiResult : Pure.spotCutMarkAscii = "." := by
+  simp only [Pure.spotCutMarkAscii]
+  rw [(cutMark_spec true).1]; decide
 
 prove_correct spotCutMarkAscii by
-  velvet_vcgen [spotCutMarkAscii] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotCutMarkAscii]
-    rw [(cutMark_spec true).1]; decide)
+  velvet_vcgen [spotCutMarkAscii]
+  exact cutMarkAsciiResult
 
 prove_correct spotLabelKeepsWords by
-  velvet_vcgen [spotLabelKeepsWords] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotLabelKeepsWords]
-    exact lab30)
+  velvet_vcgen [spotLabelKeepsWords]
+  exact lab30
 
 prove_correct spotLabelDropsWords by
-  velvet_vcgen [spotLabelDropsWords] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotLabelDropsWords]
-    exact lab18)
+  velvet_vcgen [spotLabelDropsWords]
+  exact lab18
 
 prove_correct spotLabelCut by
-  velvet_vcgen [spotLabelCut] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotLabelCut]
-    exact labCut)
+  velvet_vcgen [spotLabelCut]
+  exact labCut
 
 prove_correct spotLabelExactFit by
-  velvet_vcgen [spotLabelExactFit] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotLabelExactFit]
-    exact labIntent)
+  velvet_vcgen [spotLabelExactFit]
+  exact labIntent
+
+private theorem glyphsResult : Pure.spotGlyphs = "!━-<-x┄┄" := by
+  simp only [Pure.spotGlyphs]
+  rw [(lineMarkOf_spec "stopped" true).2.2.2.1 rfl, (lineGlyph_spec true false).1, (lineGlyph_spec false true).1,
+    (hookGlyph_spec true).1, lineRun_spec]
+  decide
 
 prove_correct spotGlyphs by
-  velvet_vcgen [spotGlyphs] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotGlyphs]
-    rw [(lineMarkOf_spec "stopped" true).2.2.2.1 rfl, (lineGlyph_spec true false).1, (lineGlyph_spec false true).1, (hookGlyph_spec true).1, lineRun_spec]; decide)
+  velvet_vcgen [spotGlyphs]
+  exact glyphsResult
+
+private theorem stateALayoutResult : Pure.spotStateALayout = true := by
+  simp only [Pure.spotStateALayout]
+  simp only [decide_eq_true_eq]
+  exact ⟨p40, rA, stage2, isNow, msn2, hA, ship40⟩
 
 prove_correct spotStateALayout by
-  velvet_vcgen [spotStateALayout] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotStateALayout]
-    simp only [decide_eq_true_eq]
-    exact ⟨p40, rA, by rw [stageOf_spec]; decide, isNow, by rw [milestoneShortName_spec]; decide, hA, ship40⟩)
+  velvet_vcgen [spotStateALayout]
+  exact stateALayoutResult
+
+private theorem And.drop8 {a b c d e f g h rest : Prop}
+    (p : a ∧ b ∧ c ∧ d ∧ e ∧ f ∧ g ∧ h ∧ rest) : rest := p.2.2.2.2.2.2.2.2
+
+private theorem And.drop16 {a b c d e f g h i j k l m n o p rest : Prop}
+    (proof : a ∧ b ∧ c ∧ d ∧ e ∧ f ∧ g ∧ h ∧ i ∧ j ∧ k ∧ l ∧ m ∧ n ∧ o ∧ p ∧ rest) : rest :=
+  proof.drop8.drop8
+
+private abbrev reviewersStatuses := #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"]
+private abbrev reviewersWords :=
+  #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]]
+private abbrev noChosenHook := #[false, false, false, false, false, false, false, false]
+
+private abbrev reviewersDrawing (width selected : Int) (ascii colour : Bool) (hw : width ≥ 20) :=
+  compactDrawing_spec reviewersStatuses
+    #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"]
+    reviewersWords selected noChosenHook width ascii colour
+    (by decide) hw (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide)
+    (fun _ => by decide)
+
+private abbrev stateA := reviewersDrawing 40 (-1) false true (by decide)
+
+private abbrev stoppedDrawing (width : Int) (hw : width ≥ 20) :=
+  compactDrawing_spec #["done", "done", "done", "done", "done", "done", "stopped", "to-do"]
+    #[0, 0, 0, 0, 0, 0, 0, 0] #["0", "0", "0", "0", "0", "0", "0", "0"]
+    #[#["done"], #["done"], #["done"], #["done"], #["done"], #["done"], #["stopped"], #["to do"]]
+    (-1) noChosenHook width false true
+    (by decide) hw (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide)
+    (by decide)
+
+private abbrev chosenDrawing (colour : Bool) :=
+  compactDrawing_spec reviewersStatuses
+    #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"]
+    reviewersWords (-1) #[false, true, false, false, false, false, false, false] 40 false colour
+    (by decide) (by decide) (by decide) (by counts_ok) (by words_ok)
+    (by simp only [statusWord_spec]; decide) (by decide)
+
+private abbrev stackedDrawing :=
+  compactDrawing_spec reviewersStatuses
+    #[1, 1, 0, 0, 0, 0, 0, 0] #["1", "1", "0", "0", "0", "0", "0", "0"]
+    reviewersWords (-1) noChosenHook 20 false true
+    (by decide) (by decide) (by decide) (by counts_ok) (by words_ok)
+    (by simp only [statusWord_spec]; decide) (by decide)
+
+private abbrev noHooksDrawing :=
+  compactDrawing_spec reviewersStatuses
+    #[0, 0, 0, 0, 0, 0, 0, 0] #["0", "0", "0", "0", "0", "0", "0", "0"]
+    reviewersWords (-1) noChosenHook 40 false true
+    (by decide) (by decide) (by decide) (by counts_ok) (by words_ok)
+    (by simp only [statusWord_spec]; decide) (by decide)
+
+private abbrev finishedDrawing :=
+  compactDrawing_spec #["done", "done", "done", "done", "done", "done", "done", "done"]
+    #[0, 0, 0, 0, 0, 0, 0, 0] #["0", "0", "0", "0", "0", "0", "0", "0"]
+    #[#["done"], #["done"], #["done"], #["done"], #["done"], #["done"], #["done"], #["done"]]
+    (-1) noChosenHook 40 false true
+    (by decide) (by decide) (by decide) (by counts_ok) (by words_ok)
+    (by simp only [statusWord_spec]; decide) (by decide)
+
+private abbrev hook99Drawing :=
+  compactDrawing_spec reviewersStatuses
+    #[0, 0, 0, 0, 0, 0, 99, 0] #["0", "0", "0", "0", "0", "0", "99", "0"]
+    reviewersWords (-1) noChosenHook 20 false true
+    (by decide) (by decide) (by decide) (by counts_ok) (by words_ok)
+    (by simp only [statusWord_spec]; decide) (by decide)
+
+private abbrev intentDrawing :=
+  compactDrawing_spec #["now", "to-do", "to-do", "to-do", "to-do", "to-do", "to-do", "to-do"]
+    #[0, 0, 0, 0, 0, 0, 0, 0] #["0", "0", "0", "0", "0", "0", "0", "0"]
+    #[#["now"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]]
+    (-1) noChosenHook 40 false true
+    (by decide) (by decide) (by decide) (by counts_ok) (by words_ok)
+    (by simp only [statusWord_spec]; decide) (by decide)
+
+private theorem doneMarkResult : Pure.spotDoneMark = "✓" := by
+  simp only [Pure.spotDoneMark]
+  have c := (stateA.2.2.1 0 (by decide)).2
+  ix c; rw [c]; lit; try decide
 
 prove_correct spotDoneMark by
-  velvet_vcgen [spotDoneMark] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotDoneMark]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := (e3 0 (by decide)).2; ix c; rw [c]; lit; try decide)
+  velvet_vcgen [spotDoneMark]
+  exact doneMarkResult
+
+private theorem nowMarkAsciiResult : Pure.spotNowMarkAscii = "*" := by
+  simp only [Pure.spotNowMarkAscii]
+  have h := reviewersDrawing 40 (-1) true true (by decide)
+  have c := (h.2.2.1 2 (by decide)).2
+  ix c; rw [c]; lit; try decide
 
 prove_correct spotNowMarkAscii by
-  velvet_vcgen [spotNowMarkAscii] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotNowMarkAscii]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 true true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := (e3 2 (by decide)).2; ix c; rw [c]; lit; try decide)
+  velvet_vcgen [spotNowMarkAscii]
+  exact nowMarkAsciiResult
+
+private theorem toDoMarkResult : Pure.spotToDoMark = "○" := by
+  simp only [Pure.spotToDoMark]
+  have c := (stateA.2.2.1 3 (by decide)).2
+  ix c; rw [c]; lit; try decide
 
 prove_correct spotToDoMark by
-  velvet_vcgen [spotToDoMark] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotToDoMark]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := (e3 3 (by decide)).2; ix c; rw [c]; lit; try decide)
+  velvet_vcgen [spotToDoMark]
+  exact toDoMarkResult
+
+private theorem stoppedMarkResult : Pure.spotStoppedMark = "✗" := by
+  simp only [Pure.spotStoppedMark]
+  have h := stoppedDrawing 40 (by decide)
+  have c := (h.2.2.1 6 (by decide)).2
+  ix c; rw [c]; lit; try decide
 
 prove_correct spotStoppedMark by
-  velvet_vcgen [spotStoppedMark] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotStoppedMark]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "done", "done", "done", "done", "stopped", "to-do"] #[0, 0, 0, 0, 0, 0, 0, 0] #["0", "0", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done"], #["done"], #["done"], #["done"], #["done"], #["stopped"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := (e3 6 (by decide)).2; ix c; rw [c]; lit; try decide)
+  velvet_vcgen [spotStoppedMark]
+  exact stoppedMarkResult
+
+private theorem solidGapResult : Pure.spotSolidGap = "━" := by
+  simp only [Pure.spotSolidGap]
+  have c := stateA.drop16.drop16.2.2.2.2.1 0 (by decide)
+  ix c; rw [c]; lit; try decide
 
 prove_correct spotSolidGap by
-  velvet_vcgen [spotSolidGap] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotSolidGap]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := e37 0 (by decide); ix c; rw [c]; lit; try decide)
+  velvet_vcgen [spotSolidGap]
+  exact solidGapResult
+
+private theorem dottedGapResult : Pure.spotDottedGap = "┄" := by
+  simp only [Pure.spotDottedGap]
+  have c := stateA.drop16.drop16.2.2.2.2.1 2 (by decide)
+  ix c; rw [c]; lit; try decide
 
 prove_correct spotDottedGap by
-  velvet_vcgen [spotDottedGap] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotDottedGap]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := e37 2 (by decide); ix c; rw [c]; lit; try decide)
+  velvet_vcgen [spotDottedGap]
+  exact dottedGapResult
+
+private theorem gapMiddleResult : Pure.spotGapMiddle = "━" := by
+  simp only [Pure.spotGapMiddle]
+  have c := stateA.drop16.drop16.2.2.2.2.2.1 0 (by decide)
+  ix c; rw [c]; lit; try decide
 
 prove_correct spotGapMiddle by
-  velvet_vcgen [spotGapMiddle] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotGapMiddle]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := e38 0 (by decide); ix c; rw [c]; lit; try decide)
+  velvet_vcgen [spotGapMiddle]
+  exact gapMiddleResult
+
+private theorem selectedBracketsResult : Pure.spotSelectedBrackets = "[]" := by
+  simp only [Pure.spotSelectedBrackets]
+  have h := reviewersDrawing 40 2 false false (by decide)
+  have gaps := h.drop16.drop16.2.2.2.2
+  have c1 := gaps.2.2.1 1 (by decide)
+  have c2 := gaps.1 2 (by decide)
+  ix c1; ix c2; rw [c1, c2]; lit; try decide
 
 prove_correct spotSelectedBrackets by
-  velvet_vcgen [spotSelectedBrackets] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotSelectedBrackets]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] 2 #[false, false, false, false, false, false, false, false] 40 false false (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c1 := e39 1 (by decide); have c2 := e37 2 (by decide); ix c1; ix c2; rw [c1, c2]; lit; try decide)
+  velvet_vcgen [spotSelectedBrackets]
+  exact selectedBracketsResult
+
+private theorem hookTextResult : Pure.spotHookText = "↩×1" := by
+  simp only [Pure.spotHookText]
+  have hx := stateA.drop16.1 1 (by decide)
+  ix hx; have hne := hx.mpr (by lit; try decide)
+  have c := stateA.drop16.2.1 1 (by decide)
+  ix c; rw [(c hne).1]; lit; try decide
 
 prove_correct spotHookText by
-  velvet_vcgen [spotHookText] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotHookText]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have hx := e17 1 (by decide); ix hx; have hne := hx.mpr (by lit; try decide)
-    have c := e18 1 (by decide); ix c; rw [(c hne).1]; lit; try decide)
+  velvet_vcgen [spotHookText]
+  exact hookTextResult
+
+private theorem hookColumnResult : Pure.spotHookColumn = 6 := by
+  simp only [Pure.spotHookColumn]
+  have c := (stateA.drop16.2.2.2.2.2.2.1 1 (by decide)).2
+  ix c; rw [c, p40]; decide
 
 prove_correct spotHookColumn by
-  velvet_vcgen [spotHookColumn] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotHookColumn]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := (e23 1 (by decide)).2; ix c; rw [c, p40]; decide)
+  velvet_vcgen [spotHookColumn]
+  exact hookColumnResult
+
+private theorem noHookIntentResult : Pure.spotNoHookIntent = "" := by
+  simp only [Pure.spotNoHookIntent]
+  have hx := stateA.drop16.1 0 (by decide); ix hx
+  by_contra hne; have h := hx.mp hne; revert h; lit; try decide
 
 prove_correct spotNoHookIntent by
-  velvet_vcgen [spotNoHookIntent] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotNoHookIntent]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have hx := e17 0 (by decide); ix hx
-    by_contra hne; have h := hx.mp hne; revert h; lit; try decide)
+  velvet_vcgen [spotNoHookIntent]
+  exact noHookIntentResult
+
+private theorem hooksStackResult : Pure.spotHooksStack = 0 := by
+  simp only [Pure.spotHooksStack]
+  have hx := stackedDrawing.drop16.1 1 (by decide)
+  ix hx; have hne := hx.mpr (by lit; try decide)
+  have c := stackedDrawing.drop16.drop16.drop8.2.2.1 1 (by decide)
+  ix c
+  rw [c hne, stackedDrawing.drop16.drop16.1, p20, hTc, hTat]
+  decide
 
 prove_correct spotHooksStack by
-  velvet_vcgen [spotHooksStack] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotHooksStack]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[1, 1, 0, 0, 0, 0, 0, 0] #["1", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 20 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have hx := e17 1 (by decide); ix hx; have hne := hx.mpr (by lit; try decide)
-    have c := e43 1 (by decide); ix c; rw [c hne, e33]; simp only [p20]; rw [hTc, hTat]; decide)
+  velvet_vcgen [spotHooksStack]
+  exact hooksStackResult
+
+private theorem chosenHookToneResult : Pure.spotChosenHookTone = "selected" := by
+  simp only [Pure.spotChosenHookTone]
+  have h := chosenDrawing true
+  have c := (h.drop16.drop16.drop8.2.2.2.2.2.1 1 (by decide)).2.2
+  ix c; rw [c]; lit; try decide
 
 prove_correct spotChosenHookTone by
-  velvet_vcgen [spotChosenHookTone] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotChosenHookTone]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, true, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := (e46 1 (by decide)).2.2; ix c; rw [c]; lit; try decide)
+  velvet_vcgen [spotChosenHookTone]
+  exact chosenHookToneResult
+
+private theorem chosenHookBracketsResult : Pure.spotChosenHookBrackets = "[]" := by
+  simp only [Pure.spotChosenHookBrackets]
+  have h := chosenDrawing false
+  have hx := h.drop16.1 1 (by decide)
+  ix hx; have hne := hx.mpr (by lit; try decide)
+  have c := h.drop16.drop16.drop8.2.2.2.2.1 1 (by decide); ix c
+  rw [c.1, c.2, ite_eq_left ⟨by decide, by rw [flagAt_spec]; decide, hne⟩,
+    ite_eq_left ⟨by decide, by rw [flagAt_spec]; decide, hne⟩]
+  decide
 
 prove_correct spotChosenHookBrackets by
-  velvet_vcgen [spotChosenHookBrackets] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotChosenHookBrackets]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, true, false, false, false, false, false, false] 40 false false (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have hx := e17 1 (by decide); ix hx; have hne := hx.mpr (by lit; try decide)
-    have c := e45 1 (by decide); ix c
-    rw [c.1, c.2, if_pos ⟨by decide, by rw [flagAt_spec]; decide, hne⟩, if_pos ⟨by decide, by rw [flagAt_spec]; decide, hne⟩]; decide)
+  velvet_vcgen [spotChosenHookBrackets]
+  exact chosenHookBracketsResult
+
+private theorem noHooksNoRowsResult : Pure.spotNoHooksNoRows = 3 := by
+  simp only [Pure.spotNoHooksNoRows]
+  rw [noHooksDrawing.1.2, noHooksDrawing.drop16.drop16.1, p40, hZ]; decide
 
 prove_correct spotNoHooksNoRows by
-  velvet_vcgen [spotNoHooksNoRows] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotNoHooksNoRows]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 0, 0, 0, 0, 0, 0, 0] #["0", "0", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    rw [e1.2, e33, p40, hZ]; decide)
+  velvet_vcgen [spotNoHooksNoRows]
+  exact noHooksNoRowsResult
+
+private theorem labelWordsResult : Pure.spotLabelWords = " (now, try 2 of 5)" := by
+  simp only [Pure.spotLabelWords]
+  rw [stateA.drop16.drop16.drop8.2.2.2.2.2.2.2.1, rA, p40]
+  simp only [Int.reduceMul, Int.reduceAdd, Int.reduceSub, msn2, pickA2]
+  exact lab30
 
 prove_correct spotLabelWords by
-  velvet_vcgen [spotLabelWords] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotLabelWords]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    rw [e48, rA, p40]; simp only [Int.reduceMul, Int.reduceAdd, Int.reduceSub, msn2, pickA2]; exact lab30)
+  velvet_vcgen [spotLabelWords]
+  exact labelWordsResult
+
+private theorem labelWordsDroppedResult : Pure.spotLabelWordsDropped = " (now)" := by
+  simp only [Pure.spotLabelWordsDropped]
+  have h := reviewersDrawing 24 (-1) false true (by decide)
+  rw [h.drop16.drop16.drop8.2.2.2.2.2.2.2.1, rA, p24]
+  simp only [Int.reduceMul, Int.reduceAdd, Int.reduceSub, msn2, pickA2]
+  exact lab18
 
 prove_correct spotLabelWordsDropped by
-  velvet_vcgen [spotLabelWordsDropped] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotLabelWordsDropped]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 24 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    rw [e48, rA, p24]; simp only [Int.reduceMul, Int.reduceAdd, Int.reduceSub, msn2, pickA2]; exact lab18)
+  velvet_vcgen [spotLabelWordsDropped]
+  exact labelWordsDroppedResult
+
+private theorem labelCutAtEdgeResult : Pure.spotLabelCutAtEdge = "secur…" := by
+  simp only [Pure.spotLabelCutAtEdge]
+  have h := stoppedDrawing 20 (by decide)
+  rw [h.drop16.drop16.drop8.2.2.2.2.2.2.1, rS, p20]
+  simp only [Int.reduceMul, Int.reduceAdd, Int.reduceSub, msn6, pickS6]
+  exact labCut
 
 prove_correct spotLabelCutAtEdge by
-  velvet_vcgen [spotLabelCutAtEdge] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotLabelCutAtEdge]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "done", "done", "done", "done", "stopped", "to-do"] #[0, 0, 0, 0, 0, 0, 0, 0] #["0", "0", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done"], #["done"], #["done"], #["done"], #["done"], #["stopped"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 20 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    rw [e47, rS, p20]; simp only [Int.reduceMul, Int.reduceAdd, Int.reduceSub, msn6, pickS6]; exact labCut)
+  velvet_vcgen [spotLabelCutAtEdge]
+  exact labelCutAtEdgeResult
+
+private theorem finishedLabelResult : Pure.spotFinishedLabel = "ship" := by
+  simp only [Pure.spotFinishedLabel]
+  rw [finishedDrawing.drop16.drop16.drop8.2.2.2.2.2.2.1, rD, p40]
+  simp only [Int.reduceMul, Int.reduceAdd, Int.reduceSub, msn7, pickD7]
+  exact labShip
 
 prove_correct spotFinishedLabel by
-  velvet_vcgen [spotFinishedLabel] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotFinishedLabel]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "done", "done", "done", "done", "done", "done"] #[0, 0, 0, 0, 0, 0, 0, 0] #["0", "0", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done"], #["done"], #["done"], #["done"], #["done"], #["done"], #["done"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    rw [e47, rD, p40]; simp only [Int.reduceMul, Int.reduceAdd, Int.reduceSub, msn7, pickD7]; exact labShip)
+  velvet_vcgen [spotFinishedLabel]
+  exact finishedLabelResult
+
+private theorem shipLeftOutResult : Pure.spotShipLeftOut = "" := by
+  simp only [Pure.spotShipLeftOut]
+  have h := reviewersDrawing 20 (-1) false true (by decide)
+  rw [h.drop16.drop16.drop16.2.2.2.2.1.1, p20, rA, stage2, ship20]; decide
 
 prove_correct spotShipLeftOut by
-  velvet_vcgen [spotShipLeftOut] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotShipLeftOut]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 20 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    rw [e53.1, p20, rA, stage2, ship20]; decide)
+  velvet_vcgen [spotShipLeftOut]
+  exact shipLeftOutResult
+
+private theorem strongStageResult : Pure.spotStrongStage = "strong" := by
+  simp only [Pure.spotStrongStage]
+  have c := stateA.drop16.drop16.drop16.2.2.2.2.2.1 0 (by decide)
+  ix c; rw [c, rA, stage2]; decide
 
 prove_correct spotStrongStage by
-  velvet_vcgen [spotStrongStage] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotStrongStage]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := e54 0 (by decide); ix c; rw [c, rA, stage2]; decide)
+  velvet_vcgen [spotStrongStage]
+  exact strongStageResult
+
+private theorem nothingSelectedResult : Pure.spotNothingSelected = "now" := by
+  simp only [Pure.spotNothingSelected]
+  have c := stateA.drop16.drop16.2.2.2.1 2 (by decide)
+  ix c; rw [c]; lit; try decide
 
 prove_correct spotNothingSelected by
-  velvet_vcgen [spotNothingSelected] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotNothingSelected]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := e36 2 (by decide); ix c; rw [c]; lit; try decide)
+  velvet_vcgen [spotNothingSelected]
+  exact nothingSelectedResult
+
+private theorem selectedMarkToneResult : Pure.spotSelectedMarkTone = "selected" := by
+  simp only [Pure.spotSelectedMarkTone]
+  have h := reviewersDrawing 40 2 false true (by decide)
+  have c := h.drop16.drop16.2.2.2.1 2 (by decide)
+  ix c; rw [c]; lit; try decide
 
 prove_correct spotSelectedMarkTone by
-  velvet_vcgen [spotSelectedMarkTone] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotSelectedMarkTone]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] 2 #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := e36 2 (by decide); ix c; rw [c]; lit; try decide)
+  velvet_vcgen [spotSelectedMarkTone]
+  exact selectedMarkToneResult
+
+private theorem hook99Result : Pure.spotHook99 = "↩×99" := by
+  simp only [Pure.spotHook99]
+  have hx := hook99Drawing.drop16.drop16.drop16.2.2.2.2.2.2.1 6 (by decide)
+  ix hx; have hne := hx.mpr (by rw [countAt_spec]; decide)
+  have c := hook99Drawing.drop16.2.1 6 (by decide)
+  ix c; rw [(c hne).1, (hookGlyph_spec false).1, stringAt_spec]; decide
 
 prove_correct spotHook99 by
-  velvet_vcgen [spotHook99] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotHook99]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 0, 0, 0, 0, 0, 99, 0] #["0", "0", "0", "0", "0", "0", "99", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 20 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have hx := e55 6 (by decide); ix hx; have hne := hx.mpr (by rw [countAt_spec]; decide)
-    have c := e18 6 (by decide); ix c; rw [(c hne).1, (hookGlyph_spec false).1, stringAt_spec]; decide)
+  velvet_vcgen [spotHook99]
+  exact hook99Result
+
+private theorem finishedStageResult : Pure.spotFinishedStage = "strong" := by
+  simp only [Pure.spotFinishedStage]
+  have c := finishedDrawing.drop16.drop16.drop16.2.2.2.2.2.1 2 (by decide)
+  ix c; rw [c, rD, stageOf_spec]; decide
 
 prove_correct spotFinishedStage by
-  velvet_vcgen [spotFinishedStage] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotFinishedStage]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "done", "done", "done", "done", "done", "done"] #[0, 0, 0, 0, 0, 0, 0, 0] #["0", "0", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done"], #["done"], #["done"], #["done"], #["done"], #["done"], #["done"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := e54 2 (by decide); ix c; rw [c, rD, stageOf_spec]; decide)
+  velvet_vcgen [spotFinishedStage]
+  exact finishedStageResult
+
+private theorem wholeNameAt22Result : Pure.spotWholeNameAt22 = "security" := by
+  simp only [Pure.spotWholeNameAt22]
+  have h := stoppedDrawing 22 (by decide)
+  rw [h.drop16.drop16.drop16.drop8 (by decide), rS, msn6]
 
 prove_correct spotWholeNameAt22 by
-  velvet_vcgen [spotWholeNameAt22] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotWholeNameAt22]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "done", "done", "done", "done", "stopped", "to-do"] #[0, 0, 0, 0, 0, 0, 0, 0] #["0", "0", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done"], #["done"], #["done"], #["done"], #["done"], #["stopped"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 22 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    rw [e57 (by decide), rS, msn6])
+  velvet_vcgen [spotWholeNameAt22]
+  exact wholeNameAt22Result
+
+private theorem stationSelectedNoHookResult : Pure.spotStationSelectedNoHook = "done" := by
+  simp only [Pure.spotStationSelectedNoHook]
+  have h := reviewersDrawing 40 1 false true (by decide)
+  have c := (h.drop16.drop16.drop8.2.2.2.2.2.1 1 (by decide)).2.2
+  ix c; rw [c]; lit; try decide
 
 prove_correct spotStationSelectedNoHook by
-  velvet_vcgen [spotStationSelectedNoHook] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotStationSelectedNoHook]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] 1 #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    have c := (e46 1 (by decide)).2.2; ix c; rw [c]; lit; try decide)
+  velvet_vcgen [spotStationSelectedNoHook]
+  exact stationSelectedNoHookResult
+
+private theorem runAtIntentResult : Pure.spotRunAtIntent = " (now)" := by
+  simp only [Pure.spotRunAtIntent]
+  rw [intentDrawing.drop16.drop16.drop8.2.2.2.2.2.2.2.1, rI, p40]
+  simp only [Int.reduceMul, Int.reduceAdd, Int.reduceSub, msn0, pickI0]
+  exact labIntent38
 
 prove_correct spotRunAtIntent by
-  velvet_vcgen [spotRunAtIntent] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotRunAtIntent]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["now", "to-do", "to-do", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 0, 0, 0, 0, 0, 0, 0] #["0", "0", "0", "0", "0", "0", "0", "0"] #[#["now"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    rw [e48, rI, p40]; simp only [Int.reduceMul, Int.reduceAdd, Int.reduceSub, msn0, pickI0]; exact labIntent38)
+  velvet_vcgen [spotRunAtIntent]
+  exact runAtIntentResult
+
+private theorem labelToneResult : Pure.spotLabelTone = "strong" := by
+  simp only [Pure.spotLabelTone]
+  rw [stateA.drop16.drop16.drop16.1, rA]; lit; try decide
 
 prove_correct spotLabelTone by
-  velvet_vcgen [spotLabelTone] with (expose_names; try finish)
-  all_goals (
-    simp only [Pure.spotLabelTone]
-    obtain ⟨e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11, e12, e13, e14, e15, e16, e17, e18, e19, e20, e21, e22, e23, e24, e25, e26, e27, e28, e29, e30, e31, e32, e33, e34, e35, e36, e37, e38, e39, e40, e41, e42, e43, e44, e45, e46, e47, e48, e49, e50, e51, e52, e53, e54, e55, e56, e57⟩ := compactDrawing_spec #["done", "done", "now", "to-do", "to-do", "to-do", "to-do", "to-do"] #[0, 1, 0, 0, 0, 0, 0, 0] #["0", "1", "0", "0", "0", "0", "0", "0"] #[#["done"], #["done", "redone ×1"], #["now", "try 2 of 5"], #["to do"], #["to do"], #["to do"], #["to do"], #["to do"]] (-1) #[false, false, false, false, false, false, false, false] 40 false true (by decide) (by decide) (by decide) (by counts_ok) (by words_ok) (by simp only [statusWord_spec]; decide) (by decide)
-    rw [e49, rA]; lit; try decide)
+  velvet_vcgen [spotLabelTone]
+  exact labelToneResult

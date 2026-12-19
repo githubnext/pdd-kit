@@ -493,10 +493,14 @@ prove_correct textEnds by
 
 set_option maxHeartbeats 4000000 in
 prove_correct layoutCandidate by
-  velvet_vcgen [layoutCandidate] with (expose_names; try finish)
+  velvet_vcgen [layoutCandidate] with (expose_names)
+  all_goals try simp only [natCast_def] at *
   all_goals first
+    | assumption
+    | omega
+    | (simp; done)
+    | (intro h; exact ensures_3 (by omega))
     | (intro i hi
-       try simp only [natCast_def] at *
        obtain ⟨h1, h2⟩ := ensures_2_3 i (by omega)
        have ht := (turnColumn_spec a_3).1 i (by omega)
        exact ⟨by omega, by omega⟩)
@@ -1239,8 +1243,12 @@ prove_correct markCommands by
 
 set_option maxHeartbeats 16000000 in
 prove_correct metroDraw by
-  velvet_vcgen [metroDraw] with (expose_names; try finish)
+  velvet_vcgen [metroDraw] with (expose_names; try finish (splits := 0))
   all_goals (try simp only [natCast_def] at *)
+  case ensures_18 =>
+    by_cases hs : 0 ≤ sel
+    · have := (invariant_10 hs).1; omega
+    · omega
   all_goals (try (first
     | (simp only [Array.size_push]; omega)
     | (intro q c hq hc
@@ -1934,7 +1942,6 @@ prove_correct metroMap by
   all_goals (try simp only [natCast_def] at *)
   all_goals (try (first
     | assumption
-    | (simp_all; done)
     | (simp [noStation]; done)
     | (intro h
        rw [selectedFrom_end _ _ (by omega)] at h
