@@ -63,3 +63,9 @@ knowledge:
     contents: |
       node tests/support/pdd-status-trial.ts ~/dev/sandbox/pdd-status-trial [--force] [--skip-mutation]
       Builds a TypeScript refunds project there and records every /pdd-status step with the real tools and a real LemmaScript proof, one git commit per step. About 5 minutes with --skip-mutation, much longer with mutation testing. Then: cd <dir> && pdd-kit tool progress watch.
+  - name: trust-gate
+    contents: |
+      node packages/core/scripts/trust-gate.ts
+      node bin/pdd-kit.mjs tool lemmascript trust-gate
+      node bin/pdd-kit.mjs tool lemmascript trust-gate --check
+      After changing a module the trust gate bundles (src/backends/trust-kit/ and what it imports, such as lemmascript/accessors.mjs or mutations.ts), run both writers and commit packages/core/src/backends/trust-kit/body.mjs and .github/pdd-kit/trust-gate.mjs. CI's release job fails with "isn't the trust gate this pdd-kit writes" when the second is stale.
