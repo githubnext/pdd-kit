@@ -1,215 +1,34 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { platformName } from "../packages/core/src/backends/verus/platform-rules.ts";
 import { temporary } from "../packages/core/test/support/hermetic.ts";
+import { fakeCommand, installWorld, pddKit, releaseList, sha256 } from "./support/install-world.ts";
 
 // install.sh, in a temporary HOME, against fake releases, a fake gh, npm and git, and a fake PDD Kit whose command
 // records how it was called.
 const skip = process.platform === "win32" ? "install.sh runs on macOS and Linux" : false;
 
 const repo = fileURLToPath(new URL("..", import.meta.url));
-const installer = join(repo, "scripts", "install.sh");
 const scratch = temporary("pdd-kit-install-");
 after(() => rmSync(scratch, { recursive: true, force: true }));
 
-/** A command that records how it was called in calls.log, then runs `body`. */
-function fakeCommand(bin: string, name: string, body = "") {
-  writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $*" >> "$CALLS"\n${body}\nexit 0\n`);
-  chmodSync(join(bin, name), 0o755);
-}
-
-/** npm that installs nothing but the marker `npm ci` leaves, and fails `ensure` when told to. */
-const fakeNpm = `
-prefix=""
-previous=""
-for arg in "$@"; do
-  [ "$previous" = "--prefix" ] && prefix="$arg"
-  previous="$arg"
-done
-case " $* " in
-  *" ci "*) echo 'added 12 packages in 1s'
-    [ -z "$NPM_WARNING" ] || echo "npm warn $NPM_WARNING" >&2
-    mkdir -p "$prefix/node_modules" && echo '{}' > "$prefix/node_modules/.package-lock.json"
-    [ -z "$LINK_DATA_TO" ] || { mv "$HOME/.pdd-kit" "$LINK_DATA_TO" && ln -s "$LINK_DATA_TO" "$HOME/.pdd-kit"; } ;;
-  *" ensure "*) [ -z "$NATIVE_FAILS" ] || { echo 'Load errors: ERR_DLOPEN_FAILED' >&2; exit 1; }
-    if [ -n "$STALE_BUILD" ]; then echo "PDD Kit's native module loads, but it is older than its Rust sources. Rebuild it." >&2
-    else echo "PDD Kit's native module loads." >&2; fi ;;
-esac`;
-
-const fakeGh = `
-[ "$GH_HOST" = github.com ] || { echo "gh ran for GH_HOST=$GH_HOST" >> "$CALLS"; exit 3; }
-case "$1 $2" in
-  "auth token") [ -z "$GH_SIGNED_OUT" ] || exit 1; echo fake-token ;;
-  "attestation verify")
-    if [ "$3" = --help ]; then
-      [ -z "$GH_OLD" ] || exit 1
-      echo "      --bundle string"; [ -n "$GH_NO_SIGNER" ] || echo "      --cert-identity string"
-    else
-      echo 'Loaded digest' >&2
-      [ -z "$GH_WARNING" ] || echo "Warning: $GH_WARNING" >&2
-      bundle=""; identity=""; previous=""
-      for arg in "$@"; do [ "$previous" = --bundle ] && bundle="$arg"; [ "$previous" = --cert-identity ] && identity="$arg"; previous="$arg"; done
-      # A bundle passes only when its release workflow ran at the tag --cert-identity names.
-      [ -z "$ATTESTATION_FAILS" ] || { echo 'No matching certificate'; exit 1; }
-      if [ -n "$bundle" ]; then grep -q "\\"attested\\": \\"\${identity##*@refs/tags/}\\"" "$bundle" || exit 1; fi
-    fi ;;
-  *) exit 2 ;;
-esac`;
-
-const fakeCurl = `
-out=""; url=""; said=""
-while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -w) said="$2"; shift 2 ;; --retry) shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done
-case "$url" in
-  https://github.com/githubnext/pdd-kit/releases/latest)
-    [ "$said" = "%{redirect_url}" ] && [ -z "$LOOKUP_FAILS$NO_REDIRECT" ] || exit 7
-    if [ -n "$REDIRECT" ]; then printf '%s' "$REDIRECT"
-    elif [ -n "$LATEST" ]; then printf 'https://github.com/githubnext/pdd-kit/releases/tag/%s' "$LATEST"
-    else printf 'https://github.com/githubnext/pdd-kit/releases'; fi ;;
-  https://api.github.com/repos/githubnext/pdd-kit/releases/latest)
-    [ -z "$LOOKUP_FAILS" ] || { printf 000; exit 7; }
-    [ -z "$API_STATUS" ] || { printf %s "$API_STATUS"; exit 0; }
-    if [ -n "$LATEST_NO_TAG" ]; then echo '{"name": "v0.9.0"}' > "$out"; code=200
-    elif [ -n "$LATEST" ]; then printf '{"tag_name":"%s"}\\n' "$LATEST" > "$out"; code=200
-    else echo '{"message":"Not Found"}' > "$out"; code=404; fi
-    [ "$said" != "%{http_code}" ] || printf %s "$code" ;;
-  "https://api.github.com/repos/githubnext/pdd-kit/releases?per_page=100") [ -z "$LOOKUP_FAILS" ] || exit 7; printf '%s\\n' "$RELEASE_LIST" ;;
-  https://github.com/githubnext/pdd-kit/releases/download/*) cp "$RELEASES/\${url#https://github.com/githubnext/pdd-kit/releases/download/}" "$out" || exit 22 ;;
-  *) exit 22 ;;
-esac`;
-
-/** A PDD Kit whose command records its version and arguments. */
-function fakePddKit(dir: string, version: string) {
-  mkdirSync(join(dir, "bin"), { recursive: true });
-  mkdirSync(join(dir, "packages", "natives"), { recursive: true });
-  mkdirSync(join(dir, "scripts"), { recursive: true });
-  writeFileSync(join(dir, "package.json"), `{\n  "name": "@githubnext/pdd-kit",\n  "version": "${version}",\n  "type": "module"\n}\n`);
-  writeFileSync(join(dir, "package-lock.json"), "{}\n");
-  writeFileSync(join(dir, "packages", "natives", "package.json"), "{}\n");
-  writeFileSync(
-    join(dir, "bin", "pdd-kit.mjs"),
-    `import { appendFileSync } from "node:fs";
-appendFileSync(process.env.CALLS, ["pdd-kit ${version}", ...process.argv.slice(2)].join(" ") + "\\n");
-if (process.argv[2] === "--version" && process.env.CLI_FAILS) { console.error("incompatible release"); process.exit(1); }
-console.log("pdd-kit ${version}", ...process.argv.slice(2));
-if (process.argv[2] === "setup") {
-  if (process.env.SETUP_FAILS) { console.error("Could not set up Claude Code."); process.exit(2); }
-  console.log("setup mode:", process.env.PDD_KIT_INSTALL);
-}
-`,
-  );
-  cpSync(installer, join(dir, "scripts", "install.sh"));
-  for (const file of ["installed-copy.ts", "copy-plan.ts"]) cpSync(join(repo, "packages", "setup", "src", file), join(dir, "packages", "setup", "src", file));
-}
-
-const sha256 = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
-
 let worlds = 0;
-/**
- * A temporary HOME, a checkout, two releases for linux-x64, linux-x64-musl and linux-arm64-musl, and the
- * fakes on a PATH with no real agent. With `gh: false` no gh is on the PATH at all: the system's folders are links to
- * each of their programs but gh.
- */
-function world({ gh = true, latest = "v0.3.0", previous = "v0.2.0" } = {}) {
-  const root = join(scratch, `world-${worlds++}`);
-  // A home whose path has a space and letters outside ASCII.
-  const home = join(root, "home Ñ é");
-  const bin = join(root, "fakebin");
-  const checkout = join(root, "pdd-kit");
-  const releases = join(root, "releases");
-  for (const folder of [home, bin, releases]) mkdirSync(folder, { recursive: true });
-  fakePddKit(checkout, "0.1.0");
-  for (const name of [previous, latest]) {
-    const version = name.replace(/^v/, "");
-    const unpacked = join(root, `unpacked-${version}`, "pdd-kit");
-    fakePddKit(unpacked, version);
-    const tag = join(releases, name);
-    mkdirSync(tag);
-    const files = ["linux-x64", "linux-x64-musl", "linux-arm64-musl"].map(platform => `pdd-kit-${version}-${platform}.tar.gz`);
-    for (const file of files) spawnSync("tar", ["-czf", join(tag, file), "-C", dirname(unpacked), "pdd-kit"]);
-    // The release's attestation bundle, which the fake gh attestation verify --bundle accepts.
-    files.push(`pdd-kit-${version}-provenance.sigstore.json`);
-    writeFileSync(join(tag, files.at(-1)!), `{"attested": "${name}"}\n`);
-    writeFileSync(join(tag, "SHA256SUMS"), files.map(file => `${sha256(join(tag, file))}  ${file}\n`).join(""));
-  }
-  fakeCommand(bin, "npm", fakeNpm);
-  if (gh) fakeCommand(bin, "gh", fakeGh);
-  fakeCommand(bin, "curl", fakeCurl);
-  let system = "/usr/bin:/bin";
-  if (!gh) {
-    system = join(root, "system");
-    mkdirSync(system);
-    const linked = new Set(["gh"]);
-    for (const folder of ["/usr/bin", "/bin"]) {
-      for (const name of readdirSync(folder)) {
-        if (!linked.has(name)) symlinkSync(join(folder, name), join(system, name));
-        linked.add(name);
-      }
-    }
-  }
-  fakeCommand(bin, "git", `case "$*" in *"remote get-url origin") echo https://github.com/githubnext/pdd-kit.git ;; esac`);
-  fakeCommand(bin, "uname", `case "$1" in -s) echo "\${FAKE_OS:-Linux}" ;; -m) echo "\${FAKE_ARCH:-x86_64}" ;; esac`);
-  // A node that says it runs on another processor, as an ARM64 node in a Rosetta terminal does: the installer picks the
-  // build by it, not by uname -m.
-  const archPreload = join(root, "node-arch.cjs");
-  writeFileSync(archPreload, 'if (process.env.FAKE_NODE_ARCH === "fail") {\n  // A probe that prints an answer and then fails.\n  if (process.execArgv.includes("process.arch")) { process.stdout.write("arm64\\n"); process.exit(3); }\n} else if (process.env.FAKE_NODE_ARCH) Object.defineProperty(process, "arch", { value: process.env.FAKE_NODE_ARCH });\n');
-  // musl's ldd prints its version on stderr and exits 1, as Alpine's does.
-  fakeCommand(bin, "ldd", `[ -z "$FAKE_MUSL" ] && echo "ldd (GNU libc) 2.39" || { echo "musl libc (x86_64)" >&2; exit 1; }`);
-  const calls = join(root, "calls.log");
-  const env = (extra: Record<string, string> = {}) => ({
-    HOME: home,
-    PATH: `${bin}:${dirname(process.execPath)}:${system}`,
-    CALLS: calls,
-    RELEASES: releases,
-    LATEST: latest,
-    RELEASE_LIST: releaseList([latest, false], [previous, previous.includes("-")]),
-    // Every node the installer starts runs on x64 unless a test says otherwise, whatever the runner's processor.
-    NODE_OPTIONS: `--require ${JSON.stringify(archPreload)}`,
-    FAKE_NODE_ARCH: "x64",
-    ...extra,
-  });
-  const result = (spawned: ReturnType<typeof spawnSync>) => ({ status: spawned.status, out: `${spawned.stdout}${spawned.stderr}` });
-  return {
-    root,
-    home,
-    bin,
-    checkout,
-    releases,
-    app: join(home, ".pdd-kit", "app"),
-    command: join(home, ".local", "bin", "pdd-kit"),
-    path: env().PATH,
-    calls: () => (existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []),
-    /** install.sh piped to bash, as the one-line install runs it. */
-    pipe: (args: string[] = [], extra: Record<string, string> = {}, cwd = root) =>
-      result(spawnSync("bash", ["--norc", "--noprofile", "-s", "--", ...args], { cwd, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
-    /** install.sh piped to bash, its output and errors in one stream, in the order a person sees them. */
-    inOrder: (args: string[] = [], extra: Record<string, string> = {}) =>
-      result(spawnSync("bash", ["--norc", "--noprofile", "-c", 'exec 2>&1; exec bash --norc --noprofile -s -- "$@"', "bash", ...args], { cwd: root, env: env(extra), input: readFileSync(installer, "utf8"), encoding: "utf8" })),
-    /** install.sh run from the checkout. */
-    /** The environment that makes every node the installer starts say it runs on processor `arch`. */
-    nodeArch: (arch: string) => ({ FAKE_NODE_ARCH: arch }),
-    run: (args: string[] = [], extra: Record<string, string> = {}) =>
-      result(spawnSync("bash", ["--norc", "--noprofile", join(checkout, "scripts", "install.sh"), ...args], { env: env(extra), encoding: "utf8" })),
-  };
+function world(options?: Parameters<typeof installWorld>[1]) {
+  return installWorld(join(scratch, `world-${worlds++}`), options);
 }
 
 type World = ReturnType<typeof world>;
 
 function downloads(w: World) {
-  return w.calls().flatMap(call => call.startsWith("curl ") && call.includes("https://github.com/githubnext/pdd-kit/releases/download/") ? [call.split("/").at(-1)!] : []);
-}
-
-/** The releases API's list of releases, newest first: each tag, and whether it is a prerelease. */
-function releaseList(...releases: [string, boolean][]) {
-  return JSON.stringify(releases.map(([tag, prerelease]) => ({ tag_name: tag, draft: false, prerelease })));
-}
-
-function pddKit(w: World, ...args: string[]) {
-  return spawnSync(w.command, args, { env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, CALLS: join(w.root, "calls.log") }, encoding: "utf8" }).stdout.trim();
+  return w.calls().flatMap(call => {
+    if (!call.startsWith("curl ")) return [];
+    const url = new URL(call.split(" ").at(-1)!);
+    return url.origin === "https://github.com" && url.pathname.startsWith("/githubnext/pdd-kit/releases/download/") ? [url.pathname.split("/").at(-1)!] : [];
+  });
 }
 
 test("installs the latest release for this machine, puts the command in ~/.local/bin, and runs pdd-kit setup", { skip }, () => {
@@ -272,7 +91,8 @@ test("a public redirect picks a stable release without gh or a GitHub API reques
   const { status, out } = w.pipe([], { API_STATUS: "403" });
   assert.equal(status, 0, out);
   assert.ok(w.calls().some(call => call.endsWith("https://github.com/githubnext/pdd-kit/releases/latest")));
-  assert.ok(!w.calls().some(call => call.includes("api.github.com") || call.startsWith("gh ")));
+  assert.ok(!w.calls().some(call => call.startsWith("gh ")));
+  assert.ok(w.calls().filter(call => call.startsWith("curl ")).every(call => new URL(call.split(" ").at(-1)!).origin === "https://github.com"));
   assert.ok(w.calls().some(call => call.endsWith("https://github.com/githubnext/pdd-kit/releases/download/0.0.1/pdd-kit-0.0.1-linux-x64.tar.gz")));
   assert.doesNotMatch(out, /gh auth login/);
 });
@@ -284,7 +104,41 @@ test("when HEAD is unavailable the public API supplies the tag, never an unrelat
     const { status, out } = w.pipe(["--dry-run"], extra);
     assert.equal(status, 0, out);
     assert.match(out, /from release v0\.3\.0/);
-    assert.ok(w.calls().some(call => call.includes("api.github.com/repos/githubnext/pdd-kit/releases/latest")));
+    assert.ok(w.calls().some(call => call.endsWith(" https://api.github.com/repos/githubnext/pdd-kit/releases/latest")));
+  }
+});
+
+test("only release metadata receives the optional token, with GitHub CLI precedence and no command-line secrets", { skip }, () => {
+  const primary = { GH_TOKEN: "example-primary", GITHUB_TOKEN: "example-secondary" };
+  const cases: [string[], Record<string, string>, string[]][] = [
+    [[], primary, []],
+    [["--version", "v0.3.0"], primary, []],
+    [["--prerelease"], primary, ["auth primary"]],
+    [[], { GITHUB_TOKEN: "example-secondary", NO_REDIRECT: "1" }, ["auth secondary"]],
+    [["--prerelease"], { GITHUB_TOKEN: "example-secondary\ninvalid" }, []],
+  ];
+  for (const [args, env, expected] of cases) {
+    const w = world();
+    const { status, out } = w.pipe(["--verbose", ...args], env);
+    assert.equal(status, 0, out);
+    assert.deepEqual(w.calls().filter(call => call.startsWith("auth ")), expected);
+    assert.doesNotMatch([out, ...w.calls()].join("\n"), /example-(primary|secondary)/);
+    for (const call of w.calls().filter(call => call.includes("--header"))) {
+      assert.match(call, /--header @- .*https:\/\/api\.github\.com\/repos\/githubnext\/pdd-kit\/releases/);
+      assert.doesNotMatch(call, / --location| -[^ ]*L/);
+    }
+  }
+});
+
+test("a failed token retries anonymously before deciding whether a stable release exists", { skip }, () => {
+  for (const code of ["401", "403", "404", "429", "302"]) {
+    const w = world();
+    const { status, out } = w.pipe(["--dry-run"], { GH_TOKEN: "example-primary", NO_REDIRECT: "1", AUTH_STATUS: code });
+    assert.equal(status, 0, out);
+    assert.match(out, /from release v0\.3\.0/);
+    const lookups = w.calls().filter(call => call.endsWith("api.github.com/repos/githubnext/pdd-kit/releases/latest"));
+    assert.deepEqual(lookups.map(call => call.includes("--header")), [true, false]);
+    assert.doesNotMatch(out, /example-primary|sign in|prerelease/);
   }
 });
 
@@ -721,6 +575,23 @@ test("leaves alone a pdd-kit command it did not write, even a dangling symbolic 
   assert.equal(status, 1);
   assert.match(out, /this installer did not write it/);
   assert.equal(readlinkSync(w.command), join(w.root, "elsewhere"));
+  assert.ok(!existsSync(w.app));
+  assert.deepEqual(w.calls(), []);
+});
+
+test("an unmanaged command stops an upgrade before changing the application", { skip }, () => {
+  const w = world();
+  assert.equal(w.pipe(["--minimal", "--version", "v0.2.0"]).status, 0);
+  const marker = join(w.app, ".pdd-kit-installer");
+  const before = readFileSync(marker, "utf8");
+  writeFileSync(w.command, "user command");
+  w.clearCalls();
+  const { status, out } = w.pipe();
+  assert.equal(status, 1, out);
+  assert.equal(readFileSync(w.command, "utf8"), "user command");
+  assert.equal(readFileSync(marker, "utf8"), before);
+  assert.equal(JSON.parse(readFileSync(join(w.app, "package.json"), "utf8")).version, "0.2.0");
+  assert.deepEqual(w.calls(), []);
 });
 
 test("the command takes node only from an absolute PATH folder, and runs a checkout whose path holds quotes and dollars", { skip }, () => {
@@ -751,7 +622,7 @@ test("stops before downloading when Node cannot run TypeScript", { skip }, () =>
 });
 
 test("the CLI explains missing TypeScript support before importing the app", () => {
-  const result = spawnSync(process.execPath, ["--no-experimental-strip-types", join(repo, "bin/pdd-kit.mjs"), "--version"], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, ["--no-experimental-strip-types", join(repo, "packages/core/bin/pdd-kit.mjs"), "--version"], { encoding: "utf8" });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /needs Node\.js with built-in TypeScript support/);
   assert.doesNotMatch(result.stderr, /ERR_UNKNOWN_FILE_EXTENSION/);

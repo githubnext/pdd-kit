@@ -200,6 +200,26 @@ function Get-PlatformName([string] $Arch) {
   return $null
 }
 
+function Get-ReleaseMetadata([string] $Suffix) {
+  $request = @{
+    Uri = "https://api.github.com/repos/$Repo/releases$Suffix"
+    UseBasicParsing = $true
+    MaximumRedirection = 0
+    ErrorAction = 'Stop'
+    Verbose = $false
+    Debug = $false
+  }
+  $token = if ($ghToken) { $ghToken } else { $githubToken }
+  if ($token -and $token -notmatch '[\s\p{Cc}]') {
+    try {
+      return Invoke-RestMethod @request -Headers @{ Authorization = "Bearer $token" }
+    } catch {
+      Detail 'Retrying the release lookup anonymously.'
+    }
+  }
+  Invoke-RestMethod @request
+}
+
 function Get-LatestStable([string] $Lookup) {
   $releases = "https://github.com/$Repo/releases"
   try {
@@ -213,7 +233,7 @@ function Get-LatestStable([string] $Lookup) {
     Detail 'Could not reach the latest release page. Trying the GitHub API.'
   }
   try {
-    $response = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Repo/releases/latest" -ErrorAction Stop
+    $response = Get-ReleaseMetadata '/latest'
   } catch {
     $failure = $_.Exception
     $status = 0
@@ -230,7 +250,7 @@ function Get-LatestStable([string] $Lookup) {
 # when the releases can't be looked up.
 function Get-NewestRelease([string] $Lookup) {
   try {
-    $releases = Invoke-RestMethod -UseBasicParsing -Uri "https://api.github.com/repos/$Repo/releases?per_page=100" -ErrorAction Stop
+    $releases = Get-ReleaseMetadata '?per_page=100'
     if ($releases -isnot [array]) { Fail $Lookup }
     # The list is newest first. A draft is listed only to someone who can publish it, and is never installed.
     $published = @($releases | Where-Object { $null -ne $_ -and -not $_.draft -and $_.tag_name -cnotlike 'tools-*' })
@@ -496,12 +516,16 @@ function Write-OwnFile([string] $Path, [string] $Text) {
 # console's code page, so PDD Kit's path, which can hold any character, goes in the UTF-8 .mjs file. pdd-kit.cmd takes
 # node.exe only from an absolute PATH folder: a relative entry, or the folder pdd-kit starts in, could hold a node.exe
 # from the project an agent works in.
-function Install-Command([string] $App) {
+function Assert-CommandPaths {
   foreach ($own in @(@($CommandPath, $CommandMark), @($ScriptPath, $ScriptMark))) {
     if ((Test-Path -LiteralPath $own[0]) -and -not (Test-OwnFile $own[0] $own[1])) {
       Fail "$($own[0]) exists and this installer did not write it. Move it away, then run this again."
     }
   }
+}
+
+function Install-Command([string] $App) {
+  Assert-CommandPaths
   Detail "Installing the pdd-kit command in $CommandPath"
   if (-not $DryRun) {
     New-Item -ItemType Directory -Force -Path $BinDir -ErrorAction Stop | Out-Null
@@ -566,6 +590,7 @@ function Add-BinDirToPath {
 
 function Install-PddKit {
   Assert-Node
+  Assert-CommandPaths
   $checkout = Get-CheckoutRoot
   if ($checkout) {
     $app = $checkout
@@ -609,19 +634,28 @@ function Install-PddKit {
 
 $code = 0
 $message = $null
-# Run as a script block, the installer shares the person's session, so GH_HOST is put back as it was.
-$ghHostBefore = $env:GH_HOST
 try {
-  $env:GH_HOST = 'github.com'
   if ($Minimal -and $AgentList) { Fail '-Minimal sets up no agent, so it takes no -Agents.' 2 }
   if ($PSBoundParameters.ContainsKey('Version') -and $Version -cnotmatch $ReleaseTag) { Fail '-Version takes a release tag, such as 0.0.1.' 2 }
   if ($Version -and $Prerelease) { Fail '-Version names one release, so it takes no -Prerelease.' 2 }
-  $code = Install-PddKit | Select-Object -Last 1
+  $code = & {
+    $ghHostBefore = $env:GH_HOST
+    $ghToken = $env:GH_TOKEN
+    $githubToken = $env:GITHUB_TOKEN
+    try {
+      $env:GH_HOST = 'github.com'
+      $env:GH_TOKEN = $null
+      $env:GITHUB_TOKEN = $null
+      Install-PddKit
+    } finally {
+      $env:GH_HOST = $ghHostBefore
+      $env:GH_TOKEN = $ghToken
+      $env:GITHUB_TOKEN = $githubToken
+    }
+  } | Select-Object -Last 1
 } catch [InstallStop] {
   $message = "error: $($_.Exception.Message)"
   $code = $_.Exception.Code
-} finally {
-  $env:GH_HOST = $ghHostBefore
 }
 # Run as a file, the installer prints why it stopped and exits with its code.
 if ($PSCommandPath) {

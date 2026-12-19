@@ -8,6 +8,11 @@
 #
 # Run from a checkout, it installs that checkout in place instead.
 set -euo pipefail
+set +ax
+unset release_token
+release_token="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
+unset GH_TOKEN GITHUB_TOKEN
+case "$release_token" in *[[:space:][:cntrl:]]*) release_token="" ;; esac
 
 readonly REPO="githubnext/pdd-kit"
 export GH_HOST=github.com
@@ -205,7 +210,20 @@ sha256_of() {
 
 download() {
   detail "Downloading $1"
-  curl -q -fsSL --retry 3 -o "$2" "$1" </dev/null
+  curl -q -fsSL --proto '=https' --retry 3 -o "$2" "$1" </dev/null
+}
+
+release_metadata() {
+  local url="https://api.github.com/repos/$REPO/releases$1" status
+  if [ -n "$release_token" ]; then
+    status="$(printf 'Authorization: Bearer %s\n' "$release_token" |
+      curl -q -s --header @- -o "$2" -w '%{http_code}' "$url")" || status=""
+    if [ "$status" = 200 ]; then
+      printf '%s' "$status"
+      return
+    fi
+  fi
+  curl -q -sS --retry 3 -o "$2" -w '%{http_code}' "$url" </dev/null
 }
 
 latest_found=0
@@ -221,7 +239,7 @@ latest_stable() {
     esac
   fi
   body="$(mktemp)" || return 1
-  status="$(curl -q -sS --retry 3 -o "$body" -w '%{http_code}' "https://api.github.com/repos/$REPO/releases/latest" </dev/null)" || status=""
+  status="$(release_metadata /latest "$body")" || status=""
   if [ "$status" = 200 ]; then
     latest="$(node -e '
       const tag = JSON.parse(require("node:fs").readFileSync(0, "utf8")).tag_name;
@@ -237,17 +255,19 @@ latest_stable() {
 }
 
 newest_release() {
-  local list
-  list="$(curl -q -fsSL --retry 3 "https://api.github.com/repos/$REPO/releases?per_page=100" </dev/null)" || return 1
-  # The list is newest first. A draft is listed only to someone who can publish it, and is never installed.
-  printf '%s' "$list" | node -e '
-    let text = "";
-    process.stdin.setEncoding("utf8").on("data", chunk => (text += chunk)).on("end", () => {
-      const releases = JSON.parse(text);
-      if (!Array.isArray(releases)) process.exit(1);
+  local body status newest
+  body="$(mktemp)" || return 1
+  status="$(release_metadata '?per_page=100' "$body")" || status=""
+  if [ "$status" = 200 ]; then
+    newest="$(node -e '
+      const releases = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
       const release = releases.find(release => release && !release.draft && !release.tag_name?.startsWith("tools-"));
       if (release) console.log(release.tag_name + " " + (release.prerelease === true ? "prerelease" : "stable"));
-    });' 2>/dev/null
+    ' < "$body" 2>/dev/null)" || status=""
+  fi
+  rm -f "$body"
+  [ "$status" = 200 ] || return 1
+  printf '%s' "$newest"
 }
 
 # Sets tag to the release to install: the one --version names; else the latest stable release, unless --prerelease asks
@@ -421,11 +441,15 @@ own_command() {
   [ -f "$COMMAND_PATH" ] && [ ! -L "$COMMAND_PATH" ] && grep -qF "$COMMAND_MARK" "$COMMAND_PATH"
 }
 
-install_command() {
-  local app="$1"
+check_command() {
   if { [ -e "$COMMAND_PATH" ] || [ -L "$COMMAND_PATH" ]; } && ! own_command; then
     die "$COMMAND_PATH exists and this installer did not write it. Move it away, then run this again."
   fi
+}
+
+install_command() {
+  local app="$1"
+  check_command
   detail "Installing the pdd-kit command in $COMMAND_PATH"
   [ "$dry_run" = 1 ] && return
   mkdir -p "$BIN_DIR"
@@ -477,6 +501,7 @@ path_advice() {
 
 main() {
   check_node
+  check_command
   local app checkout platform processor tag
   if checkout="$(checkout_root)"; then
     app="$checkout"
@@ -490,6 +515,7 @@ main() {
     [ -n "$platform" ] ||
       die "No release of PDD Kit is built for this machine ($(uname -s), with a node for $processor), so nothing was installed. Releases are built for $PLATFORMS. To build PDD Kit from source here, see $CONTRIBUTING_URL."
     release_tag
+    unset release_token
     install_release "$tag" "$platform"
   fi
   install_command "$app"

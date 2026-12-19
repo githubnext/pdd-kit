@@ -1482,6 +1482,11 @@ jobs:
           if [ "$sum" != 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88 ]; then echo tla2tools.jar" from "https://github.com/tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar" has sha256 $sum, not the pinned 936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88" >&2; rm -f tla2tools.jar.part; exit 1; fi
           mv tla2tools.jar.part tla2tools.jar'
 
+      - name: Replay release installation traces against the model
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          node scripts/ReleaseInstall.model/crosscheck/replay.mjs
+
       - name: 'Run TLC on every model configuration'
         run: |
           bash --norc --noprofile -c 'set -u

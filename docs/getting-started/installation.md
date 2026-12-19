@@ -63,6 +63,14 @@ Then ask your agent: “Verify my codebase.”
 
 If your agent isn't listed, make sure its command is on your `PATH`, then run `pdd-kit setup`. To see what the installer checked, use `--verbose` (`-Verbose` on Windows). Warnings and failures appear even without that option. For checks you can run yourself, see [Verify your install](../reference/verifying-your-install.md). For example proofs, see [Demos](demos.md).
 
+### Optional GitHub token
+
+A normal install follows the public latest-release link. An exact version skips release lookup. Neither needs a token.
+
+The installer uses the GitHub API to list prereleases or if the latest-release link is unavailable. If you hit an API rate limit, you can set `GH_TOKEN` or `GITHUB_TOKEN` in the installer's environment. `GH_TOKEN` takes precedence, as in the [GitHub CLI](https://cli.github.com/manual/gh_help_environment). No write access is needed. Keep the token out of command arguments and URLs.
+
+Only metadata requests to `api.github.com` receive the token. If the request fails, the installer retries without it. Downloads and setup don't receive the token.
+
 ### Choose options
 
 By default, the installer downloads the latest stable release from [GitHub Releases](https://github.com/githubnext/pdd-kit/releases). If there's no stable release, it installs the newest prerelease. To choose a release or change how it installs, use these options:

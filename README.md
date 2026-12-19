@@ -161,6 +161,8 @@ Restart your agent if the installer asks. Prebuilt releases include the native m
 <details>
 <summary>Installer options, update and uninstall</summary>
 
+The installer needs no GitHub account. If you encounter GitHub API rate limits, you can use an [optional token](docs/getting-started/installation.md#optional-github-token).
+
 The installer takes these options:
 
 | macOS and Linux | Windows | What it does |

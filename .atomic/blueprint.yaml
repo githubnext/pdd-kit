@@ -59,7 +59,8 @@ knowledge:
     contents: |
       node .github/scripts/check-node.mjs
       node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit tests/install.test.ts tests/install-windows.test.ts tests/release-notes.test.ts
-      The release archive check rejects mentions of the release download test helper in any shipped file, including this blueprint.
+      node scripts/ReleaseInstall.model/crosscheck/replay.mjs
+      The installer replay uses the pinned TLA+ tools and installed workspace dependencies. The release archive check rejects mentions of the release download test helper in any shipped file, including this blueprint.
       The full test suite imports the Atomic dev dependency and needs Node.js 24.20 or newer. Release installs use native TypeScript and module hooks without installing dev dependencies.
   - name: changelog
     contents: |
