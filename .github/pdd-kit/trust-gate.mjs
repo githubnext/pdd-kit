@@ -24411,16 +24411,12 @@ const { windowsFolder } = module_backends_windows_folder;
 const defaultMaxBytes = 64 * 1024 * 1024;
 async function readGobraBytes(file, signal, maxBytes = defaultMaxBytes, label = "Go input") {
     signal?.throwIfAborted();
-    const named = await lstat(file);
-    if (!named.isFile())
-        throw new Error(`${label} is not a regular file`);
-    signal?.throwIfAborted();
     const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     try {
         const found = await handle.stat();
         signal?.throwIfAborted();
-        if (!found.isFile() || found.dev !== named.dev || found.ino !== named.ino)
-            throw new Error(`${label} changed while opening it`);
+        if (!found.isFile())
+            throw new Error(`${label} is not a regular file`);
         if (found.size > maxBytes)
             throw new Error(`${label} exceeds ${maxBytes} bytes`);
         const buffer = Buffer.alloc(found.size + 1);
@@ -24447,7 +24443,7 @@ async function readGobraStatsFile(file, signal, maxBytes) {
     return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 function gobraRunner(signal, options = {}) {
-    const { idleMs = 15 * 60 * 1000, maxBytes = defaultMaxBytes } = options;
+    const { idleMs = 15 * 60_000, deadlineMs = 60 * 60_000, maxBytes = defaultMaxBytes, onReady } = options;
     const ownGroup = process.platform !== "win32";
     return (argv, cwd, env = process.env) => new Promise(done => {
         const failedStart = (incomplete) => done({ code: null, stdout: "", stderr: incomplete, incomplete });
@@ -24458,7 +24454,7 @@ function gobraRunner(signal, options = {}) {
             return failedStart(notOnPath(argv[0] ?? ""));
         let child;
         try {
-            child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: ownGroup, windowsHide: true });
+            child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: ownGroup, windowsHide: true });
         }
         catch (error) {
             return failedStart(error instanceof Error ? error.message : String(error));
@@ -24495,13 +24491,30 @@ function gobraRunner(signal, options = {}) {
         };
         const abort = () => stop("command aborted");
         signal?.addEventListener("abort", abort, { once: true });
+        const deadline = setTimeout(() => stop(`command exceeded its ${deadlineMs} ms deadline`), deadlineMs);
         const idle = setTimeout(() => stop(`no output for ${idleMs} ms`), idleMs);
+        let callback;
+        child.stdin.on("error", error => stop(`input pipe failed: ${error.message}`));
+        if (!onReady)
+            child.stdin.end();
         for (const [stream, chunks] of [[child.stdout, stdout], [child.stderr, stderr]]) {
             stream.on("data", (chunk) => {
                 idle.refresh();
                 bytes += chunk.length;
                 if (bytes > maxBytes)
                     return stop(`combined output exceeds ${maxBytes} bytes`);
+                if (onReady && stream === child.stdout) {
+                    if (callback || chunk.length !== 1 || chunk[0] !== 1)
+                        return stop("unexpected snapshot response");
+                    clearTimeout(idle);
+                    callback = onReady().then(() => {
+                        if (incomplete)
+                            return;
+                        idle.refresh();
+                        child.stdin.end(Buffer.from([1]));
+                    }, error => stop(error instanceof Error ? error.message : String(error)));
+                    return;
+                }
                 chunks.push(chunk);
             });
             stream.on("error", error => stop(`output pipe failed: ${error.message}`));
@@ -24515,14 +24528,21 @@ function gobraRunner(signal, options = {}) {
         const finish = (code, killedBy) => {
             clearTimeout(idle);
             clearTimeout(grace);
+            clearTimeout(deadline);
             signal?.removeEventListener("abort", abort);
             if (killedBy)
                 incomplete ??= `command terminated by ${killedBy}`;
             if (!child.stdout.readableEnded || !child.stderr.readableEnded)
                 incomplete ??= "output pipe closed before EOF";
-            if (incomplete)
-                return done({ code: null, stdout: "", stderr: "", incomplete });
-            done({ code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") });
+            if (onReady && code === 0 && !callback)
+                incomplete ??= "snapshot did not start";
+            const result = () => incomplete
+                ? done({ code: null, stdout: "", stderr: "", incomplete })
+                : done({ code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") });
+            if (callback)
+                void callback.then(result);
+            else
+                result();
         };
         child.once("close", finish);
     });
@@ -24532,45 +24552,141 @@ return { readGobraBytes, readGobraStatsFile, gobraRunner };
 
 // backends/gobra/snapshot.ts
 const module_backends_gobra_snapshot = (() => {
-const { printedPath } = module_workflows_lib_printed_path;
+const { printedPath, printedTail } = module_workflows_lib_printed_path;
 const { pathFrom, realPathAsStored, repositoryPath } = module_workflows_lib_repository_paths;
-const { readGobraBytes } = module_backends_gobra_runner;
-const { goInputs } = module_backends_gobra_unit;
+const { gobraRunner } = module_backends_gobra_runner;
+const { cleanGobraEnv, goInputs } = module_backends_gobra_unit;
+const snapshotProgram = "package main\n\n" + String.raw `import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		fail("%v", err)
+	}
+	return value
+}
+
+func fail(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	os.Exit(1)
+}
+
+func read(root *os.Root, name string) []byte {
+	if !filepath.IsLocal(name) || name != filepath.Clean(name) {
+		fail("invalid Go input %q", name)
+	}
+	parts := strings.Split(name, string(filepath.Separator))
+	for _, part := range parts[:len(parts)-1] {
+		before := must(root.Lstat(part))
+		if !before.IsDir() {
+			fail("not a regular directory on the way to %q", name)
+		}
+		child := must(root.OpenRoot(part))
+		defer child.Close()
+		if !os.SameFile(before, must(child.Stat("."))) {
+			fail("folder changed on the way to %q", name)
+		}
+		root = child
+	}
+	leaf := parts[len(parts)-1]
+	before := must(root.Lstat(leaf))
+	if !before.Mode().IsRegular() {
+		fail("not a regular file: %q", name)
+	}
+	file := must(root.Open(leaf))
+	defer file.Close()
+	info := must(file.Stat())
+	const limit = 64 << 20
+	if !os.SameFile(before, info) || !info.Mode().IsRegular() || info.Size() > limit {
+		fail("changed or oversized Go input: %q", name)
+	}
+	data := must(io.ReadAll(io.LimitReader(file, limit+1)))
+	if int64(len(data)) != info.Size() {
+		fail("size changed while reading %q", name)
+	}
+	return data
+}
+
+func main() {
+	source := must(os.OpenRoot(os.Args[1]))
+	defer source.Close()
+	original := must(source.Stat("."))
+	var names []string
+	if err := json.Unmarshal(must(os.ReadFile("inputs.json")), &names); err != nil {
+		fail("%v", err)
+	}
+	digests := make(map[string][32]byte)
+	for _, entry := range names {
+		name := filepath.FromSlash(entry)
+		data := read(source, name)
+		digests[name] = sha256.Sum256(data)
+		dest := filepath.Join("copy", name)
+		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			fail("%v", err)
+		}
+		file := must(os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600))
+		must(file.Write(data))
+		if err := file.Close(); err != nil {
+			fail("%v", err)
+		}
+	}
+	staged := must(os.OpenRoot("copy"))
+	defer staged.Close()
+	must(os.Stdout.Write([]byte{1}))
+	var ack [1]byte
+	must(io.ReadFull(os.Stdin, ack[:]))
+	if ack[0] != 1 {
+		fail("incomplete verification")
+	}
+	for name, digest := range digests {
+		if sha256.Sum256(read(source, name)) != digest || sha256.Sum256(read(staged, name)) != digest {
+			fail("%s changed during verification. Run the check again.", name)
+		}
+	}
+	if !os.SameFile(original, must(os.Stat(os.Args[1]))) {
+		fail("repository changed during verification")
+	}
+}
+`;
 async function withGoSnapshot(root, files, signal, check) {
     signal?.throwIfAborted();
     const original = await goInputs(files, root);
     const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-gobra-source-"));
     try {
-        const copy = realPathAsStored(scratch);
-        const target = (file) => {
+        const copy = join(realPathAsStored(scratch), "copy");
+        const names = new Map();
+        for (const file of original.dependencies) {
             const name = pathFrom(root, file);
             if (repositoryPath(root, file) !== name)
                 throw new Error(`Go input is outside the project or reached through a link: ${printedPath(name)}`);
-            return join(copy, name);
-        };
-        const digests = new Map();
-        for (const file of original.dependencies) {
-            const dest = target(file);
-            const bytes = await readGobraBytes(file, signal);
-            digests.set(file, createHash("sha256").update(bytes).digest("hex"));
-            await mkdir(dirname(dest), { recursive: true });
-            await writeFile(dest, bytes, { flag: "wx", mode: 0o600, signal });
+            names.set(file, name);
         }
-        await check({ root: copy, packages: original.packages.map(group => group.map(target)), dependencies: new Set([...digests.keys()].map(target)) });
+        const target = (file) => join(copy, names.get(file));
+        await mkdir(join(scratch, "copy"));
+        await writeFile(join(scratch, "snapshot.go"), snapshotProgram, { flag: "wx", signal });
+        await writeFile(join(scratch, "inputs.json"), JSON.stringify([...names.values()]), { flag: "wx", signal });
+        const env = { ...cleanGobraEnv(), GOENV: "off", GOFLAGS: "", GO111MODULE: "off", GOWORK: "off", GOTOOLCHAIN: "local", GOPROXY: "off", CGO_ENABLED: "0" };
+        delete env.GOOS;
+        delete env.GOARCH;
+        const run = gobraRunner(signal, {
+            async onReady() {
+                await check({ root: copy, packages: original.packages.map(group => group.map(target)), dependencies: new Set([...names.keys()].map(target)) });
+            },
+        });
+        const result = await run(["go", "run", "snapshot.go", root], scratch, env);
+        if (result.code !== 0)
+            throw new Error(result.incomplete ?? printedTail(result.stderr.trim()));
         signal?.throwIfAborted();
         const current = await goInputs(files, root);
-        if (current.dependencies.size !== digests.size)
+        if (current.dependencies.size !== names.size || [...current.dependencies].some(file => !names.has(file))) {
             throw new Error("The Go package file list changed during verification. Run the check again.");
-        for (const file of current.dependencies) {
-            const expected = digests.get(file);
-            if (!expected)
-                throw new Error("The Go package file list changed during verification. Run the check again.");
-            for (const path of [target(file), file]) {
-                const bytes = await readGobraBytes(path, signal);
-                if (createHash("sha256").update(bytes).digest("hex") !== expected) {
-                    throw new Error(`${printedPath(pathFrom(root, file))} changed during verification. Run the check again.`);
-                }
-            }
         }
     }
     finally {

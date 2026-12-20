@@ -37,6 +37,13 @@ test("the Gobra gate lets a command outlive the idle deadline while stderr is ac
   assert.deepEqual(result, { code: 0, stdout: "", stderr: "Gobra: ✓" });
 });
 
+test("output cannot extend a Gobra subprocess past its overall deadline", async () => {
+  const run = gobraRunner(undefined, { idleMs: 2_000, deadlineMs: 2_500 });
+  const result = await run([process.execPath, "-e", "setInterval(() => process.stdout.write('.'), 100)"], temporary());
+  assert.equal(result.code, null);
+  assert.match(result.incomplete!, /2500 ms deadline/);
+});
+
 test("the Gobra gate stops a silent command instead of accepting its eventual success", async () => {
   const result = await gobraRunner(undefined, { idleMs: 100 })([process.execPath, "-e", "setTimeout(() => {}, 1000)"], temporary());
   assert.equal(result.code, null);

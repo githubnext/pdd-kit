@@ -1,6 +1,6 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 
@@ -200,6 +200,25 @@ test("verification and the Go build use the same snapshot and reject a concurren
   assert.match(result.text, /arith\.go changed during verification/);
   assert.doesNotMatch(result.text, /trust account: justified/);
   await assert.rejects(readFile(join(snapshot, "arith.go")), { code: "ENOENT" });
+});
+
+test("the final Go comparison refuses a parent replaced by a link even when all bytes match", async t => {
+  let swapped = false;
+  const result = await checkPackage(t, { "pkg/arith.go": cleanArithGo }, [verifiedMember("SafeMidpoint")], {
+    listing: { GoFiles: ["arith.go"] },
+    async onRun(argv, _cwd, original) {
+      if (argv[0] !== tools.java) return;
+      const dir = join(original, "pkg");
+      const moved = join(original, "moved");
+      await rename(dir, moved);
+      await symlink(moved, dir, "junction");
+      swapped = true;
+    },
+  });
+  assert.ok(swapped);
+  assert.equal(result.ok, false);
+  assert.match(result.text, /not a regular directory/);
+  assert.doesNotMatch(result.text, /trust account: justified/);
 });
 
 test("a changed Go module, new sibling or cancellation cannot earn proof credit", async t => {

@@ -48,7 +48,7 @@ state changes and what stays unchanged. Model ownership with permissions such as
 `acc(&s[i])`. Account for aliases and what each goroutine receives and returns. Show that the initial
 state satisfies the invariant and each transition preserves it.
 
-Check integer widths against the release target. Don't carry a proof using 64-bit `int` over to a
+Use a Go toolchain with `os.OpenRoot` for the trust gate. Check integer widths against the release target. Don't carry a proof using 64-bit `int` over to a
 32-bit build. Keep the verified package self-contained. Put imports such as `testing` in ordinary tests.
 Use built-in integer types, not aliases or named integers. Keep floating point, interfaces, bitwise
 complement, parallel assignments and multiple return expressions out of verified units. If the installed tools

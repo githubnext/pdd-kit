@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { emittedTrustGateBody } from "../scripts/trust-gate.ts";
 import {
   currentProcessGroupId,
   isSafeProcessGroupId,
@@ -286,14 +287,45 @@ test("the shell scan flags tested negative-pid and literal 0/1 shell kill forms,
   );
 });
 
-test("packages/core/src/process-group.ts is the sole tracked JS/TS file calling process.kill with a negated or unsafe pid, and no tracked shell script uses kill -- -PGID", () => {
+const generatedGates = [".github/pdd-kit/trust-gate.mjs", "packages/core/src/backends/trust-kit/body.mjs"];
+
+let freshBody: Promise<string> | undefined;
+async function emittedProcessGroup(): Promise<string> {
+  const body = await (freshBody ??= emittedTrustGateBody());
+  const module = /^\/\/ process-group\.ts\nconst module_process_group = \(\(\) => \{\n.*?^\}\)\(\);\n/ms.exec(body);
+  assert.ok(module, "the freshly compiled trust gate bundles process-group.ts");
+  return module[0];
+}
+
+function trackedProcessGroupKills(file: string, text: string, emitted: string): string[] {
+  if (generatedGates.includes(file)) text = text.replaceAll("\r\n", "\n").replace(emitted, ";" + emitted.replace(/[^\n]/g, ""));
+  return rawProcessGroupKills(file, text);
+}
+
+test("only the exact compiler-emitted process-group.ts module in each generated gate passes the scan", async () => {
+  const emitted = await emittedProcessGroup();
+  assert.ok(trackedProcessGroupKills("other.mjs", emitted, emitted).length > 0);
+  for (const file of generatedGates) {
+    const scan = (text: string) => trackedProcessGroupKills(file, text, emitted);
+    assert.deepEqual(scan(emitted), []);
+    const call = "process.kill(-pid, signal);";
+    const after = scan(emitted.replaceAll("\n", "\r\n") + call);
+    assert.equal(after.length, 1, "a call after the module is still caught");
+    assert.ok(after[0]!.startsWith(`${file}:${emitted.split("\n").length}:`), "the reported line survives CRLF checkout");
+    assert.equal(scan(`${emitted}{\n${emitted}}`).length, 1, "a second copy in another scope is still caught");
+    assert.equal(scan(emitted.replace(call, `${call} ${call}`)).length, 2, "an edited module is scanned in full");
+  }
+});
+
+test("packages/core/src/process-group.ts is the sole source of raw group or unsafe pid signals, and no tracked shell script uses kill -- -PGID", async () => {
   const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean).sort();
   const jsFiles = tracked.filter(file => /\.(ts|mts|mjs|js)$/.test(file));
   assert.ok(jsFiles.length > 100 && jsFiles.includes("packages/core/src/process-group.ts"), "scans tracked JS/TS files in the repo");
 
+  const emitted = await emittedProcessGroup();
   const jsViolations = jsFiles
     .filter(file => file !== "packages/core/src/process-group.ts")
-    .flatMap(file => rawProcessGroupKills(file, readFileSync(join(root, file), "utf8")));
+    .flatMap(file => trackedProcessGroupKills(file, readFileSync(join(root, file), "utf8"), emitted));
   assert.deepEqual(jsViolations, []);
 
   const shFiles = tracked.filter(file => file.endsWith(".sh"));

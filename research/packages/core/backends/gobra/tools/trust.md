@@ -6,7 +6,7 @@
 
 ## Evidence
 
-The gate copies each package’s Go files, specifications, tests, refutations and module metadata to a private directory. Gobra and the Go build read that copy. Before accepting the result, the gate compares the input list and bytes with the working tree and the copy. A change, a cancelled subprocess or an incomplete report stops proof credit.
+The gate holds the repository open with Go’s `os.OpenRoot` and refuses links on the way to an input. It copies each package’s Go files, specifications, tests, refutations and module metadata to a private directory. Gobra and the Go build read that copy. Before accepting the result, the gate compares the input list and bytes with the working tree and the copy. A change, a cancelled subprocess or an incomplete report stops proof credit.
 
 `gobraTrust` records every input file, member obligation, missing declared function, and refuted SPOT in a single `TrustLedger`, checks `go list -json` via `readGoList`, verifies `go build` and `go test -c` parity, and requires Viper verification failures in `stats.json` for sibling `*_refute_*.go` files.
 

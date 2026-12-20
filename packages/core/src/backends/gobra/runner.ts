@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 
 import { killProcessTree } from "../../process-group.ts";
@@ -13,14 +13,11 @@ export type GobraGateRun = (argv: readonly string[], cwd: string, env?: NodeJS.P
 
 export async function readGobraBytes(file: string, signal?: AbortSignal, maxBytes = defaultMaxBytes, label = "Go input"): Promise<Buffer> {
   signal?.throwIfAborted();
-  const named = await lstat(file);
-  if (!named.isFile()) throw new Error(`${label} is not a regular file`);
-  signal?.throwIfAborted();
   const handle = await open(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const found = await handle.stat();
     signal?.throwIfAborted();
-    if (!found.isFile() || found.dev !== named.dev || found.ino !== named.ino) throw new Error(`${label} changed while opening it`);
+    if (!found.isFile()) throw new Error(`${label} is not a regular file`);
     if (found.size > maxBytes) throw new Error(`${label} exceeds ${maxBytes} bytes`);
     const buffer = Buffer.alloc(found.size + 1);
     let length = 0;
@@ -44,8 +41,8 @@ export async function readGobraStatsFile(file: string, signal?: AbortSignal, max
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-export function gobraRunner(signal?: AbortSignal, options: { idleMs?: number; maxBytes?: number } = {}): GobraGateRun {
-  const { idleMs = 15 * 60 * 1000, maxBytes = defaultMaxBytes } = options;
+export function gobraRunner(signal?: AbortSignal, options: { idleMs?: number; deadlineMs?: number; maxBytes?: number; onReady?: () => Promise<void> } = {}): GobraGateRun {
+  const { idleMs = 15 * 60_000, deadlineMs = 60 * 60_000, maxBytes = defaultMaxBytes, onReady } = options;
   const ownGroup = process.platform !== "win32";
   return (argv, cwd, env = process.env) => new Promise(done => {
     const failedStart = (incomplete: string) => done({ code: null, stdout: "", stderr: incomplete, incomplete });
@@ -54,7 +51,7 @@ export function gobraRunner(signal?: AbortSignal, options: { idleMs?: number; ma
     if (file === undefined) return failedStart(notOnPath(argv[0] ?? ""));
     let child;
     try {
-      child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: ownGroup, windowsHide: true });
+      child = spawnProgram(file, argv.slice(1), { cwd, env, stdio: ["pipe", "pipe", "pipe"], detached: ownGroup, windowsHide: true });
     } catch (error) {
       return failedStart(error instanceof Error ? error.message : String(error));
     }
@@ -86,12 +83,26 @@ export function gobraRunner(signal?: AbortSignal, options: { idleMs?: number; ma
     };
     const abort = () => stop("command aborted");
     signal?.addEventListener("abort", abort, { once: true });
+    const deadline = setTimeout(() => stop(`command exceeded its ${deadlineMs} ms deadline`), deadlineMs);
     const idle = setTimeout(() => stop(`no output for ${idleMs} ms`), idleMs);
+    let callback: Promise<void> | undefined;
+    child.stdin.on("error", error => stop(`input pipe failed: ${error.message}`));
+    if (!onReady) child.stdin.end();
     for (const [stream, chunks] of [[child.stdout, stdout], [child.stderr, stderr]] as const) {
       stream.on("data", (chunk: Buffer) => {
         idle.refresh();
         bytes += chunk.length;
         if (bytes > maxBytes) return stop(`combined output exceeds ${maxBytes} bytes`);
+        if (onReady && stream === child.stdout) {
+          if (callback || chunk.length !== 1 || chunk[0] !== 1) return stop("unexpected snapshot response");
+          clearTimeout(idle);
+          callback = onReady().then(() => {
+            if (incomplete) return;
+            idle.refresh();
+            child.stdin.end(Buffer.from([1]));
+          }, error => stop(error instanceof Error ? error.message : String(error)));
+          return;
+        }
         chunks.push(chunk);
       });
       stream.on("error", error => stop(`output pipe failed: ${error.message}`));
@@ -104,11 +115,16 @@ export function gobraRunner(signal?: AbortSignal, options: { idleMs?: number; ma
     const finish = (code: number | null, killedBy: NodeJS.Signals | null) => {
       clearTimeout(idle);
       clearTimeout(grace);
+      clearTimeout(deadline);
       signal?.removeEventListener("abort", abort);
       if (killedBy) incomplete ??= `command terminated by ${killedBy}`;
       if (!child.stdout.readableEnded || !child.stderr.readableEnded) incomplete ??= "output pipe closed before EOF";
-      if (incomplete) return done({ code: null, stdout: "", stderr: "", incomplete });
-      done({ code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") });
+      if (onReady && code === 0 && !callback) incomplete ??= "snapshot did not start";
+      const result = () => incomplete
+        ? done({ code: null, stdout: "", stderr: "", incomplete })
+        : done({ code, stdout: Buffer.concat(stdout).toString("utf8"), stderr: Buffer.concat(stderr).toString("utf8") });
+      if (callback) void callback.then(result);
+      else result();
     };
     child.once("close", finish);
   });
