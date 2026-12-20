@@ -1,6 +1,6 @@
 import "./support/setup.ts";
 import assert from "node:assert/strict";
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, rmdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -38,6 +38,9 @@ test("java-kit parses Java major releases and locates java binaries", () => {
 test("gobraJarInstalled and gobraZ3Installed check the staged files", async t => {
   const dir = temporary("gobra-pins-");
   assert.equal(await gobraJarInstalled(dir), false);
+  await mkdir(join(dir, "gobra.jar"));
+  assert.equal(await gobraJarInstalled(dir), false);
+  await rmdir(join(dir, "gobra.jar"));
   await writeFile(join(dir, "gobra.jar"), "stub-jar");
   assert.equal(await gobraJarInstalled(dir), true);
   // gobraTool().installed must reject an unverified gobra.jar lacking pdd-kit-build.json (no legacy bypass).
@@ -51,8 +54,10 @@ test("gobraJarInstalled and gobraZ3Installed check the staged files", async t =>
     await writeFile(bin, `#!/bin/sh\necho "Z3 version ${gobraZ3Pin.version} - 64 bit"\n`);
     await chmod(bin, 0o755);
     assert.equal(await gobraZ3Installed(z3Dir, t.signal), true);
-    await writeFile(bin, "#!/bin/sh\necho 'Z3 version 4.8.0 - 64 bit'\n");
-    assert.equal(await gobraZ3Installed(z3Dir, t.signal), false);
+    for (const other of [`1${gobraZ3Pin.version}`, `${gobraZ3Pin.version}0`, "4.8.0"]) {
+      await writeFile(bin, `#!/bin/sh\necho "Z3 version ${other} - 64 bit"\n`);
+      assert.equal(await gobraZ3Installed(z3Dir, t.signal), false, other);
+    }
   }
 });
 

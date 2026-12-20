@@ -70,7 +70,7 @@ const jar = join(gobra, "gobra.jar");
 const javaVer = run([java, "-version"], { env });
 check("bundled java -version", javaVer.status === 0 && javaVer.output.includes(javaRuntimePin.version), javaVer.output.split(/\r?\n/)[1]?.trim());
 const z3Ver = run([z3, "--version"], { env });
-check("bundled z3 --version", z3Ver.status === 0 && z3Ver.output.includes(gobraZ3Pin.version), z3Ver.output.trim());
+check("bundled z3 --version", z3Ver.status === 0 && z3Ver.output.trim() === `Z3 version ${gobraZ3Pin.version} - 64 bit`, z3Ver.output.trim());
 
 const work = join(home, "proof");
 const safeDir = join(work, "safe");

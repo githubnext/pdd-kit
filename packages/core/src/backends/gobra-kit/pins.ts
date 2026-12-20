@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { access } from "node:fs/promises";
+import { access, lstat } from "node:fs/promises";
 import { delimiter, join, resolve } from "node:path";
 
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
@@ -18,15 +18,17 @@ export const gobraZ3Binary = (dir: string, platform: NodeJS.Platform = process.p
   join(dir, "bin", platform === "win32" ? "z3.exe" : "z3");
 
 export async function gobraJarInstalled(dir: string): Promise<boolean> {
-  return access(join(dir, "gobra.jar"), constants.R_OK).then(() => true, () => false);
+  const jar = join(dir, "gobra.jar");
+  const file = await lstat(jar).catch(() => undefined);
+  return file?.isFile() === true && file.size > 0 && await access(jar, constants.R_OK).then(() => true, () => false);
 }
 
 export async function gobraZ3Installed(dir: string, signal: AbortSignal = new AbortController().signal): Promise<boolean> {
   const bin = gobraZ3Binary(dir);
   const ok = await access(bin, constants.X_OK).then(() => true, () => false);
   if (!ok) return false;
-  const run = await runProcess([bin, "--version"], { cwd: process.cwd(), timeoutMs: 30_000, signal });
-  return processFailure(run, 30_000) === undefined && `${run.stdout}\n${run.stderr}`.includes(gobraZ3Pin.version);
+  const run = await runProcess([bin, "--version"], { cwd: process.cwd(), env: { ...process.env, LC_ALL: "C" }, timeoutMs: 30_000, signal });
+  return processFailure(run, 30_000) === undefined && run.stdout.trim() === `Z3 version ${gobraZ3Pin.version} - 64 bit`;
 }
 
 function checkerTool({ tool, version }: Pick<PinnedTool, "tool" | "version">, installed: PinnedTool["installed"]): PinnedTool {
