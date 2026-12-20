@@ -24441,12 +24441,16 @@ function gobraRunner(signal, options = {}) {
         const stdout = [];
         const stderr = [];
         let bytes = 0;
+        const operation = new AbortController();
+        let acknowledged = false;
         let incomplete;
         let grace;
         const stop = (why) => {
             if (incomplete)
                 return;
             incomplete = why;
+            operation.abort(new Error(why));
+            child.stdin.destroy();
             child.stdout.destroy();
             child.stderr.destroy();
             if (child.exitCode !== null || child.signalCode !== null)
@@ -24473,6 +24477,8 @@ function gobraRunner(signal, options = {}) {
             child.stdin.end();
         for (const [stream, chunks] of [[child.stdout, stdout], [child.stderr, stderr]]) {
             stream.on("data", (chunk) => {
+                if (incomplete)
+                    return;
                 idle.refresh();
                 bytes += chunk.length;
                 if (bytes > maxBytes)
@@ -24481,9 +24487,10 @@ function gobraRunner(signal, options = {}) {
                     if (callback || chunk.length !== 1 || chunk[0] !== 1)
                         return stop("unexpected snapshot response");
                     clearTimeout(idle);
-                    callback = onReady().then(() => {
+                    callback = onReady(operation.signal).then(() => {
                         if (incomplete)
                             return;
+                        acknowledged = true;
                         idle.refresh();
                         child.stdin.end(Buffer.from([1]));
                     }, error => stop(error instanceof Error ? error.message : String(error)));
@@ -24495,6 +24502,8 @@ function gobraRunner(signal, options = {}) {
         }
         child.on("error", error => stop(error.message));
         child.on("exit", () => {
+            if (callback && !acknowledged)
+                stop("snapshot helper exited during verification");
             clearTimeout(idle);
             if (!incomplete)
                 grace = setTimeout(() => stop("output pipe still open after command exited"), 1_000);
@@ -24502,6 +24511,8 @@ function gobraRunner(signal, options = {}) {
         const finish = (code, killedBy) => {
             clearTimeout(idle);
             clearTimeout(grace);
+            if (callback && !acknowledged)
+                stop("snapshot helper closed during verification");
             clearTimeout(deadline);
             signal?.removeEventListener("abort", abort);
             if (killedBy)
@@ -24650,8 +24661,8 @@ async function withGoSnapshot(root, files, signal, check) {
         delete env.GOOS;
         delete env.GOARCH;
         const run = gobraRunner(signal, {
-            async onReady() {
-                await check({ root: copy, packages: original.packages.map(group => group.map(target)), dependencies: new Set([...names.keys()].map(target)) });
+            async onReady(operation) {
+                await check({ root: copy, packages: original.packages.map(group => group.map(target)), dependencies: new Set([...names.keys()].map(target)) }, operation);
             },
         });
         const result = await run(["go", "run", "snapshot.go", root], scratch, env);
@@ -24951,18 +24962,20 @@ function refutationStats(stats, main, fn) {
 async function gobraTrust(options) {
     const ledger = new TrustLedger();
     const lines = [];
-    const signal = options.signal;
-    const launch = options.run ?? gobraRunner(signal);
-    const run = async (argv, cwd, env) => {
-        signal?.throwIfAborted();
-        const result = await launch(argv, cwd, env);
-        if (result.incomplete)
-            throw new Error(result.incomplete);
-        return result;
-    };
     try {
-        await withGoSnapshot(resolve(options.root), options.files, signal, snapshot => verifyPackages(snapshot, options.tools ?? resolvePinnedGobraTools(), run, ledger, lines, signal));
-        signal?.throwIfAborted();
+        await withGoSnapshot(resolve(options.root), options.files, options.signal, async (snapshot, operation) => {
+            const launch = options.run ?? gobraRunner(operation);
+            const run = async (argv, cwd, env) => {
+                operation.throwIfAborted();
+                const result = await launch(argv, cwd, env);
+                operation.throwIfAborted();
+                if (result.incomplete)
+                    throw new Error(result.incomplete);
+                return result;
+            };
+            await verifyPackages(snapshot, options.tools ?? resolvePinnedGobraTools(), run, ledger, lines, operation);
+        });
+        options.signal?.throwIfAborted();
     }
     catch (error) {
         lines.push(ledger.incomplete(`PROBLEM    ${printedText(error instanceof Error ? error.message : String(error))}`));

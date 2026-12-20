@@ -288,18 +288,19 @@ function refutationStats(stats: readonly GobraMemberStat[], main: readonly Gobra
 export async function gobraTrust(options: GobraTrustOptions): Promise<{ text: string; ok: boolean }> {
   const ledger = new TrustLedger();
   const lines: string[] = [];
-  const signal = options.signal;
-  const launch = options.run ?? gobraRunner(signal);
-  const run: GobraGateRun = async (argv, cwd, env) => {
-    signal?.throwIfAborted();
-    const result = await launch(argv, cwd, env);
-    if (result.incomplete) throw new Error(result.incomplete);
-    return result;
-  };
   try {
-    await withGoSnapshot(resolve(options.root), options.files, signal, snapshot =>
-      verifyPackages(snapshot, options.tools ?? resolvePinnedGobraTools(), run, ledger, lines, signal));
-    signal?.throwIfAborted();
+    await withGoSnapshot(resolve(options.root), options.files, options.signal, async (snapshot, operation) => {
+      const launch = options.run ?? gobraRunner(operation);
+      const run: GobraGateRun = async (argv, cwd, env) => {
+        operation.throwIfAborted();
+        const result = await launch(argv, cwd, env);
+        operation.throwIfAborted();
+        if (result.incomplete) throw new Error(result.incomplete);
+        return result;
+      };
+      await verifyPackages(snapshot, options.tools ?? resolvePinnedGobraTools(), run, ledger, lines, operation);
+    });
+    options.signal?.throwIfAborted();
   } catch (error) {
     lines.push(ledger.incomplete(`PROBLEM    ${printedText(error instanceof Error ? error.message : String(error))}`));
   }

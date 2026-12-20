@@ -44,6 +44,26 @@ test("output cannot extend a Gobra subprocess past its overall deadline", async 
   assert.match(result.incomplete!, /2500 ms deadline/);
 });
 
+test("the snapshot deadline aborts verification and joins its subprocess before cleanup", { timeout: 15_000 }, async () => {
+  const cwd = temporary();
+  const handshake = "process.stdout.write(Buffer.from([1])); process.stdin.resume()";
+  const worker = "require('node:fs').writeFileSync('worker', String(process.pid)); setInterval(() => process.stdout.write('.'), 100)";
+  let stopped = false;
+  const run = gobraRunner(undefined, {
+    deadlineMs: 3_000,
+    async onReady(operation) {
+      const nested = await gobraRunner(operation, { deadlineMs: 12_000 })([process.execPath, "-e", worker], cwd);
+      stopped = operation.aborted && nested.code === null && nested.incomplete === "command aborted";
+    },
+  });
+  const result = await run([process.execPath, "-e", handshake], cwd);
+  assert.equal(result.code, null);
+  assert.match(result.incomplete!, /3000 ms deadline/);
+  assert.equal(stopped, true);
+  const pid = Number(await readFile(join(cwd, "worker"), "utf8"));
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+});
+
 test("the Gobra gate stops a silent command instead of accepting its eventual success", async () => {
   const result = await gobraRunner(undefined, { idleMs: 100 })([process.execPath, "-e", "setTimeout(() => {}, 1000)"], temporary());
   assert.equal(result.code, null);

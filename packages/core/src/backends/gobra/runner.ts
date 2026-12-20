@@ -41,7 +41,7 @@ export async function readGobraStatsFile(file: string, signal?: AbortSignal, max
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
-export function gobraRunner(signal?: AbortSignal, options: { idleMs?: number; deadlineMs?: number; maxBytes?: number; onReady?: () => Promise<void> } = {}): GobraGateRun {
+export function gobraRunner(signal?: AbortSignal, options: { idleMs?: number; deadlineMs?: number; maxBytes?: number; onReady?: (operation: AbortSignal) => Promise<void> } = {}): GobraGateRun {
   const { idleMs = 15 * 60_000, deadlineMs = 60 * 60_000, maxBytes = defaultMaxBytes, onReady } = options;
   const ownGroup = process.platform !== "win32";
   return (argv, cwd, env = process.env) => new Promise(done => {
@@ -63,11 +63,15 @@ export function gobraRunner(signal?: AbortSignal, options: { idleMs?: number; de
     const stdout: Buffer[] = [];
     const stderr: Buffer[] = [];
     let bytes = 0;
+    const operation = new AbortController();
+    let acknowledged = false;
     let incomplete: string | undefined;
     let grace: NodeJS.Timeout | undefined;
     const stop = (why: string) => {
       if (incomplete) return;
       incomplete = why;
+      operation.abort(new Error(why));
+      child.stdin.destroy();
       child.stdout.destroy();
       child.stderr.destroy();
       if (child.exitCode !== null || child.signalCode !== null) return;
@@ -90,14 +94,16 @@ export function gobraRunner(signal?: AbortSignal, options: { idleMs?: number; de
     if (!onReady) child.stdin.end();
     for (const [stream, chunks] of [[child.stdout, stdout], [child.stderr, stderr]] as const) {
       stream.on("data", (chunk: Buffer) => {
+        if (incomplete) return;
         idle.refresh();
         bytes += chunk.length;
         if (bytes > maxBytes) return stop(`combined output exceeds ${maxBytes} bytes`);
         if (onReady && stream === child.stdout) {
           if (callback || chunk.length !== 1 || chunk[0] !== 1) return stop("unexpected snapshot response");
           clearTimeout(idle);
-          callback = onReady().then(() => {
+          callback = onReady(operation.signal).then(() => {
             if (incomplete) return;
+            acknowledged = true;
             idle.refresh();
             child.stdin.end(Buffer.from([1]));
           }, error => stop(error instanceof Error ? error.message : String(error)));
@@ -109,12 +115,14 @@ export function gobraRunner(signal?: AbortSignal, options: { idleMs?: number; de
     }
     child.on("error", error => stop(error.message));
     child.on("exit", () => {
+      if (callback && !acknowledged) stop("snapshot helper exited during verification");
       clearTimeout(idle);
       if (!incomplete) grace = setTimeout(() => stop("output pipe still open after command exited"), 1_000);
     });
     const finish = (code: number | null, killedBy: NodeJS.Signals | null) => {
       clearTimeout(idle);
       clearTimeout(grace);
+      if (callback && !acknowledged) stop("snapshot helper closed during verification");
       clearTimeout(deadline);
       signal?.removeEventListener("abort", abort);
       if (killedBy) incomplete ??= `command terminated by ${killedBy}`;

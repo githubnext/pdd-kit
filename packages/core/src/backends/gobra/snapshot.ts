@@ -113,7 +113,7 @@ func main() {
 }
 `;
 
-export async function withGoSnapshot(root: string, files: readonly string[], signal: AbortSignal | undefined, check: (snapshot: GoSnapshot) => Promise<void>): Promise<void> {
+export async function withGoSnapshot(root: string, files: readonly string[], signal: AbortSignal | undefined, check: (snapshot: GoSnapshot, operation: AbortSignal) => Promise<void>): Promise<void> {
   signal?.throwIfAborted();
   const original = await goInputs(files, root);
   const scratch = await mkdtemp(join(tmpdir(), "pdd-kit-gobra-source-"));
@@ -133,8 +133,8 @@ export async function withGoSnapshot(root: string, files: readonly string[], sig
     delete env.GOOS;
     delete env.GOARCH;
     const run = gobraRunner(signal, {
-      async onReady() {
-        await check({ root: copy, packages: original.packages.map(group => group.map(target)), dependencies: new Set([...names.keys()].map(target)) });
+      async onReady(operation) {
+        await check({ root: copy, packages: original.packages.map(group => group.map(target)), dependencies: new Set([...names.keys()].map(target)) }, operation);
       },
     });
     const result = await run(["go", "run", "snapshot.go", root], scratch, env);
