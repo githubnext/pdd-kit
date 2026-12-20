@@ -5,7 +5,7 @@ archive per proof tool and platform.
 
 The publisher can prepare a different F\* revision for C# before the installer uses it.
 Run `node scripts/tools/inventory.mjs . --installer` to check the installer’s requirements.
-Omit `--installer` to check the next tool set. Both inventories require the same platforms and aliases.
+Omit `--installer` to check the next tool set, including tools that the installer does not use yet.
 
 ## What a run does
 
@@ -77,7 +77,7 @@ Replace `SHA256` with the SHA-256 digest of `tools-manifest.json`.
 Compare the generated pins with the release and the output of `node scripts/tools/inventory.mjs .`.
 Keep the previous pins if any check fails.
 
-The installer downloads each pinned archive with GitHub CLI. It verifies the SHA-256 digest before extraction.
+The installer downloads each pinned archive with the system `curl`. It verifies the SHA-256 digest before extraction.
 The proof jobs in this repository use upstream pins to test a tool set before publication.
 
 ## Families
@@ -89,7 +89,8 @@ Each folder here builds one family of tools:
 | `verus/` | Verus, and the Rust toolchain it runs on |
 | `lean/` | Lean and elan, LemmaScript, and LemmaScript's Lake packages |
 | `fstar/` | The F\* release for PAL and the prebuilt F\* nightly for pal-csharp |
-| `tla/` | The TLA+ tools, Apalache, and the Java runtime |
+| `tla/` | The TLA+ tools, Apalache, and the Java runtime shared with Gobra |
+| `gobra/` | Gobra for Go, and its Z3 solver |
 | `palcs/` | pal-csharp, and the .NET runtime it runs on |
 | `pal/` | PAL, as PAL's own package build (`make package`) makes it, with its F\* and z3 inside |
 
