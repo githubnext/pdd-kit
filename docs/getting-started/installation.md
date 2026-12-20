@@ -19,7 +19,7 @@ The integration gives your agent **skills** (written instructions for planning, 
 
 ### What happens on first use
 
-**On your machine**, proof tools install separately from PDD Kit. Your agent checks for the required version and downloads it if missing. Downloads need network access. By default, projects share downloaded tools in `~/.pdd-kit/tools`. Native Lean uses Elan's toolchain folder. See [where proof tools install](../../packages/core/docs/proof-backends.md#where-the-proof-tools-install).
+**On your machine**, proof tools install separately from PDD Kit. Your agent checks for the required version and downloads it if missing. Downloads need network access and the system `curl`, not a GitHub sign-in. PDD Kit checks each archive against its pinned SHA-256 before unpacking it. By default, projects share downloaded tools in `~/.pdd-kit/tools`. Native Lean uses Elan's toolchain folder. See [where proof tools install](../../packages/core/docs/proof-backends.md#where-the-proof-tools-install).
 
 **In your project**, a verification request can add `plans/` and `research/` pages, contracts on your code, tests, proofs, and build or continuous integration checks. Installing PDD Kit alone doesn't add those files.
 
@@ -34,7 +34,7 @@ You need the following:
 - One or more supported agents: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode or Amp.
 - To prove Rust code on Linux: glibc 2.38 or later, for example Ubuntu 24.04 or later, or Debian 13 or later. This is a requirement of Verus, the Rust proof tool. Its Z3 solver does not run on Ubuntu 22.04 or Debian 12.
 - On Linux with musl, the C library of Alpine Linux, PDD Kit runs, and so do the TLA+ tools and `lsc`, LemmaScript's translator. The proof tools for Rust, C and C#, and Lean, which proves TypeScript, have no builds for musl. Their installs stop before they download anything, and name the platforms that each tool supports.
-- You don't need a GitHub account to install PDD Kit. If you have [GitHub CLI](https://cli.github.com) 2.52 or later, the installer uses it to verify the release's signed build record without signing in. Some proof tools may require separate access.
+- You don't need a GitHub account to install PDD Kit. If you have [GitHub CLI](https://cli.github.com) 2.52 or later, the installer uses it to verify the release's signed build record without signing in.
 
 ## Run the installer
 
