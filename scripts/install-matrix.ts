@@ -39,7 +39,7 @@ import { printedPath } from "../packages/core/src/workflows/lib/printed-path.ts"
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** What pdd-kit prints when it pins no build of a tool for this machine: the only failure that counts as a refusal. */
-export const refusal = /for this machine \([^)]*\), so nothing was installed|only, so it installs nothing here|pdd-kit has no build of it for this platform, [\w-]+: it installs it on |its build for linux-[\w-]+ needs glibc [\d.]+ or later, and this machine has /;
+export const refusal = /for this machine \([^)]*\), so nothing was installed|only, so it installs nothing here|pdd-kit has no build of it for this platform, [\w-]+: it installs it on |which has no build for this platform, [\w-]+, so nothing was installed\. pdd-kit installs |its build for linux-[\w-]+ needs glibc [\d.]+ or later, and this machine has /;
 
 export type State = "ready" | "refused" | "failed";
 export interface Outcome { state: State; reason: string; path: readonly string[] }
@@ -86,7 +86,7 @@ async function toolFolders(env: NodeJS.ProcessEnv): Promise<Set<string>> {
  * folder to GITHUB_PATH puts it on PATH for every command after it, as a job's later steps get it.
  */
 export async function install(
-  backend: { setup: Pick<Setup, "ready" | "install"> },
+  backend: { id: string; setup: Pick<Setup, "ready" | "install"> },
   project: string,
   layOut: (run: (line: string) => Promise<Ran>) => Promise<void>,
   env: NodeJS.ProcessEnv = process.env,
@@ -105,7 +105,9 @@ export async function install(
   };
   const outcome = (state: State, reason: string): Outcome => ({ state, reason, path });
 
+  const gobraLeg = backend.id === "gobra" ? env.INSTALL_MATRIX_PLATFORM : undefined;
   const before = await run(shellLine(backend.setup.ready));
+  if (gobraLeg && before.code === 0) return outcome("failed", "Gobra was already ready on a fresh runner, so the archive install would not run");
   if (before.code !== 0) {
     // A refusal must come before anything is installed: a folder that any command of this install left counts.
     const had = await toolFolders(env);
@@ -116,9 +118,11 @@ export async function install(
       if (refused === undefined) return outcome("failed", `install command ${index + 1} of ${backend.setup.install.length} exited ${ran.code}: ${lastLine(ran.out)}`);
       const left = [...await toolFolders(env)].filter(folder => !had.has(folder));
       if (left.length > 0) return outcome("failed", `install command ${index + 1} refused (${refused.trim()}), but the install left ${left.join(", ")} in the tools folder`);
+      if (gobraLeg && !gobraLeg.endsWith("-musl")) return outcome("failed", `Gobra should install on ${gobraLeg}, but refused: ${refused.trim()}`);
       return outcome("refused", refused.trim());
     }
   }
+  if (gobraLeg?.endsWith("-musl")) return outcome("failed", `Gobra should refuse ${gobraLeg}, but the install exited 0`);
   try {
     await layOut(run);
   } catch (error) {
@@ -129,12 +133,15 @@ export async function install(
 }
 
 /** Whether a node --test run, by its exit code and the counts at the end of its TAP report, ran tests and passed them all. */
-export function tapResult(tap: string, exitCode: number): { ok: boolean; reason: string } {
+export function tapResult(tap: string, exitCode: number, names: string): { ok: boolean; reason: string } {
   const count = (name: string) => Number(new RegExp(`^# ${name} (\\d+)$`, "m").exec(tap)?.[1] ?? NaN);
   const [pass, fail, skipped, cancelled, todo] = ["pass", "fail", "skipped", "cancelled", "todo"].map(count) as [number, number, number, number, number];
   if (Number.isNaN(pass)) return { ok: false, reason: `node --test exited ${exitCode} and printed no counts` };
   const reason = `${pass} passed, ${fail} failed, ${skipped} skipped, ${cancelled} cancelled, ${todo} todo, and node --test exited ${exitCode}`;
-  return { ok: exitCode === 0 && pass > 0 && fail === 0 && skipped === 0 && cancelled === 0 && todo === 0, reason };
+  if (exitCode !== 0 || pass === 0 || fail !== 0 || skipped !== 0 || cancelled !== 0 || todo !== 0) return { ok: false, reason };
+  const pattern = new RegExp(names);
+  for (const [, title] of tap.matchAll(/^ok \d+ - (.+)$/gm)) if (pattern.test(title!)) return { ok: true, reason };
+  return { ok: false, reason: `no passing test matched ${names}: ${reason}` };
 }
 
 /** What the matrix does with one backend once its tools are in: the project it lays out, the units it checks and its real-tool tests. */
@@ -146,8 +153,9 @@ export interface Cell {
   after?: readonly string[];
   /** A unit the backend must prove, by its files. */
   proved: readonly string[];
+  provedSays?: RegExp;
   /** A unit the backend must refute, by its files, and what its checker says of it. */
-  refuted: { files: readonly string[]; says: RegExp };
+  refuted: { files: readonly string[]; says: RegExp; code?: number };
   /**
    * The backend's tests against the real tools, run by name, the variables that point them at what the install made, and
    * the folders of it they need first on PATH, since their own tools folder is a fresh temporary one.
@@ -212,6 +220,16 @@ const clampProof = (base: string, name: string) => `import «${base}.def»\n\nse
 
 const incC = (ensures: string) => `#include "pal.h"\n#include <stdint.h>\n\nint32_t inc(int32_t x) _requires(x < 100) _ensures(${ensures}) { return x + 1; }\n`;
 const incCs = (ensures: string) => `using PalLang;\n\npublic static class Counter\n{\n    [Requires("x < 100")]\n    [Ensures("${ensures}")]\n    public static int Inc(int x) => x + 1;\n}\n`;
+const goMidpoint = (pkg: string, expr: string) => [
+  `package ${pkg}`,
+  "",
+  "//@ requires 0 <= lo && lo <= hi",
+  "//@ ensures lo <= res && res <= hi",
+  "func Midpoint(lo, hi int) (res int) {",
+  `\treturn ${expr}`,
+  "}",
+  "",
+].join("\n");
 
 /** One cell for each backend in the registry: a backend without one fails the matrix until it has one. */
 export const cells: Readonly<Record<string, Cell>> = {
@@ -279,6 +297,21 @@ export const cells: Readonly<Record<string, Cell>> = {
       path: env => [dotnetSdkHome(env)],
     },
   },
+  gobra: {
+    files: {
+      "go.mod": "module example.com/installmatrix\n\ngo 1.24\n",
+      "safe/safe.go": goMidpoint("safe", "lo + (hi-lo)/2"),
+      "bad/bad.go": goMidpoint("bad", "(lo + hi) / 2"),
+    },
+    proved: ["safe/safe.go"],
+    provedSays: /Gobra found 0 errors\./,
+    refuted: { files: ["bad/bad.go"], code: 1, says: /Expression \(lo \+ hi\) \/ 2 might cause integer overflow\..*Gobra found 1 error\./s },
+    realTests: {
+      file: "packages/core/test/gobra-backend.test.ts",
+      names: "^real Gobra: ",
+      env: () => ({ PDD_KIT_REAL_GOBRA: "1" }),
+    },
+  },
   tla: {
     files: {
       ...tlaCounter("Counter", "AtMostThree", 3, "Its invariant holds in every state."),
@@ -306,6 +339,18 @@ const layOutFor = (cell: Cell, project: string) => async (run: (line: string) =>
   await each([...cell.after ?? [], "git add -A -- . ':(exclude).pdd-kit' ':(exclude).install-matrix.json'"]);
 };
 
+export function checkResult(cell: Cell, phase: "prove" | "refute", ran: Ran): { ok: boolean; reason: string } {
+  const code = phase === "prove" ? 0 : cell.refuted.code;
+  const says = phase === "prove" ? cell.provedSays : cell.refuted.says;
+  const reason = `exited ${ran.code}`;
+  if (code === undefined ? ran.code === 0 : ran.code !== code) {
+    return { ok: false, reason: `${reason} (expected ${code ?? "nonzero"}): ${lastLine(ran.out)}` };
+  }
+  if (!says) return { ok: true, reason };
+  const ok = says.test(ran.out);
+  return { ok, reason: `${reason}, ${ok ? "saying" : "not saying"} ${says}` };
+}
+
 const stateFile = (project: string) => join(project, ".install-matrix.json");
 
 async function summary(line: string) {
@@ -321,7 +366,7 @@ async function main(args: readonly string[]): Promise<number> {
   }
   const at = args.indexOf("--project");
   const backend = registry.find(entry => entry.id === id);
-  if (!["install", "prove", "refute", "real-tests"].includes(phase ?? "") || backend === undefined || at < 0 || args[at + 1] === undefined) {
+  if ((phase !== "install" && phase !== "prove" && phase !== "refute" && phase !== "real-tests") || backend === undefined || at < 0 || args[at + 1] === undefined) {
     console.error(`Usage: node scripts/install-matrix.ts backends | install|prove|refute|real-tests <${registry.map(entry => entry.id).join("|")}> --project <dir>`);
     return 2;
   }
@@ -356,7 +401,7 @@ async function main(args: readonly string[]): Promise<number> {
     return 1;
   }
   cell.useTools?.();
-  const env = withPath(process.env, installed.path);
+  const env = withPath(backend.id === "gobra" ? { ...process.env, ATOMIC_OFFLINE: "1" } : process.env, installed.path);
 
   if (phase === "real-tests") {
     if (cell.realTests === undefined) {
@@ -369,7 +414,7 @@ async function main(args: readonly string[]): Promise<number> {
     // node --test then counts the file as one passing test.
     const command = shellLine({ argv: [process.execPath.replaceAll("\\", "/"), "--test", "--test-reporter=tap", `--test-name-pattern=${names}`, file] });
     const ran = await sh(command, root, { ...withPath(env, path?.(env) ?? []), ...vars() });
-    const result = tapResult(ran.out, ran.code);
+    const result = tapResult(ran.out, ran.code, names);
     await summary(`**${where}** real-tests: ${result.ok ? "PASSED" : "FAILED"}: ${result.reason}`);
     if (!result.ok) console.log(`::error title=${where}::the real-tool tests didn't all run and pass: ${result.reason}`);
     return result.ok ? 0 : 1;
@@ -378,13 +423,11 @@ async function main(args: readonly string[]): Promise<number> {
   process.chdir(project);
   const files = phase === "prove" ? cell.proved : cell.refuted.files;
   const ran = await sh(`${toolEnv} && ${shellLine(checkCommand(backend, files))}`, project, env);
-  const passed = phase === "prove" ? ran.code === 0 : ran.code !== 0 && cell.refuted.says.test(ran.out);
-  const what = phase === "prove"
-    ? `the check of ${files.map(printedPath).join(", ")} exited ${ran.code}${ran.code === 0 ? "" : `: ${lastLine(ran.out)}`}`
-    : `the check of ${files.map(printedPath).join(", ")} exited ${ran.code}, ${cell.refuted.says.test(ran.out) ? "saying" : "not saying"} ${cell.refuted.says}`;
-  await summary(`**${where}** ${phase}: ${passed ? "PASSED" : "FAILED"}: ${what}`);
-  if (!passed) console.log(`::error title=${where}::${phase}: ${what}`);
-  return passed ? 0 : 1;
+  const result = checkResult(cell, phase, ran);
+  const what = `the check of ${files.map(printedPath).join(", ")} ${result.reason}`;
+  await summary(`**${where}** ${phase}: ${result.ok ? "PASSED" : "FAILED"}: ${what}`);
+  if (!result.ok) console.log(`::error title=${where}::${phase}: ${what}`);
+  return result.ok ? 0 : 1;
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2));

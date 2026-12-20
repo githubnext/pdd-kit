@@ -197,7 +197,7 @@ const toolOutputReadOnlyByReaders: GuardRule = {
 };
 
 /** The text that runs a tool with no locale of the user's: its environment sets LC_ALL to C. */
-const cLocale = /\bLC_ALL\s*:\s*["'`]C["'`]/;
+const cLocale = /\bLC_ALL\s*:\s*["'`]C(?:\.UTF-8)?["'`]/;
 
 /**
  * Where an output a reader is handed came from: the code that ran the tool, as far as one step back can tell it. For
@@ -238,7 +238,7 @@ function readerCalls(project: Project): Node[] {
 /** TR-3: a reader reads a tool's output as the tool prints it in the C locale, and nothing shipped compares or folds text by a locale. */
 const readByNoLocale: GuardRule = {
   id: "TR-3",
-  why: "a reader reads what a tool prints with LC_ALL=C, and no shipped code orders or folds text by the user's locale",
+  why: "a reader reads what a tool prints with LC_ALL=C or C.UTF-8, and no shipped code orders or folds text by the user's locale",
   fix: "run the tool with { ...process.env, LC_ALL: \"C\" } where the reader's caller starts it; compare text by its code units (a < b), never with localeCompare, toLocaleLowerCase, toLocaleUpperCase or Intl.Collator",
   find: project => {
     const found: Hit[] = [];
@@ -306,6 +306,7 @@ test("TR-3 finds a reader handed output from a tool run without LC_ALL=C, and a 
       "declare function run(argv: string[], env?: Record<string, string | undefined>): Promise<{ code: number; stdout: string }>;",
       "export async function plain() { const ran = await run([\"nm\"]); return readLines(ran.stdout); }", // 1
       "export async function inC() { const ran = await run([\"nm\"], { ...process.env, LC_ALL: \"C\" }); return readLines(ran.stdout); }",
+      "export async function utf8() { const ran = await run([\"java\"], { ...process.env, LC_ALL: \"C.UTF-8\" }); return readLines(ran.stdout); }",
       "const listing = (path: string) => run([\"nm\", path], { ...process.env, LC_ALL: \"C\" });",
       "export async function helped() { const listed = await listing(\"a.o\"); return readLines(listed.stdout); }",
       "export function sorted(names: string[]) { return names.sort((a, b) => a.localeCompare(b)); }", // 2

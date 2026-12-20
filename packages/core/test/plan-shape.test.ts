@@ -654,6 +654,28 @@ test("every invariant's fold opens with its captioned diagram, of any kind, and 
   assert.deepEqual(await problems(plan({ unit: fold(titles.unit, "Not written yet.") })), [], "a draft has no diagram yet");
 });
 
+test("Go and Gobra formal specs need a contract on the entrypoint and cannot count a trusted body as proven", { skip: needsNativeAddon }, async () => {
+  for (const [language, marker] of [["go", "//@ "], ["gobra", ""]] as const) {
+    const signature = "func renew_loan(due int) (r int)";
+    const body = [
+      `\`\`\`${language}`,
+      "// A loan that isn't overdue is due 14 days later",
+      `${marker}ensures r == due + 14`,
+      signature,
+      "```",
+    ].join("\n");
+    assert.deepEqual(await problems(plan(renewing(body))), []);
+    const helperOnly = body.replace("renew_loan", "helper").replace("// A loan", `${signature}\n// A loan`);
+    assert.ok((await problems(plan(renewing(helperOnly)))).some(problem => problem.problem === "no-contract"));
+    const boundary = `// TRUSTED: the loan store is not verified.\n${marker}trusted\n`;
+    assert.deepEqual(await problems(plan(renewing(body.replace(signature, `${signature}\n\n${boundary}func save()`)))), []);
+    const trusted = body.replace(signature, boundary + signature);
+    const { problems: found } = await planShapeProblems(plan(renewing(trusted)));
+    assert.ok(found.some(problem => problem.problem === "external-body" && problem.found === "renew_loan"));
+    assert.match(planShapeMessage(found), /Gobra/);
+  }
+});
+
 test("a formal group with a description, another opening, or a trusted entrypoint is refused", { skip: needsNativeAddon }, async () => {
   const described = formalSpec().replace("[`src/loans.rs:12-20`]", "The contract this invariant rests on.\n\n[`src/loans.rs:12-20`]");
   assert.deepEqual(await problems(plan({ spec: spec(described) })), [{ at: atSpec, problem: "description", found: "The contract this invariant rests on." }]);
@@ -1074,6 +1096,30 @@ test("a tests file the repository commits as a link to a file outside it isn't r
   git("add", "-A");
   const { problems: found } = await planTestProblems(plan(), { repo: dir, planDir: dir });
   assert.deepEqual(found.filter(problem => problem.problem === "test-unknown").map(problem => problem.found).sort(), ["spot_overdue_refused", "spot_renew_on_day_3"]);
+});
+
+test("the repository check finds Go SPOTs and asks about uncommented contracts in standalone Gobra files", { skip: needsNativeAddon }, async t => {
+  const repo = await loanRepository({
+    "src/loans.rs": "",
+    "tests/loans.rs": "",
+    "loans/renew_spots_test.go": [
+      "package loans",
+      "// pdd_spot: an on-time renewal",
+      "//@ ensures r == 24",
+      "func spot_renew_on_day_3() (r int) { return renew_loan(10) }",
+      "// pdd_spot: an overdue loan",
+      "//@ ensures r == 10",
+      "func spot_overdue_refused() (r int) { return renew_loan(10) }",
+      "// pdd_spot: another day",
+      "// @ ensures r == 25",
+      "func anotherDay() (r int) { return renew_loan(11) }",
+    ].join("\n"),
+    "loans/gobra_specs.gobra": "package loans\nensures r >= due\ndecreases\npure func renew_loan(due int) (r int) { return due }\n",
+  });
+  t.after(() => rm(repo, { recursive: true, force: true }));
+  const result = await planTestProblems(plan(), { repo, planDir: repo });
+  assert.deepEqual(result.problems, [{ at: "plan", problem: "test-missing", found: "anotherDay", expected: "loans/renew_spots_test.go:10" }]);
+  assert.match(result.questions?.[0] ?? "", /loans\/gobra_specs\.gobra:4/);
 });
 
 test("in the repository, a scenario names a test some file declares, and every test of the unit's tests files has a scenario", { skip: needsNativeAddon }, async () => {

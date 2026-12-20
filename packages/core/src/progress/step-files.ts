@@ -46,6 +46,10 @@ export function sourceLinks(markdown: string, fromFolder: string): string[] {
 /** A file named for `source`: the source's name without its extension, then a dot, as `refunds.test.ts` or `refunds.def.lean` for `refunds.ts`. */
 export const namedFor = (source: string, name: string) => {
   const stem = posix.basename(source).replace(/\.[^.]+$/, "");
+  if (source.endsWith(".go")) {
+    if (name === "gobra_specs.gobra" || name === `${stem}_test.go` || name === `${stem}_spots_test.go`) return true;
+    if (name.startsWith(`${stem}_refute_`) && /_refute_[^/]+\.go$/.test(name)) return true;
+  }
   return name !== posix.basename(source) && name.startsWith(`${stem}.`);
 };
 
@@ -53,9 +57,11 @@ export const namedFor = (source: string, name: string) => {
 export const provesCode = (path: string) => /\.proof\.[^./]+$/.test(path) && !/\.test\.proof\.[^./]+$/.test(path);
 
 const besideKinds: readonly [RegExp, string][] = [
-  [/\.test\.[^./]+$/, "SPOTs: exact answers the contracts must imply"],
+  [/\.test\.[^./]+$|_spots_test\.go$/, "SPOTs: exact answers the contracts must imply"],
+  [/_refute_[^/]+\.go$/, "Refuted SPOTs"],
+  [/_test\.go$/, "Go tests"],
   [/\.test\.proof\.[^./]+$/, "Proofs that the SPOTs follow from the contracts"],
-  [/\.spec\.[^./]+$/, "Spec helpers"],
+  [/\.spec\.[^./]+$|(?:^|\/)gobra_specs\.gobra$/, "Spec helpers"],
   [/\.proof\.[^./]+$/, "Proof"],
   [/\.(?:types|def)\.lean$/, "Generated from the source, never edited"],
 ];

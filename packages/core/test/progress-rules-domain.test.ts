@@ -168,6 +168,16 @@ test("a target covers a file the plan proves as the file itself, a folder holdin
   }
 });
 
+test("a Gobra receipt covers only the named Go or Gobra input, never its package or a same-stem sibling", () => {
+  for (const target of ["loans/renew.go", "loans/renew.gobra"]) {
+    assert.equal(rules.sourceCovers("gobra", target, false, "loans/renew", target, "", ""), true);
+    assert.equal(rules.sourceCovers("gobra", "loans", true, "", target, "", ""), false);
+    assert.equal(rules.sourceCovers("gobra", target, false, "loans/renew", "loans/renew_spots_test.go", "", ""), false);
+  }
+  assert.equal(rules.sourceCovers("gobra", "loans/renew.go", false, "loans/renew", "loans/renew.gobra", "", ""), false);
+  assert.equal(rules.sourceCovers("gobra", "loans/renew.ts", false, "loans/renew", "loans/renew.ts", "", ""), false);
+});
+
 test("only successful setup and shipping checks advance backend progress", () => {
   for (const [tool, args, gate] of [
     ["tlc", ["Safety.tla"], ""], ["trust", ["src/a.ts"], ""], ["ready", [], "ready"],

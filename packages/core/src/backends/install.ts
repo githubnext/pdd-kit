@@ -192,6 +192,13 @@ function artifactInstall(tool: PinnedTool, table: ArtifactTable): Command[] {
   return parts.map(part => ({ argv: [process.execPath, artifactInstaller, `${table.base}${part.file}`, part.sha256, part.into, ".", ...table.source === undefined ? [] : [table.source]] }));
 }
 
+export function preflightArchives(tools: readonly PinnedTool[]): void {
+  for (const tool of tools) {
+    const table = tool.artifacts?.();
+    if (table) artifactInstall(tool, table);
+  }
+}
+
 /**
  * The folder holding `tool` at its pinned version in `toolsHome()`, installing it there first when it isn't: a copy a
  * previous run installed is reused. A tool whose name or version isn't plain (see plainTool), isn't one path component

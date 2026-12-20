@@ -8,7 +8,7 @@ set_option velvet.semantics.termination "total"
 
 method readableType (extension : String) returns (res : Bool)
   ensures ensures_1: (res → extension ≠ "" ∧ extension ≠ "js" ∧ extension ≠ "mjs" ∧ extension ≠ "cjs" ∧ extension ≠ "py" ∧ extension ≠ "sh" ∧ extension ≠ "cmd" ∧ extension ≠ "bat" ∧ extension ≠ "ps1" ∧ extension ≠ "vbs" ∧ extension ≠ "exe" : Prop)
-  ensures ensures_2: (res ↔ extension = "md" ∨ extension = "markdown" ∨ extension = "txt" ∨ extension = "json" ∨ extension = "jsonc" ∨ extension = "yaml" ∨ extension = "yml" ∨ extension = "toml" ∨ extension = "lean" ∨ extension = "tla" ∨ extension = "cfg" ∨ extension = "rs" ∨ extension = "c" ∨ extension = "h" ∨ extension = "cs" ∨ extension = "fst" ∨ extension = "fsti" ∨ extension = "ts" ∨ extension = "tsx" ∨ extension = "mts" ∨ extension = "cts" : Prop)
+  ensures ensures_2: (res ↔ extension = "md" ∨ extension = "markdown" ∨ extension = "txt" ∨ extension = "json" ∨ extension = "jsonc" ∨ extension = "yaml" ∨ extension = "yml" ∨ extension = "toml" ∨ extension = "lean" ∨ extension = "tla" ∨ extension = "cfg" ∨ extension = "rs" ∨ extension = "c" ∨ extension = "h" ∨ extension = "cs" ∨ extension = "go" ∨ extension = "gobra" ∨ extension = "fst" ∨ extension = "fsti" ∨ extension = "ts" ∨ extension = "tsx" ∨ extension = "mts" ∨ extension = "cts" : Prop)
   do
     return Pure.readableType extension
 

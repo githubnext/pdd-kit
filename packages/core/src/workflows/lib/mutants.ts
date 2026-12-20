@@ -5,6 +5,7 @@
  * The list is deterministic for a file's text: the same text gives the same mutants, in the same order, with the same ids.
  */
 
+import { gobraCode, scanGoSource } from "./go-lex.ts";
 import { cSegments, spliceAt, spliceOffsets } from "./c-lex-rules.ts";
 import { maskSpans } from "./mask-rules.ts";
 import { applied, keyOrder, sampledIndices } from "./mutant-rules.ts";
@@ -16,7 +17,7 @@ import type { MutationKind } from "./verdicts.ts";
  * and each also has a spec written into the code's own file: LemmaScript's `//@` lines in TypeScript, pal-csharp's spec
  * attributes in C#, PAL's annotation macros in C, and Verus's spec in Rust.
  */
-export type MutantLanguage = "c-like" | "typescript" | "javascript" | "csharp" | "c" | "rust" | "lean" | "tla" | "python" | "fstar";
+export type MutantLanguage = "c-like" | "typescript" | "javascript" | "csharp" | "c" | "rust" | "go" | "gobra" | "lean" | "tla" | "python" | "fstar";
 
 export interface Mutant {
     /** Stable within one file's text: `<operator>@<line>:<column>`, with a suffix when one site has several edits. */
@@ -36,7 +37,7 @@ export interface Mutant {
 }
 
 const extensions: Record<string, MutantLanguage> = {
-    rs: "rust", c: "c", h: "c", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "javascript", mjs: "javascript", cjs: "javascript", go: "c-like", java: "c-like", dfy: "c-like",
+    rs: "rust", c: "c", h: "c", cc: "c-like", cpp: "c-like", cs: "csharp", ts: "typescript", tsx: "c-like", js: "javascript", mjs: "javascript", cjs: "javascript", go: "go", gobra: "gobra", java: "c-like", dfy: "c-like",
     lean: "lean", tla: "tla", py: "python", fst: "fstar", fsti: "fstar",
 };
 
@@ -77,6 +78,13 @@ function masks(text: string, language: MutantLanguage): { code: boolean[]; spec:
         if (language === "rust") markVerus(tokens, markTokens);
         else markPal(tokens, markTokens);
         return { code, spec, proof };
+    }
+    if (language === "go" || language === "gobra") {
+        const scanned = scanGoSource(text);
+        const code = gobraCode(`source.${language}`, scanned).split("").map(char => !/\s/.test(char));
+        if (language === "gobra") return { code, spec: code };
+        for (const comment of scanned.comments) if (comment.annotation) mark(comment.bodyStart, comment.bodyStart + comment.body.length);
+        return { code, spec };
     }
     const mask = new Array<boolean>(text.length).fill(true);
     const spans = maskSpans(text.split(""), language);
@@ -725,7 +733,7 @@ const spacedAngle = (text: string, index: number, original: string) =>
  * or to Lean's String (LemmaScript's contracts), so that mutant could only fail to build. A literal's own member, as in
  * `"ab".length`, is no string. `quotes` are the characters that delimit a string literal in the language.
  */
-const addsNumbers = (quotes: string) => (text: string, index: number, original: string) => {
+const addsNumbers = (quotes: string, rawQuotes = "") => (text: string, index: number, original: string) => {
     if (original !== "+" && original !== "+=") return true;
     let before = index - 1;
     while (before >= 0 && /\s/.test(text[before]!)) before--;
@@ -736,8 +744,9 @@ const addsNumbers = (quotes: string) => (text: string, index: number, original: 
     while (text[after] === "$" || text[after] === "@") after++;
     const quote = text[after];
     if (quote === undefined || !quotes.includes(quote)) return true;
+    const isRaw = rawQuotes.includes(quote);
     let end = after + 1;
-    while (end < text.length && text[end] !== quote) end += text[end] === "\\" ? 2 : 1;
+    while (end < text.length && text[end] !== quote) end += !isRaw && text[end] === "\\" ? 2 : 1;
     return text[end + 1] === "." || text[end + 1] === "[";
 };
 
@@ -761,12 +770,18 @@ function operators(language: MutantLanguage): Operator[] {
         case "csharp":
         case "c":
         case "rust":
+        case "go":
+        case "gobra":
         case "fstar": {
-            // Single quotes and backticks delimit strings in TypeScript and JavaScript; elsewhere a single quote is a char's,
-            // a primed name's or a digit separator.
-            const numbers = addsNumbers(language === "typescript" || language === "javascript" ? "\"'`" : "\"");
+            const go = language === "go" || language === "gobra";
+            const numbers = language === "typescript" || language === "javascript"
+                ? addsNumbers("\"'`")
+                : go ? addsNumbers("\"`", "`") : addsNumbers("\"");
+            const keepRelational = go
+                ? (text: string, index: number, original: string) => original !== "<" || text[index + 1] !== "-"
+                : spacedAngle;
             return [
-                swap("relational", /(?<![<>=!&|+\-*/%^])(===|!==|<=|>=|==|!=|<|>)(?![<>=])/g, { "===": ["!=="], "!==": ["==="], "<=": ["<"], ">=": [">"], "<": ["<="], ">": [">="], "==": ["!="], "!=": ["=="] }, spacedAngle),
+                swap("relational", /(?<![<>=!&|+\-*/%^])(===|!==|<=|>=|==|!=|<|>)(?![<>=])/g, { "===": ["!=="], "!==": ["==="], "<=": ["<"], ">=": [">"], "<": ["<="], ">": [">="], "==": ["!="], "!=": ["=="] }, keepRelational),
                 swap("arithmetic", /(?<![+\-*/%=<>!&|^])([+\-*%])(?![+\-*/%=>&|])/g, { "+": ["-"], "-": ["+"], "*": ["+"], "%": ["*"] }, numbers),
                 swap("increment", /(\+\+|--|\+=|-=)/g, { "++": ["--"], "--": ["++"], "+=": ["-="], "-=": ["+="] }, numbers),
                 swap("logical", /(&&|\|\|)/g, { "&&": ["||"], "||": ["&&"] }),
@@ -828,7 +843,7 @@ function* droppedConjuncts(text: string, mask: readonly boolean[]): Iterable<{ i
  */
 export function mutantsOf(text: string, language: MutantLanguage, kind?: MutationKind): Mutant[] {
     const { code: mask, spec, proof } = masks(text, language);
-    const split = (kind === "spec" || kind === "code") && spec.includes(true);
+    const split = (kind === "spec" || kind === "code") && (language === "go" || spec.includes(true));
     // A spec run mutates the contract and a code run the code; neither mutates a proof's spec (see markVerusItems).
     const inKind = (index: number) => !split || (kind === "spec" ? spec[index]! && proof?.[index] !== true : !spec[index]);
     const lineStarts = [0];

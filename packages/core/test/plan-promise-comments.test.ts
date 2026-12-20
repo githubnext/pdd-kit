@@ -62,6 +62,31 @@ test("LemmaScript, PAL and pal-csharp: an //@ ensures, an _ensures or an [Ensure
   assert.deepEqual(promises(csharp, "csharp"), ["The result is sorted"]);
 });
 
+test("Gobra reads promises above line and block postconditions without treating annotation markers or raw strings as prose", () => {
+  const source = [
+    "const sample = `",
+    "// Not a promise",
+    "//@ ensures false",
+    "`",
+    "// Caller supplies a limit",
+    "// @ requires limit > 0",
+    "// The result is positive",
+    "// @ ensures r > 0",
+    "/* @",
+    "// The result stays below the limit",
+    "ensures r < limit",
+    "@ */",
+    "// The counter remains valid",
+    "/*@ preserves Valid(c) @*/",
+    "func Read(c Counter, limit int) (r int)",
+  ].join("\n");
+  const titles = ["The result is positive", "The result stays below the limit", "The counter remains valid"];
+  assert.deepEqual(promises(source, "go"), titles);
+  assert.equal(keepingOnly(source, "golang", titles[1]!, new Set(titles.map(sentence))),
+    source.replace("// The result is positive\n", "").replace("// The counter remains valid\n", ""));
+  assert.deepEqual(promises("// Ignored\n//@ ensures false\n// The result is positive\nensures r > 0", "gobra"), [titles[0]]);
+});
+
 test("a model's comments are read for its sentence, never as promises: TLA+", () => {
   const tla = "\\* Two workers never apply the same renewal twice\nAppliedOnce == \\A r \\in Renewals : applied[r] <= 1\n(* the queue's helper *)\nQueued == {}";
   assert.ok(commentsOf(tla, "tla").some(comment => holds(comment.lines, "Two workers never apply the same renewal twice")));

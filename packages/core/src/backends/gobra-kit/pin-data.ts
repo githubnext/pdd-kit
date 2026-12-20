@@ -1,3 +1,5 @@
+import { javaRuntimePin } from "../java-kit/pin-data.ts";
+
 /**
  * The Gobra commit pinned for Go verification, built into a platform-independent fat jar (`gobra.jar`) with `sbt
  * assembly` and run on the shared Temurin JRE 21 (`java-kit/pins.ts`). `scripts/tools/gobra/build.sh` checks ANTLR,
@@ -44,4 +46,4 @@ export const gobraZ3Pin = {
   },
 } as const;
 
-export { javaRuntimePin as gobraJavaPin } from "../java-kit/pin-data.ts";
+export { javaRuntimePin as gobraJavaPin };

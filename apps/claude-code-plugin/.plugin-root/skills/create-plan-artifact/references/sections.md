@@ -166,7 +166,7 @@ Each scenario's tags say how it is checked:
 
 | Tags | What checks it | Its group |
 | --- | --- | --- |
-| `@test @proved`, or `@test @planned` until it is | the checker, against a formal spec on the code (Verus, LemmaScript, PAL); a test proven from the spec alone is `@proved` even while the entrypoint's body is a stub still to be proven | **Formal spec** |
+| `@test @proved`, or `@test @planned` until it is | the checker, against a formal spec on the code (Verus, LemmaScript, Gobra, PAL); a test proven from the spec alone is `@proved` even while the entrypoint's body is a stub still to be proven | **Formal spec** |
 | `@test @checked`, or `@test @planned` until it is | the TLA+ model checker, against a model of the code | **Formal model** |
 | `@test @refuted` | a test that states a wrong result, which the proof must show can't happen; the checker refuses it, as the spec requires | the group of its check |
 | `@unit`, `@integration`, `@property` or `@differential`, with `@planned`, `@passed` or `@failed` | running the real code | the contract the proofs assume, when there is one |
@@ -275,8 +275,9 @@ alone, each followed by the code it links, in a fence of the backend's own langu
            renew_post(old(db).loan(body.id), db.loan(body.id), r),
    ```
 
-   In TypeScript that is `export async function …(…): Promise<…>` with its annotations; in C or C#, the
-   full prototype or method declaration with its contract. For a shared invariant, start with this operation's
+   In TypeScript that is `export async function …(…): Promise<…>` with its annotations; in Go, the
+   annotations and full `func` signature, including a method's receiver; in C or C#, the full prototype
+   or method declaration with its contract. For a shared invariant, start with this operation's
    own contract. An entrypoint the checker trusts rather than proves (Verus's `external_body` with
    its `// TRUSTED:` reason) shows its contract all the same, and tests that run the code check its invariants,
    which carry no `@test` scenario. A stub still to be proven carries no such reason. An entrypoint with no contract
@@ -312,9 +313,10 @@ A formal group holds code alone: a proof still to write shows as `@planned` on i
 
 A formal spec reads in the plan's own words, so the reader sees which clause states the invariant they opened. In
 the source, the comment above each clause that promises (Verus's `ensures` and `returns`, LemmaScript's `//@ ensures`
-and `//@ contract`, PAL's `_ensures`, pal-csharp's `[Ensures]`) is the sentence of the invariant that clause states,
-its fold's title, word for word. The entrypoint's own fold shows the contract as the source has it, so its comments
-list the entrypoint's invariants. The first of the [worked invariants](#worked-invariants) shows both views.
+and `//@ contract`, Gobra's `ensures` and `preserves`, PAL's `_ensures`, pal-csharp's `[Ensures]`) is the
+sentence of the invariant that clause states, its fold's title, word for word. The entrypoint's own fold
+shows the contract as the source has it, so its comments list the entrypoint's invariants. The first of the
+[worked invariants](#worked-invariants) shows both views.
 
 - **Each invariant's fold** shows the same lines with its own sentence alone: the comments of the other invariants
   come out, and their clauses stay, so the reader sees the clause that states the invariant they opened in the

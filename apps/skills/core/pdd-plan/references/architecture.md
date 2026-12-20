@@ -61,9 +61,9 @@ CLI, follow its public calls or commands instead of adding a frontend or service
 ## Compare complete paths
 
 Honor the user's stack and the existing destination. Otherwise default to native Lean. Where useful,
-compare it with annotated Rust and Verus, TypeScript and LemmaScript, or C or C# and Pulse. Check the
-actual code and toolchain before claiming support. A language, a UI framework and a compilation target
-answer different questions. Compare deployable combinations, not a list of names.
+compare it with annotated Rust and Verus, TypeScript and LemmaScript, Go and Gobra, or C or C# and
+Pulse. Check the actual code and toolchain before claiming support. A language, a UI framework and a
+compilation target answer different questions. Compare deployable combinations, not a list of names.
 
 Vary the decision that matters. If the question is how to build a service, keep its API and workload
 fixed. Compare implementing the handler and proof together in Lean with annotating a handler in the

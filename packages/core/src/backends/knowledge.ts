@@ -23,7 +23,8 @@ export const shellLine = (command: Command) => `${command.cwd === undefined ? ""
 const unitOf = (backend: ProofBackend, files: readonly string[], spots: readonly string[] = []) => {
     const commandPath = (file: string) => fromRelative(file, false, sep) ?? file;
     const paths = files.map(commandPath);
-    return asUnit({ name: "<Unit>", language: backend.languages.find(entry => entry !== "*") ?? "python", source: paths[0] ?? "<source file>", files: paths, spots: spots.map(commandPath) });
+    const unit = asUnit({ name: "<Unit>", language: backend.languages.find(entry => entry !== "*") ?? "python", source: paths[0] ?? "<source file>", files: paths, spots: spots.map(commandPath) });
+    return backend.id === "gobra" ? { ...unit, files: paths } : unit;
 };
 
 /** The backend's own check command for a unit of `files` in the project at `project` (the working directory when omitted). */

@@ -109,6 +109,14 @@ function expected(steps: readonly { name: string; run: Run["run"] }[], changes: 
   return out;
 }
 
+test("Gobra's checkout bootstrap, install matrix and project CI all use the pinned archive installer", () => {
+  const gobra = registry.find(backend => backend.id === "gobra")!;
+  const install = ["tool", "gobra", "install"];
+  assert.deepEqual(gobra.setup.install.map(command => command.argv), [["pdd-kit", ...install]]);
+  assert.deepEqual(gobra.ci.install.map(step => step.run), gobra.setup.install);
+  assert.deepEqual(proofBootstrap.gobra!.map(step => step.run.argv), [[process.execPath, "bin/pdd-kit.mjs", ...install]]);
+});
+
 test("each proof job in test.yml runs the checkout's bootstrap then the backend's CI proof steps in order, apart from the listed changes", async () => {
   assert.deepEqual(Object.keys(proofBootstrap).sort(), registry.map(backend => backend.id).sort());
   const workflow = load(await readFile(join(import.meta.dirname, "..", ".github", "workflows", "test.yml"), "utf8")) as Workflow;

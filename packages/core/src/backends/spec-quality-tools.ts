@@ -507,6 +507,7 @@ const mutateExample: Record<string, { unit: string; override?: string; source: s
     lemmascript: { unit: "LimitRange", source: "src/limit-range.ts", file: "src/limit-range.ts", input: "src/limit-range.test.ts" },
     "pulse-c": { unit: "Ring", source: "src/ring.c", file: "src/ring.c", input: "tests/ring_test.c" },
     "pulse-csharp": { unit: "Ledger", source: "src/Ledger.cs", file: "src/Ledger.cs", input: "tests/LedgerTests.cs" },
+    gobra: { unit: "SafeMidpoint", source: "pkg/arith/arith.go", file: "pkg/arith/arith.go", input: "pkg/arith/arith_spots_test.go" },
     tla: { unit: "Handshake", override: 'pdd-kit tool tla tlc src/Handshake.model/MCHandshake.tla | grep -q "^PASS:"', source: "src/handshake.ts", file: "src/Handshake.model/HandshakeSpec.tla", input: "src/Handshake.model/HandshakeSpots.tla" },
 };
 
@@ -520,7 +521,7 @@ const mutateHelp = (backend: string): ToolHelp => {
         ],
         details: [
             `Copies the project into --work (outside --root), confirms that the check passes unmutated, then runs it in parallel on isolated single-site mutants (each with its own TMPDIR and CARGO_TARGET_DIR). Mutates only regular files with one hard link, never symlinks. Re-runs timed-out or abnormal mutants alone.`,
-            `The check is ${backend}'s own command, the one \`pdd-kit tool ${backend} knowledge <file>\` names, run from the project root: its prove command for --kind code, as after the proof, and its check for --kind spec or model, as while planning. Each reads the contracts, which a plain build or test run never reads, so a contract's mutant can't pass unseen. Each mutated file gets the command for that file alone. pulse-c and pulse-csharp, whose translators compile only the files they are given, get one over the unit's sources: the mutated files and the --input files that are neither a test nor a SPOT, or for pulse-csharp its project's files. Their check also translates the unit's SPOTs as their CI step does: the --input files holding pdd_spot, and every tracked one for pulse-c, or each its project compiles for pulse-csharp; a code run leaves out the --input SPOTs, since a SPOT pins a contract, never the code, and its prove verifies only the SPOTs it finds itself, as the CI step does. --check runs a command of your own instead; make it exit 1 to 127 when a mutant fails, and 125 when it can't check one.`,
+            `The check is ${backend}'s own command, the one \`pdd-kit tool ${backend} knowledge <file>\` names, run from the project root: its prove command for --kind code, as after the proof, and its check for --kind spec or model, as while planning. Each reads the contracts, which a plain build or test run never reads, so a contract's mutant can't pass unseen. By default each mutated file gets the command for that file alone. Gobra checks the Go and Gobra files together with their package sources and SPOTs. pulse-c and pulse-csharp, whose translators compile only the files they are given, get one over the unit's sources: the mutated files and the --input files that are neither a test nor a SPOT, or for pulse-csharp its project's files. Their check also translates the unit's SPOTs as their CI step does: the --input files holding pdd_spot, and every tracked one for pulse-c, or each its project compiles for pulse-csharp; a code run leaves out the --input SPOTs, since a SPOT pins a contract, never the code, and its prove verifies only the SPOTs it finds itself, as the CI step does. --check runs a command of your own instead; make it exit 1 to 127 when a mutant fails, and 125 when it can't check one.`,
             `A mutant whose check exits 125 is unviable, as git bisect run's checks exit for a version they can't test: ${backend}'s own command does when its tool refuses to read the mutated files, before any contract is checked. An unviable mutant is neither killed nor survived, and counts toward no score.`,
 
             "Partial runs (--sample or --budget) reuse outcomes cached in --work and stop at the first survivor. Run the full set once without either flag before calling spec-quality.",
@@ -529,7 +530,7 @@ const mutateHelp = (backend: string): ToolHelp => {
             { term: "<file>…", description: "One or more project-relative regular files to mutate." },
         ],
         options: [
-            { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (the contracts, which the SPOTs pin), model (which the differential harness pins), or code. In a file that holds its own spec, spec mutates only that spec and code only the rest: LemmaScript's //@ lines in TypeScript, pal-csharp's spec attributes in C#, PAL's annotation macros in C, and in Rust, Verus's clauses, spec and proof functions and ghost code." },
+            { term: "--kind {spec|model|code}", description: "Required. What is mutated: spec (the contracts, which the SPOTs pin), model (which the differential harness pins), or code. In a file that holds its own spec, spec mutates only that spec and code only the rest: LemmaScript's //@ lines in TypeScript, pal-csharp's spec attributes in C#, PAL's annotation macros in C, Gobra's annotations in Go and standalone .gobra specs, and in Rust, Verus's clauses, spec and proof functions and ghost code." },
             { term: "--check <command>", description: `A shell command to run against each mutant instead of ${backend}'s own command. Must exit 0 on pass, 125 when the mutant can't be checked, and another status from 1 to 127 on failure.` },
             { term: "--work <dir>", description: "Required. Scratch directory outside --root where isolated project copies and cache entries are created." },
             { term: "--out <report.json>", description: "Required. Output path for the JSON mutation report read by spec-quality." },
@@ -1123,6 +1124,7 @@ const differentialExample: Record<string, { harness: string; mode: string; count
     lemmascript: { harness: "crosscheck/Clamp", mode: "pairwise", count: "1000 generated inputs" },
     "pulse-c": { harness: "crosscheck/Ring", mode: "pairwise", count: "1000 generated inputs" },
     "pulse-csharp": { harness: "crosscheck/Ledger", mode: "pairwise", count: "1000 generated inputs" },
+    gobra: { harness: "crosscheck/SafeMidpoint", mode: "pairwise", count: "1000 generated inputs" },
 };
 
 const differentialHelp = (backend: string): ToolHelp => {

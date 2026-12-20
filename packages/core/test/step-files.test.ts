@@ -120,6 +120,32 @@ test("the contracts step lists the source and its SPOTs as soon as they are writ
   assert.ok(shown.indexOf("Files") < shown.indexOf("Recorded"), shown.join("\n"));
 });
 
+test("the Go contracts step shows only its matching tests and SPOTs and the package's shared Gobra spec", native, async t => {
+  setVariables(t, noAgents);
+  const root = await project(t, {
+    "plans/refunds/refund_amount.md": draftPlan.replace("refunds.ts", "refunds.go"),
+    "src/refunds.go": "package refunds\n",
+    "src/refunds_spots_test.go": "package refunds\n",
+    "src/refunds_refute_overpaid.go": "package refunds\n",
+    "src/refunds_test.go": "package refunds\n",
+    "src/gobra_specs.gobra": "package refunds\n",
+    "src/refunds_other_test.go": "package refunds\n",
+    "src/refundsx_spots_test.go": "package refunds\n",
+    "src/other/gobra_specs.gobra": "package other\n",
+  });
+  await record(root, "refunds/refund_amount", "plan.intent");
+  await record(root, "refunds/refund_amount", "plan.spec");
+  const { files } = await openStep(root, "Contracts written and checked");
+  assert.deepEqual(files?.files.map(file => [file.path, file.label]), [
+    ["src/refunds.go", "Source with its contracts"],
+    ["src/refunds_spots_test.go", "SPOTs: exact answers the contracts must imply"],
+    ["src/refunds_refute_overpaid.go", "Refuted SPOTs"],
+    ["src/refunds_test.go", "Go tests"],
+    ["src/gobra_specs.gobra", "Spec helpers"],
+  ]);
+  assert.equal(namedFor("src/refunds.ts", "refunds_spots_test.go"), false);
+});
+
 test("the intent step points into the plan's decisions, and no step lists research pages or folder indexes", native, async t => {
   setVariables(t, noAgents);
   const root = await project(t, {

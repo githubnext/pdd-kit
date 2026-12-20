@@ -37,7 +37,7 @@ test("the universal probes cover boundaries, NaN, infinities, text encoding, and
 test("language names, aliases and extensions resolve to one row each", () => {
   for (const [name, id] of [
     ["ts", "javascript"], ["js", "javascript"], [" TypeScript ", "javascript"], ["py", "python"], [".py", "python"], ["cs", "csharp"],
-    ["C#", "csharp"], ["kt", "kotlin"], ["golang", "go"], ["rs", "rust"], ["Rust", "rust"], ["c++", "cpp"], ["cpp", "cpp"],
+    ["C#", "csharp"], ["kt", "kotlin"], ["golang", "go"], ["gobra", "go"], ["rs", "rust"], ["Rust", "rust"], ["c++", "cpp"], ["cpp", "cpp"],
     ["objc", "objective-c"], ["Objective-C", "objective-c"], ["sh", "shell"], ["bash", "shell"], ["Shell (Bash)", "shell"],
     ["F#", "ocaml"], ["erlang", "elixir"], ["c", "c"], ["COBOL", "cobol"], ["Elixir / Erlang", "elixir"],
     ["C (C11, cc -std=c11)", "c"], ["Python 3.12", "python"], ["Rust (edition 2021)", "rust"], ["TypeScript (Node 22)", "javascript"],

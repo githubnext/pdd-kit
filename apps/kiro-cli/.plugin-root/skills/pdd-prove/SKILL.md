@@ -141,9 +141,10 @@ checker command, exit code and output.
 For registered backends, run `pdd-kit tool progress record <key> proved` from `prove.attack` only
 after both reviews pass and current passing receipts cover every file the plan's formal specs link.
 Each backend must cover at least one file. Combine runs, counting only the latest for each target set.
-Use each Rust file's own crate and respect the scope of `--files`. Run TLC on every `<Name>.cfg` directly
-in each model folder with its sibling `<Name>.tla`. On refusal, fix the missing evidence and retry before
-reporting a pass or shipping.
+Use each Rust file's own crate and respect the scope of `--files`. For Go, name each linked `.go` and
+`.gobra` source explicitly in `pdd-kit tool gobra trust`. Gobra reads other files in the package, but
+the receipt covers only the named files. Run TLC on every `<Name>.cfg` directly in each model folder with its
+sibling `<Name>.tla`. On refusal, fix the missing evidence and retry before reporting a pass or shipping.
 
 ## 5. Ship it
 

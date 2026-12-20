@@ -99,7 +99,7 @@ export const divergenceProbes: readonly LanguageProbes[] = [
   {
     id: "go",
     label: "Go",
-    aliases: ["go", "golang"],
+    aliases: ["go", "golang", "gobra"],
     probes: [
       "integer wraparound",
       "division toward zero",

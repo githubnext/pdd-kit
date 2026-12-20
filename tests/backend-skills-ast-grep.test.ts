@@ -11,7 +11,7 @@ import { skillsRoot } from "./support/skills.ts";
 const core = join(skillsRoot, "core");
 
 /** Each backend's own skill, whose "Search structurally with `ast_grep`" subsection lists patterns. */
-const backendSkill: Readonly<Record<string, string>> = { verus: "verus", "pulse-c": "pulse-c", "pulse-csharp": "pulse-csharp", lemmascript: "lemmascript-typescript", tla: "tla" };
+const backendSkill: Readonly<Record<string, string>> = { verus: "verus", "pulse-c": "pulse-c", "pulse-csharp": "pulse-csharp", lemmascript: "lemmascript-typescript", gobra: "gobra", tla: "tla" };
 
 const subsection = (text: string, heading: string) => {
   const start = text.indexOf(`\n### ${heading}`);
@@ -178,6 +178,23 @@ export function clamp(
 }
 `, "utf8");
 
+    await writeFile(join(root, "counter.go"), `package counter
+
+type Counter struct { value int }
+
+func (c *Counter) Next() (n int) {
+    c.value++
+    return c.value
+}
+
+func Emit(c *Counter, n int, send func(int32)) int {
+    for i := 0; i < n; i++ {
+        go send(int32(c.Next()))
+    }
+    return c.value
+}
+`, "utf8");
+
     await writeFile(join(root, "ring.c"), `#include <stdint.h>
 
 int32_t clamp_nonneg(int32_t x) {
@@ -291,6 +308,13 @@ Spec == Init /\\ [][Next]_vars /\\ \\A c \\in Clients : WF_vars(Release(c))
         { pat: "$ARR.push($$$)", paths: ["discount.ts"], exactMatches: 2 },
         { pat: "theorem $NAME $$$", paths: ["Ledger.lean"], exactMatches: 2 },
         { pat: "lemma $NAME $$$", paths: ["Ledger.lean"], exactMatches: 1 },
+      ],
+      gobra: [
+        { pat: "func $NAME($$$) $RET { $$$ }", paths: ["counter.go"], exactMatches: 1 },
+        { pat: "func ($$$) $NAME($$$) $RET { $$$ }", paths: ["counter.go"], exactMatches: 1 },
+        { pat: "int32($EXPR)", paths: ["counter.go"], exactMatches: 1 },
+        { pat: "for $INIT; $COND; $POST { $$$ }", paths: ["counter.go"], exactMatches: 1 },
+        { pat: "go $CALL($$$)", paths: ["counter.go"], exactMatches: 1 },
       ],
       "pulse-c": [
         { pat: "$RET $NAME($$$) { $$$ }", paths: ["ring.c"], exactMatches: 2 },

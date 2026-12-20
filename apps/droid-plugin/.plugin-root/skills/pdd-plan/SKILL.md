@@ -147,7 +147,7 @@ goes into the user's code and its existing test layout, never into a parallel co
 - **Native Lean.** In the target Lake package, state each operation's type and its correctness theorem
   in the owning `.lean` module. Check concrete cases against the spec. Leave missing bodies and proofs
   explicitly unfinished until approval.
-- **In place (Rust, TypeScript, C, C#).** Write each new function's signature and contract in its target
+- **In place (Rust, TypeScript, Go, C, C#).** Write each new function's signature and contract in its target
   module. Leave new implementation and proof bodies empty. If the syntax requires a body, use an explicit
   planning stub as the backend's skill describes. Annotate existing functions without replacing their bodies.
   Contracts, invariants and proof hints sit on the function in its own file. Specs of outside types and lemmas

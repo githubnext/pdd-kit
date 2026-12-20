@@ -11,7 +11,7 @@ import { planFormalLinks, planStatus } from "../plans/plan-shape.ts";
 import { linkedFiles } from "../plans/plan-tests.ts";
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { planFile, readProjectFile, type PlanProgress, type ProgressRecord, type StepClaim } from "./progress-record.ts";
-import { crateBoundary, inFingerprint, readReceipt, stemOf, worktreeState } from "./receipts.ts";
+import { crateBoundary, gobraInFingerprint, inFingerprint, readReceipt, stemOf, worktreeState } from "./receipts.ts";
 import { allCovered, checkedConfig, currentProof, evidenceNeeded, proofToolOf, receiptProblem, sourceCovers } from "./step-rules.ts";
 
 /** The text of the project's file `path`, read never through a link (see readProjectFile); undefined when it can't be. */
@@ -78,7 +78,10 @@ async function provedRefusal(root: string, plan: PlanProgress | undefined, signa
     const tool = proofToolOf(backend);
     const recorded = (await readReceipt(root, backend, tool))?.runs ?? [];
     const current = recorded.filter(run => Number.isSafeInteger(run.exitCode) && currentProof(run.exitCode, run.worktree ?? "", now));
-    return { backend, command: `pdd-kit tool ${backend} ${tool}`, recorded, current };
+    const usable = backend === "gobra"
+      ? (await Promise.all(current.map(async run => await gobraInFingerprint(root, run.targets, signal) ? [run] : []))).flat()
+      : current;
+    return { backend, command: `pdd-kit tool ${backend} ${tool}`, recorded, current: usable };
   }));
   const proved = await provedFiles(root, plan.slug, signal);
   // A run is shown current only on files the fingerprint reads: one git ignores, or a link, could change unseen.

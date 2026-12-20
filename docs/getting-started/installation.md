@@ -32,8 +32,9 @@ You need the following:
 - macOS, Linux, or Windows on an x64 or arm64 processor. The release archives include the native module, so you need no compiler.
 - [Node.js](https://nodejs.org) with built-in TypeScript support and `npm` on your `PATH`. Use a current LTS release. PDD Kit runs its own Node.js process. Your coding agent may have additional requirements.
 - One or more supported agents: Atomic, Pi, Claude Code, Codex, Copilot CLI, Droid, Gemini CLI, Kiro CLI, OpenCode or Amp.
+- To prove Go code, put `go` on your `PATH`. PDD Kit installs Gobra, its Java runtime and Z3. On Linux, Gobra's Z3 solver needs glibc 2.38 or later.
 - To prove Rust code on Linux: glibc 2.38 or later, for example Ubuntu 24.04 or later, or Debian 13 or later. This is a requirement of Verus, the Rust proof tool. Its Z3 solver does not run on Ubuntu 22.04 or Debian 12.
-- On Linux with musl, the C library of Alpine Linux, PDD Kit runs, and so do the TLA+ tools and `lsc`, LemmaScript's translator. The proof tools for Rust, C and C#, and Lean, which proves TypeScript, have no builds for musl. Their installs stop before they download anything, and name the platforms that each tool supports.
+- On Linux with musl, the C library of Alpine Linux, PDD Kit runs, and so do the TLA+ tools and `lsc`, LemmaScript's translator. The proof tools for Rust, Go, C and C# have no builds for musl. Neither does Lean, which proves TypeScript. Their installs stop before they download anything, and name the platforms that each tool supports.
 - You don't need a GitHub account to install PDD Kit. If you have [GitHub CLI](https://cli.github.com) 2.52 or later, the installer uses it to verify the release's signed build record without signing in.
 
 ## Run the installer

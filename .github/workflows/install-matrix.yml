@@ -235,6 +235,7 @@ jobs:
       IMAGE: ${{ matrix.leg.image }}
       INSTALL_MATRIX_PLATFORM: ${{ matrix.leg.platform }}
       NO_RUNNER_RUST: "1"
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -322,6 +323,13 @@ jobs:
           MSYSTEM=UCRT64 CHERE_INVOKING=1 /c/msys64/usr/bin/bash -lc 'pacman -S --noconfirm --needed mingw-w64-ucrt-x86_64-headers mingw-w64-ucrt-x86_64-gcc'
           echo 'PAL_SYSROOT=C:/msys64/ucrt64' >> "$GITHUB_ENV"
           echo 'CC=C:/msys64/ucrt64/bin/gcc.exe' >> "$GITHUB_ENV"
+
+      - name: Set up Go for Gobra
+        if: ${{ matrix.backend == 'gobra' && !matrix.leg.image }}
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.5'
+          cache: false
 
       - name: install (${{ matrix.backend }})
         run: in-leg node scripts/install-matrix.ts install "$BACKEND" --project "$PROJECT"

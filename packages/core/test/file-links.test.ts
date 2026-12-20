@@ -57,6 +57,8 @@ test("a file link opens a document in the default app, and a type a click could 
   const link = fileLinker("/work/my project", true, local, "linux");
   assert.equal(link("plans/refunds.md"), "file:///work/my%20project/plans/refunds.md");
   assert.equal(link("src/refunds.ts", 12), "file:///work/my%20project/src/refunds.ts");
+  assert.equal(link("refunds/issue.go"), "file:///work/my%20project/refunds/issue.go");
+  assert.equal(link("refunds/gobra_specs.gobra"), "file:///work/my%20project/refunds/gobra_specs.gobra");
   assert.equal(link(".github/pdd-kit/"), "file:///work/my%20project/.github/pdd-kit/");
   for (const path of ["src/refunds.js", "scripts/build.sh", "tools/run.cmd", "bin/pdd-kit", "src/main.py"]) assert.equal(link(path), undefined, path);
 });

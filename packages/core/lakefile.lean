@@ -194,6 +194,11 @@ lean_lib GlibcFloorRules where
   srcDir := "src"
   roots := #[`«glibc-floor-rules.types», `«glibc-floor-rules.def», `«glibc-floor-rules.spec», `«glibc-floor-rules.proof», `«glibc-floor-rules.test.def»]
 
+lean_lib GobraEvidenceRules where
+  srcDir := "src/backends/gobra"
+  roots := #[`«evidence-rules.types», `«evidence-rules.def», `«evidence-rules.proof», `«evidence-rules.test.types»,
+    `«evidence-rules.test.def», `«evidence-rules.test.proof»]
+
 -- src/progress/graph-rules.ts and its tests
 lean_lib GraphRules where
   srcDir := "src/progress"

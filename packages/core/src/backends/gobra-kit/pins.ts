@@ -3,7 +3,7 @@ import { access, lstat } from "node:fs/promises";
 import { delimiter, join, resolve } from "node:path";
 
 import { processFailure, runProcess } from "../../workflows/lib/processes.ts";
-import { pinnedToolHome, type PinnedTool } from "../install.ts";
+import { pinnedToolHome, preflightArchives, sessionOffline, type PinnedTool } from "../install.ts";
 import { javaRuntimePin, jreTool } from "../java-kit/pins.ts";
 import { absolutePathFolders, pathName } from "../path-program.ts";
 import { verifierTool } from "../verifier-archives.ts";
@@ -43,9 +43,12 @@ export const gobraZ3Tool = () => checkerTool(gobraZ3Pin, gobraZ3Installed);
  * bypassed by ambient system Java), `gobra-z3`, and `gobra.jar` are installed and returns their paths and env.
  */
 export async function ensureGobra(signal: AbortSignal) {
+  const solver = gobraZ3Tool();
+  const verifier = gobraTool();
+  if (!sessionOffline(process.env)) preflightArchives([jreTool, solver, verifier]);
   const jreHome = resolve(await pinnedToolHome(jreTool, signal));
-  const z3Dir = await pinnedToolHome(gobraZ3Tool(), signal);
-  const jarDir = await pinnedToolHome(gobraTool(), signal);
+  const z3Dir = await pinnedToolHome(solver, signal);
+  const jarDir = await pinnedToolHome(verifier, signal);
   const pathKey = pathName(process.env, process.platform) ?? "PATH";
   const env: NodeJS.ProcessEnv = {
     ...process.env,

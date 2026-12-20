@@ -4,11 +4,11 @@ initialize:
       node --version
       cc --version
       rustup toolchain install stable --profile minimal --no-self-update
-  - name: JDK 21 and ShellCheck for the Gobra archive build on Linux
+  - name: Go, JDK 21 and ShellCheck for Gobra on Linux
     run: |
-      if command -v apt-get >/dev/null && { ! command -v shellcheck >/dev/null || ! command -v javac >/dev/null; }; then
+      if command -v apt-get >/dev/null && { ! command -v go >/dev/null || ! command -v shellcheck >/dev/null || ! command -v javac >/dev/null; }; then
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends openjdk-21-jdk-headless shellcheck
+        sudo apt-get install -y --no-install-recommends golang-go openjdk-21-jdk-headless shellcheck
       fi
 maintenance:
   - name: Install workspace dependencies and build the native module
@@ -35,6 +35,12 @@ knowledge:
       cd packages/natives && cargo test --workspace --locked
   - name: atomic
     contents: node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit apps/atomic-extension/test/extension.test.ts
+  - name: gobra
+    contents: |
+      node --import ./packages/core/test/support/hermetic.ts --test --test-force-exit packages/core/test/gobra-*.test.ts packages/core/src/backends/gobra/evidence-rules.test.ts
+      node bin/pdd-kit.mjs tool gobra install
+      PDD_KIT_REAL_GOBRA=1 node --test --test-name-pattern='^real Gobra: ' packages/core/test/gobra-backend.test.ts
+      The Go tests need go on PATH. The verifier uses its own pinned JRE and Z3. A Go module is required for build parity.
   - name: gobra-packaging
     contents: |
       shellcheck scripts/tools/gobra/*.sh

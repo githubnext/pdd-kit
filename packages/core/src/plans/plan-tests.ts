@@ -67,7 +67,7 @@ export interface TestsCheck {
 /** The language each file a test may be in is read as, by its extension. */
 const languages: Record<string, string> = {
   ".rs": "rust", ".ts": "typescript", ".tsx": "typescript",
-  ".cs": "csharp", ".c": "c", ".h": "c", ".tla": "tla",
+  ".cs": "csharp", ".c": "c", ".h": "c", ".go": "go", ".gobra": "gobra", ".tla": "tla",
 };
 
 /** The folders a repository's own tests are never in, when it isn't a git repository whose ignore rules say so. */
@@ -179,6 +179,19 @@ async function declarationsOf(repo: string, files: ReadonlyMap<string, string>, 
   };
   for (const [language, paths] of byGrammar) {
     const grammar = grammars[language]!;
+    if ("functions" in grammar) {
+      for (const file of paths) {
+        const { lines, trimmed } = linesIn(file);
+        declared.set(file, grammar.functions(files.get(file)!, language).map(({ name, line, contractLine }) => {
+          const first = language === "gobra" ? contractLine ?? line : line;
+          return {
+            name, line, language, test: testName(name) || markedAbove(trimmed, first),
+            text: [...linesAbove(lines, first), ...lines.slice(first - 1, line)].join("\n"),
+          };
+        }));
+      }
+      continue;
+    }
     const { matches } = await nodesOfKinds(grammar.declarations, grammar.fields, paths.map(path => join(repo, path)), signal);
     for (const match of matches) {
       const name = grammar.declared(match);
@@ -437,7 +450,7 @@ async function unannotatedContracts(
         await writeFile(code, text);
         const read = grammar.prepare ? await grammar.prepare(code, text, signal) : text;
         if (read !== text) await writeFile(code, read);
-        if (!await grammar.contract({ file: code, text: read, annotations, signal, clauseFile })) continue;
+        if (!await grammar.contract({ file: code, language, text: read, annotations, signal, clauseFile })) continue;
         // A contract whose promises are annotated states the invariants its comments name, and this one is none of them.
         const annotatedPromise = commentsOf(text, language).some(comment => canState(false, comment.promise, isNote(comment)));
         contracted.set(short, nextPlace(contracted.has(short), contracted.get(short) ?? "", annotatedPromise, `${file}:${line}`));

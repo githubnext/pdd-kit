@@ -28,9 +28,12 @@ import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { gobraContractClauses } from "../backends/gobra/annotations.ts";
+import { scanGoTopLevelFuncs, type DeclaredGoFunc } from "../backends/gobra/declarations.ts";
 import { lemmaScriptAnnotations, type LemmaScriptAnnotations } from "../backends/lemmascript/annotations.ts";
 import { palForms, type PalForms } from "../backends/pulse-c/pal-forms.ts";
 import { palcsAnnotations, type PalcsAnnotations } from "../backends/pulse-csharp/annotations.ts";
+import { gobraCode, scanGoSource } from "../workflows/lib/go-lex.ts";
 import { decodeEntities, openingTag } from "./plan-outline.ts";
 import { blankBytes, fileStart, nodesOfKinds, structuralMatches, textOfBytes } from "../tools/ast-grep.ts";
 import type { ByteOffset, StructuralMatch } from "../tools/ast-grep.ts";
@@ -153,6 +156,7 @@ export interface Annotations {
 /** A code block's file, its text, and what the tools it is written for define. */
 export interface Code {
   file: string;
+  language: string;
   text: string;
   annotations: Annotations;
   signal: AbortSignal;
@@ -160,10 +164,7 @@ export interface Code {
   clauseFile(extension: string): string;
 }
 
-/** How each backend's grammar writes a contract, reads its spec functions and finds the calls its contracts make. */
-export interface Grammar {
-  /** The file extension that picks ast_grep's grammar. */
-  extension: string;
+interface StructuralDeclarations {
   /** The node kinds that declare a function, whatever modifiers they carry, and what of each to read. */
   declarations: readonly string[];
   fields: readonly string[];
@@ -171,6 +172,12 @@ export interface Grammar {
   declared(declaration: StructuralMatch): string | undefined;
   /** The spec function a declaration defines, which a contract may call, or nothing for any other function. */
   definition(declaration: StructuralMatch, code: Code): Definition | undefined;
+}
+
+/** How each backend's grammar writes a contract, reads its spec functions and finds the calls its contracts make. */
+export type Grammar = (StructuralDeclarations | { functions(text: string, language: string): DeclaredGoFunc[] }) & {
+  /** The file extension that picks ast_grep's grammar. */
+  extension: string;
   /** Whether a code block states a contract: a clause that requires or ensures something of a function. */
   contract(code: Code): Promise<boolean>;
   /** The calls the contract clauses of a code block make, never the calls of its body. */
@@ -179,7 +186,7 @@ export interface Grammar {
   reaches(call: Call, definition: Definition): boolean;
   /** The text a block is read as, when the grammar reads it otherwise than as written, as PAL's C without comments. */
   prepare?(file: string, text: string, signal: AbortSignal): Promise<string>;
-}
+};
 
 /** The tools whose sources a grammar's annotations come from, read only for a plan that shows code in it. */
 export const annotationsFor = {
@@ -371,8 +378,18 @@ const palC: Grammar = {
     return blankBytes(text, comments.matches.map(comment => [comment.byteStart, comment.byteEnd] as const));
   },
 };
+const gobraFile = (language: string) => language === "gobra" ? "source.gobra" : "source.go";
+const gobraClauses = (code: Code) => gobraContractClauses(code.text, gobraFile(code.language));
+const gobraGo: Grammar = {
+  extension: "go",
+  functions: (text, language) => scanGoTopLevelFuncs(gobraCode(gobraFile(language), scanGoSource(text)).split("\n")),
+  calls: async code =>
+    await clauseCalls(gobraClauses(code), code, "go", clause => `package p\nfunc _() { _ = (${clause}) }\n`, { patterns: ["$CALLEE($$$ARGS)"] }),
+  contract: async code => gobraClauses(code).length > 0,
+  reaches: reachesIn("go"),
+};
 export const grammars: Record<string, Grammar> = {
-  rust: verus, rs: verus, verus, typescript: lemmaScript, ts: lemmaScript, csharp, cs: csharp, "c#": csharp, c: palC,
+  rust: verus, rs: verus, verus, typescript: lemmaScript, ts: lemmaScript, csharp, cs: csharp, "c#": csharp, c: palC, go: gobraGo, golang: gobraGo, gobra: gobraGo,
 };
 /** The languages a formal model is written in, which a formal model holds. */
 export const modelLanguages: ReadonlySet<string> = new Set(["tla", "tlaplus"]);
@@ -423,6 +440,10 @@ export async function declaredFunctions(
       const grammar = grammars[block.language];
       if (!grammar) {
         declared.push([]);
+        continue;
+      }
+      if ("functions" in grammar) {
+        declared.push(grammar.functions(block.text, block.language).map(fn => fn.name));
         continue;
       }
       const file = join(directory, `code-${index}.${grammar.extension}`);
@@ -529,12 +550,18 @@ export async function calledNames(
         await writeFile(file, item);
         const text = grammar.prepare ? await grammar.prepare(file, item, signal) : item;
         if (text !== item) await writeFile(file, text);
-        code.push({ index, grammar, of: { file, text, annotations, signal, clauseFile: fileOf } });
+        code.push({ index, grammar, of: { file, language: block.language, text, annotations, signal, clauseFile: fileOf } });
       }
     }
     const defined = new Map<Grammar, Definition[]>();
     for (const grammar of shown) {
-      const read = new Map(await Promise.all(code.filter(({ grammar: its }) => its === grammar).map(async ({ of }) => [await realpath(of.file), of] as const)));
+      const items = code.filter(({ grammar: its }) => its === grammar);
+      if ("functions" in grammar) {
+        defined.set(grammar, items.flatMap(({ of }) => grammar.functions(of.text, of.language)
+          .filter(fn => fn.pure || fn.predicate).map(fn => ({ name: fn.name, method: !!fn.receiver }))));
+        continue;
+      }
+      const read = new Map(await Promise.all(items.map(async ({ of }) => [await realpath(of.file), of] as const)));
       const { matches } = await nodesOfKinds(grammar.declarations, grammar.fields, [...read.keys()], signal);
       defined.set(grammar, matches.flatMap(match => grammar.definition(match, read.get(match.path)!) ?? []));
     }

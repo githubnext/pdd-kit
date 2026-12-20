@@ -399,6 +399,36 @@ test("a gate's run is bound to what it was given to check: its files, Verus's cr
   assert.deepEqual(checkedTargets("tla", "tlc", ["--config", "../MCH.cfg", "models/tla/H/MCH.tla"], helpOf("tla", "tlc"), root, root), [], "nor one just above it");
 });
 
+test("a new ignored Go sibling invalidates a passing package receipt even when Git sees no change", native, async t => {
+  const root = await project(t, true);
+  await writeFile(join(root, ".gitignore"), "generated.go\n");
+  await writeFile(join(root, "fees.go"), "package fees\n");
+  await planLinking(root, "fees", ["fees.go"]);
+  await seed(root, atAttack("fees", ["gobra"]));
+  assert.ok(await issueReceipt(root, "gobra", "trust", 0, [{ path: "fees.go", folder: false }]));
+  await writeFile(join(root, "generated.go"), "package fees\n");
+  const refused = await progress(root, "record", "fees", "proved");
+  assert.equal(refused.code, 1, refused.out);
+  assert.match(refused.err, /gobra trust/);
+  await rm(join(root, "generated.go"));
+  const accepted = await progress(root, "record", "fees", "proved");
+  assert.equal(accepted.code, 0, accepted.err);
+});
+
+test("a Gobra receipt credits the named file only when the fingerprint covers its package and refutations", native, async t => {
+  const root = await project(t, true);
+  const pkg = join(root, "fees");
+  await mkdir(pkg);
+  const dependencies = ["go.mod", "fees/other.go", "fees/spec.gobra", "fees/fees_spots_test.go", "fees/fees_refute_wrong.go"];
+  for (const path of ["fees/fees.go", ...dependencies]) await writeFile(join(root, path), "");
+  const targets = () => receiptTargets("gobra", "trust", ["fees.go"], helpOf("gobra", "trust"), pkg, root);
+  assert.deepEqual(await targets(), [{ path: "fees/fees.go", folder: false }]);
+  for (const path of dependencies) {
+    await writeFile(join(root, ".gitignore"), path + "\n");
+    assert.deepEqual(await targets(), [], path);
+  }
+});
+
 test("a receipt binds targets through a link above the project, never through one inside it", async t => {
   const linked = await project(t, true);
   const root = await realpath(linked);

@@ -20,6 +20,7 @@
  * it doesn't put above a definition.
  */
 
+import { gobraSource, scanGoSource } from "../workflows/lib/go-lex.ts";
 import { bestIndex, commentCut, cutsOf, readFrom } from "./promise-rules.ts";
 
 /**
@@ -36,8 +37,25 @@ export interface Comment {
 /** The prefix of a comment the build needs that promises nothing, such as a fact about the checker. */
 export const notePrefix = "Note:";
 
-/** The languages whose comments read `//` and `/* … *\/`. */
-const slashed = new Set(["rust", "rs", "verus", "typescript", "ts", "c", "csharp", "cs", "c#"]);
+const gobra = new Set(["go", "golang", "gobra"]);
+const slashed = new Set(["rust", "rs", "verus", "typescript", "ts", "c", "csharp", "cs", "c#", ...gobra]);
+
+function gobraLines(text: string, language: string): (string | undefined)[] {
+  const source = scanGoSource(text);
+  const visible = gobraSource(language === "gobra" ? "source.gobra" : "source.go", source);
+  const chars = visible.code.split("");
+  const comments = visible === source ? source.comments : [...source.comments.filter(c => !c.annotation), ...visible.comments];
+  for (const { start, raw } of comments) {
+    for (let i = 0; i < raw.length; i++) chars[start + i] = raw[i]!;
+  }
+  const lines: (string | undefined)[] = chars.join("").split("\n");
+  if (language !== "gobra") {
+    for (const comment of source.comments) {
+      if (comment.annotation && comment.kind === "block" && !lines[comment.line - 1]?.trim()) lines[comment.line - 1] = undefined;
+    }
+  }
+  return lines;
+}
 
 /**
  * A sentence as the plan compares it: its spaces as one, without a closing period, and its first letter in either
@@ -71,6 +89,7 @@ function promising(line: string, language: string, region: string | undefined): 
   const trimmed = line.trim();
   if (itemStart.test(line) && !/^\s*(?:requires|ensures)/.test(line)) return false;
   if (language === "typescript" || language === "ts") return /^\/\/@\s*ensures\b/.test(trimmed);
+  if (gobra.has(language)) return /^(?:ensures|preserves)\b/.test(trimmed);
   if (language === "c") return /\b_?ensures\s*\(/.test(trimmed);
   if (language === "csharp" || language === "cs" || language === "c#") return /\bEnsures\s*\(/.test(trimmed);
   const keyword = /^(requires|ensures|returns|recommends|decreases|invariant|opens_invariants|no_unwind)\b/.exec(trimmed)?.[1];
@@ -109,13 +128,15 @@ export function commentsOf(text: string, language: string): Comment[] {
     for (const run of pending?.runs ?? []) comments.push({ lines: run.lines, at: run.at, span: run.span, promise });
     pending = undefined;
   };
-  for (const [index, line] of text.split("\n").entries()) {
+  const lines = gobra.has(language) ? gobraLines(text, language) : text.split("\n");
+  for (const [index, line] of lines.entries()) {
+    if (line === undefined) continue;
     const wasOpen = open.block !== undefined;
     const comment = commentText(line, language, open);
     if (comment !== undefined) {
       const doc = !wasOpen && docComment(line.trim());
       // A `//@ contract` line is the function's intent: a promise of its own, whatever follows it.
-      if (/^\s*\/\/@\s*contract\b/.test(line)) {
+      if (!gobra.has(language) && /^\s*\/\/@\s*contract\b/.test(line)) {
         close(false);
         comments.push({ lines: [comment], at: [index], span: [index], promise: true });
         continue;

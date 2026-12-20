@@ -172,6 +172,25 @@ async function called(blocks: Parameters<typeof calledNames>[0]): Promise<string
   return names.map(found => [...found].sort());
 }
 
+test("Gobra contracts call pure helpers and predicates across Go and Gobra blocks, matching the receiver", { skip: needsNativeAddon }, async () => {
+  const contract = block("go", [
+    "// @ requires a.valid() && ready(a)",
+    "/*@ ensures settled(a, r) &&",
+    "   accepted(r) && a.ignored() && unrelated(a) @*/",
+    "func Settle(a Account) (r int) { return helper(a) }",
+  ].join("\n"));
+  const bare = block("gobra", "//@ ensures helper(a)\npreserves ready(a)\nfunc Check(a Account)");
+  const definitions = block("gobra", [
+    "pred (a Account) valid() { true }",
+    "decreases\npure func settled(a Account, r int) bool { return true }",
+    "decreases\npure func ignored() bool { return true }",
+    "decreases\npure func (a Account) unrelated() bool { return true }",
+    "decreases\npure func helper(a Account) int { return 0 }",
+  ].join("\n"), false);
+  const inline = block("golang", "//@ pred ready(a Account) { true }\n/*@ decreases\npure func accepted(r int) bool { return true } @*/", false);
+  assert.deepEqual(await called([contract, bare, definitions, inline]), [["accepted", "ready", "settled", "valid"], ["ready"], [], []]);
+});
+
 // What a contract may call that the language, the verifier or a library defines never counts, whatever it is
 // named: only the spec functions the plan itself defines, in a block shown or folded, do, each reached in its shape.
 test("in Verus, a call counts only when it reaches a spec function the plan defines, method or free as it is", { skip: needsNativeAddon }, async () => {

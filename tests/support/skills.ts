@@ -96,7 +96,7 @@ export function matchingLines(text: string, patterns: readonly RegExp[]): { line
 }
 
 /** The formal languages and tools pdd-kit installs or teaches, as a skill names them. */
-const tool = String.raw`(?:Verus|vstd|cargo[ -]verus|Lean|Lake|Mathlib|elan|F\\?\*|FStar|Pulse|PAL|palcs|pal-csharp|KaRaMeL|krml|Custard|LemmaScript|lsc|Velvet|Dafny|TLA\+|TLC|SANY|Apalache|rustc|Z3|lean-lsp-mcp|json%|the verifier|the translator)`;
+const tool = String.raw`(?:Verus|vstd|cargo[ -]verus|Lean|Lake|Mathlib|elan|F\\?\*|FStar|Pulse|PAL|palcs|pal-csharp|KaRaMeL|krml|Custard|LemmaScript|lsc|Velvet|Gobra|Viper|Silicon|Dafny|TLA\+|TLC|SANY|Apalache|rustc|Z3|lean-lsp-mcp|json%|the verifier|the translator)`;
 
 /**
  * Where a tool can start a clause as its subject: the start of a sentence, after punctuation, or after a conjunction,

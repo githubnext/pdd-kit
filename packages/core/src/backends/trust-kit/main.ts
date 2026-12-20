@@ -21,9 +21,11 @@ import { lemmascriptTrust } from "../lemmascript/trust.ts";
 import { resolveProgram, spawnProgramSync } from "../../program-launch.ts";
 import { palTrust, type PalRun } from "../pulse-c/trust.ts";
 import { csharpProjectFiles, palcsTrust } from "../pulse-csharp/trust.ts";
+import { gobraTrust } from "../gobra/trust.ts";
 
 /** How the gate is called for each backend it runs; each also takes --root <dir>, the repository, by default git's top level. */
 export const trustGateUsages = {
+  "gobra": "node .github/pdd-kit/trust-gate.mjs gobra [--root <dir>] <file.go|file.gobra>...",
   "lemmascript": "node .github/pdd-kit/trust-gate.mjs lemmascript [--root <dir>] [--audit <PddKitAudit.lean>] <file.ts>...",
   "pulse-c": "node .github/pdd-kit/trust-gate.mjs pulse-c [--root <dir>] [--whole] --run <out> <file.c>... [--spec <pal_specs.h> [--spec-out <out>]]... [--run <out> ...]...",
   "pulse-csharp": "node .github/pdd-kit/trust-gate.mjs pulse-csharp [--root <dir>] --out <out> --palcs <pal-csharp checkout> [--project <project.csproj>] <file.cs>...",
@@ -101,6 +103,16 @@ export async function trustGate(args: readonly string[], auditProgram: string): 
     if (root === undefined) return refused(backend, "--root needs the repository's folder.");
   }
   const top = resolve(root ?? repositoryRoot());
+  if (backend === "gobra") {
+    const unknown = words.find(word => word.startsWith("-"));
+    if (unknown !== undefined) return refused(backend, `trust-gate gobra has no option ${unknown}.`);
+    if (!words.length) return refused(backend, "trust-gate gobra needs the .go or .gobra files to check.");
+    const result = await gobraTrust({
+      files: words.map(file => resolve(file)),
+      root: top,
+    });
+    return { text: result.text, exitCode: result.ok ? 0 : 1 };
+  }
   if (backend === "lemmascript") {
     const audit = words.indexOf("--audit");
     const program = audit >= 0 ? words[audit + 1] : auditProgram;

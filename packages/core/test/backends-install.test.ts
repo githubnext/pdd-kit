@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { loadNativeBinding } from "@githubnext/pdd-kit-natives/binding";
 
 import { programAt, spawnProgramSync, thisNode } from "../src/program-launch.ts";
-import { gatedCommand, installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
+import { gatedCommand, installRemedy, isBuiltCheckout, onPath, pinnedCheckout, pinnedToolHome, platformOf, preflightArchives, ToolInstallStop, toolsHome, type PinnedTool } from "../src/backends/install.ts";
 import { lscTool } from "../src/backends/lemmascript/lsc.ts";
 import { lscLockFile } from "../src/backends/lemmascript/lsc-lock.ts";
 import { eventually } from "./support/eventually.ts";
@@ -366,18 +366,25 @@ test("on Linux, a tool's archive that needs a newer glibc than this machine's st
     const archive = zip([{ name: "VERSION", content: "1.2.3\n" }]);
     await writeFile(join(served, "widget.zip"), archive);
     const counter = join(tools, "installs.log");
+    const archives = (glibc: string) => () => ({
+        base: `${pathToFileURL(served).href}/`,
+        files: { [platformOf()]: { file: "widget.zip", sha256: createHash("sha256").update(archive).digest("hex"), into: ".", glibc } },
+    });
     const floored: PinnedTool = {
         ...tool(counter),
         relocatable: true,
         installed: async dir => (await readFile(join(dir, "VERSION"), "utf8").catch(() => "")).trim() === "1.2.3",
         install: () => [{ argv: ["sh", "-c", 'echo x >> "$1"', "sh", counter] }],
-        artifacts: () => ({ base: `${pathToFileURL(served).href}/`, files: { [platformOf()]: { file: "widget.zip", sha256: createHash("sha256").update(archive).digest("hex"), into: ".", glibc: "2.38" } } }),
+        artifacts: archives("2.38"),
     };
     // This machine's glibc, as Node's own report gives it.
     const report = process.report.getReport;
     t.after(() => { process.report.getReport = report; });
     const glibc = (version: string) => { process.report.getReport = (() => ({ header: { glibcVersionRuntime: version } })) as typeof report; };
     glibc("2.35");
+    const runtime: PinnedTool = { ...floored, tool: "runtime", artifacts: archives("2.15") };
+    assert.throws(() => preflightArchives([runtime, floored]), /widget .*needs glibc 2\.38/);
+    assert.deepEqual(await readdir(tools), []);
     await assert.rejects(pinnedToolHome(floored, signal()), (error: unknown) => {
         assert.ok(error instanceof ToolInstallStop);
         assert.equal(error.message, `widget 1.2.3 isn't installed, and its build for ${platformOf()} needs glibc 2.38 or later, and this machine has glibc 2.35: check this unit on a Linux with glibc 2.38 or later.`);
@@ -385,6 +392,7 @@ test("on Linux, a tool's archive that needs a newer glibc than this machine's st
     });
     assert.equal(await readFile(counter, "utf8").catch(() => undefined), undefined, "nothing ran");
     glibc("2.38");
+    preflightArchives([runtime, floored]);
     assert.equal(await readFile(join(await pinnedToolHome(floored, signal()), "VERSION"), "utf8"), "1.2.3\n", "the glibc it needs, or later, installs it");
 });
 

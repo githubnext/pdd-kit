@@ -11,7 +11,7 @@ const core = join(skillsRoot, "core");
 const read = (path: string) => readFile(join(core, path), "utf8");
 
 /** Each backend's own skill, the one that teaches modelling, specifying, proving and attacking in that backend. */
-const backendSkill: Readonly<Record<string, string>> = { verus: "verus", "pulse-c": "pulse-c", "pulse-csharp": "pulse-csharp", lemmascript: "lemmascript-typescript", tla: "tla" };
+const backendSkill: Readonly<Record<string, string>> = { verus: "verus", "pulse-c": "pulse-c", "pulse-csharp": "pulse-csharp", lemmascript: "lemmascript-typescript", gobra: "gobra", tla: "tla" };
 
 const section = (text: string, heading: string) => {
   const start = text.indexOf(`\n## ${heading}`);
@@ -67,6 +67,23 @@ for (const [id, name] of Object.entries(backendSkill)) {
     assert.ok(listedAstGrepPatterns(skillText).length > 0, `${name}: has a "### Search structurally with \`ast_grep\`" subsection with patterns`);
   });
 }
+
+test("the workflow routes Go to an in-place package proof and runs its tests separately from the gate", async () => {
+  assert.match(await read("pdd-plan/SKILL.md"), /In place \([^)]*\bGo\b/);
+  assert.match(await read("pdd-setup/SKILL.md"), /\| `gobra` \| Go, in place \| .*<package>\/gobra_specs\.gobra/);
+  assert.match(await read("pdd-ship/SKILL.md"), /\| `gobra` \| .*trust-gate\.mjs gobra.*go test/);
+});
+
+test("the Go example runs the verified SPOT in go test and refutes a different result for the same call", async () => {
+  const text = await read("gobra/references/annotations.md");
+  const examples = [...text.matchAll(/\/\/ ?@ ensures res == (\d+)\s+func (\w+)\(\) \(res int\) \{\s+return (\w+\([^)]+\))/g)];
+  assert.equal(examples.length, 2);
+  const [, answer, spot, call] = examples[0]!;
+  const [, wrongAnswer, , refutedCall] = examples[1]!;
+  assert.equal(call, refutedCall);
+  assert.notEqual(answer, wrongAnswer);
+  assert.ok(text.includes(`if got := ${spot}(); got != ${answer} {`));
+});
 
 test("every proof backend names its own skill first, and every skill it sends an agent to ships", async () => {
   assert.deepEqual(registry.map(backend => backend.id).sort(), Object.keys(backendSkill).sort(), "each backend's own skill is checked above");

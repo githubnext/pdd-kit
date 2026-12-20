@@ -76,6 +76,9 @@ test("the claim guard catches each kind of claim and lets the method through", (
   const flagged = (text: string) => findings("x/SKILL.md", text).map(found => found.rule);
   for (const claim of [
     "Verus refuses a second spec of one type anywhere in the crate.",
+    "Gobra refuses package imports.",
+    "Viper emits a warning for that assertion.",
+    "Silicon exits 0 without checking it.",
     "`lsc` drops a default, effect and all.",
     "The installed F* has no `--codegen krml`.",
     "Verus does not yet support closures.",
@@ -101,6 +104,7 @@ test("the claim guard catches each kind of claim and lets the method through", (
   assert.deepEqual(findings("x/evals/evals.json", '{\n  "expected_output": "Verus does not support async fns."\n}').map(found => found.rule), ["capability claim"], "an eval's strings are prose");
   for (const method of [
     "Whether the installed Verus refuses a second one, a probe crate that declares two shows.",
+    "Probe whether the installed Gobra accepts that method in the package.",
     "If your probe shows `lsc` drops the default, give a parameter no default but a literal.",
     "Ask `fstar.exe --help` which `--codegen` options the installed F* has.",
     "Read its source at the installed version: `lsc` makes an imported function opaque.",

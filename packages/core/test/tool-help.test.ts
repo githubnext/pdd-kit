@@ -261,6 +261,7 @@ test("each backend's mutate --help example runs the backend's own check, and one
     ["lemmascript", "'<command>'", "src/limit-range.test.ts", "src/limit-range.ts"],
     ["pulse-c", "'<command>'", "tests/ring_test.c", "src/ring.c"],
     ["pulse-csharp", "'<command>'", "tests/LedgerTests.cs", "src/Ledger.cs"],
+    ["gobra", "'<command>'", "pkg/arith/arith_spots_test.go", "pkg/arith/arith.go"],
     ["tla", `'pdd-kit tool tla tlc src/Handshake.model/MCHandshake.tla | grep -q "^PASS:"'`, "src/Handshake.model/HandshakeSpots.tla", "src/Handshake.model/HandshakeSpec.tla"],
   ]) {
     const help = await helpFor(backend, "mutate", ["--help"]);

@@ -1092,15 +1092,16 @@ export async function planShapeProblems(
   let files = 0;
   const fileOf = (extension: string) => join(directory, `code-${files++}.${extension}`);
   /** A code block as a file its grammar reads, as `contract-names.ts` writes it. */
-  const codeOf = async (grammar: Grammar, text: string): Promise<Code> => {
+  const codeOf = async (grammar: Grammar, block: CodeBlock, text = block.text): Promise<Code> => {
     const file = fileOf(grammar.extension);
     await writeFile(file, text);
     const read = grammar.prepare ? await grammar.prepare(file, text, signal) : text;
     if (read !== text) await writeFile(file, read);
-    return { file, text: read, annotations, signal, clauseFile: fileOf };
+    return { file, language: block.language, text: read, annotations, signal, clauseFile: fileOf };
   };
   /** The functions a code block declares, in the order it declares them. */
   const declared = async (grammar: Grammar, code: Code) => {
+    if ("functions" in grammar) return grammar.functions(code.text, code.language).map(fn => fn.name);
     const { matches } = await nodesOfKinds(grammar.declarations, grammar.fields, [code.file], signal);
     return [...matches].sort((a, b) => a.byteStart < b.byteStart ? -1 : a.byteStart > b.byteStart ? 1 : 0)
       .flatMap(match => grammar.declared(match) ?? []);
@@ -1113,7 +1114,7 @@ export async function planShapeProblems(
       const grammar = grammars[block.language];
       const whole = block.text.split("\n").filter(line => !elision.test(line)).join("\n");
       found = grammar
-        ? codeOf(grammar, whole).then(code => declared(grammar, code))
+        ? codeOf(grammar, block, whole).then(code => declared(grammar, code))
         : Promise.resolve(modelDeclarations(block.text, block.language).map(({ name }) => name));
       names.set(block, found);
     }
@@ -1305,14 +1306,14 @@ export async function planShapeProblems(
           if (first.text.split("\n").some(line => elision.test(line))) report(at, "elided");
           const grammar = model ? undefined : grammars[first.language];
           if (grammar) {
-            const opens = (await declared(grammar, await codeOf(grammar, first.text)))[0];
+            const opens = (await declared(grammar, await codeOf(grammar, first)))[0];
             if (opens === undefined) report(at, "opening", { found: label });
             else if (entrypoint.names.size && !entrypoint.names.has(opens)) {
               // A callee's contract that states an invariant the proofs assume, such as a trusted piece's, may stand
               // alone in its fold; it still states a contract.
               const ownContract = async (block: CodeBlock) => (await declaredIn(block)).some(found => entrypoint.names.has(found));
               if (!await standaloneCallee(invariant, first, ownContract)) report(at, "other-function", { found: opens, entrypoints: [...entrypoint.names] });
-              else if (!proposed.test(first.text) && await readable(grammar) && !await grammar.contract(await codeOf(grammar, first.text))) {
+              else if (!proposed.test(first.text) && await readable(grammar) && !await grammar.contract(await codeOf(grammar, first))) {
                 report(at, "no-contract", { found: opens });
               }
             } else {
@@ -1324,22 +1325,27 @@ export async function planShapeProblems(
                 if (!its) continue;
                 // Read without its elided lines, which keep a grammar from reading the declaration they cut.
                 const whole = block.text.split("\n").filter(line => !elision.test(line)).join("\n");
-                const name = (await declared(its, await codeOf(its, whole))).find(found => entrypoint.names.has(found));
+                const name = (await declared(its, await codeOf(its, block, whole))).find(found => entrypoint.names.has(found));
                 if (name !== undefined) contracts.push({ block, name });
               }
               count = contracts.length;
               for (const [index, { block, name }] of contracts.entries()) {
                 const its = grammars[block.language]!;
                 if (index > 0 && block.text.split("\n").some(line => elision.test(line))) report(at, "elided");
-                const read = await codeOf(its, block.text);
+                const read = await codeOf(its, block);
+                const go = "functions" in its ? its.functions(block.text, block.language).find(fn => fn.name === name) : undefined;
                 // Whether the code states a contract is read as its tool writes one, which needs the tool's source.
-                if (!proposed.test(block.text) && await readable(its) && !await its.contract(read)) {
+                if (!proposed.test(block.text) && await readable(its) && ((go && go.contractLine === undefined) || !await its.contract(read))) {
                   report(at, "no-contract", { found: name });
                 }
                 // A stub without a reason is the body still to be proved; one with a `// TRUSTED:` reason stays trusted.
                 if (its === grammars.verus && !assumed && trustedReason.test(block.text)) {
                   const attributes = await nodesOfKinds(["attribute_item"], [], [read.file], signal);
                   if (attributes.matches.some(({ text }) => verusExternal.test(text))) report(at, "external-body", { found: name });
+                }
+                if (go && !assumed) {
+                  const reason = /^\s*\/\/\s*TRUSTED:/.test(block.text.split("\n")[go.line - 2] ?? "");
+                  if (go.trustedLine !== undefined || (go.bodyless && reason)) report(at, "external-body", { found: name, expected: "gobra" });
                 }
               }
             }
@@ -1351,7 +1357,7 @@ export async function planShapeProblems(
           const grammar = grammars[block.language];
           const whole = block.text.split("\n").filter(line => !elision.test(line)).join("\n");
           const names = grammar
-            ? await declared(grammar, await codeOf(grammar, whole))
+            ? await declared(grammar, await codeOf(grammar, block, whole))
             : modelDeclarations(block.text, block.language).map(({ name }) => name);
           const marker = testMarkers.find(marker => block.text.includes(marker));
           const test = names.find(name => testName(name)) ?? (marker === undefined ? undefined : names[0] ?? marker);
@@ -1477,8 +1483,10 @@ export function planShapeMessage(problems: readonly ShapeProblem[]): string {
         return `open the formal spec with the contract on the entrypoint its heading names (${(entrypoints ?? []).map(name => `\`${name}\``).join(" or ")}), not on \`${found}\`; the helper contracts, spec functions and lemmas it uses come after`;
       case "no-contract":
         return `show the contract on \`${found}\`, or mark its code \`// proposed\` while it has none`;
-      case "external-body":
-        return `the proofs never check \`${found}\`: Verus assumes it works (\`external_body\` with a \`// TRUSTED:\` reason) and proves nothing of its body, so prove the entrypoint itself, or check the invariant with tests that run the code and keep its contract under "**${groupLabel("spec")}**"`;
+      case "external-body": {
+        const assumption = expected === "gobra" ? "Gobra trusts its declaration" : "Verus assumes it works (`external_body` with a `// TRUSTED:` reason)";
+        return `the proofs never check \`${found}\`: ${assumption} and proves nothing of its body, so prove the entrypoint itself, or check the invariant with tests that run the code and keep its contract under "**${groupLabel("spec")}**"`;
+      }
       case "prose":
         return `label "${found}" **Note:** if a member wrote it, and keep it where they put it; if the plan wrote it, move its fact into an invariant's title, a Gherkin line or the Glossary: outside the Summary the plan holds headings, each entrypoint's Description, folds, tests, diagrams and \`Still open:\` lines, with no other prose of its own`;
       case "code":

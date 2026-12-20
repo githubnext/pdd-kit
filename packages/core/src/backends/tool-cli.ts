@@ -11,12 +11,13 @@ import { checkPlan, planCheckMessage, questionsMessage } from "../plans/plan-che
 import { planVerdict } from "../plans/plan-verdict-rules.ts";
 import { fromRelative } from "../path-rules.ts";
 import { repositoryPath } from "../workflows/lib/repository-paths.ts";
+import { posixSh, shProgram } from "./sh.ts";
 import { configFileOf, optionValue, specIndex } from "./tla/tla-backend-rules.ts";
 import { repositoryRoot } from "../plans/plan-tests.ts";
 import { environmentShells, formatSessionEnvironment, sessionEnvironment, type EnvironmentShell } from "../session.ts";
 import { runProgress, progressSummary } from "../progress/progress-cli.ts";
 import { isPlanKey, keepsProgress, progressRoot } from "../progress/progress-record.ts";
-import { crateBoundary, inFingerprint, issueReceipt, receiptTools, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
+import { crateBoundary, gobraInFingerprint, inFingerprint, issueReceipt, receiptTools, worktreeState, type ReceiptTarget } from "../progress/receipts.ts";
 import { backendGate, covers } from "../progress/step-rules.ts";
 import { trustGateFolderOf } from "./trust-kit/file.ts";
 import { recordGateSteps, type GateRun } from "../progress/record-steps.ts";
@@ -195,6 +196,7 @@ function tlcReads(args: readonly string[], fromTop: (word: string) => string | u
 export async function receiptTargets(backend: string, tool: string, args: readonly string[], help: ToolHelp, cwd: string, root: string, signal?: AbortSignal): Promise<ReceiptTarget[]> {
   const targets = checkedTargets(backend, tool, args, help, cwd, root);
   if (tool === "tlc") return await inFingerprint(root, targets.map(target => target.path), signal) ? targets : [];
+  if (backend === "gobra" && tool === "trust") return await gobraInFingerprint(root, targets, signal) ? targets : [];
   if (backend === "verus") {
     const at = args.indexOf("--crate");
     if (at !== args.lastIndexOf("--crate")) return [];
@@ -216,7 +218,10 @@ export async function receiptTargets(backend: string, tool: string, args: readon
 /** Leaves a receipt of a gate tool's run, given `args` to check, in the project's progress record, warning when it can't. */
 async function leaveReceipt(root: string, backend: string, tool: string, exitCode: number, io: Io, signal: AbortSignal, check?: { args: readonly string[]; help: ToolHelp; before: string }): Promise<boolean> {
   try {
-    const targets = check === undefined ? [] : await receiptTargets(backend, tool, check.args, check.help, process.cwd(), root, signal);
+    const targets = check === undefined ? []
+      : backend === "gobra" && tool === "trust" && exitCode !== 0
+        ? checkedTargets(backend, tool, check.args, check.help, process.cwd(), root)
+        : await receiptTargets(backend, tool, check.args, check.help, process.cwd(), root, signal);
     if (check !== undefined && targets.length === 0) return false;
     return await issueReceipt(root, backend, tool, exitCode, targets, signal, check?.before);
   } catch (error) {
@@ -283,7 +288,12 @@ async function runReadyCheck(backend: ProofBackend, args: readonly string[], io:
   }
   const root = await progressRoot(process.cwd(), signal);
   const check = backend.setup.ready;
-  const run = await runProcess(check.argv, { cwd: check.cwd === undefined ? root : resolve(root, check.cwd), signal, timeoutMs: check.timeoutMs ?? 600_000 });
+  const program = check.argv[0] === posixSh ? shProgram() : check.argv[0];
+  if (!program) {
+    io.err(`${backend.id}'s ready check needs the shell from Git for Windows.\n`);
+    return 1;
+  }
+  const run = await runProcess([program, ...check.argv.slice(1)], { cwd: check.cwd === undefined ? root : resolve(root, check.cwd), signal, timeoutMs: check.timeoutMs ?? 600_000 });
   if (run.stdout) io.out(run.stdout);
   if (run.stderr) io.err(run.stderr);
   const exitCode = run.exit_code === 0 ? 0 : 1;
